@@ -18,8 +18,8 @@ use turn_narrative::TurnNarrativePipeline;
 use crate::Result;
 use crate::components::context::StoryContext;
 use crate::components::options::{
-    CheckedOptionsConfig, GenerateOptionsError, GeneratedOptions, StoredOptions, generate_options,
-    persistence as options_storage,
+    CheckedOptionsConfig, GenerateOptionsError, GeneratedOptions, OptionSet, StoredOptions,
+    generate_options, persistence as options_storage,
 };
 use crate::components::planning::config::CheckedPlanningConfig;
 use crate::components::review::config::CheckedReviewConfig;
@@ -526,28 +526,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let final_result = match (trace_error, option_set_res) {
             (Some(err), _) | (None, Err(err)) => Err(err),
             (None, Ok(option_set)) => {
-                let boundary = initial_context.session.boundary();
-                if self.storage.boundary(session_id).await? == boundary {
-                    let normalized_hint = player_hint
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-                    let stored = StoredOptions {
-                        player_character: initial_context
-                            .session
-                            .player_character
-                            .trim()
-                            .to_owned(),
-                        player_hint: normalized_hint,
-                        attempt_id: attempt_id.clone(),
-                        options: option_set.options,
-                    };
-                    options_storage::save_options(&self.storage, &boundary, &stored).await?;
-                    self.storage.complete_options_attempt(&attempt_id).await?;
-                    Ok(stored)
-                } else {
-                    Err(StorageError::ConcurrentTurnConflict.into())
-                }
+                self.persist_generated_options(
+                    &initial_context,
+                    player_hint,
+                    &attempt_id,
+                    option_set,
+                )
+                .await
             }
         };
 
@@ -583,6 +568,31 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         }
         drop(backend_session_reuse_lock);
         final_result
+    }
+
+    async fn persist_generated_options(
+        &self,
+        context: &StoryContext,
+        player_hint: Option<&str>,
+        attempt_id: &str,
+        option_set: OptionSet,
+    ) -> Result<StoredOptions> {
+        let boundary = context.session.boundary();
+        if self.storage.boundary(&context.session.id).await? != boundary {
+            return Err(StorageError::ConcurrentTurnConflict.into());
+        }
+        let stored = StoredOptions {
+            player_character: context.session.player_character.trim().to_owned(),
+            player_hint: player_hint
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            attempt_id: attempt_id.to_owned(),
+            options: option_set.options,
+        };
+        options_storage::save_options(&self.storage, &boundary, &stored).await?;
+        self.storage.complete_options_attempt(attempt_id).await?;
+        Ok(stored)
     }
 
     #[allow(clippy::too_many_arguments)]

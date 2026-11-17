@@ -113,7 +113,7 @@ fn fixture_with_options(
 fn build_orchestrator(
     storage: Storage,
     cfg: StartupFixture,
-    options_client: Option<ScriptedOptionsClient>,
+    options_client: Option<Box<dyn StructuredClient>>,
 ) -> Orchestrator<UnusedTurnClient, UnusedTurnClient, crate::common::TestPlanningClient> {
     let planner = checked_planning(cfg.planner, cfg.drama_designer).unwrap();
     let planning_clients: BTreeMap<PlanningTask, crate::common::TestPlanningClient> = planner
@@ -147,7 +147,7 @@ fn build_orchestrator(
         revision_continuity: UnusedTurnClient,
         expression_tasks: BTreeMap::new(),
         repetition: None,
-        options: options_client.map(|c| Box::new(c) as Box<dyn StructuredClient>),
+        options: options_client,
         planning: planning_clients,
     };
     Orchestrator::new(
@@ -216,7 +216,7 @@ async fn run_options_records_repair_stages_on_success_and_on_exhausted_failure()
     let mut cfg = fixture_with_options(&runtime_fixture, true, 2, 1);
     cfg.planner = None;
     cfg.drama_designer = None;
-    let orchestrator = build_orchestrator(storage.clone(), cfg, Some(client));
+    let orchestrator = build_orchestrator(storage.clone(), cfg, Some(Box::new(client)));
 
     let progress_events = Arc::new(Mutex::new(Vec::new()));
     let progress_clone = Arc::clone(&progress_events);
@@ -399,7 +399,7 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
     })]);
     let recorded_requests = Arc::clone(&client.requests);
     let cfg = fixture_with_options(&runtime_fixture, true, 2, 0);
-    let orchestrator = build_orchestrator(storage, cfg, Some(client));
+    let orchestrator = build_orchestrator(storage, cfg, Some(Box::new(client)));
 
     orchestrator
         .run_options(&session.id, None, "req-epistemic")
@@ -468,4 +468,150 @@ fn disabled_options_allows_unconfigured_client_while_enabled_requires_valid_clie
         .unwrap();
     let ready = checked.prepare().unwrap();
     assert!(ready.bindings().options.is_none());
+}
+
+#[tokio::test]
+async fn options_persistence_errors_finalize_attempt_and_allow_retry() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    for trigger in [
+        "CREATE TRIGGER fail_options BEFORE INSERT ON derived_documents WHEN NEW.namespace = 'nekos.options' BEGIN SELECT RAISE(ABORT, 'injected options save failure'); END;",
+        "CREATE TRIGGER fail_options BEFORE UPDATE ON generation_attempts WHEN NEW.kind = 'options' AND NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'injected options completion failure'); END;",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("options.sqlite3");
+        let storage = Storage::open(&path).await.unwrap();
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+            .await
+            .unwrap();
+        let boundary = storage.boundary(&session.id).await.unwrap();
+        let connection = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
+        connection.execute_batch(trigger).unwrap();
+        let valid = json!({"options": [
+            {"input": "嘉祥：先检查烤箱温度。", "note": null},
+            {"input": "[整理围裙]", "note": null}
+        ]});
+        let mut cfg = fixture_with_options(&runtime_fixture, true, 2, 0);
+        cfg.planner = None;
+        cfg.drama_designer = None;
+        let backend = Arc::new(OptionsBackend {
+            client: ScriptedOptionsClient::new(vec![valid.clone(), valid]),
+            closed: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let engine = build_orchestrator(
+            storage.clone(),
+            cfg,
+            Some(Box::new(nekos_inference::InferenceClient::new(
+                backend.clone(),
+                Some(storage.clone()),
+            ))),
+        );
+        let error = engine
+            .run_options(&session.id, None, "persistence-failure")
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("injected options"),
+            "{error:#}"
+        );
+        let attempts = storage.attempts(&session.id).await.unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert!(matches!(attempts[0].status, AttemptStatus::Failed { .. }));
+        assert!(
+            attempts[0]
+                .status
+                .error()
+                .unwrap()
+                .contains("injected options")
+        );
+        assert!(attempts[0].finished_at.is_some());
+        assert_eq!(backend.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let conversations = storage
+            .backend_conversations_for_session(&session.id)
+            .await
+            .unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(
+            conversations[0].state,
+            nekos_contracts::backend::ConversationState::Stale
+        );
+        let stages = storage.stages(&attempts[0].id).await.unwrap();
+        assert_eq!(stages.len(), 1);
+        assert_eq!(stages[0].stage, "options_generation");
+        assert!(stages[0].input.is_some());
+        assert_eq!(stages[0].usage.total_tokens, 24);
+        assert_eq!(storage.boundary(&session.id).await.unwrap(), boundary);
+        connection
+            .execute_batch("DROP TRIGGER fail_options")
+            .unwrap();
+        engine
+            .run_options(&session.id, None, "retry")
+            .await
+            .unwrap();
+        assert!(
+            storage
+                .attempts(&session.id)
+                .await
+                .unwrap()
+                .iter()
+                .any(|a| a.request_id == "retry" && a.status == AttemptStatus::Completed)
+        );
+    }
+}
+
+struct OptionsBackend {
+    client: ScriptedOptionsClient,
+    closed: std::sync::atomic::AtomicUsize,
+}
+impl nekos_inference::Backend for OptionsBackend {
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn model(&self) -> &'static str {
+        "options-fixture"
+    }
+    fn identity(&self) -> String {
+        "options-failure-fixture".into()
+    }
+    fn generate<'a>(
+        &'a self,
+        _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _context: &'a nekos_inference::LogicalContext,
+        handle: Option<&'a str>,
+        events: &'a dyn nekos_inference::SessionEvents,
+        _delivery: &'a nekos_inference::Delivery<'a>,
+    ) -> nekos_inference::BackendFuture<'a, nekos_inference::BackendResponse> {
+        Box::pin(async move {
+            let handle = handle.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
+            events.initialized(&handle).await?;
+            let value = self.client.responses.lock().unwrap().pop_front().unwrap();
+            Ok(nekos_inference::BackendResponse {
+                physical_input_tokens: None,
+                response: None,
+                handle: Some(handle),
+                output: ModelOutput {
+                    value,
+                    usage: Usage {
+                        input_tokens: 15,
+                        output_tokens: 9,
+                        total_tokens: 24,
+                        ..Usage::ZERO
+                    },
+                    metrics: ModelMetrics {
+                        duration_ms: 12,
+                        request_attempts: 1,
+                        retry_wait_ms: 0,
+                    },
+                    input: None,
+                    context: (),
+                },
+            })
+        })
+    }
+    fn close<'a>(&'a self, _handle: &'a str) -> nekos_inference::BackendFuture<'a, ()> {
+        Box::pin(async move {
+            self.closed
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+    }
 }

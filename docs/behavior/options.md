@@ -12,6 +12,8 @@
 
 成功完成后保存 `nekos.options` 并以 `AttemptCompletion::ReadOnlyCompleted` 完成物理会话清理（保持 `Snapshot` 会话为 `Clean` 且保留 `parent_turn_id`，支持同轮连续重刷复用热会话）；失败或 `Ctrl+C` 取消则以 `AttemptCompletion::Aborted` 置 `Stale` 并落盘状态。
 
+生成后的边界读取、选项保存、尝试完成标记失败，也必须进入同一失败收尾：等待物理会话清理，并将尝试标记为 `Failed`，返回原始错误。选项保存与完成标记仍为两次写入；后者失败时，已保存的建议不会回滚。若失败状态本身无法写入，记录该存储错误，不覆盖原始失败原因。
+
 ## 配置、操作与持久化
 
 模型与后端绑定由 [runtime.toml](../../runtime.toml) 的独立 Options 配置声明，指令、数量、窗口和协议纠错策略由 [options.toml](../../options.toml) 声明。完整装配规则见[配置](../architecture/configuration.md)。

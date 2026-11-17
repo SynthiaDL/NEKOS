@@ -80,7 +80,7 @@ fn runtime(
     storage: nekos_storage::Storage,
     writer: FakeWriter,
     audits: FakeReviewClient,
-    classifier: &Classifier,
+    classifier: &(impl StructuredClient + Clone + 'static),
     tasks: Vec<TaskConfig>,
 ) -> Orchestrator<FakeWriter, FakeReviewClient, TestPlanningClient> {
     let mut p = isolated_turn_prompts(runtime_fixture);
@@ -366,5 +366,144 @@ async fn expression_failures_keep_all_task_diagnostics_and_audit_error_precedenc
             ]
         );
         assert_eq!(classifier.calls.lock().unwrap().len(), 2);
+    }
+}
+
+#[derive(Clone)]
+struct PartialFailureClassifier {
+    classifier: Classifier,
+    target: &'static str,
+    invalid_labels: bool,
+}
+impl StructuredClient for PartialFailureClassifier {
+    fn model_name(&self) -> &'static str {
+        "partial-classifier"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn cache_identity(&self) -> Option<String> {
+        Some("partial-classifier-v1".into())
+    }
+    fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
+        Box::pin(async move {
+            let input: Value = serde_json::from_str(&request.input.text())?;
+            let fail = input["data"]["candidate"] == self.target;
+            if fail && !self.invalid_labels {
+                return Err(nekos_inference::Error::RequestTimeout(
+                    "injected recognition failure".into(),
+                ));
+            }
+            let mut result = self.classifier.complete(request).await?;
+            if fail {
+                result.value = json!({"rules": []});
+            }
+            result.usage.cache_write_input_tokens = 3;
+            result.metrics.request_attempts = 2;
+            result.metrics.retry_wait_ms = 11;
+            Ok(result)
+        })
+    }
+}
+
+#[tokio::test]
+async fn expression_partial_failures_preserve_completed_recognitions() {
+    use nekos_contracts::persistence::AttemptStatus;
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    let narratives = ["红豆：第一轮。", "红豆：第二轮。", "红豆：本轮。"];
+    for invalid_labels in [false, true] {
+        for target in narratives {
+            let (_dir, storage) = database().await;
+            let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+                .await
+                .unwrap();
+            let seed = runtime(
+                &runtime_fixture,
+                storage.clone(),
+                FakeWriter::new(narratives[..2].iter().map(|n| Ok(draft(n))).collect()),
+                FakeReviewClient::passing(2),
+                &Classifier::default(),
+                vec![],
+            );
+            for i in 0..2 {
+                seed.run_turn(&session.id, "继续", &format!("seed-{i}"))
+                    .await
+                    .unwrap();
+            }
+            let boundary = storage.boundary(&session.id).await.unwrap();
+            let mut config = task("partial");
+            config.ruleset.rules[0].decision = DecisionConfig::Frequency {
+                groups: vec![Group {
+                    id: GroupId::Personal("红豆".into()),
+                    actors: vec!["红豆".into()],
+                    horizon: HistorySelection::Full,
+                    speaking_turn_window: 8,
+                    minimum_samples: 0,
+                    allowed_hits: 8,
+                    probability_step: 0.25,
+                    eligibility: Eligibility::CurrentMember,
+                }],
+            };
+            let client = PartialFailureClassifier {
+                classifier: Classifier::default(),
+                target,
+                invalid_labels,
+            };
+            let engine = runtime(
+                &runtime_fixture,
+                storage.clone(),
+                FakeWriter::new(vec![Ok(draft(narratives[2]))]),
+                FakeReviewClient::passing(1),
+                &client,
+                vec![config],
+            );
+            engine
+                .run_turn(&session.id, "继续", "partial-failure")
+                .await
+                .unwrap_err();
+            let attempts = storage.attempts(&session.id).await.unwrap();
+            let attempt = attempts
+                .iter()
+                .find(|a| a.request_id == "partial-failure")
+                .unwrap();
+            assert!(matches!(attempt.status, AttemptStatus::Failed { .. }));
+            assert!(attempt.finished_at.is_some());
+            assert_eq!(storage.boundary(&session.id).await.unwrap(), boundary);
+            let stages = storage.stages(&attempt.id).await.unwrap();
+            let expression: Vec<_> = stages
+                .iter()
+                .filter(|s| s.stage.starts_with("expression_task:partial:"))
+                .collect();
+            assert_eq!(
+                expression.last().unwrap().stage,
+                "expression_task:partial:error"
+            );
+            assert!(!expression.iter().any(|s| s.stage.ends_with(":decision")));
+            let calls = &expression[..expression.len() - 1];
+            let expected: Vec<_> = narratives
+                .iter()
+                .filter(|n| invalid_labels || **n != target)
+                .collect();
+            assert_eq!(
+                calls.len(),
+                expected.len(),
+                "target={target}, invalid_labels={invalid_labels}"
+            );
+            for (stage, narrative) in calls.iter().zip(expected) {
+                let input: Value = serde_json::from_str(stage.input.as_ref().unwrap()).unwrap();
+                assert_eq!(input["data"]["candidate"], *narrative);
+                let mut expected_usage = output::<_, ()>(()).usage;
+                expected_usage.cache_write_input_tokens = 3;
+                assert_eq!(stage.usage, expected_usage);
+                assert_eq!(
+                    (
+                        stage.duration_ms,
+                        stage.request_attempts,
+                        stage.retry_wait_ms
+                    ),
+                    (7, 2, 11)
+                );
+            }
+        }
     }
 }

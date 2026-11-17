@@ -20,9 +20,12 @@ pub(super) struct Audited {
     pub(super) candidate_labels: Vec<CandidateCache>,
 }
 struct TaskRun {
+    result: Result<TaskDecision>,
+    outputs: Vec<(String, ModelOutput<Recognition>)>,
+}
+struct TaskDecision {
     decision: Decision,
     cache: Option<CandidateCache>,
-    outputs: Vec<(String, ModelOutput<Recognition>)>,
 }
 struct RecordedExpressions {
     candidate_labels: Vec<CandidateCache>,
@@ -37,66 +40,82 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         scope: &NarrativeTurn<'_>,
         world_context: &ReviewWorldContext,
         draft: &Drafted,
-    ) -> Result<TaskRun> {
-        let client = self.expression_clients[&task.id].as_ref();
-        let mut prepared = Prepared::new(
-            task,
-            client,
-            self.storage,
-            &scope.turn(),
-            &draft.output.value.narrative,
-            &world_context.expression_world_input,
-        )
-        .await?;
-        let requests = prepared.take_requests();
-        let outputs = futures::future::join_all(requests.into_iter().map(|request| async move {
-            let output = if request.is_empty() {
-                None
-            } else {
-                Some(
-                    expression_tasks::client::recognize(
-                        client,
-                        &request.instructions,
-                        request.context.clone(),
-                    )
-                    .await?,
-                )
-            };
-            Ok::<_, crate::Error>((request, output))
-        }))
-        .await;
+    ) -> TaskRun {
         let mut diagnostics = vec![];
-        for result in outputs {
-            let (request, output) = result?;
-            let stage = match &request.target {
-                RequestTarget::Candidate => format!("expression_task:{}:recognition", task.id),
-                RequestTarget::Historical { turn_id, .. } => {
-                    format!("expression_task:{}:history:{turn_id}", task.id)
+        let result = async {
+            let client = self.expression_clients[&task.id].as_ref();
+            let mut prepared = Prepared::new(
+                task,
+                client,
+                self.storage,
+                &scope.turn(),
+                &draft.output.value.narrative,
+                &world_context.expression_world_input,
+            )
+            .await?;
+            let requests = prepared.take_requests();
+            let outputs =
+                futures::future::join_all(requests.into_iter().map(|request| async move {
+                    let output = if request.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            expression_tasks::client::recognize(
+                                client,
+                                &request.instructions,
+                                request.context.clone(),
+                            )
+                            .await?,
+                        )
+                    };
+                    Ok::<_, crate::Error>((request, output))
+                }))
+                .await;
+            let mut first_error = None;
+            for result in outputs {
+                let (request, output) = match result {
+                    Ok(output) => output,
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                        continue;
+                    }
+                };
+                let stage = match &request.target {
+                    RequestTarget::Candidate => format!("expression_task:{}:recognition", task.id),
+                    RequestTarget::Historical { turn_id, .. } => {
+                        format!("expression_task:{}:history:{turn_id}", task.id)
+                    }
+                };
+                let recognition = output
+                    .as_ref()
+                    .map_or(Recognition { rules: vec![] }, |o| o.value.clone());
+                // A completed call remains diagnostic evidence even if acceptance fails.
+                if let Some(output) = output {
+                    diagnostics.push((stage, output));
                 }
-            };
-            prepared
-                .accept(
-                    self.storage,
-                    request,
-                    output
-                        .as_ref()
-                        .map_or(Recognition { rules: vec![] }, |o| o.value.clone()),
-                )
-                .await?;
-            if let Some(output) = output {
-                diagnostics.push((stage, output));
+                // Preserve acceptance/cache writes only up to the first failure, while
+                // retaining every completed sibling call from the concurrent batch.
+                if first_error.is_none()
+                    && let Err(error) = prepared.accept(self.storage, request, recognition).await
+                {
+                    first_error = Some(error);
+                }
             }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+            let (decision, cache) = prepared.finish(
+                task,
+                &scope.sampling_key,
+                &scope.context.session.player_character,
+            );
+            Ok(TaskDecision { decision, cache })
         }
-        let (decision, cache) = prepared.finish(
-            task,
-            &scope.sampling_key,
-            &scope.context.session.player_character,
-        );
-        Ok(TaskRun {
-            decision,
-            cache,
+        .await;
+        TaskRun {
+            result,
             outputs: diagnostics,
-        })
+        }
     }
     pub(super) async fn audit_draft(
         &self,
@@ -159,26 +178,21 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     }
     async fn record_expression_results(
         &self,
-        expressions: Vec<(&expression_tasks::config::TaskConfig, Result<TaskRun>)>,
+        expressions: Vec<(&expression_tasks::config::TaskConfig, TaskRun)>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<RecordedExpressions> {
         let mut candidate_labels = vec![];
         let mut decisions = vec![];
         let mut first_expression_error = None;
-        for (task, result) in expressions {
+        for (task, run) in expressions {
             let client = self.expression_clients[&task.id].as_ref();
-            match result {
+            for (stage, output) in run.outputs {
+                trace
+                    .record_model_stage(&stage, client.backend_name(), client.model_name(), &output)
+                    .await?;
+            }
+            match run.result {
                 Ok(run) => {
-                    for (stage, output) in run.outputs {
-                        trace
-                            .record_model_stage(
-                                &stage,
-                                client.backend_name(),
-                                client.model_name(),
-                                &output,
-                            )
-                            .await?;
-                    }
                     if let Some(cache) = run.cache {
                         candidate_labels.push(cache);
                     }
