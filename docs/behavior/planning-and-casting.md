@@ -34,7 +34,11 @@ Persona、Characterizations 的输入只包含已提交回合；首轮同样不�
 
 Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可选结构。普通选角先选择合法规模（`scale-{actor}`）和 profile（`relation-{actor}`），结合 `stays_in` 与 `approachable()` 得到合法命名对象集合 `T`（可选 `!profile.required` 额外包含 `Solo`）及权重表 `W`，不提前用单个人的结果推断他人配对；当启用 Characterization 且 `T` 内存在活跃目录候选时，暂存待落定抽签并在收到适用性判定后再定最终对象与角色化、一次性安装方向，否则当场抽样对象并安装。
 
-基础对象权重对非独立核心对象采用“搭档姐妹 25% + 玩家 25%”策略：对拥有搭档姐妹（`巧克力↔香草`、`红豆↔椰子`、`枫↔桂`；`草莓`、`水无月时雨` 无搭档姐妹）的角色与非本人玩家主角（`!player.is_empty() && actor != player`），在合法命名对象列表 `T`（长度 `named`）中若在场核心对象数为 `k ∈ {0, 1, 2}` 且存在其他对象（`others = named - k > 0`），当 `named <= 4`、`k == 0` 或 `others == 0` 时全列表等权（使 `named = 3` 时旁人不反超核心对象且在 `named = 4` 平滑衔接 25%）；当 `named >= 5` 且 `k >= 1` 时，每个在场核心对象精确占命名总权重的 25%（权重 `others * named`，双核心各 25%、其余平分 50%；单核心占 25%、其余平分 75%，每项 `(4 - k) * named`），可选 `Solo` 权为 `4 * others` 以严格保持 `1 / (named + 1)`，最后乘以 `busy_weights` 忙碌折算。没有在大型场景继续给予单名姐妹 50% 权重，以免挤占其他角色及玩家对象的出场比例。权重属于演出采样策略，不代表原作发生频率；具体 profile、概率与时间桶以 [drama-facets.json](../../prompts/drama-facets.json) 与 [planning.toml](../../planning.toml) 为准。
+基础对象权重由 `intervention.counterpart_selection` 显式选择。`uniform` 对所有合法对象（包括可选 `Solo`）等权；`core_partner_bias` 使用已验证的 `partner_pairs` 双向查询确定 NPC 采样搭档，`include_player = true` 时还包括当前会话的非本人玩家（不写死玩家名）。配对仅表示采样核心对象，不携带姐妹或其他故事关系，也不召唤不在合法集合中的人物。切换会话玩家后直接使用新的玩家身份，不缓存配置中的玩家名。
+
+令合法命名对象数为 `named`，在场核心对象数为 `k`（最多搭档和玩家两名），其余数为 `others = named - k`。`named <= 4`、`k == 0` 或 `others == 0` 时全列表等权，保留原有小集合行为；否则每个核心对象占命名权重的 `p = core_share`，其余对象平分 `1 - k*p`。这是明确的目标占比；例如 `p = 0.1`、五名对象时核心占比会低于等权的 20%，不保证任意配置都提高核心对象概率。以已约分的 `p = a/b` 构造整数权重：核心 `a * others * named`，普通对象 `(b - k*a) * named`，可选 `Solo` 为 `b * others`，使忙碌折算前的 `Solo` 概率严格保持 `1 / (named + 1)`。最后沿用 `busy_weights` 的千分比折算，忙碌可进一步改变命名对象与 Solo 的最终概率。推荐 `p = 0.25` 得到 `a = 1, b = 4`，完整保留此前整数权重、候选顺序及同种子的抽签结果。参数范围与精度见[配置契约](../architecture/configuration.md)，具体配置值以 [planning.toml](../../planning.toml) 为准。
+
+`drama_draw` 与 `:debug drama draw` 记录采样策略和每个已准备人物的对象、核心资格来源（配置搭档 / 当前会话玩家 / 普通对象 / Solo）、是否应用占比公式、忙碌折算前权重、忙碌倍率与最终权重；核心资格不表示小集合中一定加权。角色化暂存与后续落定复用原对象权重，诊断字段不参与抽签身份，也不改变暂存或存档格式。`:debug config` 展示当前策略、配置配对、玩家开关与占比。
 
 内部 `Realization` 保留独立的规模轴，对象关系由 `Relationship::{Solo, Optional, Required}` 表达，有对象的变体同时携带 relation 与 `Counterpart::{Npc, Player}`；required、counterpart 及 player-dependent 视图从变体导出。活动和场合独立识别具体事项、参与者与合理时长，通过上一已提交轮次的显式 index 延续计时，不再按人物组合推定同一活动。识别约束维护在 [互动识别指令](../../prompts/planning/interaction.md)。
 

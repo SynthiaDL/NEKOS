@@ -10,8 +10,52 @@ use nekos::components::planning::drama::realization::Relation;
 use nekos::components::planning::drama::realization::Scale;
 use nekos::components::planning::drama::realization::Target;
 use nekos::components::planning::drama::realization::legal_profiles;
-use nekos::components::planning::drama::realization::sample;
-use nekos::components::planning::drama::realization::sample_weighted;
+
+fn policy() -> &'static nekos::components::planning::drama::CounterpartSelection {
+    static POLICY: std::sync::OnceLock<nekos::components::planning::drama::CounterpartSelection> =
+        std::sync::OnceLock::new();
+    POLICY.get_or_init(|| {
+        nekos::components::planning::config::file::PlanningConfigFile::load(std::path::Path::new(
+            "planning.toml",
+        ))
+        .unwrap()
+        .resolve_checked(std::path::Path::new("."))
+        .unwrap()
+        .unwrap()
+        .drama()
+        .unwrap()
+        .counterpart_selection()
+        .clone()
+    })
+}
+
+fn sample(
+    f: &nekos::components::planning::drama::Facet,
+    actor: &str,
+    pool: &[Candidate],
+    player: &str,
+    seed: &str,
+) -> nekos::components::planning::drama::realization::Realization {
+    nekos::components::planning::drama::realization::sample(policy(), f, actor, pool, player, seed)
+}
+fn sample_weighted(
+    f: &nekos::components::planning::drama::Facet,
+    actor: &str,
+    pool: &[Candidate],
+    player: &str,
+    seed: &str,
+    busy: &std::collections::BTreeMap<String, u64>,
+) -> nekos::components::planning::drama::realization::Realization {
+    nekos::components::planning::drama::realization::sample_weighted(
+        policy(),
+        f,
+        actor,
+        pool,
+        player,
+        seed,
+        busy,
+    )
+}
 
 #[test]
 fn profiles_require_actual_counterparts_and_never_summon_offscreen_family() {
@@ -151,7 +195,7 @@ fn production_targets_preserve_specific_relationships_and_reach_characterization
 }
 
 #[test]
-fn sister_counterparts_get_half_of_interactions_in_both_directions() {
+fn configured_partner_counterparts_keep_legacy_distribution_in_both_directions() {
     let c = catalog();
     let mut f = c.facets()[0].clone();
     f.impact = Impact::SingleOrMultiBeat;
@@ -165,7 +209,7 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
     }];
     let names = ["巧克力", "香草", "红豆", "椰子", "枫", "桂"];
     let pool: Vec<_> = names.iter().map(|name| eligible(name, true)).collect();
-    for (actor, sister) in [
+    for (actor, partner) in [
         ("巧克力", "香草"),
         ("香草", "巧克力"),
         ("红豆", "椰子"),
@@ -181,9 +225,12 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
             *counts.entry(target).or_insert(0) += 1;
         }
         assert_eq!(counts.len(), 5);
-        assert!((850..1150).contains(&counts[sister]), "{actor}: {counts:?}");
+        assert!(
+            (850..1150).contains(&counts[partner]),
+            "{actor}: {counts:?}"
+        );
         for (name, count) in &counts {
-            if name != sister {
+            if name != partner {
                 assert!((620..880).contains(count), "{actor}: {counts:?}");
             }
         }
@@ -192,21 +239,21 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
     // Optional profiles retain their original 1/(named targets + 1) solo rate.
     f.profiles[0].required = false;
     let mut solo = 0;
-    let mut sister = 0;
+    let mut partner = 0;
     for seed in 0..6000 {
         match sample(&f, "香草", &pool, "嘉祥", &seed.to_string())
             .counterpart()
             .map(String::as_str)
         {
             None => solo += 1,
-            Some("巧克力") => sister += 1,
+            Some("巧克力") => partner += 1,
             Some(_) => {}
         }
     }
     assert!((850..1150).contains(&solo));
-    assert!((1100..1400).contains(&sister));
+    assert!((1100..1400).contains(&partner));
 
-    // An unavailable sister gets no draw; remaining candidates stay uniform.
+    // An unavailable partner gets no draw; remaining candidates stay uniform.
     f.profiles[0].required = true;
     let mut pool = pool;
     *pool
@@ -267,7 +314,8 @@ fn ordinary_counterparts_busy_elsewhere_are_drawn_less_often_and_idle_streams_ar
 }
 
 #[test]
-fn core_counterpart_weights_give_sister_and_player_25_percent_each_when_five_plus_named() {
+fn core_counterpart_weights_give_configured_partner_and_player_25_percent_each_when_five_plus_named()
+ {
     let c = catalog();
     let mut facet = c.facets()[0].clone();
     facet.impact = Impact::SingleOrMultiBeat;
@@ -280,7 +328,7 @@ fn core_counterpart_weights_give_sister_and_player_25_percent_each_when_five_plu
         target: Target::SceneParticipant,
     }];
 
-    // Named = 5 with both paired sister and player present: 25% sister + 25% player + 50% others.
+    // Named = 5 with both paired partner and player present: 25% partner + 25% player + 50% others.
     let pool_five: Vec<_> = ["巧克力", "香草", "红豆", "椰子", "枫"]
         .into_iter()
         .map(|name| eligible(name, true))
@@ -318,7 +366,7 @@ fn core_counterpart_weights_give_sister_and_player_25_percent_each_when_five_plu
         );
     }
 
-    // Single core partner (草莓 has no paired sister, SceneParticipant adds player): 25% + 75%.
+    // Single core partner (草莓 has no paired partner, SceneParticipant adds player): 25% + 75%.
     facet.profiles[0].required = true;
     let pool_single_core: Vec<_> = ["草莓", "巧克力", "香草", "红豆", "椰子"]
         .into_iter()

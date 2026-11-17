@@ -2,6 +2,8 @@
 use crate::components::error::Error;
 use crate::components::error::Result;
 mod candidates;
+mod counterpart_selection;
+pub use counterpart_selection::{CounterpartSelection, CounterpartSelectionConfig};
 pub mod events;
 pub use candidates::Candidate;
 pub mod activity;
@@ -37,6 +39,7 @@ impl CastSizeWeights {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InterventionConfig {
+    pub counterpart_selection: CounterpartSelectionConfig,
     pub activity_coupling: ActivityCouplingConfig,
     /// Actual appearance feedback for dramatic casting.
     pub diversity: DiversityConfig,
@@ -860,6 +863,18 @@ mod tests {
                 trace["casting"]["draws"][0]["actor_weights"],
                 serde_json::json!([1000, 1000, 1000])
             );
+            assert_eq!(trace["counterpart_selection"]["mode"], "uniform");
+            assert_eq!(trace["counterpart_weights"].as_array().unwrap().len(), 1);
+            let weights = &trace["counterpart_weights"][0];
+            assert_eq!(weights["bias_applied"], false);
+            assert_eq!(
+                weights["targets"].as_array().unwrap().len(),
+                weights["weight_sources"].as_array().unwrap().len()
+            );
+            assert_eq!(
+                weights["base_weights"].as_array().unwrap().len(),
+                weights["weights"].as_array().unwrap().len()
+            );
         }
         assert_eq!(drawn, actors.iter().cloned().collect());
     }
@@ -1144,6 +1159,10 @@ mod tests {
         for seed in 0..100 {
             assert_eq!(
                 crate::components::planning::drama::realization::sample(
+                    &c.intervention()
+                        .counterpart_selection
+                        .check(&actors)
+                        .unwrap(),
                     &c.facets()[0],
                     "a",
                     &a.eligibility
@@ -1236,6 +1255,7 @@ mod tests {
             },
             fixture_creative_config(),
             InterventionConfig {
+                counterpart_selection: CounterpartSelectionConfig::Uniform {},
                 activity_coupling: ActivityCouplingConfig {
                     enabled: false,
                     instructions: "fixture coupling instructions".into(),

@@ -382,6 +382,8 @@ fn ordinary_config() -> CheckedPlanningConfig {
         },
         fixture_creative_config(),
         InterventionConfig {
+            counterpart_selection:
+                crate::components::planning::drama::CounterpartSelectionConfig::Uniform {},
             activity_coupling: ActivityCouplingConfig {
                 enabled: false,
                 instructions: "fixture coupling".into(),

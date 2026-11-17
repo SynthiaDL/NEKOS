@@ -1200,6 +1200,13 @@ fn debug_state_and_config_and_planning_render_details() {
             },
         }],
         drama_enabled: true,
+        counterpart_selection: Some(
+            nekos::components::planning::drama::CounterpartSelectionConfig::CorePartnerBias {
+                partner_pairs: vec![["甲".into(), "乙".into()]],
+                include_player: true,
+                core_share: 0.25,
+            },
+        ),
         facet_comedy: Some(nekos::orchestrator::DebugFacetComedyConfig {
             enabled: true,
             probability: 0.25,
@@ -1248,6 +1255,8 @@ fn debug_state_and_config_and_planning_render_details() {
     render_config(&mut config_out, &config).unwrap();
     let config_str = String::from_utf8(config_out).unwrap();
     for expected in [
+        "对象采样: core_partner_bias，每个核心对象占命名权重=0.25，包含当前玩家=true",
+        "采样搭档: 甲↔乙",
         "正文初稿模型: backend_w:model_w",
         "正文返修模型: backend_rw:model_rw",
         "终验模型: backend_v:model_v",
@@ -1510,12 +1519,43 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             request_attempts: 1,
             retry_wait_ms: 0,
         },
+        nekos_contracts::persistence::GenerationStage {
+            attempt_id: "att-env-1".into(), stage_index: 2, stage: "drama_draw".into(),
+            backend: "local".into(), model: "local".into(),
+            input: Some("counterpart-input-marker".into()),
+            output: serde_json::json!({
+                "counterpart_selection": {"mode":"core_partner_bias", "partner_pairs":[["甲","乙"]], "include_player":true, "core_share":0.25},
+                "counterpart_weights":[{"actor":"甲", "targets":["乙","会话玩家",null], "weight_sources":["configured_partner","current_player","solo"], "bias_applied":false,"base_weights":[1,1,1],"busy_multipliers":[200,1000,1000],"weights":[200,1000,1000]}]
+            }).to_string(),
+            usage: Usage::ZERO, duration_ms: 0, request_attempts: 0, retry_wait_ms: 0,
+        },
     ];
     let mut attempt_out = Vec::new();
     super::terminal::render_attempt(&mut attempt_out, &attempt, &stages, false).unwrap();
     let attempt_str = String::from_utf8(attempt_out).unwrap();
     assert!(attempt_str.contains("[外生环境门控]"), "{attempt_str}");
     assert!(attempt_str.contains("[外生环境候选构思]"), "{attempt_str}");
+    for expected in [
+        "对象采样策略",
+        "对象抽签权重",
+        "配置搭档",
+        "当前会话玩家",
+        "忙碌折算前权重",
+        "忙碌倍率（千分比）",
+    ] {
+        assert!(
+            attempt_str.contains(expected),
+            "missing {expected}: {attempt_str}"
+        );
+    }
+    assert!(!attempt_str.contains("counterpart-input-marker"));
+    let mut with_input = Vec::new();
+    super::terminal::render_attempt(&mut with_input, &attempt, &stages, true).unwrap();
+    assert!(
+        String::from_utf8(with_input)
+            .unwrap()
+            .contains("counterpart-input-marker")
+    );
 }
 
 #[test]

@@ -44,6 +44,7 @@ pub struct DramaConfig<State = nekos_contracts::state::Unchecked> {
 #[derive(Debug, Clone)]
 pub struct ConfigChecked {
     characters: Box<[String]>,
+    counterpart_selection: super::CounterpartSelection,
 }
 impl<State> Serialize for DramaConfig<State> {
     fn serialize<S: serde::Serializer>(
@@ -114,6 +115,10 @@ impl DramaConfig<ConfigChecked> {
             config: self.config,
             state: nekos_contracts::state::Unchecked,
         }
+    }
+
+    pub fn counterpart_selection(&self) -> &super::CounterpartSelection {
+        &self.state.counterpart_selection
     }
 
     pub fn characters(&self) -> &[String] {
@@ -197,10 +202,16 @@ impl DramaConfig {
             return Err(invalid("characters require unique nonempty names"));
         }
         self.config.validate(characters)?;
+        let counterpart_selection = self
+            .config
+            .intervention
+            .counterpart_selection
+            .check(characters)?;
         Ok(DramaConfig {
             config: self.config,
             state: ConfigChecked {
                 characters: characters.into(),
+                counterpart_selection,
             },
         })
     }

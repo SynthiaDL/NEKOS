@@ -717,6 +717,9 @@ fn print_stage_detail(
     }
     if stage.stage == "drama_draw" {
         writeln!(out, "[本地戏剧抽签诊断]")?;
+        if let Ok(trace) = serde_json::from_str::<serde_json::Value>(&stage.output) {
+            write!(out, "{}", super::drama_debug::counterpart_summary(&trace))?;
+        }
     } else if stage.stage == "relationship_draw" {
         writeln!(out, "[本地关系机会抽签诊断]")?;
     } else if stage.stage == "proposal_rejections" {
@@ -907,6 +910,31 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
         "规划器: 启用={}, Drama启用={}",
         config.planner_enabled, config.drama_enabled
     )?;
+    if let Some(policy) = &config.counterpart_selection {
+        use nekos::components::planning::drama::CounterpartSelectionConfig;
+        match policy {
+            CounterpartSelectionConfig::Uniform {} => writeln!(out, "对象采样: uniform（等权）")?,
+            CounterpartSelectionConfig::CorePartnerBias {
+                partner_pairs,
+                include_player,
+                core_share,
+            } => {
+                writeln!(
+                    out,
+                    "对象采样: core_partner_bias，每个核心对象占命名权重={core_share}，包含当前玩家={include_player}"
+                )?;
+                writeln!(
+                    out,
+                    "采样搭档: {}",
+                    partner_pairs
+                        .iter()
+                        .map(|[a, b]| format!("{a}↔{b}"))
+                        .collect::<Vec<_>>()
+                        .join("、")
+                )?;
+            }
+        }
+    }
     if config.planner_enabled {
         writeln!(out, "规划任务绑定:")?;
         for task in &config.planning_tasks {

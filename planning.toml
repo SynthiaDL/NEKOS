@@ -1,4 +1,4 @@
-version = 8
+version = 9
 
 [planner]
 enabled = true
@@ -41,6 +41,12 @@ cast_size_weights = { single = 1, pair = 2, trio = 1 }
 cooldown_turns = 0
 max_direction_actors = 4
 sampling_seed = "branch"
+
+[drama_designer.intervention.counterpart_selection]
+mode = "core_partner_bias"
+partner_pairs = [["巧克力", "香草"], ["红豆", "椰子"], ["枫", "桂"]]
+include_player = true
+core_share = 0.25
 
 [drama_designer.intervention.activity_coupling]
 enabled = true

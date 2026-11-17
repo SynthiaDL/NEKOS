@@ -224,6 +224,8 @@ impl DramaState {
                 self.allocation_budget(config).remaining(),
             ) {
                 trace.casting = Some(casting);
+                trace.counterpart_selection =
+                    Some(config.intervention().counterpart_selection.clone());
                 let mut prepared_slots = Vec::new();
                 let mut kept_in_scene = Vec::new();
                 for s in slots {
@@ -248,6 +250,7 @@ impl DramaState {
                     let busy = self.partner_weights(config, &local, at, &s.actor, player);
                     let Some(realization) =
                         crate::components::planning::drama::realization::prepare_slot(
+                            config.counterpart_selection(),
                             &s.facet,
                             &s.actor,
                             &local,
@@ -260,6 +263,15 @@ impl DramaState {
                         kept_in_scene.push(s.actor);
                         continue;
                     };
+                    trace
+                        .counterpart_weights
+                        .push(super::realization::weights_trace(
+                            config.counterpart_selection(),
+                            &s.actor,
+                            player,
+                            &realization,
+                            &busy,
+                        ));
                     let comedy_eligible = s.facet.comedy_eligible;
                     prepared_slots.push(super::PendingOrdinarySlot {
                         actor: s.actor,

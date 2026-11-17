@@ -780,6 +780,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 })
                 .collect(),
             drama_enabled: self.planner.as_ref().is_some_and(|p| p.drama().is_some()),
+            counterpart_selection: self
+                .planner
+                .as_ref()
+                .and_then(|p| p.drama())
+                .map(|d| d.intervention().counterpart_selection.clone()),
             facet_comedy: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
                 let ed = d.event_designer();
                 DebugFacetComedyConfig {
@@ -949,6 +954,8 @@ pub struct DebugConfigInfo {
     pub planner_enabled: bool,
     pub planning_tasks: Vec<DebugTaskBinding>,
     pub drama_enabled: bool,
+    pub counterpart_selection:
+        Option<crate::components::planning::drama::CounterpartSelectionConfig>,
     pub facet_comedy: Option<DebugFacetComedyConfig>,
     pub reactive_comedy: Option<DebugReactiveComedyConfig>,
     pub comedy_escalation: Option<DebugComedyEscalationConfig>,

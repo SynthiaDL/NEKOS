@@ -25,6 +25,10 @@ pub(super) struct DramaTrace {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub casting: Option<CastingTrace>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub counterpart_selection: Option<super::CounterpartSelectionConfig>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub counterpart_weights: Vec<CounterpartWeightsTrace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub kept_in_scene: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub characterizations: Option<Vec<crate::components::planning::characterization::DrawTrace>>,
@@ -109,6 +113,8 @@ impl DramaTrace {
             filtered_eligibility: None,
             diversity_weights: None,
             casting: None,
+            counterpart_selection: None,
+            counterpart_weights: Vec::new(),
             kept_in_scene: None,
             characterizations: None,
             realizations: None,
@@ -118,4 +124,15 @@ impl DramaTrace {
             cooldown_after: state.cooldown_remaining,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct CounterpartWeightsTrace {
+    pub actor: String,
+    pub targets: Vec<Option<String>>,
+    pub weight_sources: Vec<super::realization::CounterpartWeightSource>,
+    pub bias_applied: bool,
+    pub base_weights: Vec<u64>,
+    pub busy_multipliers: Vec<u64>,
+    pub weights: Vec<u64>,
 }

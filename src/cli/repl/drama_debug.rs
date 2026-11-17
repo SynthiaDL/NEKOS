@@ -101,6 +101,16 @@ fn label(key: &str) -> &str {
         "activity_coupling" => "活动耦合",
         "current_step" => "当前步骤",
         "strong_coupling" => "强耦合",
+        "counterpart_selection" => "对象采样策略",
+        "counterpart_weights" => "对象抽签权重",
+        "weight_sources" => "核心资格来源（不表示本轮一定加权）",
+        "base_weights" => "忙碌折算前权重",
+        "busy_multipliers" => "忙碌倍率（千分比）",
+        "bias_applied" => "已应用核心占比",
+        "targets" => "对象候选（空值为独自表现）",
+        "partner_pairs" => "采样搭档配对",
+        "include_player" => "包含当前玩家",
+        "core_share" => "每个核心对象的命名权重占比",
         "casting" => "人物与侧面抽选",
         "draws" => "抽选步骤",
         "cast_size_roll" => "人数骰点",
@@ -126,7 +136,7 @@ fn label(key: &str) -> &str {
         "created_turn" => "创建轮次",
         "created_at" => "创建时间",
         "opening" => "喜剧包袱核",
-        "mode" => "节拍模式",
+        "mode" => "模式",
         "setup" => "触发由头",
         "comic_mechanism" => "喜剧机制",
         "foil_or_ally" => "接招/帮腔",
@@ -222,6 +232,12 @@ fn translated(value: &str) -> &str {
         "everyday" => "日常分化",
         "offbeat" => "罕见反常",
         "gate_rejected" => "门控静默",
+        "configured_partner" => "配置搭档",
+        "current_player" => "当前会话玩家",
+        "ordinary" => "普通对象",
+        "solo" => "独自表现",
+        "core_partner_bias" => "核心对象占比",
+        "uniform" => "等权",
         "environment intervention takes priority" => "环境变数优先",
         _ => value,
     }
@@ -229,6 +245,7 @@ fn translated(value: &str) -> &str {
 
 fn scalar<'a>(value: &'a Value, key: &str) -> std::borrow::Cow<'a, str> {
     match value {
+        Value::Null if key == "targets" => "独自表现".into(),
         Value::Null => "未记录".into(),
         Value::String(s)
             if matches!(
@@ -242,6 +259,8 @@ fn scalar<'a>(value: &'a Value, key: &str) -> std::borrow::Cow<'a, str> {
                     | "persona_facets"
                     | "trigger_kind"
                     | "departure_tier"
+                    | "weight_sources"
+                    | "mode"
             ) =>
         {
             translated(s).into()
@@ -967,4 +986,15 @@ mod tests {
         assert!(shown.contains("状态：已失效"));
         assert!(shown.contains("十二点叫醒"));
     }
+}
+
+/// Chinese explanation shared by attempt diagnostics; raw JSON remains available below it.
+pub(super) fn counterpart_summary(trace: &Value) -> String {
+    let mut out = String::new();
+    for key in ["counterpart_selection", "counterpart_weights"] {
+        if !trace[key].is_null() {
+            tree(&mut out, key, &trace[key], 0);
+        }
+    }
+    out
 }

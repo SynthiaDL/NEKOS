@@ -21,7 +21,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 | 契约 | 当前版本 |
 | --- | --- |
 | `runtime.toml` | 11 |
-| `planning.toml` | 8 |
+| `planning.toml` | 9 |
 | `writing.toml` | 3 |
 | `review.toml` | 5 |
 | `options.toml` | 1 |
@@ -86,6 +86,8 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 runtime v10 → v11、planning v7 → v8：[runtime.toml](../../runtime.toml) 升至 `version = 11`，在 `[planning]` 下新增独立的 `[planning.environment_gate]` 与 `[planning.environment_design]` 模型绑定；[planning.toml](../../planning.toml) 升至 `version = 8`，在 `[planner.instructions_files]` 与 `[planner.input_windows]` 新增 `environment_gate`，并在 `[drama_designer.event_designer]` 下新增独立的 `environment` 配置表（`enabled`、`entry_probability`、`offbeat_probability`、`turn_pressure`、`minute_cap`、`minutes_per_pressure`、`probability_divisor`、`cooldown_turns`、`dedup_window`、`candidate_count >= 1`、`recent_events`、`history_window`、`timeout_seconds >= 1`、`instructions_files`，启用 `deny_unknown_fields`）。其中 `entry_probability` 与 `offbeat_probability` 须为 `[0, 1]` 内有限浮点数，`turn_pressure >= 0.0`、`minute_cap >= 0.0`、`minutes_per_pressure > 0.0`、`probability_divisor > 0.0`、`dedup_window >= 1`。当 `drama_designer.enabled = false` 或 `event_designer.environment.enabled = false` 时，启动仍完整校验 `planning.toml` 字段与指令文件存在性，但不检查、不装配 `environment_gate` 与 `environment_design` 的客户端及凭据；旧 `runtime v10` 与 `planning v7` 明确报错拒绝。
 
+planning v8 → v9：在 `[drama_designer.intervention.counterpart_selection]` 显式选择 `mode = "uniform"` 或 `mode = "core_partner_bias"`。`uniform` 只有 `mode`，拒绝其他模式的字段；`core_partner_bias` 必填 `partner_pairs`（每项恰好两个规划名册内人物）、`include_player` 与 `core_share`，均不继承或补值。配对不允许自配对、重复（包括反向重复）或一个人物拥有多个搭档；空配对表合法，表示不指定 NPC 核心对象。`core_share` 是有限的严格 `(0, 0.5)` 小数，最多六位小数；加载时转成约分整数比例并检查名册规模下包含千分比忙碌折算的最坏抽签总权重可由 `u64` 表示。禁用 Drama 也校验这些纯策略字段及名册约束，但仍不加载其目录或指令资源。启用时，`DramaConfig::check` 在名册边界建立不可变双向查询，运行时不再按人物名匹配；配对仅影响对象采样，不表达姐妹等人物关系。推荐配对和值只在 [planning.toml](../../planning.toml) 维护。旧版本、缺失新策略或模式不适用的字段明确拒绝；不自动迁移。概率公式、等权边界与玩家来源见[普通选角](../behavior/planning-and-casting.md)。
+
 迁移 review v4 至 v5：v4 要求每项 Review 功能（`[verification]`、`[revision_continuity]`、`[[audits]]`、`[repetition]`、`[[expression_tasks]]`）在 `instructions_files` 之外另设 `question_file`，该文件作为 `StructuredRequest.developer_instructions` 单独发送。v5 删除 `question_file` 与该请求字段：每项功能只有一份 `instructions_files` 所得的 `instructions`，本次专项检查并入该功能自己的 prompt 末尾（`prompts/review/<function>.md`，各功能仍独立声明、不共享 Review 基础 prompt，仅 `prompts/nekopara-shared-sequence-guide.md` 作为领域共同来源被显式引用）。`question_file` 或 v4 版本号一律被拒绝，不做兼容读取。各 backend 不再发送独立的开发者消息：Responses 与 Chat Completions 请求只含 `instructions`/system 与用户输入，Gemini 的 `systemInstruction` 直接取 `instructions`，CLI 类 backend 的指令拼接不再包含该段，`codex-app-server` 的 `developerInstructions` 固定为 `Return only the structured result. No tools.`；前缀缓存与会话指纹、expression task 缓存身份相应不再包含 question。
 
 该合并以 `codex-app-server`（`gpt-6.1-sol`，`reasoning_effort = "medium"`、`thinking = "backend"`）做过单因素 A/B：分离（`instructions` + 开发者消息）与合并（`instructions + "\n\n" + question`，开发者消息为空）使用相同 wire 输入与 schema，覆盖 8 项 Review 功能的真实通过/失败案例，其中 5 个失败案例各重复 3 次，共 26 对。布尔判定一致 23/26（88.5%），`continuity_reality` 的 `elapsed_minutes` 4/4 一致，`proposal_rejections` 20/20 一致；输入 token 完全相同，平均延迟 13.6 s 对 13.2 s。3 对分歧出现在 `provenance_authority`（A、B 各为 2/3 判失败，对称）与 `interaction_continuity`（A 3/3、B 2/3）两个本身边界性的失败案例，未见阈值系统性漂移。样本小、仅覆盖该 backend/模型，不足以证明其他 backend 上等价；`interaction_continuity` 的 B 侧漏判（1/3）属尚未排除的风险，若后续实测有系统性漏判再调整该 prompt。
@@ -136,7 +138,7 @@ Draft 与 revision 可使用不同模型。跨模型时，仅以可见文本传�
 
 规划执行入口接收不可变的 `CheckedPlanningConfig`，它一起保存规划设置及可选的 `DramaConfig<ConfigChecked>`。`PlanningConfigFile::resolve_checked` 在文件加载边界检查名册、独立输入窗口、Drama 配对和所有启用任务的指令存在性；`WorldPlanningSession::new` 不再每轮检查这些静态条件，也不接受另一份可任意替换的指令表。角色占位符仍按当前会话在请求准备时渲染。需要独立编辑规划输入的工具使用原始配置加载接口，编辑后通过 `CheckedPlanningConfig::new` 重新检查。`DramaConfig` 直接拥有私有配置数据，`ConfigChecked` 独立拥有验证所绑定的人物名单，通过 getter 提供不可变借用；`CheckedPlanningConfig` 长期持有已检查配置，每轮 `WorldPlanningSession` 借用其中的 Drama 配置。需要独立副本时显式深克隆；编辑先消费为 `Unchecked`，重新 `check()` 才能取得人物名册证明，编辑副本不影响原配置。通用状态转换与不可变性约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
 
-运行态 Rust 名称与外部配置文件字段在当前版本（runtime v11、planning v8、writing v3、review v5）及 options v1 保持明确对应：如 `BackendSettings::OpenRouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`，`max_output_tokens = "unlimited"` 解析为 `None` 并在所有 HTTP provider 请求中省略输出上限字段；完整示例继续是所有值的权威来源。
+运行态 Rust 名称与外部配置文件字段在当前版本（runtime v11、planning v9、writing v3、review v5）及 options v1 保持明确对应：如 `BackendSettings::OpenRouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`，`max_output_tokens = "unlimited"` 解析为 `None` 并在所有 HTTP provider 请求中省略输出上限字段；完整示例继续是所有值的权威来源。
 
 
 Writing、Review 与 workflow 的原始配置分别经 `check()` 转为 `CheckedWritingConfig`、`CheckedReviewConfig` 与 `CheckedWorkflowConfig`；文件加载器直接返回相应的已检查形式。它们私有保存配置，只允许只读访问，不实现 `Deserialize` 或可变解引用；需要修改时消费为 `into_unchecked()`，改动后重新检查。启动聚合与执行管线继续使用这些已检查值，不重复验证写作指令、审校问题与窗口、表达任务参数或返修预算。Review 在配置边界依据显式 `AuditTask::Continuity` 绑定唯一审校位置，完整且有序的审校结果按该绑定取时间，不每轮重新扫描或检查数量；经过时间的模型值仍按结果契约校验。表达任务配置由 CheckedReviewConfig 的不可变边界持有；识别来源指纹与标签缓存的约束见[表达控制](../behavior/expression-controls.md)。

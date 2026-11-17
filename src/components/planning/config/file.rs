@@ -77,11 +77,21 @@ struct RawDrama {
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 8 {
+        if file.version != 9 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v8 is supported",
+                "unsupported planning config version {}; only v9 is supported",
                 file.version
             )));
+        }
+        // Disabled Drama skips resource loading, but explicit policy mistakes still fail at startup.
+        if !file.drama_designer.enabled {
+            file.drama_designer
+                .intervention
+                .counterpart_selection
+                .check(&file.planner.characters)
+                .map_err(|error| {
+                    Error::from(error).at_field("drama_designer.intervention.counterpart_selection")
+                })?;
         }
         Ok(file)
     }
@@ -414,6 +424,7 @@ struct RawCoupling {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawIntervention {
+    counterpart_selection: crate::components::planning::drama::CounterpartSelectionConfig,
     activity_coupling: RawCoupling,
     diversity: crate::components::planning::drama::DiversityConfig,
     cooldown_turns: usize,
@@ -435,6 +446,7 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
         Some(v.sampling_seed)
     };
     let intervention = crate::components::planning::drama::InterventionConfig {
+        counterpart_selection: v.counterpart_selection,
         activity_coupling: crate::components::planning::drama::ActivityCouplingConfig {
             enabled: v.activity_coupling.enabled,
             strong_coupling_allowed_facets: v.activity_coupling.strong_coupling_allowed_facets,

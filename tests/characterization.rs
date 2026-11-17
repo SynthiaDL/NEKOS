@@ -129,7 +129,19 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
             present: false,
         })
         .collect();
+    let policy = nekos::components::planning::config::file::PlanningConfigFile::load(
+        std::path::Path::new("planning.toml"),
+    )
+    .unwrap()
+    .resolve_checked(std::path::Path::new("."))
+    .unwrap()
+    .unwrap()
+    .drama()
+    .unwrap()
+    .counterpart_selection()
+    .clone();
     let stream = nekos::components::planning::drama::realization::sample(
+        &policy,
         &full_facet,
         &before.actor,
         &eligible
@@ -146,6 +158,7 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
     assert_eq!(ss[0].realization, before.realization);
     assert_eq!(
         nekos::components::planning::drama::realization::sample(
+            &policy,
             &full_facet,
             &before.actor,
             &eligible
@@ -336,6 +349,8 @@ fn configured_catalog_validates_even_when_disabled_and_rejects_unknown_facet_or_
 #[test]
 fn ordinary_allocations_wait_for_post_draw_characterizations() {
     let mut cfg = config();
+    cfg.intervention_mut().counterpart_selection =
+        nekos::components::planning::drama::CounterpartSelectionConfig::Uniform {};
     cfg.intervention_mut().activity_coupling.enabled = false;
     cfg.facets_mut().retain(|f| f.id == "azuki_1");
     for f in cfg.facets_mut() {
@@ -639,7 +654,7 @@ fn run_two_phase_round(
 }
 
 fn two_phase_settings(
-    drama: nekos::components::planning::drama::DramaConfig,
+    mut drama: nekos::components::planning::drama::DramaConfig,
     chars: &[String],
 ) -> nekos::components::planning::config::CheckedPlanningConfig {
     let runtime_fixture = crate::common::RuntimeFixture::new();
@@ -647,6 +662,9 @@ fn two_phase_settings(
         crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let mut planning = base.planner.take().unwrap();
     planning.characters = chars.to_vec();
+    // These reduced-roster fixtures exercise characterizations with equal small-pool weights.
+    drama.intervention_mut().counterpart_selection =
+        nekos::components::planning::drama::CounterpartSelectionConfig::Uniform {};
     planning.relationships.enabled = false;
     planning.relationships.groups.clear();
     planning.relationships.candidates.clear();
@@ -972,6 +990,8 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
 
     let chars = vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()];
     let mut drama = config();
+    drama.intervention_mut().counterpart_selection =
+        nekos::components::planning::drama::CounterpartSelectionConfig::Uniform {};
     drama.intervention_mut().activity_coupling.enabled = false;
     drama.facets_mut().retain(|f| f.id == "chocola_1");
     drama.facets_mut()[0].profiles = vec![Profile {

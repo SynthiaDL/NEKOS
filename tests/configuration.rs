@@ -786,7 +786,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &source.replacen("version = 8", "version = 7", 1),
+            &source.replacen("version = 9", "version = 7", 1),
             Path::new("."),
             &runtime_fixture
         )
@@ -1800,7 +1800,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 8", "version = 7", 1);
+    let obsolete_planning = planning_source.replacen("version = 9", "version = 7", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -1918,7 +1918,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 8", "version = 7", 1);
+    let obsolete_planning = planning_source.replacen("version = 9", "version = 7", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -2031,4 +2031,65 @@ fn startup_fixture_conversion_preserves_explicit_capability_switches() {
         relationship_enabled
     );
     assert_eq!(roundtrip.options().enabled, options_enabled);
+}
+
+#[test]
+fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs() {
+    use nekos::components::planning::config::file::PlanningConfigFile;
+    let source = include_str!("../planning.toml");
+    let resolve = |source: &str| {
+        PlanningConfigFile::parse(source).and_then(|file| file.resolve_checked(Path::new(".")))
+    };
+    assert!(resolve(source).is_ok());
+    for version in [0, 7, 8] {
+        assert!(
+            resolve(&source.replacen("version = 9", &format!("version = {version}"), 1)).is_err()
+        );
+    }
+    for (from, to) in [
+        ("core_share = 0.25\n", ""),
+        ("include_player = true\n", ""),
+        ("mode = \"core_partner_bias\"", "mode = \"uniform\""),
+        ("core_share = 0.25", "core_share = 0.5"),
+        ("core_share = 0.25", "core_share = 1e-16"),
+        ("[\"巧克力\", \"香草\"]", "[\"巧克力\", \"未知人物\"]"),
+        ("[\"巧克力\", \"香草\"]", "[\"巧克力\", \"巧克力\"]"),
+        ("[\"红豆\", \"椰子\"]", "[\"香草\", \"巧克力\"]"),
+        ("[\"红豆\", \"椰子\"]", "[\"巧克力\", \"椰子\"]"),
+    ] {
+        let modified = source.replacen(from, to, 1);
+        assert_ne!(modified, source);
+        assert!(resolve(&modified).is_err(), "{from} -> {to}");
+    }
+    let disabled = source.replacen(
+        "[drama_designer]\nenabled = true",
+        "[drama_designer]\nenabled = false",
+        1,
+    );
+    assert!(resolve(&disabled).unwrap().unwrap().drama().is_none());
+    for invalid in [
+        disabled.replacen("core_share = 0.25", "core_share = 0.0", 1),
+        disabled.replacen("[\"巧克力\", \"香草\"]", "[\"巧克力\", \"不存在\"]", 1),
+    ] {
+        assert!(resolve(&invalid).is_err());
+    }
+    let start = source
+        .find("[drama_designer.intervention.counterpart_selection]")
+        .unwrap();
+    let end = start + source[start + 1..].find("\n[").unwrap() + 1;
+    let uniform = format!(
+        "{}[drama_designer.intervention.counterpart_selection]\nmode = \"uniform\"\n{}",
+        &source[..start],
+        &source[end..]
+    );
+    let resolved = resolve(&uniform).unwrap().unwrap();
+    assert!(matches!(
+        resolved
+            .drama()
+            .unwrap()
+            .intervention()
+            .counterpart_selection,
+        nekos::components::planning::drama::CounterpartSelectionConfig::Uniform {}
+    ));
+    assert!(resolve(&format!("{}{}", &source[..start], &source[end..])).is_err());
 }
