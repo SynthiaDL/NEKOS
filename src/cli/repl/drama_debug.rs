@@ -2,6 +2,7 @@
 use nekos::Result;
 use nekos::components::planning::drama::Direction;
 use nekos::components::planning::drama::DramaState;
+use nekos::components::planning::drama::events::EventStatus;
 use nekos::components::planning::drama::events::Hook;
 use nekos::components::planning::drama::events::HookStatus;
 use serde_json::{Value, json};
@@ -385,6 +386,23 @@ fn summary(s: &DramaState, turn: usize) -> Result<String> {
             e.player_dependency.as_deref().unwrap_or("无"),
             2,
         );
+    }
+    out.push_str("\n实际事件（已结束统计）\n");
+    for &status in EventStatus::VARIANTS {
+        if !status.is_open() {
+            let count = s
+                .creative
+                .events
+                .iter()
+                .filter(|e| e.status == status)
+                .count();
+            field(
+                &mut out,
+                translated(serde_json::to_value(status)?.as_str().unwrap_or("")),
+                &count.to_string(),
+                1,
+            );
+        }
     }
     out.push_str("\n伏笔\n");
     for &status in HookStatus::VARIANTS {
@@ -788,5 +806,29 @@ mod tests {
         field(&mut out, "说明", &"长内容".repeat(80), 1);
         assert!(out.lines().count() > 2);
         assert!(out.lines().skip(1).all(|line| line.starts_with("    ")));
+    }
+
+    #[test]
+    fn invalidated_event_renders_chinese_in_summary_and_detail() {
+        let mut s = fixture();
+        s.creative.events.push(ActualEvent {
+            id: "e18".into(),
+            source_direction: None,
+            actors: vec!["香草".into()],
+            cause: "午睡".into(),
+            matter: "十二点叫醒".into(),
+            changes: vec!["已到下午且自行醒来".into()],
+            unresolved: vec![],
+            player_dependency: None,
+            status: EventStatus::Invalidated,
+            evidence: vec![],
+        });
+        let text = format(Some(&s), 24, None).unwrap();
+        assert!(text.contains("实际事件（已结束统计）"));
+        assert!(text.contains("已失效：1"));
+        assert!(!text.contains("e18：已失效"));
+        let shown = detail(&s, "e18").unwrap();
+        assert!(shown.contains("状态：已失效"));
+        assert!(shown.contains("十二点叫醒"));
     }
 }

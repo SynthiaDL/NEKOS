@@ -20,7 +20,7 @@ Persona、Characterizations 的输入只包含已提交回合；首轮同样不�
 
 方向是尚待 Writer 演出的创作提案，不是已发生事实。实际事件依据已提交终稿识别；方向没有演出不能直接记为人物已经做过。方向实际演出后转入历史记账，不再作为持续强调，不等待目标满足或全部对象参与。逐项 realized 仍按实际参与核对，不把请求当作对象已配合；未落实项与来源证据保留。single_beat 沿用一次性强调到期规则，退出标为 superseded，不冒充实际落实；multi_beat 未演出提案继续待处理或按真实原因中止。一个 NPC 至多属于一个尚待处理的 live direction，包括作为必要 counterpart 的占位；方向人数受配置上限约束。
 
-当前方向反馈仅接受 pending、completed、interrupted；actual event 仍使用自身的 active/waiting/paused 等状态。方向 evidence 的 turn 表示实际已演出的侧面依据，realized 独立说明指定对象及 required 条件是否满足。已演出但对象未参与可记录 realized=false 并交接归档，不以完成提案伪造对象配合；无实际表现依据的 completed 拒绝。历史方向状态仅在存档中保留，模型输出不走历史兼容映射。
+当前方向反馈仅接受 pending、completed、interrupted；actual event 使用自身的 open（active/paused/waiting）与 closed（completed/interrupted/invalidated）状态。方向 evidence 的 turn 表示实际已演出的侧面依据，realized 独立说明指定对象及 required 条件是否满足。已演出但对象未参与可记录 realized=false 并交接归档，不以完成提案伪造对象配合；无实际表现依据的 completed 拒绝。历史方向状态仅在存档中保留，模型输出不走历史兼容映射。
 
 在场、是否可转换活动或离场、具体玩家互动和现有义务共同决定合法选角。方向和活跃 facet 不再产生整个人物硬保护；目录不含 planner_interruptible，运行态不维护 protected_actors。Persona 的 active_facets 仅保留当前驱动侧面的事实诊断，不参与选角保护或表现计数；实际表现计数仍消费 appearances。事实连续性及本轮 required_actors 仍由当前互动契约保障。方向占用的释放在临时推进中准备，只有终稿提交才生效。
 
@@ -100,11 +100,11 @@ Interaction 只识别实际进行中的具体直接互动、场合、合理持�
 
 ## Creative 与提交
 
-伏笔进入 Invalidated 必须提供当前分支已提交证据；缺失或越界证据会被拒绝，原临时状态保持不变。
+实际事件与伏笔进入 `Invalidated` 或任何状态变更必须提供当前分支已提交证据；缺失或越界证据会被拒绝，原临时状态保持不变。实际事件的三种关闭状态正交区分：`completed` 表示具体事项兑现或自洽互动自然收束，`interrupted` 表示被明确拒绝、冲突或外部打断中途截断，`invalidated` 表示已提交事实（时间推移、阶段转换或场景分离）使原前提或机会窗口自然消解/过期。任何已关闭事件（`!status.is_open()`）在新建或更新时均须保持 `player_dependency = None`，且不可重开或改写。
 
 Creative 包含 facet 喜剧引子、为新关闭实际事件生成的 setups、已有 hook 的 payoff。Setups 和 comedy/payoff 可基于同一设计前状态并发，但新 hooks 不能在同批立即被选择 payoff。强活动耦合可限制本轮 facet 池并推迟 creative，已有事实仍保留。
 
-Setups 的 `task` 是已结束且尚未尝试生成伏笔的完整事件清单，与用于创作参考的 `recent_events` 窗口无关。每个 task 事件必须恰好返回一项，无适合伏笔时显式给空 candidates；不允许遗漏旧的长期事件，也不为活跃事件临时新增条目。请求 schema 按该批次约束事件 ID 枚举、条目数量和每项候选上限；语义校验仍检查事件 ID 唯一且完整。覆盖错误分别列出 expected、missing、unexpected、duplicates；候选超限单独报告事件与数量，供既有协议纠错预算使用。该校验在任何伏笔或尝试标记写入前完成，不自动补齐漏项或吞掉多余条目，不增加模型调用预算。生产请求和独立 designer 工具共用 Planning 拥有的 schema 生成函数。
+Setups 的 `task` 是已结束且尚未尝试生成伏笔的 `Completed | Interrupted` 事件清单（`EventStatus::allows_setup_generation()`，不含 `Invalidated` 事件），与用于创作参考的 `recent_events` 窗口无关。每个 task 事件必须恰好返回一项，无适合伏笔时显式给空 candidates；不允许遗漏旧的长期事件，也不为活跃事件临时新增条目。请求 schema 按该批次约束事件 ID 枚举、条目数量和每项候选上限；语义校验仍检查事件 ID 唯一且完整。覆盖错误分别列出 expected、missing、unexpected、duplicates；候选超限单独报告事件与数量，供既有协议纠错预算使用。该校验在任何伏笔或尝试标记写入前完成，不自动补齐漏项或吞掉多余条目，不增加模型调用预算。生产请求和独立 designer 工具共用 Planning 拥有的 schema 生成函数。
 
 推进操作一次产出 `RoundDecision`。先应用方向提案 review，再更新活动许可；优先选择非强耦合且未禁止的 ready payoff，然后处理冷却递减、禁止、容量和普通抽签。只有实际进入普通抽签才增加压力；普通方向安装后重置压力与冷却。决定携带 setups 是否允许以及 comedy、payoff 或无创作的目标身份；创作模块不重算优先级。强耦合关闭 setups 和 comedy/payoff，角色化仍在选角后进行。Setups 与 comedy/payoff 基于同一批次准备，已有 hook 的选择在接受新 setups 前完成。
 

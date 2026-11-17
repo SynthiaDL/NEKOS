@@ -134,10 +134,15 @@ pub enum EventStatus {
     Waiting,
     Completed,
     Interrupted,
+    Invalidated,
 }
 impl EventStatus {
     pub fn is_open(self) -> bool {
         matches!(self, Self::Active | Self::Paused | Self::Waiting)
+    }
+
+    pub fn allows_setup_generation(self) -> bool {
+        matches!(self, Self::Completed | Self::Interrupted)
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -864,6 +869,9 @@ impl CreativeState {
                     "actual event needs actors, cause, concrete matter and evidence; waiting needs a concrete player dependency",
                 ));
             }
+            if !e.status.is_open() && e.player_dependency.is_some() {
+                return Err(invalid("closed actual event cannot have player_dependency"));
+            }
             for cite in &e.evidence {
                 cite.validate(committed)?;
             }
@@ -903,6 +911,9 @@ impl CreativeState {
             }
             if old != &merged && update.evidence.is_empty() {
                 return Err(invalid("changed actual event needs committed evidence"));
+            }
+            if !merged.status.is_open() && merged.player_dependency.is_some() {
+                return Err(invalid("closed actual event cannot have player_dependency"));
             }
             if merged.status == EventStatus::Waiting
                 && (merged.unresolved.is_empty()
@@ -1107,7 +1118,10 @@ impl CreativeState {
     pub fn closed_unattempted(&self) -> Vec<&ActualEvent> {
         self.events
             .iter()
-            .filter(|e| !e.status.is_open() && !self.setup_attempted_event_ids.contains(&e.id))
+            .filter(|e| {
+                e.status.allows_setup_generation()
+                    && !self.setup_attempted_event_ids.contains(&e.id)
+            })
             .collect()
     }
     pub fn recent(&self, limit: usize) -> Vec<&ActualEvent> {

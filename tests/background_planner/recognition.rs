@@ -247,7 +247,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
             .creative
             .recent(8)
             .len(),
-        5
+        6
     );
 }
 

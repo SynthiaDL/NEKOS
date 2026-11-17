@@ -299,3 +299,198 @@ fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
         )
         .unwrap();
 }
+
+#[test]
+fn invalidated_events_roundtrip_require_evidence_stay_closed_and_skip_setups() {
+    let invalidated = event(EventStatus::Invalidated);
+    let encoded = serde_json::to_value(&invalidated).unwrap();
+    assert_eq!(encoded["status"], "invalidated");
+    assert_eq!(
+        serde_json::from_value::<ActualEvent>(encoded).unwrap(),
+        invalidated
+    );
+    assert!(!EventStatus::Invalidated.is_open());
+    assert!(!EventStatus::Invalidated.allows_setup_generation());
+    assert!(EventStatus::Completed.allows_setup_generation());
+    assert!(EventStatus::Interrupted.allows_setup_generation());
+
+    let committed = vec![
+        (1, "wake me at noon"),
+        (2, "already 13:00 and she woke up"),
+    ];
+    let mut state = CreativeState::default();
+    let mut waiting = event(EventStatus::Waiting);
+    waiting.player_dependency = Some("player wakes her".into());
+    waiting.unresolved = vec!["wake at 12:00".into()];
+    state
+        .reconcile(
+            &FactReview {
+                events: vec![waiting.clone()],
+                ..Default::default()
+            },
+            &committed,
+            &["a".into()],
+            "2026-10-14T11:30:00Z",
+            2,
+        )
+        .unwrap();
+    let open_snapshot = state.clone();
+
+    // Transitioning to Invalidated without committed evidence fails.
+    let mut no_evidence = EventUpdate::from(waiting.clone());
+    no_evidence.status = EventStatus::Invalidated;
+    no_evidence.unresolved.clear();
+    no_evidence.player_dependency = None;
+    no_evidence.evidence.clear();
+    assert!(
+        state
+            .reconcile(
+                &FactReview {
+                    event_updates: vec![no_evidence],
+                    ..Default::default()
+                },
+                &committed,
+                &["a".into()],
+                "2026-10-14T13:00:00Z",
+                3,
+            )
+            .is_err()
+    );
+    assert_eq!(state, open_snapshot);
+
+    // Valid transition to Invalidated with committed evidence and cleared player_dependency.
+    let mut valid_invalidation = EventUpdate::from(waiting);
+    valid_invalidation.status = EventStatus::Invalidated;
+    valid_invalidation.changes = vec!["noon passed and she woke up".into()];
+    valid_invalidation.unresolved.clear();
+    valid_invalidation.player_dependency = None;
+    valid_invalidation.evidence = vec![citation(2)];
+    state
+        .reconcile(
+            &FactReview {
+                event_updates: vec![valid_invalidation],
+                ..Default::default()
+            },
+            &committed,
+            &["a".into()],
+            "2026-10-14T13:00:00Z",
+            3,
+        )
+        .unwrap();
+    assert_eq!(state.events[0].status, EventStatus::Invalidated);
+    assert!(state.events[0].player_dependency.is_none());
+    assert!(state.closed_unattempted().is_empty());
+
+    // Invalidated event cannot be reopened or rewritten.
+    let closed_snapshot = state.clone();
+    let mut reopen = EventUpdate::from(state.events[0].clone());
+    reopen.status = EventStatus::Active;
+    reopen.evidence = vec![citation(2)];
+    assert!(
+        state
+            .reconcile(
+                &FactReview {
+                    event_updates: vec![reopen],
+                    ..Default::default()
+                },
+                &committed,
+                &["a".into()],
+                "2026-10-14T13:00:00Z",
+                4,
+            )
+            .is_err()
+    );
+    assert_eq!(state, closed_snapshot);
+
+    // closed_unattempted includes Completed and Interrupted, but excludes Invalidated.
+    let mut completed = event(EventStatus::Completed);
+    completed.id = "actual-completed".into();
+    let mut interrupted = event(EventStatus::Interrupted);
+    interrupted.id = "actual-interrupted".into();
+    state
+        .reconcile(
+            &FactReview {
+                events: vec![completed, interrupted],
+                ..Default::default()
+            },
+            &committed,
+            &["a".into()],
+            "2026-10-14T13:00:00Z",
+            4,
+        )
+        .unwrap();
+    let unattempted_ids: Vec<_> = state
+        .closed_unattempted()
+        .into_iter()
+        .map(|e| e.id.as_str())
+        .collect();
+    assert_eq!(
+        unattempted_ids,
+        vec!["actual-completed", "actual-interrupted"]
+    );
+}
+
+#[test]
+fn closed_events_reject_player_dependency_on_creation_and_update() {
+    let committed = vec![(1, "start"), (2, "close")];
+    for closed_status in [
+        EventStatus::Completed,
+        EventStatus::Interrupted,
+        EventStatus::Invalidated,
+    ] {
+        let mut new_closed = event(closed_status);
+        new_closed.player_dependency = Some("still waiting on player".into());
+        assert!(
+            CreativeState::default()
+                .reconcile(
+                    &FactReview {
+                        events: vec![new_closed],
+                        ..Default::default()
+                    },
+                    &committed,
+                    &["a".into()],
+                    "2026-10-14T10:00:00Z",
+                    2,
+                )
+                .is_err()
+        );
+
+        let mut state = CreativeState::default();
+        let mut waiting = event(EventStatus::Waiting);
+        waiting.unresolved = vec!["pending choice".into()];
+        waiting.player_dependency = Some("player chooses".into());
+        state
+            .reconcile(
+                &FactReview {
+                    events: vec![waiting.clone()],
+                    ..Default::default()
+                },
+                &committed,
+                &["a".into()],
+                "2026-10-14T10:00:00Z",
+                2,
+            )
+            .unwrap();
+        let before = state.clone();
+        let mut bad_close = EventUpdate::from(waiting);
+        bad_close.status = closed_status;
+        bad_close.unresolved.clear();
+        // Forgot to clear player_dependency
+        bad_close.evidence = vec![citation(2)];
+        assert!(
+            state
+                .reconcile(
+                    &FactReview {
+                        event_updates: vec![bad_close],
+                        ..Default::default()
+                    },
+                    &committed,
+                    &["a".into()],
+                    "2026-10-14T10:05:00Z",
+                    3,
+                )
+                .is_err()
+        );
+        assert_eq!(state, before);
+    }
+}
