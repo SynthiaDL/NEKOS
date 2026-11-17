@@ -194,7 +194,7 @@ Drama 的 appearances 统一由 `prepare_appearances` 先验证完整输入，�
 
 Planning 聚合持有完整临时状态，领域模块提供明确结果，不另建通用规则引擎。各模型任务继续独立拥有配置、prompt 与客户端绑定。业务优先级和生命周期的唯一说明见 [Drama 规划](../behavior/planning-and-casting.md)，修改流程见 [开发规则](../development.md#planning-的后续演进)。
 
-`advance_inner` 用显式分支呈现本轮创作目标优先级，Reactive 的门控、抽签和诊断由私有 `draw_reactive_comedy` 完成，仅在前序目标均未选中且允许创作时调用。普通方向推进仍先于目标选择执行；提取操作不改变抽样域、随机调用次数、压力与冷却更新或 trace 字段。
+`advance_round_state` 用显式分支呈现本轮创作目标优先级，Reactive 的门控、抽签和诊断由私有 `draw_reactive_comedy` 完成，仅在前序目标均未选中且允许创作时调用。普通方向推进仍先于目标选择执行；提取操作不改变抽样域、随机调用次数、压力与冷却更新或 trace 字段。
 
 | 部分 | 规则负责人 | 传递的结果 |
 | --- | --- | --- |

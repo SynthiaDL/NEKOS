@@ -211,44 +211,33 @@ impl Rpc {
         } else {
             RPC_TIMEOUT
         };
-        bounded(
-            method,
-            limit,
-            self.request_on_inner(process, method, params),
-        )
-        .await
-    }
-
-    async fn request_on_inner(
-        &self,
-        process: &Arc<Process>,
-        method: &str,
-        params: Value,
-    ) -> Result<Value> {
-        tracing::debug!(rpc_method = method, "Codex RPC started");
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut receiver = process.events.subscribe();
-        write_json(
-            &process.stdin,
-            &json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}),
-        )
-        .await?;
-        loop {
-            let mut value = receiver
-                .recv()
-                .await
-                .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
-            if value.get("method").and_then(Value::as_str) == Some("nekos/eof") {
-                return Err(Error::AppServer("app-server stdout closed".into()));
-            }
-            if value.get("id").and_then(Value::as_u64) == Some(id) {
-                if let Some(error) = value.get("error") {
-                    return Err(Error::AppServer(error.to_string()));
+        bounded(method, limit, async {
+            tracing::debug!(rpc_method = method, "Codex RPC started");
+            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            let mut receiver = process.events.subscribe();
+            write_json(
+                &process.stdin,
+                &json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}),
+            )
+            .await?;
+            loop {
+                let mut value = receiver
+                    .recv()
+                    .await
+                    .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
+                if value.get("method").and_then(Value::as_str) == Some("nekos/eof") {
+                    return Err(Error::AppServer("app-server stdout closed".into()));
                 }
-                tracing::debug!(rpc_method = method, "Codex RPC completed");
-                return Ok(value.get_mut("result").map_or(Value::Null, Value::take));
+                if value.get("id").and_then(Value::as_u64) == Some(id) {
+                    if let Some(error) = value.get("error") {
+                        return Err(Error::AppServer(error.to_string()));
+                    }
+                    tracing::debug!(rpc_method = method, "Codex RPC completed");
+                    return Ok(value.get_mut("result").map_or(Value::Null, Value::take));
+                }
             }
-        }
+        })
+        .await
     }
 
     async fn notify_on(&self, process: &Arc<Process>, method: &str, params: Value) -> Result<()> {

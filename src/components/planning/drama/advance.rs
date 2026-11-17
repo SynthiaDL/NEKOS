@@ -54,7 +54,7 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
             .iter()
             .map(|e| super::Candidate::at_boundary(e, foreground.contains(&e.actor)))
             .collect();
-        let decision = snapshot.advance_inner(
+        let decision = snapshot.advance_round_state(
             &ctx,
             assessment,
             foreground,
@@ -70,13 +70,13 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct AdvanceGates<'a> {
+struct AdvanceGates<'a> {
     pub reactive: Option<&'a super::events::ReactiveGateVerdict>,
     pub environment: Option<&'a super::events::EnvironmentGateVerdict>,
 }
 
 impl DramaState {
-    pub(super) fn advance_inner(
+    fn advance_round_state(
         &mut self,
         ctx: &DramaAdvanceContext<'_>,
         a: &super::InterventionAssessment,

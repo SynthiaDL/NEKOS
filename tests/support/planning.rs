@@ -26,6 +26,17 @@ pub fn advance(
     assessment: &InterventionAssessment,
     ctx: Boundary<'_>,
 ) -> nekos::Result<DramaState> {
+    advance_with_reactive_gate(state, assessment, ctx, None, |_| ()).map(|(state, ())| state)
+}
+
+/// Supply a gate through recognition acceptance and inspect the resulting planning session.
+pub fn advance_with_reactive_gate<T>(
+    state: &DramaState,
+    assessment: &InterventionAssessment,
+    ctx: Boundary<'_>,
+    gate: Option<nekos::components::planning::drama::events::ReactiveGateVerdict>,
+    inspect: impl FnOnce(&WorldPlanningSession<'_>) -> T,
+) -> nekos::Result<(DramaState, T)> {
     let settings = settings(ctx)?;
     let mut planner = session(state, ctx, &settings)?;
     let appearances = planner
@@ -91,6 +102,9 @@ pub fn advance(
             block_new_reason: assessment.block_new_reason,
         }),
     ];
+    if let Some(gate) = gate {
+        raw.push(RecognitionResult::ReactiveGate(gate));
+    }
     if let Some(coupling) = &state.activity_coupling {
         raw.push(RecognitionResult::Coupling(coupling.clone()));
     }
@@ -112,7 +126,8 @@ pub fn advance(
         })?;
         planner.apply_draw_characterizations(checked)?;
     }
-    Ok(planner.state().drama.as_ref().unwrap().clone())
+    let inspected = inspect(&planner);
+    Ok((planner.state().drama.as_ref().unwrap().clone(), inspected))
 }
 
 fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {

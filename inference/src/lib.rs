@@ -457,7 +457,7 @@ impl Runtime {
         }
         let started = std::time::Instant::now();
         let output = if let Some(limit) = self.backend.execution_timeout() {
-            tokio::time::timeout(limit, self.execute_inner(request, context))
+            tokio::time::timeout(limit, self.execute_session_call(request, context))
                 .await
                 .map_err(|_| {
                     Error::RequestTimeout(format!(
@@ -467,12 +467,12 @@ impl Runtime {
                     ))
                 })?
         } else {
-            self.execute_inner(request, context).await
+            self.execute_session_call(request, context).await
         };
         tracing::debug!(backend=self.backend.name(),logical_context=%context.fingerprint(),elapsed_ms=started.elapsed().as_millis(),succeeded=output.is_ok(),"inference execution returned");
         output
     }
-    async fn execute_inner(
+    async fn execute_session_call(
         &self,
         request: &types::Invocation<types::OptionsChecked>,
         context: &LogicalContext,

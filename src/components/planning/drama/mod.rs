@@ -1764,14 +1764,14 @@ mod tests {
                 cfg.event_designer_mut().reactive_comedy.probability = probability;
                 let checked = cfg.check(&actors).unwrap();
                 let foreground = vec!["a".to_owned(), "b".to_owned()];
-                assessment.eligibility = foreground
+                assessment.eligibility = actors
                     .iter()
                     .map(|actor| Eligibility {
                         actor: actor.clone(),
-                        available: true,
+                        available: foreground.contains(actor),
                         exclusions: vec![],
                         active_facets: vec![],
-                        present: true,
+                        present: foreground.contains(actor),
                     })
                     .collect();
                 let gate = ReactiveGateVerdict {
@@ -1785,28 +1785,25 @@ mod tests {
                     prohibition_reason: (gate_verdict != Some(true))
                         .then(|| "routine scene".into()),
                 };
-                let mut state = DramaState::default();
-                let decision = state
-                    .advance_inner(
-                        &DramaAdvanceContext {
-                            config: &checked,
-                            committed_foreground: &foreground,
-                            player: "player",
-                            seed: "reactive-seed",
-                            turn: 1,
-                            at: "2026-09-06T08:00:00+09:00",
-                            minutes: 1.0,
-                        },
-                        &assessment,
-                        &foreground,
-                        &[],
-                        vec![],
-                        advance::AdvanceGates {
-                            reactive: gate_verdict.map(|_| &gate),
-                            environment: None,
-                        },
-                    )
-                    .unwrap();
+                // Keep ordinary casting in cooldown so this fixture isolates reactive selection.
+                let (state, decision) = crate::planning_test_support::advance_with_reactive_gate(
+                    &DramaState {
+                        cooldown_remaining: 1,
+                        ..Default::default()
+                    },
+                    &assessment,
+                    crate::planning_test_support::Boundary {
+                        config: &checked,
+                        player: "player",
+                        seed_material: "reactive-seed",
+                        turn: 1,
+                        at: "2026-09-06T08:00:00+09:00",
+                        minutes: 1.0,
+                    },
+                    gate_verdict.map(|_| gate),
+                    |planner| planner.creative_decision().clone(),
+                )
+                .unwrap();
                 let expected_trigger = gate_verdict == Some(true) && probability > 0.0;
                 assert_eq!(
                     matches!(
@@ -1850,14 +1847,14 @@ mod tests {
         cfg.event_designer_mut().comedy_escalation.enabled = true;
         let checked = cfg.check(&actors).unwrap();
         let foreground = vec!["a".to_owned(), "b".to_owned()];
-        assessment.eligibility = foreground
+        assessment.eligibility = actors
             .iter()
             .map(|actor| Eligibility {
                 actor: actor.clone(),
-                available: true,
+                available: foreground.contains(actor),
                 exclusions: vec![],
                 active_facets: vec![],
-                present: true,
+                present: foreground.contains(actor),
             })
             .collect();
         let gate_yes = ReactiveGateVerdict {
@@ -1866,7 +1863,11 @@ mod tests {
             hook_summary: Some("misheard tea order".into()),
             prohibition_reason: None,
         };
-        let mut esc_state = DramaState::default();
+        // Isolate creative priority from ordinary direction installation.
+        let mut esc_state = DramaState {
+            cooldown_remaining: 1,
+            ..Default::default()
+        };
         esc_state.creative.running_gag = Some(RunningGag {
             id: "gag-1".into(),
             origin: RunningGagOrigin::ReactiveComedy,
@@ -1880,28 +1881,22 @@ mod tests {
             end_reason: None,
             source_turn: 1,
         });
-        let mut dropped_state = esc_state.clone();
-        let esc_decision = esc_state
-            .advance_inner(
-                &DramaAdvanceContext {
-                    config: &checked,
-                    committed_foreground: &foreground,
-                    player: "player",
-                    seed: "esc-seed",
-                    turn: 2,
-                    at: "2026-09-06T08:05:00+09:00",
-                    minutes: 1.0,
-                },
-                &assessment,
-                &foreground,
-                &[],
-                vec![],
-                advance::AdvanceGates {
-                    reactive: Some(&gate_yes),
-                    environment: None,
-                },
-            )
-            .unwrap();
+        let dropped_state = esc_state.clone();
+        let (esc_state, esc_decision) = crate::planning_test_support::advance_with_reactive_gate(
+            &esc_state,
+            &assessment,
+            crate::planning_test_support::Boundary {
+                config: &checked,
+                player: "player",
+                seed_material: "esc-seed",
+                turn: 2,
+                at: "2026-09-06T08:05:00+09:00",
+                minutes: 1.0,
+            },
+            Some(gate_yes),
+            |planner| planner.creative_decision().clone(),
+        )
+        .unwrap();
         assert!(matches!(
             esc_decision.target,
             Some(advance::CreativeTarget::ComedyEscalation { ref gag_id }) if gag_id == "gag-1"
@@ -1916,27 +1911,24 @@ mod tests {
                 .is_none()
         );
 
-        let no_a_foreground = vec!["b".to_owned()];
-        assessment.eligibility.retain(|e| e.actor == "b");
-        let dropped_decision = dropped_state
-            .advance_inner(
-                &DramaAdvanceContext {
+        for eligibility in &mut assessment.eligibility {
+            eligibility.available = eligibility.actor == "b";
+            eligibility.present = eligibility.actor == "b";
+        }
+        let (dropped_state, dropped_decision) =
+            crate::planning_test_support::advance_with_reactive_gate(
+                &dropped_state,
+                &assessment,
+                crate::planning_test_support::Boundary {
                     config: &checked,
-                    committed_foreground: &no_a_foreground,
                     player: "player",
-                    seed: "drop-seed",
+                    seed_material: "drop-seed",
                     turn: 2,
                     at: "2026-09-06T08:05:00+09:00",
                     minutes: 1.0,
                 },
-                &assessment,
-                &no_a_foreground,
-                &[],
-                vec![],
-                advance::AdvanceGates {
-                    reactive: None,
-                    environment: None,
-                },
+                None,
+                |planner| planner.creative_decision().clone(),
             )
             .unwrap();
         assert!(dropped_state.creative.running_gag.is_none());

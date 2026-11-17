@@ -66,7 +66,7 @@ impl CliEnvironment {
     }
 
     pub fn prepare(&self, binary: &str, backend: &str) -> Result<PreparedEnvironment> {
-        self.prepare_inner(binary, backend, false)
+        self.prepare_with_authentication_policy(binary, backend, false)
     }
 
     pub fn prepare_for_authentication(
@@ -74,14 +74,14 @@ impl CliEnvironment {
         binary: &str,
         backend: &str,
     ) -> Result<PreparedEnvironment> {
-        self.prepare_inner(binary, backend, true)
+        self.prepare_with_authentication_policy(binary, backend, true)
     }
 
-    fn prepare_inner(
+    fn prepare_with_authentication_policy(
         &self,
         binary: &str,
         backend: &str,
-        recovering: bool,
+        allow_pending_authentication: bool,
     ) -> Result<PreparedEnvironment> {
         if !matches!(backend, "claude-code" | "codex-app-server" | "antigravity") {
             return Err(Error::InvalidConfiguration("unknown CLI backend".into()));
@@ -148,7 +148,8 @@ impl CliEnvironment {
         }
         let authentication = checked.profile_dir.join("authentication");
         private_directory(&authentication)?;
-        let _authentication_lock = authentication_lock(&authentication, false, recovering)?;
+        let _authentication_lock =
+            authentication_lock(&authentication, false, allow_pending_authentication)?;
         // Creating a unique directory is atomic across processes. Its name is
         // the identity, so readers cannot observe a partially written UUID.
         let identity_dir = checked.profile_dir.join("identity");
@@ -229,7 +230,7 @@ fn rotate_identity(directory: &Path) -> Result<()> {
 fn authentication_lock(
     directory: &Path,
     exclusive: bool,
-    recovering: bool,
+    allow_pending_authentication: bool,
 ) -> Result<std::fs::File> {
     let lock = std::fs::File::open(directory)?;
     let result = if exclusive {
@@ -238,7 +239,7 @@ fn authentication_lock(
         lock.try_lock_shared()
     };
     result.map_err(|_| Error::InvalidConfiguration("后端认证操作正在进行，请等待完成".into()))?;
-    if !recovering && directory.join("pending").exists() {
+    if !allow_pending_authentication && directory.join("pending").exists() {
         return Err(Error::InvalidConfiguration(
             "上次后端认证未完成；请重新执行 login/logout 恢复，暂不可生成".into(),
         ));
@@ -291,13 +292,13 @@ impl PreparedEnvironment {
             false,
             true,
         )?;
-        self.check_identity_inner()?;
+        self.validate_identity_under_authentication_lock()?;
         Ok(lock)
     }
     pub fn begin_authentication_change(&self) -> Result<AuthenticationChange> {
         let authentication = self.settings.profile_dir.join("authentication");
         let lock = authentication_lock(&authentication, true, true)?;
-        self.check_identity_inner()?;
+        self.validate_identity_under_authentication_lock()?;
         private_directory(&authentication.join("pending"))?;
         let directory = self.settings.profile_dir.join("identity");
         rotate_identity(&directory)?;
@@ -313,9 +314,9 @@ impl PreparedEnvironment {
             false,
             false,
         )?;
-        self.check_identity_inner()
+        self.validate_identity_under_authentication_lock()
     }
-    fn check_identity_inner(&self) -> Result<()> {
+    fn validate_identity_under_authentication_lock(&self) -> Result<()> {
         if binary_revision(&self.binary)? != self.binary_revision {
             return Err(Error::InvalidConfiguration(
                 "后端程序已更新，请重新启动 NEKOS".into(),
@@ -360,18 +361,21 @@ impl PreparedEnvironment {
         }))
     }
     pub fn command(&self) -> Result<Command> {
-        self.command_inner(false)
+        self.build_command_with_authentication_policy(false)
     }
     pub fn command_for_authentication(&self) -> Result<Command> {
-        self.command_inner(true)
+        self.build_command_with_authentication_policy(true)
     }
-    fn command_inner(&self, recovering: bool) -> Result<Command> {
+    fn build_command_with_authentication_policy(
+        &self,
+        allow_pending_authentication: bool,
+    ) -> Result<Command> {
         let _lock = authentication_lock(
             &self.settings.profile_dir.join("authentication"),
             false,
-            recovering,
+            allow_pending_authentication,
         )?;
-        self.check_identity_inner()?;
+        self.validate_identity_under_authentication_lock()?;
         let root = &self.settings.profile_dir;
         let mut command = Command::new(&self.binary);
         command

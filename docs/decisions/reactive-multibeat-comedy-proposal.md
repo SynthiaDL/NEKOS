@@ -53,7 +53,7 @@
      - `hook_summary: Option<String>`（`should_trigger == true` 时必填非空白，简述可借题发挥的具体现场支点；为 `false` 时必为 `None`）
      - `prohibition_reason: Option<String>`（`should_trigger == false` 时必填非空白；为 `true` 时必为 `None`）
 2. **`RoundDecision` 四级互斥创作优先级**：
-   - 在 `advance_inner`（及延迟 `apply_draw_characterizations` 结算）中，当 `allow_event_design == true`（即 `!strongly_coupled()`）时，每轮 Creative 阶段至多选择一个主喜剧/回收目标，按以下严格优先级互斥判定：
+   - 在 `advance_round_state`（及延迟 `apply_draw_characterizations` 结算）中，当 `allow_event_design == true`（即 `!strongly_coupled()`）时，每轮 Creative 阶段至多选择一个主喜剧/回收目标，按以下严格优先级互斥判定：
      1. **`CreativeTarget::Payoff(hook_id)`**：存在已就绪且未被 `block_new_reason` 阻止的优先伏笔回收；
      2. **`CreativeTarget::ComedyEscalation { gag_id }`**：存在 `Active` 的 `RunningGag`，且 `block_new_reason.is_none()`、至少一名核心 `actors` 仍在本轮 `foreground` 中（此时若同轮普通选角安装了其他方向，普通方向不抽取 `FacetComedyDraws`，避免双喜剧撞车）；
      3. **`CreativeTarget::Comedy { direction_id, facet_comedy }`**：本轮新安装的 `Direction` 命中 `FacetComedyDraws`；
@@ -101,7 +101,7 @@
        - **空输入确定性截断**：若 `current_input.trim().is_empty()`（玩家仅按回车未主动喂戏），`allowed_decisions = [Resolve, Drop]`，从 Schema 层禁止 `Escalate`，确保玩家不推时连续回绝不超过 `soft_beats`（3 拍）；
        - **玩家续火延长**：若 `current_input` 非空，`allowed_decisions = [Escalate, Resolve, Drop]`，并在输入载荷中显式标记 `past_soft_horizon = true`。Prompt 明确要求：**仅当玩家本轮输入主动顺着该梗接招、喂食、抬杠或配合推进，且仍能翻出不同于 `prior_beats` 的更高一档新花样时才允许选 `Escalate`**；若玩家仅为平淡日常应答或笑点已到高潮，必须选 `Resolve` 在本拍完成顶格收束。
      - **到达硬安全上限（`next_beat == hard_max_beats`，默认第 5 拍）**：`allowed_decisions = [Resolve, Drop]`，强制在本拍打出收官包袱并交还日常节奏（`Resolve`），或遇玩家转场直接 `Drop`。
-   - **环境打断自动退场**：若在 `advance_inner` 边界检测到 `strongly_coupled()`、`block_new_reason.is_some()`、优先 `payoff.is_some()` 或核心 `actors` 已全部离开 `foreground`，活跃 `RunningGag` 直接确定性转为 `Dropped` 归档，绝不跨场景或隔多轮强行翻旧账。
+   - **环境打断自动退场**：若在 `advance_round_state` 边界检测到 `strongly_coupled()`、`block_new_reason.is_some()`、优先 `payoff.is_some()` 或核心 `actors` 已全部离开 `foreground`，活跃 `RunningGag` 直接确定性转为 `Dropped` 归档，绝不跨场景或隔多轮强行翻旧账。
    - **输出结构**：`ComedyEscalationOutput` 包含 `decision: EscalationDecision`（`Escalate` | `Resolve` | `Drop`）、`opening: Option<ComedyOpening>`（`Escalate` / `Resolve` 时必填非空且 `selection_actors` 为 `[]`，`Drop` 时必为 `None`）及 `drop_reason: Option<String>`（`Drop` 时必填非空白，其余为 `None`）。
 
 ### 3.3 Writer 投影、后置审校打回与 `RepetitionView` 阶梯保护

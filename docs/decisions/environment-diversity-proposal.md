@@ -84,7 +84,7 @@
 
 ### 4.2 创作优先级、双节奏触发与偏离度分档抽签
 
-1. **本轮推进顺序与互斥优先级（`DramaState::advance_inner`）**：
+1. **本轮推进顺序与互斥优先级（`DramaState::advance_round_state`）**：
    - 在 `allow_event_design == true`（`!strongly_coupled()`）且 `block_new_reason.is_none()` 时，完整创作目标优先级定为：
      **`Payoff > ComedyEscalation（活跃连续回） > Environment（Entry / MidScene） > 新增普通 Direction（含 FacetComedy） > ReactiveComedy`**。
    - 当 `payoff.is_none() && escalation.is_none()` 且 `environment.enabled` 时，在进入普通角色选角 `draw_ordinary` **之前**结算环境触发与偏离度抽签（使用现有 `drama-draw-v2` 分支种子材料与各自独立标签，不与角色或喜剧随机流耦合）：

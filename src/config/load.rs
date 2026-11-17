@@ -76,88 +76,86 @@ impl RuntimeConfigFile {
         path: &Path,
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
-        self.resolve_inner(path, &mut environment)
-            .map_err(|error| error.at_file(path))
-    }
-    fn resolve_inner(
-        self,
-        path: &Path,
-        mut environment: impl FnMut(&str) -> Option<String>,
-    ) -> Result<StartupConfig> {
-        if self.version != 11 {
-            return Err(Error::InvalidConfiguration(format!(
-                "unsupported runtime config version {}",
-                self.version
-            ))
-            .at_field("version"));
-        }
-        let base = path.parent().unwrap_or_else(|| Path::new("."));
-        let filter = tracing_subscriber::EnvFilter::try_new(self.logging.filter)
-            .map_err(|source| Error::LoggingFilter(source).at_field("logging.filter"))?;
-        let llm_backends = self.llm_backends.resolve(base, |backend, name| {
-            resolve_credential(backend, name, &mut environment)
-        })?;
-        let planning_path = base.join(&self.planning_config);
-        let writing_path = base.join(&self.writing_config);
-        let review_path = base.join(&self.review_config);
-        let options_path = base.join(&self.options_config);
-        let planning_error =
-            |error: Error| error.at_file(&planning_path).at_field("planning_config");
-        let writing_error = |error: Error| error.at_file(&writing_path).at_field("writing_config");
-        let review_error = |error: Error| error.at_file(&review_path).at_field("review_config");
-        let options_error = |error: Error| error.at_file(&options_path).at_field("options_config");
-        let planning =
-            crate::components::planning::config::file::PlanningConfigFile::load(&planning_path)
+        let result = (|| -> Result<StartupConfig> {
+            if self.version != 11 {
+                return Err(Error::InvalidConfiguration(format!(
+                    "unsupported runtime config version {}",
+                    self.version
+                ))
+                .at_field("version"));
+            }
+            let base = path.parent().unwrap_or_else(|| Path::new("."));
+            let filter = tracing_subscriber::EnvFilter::try_new(self.logging.filter)
+                .map_err(|source| Error::LoggingFilter(source).at_field("logging.filter"))?;
+            let llm_backends = self.llm_backends.resolve(base, |backend, name| {
+                resolve_credential(backend, name, &mut environment)
+            })?;
+            let planning_path = base.join(&self.planning_config);
+            let writing_path = base.join(&self.writing_config);
+            let review_path = base.join(&self.review_config);
+            let options_path = base.join(&self.options_config);
+            let planning_error =
+                |error: Error| error.at_file(&planning_path).at_field("planning_config");
+            let writing_error =
+                |error: Error| error.at_file(&writing_path).at_field("writing_config");
+            let review_error = |error: Error| error.at_file(&review_path).at_field("review_config");
+            let options_error =
+                |error: Error| error.at_file(&options_path).at_field("options_config");
+            let planning =
+                crate::components::planning::config::file::PlanningConfigFile::load(&planning_path)
+                    .map_err(planning_error)?;
+            let writing =
+                crate::components::writing::config::file::WritingConfigFile::load(&writing_path)
+                    .map_err(writing_error)?;
+            let review =
+                crate::components::review::config::file::ReviewConfigFile::load(&review_path)
+                    .map_err(review_error)?;
+            let options =
+                crate::components::options::config::file::OptionsConfigFile::load(&options_path)
+                    .map_err(options_error)?;
+            let planning_base = planning_path.parent().unwrap_or_else(|| Path::new("."));
+            let writing_base = writing_path.parent().unwrap_or_else(|| Path::new("."));
+            let review_base = review_path.parent().unwrap_or_else(|| Path::new("."));
+            let options_base = options_path.parent().unwrap_or_else(|| Path::new("."));
+            let planner = planning
+                .resolve_checked(planning_base)
                 .map_err(planning_error)?;
-        let writing =
-            crate::components::writing::config::file::WritingConfigFile::load(&writing_path)
-                .map_err(writing_error)?;
-        let review = crate::components::review::config::file::ReviewConfigFile::load(&review_path)
-            .map_err(review_error)?;
-        let options =
-            crate::components::options::config::file::OptionsConfigFile::load(&options_path)
-                .map_err(options_error)?;
-        let planning_base = planning_path.parent().unwrap_or_else(|| Path::new("."));
-        let writing_base = writing_path.parent().unwrap_or_else(|| Path::new("."));
-        let review_base = review_path.parent().unwrap_or_else(|| Path::new("."));
-        let options_base = options_path.parent().unwrap_or_else(|| Path::new("."));
-        let planner = planning
-            .resolve_checked(planning_base)
-            .map_err(planning_error)?;
-        let options = options.resolve(options_base).map_err(options_error)?;
-        let config = StartupConfig::new(
-            base.join(self.database),
-            self.workflow
-                .check()
-                .map_err(|error| error.at_field("workflow"))?,
-            planner,
-            writing.draft(writing_base).map_err(writing_error)?,
-            writing.revision(writing_base).map_err(writing_error)?,
-            review.resolve(review_base).map_err(review_error)?,
-            options,
-            self.player_character,
-            LoggingConfig { filter },
-            llm_backends,
-            self.draft.into_config(),
-            self.revision.into_config(),
-            self.audits
-                .into_iter()
-                .map(|(id, client)| (id, client.into_config()))
-                .collect(),
-            self.verification.into_config(),
-            self.revision_continuity.into_config(),
-            self.expression_tasks
-                .into_iter()
-                .map(|(id, client)| (id, client.into_config()))
-                .collect(),
-            self.repetition.into_config(),
-            self.options.into_config(),
-            self.planning
-                .into_iter()
-                .map(|(task, client)| (task, client.into_config()))
-                .collect(),
-        );
-        config.check()
+            let options = options.resolve(options_base).map_err(options_error)?;
+            let config = StartupConfig::new(
+                base.join(self.database),
+                self.workflow
+                    .check()
+                    .map_err(|error| error.at_field("workflow"))?,
+                planner,
+                writing.draft(writing_base).map_err(writing_error)?,
+                writing.revision(writing_base).map_err(writing_error)?,
+                review.resolve(review_base).map_err(review_error)?,
+                options,
+                self.player_character,
+                LoggingConfig { filter },
+                llm_backends,
+                self.draft.into_config(),
+                self.revision.into_config(),
+                self.audits
+                    .into_iter()
+                    .map(|(id, client)| (id, client.into_config()))
+                    .collect(),
+                self.verification.into_config(),
+                self.revision_continuity.into_config(),
+                self.expression_tasks
+                    .into_iter()
+                    .map(|(id, client)| (id, client.into_config()))
+                    .collect(),
+                self.repetition.into_config(),
+                self.options.into_config(),
+                self.planning
+                    .into_iter()
+                    .map(|(task, client)| (task, client.into_config()))
+                    .collect(),
+            );
+            config.check()
+        })();
+        result.map_err(|error| error.at_file(path))
     }
 }
 
