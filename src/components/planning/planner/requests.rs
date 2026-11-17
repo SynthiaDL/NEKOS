@@ -829,8 +829,13 @@ mod snapshot_tests {
 
     #[test]
     fn characterization_snapshot_renders_the_original_committed_inputs() {
-        let config =
-            crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
+        let config = crate::components::planning::config::file::PlanningConfigFile::load(
+            std::path::Path::new("planning.toml"),
+        )
+        .unwrap()
+        .resolve_checked(std::path::Path::new("."))
+        .unwrap()
+        .unwrap();
         let context = StoryContext {
             session: Session {
                 id: "snapshot-session".into(),
@@ -859,7 +864,7 @@ mod snapshot_tests {
         world.background.foreground = vec!["巧克力".into(), "香草".into()];
         let planner = WorldPlanningSession::new(
             world,
-            config.planner().as_ref().unwrap(),
+            &config,
             context,
             "uncommitted input".into(),
             "seed".into(),

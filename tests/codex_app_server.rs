@@ -16,21 +16,30 @@ mod lifecycle {
         time::Duration,
     };
 
-    fn fixture(control: &serde_json::Value) -> (tempfile::TempDir, PathBuf, InferenceClient) {
+    fn fixture(
+        control: &serde_json::Value,
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        InferenceClient,
+        crate::common::CliEnvironmentFixture,
+    ) {
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("test-codex");
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake_codex"), &binary).unwrap();
         std::fs::write(binary.with_extension("json"), control.to_string()).unwrap();
-        let client = CodexTransport::new(
-            crate::common::cli_environment(binary.to_str().unwrap().into(), "codex-app-server"),
-            "fixture".into(),
-            "low".into(),
-        )
-        .unwrap();
+        let cli_environment_0 = crate::common::CliEnvironmentFixture::new(
+            binary.to_str().unwrap().into(),
+            "codex-app-server",
+        );
+        let client =
+            CodexTransport::new(cli_environment_0.prepared(), "fixture".into(), "low".into())
+                .unwrap();
         (
             directory,
             binary,
             InferenceClient::new(std::sync::Arc::new(client), None),
+            cli_environment_0,
         )
     }
 
@@ -57,7 +66,7 @@ mod lifecycle {
 
     #[tokio::test]
     async fn concurrent_first_calls_wait_for_the_complete_handshake() {
-        let (_directory, _, client) = fixture(&json!({"delay_ms":100}));
+        let (_directory, _, client, _cli_environment) = fixture(&json!({"delay_ms":100}));
         let request = request();
         let other = client.clone();
         let (first, second) = tokio::join!(
@@ -70,7 +79,7 @@ mod lifecycle {
 
     #[tokio::test]
     async fn failed_initialization_is_discarded_before_the_next_call() {
-        let (_directory, _, client) = fixture(&json!({"fail_first":true}));
+        let (_directory, _, client, _cli_environment) = fixture(&json!({"fail_first":true}));
         let request = request();
         assert!(
             client
@@ -88,7 +97,7 @@ mod lifecycle {
 
     #[tokio::test]
     async fn cancelled_initialization_leaves_no_partially_initialized_peer() {
-        let (_directory, binary, client) = fixture(&json!({"hang_first":true}));
+        let (_directory, binary, client, _cli_environment) = fixture(&json!({"hang_first":true}));
         let request = request();
         let mut call = client.complete(request.clone());
         let marker = binary.with_extension("initialized-once");
@@ -106,7 +115,7 @@ mod lifecycle {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn releasing_the_last_client_reaps_its_child_without_ending_the_runtime() {
-        let (_directory, binary, client) = fixture(&json!({}));
+        let (_directory, binary, client, _cli_environment) = fixture(&json!({}));
         client.complete(request()).await.unwrap();
         let pid = std::fs::read_to_string(binary.with_extension("pid")).unwrap();
         let process = PathBuf::from(format!("/proc/{pid}"));
@@ -148,13 +157,17 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::Logica
 
 #[tokio::test]
 async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
+    let cli_environment_1 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_codex").into(),
+        "codex-app-server",
+    );
     let temp = tempfile::tempdir().unwrap();
     let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
     let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
         .await
         .unwrap();
     let client = nekos::inference::backends::codex_app_server::CodexTransport::new(
-        crate::common::cli_environment(env!("CARGO_BIN_EXE_fake_codex").into(), "codex-app-server"),
+        cli_environment_1.prepared(),
         "gpt-6.1-sol".into(),
         "medium".into(),
     )

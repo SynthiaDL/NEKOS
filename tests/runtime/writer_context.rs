@@ -1,10 +1,11 @@
-use super::support::{FakeReviewClient, FakeWriter, database, prompts};
+use super::support::{FakeReviewClient, FakeWriter, database, isolated_turn_prompts};
 use crate::common::fixture_runtime;
 use nekos::components::sessions::create_session;
 use nekos::components::writing::persistence::writer_response;
 
 #[tokio::test]
 async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -15,7 +16,7 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
         storage.clone(),
         writer,
         FakeReviewClient::passing(2),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
 
@@ -51,6 +52,7 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
 
 #[tokio::test]
 async fn committed_signature_is_stripped_from_storage_and_later_history() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -61,7 +63,7 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
         storage.clone(),
         writer,
         FakeReviewClient::passing(2),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
 
@@ -86,6 +88,7 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
 
 #[tokio::test]
 async fn writer_component_context_is_independent_of_explicit_cache_capability() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -97,7 +100,7 @@ async fn writer_component_context_is_independent_of_explicit_cache_capability() 
         storage.clone(),
         writer,
         FakeReviewClient::passing(2),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
 

@@ -253,9 +253,11 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
 
 #[test]
 fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplicate_batches() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::{PlanningTask, RecognitionResult};
     use serde_json::json;
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let config =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let characters = config.planner.unwrap().characters;
     let background = BackgroundUpdate {
         target_time: "2026-01-01T00:00:00Z".into(),
@@ -339,9 +341,13 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
 
 #[test]
 fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::RecognitionResult;
     let fixture = planner_with_drama(true);
-    let mut config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let mut config =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    // This test isolates ordinary recognition and its pressure failure path.
+    config.planner.as_mut().unwrap().relationships.enabled = false;
     let characters = config.planner.as_ref().unwrap().characters.clone();
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.characterizations_mut().enabled = false;
@@ -416,16 +422,20 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
 
 #[test]
 fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::RecognitionResult;
     let planner = planner_with_drama(true);
     let other = planner_with_drama(true);
     let background = BackgroundUpdate {
         target_time: "2026-01-01T00:00:00Z".into(),
-        foreground: crate::common::load_config(std::path::Path::new("runtime.toml"))
-            .unwrap()
-            .planner
-            .unwrap()
-            .characters,
+        foreground: crate::common::load_config(
+            std::path::Path::new("runtime.toml"),
+            &runtime_fixture,
+        )
+        .unwrap()
+        .planner
+        .unwrap()
+        .characters,
         updates: vec![],
         visible: vec![],
     };
@@ -461,6 +471,7 @@ fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
 
 #[test]
 fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::{WorldUpdate, output::WorldPlanningUpdate};
     let mut planner = planner_with_drama(false);
     let mut other = planner_with_drama(false);
@@ -468,11 +479,14 @@ fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
         WorldUpdate::new(WorldPlanningUpdate {
             background: BackgroundUpdate {
                 target_time: "2026-01-01T00:00:00Z".into(),
-                foreground: crate::common::load_config(std::path::Path::new("runtime.toml"))
-                    .unwrap()
-                    .planner
-                    .unwrap()
-                    .characters,
+                foreground: crate::common::load_config(
+                    std::path::Path::new("runtime.toml"),
+                    &runtime_fixture,
+                )
+                .unwrap()
+                .planner
+                .unwrap()
+                .characters,
                 updates: vec![],
                 visible: vec![],
             },
@@ -495,6 +509,7 @@ fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
 #[test]
 // One split-path fixture checks migration input, rejection and atomic application.
 fn migration_recheck_is_explicit_atomic_and_feeds_new_activity_continuations() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::context::TranscriptTurn;
     use nekos::components::planning::RecognitionResult;
     use nekos::contracts::persistence::ArchivedTurn;
@@ -514,7 +529,8 @@ fn migration_recheck_is_explicit_atomic_and_feeds_new_activity_continuations() {
         })
         .collect();
     let mut planner = planner_with_history(true, history);
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let config =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let cast = config.planner.unwrap().characters;
     let activity = json!({"matter":"实际牵手","participants":["巧克力","嘉祥"],"shortest":"few_minutes","longest":"quarter_hour","duration_basis":"common_sense","continues":null});
     super::support::edit_initial_state(&mut planner, |state| {

@@ -1,10 +1,11 @@
 use nekos::inference::types::StructuredClient;
 mod common;
+use common::RuntimeFixture;
 use nekos::config::Error as ConfigError;
 use nekos::{
     components::planning::PlanningTask,
     components::review::{AuditId, client::AuditTask, config::file::ReviewConfigFile},
-    config::{BackendKind, RuntimeConfigFile, prepare_client},
+    config::{BackendKind, prepare_client},
 };
 use std::path::Path;
 use strum::VariantArray;
@@ -28,7 +29,9 @@ fn resolve_diagnostic(
     file: &toml::Value,
     environment: impl FnMut(&str) -> Option<String>,
 ) -> anyhow::Error {
-    RuntimeConfigFile::parse(&toml::to_string(file).unwrap())
+    let runtime_fixture = RuntimeFixture::new();
+    runtime_fixture
+        .parse(&toml::to_string(file).unwrap())
         .unwrap()
         .resolve(Path::new("chosen-runtime.toml"), environment)
         .err()
@@ -72,6 +75,7 @@ fn valid_client_json(kind: BackendKind) -> serde_json::Value {
 
 #[test]
 fn backend_specific_provider_is_decoded_only_for_openrouter() {
+    let runtime_fixture = RuntimeFixture::new();
     use nekos::config::{BackendSettings, ClientConfig};
     for &kind in BackendKind::VARIANTS {
         if kind == BackendKind::OpenRouter {
@@ -85,7 +89,7 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
         let error = serde_json::from_value::<ClientConfig>(with_provider).unwrap_err();
         assert!(error.to_string().contains("provider"), "{error}");
     }
-    let config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let config = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let mut backends = config.llm_backends;
     backends.openrouter = Some(nekos::config::OpenRouterConfig {
         api_key: nekos::config::ApiCredential::from_environment(
@@ -129,8 +133,10 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
 
 #[test]
 fn independent_factory_checks_programmatic_settings_and_missing_credentials() {
+    let runtime_fixture = RuntimeFixture::new();
     use nekos::config::{ApiCredential, BackendSettings, ClientConfig, HttpSettings, OpenAiConfig};
-    let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let mut config =
+        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let mut client = config.draft.clone();
     client.model_mut().clear();
     assert!(matches!(
@@ -170,6 +176,7 @@ fn independent_factory_checks_programmatic_settings_and_missing_credentials() {
 
 #[test]
 fn audit_ids_are_checked_at_both_configuration_boundaries() {
+    let runtime_fixture = RuntimeFixture::new();
     for invalid in ["", " \t "] {
         let mut review: toml::Value = toml::from_str(include_str!("../review.toml")).unwrap();
         review["audits"][0]["id"] = invalid.into();
@@ -182,7 +189,8 @@ fn audit_ids_are_checked_at_both_configuration_boundaries() {
         let bindings = runtime["audits"].as_table_mut().unwrap();
         let client = bindings.remove("continuity_reality").unwrap();
         bindings.insert(invalid.into(), client);
-        let error = RuntimeConfigFile::parse(&toml::to_string(&runtime).unwrap())
+        let error = runtime_fixture
+            .parse(&toml::to_string(&runtime).unwrap())
             .err()
             .unwrap();
         assert!(error.to_string().contains("audit id must not be empty"));
@@ -236,7 +244,9 @@ fn review_requires_v5_and_explicit_id_fields_while_rejecting_revision_continuity
 
 #[test]
 fn same_task_audits_keep_distinct_bindings_when_ids_and_order_change() {
-    let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = RuntimeFixture::new();
+    let mut config =
+        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let general: Vec<_> = config
         .review
         .audits
@@ -271,7 +281,8 @@ fn same_task_audits_keep_distinct_bindings_when_ids_and_order_change() {
 
 #[test]
 fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
-    let config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = RuntimeFixture::new();
+    let config = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let id = config.review.audits[1].id.clone();
     let mut duplicate = config.clone();
     duplicate.review.audits[2].id = id.clone();
@@ -354,11 +365,13 @@ fn missing_credentials_report_actual_environment_names_and_function_bindings() {
 
 #[test]
 fn unused_backend_defers_credential_failure_with_its_actual_environment_name() {
+    let runtime_fixture = RuntimeFixture::new();
     let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     let mut settings = enabled_gemini();
     settings["api_key_env"] = toml::Value::String("OPTIONAL_EXPERIMENT_TOKEN".into());
     file["llm_backends"]["gemini"] = settings;
-    let config = RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
+    let config = runtime_fixture
+        .parse(&toml::to_string(&file).unwrap())
         .unwrap()
         .resolve(Path::new("chosen-runtime.toml"), |_| None)
         .unwrap();
@@ -381,6 +394,7 @@ fn unused_backend_defers_credential_failure_with_its_actual_environment_name() {
 
 #[test]
 fn validation_errors_keep_fields_and_typed_causes_without_credential_values() {
+    let runtime_fixture = RuntimeFixture::new();
     let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     file["llm_backends"]["gemini"] = enabled_gemini();
 
@@ -392,7 +406,7 @@ fn validation_errors_keep_fields_and_typed_causes_without_credential_values() {
     let temp = tempfile::tempdir().unwrap();
     let bad_path = temp.path().join("chosen-runtime.toml");
     std::fs::write(&bad_path, toml::to_string(&invalid_schema).unwrap()).unwrap();
-    let parse_error = anyhow::Error::new(RuntimeConfigFile::load(&bad_path).err().unwrap());
+    let parse_error = anyhow::Error::new(runtime_fixture.load(&bad_path).err().unwrap());
     let parse_rendered = format!("{parse_error:#}");
     assert!(parse_rendered.contains("chosen-runtime.toml"));
     assert!(parse_rendered.contains("draft"));
@@ -450,6 +464,7 @@ fn invalid_logging_is_located_before_credentials_are_read() {
 
 #[test]
 fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
+    let runtime_fixture = RuntimeFixture::new();
     let file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     for &kind in BackendKind::VARIANTS {
         let backend = kind.backends_table_key();
@@ -459,7 +474,9 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
             .unwrap()
             .remove(backend);
         assert!(
-            RuntimeConfigFile::parse(&toml::to_string(&missing).unwrap()).is_err(),
+            runtime_fixture
+                .parse(&toml::to_string(&missing).unwrap())
+                .is_err(),
             "{backend}"
         );
         let mut implicit = file.clone();
@@ -468,13 +485,17 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
             .unwrap()
             .remove("enabled");
         assert!(
-            RuntimeConfigFile::parse(&toml::to_string(&implicit).unwrap()).is_err(),
+            runtime_fixture
+                .parse(&toml::to_string(&implicit).unwrap())
+                .is_err(),
             "{backend}"
         );
         let mut incomplete = file.clone();
         incomplete["llm_backends"][backend] = toml::from_str("enabled = true").unwrap();
         assert!(
-            RuntimeConfigFile::parse(&toml::to_string(&incomplete).unwrap()).is_err(),
+            runtime_fixture
+                .parse(&toml::to_string(&incomplete).unwrap())
+                .is_err(),
             "{backend}"
         );
     }
@@ -494,30 +515,41 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
             .unwrap()
             .remove(field);
         assert!(
-            RuntimeConfigFile::parse(&toml::to_string(&missing).unwrap()).is_err(),
+            runtime_fixture
+                .parse(&toml::to_string(&missing).unwrap())
+                .is_err(),
             "{field}"
         );
     }
     enabled["llm_backends"]["gemini"]["enabled"] = toml::Value::Boolean(false);
-    assert!(RuntimeConfigFile::parse(&toml::to_string(&enabled).unwrap()).is_err());
+    assert!(
+        runtime_fixture
+            .parse(&toml::to_string(&enabled).unwrap())
+            .is_err()
+    );
     let mut crossed = file;
     crossed["llm_backends"]["antigravity"]
         .as_table_mut()
         .unwrap()
         .insert("max_attempts".into(), toml::Value::Integer(3));
-    assert!(RuntimeConfigFile::parse(&toml::to_string(&crossed).unwrap()).is_err());
+    assert!(
+        runtime_fixture
+            .parse(&toml::to_string(&crossed).unwrap())
+            .is_err()
+    );
 }
 
 #[test]
 fn disabled_backends_skip_credentials_and_fail_when_selected() {
-    let mut config: crate::common::StartupFixture =
-        RuntimeConfigFile::parse(include_str!("../runtime.toml"))
-            .unwrap()
-            .resolve(Path::new("runtime.toml"), |name| {
-                panic!("unexpected credential read {name}")
-            })
-            .unwrap()
-            .into();
+    let runtime_fixture = RuntimeFixture::new();
+    let mut config: crate::common::StartupFixture = runtime_fixture
+        .parse(include_str!("../runtime.toml"))
+        .unwrap()
+        .resolve(Path::new("runtime.toml"), |name| {
+            panic!("unexpected credential read {name}")
+        })
+        .unwrap()
+        .into();
     assert!(config.llm_backends.gemini.is_none());
     assert!(config.llm_backends.openai.is_none());
     config.llm_backends.antigravity = None;
@@ -540,6 +572,7 @@ fn disabled_backends_skip_credentials_and_fail_when_selected() {
 
 #[test]
 fn http_backends_resolve_independent_connections_retries_and_credential_sources() {
+    let runtime_fixture = RuntimeFixture::new();
     let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     file["llm_backends"]["gemini"] = enabled_gemini();
     for (backend, attempts) in [("openai", 2), ("openrouter", 4), ("deepseek", 5)] {
@@ -548,7 +581,8 @@ fn http_backends_resolve_independent_connections_retries_and_credential_sources(
         )).unwrap();
     }
     let mut read = Vec::new();
-    let config = RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
+    let config = runtime_fixture
+        .parse(&toml::to_string(&file).unwrap())
         .unwrap()
         .resolve(Path::new("runtime.toml"), |name| {
             read.push(name.to_owned());
@@ -581,12 +615,17 @@ fn http_backends_resolve_independent_connections_retries_and_credential_sources(
 
 #[test]
 fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
+    let runtime_fixture = RuntimeFixture::new();
     let source = include_str!("../runtime.toml");
     let file: toml::Value = toml::from_str(source).unwrap();
     for section in ["logging", "llm_backends"] {
         let mut missing = file.clone();
         missing.as_table_mut().unwrap().remove(section);
-        assert!(RuntimeConfigFile::parse(&toml::to_string(&missing).unwrap()).is_err());
+        assert!(
+            runtime_fixture
+                .parse(&toml::to_string(&missing).unwrap())
+                .is_err()
+        );
     }
     let mut misplaced = file.clone();
     let filter = misplaced["logging"]
@@ -598,22 +637,32 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
         .as_table_mut()
         .unwrap()
         .insert("log_filter".into(), filter);
-    assert!(RuntimeConfigFile::parse(&toml::to_string(&misplaced).unwrap()).is_err());
+    assert!(
+        runtime_fixture
+            .parse(&toml::to_string(&misplaced).unwrap())
+            .is_err()
+    );
 
     let mut old = file;
     let backends = old.as_table_mut().unwrap().remove("llm_backends").unwrap();
     old.as_table_mut()
         .unwrap()
         .insert("infrastructure".into(), backends);
-    assert!(RuntimeConfigFile::parse(&toml::to_string(&old).unwrap()).is_err());
+    assert!(
+        runtime_fixture
+            .parse(&toml::to_string(&old).unwrap())
+            .is_err()
+    );
 
     assert!(
-        RuntimeConfigFile::parse(&source.replacen("version = 11", "version = 10", 1))
+        runtime_fixture
+            .parse(&source.replacen("version = 11", "version = 10", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
     );
-    let config = RuntimeConfigFile::parse(source)
+    let config = runtime_fixture
+        .parse(source)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
@@ -626,13 +675,20 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 
 #[test]
 fn complete_configuration_is_required_and_credentials_are_not_defaults() {
+    let runtime_fixture = RuntimeFixture::new();
     let source = include_str!("../runtime.toml");
     assert!(
-        RuntimeConfigFile::parse(&source.replacen("model = \"gemini-4-argon-low\"\n", "", 1))
+        runtime_fixture
+            .parse(&source.replacen("model = \"gemini-4-argon-low\"\n", "", 1))
             .is_err()
     );
-    assert!(RuntimeConfigFile::parse(&format!("{source}\n[writer]\nmodel='old-role'\n")).is_err());
-    let c = RuntimeConfigFile::parse(source)
+    assert!(
+        runtime_fixture
+            .parse(&format!("{source}\n[writer]\nmodel='old-role'\n"))
+            .is_err()
+    );
+    let c = runtime_fixture
+        .parse(source)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
@@ -649,7 +705,8 @@ fn complete_configuration_is_required_and_credentials_are_not_defaults() {
         "max_output_tokens".into(),
         toml::Value::String("unlimited".into()),
     );
-    let failure = RuntimeConfigFile::parse(&toml::to_string(&gemini).unwrap())
+    let failure = runtime_fixture
+        .parse(&toml::to_string(&gemini).unwrap())
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None);
     let diagnostic = anyhow::Error::new(failure.err().unwrap());
@@ -657,11 +714,13 @@ fn complete_configuration_is_required_and_credentials_are_not_defaults() {
 }
 #[test]
 fn function_models_are_independent_and_missing_bindings_never_inherit() {
+    let runtime_fixture = RuntimeFixture::new();
     let source = include_str!("../runtime.toml").replace(
         "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"gpt-6.1-sol\"",
         "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"interaction-model\"",
     );
-    let mut c: crate::common::StartupFixture = RuntimeConfigFile::parse(&source)
+    let mut c: crate::common::StartupFixture = runtime_fixture
+        .parse(&source)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap()
@@ -688,6 +747,7 @@ fn function_models_are_independent_and_missing_bindings_never_inherit() {
 }
 #[test]
 fn function_prompts_are_loaded_without_heading_conventions() {
+    let runtime_fixture = RuntimeFixture::new();
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("persona.md");
     std::fs::write(
@@ -697,7 +757,13 @@ fn function_prompts_are_loaded_without_heading_conventions() {
     .unwrap();
     let source = include_str!("../planning.toml")
         .replace("prompts/planning/persona.md", file.to_str().unwrap());
-    let p = crate::common::config_with_source("planning_config", &source, Path::new(".")).unwrap();
+    let p = crate::common::config_with_source(
+        "planning_config",
+        &source,
+        Path::new("."),
+        &runtime_fixture,
+    )
+    .unwrap();
     let map = &p.planner.unwrap().instructions;
     assert!(map[&PlanningTask::Persona].contains("entirely independent"));
     assert!(!map[&PlanningTask::Interaction].contains("entirely independent"));
@@ -705,20 +771,23 @@ fn function_prompts_are_loaded_without_heading_conventions() {
         crate::common::config_with_source(
             "planning_config",
             &source.replacen("history_window = 8\n", "", 1),
-            Path::new(".")
+            Path::new("."),
+            &runtime_fixture
         )
         .is_err()
     );
 }
 #[test]
 fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
+    let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
     let source = include_str!("../planning.toml");
     assert!(
         crate::common::config_with_source(
             "planning_config",
             &source.replacen("version = 8", "version = 7", 1),
-            Path::new(".")
+            Path::new("."),
+            &runtime_fixture
         )
         .is_err()
     );
@@ -726,7 +795,8 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
         crate::common::config_with_source(
             "planning_config",
             &source.replacen("sampling_seed = \"branch\"\n", "", 1),
-            Path::new(".")
+            Path::new("."),
+            &runtime_fixture
         )
         .is_err()
     );
@@ -739,7 +809,8 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
                     &format!("sampling_seed = {blank_seed}"),
                     1,
                 ),
-                Path::new(".")
+                Path::new("."),
+                &runtime_fixture
             )
             .is_err()
         );
@@ -774,7 +845,8 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
 
 #[test]
 fn disabled_expression_task_does_not_require_its_provider_credentials() {
-    let mut data = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = RuntimeFixture::new();
+    let mut data = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     *data
         .expression_tasks
         .get_mut("argon_expression")
@@ -798,7 +870,9 @@ fn disabled_expression_task_does_not_require_its_provider_credentials() {
 
 #[test]
 fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepare() {
-    let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = RuntimeFixture::new();
+    let mut config =
+        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let antigravity = config.llm_backends.antigravity.as_mut().unwrap();
     antigravity.bin = env!("CARGO_BIN_EXE_fake_agy").into();
@@ -810,6 +884,7 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
     codex.environment.work_dir = directory.path().join("codex-work");
 
     config.drama_designer = None;
+    config.planner.as_mut().unwrap().relationships.enabled = false;
     for task in &mut config.review.expression_tasks {
         task.enabled = false;
     }
@@ -851,6 +926,7 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
 
 #[tokio::test]
 async fn assembled_planning_client_keeps_its_explicit_store_and_native_session() {
+    let runtime_fixture = RuntimeFixture::new();
     use nekos::{
         inference::{
             Authority, LogicalContext,
@@ -859,10 +935,10 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
         storage::Storage,
     };
     use serde_json::json;
-    let mut config: crate::common::StartupFixture =
-        RuntimeConfigFile::load(Path::new("runtime.toml"))
-            .unwrap()
-            .into();
+    let mut config: crate::common::StartupFixture = runtime_fixture
+        .load(Path::new("runtime.toml"))
+        .unwrap()
+        .into();
     config.llm_backends.codex_app_server.as_mut().unwrap().bin =
         env!("CARGO_BIN_EXE_fake_codex").into();
     let temp = tempfile::tempdir().unwrap();
@@ -917,7 +993,8 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
 
 #[test]
 fn expression_task_configuration_is_independent_of_character_audit_presence() {
-    let mut p = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = RuntimeFixture::new();
+    let mut p = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     for audit in &mut p.review.audits {
         if audit.task == nekos::components::review::client::AuditTask::Character {
             audit.task = nekos::components::review::client::AuditTask::General;
@@ -984,6 +1061,7 @@ fn component_files_have_independent_schemas_and_external_sources() {
 
 #[test]
 fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime() {
+    let runtime_fixture = RuntimeFixture::new();
     use nekos::components::writing::config::file::WritingConfigFile;
     let writing_source = include_str!("../writing.toml");
     assert!(
@@ -1040,7 +1118,8 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
     let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     runtime["writing_config"] = path.display().to_string().into();
     runtime["workflow"]["max_revision_rounds"] = 5.into();
-    let config = RuntimeConfigFile::parse(&toml::to_string(&runtime).unwrap())
+    let config = runtime_fixture
+        .parse(&toml::to_string(&runtime).unwrap())
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
@@ -1080,7 +1159,8 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
 
 #[test]
 fn startup_rejects_invalid_planning_and_drama_relationships() {
-    let base = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = RuntimeFixture::new();
+    let base = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     for (case, expected) in [
         (
             "disabled",
@@ -1121,8 +1201,10 @@ fn startup_rejects_invalid_planning_and_drama_relationships() {
 
 #[test]
 fn expression_controls_require_exact_explicit_writer_bindings_even_when_disabled() {
+    let runtime_fixture = RuntimeFixture::new();
     for enabled in [true, false] {
-        let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+        let mut config =
+            crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
         config.review.expression_tasks[0].writer_model = "different-writer".into();
         config.review.expression_tasks[0].enabled = enabled;
         let error = config.into_unchecked().unwrap().check().err().unwrap();
@@ -1154,6 +1236,7 @@ fn expression_ruleset_selection_is_explicit_and_disabled_policies_are_still_vali
 
 #[test]
 fn repetition_configuration_and_binding_are_explicit_and_independent() {
+    let runtime_fixture = RuntimeFixture::new();
     let source = include_str!("../review.toml");
     let config = ReviewConfigFile::parse(source)
         .unwrap()
@@ -1205,8 +1288,13 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
     }
     let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     runtime.as_table_mut().unwrap().remove("repetition");
-    assert!(RuntimeConfigFile::parse(&toml::to_string(&runtime).unwrap()).is_err());
-    let mut startup = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    assert!(
+        runtime_fixture
+            .parse(&toml::to_string(&runtime).unwrap())
+            .is_err()
+    );
+    let mut startup =
+        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     *startup.repetition.model_mut() = "independent-repetition-model".into();
     let checked = startup.into_unchecked().unwrap().check().unwrap();
     assert_eq!(checked.repetition().model(), "independent-repetition-model");
@@ -1219,7 +1307,9 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
 
 #[test]
 fn disabled_repetition_still_validates_policy_but_does_not_validate_its_client() {
-    let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = RuntimeFixture::new();
+    let mut config =
+        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     config.review.repetition.enabled = false;
     config.repetition.model_mut().clear();
     let checked = config.clone().into_unchecked().unwrap().check().unwrap();
@@ -1234,6 +1324,7 @@ fn disabled_repetition_still_validates_policy_but_does_not_validate_its_client()
 
 #[test]
 fn retired_planner_metrics_configuration_is_rejected() {
+    let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
     let planning = include_str!("../planning.toml");
     for field in [
@@ -1249,15 +1340,21 @@ fn retired_planner_metrics_configuration_is_rejected() {
     }
     let legacy =
         include_str!("../runtime.toml").replace("[planning.persona]", "[planning.metrics]");
-    assert!(RuntimeConfigFile::parse(&legacy).is_err());
+    assert!(runtime_fixture.parse(&legacy).is_err());
     assert!(serde_json::from_value::<PlanningTask>(serde_json::json!("metrics")).is_err());
 }
 
 #[test]
 fn facet_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
+    let runtime_fixture = RuntimeFixture::new();
     let source = include_str!("../planning.toml");
-    let config =
-        crate::common::config_with_source("planning_config", source, Path::new(".")).unwrap();
+    let config = crate::common::config_with_source(
+        "planning_config",
+        source,
+        Path::new("."),
+        &runtime_fixture,
+    )
+    .unwrap();
     let policy = &config
         .drama_designer
         .as_ref()
@@ -1277,7 +1374,13 @@ fn facet_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
                 &format!("probability = {probability}"),
             );
             assert!(
-                crate::common::config_with_source("planning_config", &bad, Path::new(".")).is_err()
+                crate::common::config_with_source(
+                    "planning_config",
+                    &bad,
+                    Path::new("."),
+                    &runtime_fixture
+                )
+                .is_err()
             );
         }
         for probability in ["0.0", "1.0"] {
@@ -1286,8 +1389,13 @@ fn facet_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
                 &format!("probability = {probability}"),
             );
             assert!(
-                crate::common::config_with_source("planning_config", &valid, Path::new("."))
-                    .is_ok()
+                crate::common::config_with_source(
+                    "planning_config",
+                    &valid,
+                    Path::new("."),
+                    &runtime_fixture
+                )
+                .is_ok()
             );
         }
     }
@@ -1303,16 +1411,28 @@ fn facet_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
         ),
     ] {
         assert!(
-            crate::common::config_with_source("planning_config", &missing, Path::new(".")).is_err()
+            crate::common::config_with_source(
+                "planning_config",
+                &missing,
+                Path::new("."),
+                &runtime_fixture
+            )
+            .is_err()
         );
     }
 }
 
 #[test]
 fn characterization_preference_probability_and_relationship_defaults_are_explicit_and_validated() {
+    let runtime_fixture = RuntimeFixture::new();
     let source = include_str!("../planning.toml");
-    let config =
-        crate::common::config_with_source("planning_config", source, Path::new(".")).unwrap();
+    let config = crate::common::config_with_source(
+        "planning_config",
+        source,
+        Path::new("."),
+        &runtime_fixture,
+    )
+    .unwrap();
     let drama = config.drama_designer.as_ref().unwrap();
     assert!((drama.characterization_preference_probability() - 0.65).abs() < f64::EPSILON);
     assert!(
@@ -1355,15 +1475,25 @@ fn characterization_preference_probability_and_relationship_defaults_are_explici
                     &format!("characterization_preference_probability = {bad_value}"),
                 );
                 assert!(
-                    crate::common::config_with_source("planning_config", &bad, Path::new("."))
-                        .is_err(),
+                    crate::common::config_with_source(
+                        "planning_config",
+                        &bad,
+                        Path::new("."),
+                        &runtime_fixture
+                    )
+                    .is_err(),
                     "drama_enabled={drama_enabled} char_enabled={char_enabled} val={bad_value}"
                 );
             }
             let missing = scoped.replace("characterization_preference_probability = 0.65\n", "");
             assert!(
-                crate::common::config_with_source("planning_config", &missing, Path::new("."))
-                    .is_err()
+                crate::common::config_with_source(
+                    "planning_config",
+                    &missing,
+                    Path::new("."),
+                    &runtime_fixture
+                )
+                .is_err()
             );
             for boundary in ["0.0", "1.0"] {
                 let ok = scoped.replace(
@@ -1371,8 +1501,13 @@ fn characterization_preference_probability_and_relationship_defaults_are_explici
                     &format!("characterization_preference_probability = {boundary}"),
                 );
                 assert!(
-                    crate::common::config_with_source("planning_config", &ok, Path::new("."))
-                        .is_ok()
+                    crate::common::config_with_source(
+                        "planning_config",
+                        &ok,
+                        Path::new("."),
+                        &runtime_fixture
+                    )
+                    .is_ok()
                 );
             }
         }
@@ -1381,7 +1516,9 @@ fn characterization_preference_probability_and_relationship_defaults_are_explici
 
 #[test]
 fn repetition_actors_must_belong_to_planning_roster_when_planning_is_enabled() {
-    let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = RuntimeFixture::new();
+    let mut config =
+        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     config.review.repetition.enabled = true;
     config.review.repetition.actors.push("未知路人".into());
     let err = config
@@ -1397,6 +1534,7 @@ fn repetition_actors_must_belong_to_planning_roster_when_planning_is_enabled() {
 
 #[test]
 fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
+    let runtime_fixture = RuntimeFixture::new();
     use nekos::config::ClientConfig;
 
     for &kind in BackendKind::VARIANTS {
@@ -1485,11 +1623,16 @@ fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
     let draft = legacy_v5["draft"].as_table_mut().unwrap();
     draft.insert("provider".into(), toml::Value::String(String::new()));
     draft.insert("max_output_tokens".into(), toml::Value::Integer(0));
-    assert!(RuntimeConfigFile::parse(&toml::to_string(&legacy_v5).unwrap()).is_err());
+    assert!(
+        runtime_fixture
+            .parse(&toml::to_string(&legacy_v5).unwrap())
+            .is_err()
+    );
 }
 
 #[test]
 fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_proxies() {
+    let runtime_fixture = RuntimeFixture::new();
     let base: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
 
     for cli in ["claude_code", "antigravity", "codex_app_server"] {
@@ -1509,7 +1652,8 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
                 table.insert("cache_read_ratio".into(), 0.8.into());
             }
             assert!(
-                RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
+                runtime_fixture
+                    .parse(&toml::to_string(&file).unwrap())
                     .unwrap()
                     .resolve(Path::new("runtime.toml"), |_| None)
                     .is_err(),
@@ -1522,7 +1666,8 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
         let mut file = base.clone();
         file["llm_backends"]["codex_app_server"]["cache_read_ratio"] = ratio.into();
         assert!(
-            RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
+            runtime_fixture
+                .parse(&toml::to_string(&file).unwrap())
                 .unwrap()
                 .resolve(Path::new("runtime.toml"), |_| None)
                 .is_err(),
@@ -1544,7 +1689,8 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
         let mut zero_attempts = base.clone();
         zero_attempts["llm_backends"][http] = enabled.clone();
         assert!(
-            RuntimeConfigFile::parse(&toml::to_string(&zero_attempts).unwrap())
+            runtime_fixture
+                .parse(&toml::to_string(&zero_attempts).unwrap())
                 .unwrap()
                 .resolve(Path::new("runtime.toml"), |_| Some("secret".into()))
                 .is_err(),
@@ -1556,7 +1702,8 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
         let mut blank_base = base.clone();
         blank_base["llm_backends"][http] = enabled;
         assert!(
-            RuntimeConfigFile::parse(&toml::to_string(&blank_base).unwrap())
+            runtime_fixture
+                .parse(&toml::to_string(&blank_base).unwrap())
                 .unwrap()
                 .resolve(Path::new("runtime.toml"), |_| Some("secret".into()))
                 .is_err(),
@@ -1570,7 +1717,8 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
         gemini["proxy"] = bad_proxy.into();
         file["llm_backends"]["gemini"] = gemini;
         assert!(
-            RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
+            runtime_fixture
+                .parse(&toml::to_string(&file).unwrap())
                 .unwrap()
                 .resolve(Path::new("runtime.toml"), |_| Some("secret".into()))
                 .is_err(),
@@ -1619,11 +1767,13 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
 
 #[test]
 fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_version_gated() {
+    let runtime_fixture = RuntimeFixture::new();
     let runtime_source = include_str!("../runtime.toml");
     let planning_source = include_str!("../planning.toml");
 
     // Current versions (runtime v9, planning v7) load cleanly; obsolete versions are rejected.
-    let runtime = nekos::config::RuntimeConfigFile::parse(runtime_source)
+    let runtime = runtime_fixture
+        .parse(runtime_source)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
@@ -1645,19 +1795,29 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
 
     let obsolete_runtime = runtime_source.replacen("version = 11", "version = 10", 1);
     assert!(
-        nekos::config::RuntimeConfigFile::parse(&obsolete_runtime)
+        runtime_fixture
+            .parse(&obsolete_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
     let obsolete_planning = planning_source.replacen("version = 8", "version = 7", 1);
     assert!(
-        crate::common::config_with_source("planning_config", &obsolete_planning, Path::new("."))
-            .is_err()
+        crate::common::config_with_source(
+            "planning_config",
+            &obsolete_planning,
+            Path::new("."),
+            &runtime_fixture
+        )
+        .is_err()
     );
 
-    let planning =
-        crate::common::config_with_source("planning_config", planning_source, Path::new("."))
-            .unwrap();
+    let planning = crate::common::config_with_source(
+        "planning_config",
+        planning_source,
+        Path::new("."),
+        &runtime_fixture,
+    )
+    .unwrap();
     let designer = planning.drama_designer.as_ref().unwrap().event_designer();
     assert!(designer.reactive_comedy.enabled);
     assert_eq!(designer.reactive_comedy.candidate_count, 1);
@@ -1686,7 +1846,13 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .replace("soft_beats = 3", "soft_beats = 1"),
     ] {
         assert!(
-            crate::common::config_with_source("planning_config", &bad, Path::new(".")).is_err()
+            crate::common::config_with_source(
+                "planning_config",
+                &bad,
+                Path::new("."),
+                &runtime_fixture
+            )
+            .is_err()
         );
     }
 
@@ -1705,6 +1871,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             "planning_config",
             &disabled_reactive_planning,
             Path::new("."),
+            &runtime_fixture
         )
         .is_ok()
     );
@@ -1715,7 +1882,8 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             "[planning.unused_rc_disabled]",
         );
     assert!(
-        nekos::config::RuntimeConfigFile::parse(&disabled_reactive_runtime)
+        runtime_fixture
+            .parse(&disabled_reactive_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
@@ -1723,10 +1891,12 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
 
 #[test]
 fn environment_configs_are_explicit_validated_and_version_gated() {
+    let runtime_fixture = RuntimeFixture::new();
     let runtime_source = include_str!("../runtime.toml");
     let planning_source = include_str!("../planning.toml");
 
-    let runtime = nekos::config::RuntimeConfigFile::parse(runtime_source)
+    let runtime = runtime_fixture
+        .parse(runtime_source)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
@@ -1743,19 +1913,29 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
 
     let obsolete_runtime = runtime_source.replacen("version = 11", "version = 10", 1);
     assert!(
-        nekos::config::RuntimeConfigFile::parse(&obsolete_runtime)
+        runtime_fixture
+            .parse(&obsolete_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
     let obsolete_planning = planning_source.replacen("version = 8", "version = 7", 1);
     assert!(
-        crate::common::config_with_source("planning_config", &obsolete_planning, Path::new("."))
-            .is_err()
+        crate::common::config_with_source(
+            "planning_config",
+            &obsolete_planning,
+            Path::new("."),
+            &runtime_fixture
+        )
+        .is_err()
     );
 
-    let planning =
-        crate::common::config_with_source("planning_config", planning_source, Path::new("."))
-            .unwrap();
+    let planning = crate::common::config_with_source(
+        "planning_config",
+        planning_source,
+        Path::new("."),
+        &runtime_fixture,
+    )
+    .unwrap();
     let env = &planning
         .drama_designer
         .as_ref()
@@ -1784,7 +1964,13 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
         ),
     ] {
         assert!(
-            crate::common::config_with_source("planning_config", &bad, Path::new(".")).is_err()
+            crate::common::config_with_source(
+                "planning_config",
+                &bad,
+                Path::new("."),
+                &runtime_fixture
+            )
+            .is_err()
         );
     }
 
@@ -1803,6 +1989,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             "planning_config",
             &disabled_env_planning,
             Path::new("."),
+            &runtime_fixture
         )
         .is_ok()
     );
@@ -1810,6 +1997,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
 
 #[test]
 fn invalid_runtime_diagnostics_do_not_retain_proxy_credentials() {
+    let runtime_fixture = RuntimeFixture::new();
     let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     file["llm_backends"]["gemini"] = enabled_gemini();
     file["llm_backends"]["gemini"]["proxy"] =
@@ -1818,8 +2006,29 @@ fn invalid_runtime_diagnostics_do_not_retain_proxy_credentials() {
         .as_table_mut()
         .unwrap()
         .remove("tls");
-    let error = RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
+    let error = runtime_fixture
+        .parse(&toml::to_string(&file).unwrap())
         .err()
         .unwrap();
     assert!(!format!("{error:?} {error}").contains("private-proxy-password"));
+}
+
+#[test]
+fn startup_fixture_conversion_preserves_explicit_capability_switches() {
+    let runtime_fixture = RuntimeFixture::new();
+    let config = runtime_fixture.load(Path::new("runtime.toml")).unwrap();
+    let relationship_enabled = config.planner().as_ref().unwrap().relationships.enabled;
+    let options_enabled = config.options().enabled;
+    let fixture = common::StartupFixture::from(config);
+    assert_eq!(
+        fixture.planner.as_ref().unwrap().relationships.enabled,
+        relationship_enabled
+    );
+    assert_eq!(fixture.options.enabled, options_enabled);
+    let roundtrip = fixture.into_unchecked().unwrap().check().unwrap();
+    assert_eq!(
+        roundtrip.planner().as_ref().unwrap().relationships.enabled,
+        relationship_enabled
+    );
+    assert_eq!(roundtrip.options().enabled, options_enabled);
 }

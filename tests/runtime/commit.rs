@@ -1,4 +1,4 @@
-use super::support::{FakeReviewClient, FakeWriter, database, prompts};
+use super::support::{FakeReviewClient, FakeWriter, database, isolated_turn_prompts};
 use crate::common::fixture_runtime;
 use nekos::components::context::persistence::load_context;
 use nekos::components::sessions::create_session;
@@ -8,6 +8,7 @@ use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn successful_turn_atomically_commits_with_complete_logical_history() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -18,7 +19,7 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
         storage.clone(),
         writer,
         FakeReviewClient::passing(2),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
 
@@ -62,6 +63,7 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
 
 #[tokio::test]
 async fn request_id_is_idempotent_and_committed_once() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -70,7 +72,7 @@ async fn request_id_is_idempotent_and_committed_once() {
         storage.clone(),
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
     let first = runtime
@@ -87,6 +89,7 @@ async fn request_id_is_idempotent_and_committed_once() {
 
 #[tokio::test]
 async fn request_id_is_scoped_to_session() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let first_session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -98,7 +101,7 @@ async fn request_id_is_scoped_to_session() {
         storage.clone(),
         FakeWriter::successful(2),
         FakeReviewClient::passing(2),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
 
@@ -118,6 +121,7 @@ async fn request_id_is_scoped_to_session() {
 
 #[tokio::test]
 async fn concurrent_turns_from_same_parent_cannot_both_commit() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -127,14 +131,14 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
         storage.clone(),
         FakeWriter::concurrent(ready.clone()),
         FakeReviewClient::passing(1),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
     let second = fixture_runtime(
         storage.clone(),
         FakeWriter::concurrent(ready),
         FakeReviewClient::passing(1),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
     let (left, right) = tokio::join!(
@@ -154,6 +158,7 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
 
 #[tokio::test]
 async fn concurrent_retries_share_result_and_close_both_attempts() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -163,14 +168,14 @@ async fn concurrent_retries_share_result_and_close_both_attempts() {
         storage.clone(),
         FakeWriter::concurrent(ready.clone()),
         FakeReviewClient::passing(1),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
     let second = fixture_runtime(
         storage.clone(),
         FakeWriter::concurrent(ready),
         FakeReviewClient::passing(1),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
 

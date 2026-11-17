@@ -1,3 +1,5 @@
+#[path = "fixtures/planning/mod.rs"]
+mod historical_planning;
 use nekos::components::planning::config::file::PlanningConfigFile;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::state::PlanningState;
@@ -8,14 +10,9 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 fn legacy_state(version: u32) -> Value {
-    let mut state = serde_json::to_value(PlanningState::default()).unwrap();
-    state["version"] = json!(version);
-    state.as_object_mut().unwrap().remove("relationships");
+    let mut state = historical_planning::state(version);
     if version == 16 {
         let drama = state["drama"].as_object_mut().unwrap();
-        drama.remove("activities");
-        drama.remove("persona_evidence_floor");
-        drama.remove("persona_evidence_watermarks");
         drama.insert("topology".into(), json!({"turns":[],"through":0}));
         drama.insert("history".into(), json!([["香草"]]));
         drama.insert("facet_history".into(), json!({"香草":["vanilla_3"]}));

@@ -31,8 +31,8 @@ impl StructuredClient for UncalledClient {
 type Runtime = Orchestrator<UncalledClient, UncalledClient, UncalledClient>;
 type Bindings = Clients<UncalledClient, UncalledClient, UncalledClient>;
 
-fn settings() -> StartupFixture {
-    common::load_config(Path::new("runtime.toml")).unwrap()
+fn settings(runtime_fixture: &common::RuntimeFixture) -> StartupFixture {
+    common::load_config(Path::new("runtime.toml"), runtime_fixture).unwrap()
 }
 
 fn clients(config: &StartupFixture) -> Bindings {
@@ -104,8 +104,9 @@ async fn storage() -> (tempfile::TempDir, Storage) {
 
 #[tokio::test]
 async fn every_enabled_planning_client_is_required_at_custom_assembly() {
+    let runtime_fixture = common::RuntimeFixture::new();
     let (_directory, storage) = storage().await;
-    let mut config = settings();
+    let mut config = settings(&runtime_fixture);
     for task in &mut config.review.expression_tasks {
         task.enabled = false;
     }
@@ -142,8 +143,9 @@ async fn every_enabled_planning_client_is_required_at_custom_assembly() {
 
 #[tokio::test]
 async fn custom_assembly_requires_exact_audit_bindings() {
+    let runtime_fixture = common::RuntimeFixture::new();
     let (_directory, storage) = storage().await;
-    let config = settings();
+    let config = settings(&runtime_fixture);
     let audit_id = config.review.audits[0].id.clone();
     let mut missing = clients(&config);
     missing.audits.remove(&audit_id);
@@ -169,8 +171,9 @@ async fn custom_assembly_requires_exact_audit_bindings() {
 
 #[tokio::test]
 async fn enabled_recognition_capabilities_require_clients_at_custom_assembly() {
+    let runtime_fixture = common::RuntimeFixture::new();
     let (_directory, storage) = storage().await;
-    let config = settings();
+    let config = settings(&runtime_fixture);
     assert!(config.review.expression_tasks[0].enabled);
     for capability in ["argon_expression", "repetition"] {
         let mut bindings = clients(&config);
@@ -188,9 +191,11 @@ async fn enabled_recognition_capabilities_require_clients_at_custom_assembly() {
 
 #[tokio::test]
 async fn background_only_custom_assembly_requires_only_its_own_planning_client() {
+    let runtime_fixture = common::RuntimeFixture::new();
     let (_directory, storage) = storage().await;
-    let mut config = settings();
+    let mut config = settings(&runtime_fixture);
     config.drama_designer = None;
+    config.planner.as_mut().unwrap().relationships.enabled = false;
     for task in &mut config.review.expression_tasks {
         task.enabled = false;
     }

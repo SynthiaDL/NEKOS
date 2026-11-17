@@ -3,7 +3,11 @@ use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::state::PlanningState;
 use nekos::contracts::persistence::{ArchivedTurn, Session};
 
-fn settings(enabled: bool) -> &'static nekos::components::planning::config::CheckedPlanningConfig {
+/// Ordinary recognition baseline: relationship recognition is independently disabled.
+fn isolated_ordinary_settings(
+    enabled: bool,
+) -> &'static nekos::components::planning::config::CheckedPlanningConfig {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     static ENABLED: std::sync::OnceLock<
         nekos::components::planning::config::CheckedPlanningConfig,
     > = std::sync::OnceLock::new();
@@ -12,7 +16,10 @@ fn settings(enabled: bool) -> &'static nekos::components::planning::config::Chec
     > = std::sync::OnceLock::new();
     let owner = if enabled { &ENABLED } else { &DISABLED };
     owner.get_or_init(|| {
-        let mut p = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+        let mut p =
+            crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture)
+                .unwrap();
+        p.planner.as_mut().unwrap().relationships.enabled = false;
         crate::typestate::edit_drama(&mut p, |d| {
             *d.enabled_mut() = enabled;
             d.characterizations_mut().enabled = false;
@@ -76,7 +83,7 @@ pub(super) fn planner_with_history(
 ) -> WorldPlanningSession<'static> {
     WorldPlanningSession::new(
         PlanningState::default(),
-        settings(enabled),
+        isolated_ordinary_settings(enabled),
         story_context(None, transcript),
         String::new(),
         "seed".into(),
@@ -90,7 +97,7 @@ pub(super) fn edit_initial_state(
 ) {
     let mut state = planner.state().clone();
     edit(&mut state);
-    let settings = settings(state.drama.is_some());
+    let settings = isolated_ordinary_settings(state.drama.is_some());
     *planner = WorldPlanningSession::new(
         state,
         settings,

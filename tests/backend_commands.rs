@@ -1,5 +1,11 @@
 #![cfg(target_os = "linux")]
-use std::{os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{
+    os::unix::{fs::PermissionsExt, process::CommandExt},
+    path::Path,
+    process::Command,
+};
+#[path = "support/process.rs"]
+mod process;
 
 fn run(config: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_nekos"))
@@ -63,9 +69,10 @@ fn management_uses_isolated_environment_without_business_startup() {
 
 #[test]
 fn authentication_excludes_other_management_processes() {
-    let (root, path) =
-        fixture("#!/bin/sh\nwhile [ ! -f \"$HOME/release\" ]; do sleep 0.05; done\n");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_nekos"))
+    let (root, path) = fixture(
+        "#!/bin/sh\necho $$ > \"$HOME/worker-pid\"\nwhile [ ! -f \"$HOME/release\" ]; do sleep 0.05; done\n",
+    );
+    let child = Command::new(env!("CARGO_BIN_EXE_nekos"))
         .args([
             "--config",
             path.to_str().unwrap(),
@@ -77,8 +84,10 @@ fn authentication_excludes_other_management_processes() {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
+        .process_group(0)
         .spawn()
         .unwrap();
+    let mut child = process::ProcessTree::new(child, root.path().join("profile/home/worker-pid"));
     let marker = root.path().join("profile/authentication/pending");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !marker.exists() {
@@ -95,7 +104,7 @@ fn authentication_excludes_other_management_processes() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("认证操作正在进行"));
     }
     std::fs::write(root.path().join("profile/home/release"), "").unwrap();
-    assert!(child.wait().unwrap().success());
+    assert!(child.wait().success());
     assert!(!marker.exists());
 }
 
@@ -120,4 +129,53 @@ fn killed_authentication_parent_leaves_recoverable_block() {
             .success()
     );
     assert!(!marker.exists());
+}
+
+#[test]
+fn authentication_process_guard_reaps_peer_during_unwind() {
+    let (root, path) = fixture(
+        "#!/bin/sh\necho $$ > \"$HOME/worker-pid\"\nwhile [ ! -f \"$HOME/release\" ]; do sleep 0.05; done\n",
+    );
+    let worker_pid = root.path().join("profile/home/worker-pid");
+    let mut observed_pid = None;
+    let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let child = Command::new(env!("CARGO_BIN_EXE_nekos"))
+            .args([
+                "--config",
+                path.to_str().unwrap(),
+                "backend",
+                "auth",
+                "codex-app-server",
+                "logout",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let _guard = process::ProcessTree::new(child, worker_pid.clone());
+        let deadline = std::time::Instant::now() + process::DEADLINE;
+        loop {
+            observed_pid = std::fs::read_to_string(&worker_pid)
+                .ok()
+                .and_then(|value| value.trim().parse::<i32>().ok());
+            if observed_pid.is_some() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "authentication peer did not become ready"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("simulate a failed assertion while the authentication peer is blocked");
+    }));
+    assert!(unwind.is_err());
+    let pid = observed_pid.expect("must reach the intentional panic after peer readiness");
+    assert_eq!(
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
+        Err(nix::errno::Errno::ESRCH),
+        "unwinding must terminate and reap the authentication peer",
+    );
 }

@@ -122,7 +122,11 @@ pub async fn copy_options_for_fork(
     fork_head: Option<&str>,
     child_session: &Session,
 ) -> Result<()> {
-    let key = fork_key(parent_session_id, fork_head, &child_session.player_character);
+    let key = fork_key(
+        parent_session_id,
+        fork_head,
+        &child_session.player_character,
+    );
     let Some(doc) = storage
         .cached_documents(OPTIONS_NAMESPACE, &[key])
         .await?
@@ -215,13 +219,11 @@ mod tests {
 
         let first = sample_stored("嘉祥", None, "att-1", "先检查烤箱。");
         save_options(&storage, &b0, &first).await.unwrap();
-        assert_eq!(load_options(&storage, &b0, "嘉祥").await.unwrap(), Some(first));
-        assert!(
-            load_options(&storage, &b0, "时雨")
-                .await
-                .unwrap()
-                .is_none()
+        assert_eq!(
+            load_options(&storage, &b0, "嘉祥").await.unwrap(),
+            Some(first)
         );
+        assert!(load_options(&storage, &b0, "时雨").await.unwrap().is_none());
 
         let refreshed = sample_stored("嘉祥", Some("看看红茶"), "att-2", "换一壶大吉岭。");
         save_options(&storage, &b0, &refreshed).await.unwrap();

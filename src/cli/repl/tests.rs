@@ -14,7 +14,13 @@ fn command_parser_parses_core_repl_commands() {
         (":quit", Command::Quit),
         (":continue", Command::Continue),
         (":retry", Command::Retry),
-        (":choose 2", Command::Choose { index: 2, edit: false }),
+        (
+            ":choose 2",
+            Command::Choose {
+                index: 2,
+                edit: false,
+            },
+        ),
         (":session new", Command::SessionNew(None)),
         (
             ":session new bakery",
@@ -454,6 +460,46 @@ impl nekos::inference::types::StructuredClient for OfflineClient {
         )))
     }
 }
+/// Load the component files used by offline REPL fixtures without resolving
+/// credentials, provider binaries, or backend work directories.
+struct ReplComponentConfig {
+    workflow: nekos::orchestrator::config::CheckedWorkflowConfig,
+    writer: nekos::components::writing::config::CheckedWritingConfig,
+    revision_writer: nekos::components::writing::config::CheckedWritingConfig,
+    review: nekos::components::review::config::CheckedReviewConfig,
+    options: nekos::components::options::CheckedOptionsConfig,
+}
+fn repl_component_config() -> ReplComponentConfig {
+    #[derive(serde::Deserialize)]
+    struct ComponentFiles {
+        workflow: nekos::orchestrator::config::WorkflowConfig,
+        writing_config: PathBuf,
+        review_config: PathBuf,
+        options_config: PathBuf,
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files: ComponentFiles = toml::from_str(include_str!("../../../runtime.toml")).unwrap();
+    let writing_path = root.join(files.writing_config);
+    let writing_base = writing_path.parent().unwrap();
+    let writing =
+        nekos::components::writing::config::file::WritingConfigFile::load(&writing_path).unwrap();
+    let review_path = root.join(files.review_config);
+    let options_path = root.join(files.options_config);
+    ReplComponentConfig {
+        workflow: files.workflow.check().unwrap(),
+        writer: writing.draft(writing_base).unwrap(),
+        revision_writer: writing.revision(writing_base).unwrap(),
+        review: nekos::components::review::config::file::ReviewConfigFile::load(&review_path)
+            .unwrap()
+            .resolve(review_path.parent().unwrap())
+            .unwrap(),
+        options: nekos::components::options::config::file::OptionsConfigFile::load_checked(
+            &options_path,
+        )
+        .unwrap(),
+    }
+}
+
 async fn offline_runtime(
     path: &Path,
 ) -> nekos::orchestrator::Orchestrator<
@@ -463,15 +509,14 @@ async fn offline_runtime(
 > {
     use std::collections::BTreeMap;
     let storage = nekos::storage::Storage::open(path).await.unwrap();
-    let prompts =
-        nekos::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
-    let mut review = prompts.review().clone().into_unchecked();
+    let prompts = repl_component_config();
+    let mut review = prompts.review.clone().into_unchecked();
     for task in &mut review.expression_tasks {
         task.enabled = false;
         task.writer_model = "offline".into();
     }
     review.repetition.enabled = false;
-    let mut options = prompts.options().clone().into_unchecked();
+    let mut options = prompts.options.clone().into_unchecked();
     options.enabled = false;
     let clients = nekos::orchestrator::Clients {
         draft: OfflineClient,
@@ -492,10 +537,10 @@ async fn offline_runtime(
     nekos::orchestrator::Orchestrator::new(
         storage,
         clients,
-        prompts.workflow().clone(),
+        prompts.workflow.clone(),
         None,
-        prompts.writer().clone(),
-        prompts.revision_writer().clone(),
+        prompts.writer.clone(),
+        prompts.revision_writer.clone(),
         review.check().unwrap(),
         options.check().unwrap(),
     )
@@ -1315,12 +1360,15 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
         condition: "午后日光正盛，街对面店门前排起短队。".into(),
         turn: 2,
     });
-    drama.creative.recent_realized_environments.push(RealizedEnvironment {
-        turn: 1,
-        trigger_kind: EnvironmentTriggerKind::Entry,
-        departure_tier: EnvironmentTier::Everyday,
-        condition: "清晨微风干爽，路边槐花落了一地。".into(),
-    });
+    drama
+        .creative
+        .recent_realized_environments
+        .push(RealizedEnvironment {
+            turn: 1,
+            trigger_kind: EnvironmentTriggerKind::Entry,
+            departure_tier: EnvironmentTier::Everyday,
+            condition: "清晨微风干爽，路边槐花落了一地。".into(),
+        });
     drama.last_trace = Some(serde_json::json!({
         "turn": 3,
         "skip": "environment intervention takes priority",
@@ -1426,7 +1474,13 @@ fn command_parser_and_completions_cover_options_commands() {
             ":options 从糕点师角度 解释 蛋白霜",
             Command::Options(Some("从糕点师角度 解释 蛋白霜".into())),
         ),
-        (":choose 1", Command::Choose { index: 1, edit: false }),
+        (
+            ":choose 1",
+            Command::Choose {
+                index: 1,
+                edit: false,
+            },
+        ),
         (
             ":choose --edit 2",
             Command::Choose {
@@ -1491,346 +1545,4 @@ fn command_parser_and_completions_cover_options_commands() {
     }
 }
 
-#[tokio::test]
-async fn repl_options_retry_choose_fork_and_debug_end_to_end() {
-    use super::{
-        execute::Executor,
-        result::{Event, Failure},
-        terminal,
-    };
-    use nekos::inference::types::{
-        CacheFuture, ModelMetrics, ModelOutput, NativeOutput, StructuredClient, StructuredRequest,
-    };
-    use std::{
-        collections::{BTreeMap, VecDeque},
-        sync::{Arc, Mutex},
-    };
-
-    #[derive(Clone)]
-    struct ScriptedOptionsClient {
-        outcomes: Arc<Mutex<VecDeque<std::result::Result<serde_json::Value, String>>>>,
-        delay_ms: Arc<Mutex<u64>>,
-    }
-
-    impl StructuredClient for ScriptedOptionsClient {
-        fn model_name(&self) -> &'static str {
-            "scripted-options"
-        }
-        fn backend_name(&self) -> &'static str {
-            "fixture"
-        }
-        fn complete(&self, _req: StructuredRequest) -> CacheFuture<'_, ModelOutput<serde_json::Value>> {
-            let next = self.outcomes.lock().unwrap().pop_front();
-            let delay_ms = *self.delay_ms.lock().unwrap();
-            Box::pin(async move {
-                if delay_ms > 0 {
-                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-                }
-                match next.expect("scripted outcome available") {
-                    Ok(value) => Ok(ModelOutput {
-                        value,
-                        usage: Usage {
-                            input_tokens: 12,
-                            output_tokens: 8,
-                            total_tokens: 20,
-                            ..Usage::ZERO
-                        },
-                        metrics: ModelMetrics {
-                            duration_ms: 5,
-                            request_attempts: 1,
-                            retry_wait_ms: 0,
-                        },
-                        input: None,
-                        context: (),
-                    }),
-                    Err(msg) => Err(nekos::inference::Error::InvalidCallOptions(msg)),
-                }
-            })
-        }
-        fn complete_native(
-            &self,
-            request: StructuredRequest,
-        ) -> CacheFuture<'_, NativeOutput<serde_json::Value>> {
-            Box::pin(async move { Ok(self.complete(request).await?.with_context(None)) })
-        }
-    }
-
-    #[derive(Clone)]
-    struct ScriptedTurnClient(u8);
-    impl StructuredClient for ScriptedTurnClient {
-        fn model_name(&self) -> &'static str {
-            let _ = self.0;
-            "scripted-turn"
-        }
-        fn backend_name(&self) -> &'static str {
-            "fixture"
-        }
-        fn complete(&self, req: StructuredRequest) -> CacheFuture<'_, ModelOutput<serde_json::Value>> {
-            let props = &req.schema["properties"];
-            let value = if props.get("requires_revision").is_some() {
-                if props.get("elapsed_minutes").is_some() {
-                    serde_json::json!({
-                        "requires_revision": false,
-                        "elapsed_minutes": 1,
-                        "review": "ok"
-                    })
-                } else {
-                    serde_json::json!({
-                        "requires_revision": false,
-                        "review": "ok"
-                    })
-                }
-            } else if props.get("passed").is_some() {
-                serde_json::json!({
-                    "passed": true,
-                    "review": "ok"
-                })
-            } else {
-                serde_json::json!({
-                    "narrative": "香草：一切准备就绪。"
-                })
-            };
-            Box::pin(async move {
-                Ok(ModelOutput {
-                    value,
-                    usage: Usage::ZERO,
-                    metrics: ModelMetrics::default(),
-                    input: None,
-                    context: (),
-                })
-            })
-        }
-        fn complete_native(
-            &self,
-            request: StructuredRequest,
-        ) -> CacheFuture<'_, NativeOutput<serde_json::Value>> {
-            Box::pin(async move { Ok(self.complete(request).await?.with_context(None)) })
-        }
-    }
-
-    let dir = tempfile::tempdir().unwrap();
-    let storage = nekos::storage::Storage::open(dir.path().join("repl-options.db"))
-        .await
-        .unwrap();
-    let prompts =
-        nekos::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
-    let mut review = prompts.review().clone().into_unchecked();
-    for task in &mut review.expression_tasks {
-        task.enabled = false;
-        task.writer_model = "scripted-turn".into();
-    }
-    review.repetition.enabled = false;
-    let mut options_cfg = prompts.options().clone().into_unchecked();
-    options_cfg.enabled = true;
-    options_cfg.option_count = 2;
-    options_cfg.protocol_repair_attempts = 1;
-
-    let outcomes = Arc::new(Mutex::new(VecDeque::from([
-        Ok(serde_json::json!({
-            "options": [
-                {"input": "嘉祥：先检查烤箱温度。", "note": "确认预热"},
-                {"input": "[整理围裙]", "note": null}
-            ]
-        })),
-        Err("simulated options failure".into()),
-        Ok(serde_json::json!({
-            "options": [
-                {"input": "嘉祥：蛋白霜要打到硬性发泡。", "note": "海绵蛋糕需要稳定气泡"},
-                {"input": "嘉祥：香草，帮我拿温度计。", "note": null}
-            ]
-        })),
-        Ok(serde_json::json!({
-            "options": [
-                {"input": "嘉祥：先去看看客厅。", "note": null},
-                {"input": "[倒一杯红茶]", "note": null}
-            ]
-        })),
-    ])));
-    let delay_ms = Arc::new(Mutex::new(0u64));
-    let options_client = ScriptedOptionsClient {
-        outcomes: Arc::clone(&outcomes),
-        delay_ms: Arc::clone(&delay_ms),
-    };
-
-    let clients = nekos::orchestrator::Clients {
-        draft: ScriptedTurnClient(0),
-        revision: ScriptedTurnClient(0),
-        audits: review
-            .audits
-            .iter()
-            .map(|a| (a.id.clone(), ScriptedTurnClient(0)))
-            .collect(),
-        verification: ScriptedTurnClient(0),
-        revision_continuity: ScriptedTurnClient(0),
-        expression_tasks: BTreeMap::new(),
-        repetition: None,
-        options: Some(Box::new(options_client)),
-        planning: BTreeMap::<nekos::components::planning::PlanningTask, ScriptedTurnClient>::new(),
-    };
-    let runtime = nekos::orchestrator::Orchestrator::new(
-        storage,
-        clients,
-        prompts.workflow().clone(),
-        None,
-        prompts.writer().clone(),
-        prompts.revision_writer().clone(),
-        review.check().unwrap(),
-        options_cfg.check().unwrap(),
-    )
-    .unwrap();
-
-    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
-        .await
-        .unwrap()
-        .with_interactive(true);
-
-    let created = executor.execute(Command::SessionNew(None)).await;
-    assert!(created.failure.is_none());
-
-    // 1. Turn-0 :options succeeds and renders numbered options + note.
-    let exec0 = executor.execute(Command::Options(None)).await;
-    assert!(exec0.failure.is_none());
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    terminal::render(&exec0, &mut out, &mut err).unwrap();
-    let out_str = String::from_utf8(out).unwrap();
-    assert!(out_str.contains("1. 嘉祥：先检查烤箱温度。"), "{out_str}");
-    assert!(out_str.contains("注：确认预热"), "{out_str}");
-
-    // 2. Failure followed by :retry with multi-word hint preserves hint and recovers.
-    let fail_exec = executor
-        .execute(Command::Options(Some("问问 蛋白霜".into())))
-        .await;
-    assert!(matches!(fail_exec.failure, Some(Failure::Turn(_))));
-    let retry_exec = executor.execute(Command::Retry).await;
-    assert!(retry_exec.failure.is_none());
-    assert!(matches!(
-        retry_exec.events.as_slice(),
-        [Event::Options(stored)] if stored.player_hint.as_deref() == Some("问问 蛋白霜")
-    ));
-
-    // 3. Cancellation followed by :retry.
-    *delay_ms.lock().unwrap() = 200;
-    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
-    cancel_tx.send(()).unwrap();
-    let cancel_exec = executor
-        .execute_with(Command::Options(None), &|_| {}, Some(cancel_rx))
-        .await;
-    assert!(matches!(
-        cancel_exec.events.as_slice(),
-        [Event::TurnCancelled]
-    ));
-    *delay_ms.lock().unwrap() = 0;
-    let retry_after_cancel = executor.execute(Command::Retry).await;
-    assert!(retry_after_cancel.failure.is_none());
-    assert!(matches!(
-        retry_after_cancel.events.as_slice(),
-        [Event::Options(stored)] if stored.options[0].input == "嘉祥：先去看看客厅。"
-    ));
-
-    // 4. :choose --edit emits OptionPrefill in interactive mode, and fails in non-interactive mode.
-    let prefill_exec = executor
-        .execute(Command::Choose {
-            index: 1,
-            edit: true,
-        })
-        .await;
-    assert!(matches!(
-        prefill_exec.events.as_slice(),
-        [Event::OptionPrefill { index: 1, input }] if input == "嘉祥：先去看看客厅。"
-    ));
-    let mut non_tty_exec = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
-        .await
-        .unwrap()
-        .with_interactive(false);
-    let non_tty_res = non_tty_exec
-        .execute(Command::Choose {
-            index: 1,
-            edit: true,
-        })
-        .await;
-    assert!(matches!(
-        non_tty_res.failure,
-        Some(Failure::Command(e)) if e.to_string().contains("--edit 仅支持交互式终端")
-    ));
-
-    // 5. :debug options [json] and :debug attempts --kind / :debug attempt default vs --kind options.
-    let dbg_opt = executor.execute(Command::DebugOptions { json: false }).await;
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    terminal::render(&dbg_opt, &mut out, &mut err).unwrap();
-    let dbg_str = String::from_utf8(out).unwrap();
-    assert!(dbg_str.contains("嘉祥：先去看看客厅。"), "{dbg_str}");
-
-    // No turn attempts yet: default :debug attempt must NOT be hijacked by :options!
-    let no_turn_attempt = executor
-        .execute(Command::DebugAttempt {
-            selector: None,
-            turn: None,
-            kind: None,
-            stage: None,
-            input: false,
-        })
-        .await;
-    assert!(matches!(
-        no_turn_attempt.failure,
-        Some(Failure::Command(e)) if e.to_string().contains("暂无正文生成尝试")
-    ));
-    let opt_attempt = executor
-        .execute(Command::DebugAttempt {
-            selector: None,
-            turn: None,
-            kind: Some("options".into()),
-            stage: None,
-            input: true,
-        })
-        .await;
-    assert!(opt_attempt.failure.is_none());
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    terminal::render(&opt_attempt, &mut out, &mut err).unwrap();
-    let opt_attempt_str = String::from_utf8(out).unwrap();
-    assert!(opt_attempt_str.contains("kind=options"), "{opt_attempt_str}");
-    assert!(opt_attempt_str.contains("options_generation"), "{opt_attempt_str}");
-
-    // 6. :choose 1 advances turn and isolates old boundary options.
-    let choose_exec = executor
-        .execute(Command::Choose {
-            index: 1,
-            edit: false,
-        })
-        .await;
-    if let Some(Failure::Turn(e) | Failure::Command(e)) = &choose_exec.failure {
-        panic!("choose_exec failed: {e:#}");
-    }
-    let after_turn_dbg = executor.execute(Command::DebugOptions { json: false }).await;
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    terminal::render(&after_turn_dbg, &mut out, &mut err).unwrap();
-    assert!(String::from_utf8(out).unwrap().contains("暂无已生成的建议选项"));
-
-    // 7. :fork --before 1 inherits Turn-0 options into child session echo!
-    let forked = executor
-        .execute(Command::Fork {
-            turn: None,
-            before: Some("1".into()),
-        })
-        .await;
-    assert!(forked.failure.is_none());
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    terminal::render(&forked, &mut out, &mut err).unwrap();
-    let forked_str = String::from_utf8(out).unwrap();
-    assert!(forked_str.contains("嘉祥：先去看看客厅。"), "{forked_str}");
-
-    // 8. :player switches character and isolates previous player's options.
-    let switched = executor
-        .execute(Command::PlayerSet("时雨".into()))
-        .await;
-    assert!(switched.failure.is_none());
-    let after_switch = executor.execute(Command::DebugOptions { json: false }).await;
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    terminal::render(&after_switch, &mut out, &mut err).unwrap();
-    assert!(String::from_utf8(out).unwrap().contains("暂无已生成的建议选项"));
-}
+mod options;

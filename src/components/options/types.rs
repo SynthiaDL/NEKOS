@@ -67,16 +67,15 @@ impl OptionSet {
                 )));
             }
 
-            let is_pure_action = if let Some(inner) =
-                input.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
-            {
-                !inner.trim().is_empty()
-                    && !inner.contains(['[', ']'])
-                    && split_dialogue_line(inner).is_none()
-                    && split_dialogue_line(input).is_none()
-            } else {
-                false
-            };
+            let is_pure_action =
+                if let Some(inner) = input.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                    !inner.trim().is_empty()
+                        && !inner.contains(['[', ']'])
+                        && split_dialogue_line(inner).is_none()
+                        && split_dialogue_line(input).is_none()
+                } else {
+                    false
+                };
 
             let is_player_dialogue = input
                 .strip_prefix(&player_prefix)
@@ -148,10 +147,7 @@ mod tests {
         );
 
         let dup = OptionSet {
-            options: vec![
-                opt("嘉祥：第一句。", None),
-                opt("  嘉祥：第一句。  ", None),
-            ],
+            options: vec![opt("嘉祥：第一句。", None), opt("  嘉祥：第一句。  ", None)],
         };
         assert!(dup.validate(2, "嘉祥").is_err());
 

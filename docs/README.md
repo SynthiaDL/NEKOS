@@ -15,7 +15,7 @@
 | 查建议选项的输入和生成边界 | [按需建议选项](behavior/options.md) |
 | 查分支、事务、存档或升级 | [持久化](architecture/persistence.md)、[存储迁移参考](usage/storage-migrations.md) |
 | 查后端会话、缓存、隔离或认证 | [模型后端](architecture/backends.md) |
-| 编写人物指南、核对原作依据 | [人物编写](authoring/characters.md)、[人物证据解释](authoring/character-evidence.md) |
+| 编写人物指南、核对原作依据 | [人物编写](authoring/characters.md)、[人物来源查询](authoring/character-evidence.md) |
 | 设计实验或判断结论能否采纳 | [评估原则](authoring/evaluation.md) |
 | 了解方案为什么这样选、哪些旧方案被替代 | [设计决策索引](decisions/README.md) |
 
@@ -28,7 +28,7 @@
 | `architecture/` | 组件职责、配置装配、持久化契约、后端机制 |
 | `behavior/` | 规划选角、角色化与关系、创作、写作审校、建议选项 |
 | `usage/` | CLI 使用、配置升级、存储迁移 |
-| `authoring/` | 人物指南编写、证据解释、评估方法 |
+| `authoring/` | 人物指南编写、来源查询、评估方法 |
 | `decisions/` | 已采纳设计的动因、取舍、验证限制和后续替代关系 |
 | `reference/` | 结构化来源证据等参考资料 |
 

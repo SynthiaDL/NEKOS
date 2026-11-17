@@ -779,12 +779,17 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 .storage()
                 .attempts_filtered(session_id, Some(target_kind), None, Some(1))
                 .await?;
-            attempts.into_iter().next().ok_or_else(|| match target_kind {
-                AttemptKind::Turn => {
-                    anyhow::anyhow!("当前会话暂无正文生成尝试（可使用 --kind options 查看选项尝试）")
-                }
-                AttemptKind::Options => anyhow::anyhow!("当前会话暂无建议选项生成尝试"),
-            })?
+            attempts
+                .into_iter()
+                .next()
+                .ok_or_else(|| match target_kind {
+                    AttemptKind::Turn => {
+                        anyhow::anyhow!(
+                            "当前会话暂无正文生成尝试（可使用 --kind options 查看选项尝试）"
+                        )
+                    }
+                    AttemptKind::Options => anyhow::anyhow!("当前会话暂无建议选项生成尝试"),
+                })?
         };
         let mut stages = self.runtime.storage().stages(&attempt.id).await?;
         if let Some(filter) = stage_filter {

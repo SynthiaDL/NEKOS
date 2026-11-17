@@ -1,5 +1,7 @@
 //! Native transport tests for the common session manager, independent of business role schemas.
 mod common;
+#[path = "support/process.rs"]
+mod process;
 use nekos::components::context::persistence::load_context;
 use nekos::inference::Error as InferenceError;
 use nekos::{
@@ -11,14 +13,25 @@ use nekos::{
 };
 use serde_json::json;
 use std::sync::Arc;
-fn backend(kind: &str) -> Arc<dyn Backend> {
+fn backend(kind: &str) -> (Arc<dyn Backend>, common::CliEnvironmentFixture) {
+    let (binary, backend_name) = match kind {
+        "codex" => (env!("CARGO_BIN_EXE_fake_codex"), "codex-app-server"),
+        "claude" => (env!("CARGO_BIN_EXE_fake_claude"), "claude-code"),
+        "agy" => (env!("CARGO_BIN_EXE_fake_agy"), "antigravity"),
+        _ => panic!(),
+    };
+    let environment = common::CliEnvironmentFixture::new(binary.into(), backend_name);
+    let backend = backend_in_environment(kind, &environment);
+    (backend, environment)
+}
+fn backend_in_environment(
+    kind: &str,
+    environment: &common::CliEnvironmentFixture,
+) -> Arc<dyn Backend> {
     match kind {
         "codex" => Arc::new(
             nekos::inference::backends::codex_app_server::CodexTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_codex").into(),
-                    "codex-app-server",
-                ),
+                environment.prepared(),
                 "fixture".into(),
                 "low".into(),
             )
@@ -26,10 +39,7 @@ fn backend(kind: &str) -> Arc<dyn Backend> {
         ),
         "claude" => Arc::new(
             nekos::inference::backends::claude_code::ClaudeTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_claude").into(),
-                    "claude-code",
-                ),
+                environment.prepared(),
                 "fixture".into(),
                 "low".into(),
                 128_000,
@@ -38,10 +48,7 @@ fn backend(kind: &str) -> Arc<dyn Backend> {
         ),
         "agy" => Arc::new(
             nekos::inference::backends::antigravity::AntigravityTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_agy").into(),
-                    "antigravity",
-                ),
+                environment.prepared(),
                 "fixture".into(),
                 "low".into(),
             )
@@ -79,7 +86,8 @@ async fn native_scoped_snapshot_policy_and_isolation() {
     for kind in ["codex", "claude", "agy"] {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path().join("db")).await.unwrap();
-        let rt = Runtime::new(backend(kind), Some(storage.clone()));
+        let (backend, _environment) = backend(kind);
+        let rt = Runtime::new(backend, Some(storage.clone()));
         let mut c = context("persona");
         c.fixed = vec![ModelContent::user_text("fixed canon")];
         c.history = vec![ModelContent::user_text("SELECTED HISTORY")];
@@ -102,7 +110,8 @@ async fn native_failures_discard_handle_and_next_request_rebuilds() {
     for kind in ["codex", "claude", "agy"] {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path().join("db")).await.unwrap();
-        let rt = Runtime::new(backend(kind), Some(storage.clone()));
+        let (backend, _environment) = backend(kind);
+        let rt = Runtime::new(backend, Some(storage.clone()));
         let mut c = context("persona");
         c.input = if kind == "codex" {
             "FAKE_EOF"
@@ -127,8 +136,9 @@ async fn native_failures_discard_handle_and_next_request_rebuilds() {
 async fn process_writer_reuses_revision_and_rebuilds_after_rollback() {
     for kind in ["claude", "agy"] {
         let dir = tempfile::tempdir().unwrap();
+        let (backend, _environment) = backend(kind);
         let rt = Runtime::new(
-            backend(kind),
+            backend,
             Some(Storage::open(dir.path().join("db")).await.unwrap()),
         );
         let mut c = context("writer");
@@ -164,39 +174,71 @@ async fn process_writer_reuses_revision_and_rebuilds_after_rollback() {
         assert_ne!(handle, d.handle, "{kind}");
     }
 }
+#[cfg(unix)]
 #[tokio::test]
 async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
     for kind in ["claude", "agy"] {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path().join("db")).await.unwrap();
-        let rt = Runtime::new(backend(kind), Some(storage.clone()));
-        let mut c = context("persona");
-        c.input = "PROBE_SLEEP".into();
-        assert!(
-            tokio::time::timeout(
-                std::time::Duration::from_millis(500),
-                rt.execute(request(), &c)
-            )
+        let session = storage
+            .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
             .await
-            .is_err()
-        );
-        c.input = "rebuilt".into();
-        rt.execute(request(), &c).await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            .unwrap();
+        let boundary = storage.boundary(&session.id).await.unwrap();
+        let (backend, _environment) = backend(kind);
+        let rt = Runtime::new(backend, Some(storage.clone()));
+        let mut c = context("persona");
+        let authority = c.authority.as_mut().unwrap();
+        authority.session_id = session.id.clone();
+        authority.committed_turn_ids.clear();
+        let ready = dir.path().join("ready");
+        c.input = format!("PROBE_SLEEP\nREADY={}", ready.display()).into();
+        // Poll the actual transport until the fake confirms receipt of this request.
+        // Dropping this future then exercises the transport's cancellation cleanup.
+        let mut pending = Box::pin(rt.execute(request(), &c));
+        tokio::select! {
+            result = &mut pending => panic!("{kind} completed before cancellation: {result:?}"),
+            () = process::wait_for_path(&ready) => {},
+        }
+        let old_pid: i32 = std::fs::read_to_string(&ready).unwrap().parse().unwrap();
+        drop(pending);
+        process::wait_for_exit(old_pid).await;
+        let rebuilt_ready = dir.path().join("rebuilt-ready");
+        c.input = format!("rebuilt\nREADY={}", rebuilt_ready.display()).into();
+        tokio::time::timeout(process::DEADLINE, rt.execute(request(), &c))
+            .await
+            .unwrap()
+            .unwrap();
+        let new_pid: i32 = std::fs::read_to_string(rebuilt_ready)
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_ne!(old_pid, new_pid, "{kind} must start a fresh worker");
+        let rows = storage
+            .backend_conversations_for_session(&session.id)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), if kind == "claude" { 0 } else { 1 }, "{kind}");
         assert!(
-            storage
-                .backend_conversations_for_session("business-one")
-                .await
-                .unwrap()
-                .iter()
+            rows.iter()
                 .all(|r| r.state == nekos::inference::ConversationState::Pending)
+        );
+        assert_eq!(
+            storage.boundary(&session.id).await.unwrap(),
+            boundary,
+            "{kind}"
+        );
+        assert!(
+            storage.history(&session.id).await.unwrap().is_empty(),
+            "{kind}"
         );
     }
 }
 #[tokio::test]
 async fn native_unsupported_options_are_errors() {
     for kind in ["codex", "claude", "agy"] {
-        let rt = Runtime::new(backend(kind), None);
+        let (backend, _environment) = backend(kind);
+        let rt = Runtime::new(backend, None);
         for opt in [
             CallOptions {
                 max_output_tokens: Some(20),
@@ -227,7 +269,8 @@ async fn native_unsupported_options_are_errors() {
 async fn claude_physical_input_is_separate_from_billing_and_used_for_rotation() {
     let dir = tempfile::tempdir().unwrap();
     let s = Storage::open(dir.path().join("db")).await.unwrap();
-    let rt = Runtime::new(backend("claude"), Some(s.clone()));
+    let (backend, _environment) = backend("claude");
+    let rt = Runtime::new(backend, Some(s.clone()));
     let mut c = context("writer");
     c.kind = nekos::inference::ContextKind::History;
     c.input = "PROBE_MULTI_STEP".into();
@@ -292,14 +335,17 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
     for kind in ["claude", "agy"] {
         let dir = tempfile::tempdir().unwrap();
         let s = Storage::open(dir.path().join("db")).await.unwrap();
+        let (binary, name) = if kind == "claude" {
+            (env!("CARGO_BIN_EXE_fake_claude"), "claude-code")
+        } else {
+            (env!("CARGO_BIN_EXE_fake_agy"), "antigravity")
+        };
+        let environment = common::CliEnvironmentFixture::new(binary.into(), name);
         let make = || -> Arc<dyn Backend> {
             if kind == "claude" {
                 Arc::new(
                     nekos::inference::backends::claude_code::ClaudeTransport::new(
-                        crate::common::cli_environment(
-                            env!("CARGO_BIN_EXE_fake_claude").into(),
-                            "claude-code",
-                        ),
+                        environment.prepared(),
                         "restore-missing".into(),
                         "low".into(),
                         128_000,
@@ -309,10 +355,7 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
             } else {
                 Arc::new(
                     nekos::inference::backends::antigravity::AntigravityTransport::new(
-                        crate::common::cli_environment(
-                            env!("CARGO_BIN_EXE_fake_agy").into(),
-                            "antigravity",
-                        ),
+                        environment.prepared(),
                         "restore-missing".into(),
                         "low".into(),
                     )
@@ -346,7 +389,8 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
 async fn codex_scoped_snapshot_survives_manager_restart() {
     let dir = tempfile::tempdir().unwrap();
     let s = Storage::open(dir.path().join("db")).await.unwrap();
-    let rt = Runtime::new(backend("codex"), Some(s.clone()));
+    let (transport, _environment) = backend("codex");
+    let rt = Runtime::new(transport, Some(s.clone()));
     let mut c = context("persona");
     let handle = rt.execute(request(), &c).await.unwrap().handle;
     rt.finish_attempt(
@@ -356,7 +400,7 @@ async fn codex_scoped_snapshot_survives_manager_restart() {
     .await
     .unwrap();
     drop(rt);
-    let rt = Runtime::new(backend("codex"), Some(s));
+    let rt = Runtime::new(backend_in_environment("codex", &_environment), Some(s));
     let a = c.authority.as_mut().unwrap();
     a.attempt_id = Some("b".into());
     a.parent_turn_id = Some("turn-one".into());
@@ -372,7 +416,8 @@ async fn moving_client_into_configuration_preserves_its_lifecycle_owner() {
     };
     let dir = tempfile::tempdir().unwrap();
     let store = Storage::open(dir.path().join("db")).await.unwrap();
-    let first = InferenceClient::new(backend("codex"), Some(store.clone()));
+    let (backend, _environment) = backend("codex");
+    let first = InferenceClient::new(backend, Some(store.clone()));
     let mut request = request();
     request.logical_context = Some(context("persona"));
     first.complete(request.clone()).await.unwrap();

@@ -210,11 +210,20 @@ pub(crate) fn review_wire(
     value
 }
 
-pub(crate) fn prompts() -> StartupFixture {
-    prompts_with_audit_count(4)
+pub(crate) fn isolated_turn_prompts(
+    runtime_fixture: &crate::common::RuntimeFixture,
+) -> StartupFixture {
+    isolated_turn_prompts_with_audit_count(4, runtime_fixture)
 }
 
-pub(crate) fn prompts_with_audit_count(count: usize) -> StartupFixture {
+/// Explicit baseline: no planning, repetition, expression tasks or post-turn options.
+pub(crate) fn isolated_turn_prompts_with_audit_count(
+    count: usize,
+    runtime_fixture: &crate::common::RuntimeFixture,
+) -> StartupFixture {
+    let mut baseline =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), runtime_fixture).unwrap();
+    baseline.options.enabled = false;
     StartupFixture {
         workflow: nekos::orchestrator::config::WorkflowConfig {
             max_revision_rounds: 3,
@@ -268,7 +277,7 @@ pub(crate) fn prompts_with_audit_count(count: usize) -> StartupFixture {
                 history: nekos::components::context::HistorySelection::Full,
             },
         },
-        ..crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap()
+        ..baseline
     }
 }
 

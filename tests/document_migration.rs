@@ -1,3 +1,5 @@
+#[path = "fixtures/planning/mod.rs"]
+mod historical_planning;
 use nekos::components::context::persistence::load_context;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::state::PlanningState;
@@ -13,16 +15,8 @@ async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_hist
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("planning-v16.db");
     let db = legacy_database(&path);
-    let mut old = serde_json::to_value(PlanningState::default()).unwrap();
-    old["version"] = json!(16);
+    let mut old = historical_planning::state(16);
     let drama = old["drama"].as_object_mut().unwrap();
-    for field in [
-        "activities",
-        "persona_evidence_floor",
-        "persona_evidence_watermarks",
-    ] {
-        drama.remove(field);
-    }
     drama.insert(
         "topology".into(),
         json!({"turns":[],"through":0,"adjustments":[]}),
@@ -256,8 +250,13 @@ fn v19_metrics_removal_preserves_gameplay_and_resets_only_legacy_pressure() {
             }],
         });
     expected.relationships.through = 42;
-    let mut old = serde_json::to_value(&expected).unwrap();
-    old["version"] = json!(19);
+    let mut old = historical_planning::state(19);
+    old["drama"]["cooldown_remaining"] = json!(2);
+    old["drama"]["appearances_through"] = json!(42);
+    old["drama"]["appearances"] = json!([{
+        "turn": 42, "facets": [{"actor": "巧克力", "facet_id": "shared_food"}]
+    }]);
+    old["relationships"]["through"] = json!(42);
     old["drama"]["pressure"] = json!(7.8);
     old["drama"]["metrics"] = json!({"actors":[]});
     old["drama"]["window_turns"] = json!([41, 42]);
@@ -308,7 +307,12 @@ async fn narrative_v1_with_options_migrates_on_load_while_v2_rejects_unknown_fie
         )
         .unwrap();
     assert_eq!(version, 1);
-    assert!(serde_json::from_str::<serde_json::Value>(&payload).unwrap().get("options").is_some());
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&payload)
+            .unwrap()
+            .get("options")
+            .is_some()
+    );
 
     db.execute(
         "INSERT OR REPLACE INTO commit_documents(turn_id, kind, version, payload_json) VALUES ('old', 'nekos.narrative', 2, ?1)",
@@ -326,18 +330,7 @@ async fn v24_to_v25_migration_initializes_environment_fields_and_rejects_malform
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("planning-v24.db");
     let db = legacy_database(&path);
-    let mut v24 = serde_json::to_value(PlanningState::default()).unwrap();
-    v24["version"] = json!(24);
-    let creative = v24["drama"]["creative"].as_object_mut().unwrap();
-    for field in [
-        "environment_pressure",
-        "environment_cooldown_remaining",
-        "selected_environment",
-        "pending_environment_review",
-        "recent_realized_environments",
-    ] {
-        creative.remove(field);
-    }
+    let v24 = historical_planning::state(24);
     let source = v24.to_string();
     let native = json!({"role":"model","parts":[{"text":"native"}]}).to_string();
     seed_legacy(&db, "session", &source, &source, &native);

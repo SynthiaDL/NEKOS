@@ -5,6 +5,7 @@ use nekos::components::planning::output::WorldPlanningUpdate;
 
 #[test]
 fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::context::TranscriptTurn;
     use nekos::components::planning::drama::Direction;
     use nekos::components::planning::drama::DirectionCore;
@@ -44,7 +45,8 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     })
     .collect();
     let mut planner = planner_with_history(true, transcript);
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let config =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let actors = config.planner.as_ref().unwrap().characters.clone();
     let facet = config
         .drama_designer

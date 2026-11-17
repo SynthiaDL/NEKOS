@@ -115,9 +115,13 @@ mod tests {
         let err = file::OptionsConfigFile::parse(&wrong_version)
             .err()
             .unwrap();
-        assert!(err.to_string().contains("unsupported options config version"));
+        assert!(
+            err.to_string()
+                .contains("unsupported options config version")
+        );
 
-        let missing_enabled = include_str!("../../../../options.toml").replace("enabled = true\n", "");
+        let missing_enabled =
+            include_str!("../../../../options.toml").replace("enabled = true\n", "");
         assert!(file::OptionsConfigFile::parse(&missing_enabled).is_err());
     }
 
@@ -167,7 +171,8 @@ mod tests {
 
     #[test]
     fn disabled_options_config_still_validates_all_fields_and_instructions() {
-        let disabled = include_str!("../../../../options.toml").replace("enabled = true", "enabled = false");
+        let disabled =
+            include_str!("../../../../options.toml").replace("enabled = true", "enabled = false");
         let checked = file::OptionsConfigFile::parse(&disabled)
             .unwrap()
             .resolve(std::path::Path::new("."))

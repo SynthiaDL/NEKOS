@@ -1,3 +1,6 @@
+#[path = "../support/runtime.rs"]
+mod runtime;
+pub use runtime::RuntimeFixture;
 mod planning_client;
 pub use planning_client::TestPlanningClient;
 
@@ -23,9 +26,8 @@ pub fn fixture_runtime<
     storage: nekos::storage::Storage,
     writer: W,
     corrector: C,
-    mut prompts: StartupFixture,
+    prompts: StartupFixture,
 ) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>> {
-    prompts.options.enabled = false;
     let clients = nekos::orchestrator::Clients {
         draft: writer.clone(),
         revision: writer,
@@ -146,8 +148,11 @@ impl<W: nekos::inference::types::StructuredClient, C: nekos::inference::types::S
 
 /// Load the explicitly selected full startup configuration for offline fixtures.
 #[allow(dead_code)]
-pub fn load_config(path: &std::path::Path) -> nekos::config::Result<StartupFixture> {
-    nekos::config::RuntimeConfigFile::load(path).map(StartupFixture::from)
+pub fn load_config(
+    path: &std::path::Path,
+    environment: &RuntimeFixture,
+) -> nekos::config::Result<StartupFixture> {
+    environment.load(path).map(StartupFixture::from)
 }
 /// Select a temporary component file explicitly; other components keep their declared sources.
 #[allow(dead_code)]
@@ -155,12 +160,14 @@ pub fn config_with_source(
     field: &str,
     source: &str,
     base: &std::path::Path,
+    environment: &RuntimeFixture,
 ) -> nekos::config::Result<StartupFixture> {
     let file = tempfile::NamedTempFile::new_in(base).unwrap();
     std::fs::write(file.path(), source).unwrap();
     let mut runtime: toml::Value = toml::from_str(include_str!("../../runtime.toml")).unwrap();
     runtime[field] = toml::Value::String(file.path().display().to_string());
-    nekos::config::RuntimeConfigFile::parse(&toml::to_string(&runtime).unwrap())?
+    environment
+        .parse(&toml::to_string(&runtime).unwrap())?
         .resolve(std::path::Path::new("runtime.toml"), |_| None)
         .map(StartupFixture::from)
 }
@@ -237,13 +244,10 @@ impl From<nekos::config::StartupConfig> for StartupFixture {
         Self {
             database: config.database().clone(),
             workflow: config.workflow().clone().into_unchecked(),
-            planner: config.planner().clone().map(|checked| {
-                let mut planning = checked.into_unchecked().0;
-                // Ordinary fixtures isolate the capability under test; relationship
-                // runtime tests enable their independent task explicitly.
-                planning.relationships.enabled = false;
-                planning
-            }),
+            planner: config
+                .planner()
+                .clone()
+                .map(|checked| checked.into_unchecked().0),
             drama_designer: config.drama_designer().cloned(),
             writer: config.writer().clone().into_unchecked(),
             revision_writer: config.revision_writer().clone().into_unchecked(),
@@ -316,32 +320,32 @@ fn unused_planning_clients() -> std::collections::BTreeMap<PlanningTask, TestPla
         .collect()
 }
 
+/// Owns the per-test CLI profile/work directories for the complete backend lifetime.
 #[allow(dead_code)]
-pub fn cli_environment(
-    binary: String,
-    backend: &str,
-) -> nekos::inference::backends::environment::PreparedEnvironment {
-    use nekos::inference::backends::environment::CliEnvironment;
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    binary.hash(&mut hash);
-    backend.hash(&mut hash);
-    let root = std::env::temp_dir().join(format!(
-        "nekos-env-test-{}-{}",
-        std::process::id(),
-        hash.finish()
-    ));
-    let executable = if std::path::Path::new(&binary).is_file() {
-        binary
-    } else {
-        "/bin/true".into()
-    };
-    CliEnvironment {
-        profile_dir: root.join("profile"),
-        work_dir: root.join("work"),
-        execution_path: vec!["/usr/bin".into(), "/bin".into()],
-        allowed_exceptions: vec![],
+pub struct CliEnvironmentFixture {
+    _root: tempfile::TempDir,
+    prepared: nekos::inference::backends::environment::PreparedEnvironment,
+}
+#[allow(dead_code)]
+impl CliEnvironmentFixture {
+    pub fn new(binary: String, backend: &str) -> Self {
+        use nekos::inference::backends::environment::CliEnvironment;
+        let root = tempfile::tempdir().unwrap();
+        let prepared = CliEnvironment {
+            profile_dir: root.path().join("profile"),
+            work_dir: root.path().join("work"),
+            execution_path: vec!["/usr/bin".into(), "/bin".into()],
+            allowed_exceptions: vec![],
+        }
+        .prepare(&binary, backend)
+        .unwrap();
+        Self {
+            _root: root,
+            prepared,
+        }
     }
-    .prepare(&executable, backend)
-    .unwrap()
+
+    pub fn prepared(&self) -> nekos::inference::backends::environment::PreparedEnvironment {
+        self.prepared.clone()
+    }
 }

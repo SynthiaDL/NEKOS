@@ -464,12 +464,10 @@ mod options_world_view_tests {
                 selections: vec![Selection {
                     actor: "巧克力".into(),
                     facet: (&facets[0]).into(),
-                    characterization: Some(
-                        crate::components::planning::characterization::Chosen {
-                            id: "SECRET_CHAR_ID".into(),
-                            characterization: "SECRET_CHARACTERIZATION".into(),
-                        },
-                    ),
+                    characterization: Some(crate::components::planning::characterization::Chosen {
+                        id: "SECRET_CHAR_ID".into(),
+                        characterization: "SECRET_CHARACTERIZATION".into(),
+                    }),
                     stays_in: Some("厨房".into()),
                     realization: Realization {
                         scale: Scale::SingleBeat,
@@ -647,7 +645,10 @@ mod options_world_view_tests {
         let json_value = serde_json::to_value(&view).unwrap();
         let serialized = serde_json::to_string(&json_value).unwrap();
 
-        assert_eq!(json_value["foreground"], serde_json::json!(["巧克力", "香草"]));
+        assert_eq!(
+            json_value["foreground"],
+            serde_json::json!(["巧克力", "香草"])
+        );
         assert_eq!(
             json_value["actual_events"],
             serde_json::json!([{
@@ -740,7 +741,10 @@ mod options_world_view_tests {
         }
 
         let zero_view = serde_json::to_value(state.options_view(0)).unwrap();
-        assert_eq!(zero_view["foreground"], serde_json::json!(["巧克力", "香草"]));
+        assert_eq!(
+            zero_view["foreground"],
+            serde_json::json!(["巧克力", "香草"])
+        );
         assert_eq!(zero_view["actual_events"], serde_json::json!([]));
         assert_eq!(zero_view["paused_events"], serde_json::json!([]));
     }

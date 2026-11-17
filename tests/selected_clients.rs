@@ -1,12 +1,14 @@
 mod common;
+use common::RuntimeFixture;
 
 use nekos::components::planning::PlanningTask;
-use nekos::config::{Error, RuntimeConfigFile, StartupClient, prepare_client};
+use nekos::config::{Error, StartupClient, prepare_client};
 use nekos::inference::types::{CallOptions, StructuredClient};
 use std::path::Path;
 
 #[test]
 fn selected_enabled_bindings_preserve_factory_identity_and_effective_options() {
+    let runtime_fixture = RuntimeFixture::new();
     let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     let draft = runtime["draft"].as_table_mut().unwrap();
     draft.insert("backend".into(), "openai".into());
@@ -23,7 +25,8 @@ tls = { mode = "builtin" }
 "#,
     )
     .unwrap();
-    let config = RuntimeConfigFile::parse(&toml::to_string(&runtime).unwrap())
+    let config = runtime_fixture
+        .parse(&toml::to_string(&runtime).unwrap())
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| {
             Some("offline-test-key".into())
@@ -108,9 +111,11 @@ tls = { mode = "builtin" }
 
 #[test]
 fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present() {
+    let runtime_fixture = RuntimeFixture::new();
     for disable_planner in [false, true] {
-        let mut fixture = common::load_config(Path::new("runtime.toml")).unwrap();
+        let mut fixture = common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
         fixture.drama_designer = None;
+        fixture.planner.as_mut().unwrap().relationships.enabled = false;
         for task in &mut fixture.review.expression_tasks {
             task.enabled = false;
         }
@@ -153,7 +158,8 @@ fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present
 
 #[test]
 fn selecting_an_unknown_audit_reports_the_requested_id() {
-    let config = RuntimeConfigFile::load(Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = RuntimeFixture::new();
+    let config = runtime_fixture.load(Path::new("runtime.toml")).unwrap();
     let id = "unknown-selected-audit".parse().unwrap();
     let error = config
         .prepare_selected_client(StartupClient::Audit(id))

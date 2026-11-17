@@ -195,30 +195,46 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
     use nekos::inference::backends::{
         antigravity::AntigravityTransport, codex_app_server::CodexTransport,
     };
-    let codex = |binary: &str, effort: &str| {
+    let codex_environment =
+        common::CliEnvironmentFixture::new("/bin/true".into(), "codex-app-server");
+    let codex = |effort: &str| {
+        CodexTransport::new(codex_environment.prepared(), "model".into(), effort.into()).unwrap()
+    };
+    let baseline = codex("medium").identity();
+    assert_eq!(baseline, codex("medium").identity());
+    assert_ne!(baseline, codex("high").identity());
+    let other_codex_environment =
+        common::CliEnvironmentFixture::new("/bin/false".into(), "codex-app-server");
+    assert_ne!(
+        baseline,
         CodexTransport::new(
-            crate::common::cli_environment(binary.into(), "codex-app-server"),
+            other_codex_environment.prepared(),
             "model".into(),
-            effort.into(),
+            "medium".into()
         )
         .unwrap()
+        .identity()
+    );
+    let agy_environment = common::CliEnvironmentFixture::new("/bin/true".into(), "antigravity");
+    let agy = |effort: &str| {
+        AntigravityTransport::new(agy_environment.prepared(), "model".into(), effort.into())
+            .unwrap()
     };
-    let baseline = codex("codex", "medium").identity();
-    assert_eq!(baseline, codex("codex", "medium").identity());
-    assert_ne!(baseline, codex("other-codex", "medium").identity());
-    assert_ne!(baseline, codex("codex", "high").identity());
-    let agy = |binary: &str, effort: &str| {
+    let baseline = agy("medium").identity();
+    assert_eq!(baseline, agy("medium").identity());
+    assert_ne!(baseline, agy("high").identity());
+    let other_agy_environment =
+        common::CliEnvironmentFixture::new("/bin/false".into(), "antigravity");
+    assert_ne!(
+        baseline,
         AntigravityTransport::new(
-            crate::common::cli_environment(binary.into(), "antigravity"),
+            other_agy_environment.prepared(),
             "model".into(),
-            effort.into(),
+            "medium".into()
         )
         .unwrap()
-    };
-    let baseline = agy("agy", "medium").identity();
-    assert_eq!(baseline, agy("agy", "medium").identity());
-    assert_ne!(baseline, agy("other-agy", "medium").identity());
-    assert_ne!(baseline, agy("agy", "high").identity());
+        .identity()
+    );
 }
 
 #[test]

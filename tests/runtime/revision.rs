@@ -1,4 +1,6 @@
-use super::support::{FakeReviewClient, FakeWriter, database, draft, output, prompts};
+use super::support::{
+    FakeReviewClient, FakeWriter, database, draft, isolated_turn_prompts, output,
+};
 use crate::common::fixture_runtime;
 use nekos::components::sessions::create_session;
 use nekos::components::writing::persistence::writer_response;
@@ -19,6 +21,7 @@ use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn revision_is_written_once_and_verified_before_commit() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -55,7 +58,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
             review: "通过。".into(),
         })]))),
     };
-    let config = prompts();
+    let config = isolated_turn_prompts(&runtime_fixture);
     let runtime = fixture_runtime(storage.clone(), writer, corrector, config).unwrap();
     let turn = runtime
         .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
@@ -99,6 +102,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
 
 #[tokio::test]
 async fn failed_verification_gets_another_targeted_revision() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -153,7 +157,13 @@ async fn failed_verification_gets_another_targeted_revision() {
             }),
         ]))),
     };
-    let runtime = fixture_runtime(storage.clone(), writer, corrector, prompts()).unwrap();
+    let runtime = fixture_runtime(
+        storage.clone(),
+        writer,
+        corrector,
+        isolated_turn_prompts(&runtime_fixture),
+    )
+    .unwrap();
 
     let turn = runtime
         .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
@@ -280,6 +290,7 @@ impl StructuredClient for ParallelRevisionCorrector {
 
 #[tokio::test]
 async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     for (verification_passes, continuity_passes, continuity_errors) in [
         (true, true, false),
         (false, true, false),
@@ -299,7 +310,7 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
                 continuity_passes,
                 continuity_errors,
             },
-            prompts(),
+            isolated_turn_prompts(&runtime_fixture),
         )
         .unwrap();
         let result = tokio::time::timeout(
@@ -398,11 +409,12 @@ impl StructuredClient for TypedAuditCorrector {
 
 #[tokio::test]
 async fn changed_audit_ids_and_order_keep_explicit_semantics_through_revision() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let mut config = prompts();
+    let mut config = isolated_turn_prompts(&runtime_fixture);
     config.review.audits[0].id =
         nekos::components::review::AuditId::new("audit-instance-47").unwrap();
     config.review.audits.swap(0, 3);
@@ -459,6 +471,7 @@ impl StructuredClient for FunctionWriter {
 }
 #[tokio::test]
 async fn function_clients_keep_revision_prompts_signatures_and_final_model_separate() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     for (draft_model, revision_model, preserve_signatures) in [
         ("draft-model", "revision-model", true),
         ("same-model", "same-model", false),
@@ -495,7 +508,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
                 review: "通过".into(),
             }));
         let continuity = FakeReviewClient::passing(1);
-        let mut p = prompts();
+        let mut p = isolated_turn_prompts(&runtime_fixture);
         p.options.enabled = false;
         p.revision_writer.instructions = "revision instructions only".into();
         p.revision_writer.retain_attempt_thought_signatures = preserve_signatures;

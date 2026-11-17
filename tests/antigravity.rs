@@ -6,16 +6,27 @@ use nekos::components::writing::client::write_context;
 use nekos::inference::types::ModelContent;
 use nekos::storage::Storage;
 use serde_json::Value;
-fn client(storage: &Storage, model: &str) -> nekos::inference::InferenceClient {
-    nekos::inference::backends::antigravity::AntigravityTransport::new(
-        crate::common::cli_environment(env!("CARGO_BIN_EXE_fake_agy").into(), "antigravity"),
+fn client(
+    storage: &Storage,
+    model: &str,
+) -> (
+    nekos::inference::InferenceClient,
+    crate::common::CliEnvironmentFixture,
+) {
+    let cli_environment_0 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_agy").into(),
+        "antigravity",
+    );
+    let client = nekos::inference::backends::antigravity::AntigravityTransport::new(
+        cli_environment_0.prepared(),
         model.into(),
         "low".into(),
     )
     .map(|backend| {
         nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage.clone()))
     })
-    .unwrap()
+    .unwrap();
+    (client, cli_environment_0)
 }
 fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
     use nekos::inference::{
@@ -57,7 +68,7 @@ fn evidence(dir: &std::path::Path) -> Vec<Value> {
 #[tokio::test]
 async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     let (dir, storage, session) = fixture().await;
-    let c = client(&storage, "audit");
+    let (c, _cli_environment) = client(&storage, "audit");
     let mut logical = context(&session, "expression_style", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{}",
@@ -94,7 +105,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
 #[tokio::test]
 async fn long_writer_history_preserves_current_repair_without_truncation() {
     let (dir, storage, _) = fixture().await;
-    let c = client(&storage, "writer");
+    let (c, _cli_environment) = client(&storage, "writer");
     // Exceed the observed CLI single-item truncation with multibyte text.
     let history_text = "已提交的中文历史。".repeat(12_000);
     let history = [ModelContent::model_text(&history_text)];
@@ -160,7 +171,7 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
 #[tokio::test]
 async fn oversized_current_writer_request_fails_before_cli_truncation() {
     let (_, storage, _) = fixture().await;
-    let c = client(&storage, "writer");
+    let (c, _cli_environment) = client(&storage, "writer");
     let error = write_context(
         &c,
         "instructions",
@@ -177,7 +188,7 @@ async fn oversized_current_writer_request_fails_before_cli_truncation() {
 #[tokio::test]
 async fn finish_metadata_is_removed_but_unknown_fields_still_fail() {
     let (_, storage, _) = fixture().await;
-    let c = client(&storage, "writer");
+    let (c, _cli_environment) = client(&storage, "writer");
     for extra in [false, true] {
         let input = if extra {
             "PROBE_FINISH_METADATA PROBE_EXTRA_FIELD"
@@ -204,7 +215,7 @@ async fn finish_metadata_is_removed_but_unknown_fields_still_fail() {
 #[tokio::test]
 async fn turn_without_finish_rejects_stale_structured_output() {
     let (_, storage, _) = fixture().await;
-    let c = client(&storage, "writer");
+    let (c, _cli_environment) = client(&storage, "writer");
     let error = write_context(
         &c,
         "instructions",
@@ -221,7 +232,7 @@ async fn turn_without_finish_rejects_stale_structured_output() {
 #[tokio::test]
 async fn writer_history_and_per_step_usage() {
     let (dir, storage, _) = fixture().await;
-    let c = client(&storage, "writer");
+    let (c, _cli_environment) = client(&storage, "writer");
     let history = [
         ModelContent::user_text("committed user"),
         ModelContent::model_text("committed final"),
@@ -281,10 +292,18 @@ async fn writer_history_and_per_step_usage() {
 }
 #[tokio::test]
 async fn configuration_is_explicit() {
+    let cli_environment_2 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_agy").into(),
+        "antigravity",
+    );
+    let cli_environment_1 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_agy").into(),
+        "antigravity",
+    );
     let (_, storage, _) = fixture().await;
     assert!(
         nekos::inference::backends::antigravity::AntigravityTransport::new(
-            crate::common::cli_environment("agy".into(), "antigravity"),
+            cli_environment_1.prepared(),
             String::new(),
             "low".into()
         )
@@ -296,7 +315,7 @@ async fn configuration_is_explicit() {
     );
     assert!(
         nekos::inference::backends::antigravity::AntigravityTransport::new(
-            crate::common::cli_environment("agy".into(), "antigravity"),
+            cli_environment_2.prepared(),
             "model".into(),
             "none".into()
         )
@@ -312,7 +331,7 @@ async fn configuration_is_explicit() {
 async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_truncation() {
     use nekos::inference::types::{StructuredClient, StructuredRequest};
     let (dir, storage, session) = fixture().await;
-    let c = client(&storage, "options");
+    let (c, _cli_environment) = client(&storage, "options");
     let mut logical = context(&session, "options-1", "options");
     logical.fixed = vec![ModelContent::user_text("世界设定：都市日常。")];
     logical.history = (1..=160)
@@ -435,7 +454,7 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
 async fn oversized_snapshot_current_input_fails_before_cli_truncation() {
     use nekos::inference::types::{StructuredClient, StructuredRequest};
     let (_, storage, session) = fixture().await;
-    let c = client(&storage, "options");
+    let (c, _cli_environment) = client(&storage, "options");
     let mut logical = context(&session, "options-oversized", "options");
     logical.fixed.clear();
     logical.history.clear();

@@ -13,14 +13,15 @@ use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn endpoint_replay_commit_fork_and_incremental_markers() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&storage, &session).await;
+    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
     let initial = planning_state(&storage, &session.boundary()).await.unwrap();
     let planner = EndpointClient::default();
-    let mut config = endpoint_prompts();
+    let mut config = endpoint_prompts(&runtime_fixture);
     // This replay fixture needs a quiet next turn; production cooldown is now zero.
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.intervention_mut().cooldown_turns = 2;
@@ -96,6 +97,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
 #[tokio::test]
 #[allow(clippy::similar_names)]
 async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -110,7 +112,7 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
         storage.clone(),
         writer,
         FakeReviewClient::passing(1),
-        endpoint_prompts(),
+        endpoint_prompts(&runtime_fixture),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
@@ -137,14 +139,15 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
 
 #[tokio::test]
 async fn planning_state_replays_after_failure_and_forks_with_world_boundary() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&storage, &session).await;
+    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let planner = EndpointClient::default();
-    let config = endpoint_prompts();
+    let config = endpoint_prompts(&runtime_fixture);
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
@@ -241,12 +244,13 @@ impl nekos::inference::types::StructuredClient for CouplingClient {
 #[tokio::test]
 // One end-to-end strong/weak coupling transition.
 async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_turn() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use std::sync::atomic::{AtomicBool, Ordering};
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&storage, &session).await;
+    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
     // Background, three recognition tasks, and the Gemini gate start together.
     let barrier = Arc::new(Barrier::new(5));
     let planner = EndpointClient {
@@ -273,12 +277,13 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         barrier,
         creative: creator.clone(),
     };
-    let mut config = endpoint_prompts();
-    let production = crate::common::load_config(std::path::Path::new("runtime.toml"))
-        .unwrap()
-        .drama_designer
-        .unwrap()
-        .into_unchecked();
+    let mut config = endpoint_prompts(&runtime_fixture);
+    let production =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture)
+            .unwrap()
+            .drama_designer
+            .unwrap()
+            .into_unchecked();
     crate::typestate::edit_drama(&mut config, |drama| {
         *drama.facets_mut() = production.facets().clone();
     });
@@ -382,13 +387,14 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
 
 #[tokio::test]
 async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_failure() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&storage, &session).await;
+    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
-    let mut config = endpoint_prompts();
+    let mut config = endpoint_prompts(&runtime_fixture);
     let characters = config.planner.as_ref().unwrap().characters.clone();
     let total = crate::typestate::edit_drama(&mut config, |drama| {
         drama.characterizations_mut().enabled = true;

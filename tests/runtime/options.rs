@@ -3,8 +3,7 @@ use nekos::components::planning::PlanningTask;
 use nekos::components::planning::background::BackgroundAction;
 use nekos::components::planning::drama::events::{
     ActualEvent, ComedyBeatMode, ComedyOpening, EventStatus, Hook, HookCandidate, HookStatus,
-    RunningGag,
-    RunningGagOrigin, RunningGagStatus, SelectedComedyBeat, StandaloneComedyKind,
+    RunningGag, RunningGagOrigin, RunningGagStatus, SelectedComedyBeat, StandaloneComedyKind,
 };
 use nekos::components::planning::drama::{Direction, DirectionCore, Status as DirectionStatus};
 use nekos::components::planning::persistence::{planning_document, planning_state};
@@ -94,11 +93,12 @@ impl StructuredClient for UnusedTurnClient {
 }
 
 fn fixture_with_options(
+    runtime_fixture: &crate::common::RuntimeFixture,
     enabled: bool,
     option_count: usize,
     repair_attempts: usize,
 ) -> StartupFixture {
-    let mut cfg = load_config(Path::new("runtime.toml")).unwrap();
+    let mut cfg = load_config(Path::new("runtime.toml"), runtime_fixture).unwrap();
     for task in &mut cfg.review.expression_tasks {
         task.enabled = false;
         task.writer_model = "unused-turn".into();
@@ -165,6 +165,7 @@ fn build_orchestrator(
 
 #[tokio::test]
 async fn run_options_rejects_when_disabled() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("disabled.sqlite3"))
         .await
@@ -172,7 +173,7 @@ async fn run_options_rejects_when_disabled() {
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let cfg = fixture_with_options(false, 2, 1);
+    let cfg = fixture_with_options(&runtime_fixture, false, 2, 1);
     let orchestrator = build_orchestrator(storage, cfg, None);
 
     let err = orchestrator
@@ -184,6 +185,7 @@ async fn run_options_rejects_when_disabled() {
 
 #[tokio::test]
 async fn run_options_records_repair_stages_on_success_and_on_exhausted_failure() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("repair.sqlite3"))
         .await
@@ -211,7 +213,7 @@ async fn run_options_records_repair_stages_on_success_and_on_exhausted_failure()
         bad_npc.clone(),
         bad_npc,
     ]);
-    let mut cfg = fixture_with_options(true, 2, 1);
+    let mut cfg = fixture_with_options(&runtime_fixture, true, 2, 1);
     cfg.planner = None;
     cfg.drama_designer = None;
     let orchestrator = build_orchestrator(storage.clone(), cfg, Some(client));
@@ -271,6 +273,7 @@ async fn run_options_records_repair_stages_on_success_and_on_exhausted_failure()
 
 #[tokio::test]
 async fn run_options_projects_epistemic_world_view_without_spoilers() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("epistemic.sqlite3"))
         .await
@@ -395,7 +398,7 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         ]
     })]);
     let recorded_requests = Arc::clone(&client.requests);
-    let cfg = fixture_with_options(true, 2, 0);
+    let cfg = fixture_with_options(&runtime_fixture, true, 2, 0);
     let orchestrator = build_orchestrator(storage, cfg, Some(client));
 
     orchestrator
@@ -428,6 +431,7 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
 
 #[test]
 fn disabled_options_allows_unconfigured_client_while_enabled_requires_valid_client() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let mut raw: toml::Value = toml::from_str(include_str!("../../runtime.toml")).unwrap();
     // Point options.backend to disabled claude-code; fails when enabled, succeeds when disabled.
     raw["options"]["backend"] = "claude-code".into();
@@ -439,7 +443,8 @@ fn disabled_options_allows_unconfigured_client_while_enabled_requires_valid_clie
     std::fs::write(options_file.path(), disabled_options_toml).unwrap();
 
     // Enabled options with disabled backend must fail check().
-    let err = nekos::config::RuntimeConfigFile::parse(&runtime_toml)
+    let err = runtime_fixture
+        .parse(&runtime_toml)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .err()
@@ -456,7 +461,8 @@ fn disabled_options_allows_unconfigured_client_while_enabled_requires_valid_clie
         .unwrap()
         .into();
     let disabled_runtime_toml = toml::to_string(&raw).unwrap();
-    let checked = nekos::config::RuntimeConfigFile::parse(&disabled_runtime_toml)
+    let checked = runtime_fixture
+        .parse(&disabled_runtime_toml)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();

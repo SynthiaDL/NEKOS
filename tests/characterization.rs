@@ -13,7 +13,8 @@ use nekos::components::planning::drama::realization::Scale;
 use nekos::components::planning::state::PlanningState;
 use serde_json::{Value, json};
 fn config() -> nekos::components::planning::drama::DramaConfig {
-    crate::common::load_config(std::path::Path::new("runtime.toml"))
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture)
         .unwrap()
         .drama_designer
         .unwrap()
@@ -46,6 +47,7 @@ fn selection(actor: &str, facet: &str, partner: Option<&str>, scale: Scale) -> S
     }
 }
 fn settings(enabled: bool) -> &'static nekos::components::planning::config::CheckedPlanningConfig {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     static ENABLED: std::sync::OnceLock<
         nekos::components::planning::config::CheckedPlanningConfig,
     > = std::sync::OnceLock::new();
@@ -54,7 +56,9 @@ fn settings(enabled: bool) -> &'static nekos::components::planning::config::Chec
     > = std::sync::OnceLock::new();
     let owner = if enabled { &ENABLED } else { &DISABLED };
     owner.get_or_init(|| {
-        let mut cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+        let mut cfg =
+            crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture)
+                .unwrap();
         let mut drama: nekos::components::planning::drama::DramaConfig =
             cfg.drama_designer.take().unwrap().into_unchecked();
         drama.characterizations_mut().enabled = enabled;
@@ -313,7 +317,9 @@ fn old_selection_and_mixed_direction_lifetime() {
 }
 #[test]
 fn configured_catalog_validates_even_when_disabled_and_rejects_unknown_facet_or_duplicate_id() {
-    let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    let cfg =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let chars = cfg.planner.unwrap().characters;
     let mut c: nekos::components::planning::drama::DramaConfig =
         cfg.drama_designer.unwrap().into_unchecked();
@@ -637,7 +643,9 @@ fn two_phase_settings(
     drama: nekos::components::planning::drama::DramaConfig,
     chars: &[String],
 ) -> nekos::components::planning::config::CheckedPlanningConfig {
-    let mut base = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    let mut base =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let mut planning = base.planner.take().unwrap();
     planning.characters = chars.to_vec();
     planning.relationships.enabled = false;
@@ -952,6 +960,7 @@ fn characterization_preference_probability_routes_at_zero_default_and_one() {
 
 #[test]
 fn deferred_install_never_prematurely_releases_live_required_counterpart() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::background::{BackgroundAction, BackgroundUpdate};
     use nekos::components::planning::characterization::Candidate;
     use nekos::components::planning::drama::realization::{
@@ -1002,7 +1011,8 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
             weight: 1,
         },
     ];
-    let mut base = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let mut base =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let mut rel_cfg = base.planner.take().unwrap();
     rel_cfg.characters = chars.clone();
     rel_cfg.relationships.enabled = true;

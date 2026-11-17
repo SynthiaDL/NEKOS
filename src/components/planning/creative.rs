@@ -1257,7 +1257,11 @@ impl SelectedOpening {
             } => {
                 candidate.validate(&plan.foreground, &plan.required)
                     && super::designer::valid_comedy_initiation_mode(&candidate, *allow_gag_premise)
-                    && super::designer::valid_key_line(&candidate.key_line, &plan.foreground, player)
+                    && super::designer::valid_key_line(
+                        &candidate.key_line,
+                        &plan.foreground,
+                        player,
+                    )
                     && plan
                         .counterparts
                         .iter()
@@ -1266,12 +1270,20 @@ impl SelectedOpening {
             OpeningPlan::ReactiveComedy { .. } => {
                 candidate.validate_standalone(&plan.foreground, player)
                     && super::designer::valid_comedy_initiation_mode(&candidate, true)
-                    && super::designer::valid_key_line(&candidate.key_line, &plan.foreground, player)
+                    && super::designer::valid_key_line(
+                        &candidate.key_line,
+                        &plan.foreground,
+                        player,
+                    )
             }
             OpeningPlan::ComedyEscalation { .. } => {
                 candidate.validate_standalone(&plan.foreground, player)
                     && candidate.gag_premise.is_none()
-                    && super::designer::valid_key_line(&candidate.key_line, &plan.foreground, player)
+                    && super::designer::valid_key_line(
+                        &candidate.key_line,
+                        &plan.foreground,
+                        player,
+                    )
             }
             OpeningPlan::Payoff { .. } | OpeningPlan::EnvironmentDesign { .. } => false,
         };
@@ -1449,9 +1461,11 @@ mod tests {
 
     #[test]
     fn setup_prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
-        let prompts =
-            crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
-        let config = prompts.drama_designer().cloned().unwrap();
+        let config = crate::components::planning::config::file::load_drama_config(
+            std::path::Path::new("planning.toml"),
+        )
+        .unwrap()
+        .unwrap();
         let context = empty_context();
         let mut state = DramaState::default();
         state.creative.events.push(ActualEvent {
@@ -1682,15 +1696,16 @@ mod tests {
             .unwrap();
     }
     fn creative_test_settings() -> crate::components::planning::config::CheckedPlanningConfig {
-        let prompts =
-            crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
-        let mut planning = prompts.planner().as_ref().unwrap().planner().clone();
-        planning.relationships.enabled = false;
-        crate::components::planning::config::CheckedPlanningConfig::new(
-            planning,
-            prompts.drama_designer().cloned(),
+        let config = crate::components::planning::config::file::PlanningConfigFile::load(
+            std::path::Path::new("planning.toml"),
         )
         .unwrap()
+        .resolve_checked(std::path::Path::new("."))
+        .unwrap()
+        .unwrap();
+        let (mut planning, drama) = config.into_unchecked();
+        planning.relationships.enabled = false;
+        crate::components::planning::config::CheckedPlanningConfig::new(planning, drama).unwrap()
     }
     fn settled_planner(payoff: bool) -> WorldPlanningSession<'static> {
         static SETTINGS: std::sync::OnceLock<

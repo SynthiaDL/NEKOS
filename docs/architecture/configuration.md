@@ -16,7 +16,21 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 启动配置不再提供 `character_canon`；该旧字段作为未知字段明确拒绝。场景上下文由 scene 提供，空白 `:new` 不携带额外设定。
 
-`runtime.toml` 为 v11，planning 为 v8，writing 为 v3，review 为 v5（表达规则集 JSON 为 v2，场景文件为 v2）；世界存档为 v26（v16–v25 在读取边界迁移），options 为 v1。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config`、`options_config` 路径相对于 runtime 文件；每个业务配置的指令、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
+当前版本集中维护如下；世界存档 v16–v25 在读取边界迁移。
+
+| 契约 | 当前版本 |
+| --- | --- |
+| `runtime.toml` | 11 |
+| `planning.toml` | 8 |
+| `writing.toml` | 3 |
+| `review.toml` | 5 |
+| `options.toml` | 1 |
+| `prompts/review/argon-expression-rules.json` | 2 |
+| `scenes/*.toml` | 2 |
+| planning state | 26 |
+| SQLite user_version | 6 |
+
+配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config`、`options_config` 路径相对于 runtime 文件；每个业务配置的指令、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
 
 [RuntimeConfigFile](../../src/config/load.rs) 将文件解析与凭据解析分开。凭据通过各 HTTP 后端的 `api_key_env` 明确引用环境变量，真实值不写入 Git，也不进入 Debug 或错误诊断。未启用功能不要求其 HTTP 凭据。配置来源只用于错误诊断：加载失败的错误链携带已知配置文件路径、字段或功能绑定；凭据缺失时报告 `api_key_env` 实际指定的变量名；直接解析内存字符串只报告字段/位置，不虚构文件路径。底层 I/O、TOML 和 inference 错误保留在错误链中。配置不进行隐式覆盖或继承。
 

@@ -70,6 +70,12 @@ fn main() {
         if body.contains("PROBE_NO_RESULT") {
             return;
         }
+        if let Some(path) = body.split("READY=").nth(1).and_then(|s| s.lines().next()) {
+            let path = std::path::Path::new(path);
+            let pending = path.with_extension("pending");
+            std::fs::write(&pending, std::process::id().to_string()).unwrap();
+            std::fs::rename(pending, path).unwrap();
+        }
         if body.contains("PROBE_SLEEP") {
             std::thread::sleep(std::time::Duration::from_secs(20));
         }

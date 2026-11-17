@@ -515,13 +515,23 @@ mod tests {
             .unwrap();
         assert_eq!(all.len(), 3);
         let options_completed = storage
-            .attempts_filtered(&session.id, Some(AttemptKind::Options), Some("completed"), None)
+            .attempts_filtered(
+                &session.id,
+                Some(AttemptKind::Options),
+                Some("completed"),
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(options_completed.len(), 1);
         assert_eq!(options_completed[0].id, "opt-1");
         let turn_completed = storage
-            .attempts_filtered(&session.id, Some(AttemptKind::Turn), Some("completed"), None)
+            .attempts_filtered(
+                &session.id,
+                Some(AttemptKind::Turn),
+                Some("completed"),
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(turn_completed.len(), 1);

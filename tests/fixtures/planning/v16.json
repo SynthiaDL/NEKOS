@@ -1,0 +1,43 @@
+{
+  "version": 16,
+  "through_time": null,
+  "observed_through_turn_id": null,
+  "background": {
+    "actors": {},
+    "foreground": []
+  },
+  "drama": {
+    "activity_coupling": null,
+    "creative": {
+      "proposal_rejections": [],
+      "events": [],
+      "hooks": [],
+      "setup_attempted": [],
+      "selected_payoff": null,
+      "payoff_opening": null,
+      "opening_trace": null
+    },
+    "appearances": [],
+    "appearances_through": 0,
+    "pressure": 0.0,
+    "cooldown_remaining": 0,
+    "directions": [],
+    "decided_at": null,
+    "replaced": [],
+    "ended": [],
+    "last_trace": null,
+    "metrics": {
+      "actors": []
+    },
+    "window_turns": [],
+    "protected_actors": [],
+    "topology": {
+      "turns": [],
+      "through": 0,
+      "adjustments": []
+    },
+    "history": [],
+    "facet_history": {},
+    "missed_facets": {}
+  }
+}

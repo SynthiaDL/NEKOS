@@ -42,15 +42,8 @@ pub struct DramaAdvanceContext<'a> {
 impl crate::components::planning::planner::PreparedAdvance<'_> {
     /// Consume the checked snapshot; no caller can substitute a different state or context.
     pub(in crate::components::planning) fn advance(self) -> Result<(DramaState, RoundDecision)> {
-        let (
-            assessment,
-            foreground,
-            ctx,
-            mut snapshot,
-            reviews,
-            reactive_gate,
-            environment_gate,
-        ) = self.into_advance_parts();
+        let (assessment, foreground, ctx, mut snapshot, reviews, reactive_gate, environment_gate) =
+            self.into_advance_parts();
         crate::components::turns::time::timestamp(ctx.at)?;
         if ctx.turn == 0 {
             return Err(invalid("turn numbers start at one"));
@@ -350,14 +343,13 @@ impl DramaState {
                 let inc = env_cfg.turn_pressure
                     + ctx.minutes.min(env_cfg.minute_cap) / env_cfg.minutes_per_pressure;
                 self.creative.environment_pressure += inc;
-                let prob = (self.creative.environment_pressure / env_cfg.probability_divisor)
-                    .min(1.0);
+                let prob =
+                    (self.creative.environment_pressure / env_cfg.probability_divisor).min(1.0);
                 (inc, prob, "environment-mid-v1")
             }
         };
 
-        let mut rng =
-            StdRng::from_seed(Sha256::digest(format!("{}\n{label}", ctx.seed)).into());
+        let mut rng = StdRng::from_seed(Sha256::digest(format!("{}\n{label}", ctx.seed)).into());
         let roll: f64 = rng.random();
         let triggered = roll < probability;
         if !triggered {
@@ -378,9 +370,8 @@ impl DramaState {
             return None;
         }
 
-        let mut tier_rng = StdRng::from_seed(
-            Sha256::digest(format!("{}\nenvironment-tier-v1", ctx.seed)).into(),
-        );
+        let mut tier_rng =
+            StdRng::from_seed(Sha256::digest(format!("{}\nenvironment-tier-v1", ctx.seed)).into());
         let tier_roll: f64 = tier_rng.random();
         let departure_tier = if tier_roll < env_cfg.offbeat_probability {
             super::events::EnvironmentTier::Offbeat

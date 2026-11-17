@@ -940,28 +940,25 @@ mod tests {
         assert!(migrate_v21_to_v22(malformed).is_err());
     }
 
+    mod historical_planning {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/planning/mod.rs"
+        ));
+    }
+
     fn historical() -> Value {
-        let mut world = serde_json::to_value(PlanningState::default()).unwrap();
-        world["version"] = json!(16);
-        let drama = world["drama"].as_object_mut().unwrap();
-        drama.remove("activities");
-        drama.remove("persona_evidence_floor");
-        drama.remove("persona_evidence_watermarks");
-        drama.insert(
-            "topology".into(),
-            json!({"turns":[],"through":0,"adjustments":[]}),
-        );
-        drama.insert("history".into(), json!([["a"]]));
-        drama.insert("facet_history".into(), json!({"a":["f"]}));
-        drama.insert("missed_facets".into(), json!({"a":{"f":4}}));
+        let mut world = historical_planning::state(16);
+        world["drama"]["history"] = json!([["a"]]);
+        world["drama"]["facet_history"] = json!({"a":["f"]});
+        world["drama"]["missed_facets"] = json!({"a":{"f":4}});
         world
     }
 
     #[test]
     fn v17_and_v18_archive_deployed_directions_without_fabricating_evidence() {
         for version in [17, 18] {
-            let mut old = serde_json::to_value(PlanningState::default()).unwrap();
-            old["version"] = json!(version);
+            let mut old = historical_planning::state(version);
             let direction = |id, status| {
                 json!({"episode":{"id":id,"selections":[],"created_turn":1,
                 "created_at":"2026-10-01T12:00:00Z","status":status,"reason":"source",
@@ -996,7 +993,10 @@ mod tests {
                 Some(2)
             );
             let saved = serde_json::to_value(&decoded).unwrap();
-            assert_eq!(saved["drama"]["creative"], creative);
+            // Later versions add explicit creative state; existing historical fields survive.
+            for (key, value) in creative.as_object().unwrap() {
+                assert_eq!(&saved["drama"]["creative"][key], value);
+            }
             assert!(saved["drama"].get("protected_actors").is_none());
             assert_eq!(
                 saved["drama"]["activities"]["turns"][0]["activities"][0]["since"]["observed_at"],
@@ -1111,8 +1111,7 @@ mod tests {
     }
 
     fn sample_v20_world() -> Value {
-        let mut old = serde_json::to_value(PlanningState::default()).unwrap();
-        old["version"] = json!(20);
+        let mut old = historical_planning::state(20);
         let v20_selection = sample_v20_selection();
         let v20_direction = json!({
             "episode": {
@@ -1201,10 +1200,10 @@ mod tests {
         assert_eq!(drama.directions[0].core.id, "pending");
         assert!(drama.directions[0].opening.is_none());
         assert_eq!(drama.directions[0].core.selections.len(), 1);
-        assert_eq!(
-            serde_json::to_value(drama.creative).unwrap(),
-            old["drama"]["creative"]
-        );
+        let creative = serde_json::to_value(drama.creative).unwrap();
+        for (key, value) in old["drama"]["creative"].as_object().unwrap() {
+            assert_eq!(&creative[key], value);
+        }
         old["drama"]["pending_allocation"]["direction"]["direction"]["selections"] = json!([]);
         assert!(PlanningState::decode(&old.to_string()).is_err());
     }
@@ -1287,8 +1286,7 @@ mod tests {
     }
 
     fn v22_legacy_opening_fixture() -> Value {
-        let mut old = serde_json::to_value(PlanningState::default()).unwrap();
-        old["version"] = json!(22);
+        let mut old = historical_planning::state(22);
         let live_core = json!({
             "id": "live-1",
             "selections": [],
@@ -1481,8 +1479,7 @@ mod tests {
         use crate::components::planning::drama::events::ComedyBeatMode;
         use crate::components::planning::proposals::ProposalContent;
 
-        let mut v25 = serde_json::to_value(PlanningState::default()).unwrap();
-        v25["version"] = json!(25);
+        let mut v25 = historical_planning::state(25);
         let legacy_opening = |line: &str, premise: Value| {
             json!({
                 "setup": "起手",

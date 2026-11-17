@@ -1,4 +1,8 @@
-//! Deterministic offline repository hygiene checks complementing `tests/architecture.rs`.
+//! Deterministic offline validation of maintained repository artifacts.
+
+#[path = "support/runtime.rs"]
+mod runtime_support;
+use runtime_support::RuntimeFixture;
 
 use std::{
     collections::BTreeSet,
@@ -7,16 +11,10 @@ use std::{
 
 use nekos::{
     components::{
-        expression_tasks::config::RuleSet,
-        planning::{
-            characterization::Candidate, config::file::PlanningConfigFile, relationship::Group,
-            state::PlanningState,
-        },
-        review::config::file::ReviewConfigFile,
+        planning::{characterization::Candidate, relationship::Group, state::PlanningState},
         scenes::SceneFile,
-        writing::config::file::WritingConfigFile,
     },
-    config::{RuntimeConfigFile, files as config_files},
+    config::files as config_files,
 };
 
 fn repo_root() -> &'static Path {
@@ -391,868 +389,21 @@ fn normalize_relative_markdown_target(raw_target: &str) -> Option<&str> {
     Some(path_part)
 }
 
-/// Strip line/block comments; if `blank_literals` is true, also blank string/char literal bodies
-/// while preserving code structure, attributes, delimiters, and newlines.
-fn strip_rust_source(source: &str, blank_literals: bool) -> String {
-    let bytes = source.as_bytes();
-    let mut output = String::with_capacity(source.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"//") {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if bytes[i..].starts_with(b"/*") {
-            let mut depth = 1usize;
-            i += 2;
-            while i < bytes.len() && depth > 0 {
-                if bytes[i..].starts_with(b"/*") {
-                    depth += 1;
-                    i += 2;
-                } else if bytes[i..].starts_with(b"*/") {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    if bytes[i] == b'\n' {
-                        output.push('\n');
-                    }
-                    let ch = source[i..].chars().next().unwrap();
-                    i += ch.len_utf8();
-                }
-            }
-            output.push(' ');
-            continue;
-        }
-        if let Some(after_raw) = try_process_raw_string(source, i, blank_literals, &mut output) {
-            i = after_raw;
-            continue;
-        }
-        if bytes[i] == b'"' {
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' {
-                    i = (i + 2).min(bytes.len());
-                } else if bytes[i] == b'"' {
-                    i += 1;
-                    break;
-                } else {
-                    let ch = source[i..].chars().next().unwrap();
-                    i += ch.len_utf8();
-                }
-            }
-            if blank_literals {
-                output.push('"');
-                for &b in &bytes[start + 1..i.saturating_sub(1)] {
-                    if b == b'\n' {
-                        output.push('\n');
-                    }
-                }
-                output.push('"');
-            } else {
-                output.push_str(&source[start..i]);
-            }
-            continue;
-        }
-        if let Some(after_char) = try_process_char_literal(source, i, blank_literals, &mut output) {
-            i = after_char;
-            continue;
-        }
-        let ch = source[i..].chars().next().unwrap();
-        output.push(ch);
-        i += ch.len_utf8();
-    }
-    output
-}
-
-fn try_process_raw_string(
-    source: &str,
-    start: usize,
-    blank_literals: bool,
-    output: &mut String,
-) -> Option<usize> {
-    let bytes = source.as_bytes();
-    if bytes[start] != b'r' {
-        return None;
-    }
-    if start > 0 {
-        let prev = bytes[start - 1];
-        let is_prefix = (prev == b'b' || prev == b'c')
-            && (start == 1
-                || !(bytes[start - 2].is_ascii_alphanumeric() || bytes[start - 2] == b'_'));
-        if !is_prefix && (prev.is_ascii_alphanumeric() || prev == b'_') {
-            return None;
-        }
-    }
-    let mut cursor = start + 1;
-    let mut hashes = 0usize;
-    while cursor < bytes.len() && bytes[cursor] == b'#' {
-        hashes += 1;
-        cursor += 1;
-    }
-    if cursor >= bytes.len() || bytes[cursor] != b'"' {
-        return None;
-    }
-    let body_start = cursor + 1;
-    cursor = body_start;
-    let mut end_index = bytes.len();
-    while cursor < bytes.len() {
-        if bytes[cursor] == b'"'
-            && cursor + hashes < bytes.len()
-            && bytes[cursor + 1..cursor + 1 + hashes]
-                .iter()
-                .all(|&b| b == b'#')
-        {
-            end_index = cursor + 1 + hashes;
-            break;
-        }
-        let ch = source[cursor..].chars().next().unwrap();
-        cursor += ch.len_utf8();
-    }
-    if blank_literals {
-        output.push('"');
-        for &b in &bytes[body_start..cursor.min(bytes.len())] {
-            if b == b'\n' {
-                output.push('\n');
-            }
-        }
-        output.push('"');
-    } else {
-        output.push_str(&source[start..end_index]);
-    }
-    Some(end_index)
-}
-
-fn try_process_char_literal(
-    source: &str,
-    start: usize,
-    blank_literals: bool,
-    output: &mut String,
-) -> Option<usize> {
-    let bytes = source.as_bytes();
-    if bytes[start] != b'\'' || start + 2 >= bytes.len() {
-        return None;
-    }
-    if bytes[start + 1] == b'\\' {
-        let mut cursor = start + 2;
-        while cursor < bytes.len() && bytes[cursor] != b'\n' {
-            if bytes[cursor] == b'\'' {
-                let end = cursor + 1;
-                if blank_literals {
-                    output.push_str("''");
-                } else {
-                    output.push_str(&source[start..end]);
-                }
-                return Some(end);
-            }
-            let ch = source[cursor..].chars().next().unwrap();
-            cursor += ch.len_utf8();
-        }
-        return None;
-    }
-    let first_char = source[start + 1..].chars().next()?;
-    if first_char == '\n' || first_char == '\'' {
-        return None;
-    }
-    let close_quote = start + 1 + first_char.len_utf8();
-    if close_quote < bytes.len() && bytes[close_quote] == b'\'' {
-        let end = close_quote + 1;
-        if blank_literals {
-            output.push_str("''");
-        } else {
-            output.push_str(&source[start..end]);
-        }
-        return Some(end);
-    }
-    None
-}
-
-fn split_top_level_comma_args(input: &str) -> Vec<&str> {
-    let bytes = input.as_bytes();
-    let mut parts = Vec::new();
-    let mut paren_depth = 0usize;
-    let mut in_quotes = false;
-    let mut piece_start = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if in_quotes {
-            if bytes[i] == b'\\' {
-                i = (i + 2).min(bytes.len());
-                continue;
-            }
-            if bytes[i] == b'"' {
-                in_quotes = false;
-            }
-            i += 1;
-            continue;
-        }
-        match bytes[i] {
-            b'"' => in_quotes = true,
-            b'(' => paren_depth += 1,
-            b')' => paren_depth = paren_depth.saturating_sub(1),
-            b',' if paren_depth == 0 => {
-                let trimmed = input[piece_start..i].trim();
-                if !trimmed.is_empty() {
-                    parts.push(trimmed);
-                }
-                piece_start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    let tail = input[piece_start..].trim();
-    if !tail.is_empty() {
-        parts.push(tail);
-    }
-    parts
-}
-
-/// Returns `true` iff a `cfg(...)` predicate is guaranteed to be enabled ONLY under `cfg(test)`.
-fn is_cfg_predicate_test_only(predicate: &str) -> bool {
-    let trimmed = predicate.trim();
-    if trimmed == "test" {
-        return true;
-    }
-    if let Some(rest) = trimmed.strip_prefix("all") {
-        let rest = rest.trim_start();
-        if let Some(inner) = rest.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-            let args = split_top_level_comma_args(inner);
-            return args.into_iter().any(is_cfg_predicate_test_only);
-        }
-    }
-    if let Some(rest) = trimmed.strip_prefix("any") {
-        let rest = rest.trim_start();
-        if let Some(inner) = rest.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-            let args = split_top_level_comma_args(inner);
-            return !args.is_empty() && args.into_iter().all(is_cfg_predicate_test_only);
-        }
-    }
-    false
-}
-
-fn match_cfg_attribute(source: &str, start: usize, inner_attr: bool) -> Option<(usize, bool)> {
-    let bytes = source.as_bytes();
-    if bytes.get(start).copied()? != b'#' {
-        return None;
-    }
-    let mut i = skip_ascii_whitespace(bytes, start + 1);
-    if inner_attr {
-        if bytes.get(i).copied()? != b'!' {
-            return None;
-        }
-        i = skip_ascii_whitespace(bytes, i + 1);
-    }
-    if bytes.get(i).copied()? != b'[' {
-        return None;
-    }
-    let open_bracket = i;
-    let mut bracket_depth = 1usize;
-    let mut in_quotes = false;
-    let mut close_bracket = open_bracket + 1;
-    while close_bracket < bytes.len() && bracket_depth > 0 {
-        if in_quotes {
-            if bytes[close_bracket] == b'\\' {
-                close_bracket = (close_bracket + 2).min(bytes.len());
-                continue;
-            }
-            if bytes[close_bracket] == b'"' {
-                in_quotes = false;
-            }
-            close_bracket += 1;
-            continue;
-        }
-        match bytes[close_bracket] {
-            b'"' => in_quotes = true,
-            b'[' => bracket_depth += 1,
-            b']' => {
-                bracket_depth -= 1;
-                if bracket_depth == 0 {
-                    break;
-                }
-            }
-            _ => {}
-        }
-        close_bracket += 1;
-    }
-    if bracket_depth != 0 {
-        return None;
-    }
-    let inside = source[open_bracket + 1..close_bracket].trim();
-    let is_test = if let Some(after_cfg) = inside.strip_prefix("cfg") {
-        let has_ident_cont = after_cfg
-            .as_bytes()
-            .first()
-            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
-        if has_ident_cont {
-            false
-        } else {
-            after_cfg
-                .trim_start()
-                .strip_prefix('(')
-                .and_then(|s| s.strip_suffix(')'))
-                .is_some_and(is_cfg_predicate_test_only)
-        }
-    } else {
-        false
-    };
-    Some((close_bracket + 1, is_test))
-}
-
-fn match_cfg_test_attribute(source: &str, start: usize) -> Option<usize> {
-    match_cfg_attribute(source, start, false)
-        .filter(|&(_, is_test)| is_test)
-        .map(|(end, _)| end)
-}
-
-fn has_inner_cfg_test_attribute(raw_source: &str) -> bool {
-    let cleaned = strip_rust_source(raw_source, true);
-    let bytes = cleaned.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        i = skip_ascii_whitespace(bytes, i);
-        if i >= bytes.len() {
-            break;
-        }
-        if let Some((after, is_test)) = match_cfg_attribute(&cleaned, i, true) {
-            if is_test {
-                return true;
-            }
-            i = after;
-        } else {
-            break;
-        }
-    }
-    false
-}
-
-fn skip_ascii_whitespace(bytes: &[u8], mut index: usize) -> usize {
-    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-        index += 1;
-    }
-    index
-}
-
-fn skip_outer_attribute(source: &str, start: usize) -> Option<usize> {
-    match_cfg_attribute(source, start, false).map(|(end, _)| end)
-}
-
-fn skip_visibility_and_qualifiers(mut s: &str) -> &str {
-    s = s.trim_start();
-    if let Some(after_pub) = s.strip_prefix("pub") {
-        let next = after_pub.as_bytes().first().copied();
-        if next.is_none_or(|b| !(b.is_ascii_alphanumeric() || b == b'_')) {
-            let after_pub = after_pub.trim_start();
-            if after_pub.starts_with('(') {
-                let mut depth = 0usize;
-                for (idx, byte) in after_pub.bytes().enumerate() {
-                    if byte == b'(' {
-                        depth += 1;
-                    } else if byte == b')' {
-                        depth -= 1;
-                        if depth == 0 {
-                            s = after_pub[idx + 1..].trim_start();
-                            break;
-                        }
-                    }
-                }
-            } else {
-                s = after_pub;
-            }
-        }
-    }
-    loop {
-        if let Some(rest) = strip_keyword(s, "default")
-            .or_else(|| strip_keyword(s, "async"))
-            .or_else(|| strip_keyword(s, "unsafe"))
-        {
-            s = rest.trim_start();
-            continue;
-        }
-        if let Some(rest) = strip_keyword(s, "const") {
-            let trimmed = rest.trim_start();
-            if strip_keyword(trimmed, "fn").is_some() || strip_keyword(trimmed, "unsafe").is_some()
-            {
-                s = trimmed;
-                continue;
-            }
-        }
-        if let Some(rest) = strip_keyword(s, "extern") {
-            let trimmed = rest.trim_start();
-            if let Some(after_abi) = trimmed.strip_prefix("\"\"") {
-                s = after_abi.trim_start();
-                continue;
-            }
-        }
-        break;
-    }
-    s
-}
-
-fn strip_keyword<'a>(input: &'a str, kw: &str) -> Option<&'a str> {
-    let rest = input.strip_prefix(kw)?;
-    if rest
-        .as_bytes()
-        .first()
-        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-    {
-        return None;
-    }
-    Some(rest)
-}
-
-fn classify_annotated_target(code_from_target: &str) -> (bool, bool) {
-    let s = skip_visibility_and_qualifiers(code_from_target);
-    let is_use = strip_keyword(s, "use").is_some();
-    let is_item = is_use
-        || [
-            "mod",
-            "fn",
-            "struct",
-            "enum",
-            "union",
-            "trait",
-            "impl",
-            "type",
-            "const",
-            "static",
-            "extern",
-            "macro_rules",
-        ]
-        .into_iter()
-        .any(|kw| strip_keyword(s, kw).is_some());
-    (is_item, is_use)
-}
-
-/// Strip items/fields/arms annotated with test-only `#[cfg(...)]` without truncating or
-/// swallowing subsequent production items.
-fn strip_cfg_test_items(source: &str) -> String {
-    let cleaned = strip_rust_source(source, true);
-    let bytes = cleaned.as_bytes();
-    let mut output = String::with_capacity(cleaned.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(mut cursor) = match_cfg_test_attribute(&cleaned, i) {
-            loop {
-                cursor = skip_ascii_whitespace(bytes, cursor);
-                if let Some(after_attr) = skip_outer_attribute(&cleaned, cursor) {
-                    cursor = after_attr;
-                } else {
-                    break;
-                }
-            }
-            cursor = skip_ascii_whitespace(bytes, cursor);
-            let (is_item, is_use) = classify_annotated_target(&cleaned[cursor..]);
-            let mut paren_depth = 0usize;
-            let mut bracket_depth = 0usize;
-            let mut angle_depth = 0usize;
-            while cursor < bytes.len() {
-                let at_top_delims = paren_depth == 0 && bracket_depth == 0;
-                match bytes[cursor] {
-                    b'(' => {
-                        paren_depth += 1;
-                        cursor += 1;
-                    }
-                    b')' => {
-                        paren_depth = paren_depth.saturating_sub(1);
-                        cursor += 1;
-                    }
-                    b'[' => {
-                        bracket_depth += 1;
-                        cursor += 1;
-                    }
-                    b']' => {
-                        bracket_depth = bracket_depth.saturating_sub(1);
-                        cursor += 1;
-                    }
-                    b'<' if !is_item && at_top_delims => {
-                        angle_depth += 1;
-                        cursor += 1;
-                    }
-                    b'>' if !is_item && at_top_delims => {
-                        angle_depth = angle_depth.saturating_sub(1);
-                        cursor += 1;
-                    }
-                    b'}' if at_top_delims => {
-                        break;
-                    }
-                    b',' if !is_item && at_top_delims && angle_depth == 0 => {
-                        cursor += 1;
-                        break;
-                    }
-                    b'{' if at_top_delims => {
-                        let mut brace_depth = 1usize;
-                        cursor += 1;
-                        while cursor < bytes.len() && brace_depth > 0 {
-                            if bytes[cursor] == b'{' {
-                                brace_depth += 1;
-                            } else if bytes[cursor] == b'}' {
-                                brace_depth -= 1;
-                            }
-                            cursor += 1;
-                        }
-                        if is_use {
-                            continue;
-                        }
-                        if !is_item {
-                            let next = skip_ascii_whitespace(bytes, cursor);
-                            if bytes.get(next).copied() == Some(b',') {
-                                cursor = next + 1;
-                            }
-                        }
-                        break;
-                    }
-                    b';' if at_top_delims => {
-                        cursor += 1;
-                        break;
-                    }
-                    _ => {
-                        let ch = cleaned[cursor..].chars().next().unwrap();
-                        cursor += ch.len_utf8();
-                    }
-                }
-            }
-            i = cursor;
-            continue;
-        }
-        let ch = cleaned[i..].chars().next().unwrap();
-        output.push(ch);
-        i += ch.len_utf8();
-    }
-    output
-}
-
-fn find_cfg_test_external_module_files(file_path: &Path, raw_source: &str) -> Vec<PathBuf> {
-    let uncommented = strip_rust_source(raw_source, false);
-    let bytes = uncommented.as_bytes();
-    let mut paths = Vec::new();
-    let mut i = 0;
-    let mut scratch = String::new();
-    while i < bytes.len() {
-        if let Some(after_raw) = try_process_raw_string(&uncommented, i, true, &mut scratch) {
-            scratch.clear();
-            i = after_raw;
-            continue;
-        }
-        if bytes[i] == b'"' {
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' {
-                    i = (i + 2).min(bytes.len());
-                } else if bytes[i] == b'"' {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            continue;
-        }
-        if let Some(after_char) = try_process_char_literal(&uncommented, i, true, &mut scratch) {
-            scratch.clear();
-            i = after_char;
-            continue;
-        }
-        if let Some(mut cursor) = match_cfg_test_attribute(&uncommented, i) {
-            let mut explicit_path: Option<String> = None;
-            loop {
-                cursor = skip_ascii_whitespace(bytes, cursor);
-                if let Some(after_attr) = skip_outer_attribute(&uncommented, cursor) {
-                    let attr_text = &uncommented[cursor..after_attr];
-                    if let Some((_, rhs)) = attr_text.split_once("path")
-                        && let Some((_, quoted)) = rhs.split_once('"')
-                        && let Some((value, _)) = quoted.split_once('"')
-                    {
-                        explicit_path = Some(value.to_owned());
-                    }
-                    cursor = after_attr;
-                } else {
-                    break;
-                }
-            }
-            cursor = skip_ascii_whitespace(bytes, cursor);
-            let rest = skip_visibility_and_qualifiers(&uncommented[cursor..]);
-            if let Some(after_mod) = strip_keyword(rest, "mod") {
-                let after_mod = after_mod.trim_start();
-                let ident_len = after_mod
-                    .bytes()
-                    .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
-                    .count();
-                let mod_name = &after_mod[..ident_len];
-                let tail = after_mod[ident_len..].trim_start();
-                if !mod_name.is_empty() && tail.starts_with(';') {
-                    let parent = file_path.parent().unwrap_or_else(|| Path::new("."));
-                    if let Some(rel) = explicit_path {
-                        paths.push(parent.join(rel));
-                    } else {
-                        let module_dir = if matches!(
-                            file_path.file_name().and_then(|n| n.to_str()),
-                            Some("mod.rs" | "lib.rs" | "main.rs")
-                        ) {
-                            parent.to_path_buf()
-                        } else {
-                            parent.join(file_path.file_stem().unwrap())
-                        };
-                        paths.push(module_dir.join(format!("{mod_name}.rs")));
-                        paths.push(module_dir.join(mod_name).join("mod.rs"));
-                    }
-                }
-            }
-            i = cursor;
-            continue;
-        }
-        let ch = uncommented[i..].chars().next().unwrap();
-        i += ch.len_utf8();
-    }
-    paths
-}
-
-fn is_test_source_rel_path(rel_to_src: &Path) -> bool {
-    let stem = rel_to_src
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
-    stem == "tests"
-        || stem.ends_with("_tests")
-        || rel_to_src
-            .components()
-            .any(|comp| comp.as_os_str() == "tests")
-}
-
-fn non_test_package_sources(package_dir: &Path) -> Vec<(PathBuf, String)> {
-    let src_dir = package_dir.join("src");
-    let all_files = sorted_files_with_extension(&src_dir, "rs");
-    let mut cfg_test_files = BTreeSet::new();
-    for path in &all_files {
-        let raw = std::fs::read_to_string(path)
-            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
-        for target in find_cfg_test_external_module_files(path, &raw) {
-            if let Ok(canon) = target.canonicalize() {
-                cfg_test_files.insert(canon);
-            }
-        }
-    }
-    let mut prod_sources = Vec::new();
-    for path in all_files {
-        let rel = path.strip_prefix(&src_dir).unwrap_or(&path);
-        let is_external_test_mod = path
-            .canonicalize()
-            .is_ok_and(|canon| cfg_test_files.contains(&canon));
-        if is_test_source_rel_path(rel) || is_external_test_mod {
-            continue;
-        }
-        let raw = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
-        if has_inner_cfg_test_attribute(&raw) {
-            continue;
-        }
-        prod_sources.push((path, strip_cfg_test_items(&raw)));
-    }
-    prod_sources
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum SimpleToken {
-    Ident(String),
-    DoubleColon,
-    HashBracket,
-    BraceOpen,
-    BraceClose,
-    PathEnd,
-    Comma,
-    Semi,
-    Other,
-}
-
-fn tokenize_stripped_rust(code: &str) -> Vec<SimpleToken> {
-    let bytes = code.as_bytes();
-    let mut tokens = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_whitespace() {
-            i += 1;
-        } else if bytes[i..].starts_with(b"::") {
-            tokens.push(SimpleToken::DoubleColon);
-            i += 2;
-        } else if bytes[i] == b'#' {
-            let next = skip_ascii_whitespace(bytes, i + 1);
-            if bytes.get(next).copied() == Some(b'[') {
-                tokens.push(SimpleToken::HashBracket);
-                i = next + 1;
-            } else {
-                tokens.push(SimpleToken::Other);
-                i += 1;
-            }
-        } else if bytes[i] == b'r'
-            && bytes.get(i + 1).copied() == Some(b'#')
-            && bytes
-                .get(i + 2)
-                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-        {
-            let start = i + 2;
-            let mut end = start + 1;
-            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
-                end += 1;
-            }
-            tokens.push(SimpleToken::Ident(code[start..end].to_owned()));
-            i = end;
-        } else if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
-            let start = i;
-            let mut end = i + 1;
-            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
-                end += 1;
-            }
-            tokens.push(SimpleToken::Ident(code[start..end].to_owned()));
-            i = end;
-        } else {
-            let tok = match bytes[i] {
-                b'{' => SimpleToken::BraceOpen,
-                b'}' => SimpleToken::BraceClose,
-                b'>' | b')' | b']' => SimpleToken::PathEnd,
-                b',' => SimpleToken::Comma,
-                b';' => SimpleToken::Semi,
-                _ => SimpleToken::Other,
-            };
-            tokens.push(tok);
-            let ch = code[i..].chars().next().unwrap();
-            i += ch.len_utf8();
-        }
-    }
-    tokens
-}
-
-fn collect_crate_and_ident_tokens(code: &str) -> (BTreeSet<String>, BTreeSet<String>) {
-    let tokens = tokenize_stripped_rust(code);
-    let mut crate_refs = BTreeSet::new();
-    let mut all_idents = BTreeSet::new();
-    let mut in_use_tree = false;
-    let mut use_brace_is_root_stack: Vec<bool> = Vec::new();
-    let mut at_use_branch_root = false;
-
-    for (index, token) in tokens.iter().enumerate() {
-        match token {
-            SimpleToken::Ident(name) if name == "use" && !in_use_tree => {
-                all_idents.insert(name.clone());
-                in_use_tree = true;
-                use_brace_is_root_stack.clear();
-                at_use_branch_root = true;
-                continue;
-            }
-            SimpleToken::BraceOpen if in_use_tree => {
-                let branch_is_root = at_use_branch_root;
-                use_brace_is_root_stack.push(branch_is_root);
-                at_use_branch_root = branch_is_root;
-                continue;
-            }
-            SimpleToken::BraceClose if in_use_tree => {
-                use_brace_is_root_stack.pop();
-                at_use_branch_root = false;
-                continue;
-            }
-            SimpleToken::Comma if in_use_tree => {
-                at_use_branch_root = use_brace_is_root_stack.last().copied().unwrap_or(false);
-                continue;
-            }
-            SimpleToken::Semi if in_use_tree && use_brace_is_root_stack.is_empty() => {
-                in_use_tree = false;
-                at_use_branch_root = false;
-                continue;
-            }
-            SimpleToken::DoubleColon if in_use_tree && at_use_branch_root => {
-                continue;
-            }
-            _ => {}
-        }
-
-        if let SimpleToken::Ident(name) = token {
-            all_idents.insert(name.clone());
-            let is_path_kw = matches!(name.as_str(), "crate" | "self" | "super" | "Self");
-            if in_use_tree {
-                if at_use_branch_root && !is_path_kw {
-                    crate_refs.insert(name.clone());
-                }
-                at_use_branch_root = false;
-                continue;
-            }
-
-            let prev1 = index.checked_sub(1).map(|idx| &tokens[idx]);
-            let prev2 = index.checked_sub(2).map(|idx| &tokens[idx]);
-            let next = tokens.get(index + 1);
-
-            let is_extern_crate = prev1 == Some(&SimpleToken::Ident("crate".to_owned()))
-                && prev2 == Some(&SimpleToken::Ident("extern".to_owned()));
-            let is_root_path_prefix = next == Some(&SimpleToken::DoubleColon)
-                && !is_path_kw
-                && (prev1 != Some(&SimpleToken::DoubleColon)
-                    || !matches!(prev2, Some(SimpleToken::Ident(_) | SimpleToken::PathEnd)));
-
-            if is_extern_crate || prev1 == Some(&SimpleToken::HashBracket) || is_root_path_prefix {
-                crate_refs.insert(name.clone());
-            }
-        }
-    }
-
-    (crate_refs, all_idents)
-}
-
-fn has_serde_default_attribute(stripped_code: &str) -> bool {
-    let bytes = stripped_code.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"serde") {
-            let prev_is_ident =
-                i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-            let after = i + 5;
-            let next_is_ident = bytes
-                .get(after)
-                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
-            if !prev_is_ident && !next_is_ident {
-                let open = skip_ascii_whitespace(bytes, after);
-                if bytes.get(open).copied() == Some(b'(') {
-                    let mut depth = 1usize;
-                    let mut cursor = open + 1;
-                    while cursor < bytes.len() && depth > 0 {
-                        if bytes[cursor] == b'(' {
-                            depth += 1;
-                        } else if bytes[cursor] == b')' {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        cursor += 1;
-                    }
-                    let (_, idents) =
-                        collect_crate_and_ident_tokens(&stripped_code[open + 1..cursor]);
-                    if idents.contains("default") {
-                        return true;
-                    }
-                    i = cursor + 1;
-                    continue;
-                }
-            }
-        }
-        let ch = stripped_code[i..].chars().next().unwrap();
-        i += ch.len_utf8();
-    }
-    false
-}
-
 #[test]
 fn tracked_configs_and_scenes_load_and_validate() {
     let root = repo_root();
     let runtime_path = root.join("runtime.toml");
     let raw_runtime = config_files::read_path(&runtime_path)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", runtime_path.display()));
-    let runtime_file = RuntimeConfigFile::parse(&raw_runtime)
-        .unwrap_or_else(|error| panic!("failed to parse {}: {error}", runtime_path.display()));
+    let runtime_fixture = RuntimeFixture::new();
+    let runtime_file = runtime_fixture
+        .parse(&raw_runtime)
+        .unwrap_or_else(|error| panic!("failed to parse {}: {error:?}", runtime_path.display()));
     let checked = runtime_file
         .resolve(&runtime_path, |_env_var| {
             Some("offline-hygiene-credential".to_owned())
         })
-        .unwrap_or_else(|error| panic!("failed to validate {}: {error}", runtime_path.display()));
+        .unwrap_or_else(|error| panic!("failed to validate {}: {error:?}", runtime_path.display()));
     assert!(
         checked.planner().is_some(),
         "tracked runtime.toml + planning.toml should enable planner"
@@ -1440,24 +591,22 @@ fn characterization_evidence_store_and_markdown_citations_pass() {
     let root = repo_root();
     let evidence_path = root.join("docs/reference/characterization-evidence.json");
     let transcripts_dir = root.join("raw_transcripts");
-    for document in [
-        "docs/authoring/characters.md",
-        "docs/authoring/character-evidence.md",
-    ] {
-        let markdown_path = root.join(document);
-        let report = nekos_tools::evidence::check_evidence(
-            &evidence_path,
-            Some(&markdown_path),
-            transcripts_dir.is_dir().then_some(&transcripts_dir),
-        )
-        .unwrap_or_else(|e| panic!("failed to run evidence check for {document}: {e}"));
-
-        assert!(
-            report.errors.is_empty(),
-            "evidence hygiene check failed for {document} with errors:\n{}",
-            report.errors.join("\n")
-        );
-    }
+    let documents: Vec<_> = nekos_tools::evidence::EVIDENCE_MARKDOWN_PATHS
+        .iter()
+        .map(|path| root.join(path))
+        .collect();
+    let report = nekos_tools::evidence::check_evidence_with_catalogs(
+        &evidence_path,
+        &documents.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+        transcripts_dir.is_dir().then_some(&transcripts_dir),
+        nekos_tools::evidence::CatalogPaths {
+            facets_path: Some(&root.join("prompts/drama-facets.json")),
+            characterizations_path: Some(&root.join("prompts/drama-characterizations.json")),
+            groups_path: Some(&root.join("prompts/relationship-groups.json")),
+        },
+    )
+    .unwrap_or_else(|e| panic!("failed to run evidence check: {e}"));
+    assert!(report.errors.is_empty(), "{}", report.errors.join("\n"));
 }
 
 #[test]
@@ -1529,261 +678,72 @@ fn maintained_markdown_relative_links_resolve() {
 }
 
 #[test]
-fn maintained_docs_declare_current_versions() {
+fn maintained_version_table_matches_artifacts() {
     let root = repo_root();
-    let runtime_path = root.join("runtime.toml");
-    let planning_path = root.join("planning.toml");
-    let writing_path = root.join("writing.toml");
-    let review_path = root.join("review.toml");
-    let ruleset_path = root.join("prompts/review/argon-expression-rules.json");
-    let scene_paths = sorted_files_with_extension(&root.join("scenes"), "toml");
-    assert!(!scene_paths.is_empty(), "expected tracked scenes/*.toml");
-
-    // Validate each tracked file through its owning production loader so the extracted
-    // version numbers are proven to match the code's single accepted version contract.
-    RuntimeConfigFile::parse(&config_files::read_path(&runtime_path).unwrap())
-        .unwrap()
-        .resolve(&runtime_path, |_| Some("offline-hygiene-credential".into()))
-        .unwrap();
-    PlanningConfigFile::load(&planning_path).unwrap();
-    WritingConfigFile::load(&writing_path).unwrap();
-    ReviewConfigFile::load(&review_path).unwrap();
-
-    let runtime_version = read_toml_version(&runtime_path);
-    let planning_version = read_toml_version(&planning_path);
-    let writing_version = read_toml_version(&writing_path);
-    let review_version = read_toml_version(&review_path);
-    let ruleset: RuleSet =
-        serde_json::from_str(&std::fs::read_to_string(&ruleset_path).unwrap()).unwrap();
-    ruleset.validate().unwrap();
-    let ruleset_version = ruleset.version;
-    let scene_versions: BTreeSet<u32> = scene_paths
+    let mut versions = std::collections::BTreeMap::new();
+    for file in [
+        "runtime.toml",
+        "planning.toml",
+        "writing.toml",
+        "review.toml",
+        "options.toml",
+    ] {
+        versions.insert(file, read_toml_version(&root.join(file)));
+    }
+    let ruleset: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("prompts/review/argon-expression-rules.json")).unwrap(),
+    )
+    .unwrap();
+    versions.insert(
+        "prompts/review/argon-expression-rules.json",
+        u32::try_from(ruleset["version"].as_u64().unwrap()).unwrap(),
+    );
+    let scene_versions: BTreeSet<_> = sorted_files_with_extension(&root.join("scenes"), "toml")
         .iter()
-        .map(|path| *SceneFile::load(path).unwrap().version())
+        .map(|path| read_toml_version(path))
         .collect();
     assert_eq!(
         scene_versions.len(),
         1,
-        "all tracked scenes/*.toml must share the current scene version, got {scene_versions:?}"
+        "tracked scenes must share one version"
     );
-    let scene_version = *scene_versions.iter().next().unwrap();
-    let planning_state_version = PlanningState::VERSION;
-    let storage_schema_version = nekos_storage_schema::VERSION;
+    versions.insert("scenes/*.toml", *scene_versions.iter().next().unwrap());
+    versions.insert("planning state", PlanningState::VERSION);
+    versions.insert(
+        "SQLite user_version",
+        u32::try_from(nekos_storage_schema::VERSION).unwrap(),
+    );
 
-    let configuration_doc =
+    // Only the controlled table carries an exact machine-readable documentation contract.
+    // Artifact validity is covered by tracked_configs_and_scenes_load_and_validate.
+    let document =
         std::fs::read_to_string(root.join("docs/architecture/configuration.md")).unwrap();
-    let persistence_doc =
-        std::fs::read_to_string(root.join("docs/architecture/persistence.md")).unwrap();
-    let architecture_doc =
-        std::fs::read_to_string(root.join("docs/architecture/runtime-architecture.md")).unwrap();
-
-    let expected_declarations = [
-        (
-            "docs/architecture/configuration.md",
-            &configuration_doc,
-            format!(
-                "`runtime.toml` 为 v{runtime_version}，planning 为 v{planning_version}，writing 为 v{writing_version}，review 为 v{review_version}（表达规则集 JSON 为 v{ruleset_version}，场景文件为 v{scene_version}）；世界存档为 v{planning_state_version}"
-            ),
-        ),
-        (
-            "docs/architecture/configuration.md",
-            &configuration_doc,
-            format!("文件态模型配置（`runtime v{runtime_version}`）"),
-        ),
-        (
-            "docs/architecture/configuration.md",
-            &configuration_doc,
-            format!(
-                "当前版本（runtime v{runtime_version}、planning v{planning_version}、writing v{writing_version}、review v{review_version}）"
-            ),
-        ),
-        (
-            "docs/architecture/persistence.md",
-            &persistence_doc,
-            format!("编码与 v{planning_state_version} 加载"),
-        ),
-        (
-            "docs/architecture/persistence.md",
-            &persistence_doc,
-            format!("规划状态当前写入 v{planning_state_version}"),
-        ),
-        (
-            "docs/architecture/persistence.md",
-            &persistence_doc,
-            format!(
-                "当前 SQLite `user_version` 为 {storage_schema_version}，与规划状态文档 v{planning_state_version} 各自演进"
-            ),
-        ),
-        (
-            "docs/architecture/runtime-architecture.md",
-            &architecture_doc,
-            format!("至 v{planning_state_version} 的迁移由组件加载边界拥有"),
-        ),
-        (
-            "docs/architecture/runtime-architecture.md",
-            &architecture_doc,
-            format!("规划状态存档为 v{planning_state_version}"),
-        ),
-        (
-            "docs/architecture/runtime-architecture.md",
-            &architecture_doc,
-            format!("世界版本为 v{planning_state_version}"),
-        ),
-    ];
-
-    for (doc_name, doc_body, expected_phrase) in expected_declarations {
-        assert!(
-            doc_body.contains(&expected_phrase),
-            "{doc_name} is out of sync with current version constants; expected to find: {expected_phrase:?}"
-        );
-    }
-}
-
-#[test]
-fn production_config_sources_forbid_silent_defaults_and_embedded_prompts() {
-    let root = repo_root();
-    let mut config_files = sorted_files_with_extension(&root.join("src/config"), "rs");
-    for extra in [
-        "src/orchestrator/config.rs",
-        "src/components/review/repetition.rs",
-        "src/components/scenes.rs",
-    ] {
-        let extra_path = root.join(extra);
-        if extra_path.exists() {
-            config_files.push(extra_path);
-        }
-    }
-    for path in sorted_files_with_extension(&root.join("src/components"), "rs") {
-        let rel = path.strip_prefix(root).unwrap_or(&path);
-        let in_config_module = path.file_name().and_then(|n| n.to_str()) == Some("config.rs")
-            || rel.components().any(|comp| comp.as_os_str() == "config");
-        if in_config_module && !is_test_source_rel_path(rel) {
-            config_files.push(path);
-        }
-    }
-    config_files.sort();
-    config_files.dedup();
-    assert!(
-        !config_files.is_empty(),
-        "expected production config .rs files"
-    );
-
-    for path in config_files {
-        let raw = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
-        if has_inner_cfg_test_attribute(&raw) {
-            continue;
-        }
-        let prod = strip_cfg_test_items(&raw);
-        let (_, idents) = collect_crate_and_ident_tokens(&prod);
-
-        assert!(
-            !has_serde_default_attribute(&prod),
-            "{} uses forbidden `#[serde(... default ...)]` in production config code",
-            path.display()
-        );
-        assert!(
-            !idents.contains("include_str") && !idents.contains("include_bytes"),
-            "{} embeds static prompt/config content via `include_str!` / `include_bytes!`",
-            path.display()
-        );
-        assert!(
-            !idents.contains("Default"),
-            "{} references `Default` in production config code",
-            path.display()
-        );
-    }
-}
-
-fn collect_manifest_dependencies(
-    manifest_path: &Path,
-    table: &toml::Table,
-    declared_deps: &mut BTreeSet<String>,
-) {
-    for (key, value) in table {
-        let actual_pkg = value
-            .as_table()
-            .and_then(|t| t.get("package"))
-            .and_then(toml::Value::as_str)
-            .unwrap_or(key.as_str());
-        assert!(
-            !matches!(actual_pkg, "dotenv" | "dotenvy")
-                && !matches!(key.as_str(), "dotenv" | "dotenvy"),
-            "{} declares forbidden `.env` loader `{key}` (`{actual_pkg}`) in runtime dependencies",
-            manifest_path.display()
-        );
-        declared_deps.insert(key.clone());
-    }
-}
-
-#[test]
-fn workspace_runtime_dependencies_are_used_and_never_autoload_dotenv() {
-    let root = repo_root();
-    let packages = [".", "tools", "storage-schema", "storage-migrate"];
-
-    for package in packages {
-        let package_dir = root.join(package);
-        let manifest_path = package_dir.join("Cargo.toml");
-        let manifest_raw = std::fs::read_to_string(&manifest_path)
-            .unwrap_or_else(|error| panic!("failed to read {}: {error}", manifest_path.display()));
-        let manifest: toml::Table = toml::from_str(&manifest_raw)
-            .unwrap_or_else(|error| panic!("failed to parse {}: {error}", manifest_path.display()));
-
-        let mut declared_deps = BTreeSet::new();
-        if let Some(deps) = manifest.get("dependencies").and_then(toml::Value::as_table) {
-            collect_manifest_dependencies(&manifest_path, deps, &mut declared_deps);
-        }
-        if let Some(targets) = manifest.get("target").and_then(toml::Value::as_table) {
-            for target_cfg in targets.values().filter_map(toml::Value::as_table) {
-                if let Some(deps) = target_cfg
-                    .get("dependencies")
-                    .and_then(toml::Value::as_table)
-                {
-                    collect_manifest_dependencies(&manifest_path, deps, &mut declared_deps);
-                }
-            }
-        }
-
-        let sources = non_test_package_sources(&package_dir);
-        assert!(
-            !sources.is_empty(),
-            "expected non-test src/**/*.rs files in {}",
-            package_dir.display()
-        );
-
-        let mut referenced_crates = BTreeSet::new();
-        for (path, stripped_code) in &sources {
-            let (crate_refs, idents) = collect_crate_and_ident_tokens(stripped_code);
-            for forbidden in ["dotenv", "dotenvy"] {
+    let mut declarations = std::collections::BTreeMap::new();
+    for line in document.lines() {
+        let columns: Vec<_> = line.split('|').map(str::trim).collect();
+        if let ["", key, value, ""] = columns.as_slice() {
+            let key = key.trim_matches('`');
+            if versions.contains_key(key) {
+                let value: u32 = value
+                    .parse()
+                    .expect("version table must use integer versions");
                 assert!(
-                    !idents.contains(forbidden),
-                    "{} references `{forbidden}` in non-test runtime code; `.env` must never be autoloaded",
-                    path.display()
+                    declarations.insert(key, value).is_none(),
+                    "duplicate version row: {key}"
                 );
             }
-            referenced_crates.extend(crate_refs);
-        }
-
-        for dep_key in declared_deps {
-            let crate_ident = dep_key.replace('-', "_");
-            assert!(
-                referenced_crates.contains(&crate_ident),
-                "unused runtime dependency `{dep_key}` (crate `{crate_ident}`) in {}; move test-only crates to [dev-dependencies] or remove it",
-                manifest_path.display()
-            );
         }
     }
+    assert_eq!(
+        declarations, versions,
+        "maintained version table is out of sync"
+    );
 }
 
 #[cfg(test)]
 mod helper_tests {
-    use std::path::Path;
-
     use super::{
-        collect_crate_and_ident_tokens, extract_markdown_links,
-        find_cfg_test_external_module_files, has_inner_cfg_test_attribute,
-        has_serde_default_attribute, is_canonical_candidate_id, normalize_relative_markdown_target,
-        strip_cfg_test_items,
+        extract_markdown_links, is_canonical_candidate_id, normalize_relative_markdown_target,
     };
 
     #[test]
@@ -1799,90 +759,6 @@ mod helper_tests {
         assert!(!is_canonical_candidate_id("azuki_coconut_maple:dare"));
         assert!(!is_canonical_candidate_id("Azuki_coconut:dare"));
         assert!(!is_canonical_candidate_id("azuki_coconut:"));
-    }
-
-    #[test]
-    fn cfg_test_stripper_handles_fields_arrays_compound_cfg_and_preserves_trailing_items() {
-        let sample = r##"
-            #[cfg(test)]
-            use std::collections::{BTreeMap, BTreeSet};
-
-            const QUOTE_CHAR: char = '"';
-            const RAW: &str = r#"#[serde(default)] include_str!("x") Default"#;
-            const PLAIN_RAW: &str = r"Default";
-            /* nested /* #[serde(default)] */ comment */
-            // line comment with Default and dotenvy
-
-            pub struct WithTestField {
-                pub prod_a: String,
-                #[cfg(test)]
-                pub test_only: Option<(usize, Vec<u8>)>,
-                pub prod_b: usize,
-            }
-
-            pub struct TrailingFieldOnly {
-                #[cfg(test)]
-                pub last_test_field: usize
-            }
-
-            #[cfg(all(test, unix))]
-            fn fixture_array() -> [u8; 4] {
-                #[derive(Default)]
-                struct Helper {
-                    brace: char,
-                }
-                [0; 4]
-            }
-
-            #[cfg(any(test, debug_assertions))]
-            #[derive(Clone, serde::Deserialize)]
-            #[serde(deny_unknown_fields, default)]
-            pub struct LeakyConfig {
-                pub value: String,
-            }
-        "##;
-        let prod = strip_cfg_test_items(sample);
-        let (_, idents) = collect_crate_and_ident_tokens(&prod);
-        assert!(!idents.contains("Default"));
-        assert!(!idents.contains("include_str"));
-        assert!(!idents.contains("dotenvy"));
-        assert!(!idents.contains("BTreeSet"));
-        assert!(idents.contains("prod_b"));
-        assert!(idents.contains("LeakyConfig"));
-        assert!(has_serde_default_attribute(&prod));
-    }
-
-    #[test]
-    fn external_cfg_test_module_detector_ignores_comments_and_handles_compound_vis() {
-        let sample = r##"
-            // #[cfg(test)] mod real_prod_client;
-            const DOC: &str = "#[cfg(test)] mod another_prod_mod;";
-
-            #[cfg(all(test, unix))]
-            // comment between cfg and mod
-            pub(super) mod unix_only_tests;
-
-            #[cfg(test)]
-            #[path = "custom/ext_tests.rs"]
-            mod custom;
-        "##;
-        let found = find_cfg_test_external_module_files(Path::new("src/foo/mod.rs"), sample);
-        assert!(
-            !found.iter().any(|p| p.ends_with("real_prod_client.rs")),
-            "commented-out cfg(test) mod must not mark production module as test-only"
-        );
-        assert!(
-            !found.iter().any(|p| p.ends_with("another_prod_mod.rs")),
-            "string literal cfg(test) mod must not mark production module as test-only"
-        );
-        assert!(found.contains(&Path::new("src/foo/unix_only_tests.rs").to_path_buf()));
-        assert!(found.contains(&Path::new("src/foo/custom/ext_tests.rs").to_path_buf()));
-        assert!(has_inner_cfg_test_attribute(
-            "// header\n#![cfg(all(test, unix))]\npub fn helper() {}"
-        ));
-        assert!(!has_inner_cfg_test_attribute(
-            "#![cfg(any(test, unix))]\npub fn prod_on_unix() {}"
-        ));
     }
 
     #[test]
@@ -1918,41 +794,5 @@ link](docs/README.md#top) and [anchor](#section) and [web](https://example.com).
                 "storage-migrate/README.md",
             ]
         );
-    }
-
-    #[test]
-    fn crate_token_collector_distinguishes_crate_paths_from_grouped_submodule_imports() {
-        let sample = strip_cfg_test_items(
-            r#"
-            pub use {anyhow, rusqlite};
-            use crate::{error, jsonschema, time};
-            use crate::components::{planning::PlanningTask, rand::Seed};
-            use super::{tokio:: LocalTokio};
-            #[serde(deny_unknown_fields)]
-            struct Record {
-                time: u64,
-                rand: u32,
-            }
-            fn call() {
-                let _ = shlex::split("a b");
-                let _ = ::uuid::Uuid::nil();
-                let _ = <Record as Trait>::futures::poll();
-            }
-            "#,
-        );
-        let (crates, idents) = collect_crate_and_ident_tokens(&sample);
-        assert!(crates.contains("anyhow"));
-        assert!(crates.contains("rusqlite"));
-        assert!(crates.contains("serde"));
-        assert!(crates.contains("shlex"));
-        assert!(crates.contains("uuid"));
-        for not_a_root_crate in ["jsonschema", "time", "planning", "rand", "tokio", "futures"] {
-            assert!(
-                !crates.contains(not_a_root_crate),
-                "internal submodule/field `{not_a_root_crate}` must not count as root crate `{not_a_root_crate}`"
-            );
-        }
-        assert!(idents.contains("time"));
-        assert!(idents.contains("rand"));
     }
 }

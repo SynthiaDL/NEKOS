@@ -122,8 +122,7 @@ impl EnvironmentConfig {
                 "environment.entry_probability must be finite and in [0, 1]",
             ));
         }
-        if !self.offbeat_probability.is_finite()
-            || !(0.0..=1.0).contains(&self.offbeat_probability)
+        if !self.offbeat_probability.is_finite() || !(0.0..=1.0).contains(&self.offbeat_probability)
         {
             return Err(invalid(
                 "environment.offbeat_probability must be finite and in [0, 1]",
@@ -573,9 +572,7 @@ impl TryFrom<EnvironmentGateWire> for EnvironmentGateVerdict {
                 }
             }
             EnvironmentTriggerKind::Entry | EnvironmentTriggerKind::MidScene => {
-                if w.stage_context
-                    .as_ref()
-                    .is_none_or(|s| s.trim().is_empty())
+                if w.stage_context.as_ref().is_none_or(|s| s.trim().is_empty())
                     || w.prohibition_reason.is_some()
                 {
                     return Err(
@@ -624,8 +621,8 @@ impl EnvironmentCandidates {
     pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
         let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
         schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
-        if let Some(details) = schema["$defs"]["EnvironmentCandidate"]["properties"]
-            .get_mut("sensory_details")
+        if let Some(details) =
+            schema["$defs"]["EnvironmentCandidate"]["properties"].get_mut("sensory_details")
         {
             details["minItems"] = 1.into();
             details["maxItems"] = 2.into();
@@ -1396,8 +1393,7 @@ impl CreativeState {
         environment_cooldown_turns: usize,
         environment_dedup_window: usize,
     ) -> Result<()> {
-        self.environment_cooldown_remaining =
-            self.environment_cooldown_remaining.saturating_sub(1);
+        self.environment_cooldown_remaining = self.environment_cooldown_remaining.saturating_sub(1);
         match (
             self.pending_environment_review.take(),
             review.environment_performed,
@@ -1909,7 +1905,14 @@ mod wire_tests {
             },
             opening: opening.clone(),
         });
-        assert!(!drama.creative.selected_comedy_beat.as_ref().unwrap().is_closing());
+        assert!(
+            !drama
+                .creative
+                .selected_comedy_beat
+                .as_ref()
+                .unwrap()
+                .is_closing()
+        );
         drama.creative.running_gag = Some(RunningGag {
             id: "gag-1".into(),
             origin: RunningGagOrigin::FacetComedy,

@@ -5,12 +5,12 @@ use super::support::{
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::PlanningTask;
-use nekos::components::planning::drama::events::{EnvironmentTier, EnvironmentTriggerKind};
+use nekos::components::planning::RepetitionView;
 use nekos::components::planning::background::BackgroundUpdate;
+use nekos::components::planning::drama::events::{EnvironmentTier, EnvironmentTriggerKind};
+use nekos::components::planning::output::WorldInputs;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::proposals::{self, ProposalRejection, RejectionScope};
-use nekos::components::planning::output::WorldInputs;
-use nekos::components::planning::RepetitionView;
 use nekos::components::review::types::{AuditResult, VerificationResult};
 use nekos::components::sessions::create_session;
 use nekos::contracts::persistence::AttemptStatus;
@@ -58,7 +58,8 @@ impl StructuredClient for EnvGateClient {
     fn complete(
         &self,
         _request: StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>>
+    {
         Box::pin(async move {
             let mut count = self.calls.lock().unwrap();
             *count += 1;
@@ -115,7 +116,8 @@ impl StructuredClient for EnvDesignClient {
     fn complete(
         &self,
         _request: StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>>
+    {
         Box::pin(async move {
             *self.calls.lock().unwrap() += 1;
             if let Some(barrier) = &self.barrier {
@@ -141,7 +143,8 @@ impl StructuredClient for EnvRejectReviewClient {
     fn complete(
         &self,
         request: StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>>
+    {
         Box::pin(async move {
             if request.schema["properties"].get("passed").is_some() {
                 return Ok(output(serde_json::to_value(VerificationResult {
@@ -191,13 +194,14 @@ impl StructuredClient for EnvRejectReviewClient {
 
 #[tokio::test]
 async fn environment_entry_triggers_reconciles_and_projects_views_across_sqlite_turns() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&storage, &session).await;
+    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
 
-    let mut config = event_prompts();
+    let mut config = event_prompts(&runtime_fixture);
     crate::typestate::edit_drama(&mut config, |drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
@@ -314,13 +318,14 @@ async fn environment_entry_triggers_reconciles_and_projects_views_across_sqlite_
 
 #[tokio::test]
 async fn environment_empty_candidates_and_cache_replay_idempotency() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&storage, &session).await;
+    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
 
-    let mut config = event_prompts();
+    let mut config = event_prompts(&runtime_fixture);
     crate::typestate::edit_drama(&mut config, |drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
@@ -374,7 +379,10 @@ async fn environment_empty_candidates_and_cache_replay_idempotency() {
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
     .fixture_client([PlanningTask::EnvironmentGate], gate.clone())
-    .fixture_client([PlanningTask::EnvironmentDesign], populated_designer.clone());
+    .fixture_client(
+        [PlanningTask::EnvironmentDesign],
+        populated_designer.clone(),
+    );
     let gate_before = *gate.calls.lock().unwrap();
     assert!(
         failing_runtime
@@ -394,7 +402,10 @@ async fn environment_empty_candidates_and_cache_replay_idempotency() {
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
     .fixture_client([PlanningTask::EnvironmentGate], gate.clone())
-    .fixture_client([PlanningTask::EnvironmentDesign], populated_designer.clone());
+    .fixture_client(
+        [PlanningTask::EnvironmentDesign],
+        populated_designer.clone(),
+    );
     retry_runtime
         .run_turn(&session.id, "在广场边停下", "env-replay-req")
         .await
@@ -406,13 +417,14 @@ async fn environment_empty_candidates_and_cache_replay_idempotency() {
 
 #[tokio::test]
 async fn environment_proposal_rejection_clears_selected_and_pending_review() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&storage, &session).await;
+    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
 
-    let mut config = event_prompts();
+    let mut config = event_prompts(&runtime_fixture);
     crate::typestate::edit_drama(&mut config, |drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
@@ -430,11 +442,16 @@ async fn environment_proposal_rejection_clears_selected_and_pending_review() {
     let writer = FakeWriter::new(vec![Ok(draft("初稿")), Ok(draft("返修终稿"))]);
     let recorded_inputs = writer.writes.clone();
 
-    let runtime = fixture_runtime(storage.clone(), writer, EnvRejectReviewClient::default(), config)
-        .unwrap()
-        .with_fixture_recognition(Arc::new(EndpointClient::default()))
-        .fixture_client([PlanningTask::EnvironmentGate], gate)
-        .fixture_client([PlanningTask::EnvironmentDesign], designer);
+    let runtime = fixture_runtime(
+        storage.clone(),
+        writer,
+        EnvRejectReviewClient::default(),
+        config,
+    )
+    .unwrap()
+    .with_fixture_recognition(Arc::new(EndpointClient::default()))
+    .fixture_client([PlanningTask::EnvironmentGate], gate)
+    .fixture_client([PlanningTask::EnvironmentDesign], designer);
 
     runtime
         .run_turn(&session.id, "继续", "env-reject-turn")
@@ -460,14 +477,15 @@ async fn environment_proposal_rejection_clears_selected_and_pending_review() {
 
 #[tokio::test]
 async fn environment_turn_cancellation_persists_cancelled_attempt_without_committing() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&storage, &session).await;
+    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
 
-    let mut config = event_prompts();
+    let mut config = event_prompts(&runtime_fixture);
     crate::typestate::edit_drama(&mut config, |drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;

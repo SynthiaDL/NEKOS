@@ -53,10 +53,12 @@ fn live_writer(model: &str) -> nekos::inference::InferenceClient {
 #[tokio::test]
 #[ignore = "uses paid Gemini and OpenAI APIs"]
 async fn live_corrector_writer_turn() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     dotenvy::dotenv().ok();
-    let mut prompts = crate::common::load_config(Path::new(
-        &env::var("NEKOS_CONFIG").unwrap_or_else(|_| "runtime.toml".into()),
-    ))
+    let mut prompts = crate::common::load_config(
+        Path::new(&env::var("NEKOS_CONFIG").unwrap_or_else(|_| "runtime.toml".into())),
+        &runtime_fixture,
+    )
     .unwrap();
     // This existing eval is the director-free baseline.
     prompts.planner = None;
@@ -147,10 +149,12 @@ async fn live_corrector_writer_turn() {
 #[tokio::test]
 #[ignore = "uses paid OpenAI API"]
 async fn live_corrector_reuses_cache_for_repeated_audit_prefix() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     dotenvy::dotenv().ok();
-    let prompts = crate::common::load_config(Path::new(
-        &env::var("NEKOS_CONFIG").unwrap_or_else(|_| "runtime.toml".into()),
-    ))
+    let prompts = crate::common::load_config(
+        Path::new(&env::var("NEKOS_CONFIG").unwrap_or_else(|_| "runtime.toml".into())),
+        &runtime_fixture,
+    )
     .unwrap();
     let corrector = live_corrector(&prompts);
     // A long shared prefix exceeds the provider's minimum cacheable input size.

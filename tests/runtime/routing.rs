@@ -6,6 +6,7 @@ use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn background_override_routes_repairs_independently_from_drama() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -19,7 +20,7 @@ async fn background_override_routes_repairs_independently_from_drama() {
         storage,
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        endpoint_prompts(),
+        endpoint_prompts(&runtime_fixture),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(recognition.clone()))
@@ -48,6 +49,7 @@ async fn background_override_routes_repairs_independently_from_drama() {
 
 #[tokio::test]
 async fn assessment_override_routes_persona_events_and_repairs_to_selected_model() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -68,7 +70,7 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
         storage.clone(),
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        endpoint_prompts(),
+        endpoint_prompts(&runtime_fixture),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(interaction.clone()))
@@ -139,6 +141,7 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
 
 #[tokio::test]
 async fn persona_override_routes_only_persona_and_its_repairs() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -164,7 +167,7 @@ async fn persona_override_routes_only_persona_and_its_repairs() {
         storage.clone(),
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        endpoint_prompts(),
+        endpoint_prompts(&runtime_fixture),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(interaction.clone()))

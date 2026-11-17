@@ -18,8 +18,8 @@ use turn_narrative::TurnNarrativePipeline;
 use crate::Result;
 use crate::components::context::StoryContext;
 use crate::components::options::{
-    CheckedOptionsConfig, GenerateOptionsError, GeneratedOptions, StoredOptions,
-    generate_options, persistence as options_storage,
+    CheckedOptionsConfig, GenerateOptionsError, GeneratedOptions, StoredOptions, generate_options,
+    persistence as options_storage,
 };
 use crate::components::planning::config::CheckedPlanningConfig;
 use crate::components::review::config::CheckedReviewConfig;
@@ -465,8 +465,12 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let world_view = planning_state
             .as_ref()
             .map(|state| state.options_view(self.options.recent_events));
-        let turn_ctx =
-            crate::components::context::TurnContext::new(&initial_context, "", request_id, &attempt_id);
+        let turn_ctx = crate::components::context::TurnContext::new(
+            &initial_context,
+            "",
+            request_id,
+            &attempt_id,
+        );
 
         let gen_future = Box::pin(generate_options(
             client,
@@ -506,7 +510,12 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let mut trace_error = None;
         for (stage_name, output) in &stages {
             if let Err(err) = trace
-                .record_model_stage(stage_name, client.backend_name(), client.model_name(), output)
+                .record_model_stage(
+                    stage_name,
+                    client.backend_name(),
+                    client.model_name(),
+                    output,
+                )
                 .await
             {
                 trace_error = Some(err);
@@ -524,7 +533,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned);
                     let stored = StoredOptions {
-                        player_character: initial_context.session.player_character.trim().to_owned(),
+                        player_character: initial_context
+                            .session
+                            .player_character
+                            .trim()
+                            .to_owned(),
                         player_hint: normalized_hint,
                         attempt_id: attempt_id.clone(),
                         options: option_set.options,

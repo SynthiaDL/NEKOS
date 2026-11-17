@@ -880,6 +880,7 @@ pub fn extract_markdown_evidence_citations(markdown: &str) -> BTreeSet<String> {
 
 #[derive(Debug, Default)]
 pub struct CheckReport {
+    pub markdown_file_count: usize,
     pub candidate_count: usize,
     pub facet_interpretation_count: usize,
     pub guide_interpretation_count: usize,
@@ -1000,23 +1001,23 @@ fn check_source_references(
 }
 
 fn check_markdown_citations(
-    markdown_path: Option<&Path>,
+    markdown_paths: &[&Path],
     all_evidence_ids: &BTreeSet<String>,
     report: &mut CheckReport,
 ) -> Result<(), String> {
-    let Some(md_path) = markdown_path.filter(|p| p.exists()) else {
-        return Ok(());
-    };
-    let md_content = fs::read_to_string(md_path)
-        .map_err(|e| format!("failed to read markdown {}: {e}", md_path.display()))?;
-    let citations = extract_markdown_evidence_citations(&md_content);
-    report.markdown_citation_count = citations.len();
-    for cit in citations {
-        if !all_evidence_ids.contains(&cit) {
-            report.errors.push(format!(
-                "markdown '{}' references unknown evidence ID '{cit}'",
-                md_path.display()
-            ));
+    for md_path in markdown_paths {
+        let md_content = fs::read_to_string(md_path)
+            .map_err(|e| format!("failed to read markdown {}: {e}", md_path.display()))?;
+        let citations = extract_markdown_evidence_citations(&md_content);
+        report.markdown_file_count += 1;
+        report.markdown_citation_count += citations.len();
+        for cit in citations {
+            if !all_evidence_ids.contains(&cit) {
+                report.errors.push(format!(
+                    "markdown '{}' references unknown evidence ID '{cit}'",
+                    md_path.display()
+                ));
+            }
         }
     }
     Ok(())
@@ -1247,10 +1248,17 @@ fn check_catalog_alignment(
     Ok(())
 }
 
+/// Maintained citation inputs checked by the repository and the CLI together.
+pub const EVIDENCE_MARKDOWN_PATHS: &[&str] = &[
+    "docs/authoring/characters.md",
+    "docs/authoring/character-evidence.md",
+    "docs/reference/character-policy-adoption-notes.md",
+];
+
 /// Comprehensive verification of characterization evidence structure, citations, optional local TSV alignment, and optional production catalogs.
 pub fn check_evidence_with_catalogs(
     evidence_path: &Path,
-    markdown_path: Option<&Path>,
+    markdown_paths: &[&Path],
     transcripts_dir: Option<&Path>,
     catalogs: CatalogPaths<'_>,
 ) -> Result<CheckReport, String> {
@@ -1264,7 +1272,7 @@ pub fn check_evidence_with_catalogs(
 
     let (all_evidence_ids, source_ids) = check_unique_ids(&evidence, &mut report);
     check_source_references(&evidence, &source_ids, &mut report);
-    check_markdown_citations(markdown_path, &all_evidence_ids, &mut report)?;
+    check_markdown_citations(markdown_paths, &all_evidence_ids, &mut report)?;
     check_transcripts(&evidence, transcripts_dir, &mut report);
     check_catalog_alignment(&evidence, catalogs, &mut report)?;
 
@@ -1274,12 +1282,12 @@ pub fn check_evidence_with_catalogs(
 /// Comprehensive verification of characterization evidence structure, citations, and optional local TSV alignment.
 pub fn check_evidence(
     evidence_path: &Path,
-    markdown_path: Option<&Path>,
+    markdown_paths: &[&Path],
     transcripts_dir: Option<&Path>,
 ) -> Result<CheckReport, String> {
     check_evidence_with_catalogs(
         evidence_path,
-        markdown_path,
+        markdown_paths,
         transcripts_dir,
         CatalogPaths::default(),
     )
@@ -1289,6 +1297,29 @@ pub fn check_evidence(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn citation_batch_checks_later_documents_and_rejects_missing_inputs() {
+        let dir = tempdir().unwrap();
+        let first = dir.path().join("first.md");
+        let second = dir.path().join("second.md");
+        fs::write(&first, "来源见 `vanilla:known`。").unwrap();
+        fs::write(&second, "来源见 `vanilla:unknown`。").unwrap();
+        let known = BTreeSet::from(["vanilla:known".to_owned()]);
+        let mut report = CheckReport::default();
+        check_markdown_citations(&[&first, &second], &known, &mut report).unwrap();
+        assert_eq!(report.markdown_file_count, 2);
+        assert_eq!(report.markdown_citation_count, 2);
+        assert_eq!(report.errors.len(), 1);
+        assert!(report.errors[0].contains("second.md"));
+        assert!(report.errors[0].contains("vanilla:unknown"));
+
+        fs::remove_file(&second).unwrap();
+        let error =
+            check_markdown_citations(&[&first, &second], &known, &mut CheckReport::default())
+                .unwrap_err();
+        assert!(error.contains("second.md"));
+    }
 
     #[test]
     fn test_parse_lines_spec_valid_and_invalid() {
@@ -1422,7 +1453,7 @@ mod tests {
         };
         bad_catalog.save_to_path(&evidence_path).unwrap();
 
-        let report = check_evidence(&evidence_path, None, None).unwrap();
+        let report = check_evidence(&evidence_path, &[], None).unwrap();
         assert!(
             report
                 .errors

@@ -49,7 +49,11 @@ fn environment_candidates_validation_and_dedup_preserve_order() {
         "candidates": []
     }))
     .unwrap();
-    assert!(dedup_environment_candidates(&valid_empty, 4).unwrap().is_empty());
+    assert!(
+        dedup_environment_candidates(&valid_empty, 4)
+            .unwrap()
+            .is_empty()
+    );
 
     let two: EnvironmentCandidates = serde_json::from_value(json!({
         "candidates": [
@@ -113,7 +117,16 @@ fn events_environment_performed_updates_cooldown_and_dedup_window() {
     };
     assert!(
         creative
-            .reconcile_with(&bad_missing, &[(1, "text")], &[], "2026-10-01T12:00:00Z", 2, 5, 2, 2)
+            .reconcile_with(
+                &bad_missing,
+                &[(1, "text")],
+                &[],
+                "2026-10-01T12:00:00Z",
+                2,
+                5,
+                2,
+                2
+            )
             .is_err()
     );
 
@@ -123,7 +136,16 @@ fn events_environment_performed_updates_cooldown_and_dedup_window() {
         ..FactReview::default()
     };
     creative
-        .reconcile_with(&performed, &[(1, "text")], &[], "2026-10-01T12:00:00Z", 2, 5, 2, 2)
+        .reconcile_with(
+            &performed,
+            &[(1, "text")],
+            &[],
+            "2026-10-01T12:00:00Z",
+            2,
+            5,
+            2,
+            2,
+        )
         .unwrap();
     assert!(creative.pending_environment_review.is_none());
     assert_eq!(creative.environment_cooldown_remaining, 2);
@@ -152,8 +174,14 @@ fn events_environment_performed_updates_cooldown_and_dedup_window() {
             .unwrap();
     }
     assert_eq!(creative.recent_realized_environments.len(), 2);
-    assert_eq!(creative.recent_realized_environments[0].condition, "第二条实况");
-    assert_eq!(creative.recent_realized_environments[1].condition, "第三条实况");
+    assert_eq!(
+        creative.recent_realized_environments[0].condition,
+        "第二条实况"
+    );
+    assert_eq!(
+        creative.recent_realized_environments[1].condition,
+        "第三条实况"
+    );
 
     // environment_performed = Some(false) does not push or reset cooldown.
     creative.environment_cooldown_remaining = 0;
@@ -169,7 +197,16 @@ fn events_environment_performed_updates_cooldown_and_dedup_window() {
         ..FactReview::default()
     };
     creative
-        .reconcile_with(&skipped, &[(4, "text")], &[], "2026-10-01T12:10:00Z", 5, 5, 2, 2)
+        .reconcile_with(
+            &skipped,
+            &[(4, "text")],
+            &[],
+            "2026-10-01T12:10:00Z",
+            5,
+            5,
+            2,
+            2,
+        )
         .unwrap();
     assert_eq!(creative.environment_cooldown_remaining, 0);
     assert_eq!(creative.recent_realized_environments.len(), 2);
@@ -177,7 +214,16 @@ fn events_environment_performed_updates_cooldown_and_dedup_window() {
     // Providing environment_performed = Some(...) when pending_environment_review is None must fail.
     assert!(
         creative
-            .reconcile_with(&performed, &[(5, "text")], &[], "2026-10-01T12:15:00Z", 6, 5, 2, 2)
+            .reconcile_with(
+                &performed,
+                &[(5, "text")],
+                &[],
+                "2026-10-01T12:15:00Z",
+                6,
+                5,
+                2,
+                2
+            )
             .is_err()
     );
 }

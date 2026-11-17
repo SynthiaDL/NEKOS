@@ -315,10 +315,7 @@ fn invalidated_events_roundtrip_require_evidence_stay_closed_and_skip_setups() {
     assert!(EventStatus::Completed.allows_setup_generation());
     assert!(EventStatus::Interrupted.allows_setup_generation());
 
-    let committed = vec![
-        (1, "wake me at noon"),
-        (2, "already 13:00 and she woke up"),
-    ];
+    let committed = vec![(1, "wake me at noon"), (2, "already 13:00 and she woke up")];
     let mut state = CreativeState::default();
     let mut waiting = event(EventStatus::Waiting);
     waiting.player_dependency = Some("player wakes her".into());

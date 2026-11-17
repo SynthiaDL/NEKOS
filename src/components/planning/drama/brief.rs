@@ -226,7 +226,10 @@ mod tests {
         assert_eq!(value["comedy_beat"]["kind"], "escalation");
         assert_eq!(value["comedy_beat"]["mode"], "closing");
         assert_eq!(value["comedy_beat"]["key_line"], "line");
-        assert_eq!(value["comedy_beat"]["foil_or_ally"], serde_json::Value::Null);
+        assert_eq!(
+            value["comedy_beat"]["foil_or_ally"],
+            serde_json::Value::Null
+        );
         assert!(value["comedy_beat"].get("closing_beat").is_none());
         assert!(value["comedy_beat"].get("comic_mechanism").is_none());
         assert!(value["comedy_beat"].get("sample_line").is_none());

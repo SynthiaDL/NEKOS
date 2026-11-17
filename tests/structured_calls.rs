@@ -140,13 +140,18 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
 }
 #[tokio::test]
 async fn independent_call_uses_isolated_process_backend_sessions() -> Result<()> {
+    let cli_environment_1 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_agy").into(),
+        "antigravity",
+    );
+    let cli_environment_0 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_codex").into(),
+        "codex-app-server",
+    );
     let codex = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(
             nekos::inference::backends::codex_app_server::CodexTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_codex").into(),
-                    "codex-app-server",
-                ),
+                cli_environment_0.prepared(),
                 "model".into(),
                 "medium".into(),
             )?,
@@ -156,10 +161,7 @@ async fn independent_call_uses_isolated_process_backend_sessions() -> Result<()>
     let agy = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(
             nekos::inference::backends::antigravity::AntigravityTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_agy").into(),
-                    "antigravity",
-                ),
+                cli_environment_1.prepared(),
                 "model".into(),
                 "medium".into(),
             )?,
@@ -311,12 +313,16 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
 }
 #[tokio::test]
 async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> Result<()> {
+    let cli_environment_3 =
+        crate::common::CliEnvironmentFixture::new("/bin/true".into(), "antigravity");
+    let cli_environment_2 =
+        crate::common::CliEnvironmentFixture::new("/bin/true".into(), "codex-app-server");
     use nekos::inference::backends::{
         antigravity::AntigravityTransport, codex_app_server::CodexTransport,
     };
     let codex = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(CodexTransport::new(
-            crate::common::cli_environment("/nonexistent/codex".into(), "codex-app-server"),
+            cli_environment_2.prepared(),
             "model".into(),
             "medium".into(),
         )?),
@@ -324,7 +330,7 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
     );
     let agy = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(AntigravityTransport::new(
-            crate::common::cli_environment("/nonexistent/agy".into(), "antigravity"),
+            cli_environment_3.prepared(),
             "model".into(),
             "medium".into(),
         )?),
@@ -393,14 +399,19 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
 
 #[tokio::test]
 async fn process_call_effort_and_developer_context_are_per_invocation() -> Result<()> {
+    let cli_environment_5 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_agy").into(),
+        "antigravity",
+    );
+    let cli_environment_4 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_codex").into(),
+        "codex-app-server",
+    );
     let dir = tempfile::tempdir()?;
     let codex = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(
             nekos::inference::backends::codex_app_server::CodexTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_codex").into(),
-                    "codex-app-server",
-                ),
+                cli_environment_4.prepared(),
                 "model".into(),
                 "medium".into(),
             )?,
@@ -410,10 +421,7 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
     let agy = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(
             nekos::inference::backends::antigravity::AntigravityTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_agy").into(),
-                    "antigravity",
-                ),
+                cli_environment_5.prepared(),
                 "model".into(),
                 "medium".into(),
             )?,

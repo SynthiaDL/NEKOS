@@ -2,9 +2,9 @@
 
 use clap::{Parser, Subcommand};
 use nekos_tools::evidence::{
-    CatalogPaths, CharacterizationEvidenceFile, check_evidence_with_catalogs,
-    compute_entry_line_ranges, list_entries, remove_candidates, show_entries, upsert_candidate,
-    upsert_facet_interpretation, upsert_source,
+    CatalogPaths, CharacterizationEvidenceFile, EVIDENCE_MARKDOWN_PATHS,
+    check_evidence_with_catalogs, compute_entry_line_ranges, list_entries, remove_candidates,
+    show_entries, upsert_candidate, upsert_facet_interpretation, upsert_source,
 };
 use std::fs;
 use std::io::{self, Write as _};
@@ -21,8 +21,9 @@ struct Cli {
     )]
     evidence_path: PathBuf,
 
-    #[arg(long, global = true, default_value = "docs/authoring/characters.md")]
-    markdown_path: PathBuf,
+    /// Citation documents to check; repeat to replace the repository's complete list.
+    #[arg(long, global = true, default_values = EVIDENCE_MARKDOWN_PATHS)]
+    markdown_path: Vec<PathBuf>,
 
     #[arg(long, global = true, default_value = "raw_transcripts")]
     transcripts_dir: PathBuf,
@@ -176,7 +177,10 @@ fn run_list(
 fn run_check(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     let report = check_evidence_with_catalogs(
         &cli.evidence_path,
-        Some(&cli.markdown_path),
+        &cli.markdown_path
+            .iter()
+            .map(PathBuf::as_path)
+            .collect::<Vec<_>>(),
         cli.transcripts_dir.is_dir().then_some(&cli.transcripts_dir),
         CatalogPaths {
             facets_path: Some(&cli.facets_path),
@@ -189,6 +193,7 @@ fn run_check(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         "Evidence Catalog Check Summary ({}):",
         cli.evidence_path.display()
     );
+    println!("  - Markdown Files Checked: {}", report.markdown_file_count);
     println!("  - Candidates: {}", report.candidate_count);
     println!(
         "  - Facet Interpretations: {}",
@@ -328,4 +333,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_uses_complete_default_list_and_explicit_paths_replace_it() {
+        let cli = Cli::try_parse_from(["evidence", "check"]).unwrap();
+        assert_eq!(
+            cli.markdown_path,
+            EVIDENCE_MARKDOWN_PATHS
+                .iter()
+                .map(PathBuf::from)
+                .collect::<Vec<_>>()
+        );
+        let cli = Cli::try_parse_from([
+            "evidence",
+            "--markdown-path",
+            "a.md",
+            "--markdown-path",
+            "b.md",
+            "check",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.markdown_path,
+            vec![PathBuf::from("a.md"), PathBuf::from("b.md")]
+        );
+    }
 }

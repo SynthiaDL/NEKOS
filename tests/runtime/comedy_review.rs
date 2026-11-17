@@ -127,12 +127,13 @@ impl nekos::inference::types::StructuredClient for ComedyReviser {
 
 #[tokio::test]
 async fn comedy_review_passes_or_skips_empty_pool_without_revision() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     for empty in [false, true] {
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
-        let session = warmup_drama(&storage, &session).await;
+        let session = warmup_drama(&runtime_fixture, &storage, &session).await;
         let reviewer = ComedyReviewer {
             planner: EndpointClient::default(),
             calls: Arc::default(),
@@ -147,7 +148,7 @@ async fn comedy_review_passes_or_skips_empty_pool_without_revision() {
             },
             ..Default::default()
         };
-        let mut config = event_prompts();
+        let mut config = event_prompts(&runtime_fixture);
         crate::typestate::edit_drama(&mut config, |drama| {
             drama.event_designer_mut().comedy_review_enabled = true;
             for f in drama.facets_mut() {
@@ -177,6 +178,7 @@ async fn comedy_review_passes_or_skips_empty_pool_without_revision() {
 
 #[tokio::test]
 async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::drama::realization::{Profile, Relation, Scale, Target};
     use nekos::components::planning::drama::{CastSizeWeights, Impact};
     for probability in [0.0, 1.0] {
@@ -184,7 +186,7 @@ async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
-        let session = warmup_drama(&storage, &session).await;
+        let session = warmup_drama(&runtime_fixture, &storage, &session).await;
         let reviewer = ComedyReviewer {
             planner: EndpointClient::default(),
             calls: Arc::default(),
@@ -193,7 +195,7 @@ async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
             invalid_semantics: false,
         };
         let creator = CreativeClient::default();
-        let mut config = event_prompts();
+        let mut config = event_prompts(&runtime_fixture);
         crate::typestate::edit_drama(&mut config, |drama| {
             drama.event_designer_mut().comedy_review_enabled = true;
             drama.event_designer_mut().facet_comedy.probability = probability;
@@ -314,11 +316,12 @@ async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
 
 #[tokio::test]
 async fn selected_comedy_review_and_revision_replay_after_writer_failure() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&storage, &session).await;
+    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let reviewer = ComedyReviewer {
         planner: EndpointClient::default(),
@@ -328,7 +331,7 @@ async fn selected_comedy_review_and_revision_replay_after_writer_failure() {
         invalid_semantics: false,
     };
     let creator = ComedyReviser::default();
-    let mut config = event_prompts();
+    let mut config = event_prompts(&runtime_fixture);
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.event_designer_mut().comedy_review_enabled = true;
         drama.event_designer_mut().facet_comedy.enabled = true;
@@ -414,12 +417,13 @@ async fn selected_comedy_review_and_revision_replay_after_writer_failure() {
 
 #[tokio::test]
 async fn comedy_review_failure_or_invalid_revision_never_commits_or_reaches_writer() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     for (fail_review, invalid_review_semantics) in [(false, false), (true, false), (false, true)] {
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
-        let session = warmup_drama(&storage, &session).await;
+        let session = warmup_drama(&runtime_fixture, &storage, &session).await;
         let before = planning_state(&storage, &session.boundary()).await.unwrap();
         let reviewer = ComedyReviewer {
             planner: EndpointClient::default(),
@@ -432,7 +436,7 @@ async fn comedy_review_failure_or_invalid_revision_never_commits_or_reaches_writ
             invalid_cast: true,
             ..Default::default()
         };
-        let mut config = event_prompts();
+        let mut config = event_prompts(&runtime_fixture);
         crate::typestate::edit_drama(&mut config, |drama| {
             drama.event_designer_mut().comedy_review_enabled = true;
             for f in drama.facets_mut() {

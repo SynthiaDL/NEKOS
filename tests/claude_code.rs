@@ -6,9 +6,19 @@ use nekos::{
     storage::Storage,
 };
 use serde_json::Value;
-fn client(storage: &Storage, model: &str) -> nekos::inference::InferenceClient {
-    nekos::inference::backends::claude_code::ClaudeTransport::new(
-        crate::common::cli_environment(env!("CARGO_BIN_EXE_fake_claude").into(), "claude-code"),
+fn client(
+    storage: &Storage,
+    model: &str,
+) -> (
+    nekos::inference::InferenceClient,
+    crate::common::CliEnvironmentFixture,
+) {
+    let cli_environment_0 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_claude").into(),
+        "claude-code",
+    );
+    let client = nekos::inference::backends::claude_code::ClaudeTransport::new(
+        cli_environment_0.prepared(),
         model.into(),
         "low".into(),
         128_000,
@@ -16,7 +26,8 @@ fn client(storage: &Storage, model: &str) -> nekos::inference::InferenceClient {
     .map(|backend| {
         nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage.clone()))
     })
-    .unwrap()
+    .unwrap();
+    (client, cli_environment_0)
 }
 fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
     use nekos::inference::{
@@ -71,9 +82,11 @@ async fn clients_sharing_a_backend_authenticate_once_and_survive_an_owner_drop()
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake_claude"), &binary).unwrap();
     let auth_calls = binary.with_extension("auth-calls");
     std::fs::write(&auth_calls, "").unwrap();
+    let cli_environment_1 =
+        crate::common::CliEnvironmentFixture::new(binary.to_str().unwrap().into(), "claude-code");
     let backend: Arc<dyn Backend> = Arc::new(
         ClaudeTransport::new(
-            crate::common::cli_environment(binary.to_str().unwrap().into(), "claude-code"),
+            cli_environment_1.prepared(),
             "fixture".into(),
             "low".into(),
             128_000,
@@ -107,7 +120,7 @@ async fn clients_sharing_a_backend_authenticate_once_and_survive_an_owner_drop()
 #[tokio::test]
 async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     let (dir, storage, session) = fixture().await;
-    let c = client(&storage, "audit");
+    let (c, _cli_environment) = client(&storage, "audit");
     let mut logical = context(&session, "expression_style", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{}",
@@ -143,6 +156,10 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
 
 #[tokio::test]
 async fn structured_components_isolate_processes_and_support_overrides() {
+    let cli_environment_2 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_claude").into(),
+        "claude-code",
+    );
     use nekos::inference::{
         backends::claude_code::ClaudeTransport,
         types::{CallOptions, StructuredClient, StructuredRequest},
@@ -151,10 +168,7 @@ async fn structured_components_isolate_processes_and_support_overrides() {
     let client = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(
             ClaudeTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_claude").into(),
-                    "claude-code",
-                ),
+                cli_environment_2.prepared(),
                 "fixture".into(),
                 "low".into(),
                 128_000,
@@ -206,6 +220,10 @@ async fn structured_components_isolate_processes_and_support_overrides() {
 
 #[tokio::test]
 async fn fresh_snapshot_workers_release_system_files_after_every_call() {
+    let cli_environment_3 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_claude").into(),
+        "claude-code",
+    );
     use nekos::inference::{
         backends::claude_code::ClaudeTransport,
         types::{CallOptions, StructuredClient, StructuredRequest},
@@ -214,10 +232,7 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
     let client = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(
             ClaudeTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_claude").into(),
-                    "claude-code",
-                ),
+                cli_environment_3.prepared(),
                 "fixture".into(),
                 "low".into(),
                 128_000,
@@ -256,6 +271,10 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
 
 #[tokio::test]
 async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_body() {
+    let cli_environment_4 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_claude").into(),
+        "claude-code",
+    );
     use nekos::inference::{
         backends::claude_code::ClaudeTransport,
         types::{CallOptions, StructuredClient, StructuredRequest},
@@ -265,10 +284,7 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
     let client = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(
             ClaudeTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_claude").into(),
-                    "claude-code",
-                ),
+                cli_environment_4.prepared(),
                 "fixture".into(),
                 "medium".into(),
                 128_000,

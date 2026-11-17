@@ -1,5 +1,6 @@
 use super::support::{
-    FakeReviewClient, FakeWriter, database, draft, output, prompts, prompts_with_audit_count,
+    FakeReviewClient, FakeWriter, database, draft, isolated_turn_prompts,
+    isolated_turn_prompts_with_audit_count, output,
 };
 use crate::common::fixture_runtime;
 use nekos::components::error::Error as ComponentError;
@@ -13,6 +14,7 @@ use std::{
 
 #[tokio::test]
 async fn passing_continuity_audit_supplies_committed_story_time() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -29,7 +31,7 @@ async fn passing_continuity_audit_supplies_committed_story_time() {
             storage.clone(),
             FakeWriter::new(vec![Ok(draft("香草：很快就好。"))]),
             corrector,
-            prompts(),
+            isolated_turn_prompts(&runtime_fixture),
         )
         .unwrap();
         let turn = runtime
@@ -52,6 +54,7 @@ async fn passing_continuity_audit_supplies_committed_story_time() {
 
 #[tokio::test]
 async fn every_configured_audit_is_executed_and_recorded() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -70,7 +73,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
             })))),
             verification: Arc::new(Mutex::new(VecDeque::new())),
         },
-        prompts_with_audit_count(5),
+        isolated_turn_prompts_with_audit_count(5, &runtime_fixture),
     )
     .unwrap();
 
@@ -100,6 +103,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
 
 #[tokio::test]
 async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostics() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -132,7 +136,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
         storage.clone(),
         FakeWriter::successful(1),
         corrector,
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
     assert!(
@@ -150,6 +154,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
 
 #[tokio::test]
 async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -175,7 +180,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
         storage.clone(),
         FakeWriter::successful(1),
         corrector,
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
     assert!(
@@ -200,6 +205,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
 
 #[tokio::test]
 async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     #[derive(Clone)]
     struct Gated {
         calls: Arc<std::sync::atomic::AtomicUsize>,
@@ -245,7 +251,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
             calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             release: release.clone(),
         },
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
     let id = session.id.clone();

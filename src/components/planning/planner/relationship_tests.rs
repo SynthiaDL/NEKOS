@@ -1,6 +1,8 @@
 use super::*;
 use crate::components::context::TranscriptTurn;
-use crate::components::planning::config::{CheckedPlanningConfig, file::load_planning_config};
+use crate::components::planning::characterization::Candidate;
+use crate::components::planning::config::{CheckedPlanningConfig, PlanningConfig};
+use crate::components::planning::relationship::{Config as RelationshipConfig, Group};
 use crate::components::planning::tasks::{
     RelationshipEvidence, RelationshipOpportunity, RelationshipRealization, RelationshipsResult,
 };
@@ -9,14 +11,72 @@ use crate::components::planning::{
     RecognitionResult,
 };
 use crate::contracts::persistence::{ArchivedTurn, Session};
+use strum::VariantArray;
+
+const PRIMARY_GROUP: &str = "primary_relationship";
+const OTHER_GROUP: &str = "other_relationship";
+const PRIMARY_CANDIDATE: &str = "primary_candidate";
+
+fn group<'a>(config: &'a CheckedPlanningConfig, id: &str) -> &'a Group {
+    config
+        .relationships
+        .groups
+        .iter()
+        .find(|group| group.id == id)
+        .unwrap()
+}
 
 fn config() -> CheckedPlanningConfig {
-    let mut config = load_planning_config(std::path::Path::new("planning.toml"))
-        .unwrap()
-        .unwrap();
-    config.input_windows.insert(PlanningTask::Relationships, 1);
-    config.relationships.enabled = true;
-    config.relationships.base_probability = 1.0;
+    let relationships = RelationshipConfig {
+        enabled: true,
+        base_probability: 1.0,
+        missed_probability_step: 0.1,
+        // Deliberately store the other group first: test semantics use IDs.
+        groups: [
+            (OTHER_GROUP, "other_candidate", "巧克力", "香草"),
+            (PRIMARY_GROUP, PRIMARY_CANDIDATE, "香草", "巧克力"),
+        ]
+        .into_iter()
+        .map(|(id, candidate, actor, counterpart)| Group {
+            id: id.into(),
+            actor: actor.into(),
+            counterpart: counterpart.into(),
+            definition: "主动表达与对方相伴的愿望".into(),
+            candidate_ids: vec![candidate.into()],
+        })
+        .collect(),
+        candidates: [
+            ("other_candidate", "巧克力", "香草"),
+            (PRIMARY_CANDIDATE, "香草", "巧克力"),
+        ]
+        .into_iter()
+        .map(|(id, actor, counterpart)| Candidate {
+            id: id.into(),
+            actor: actor.into(),
+            counterpart: counterpart.into(),
+            facet_id: "fixture_facet".into(),
+            characterization: "共同看图鉴".into(),
+            prerequisite: "对方展示感兴趣的东西".into(),
+            weight: 1,
+        })
+        .collect(),
+    };
+    let config = PlanningConfig {
+        characters: vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()],
+        instructions: PlanningTask::VARIANTS
+            .iter()
+            .copied()
+            .filter(|task| task.uses_planner_instructions())
+            .map(|task| (task, format!("fixture {}", task.configuration_key())))
+            .collect(),
+        input_windows: PlanningTask::VARIANTS
+            .iter()
+            .copied()
+            .filter(|task| task.uses_input_window())
+            .map(|task| (task, 1))
+            .collect(),
+        relationships,
+    };
     CheckedPlanningConfig::new(config, None).unwrap()
 }
 
@@ -60,7 +120,7 @@ fn planner<'a>(config: &'a CheckedPlanningConfig, session: &str) -> WorldPlannin
 }
 
 fn result(config: &CheckedPlanningConfig) -> RelationshipsResult {
-    let group = &config.relationships.groups[0];
+    let group = group(&config, PRIMARY_GROUP);
     RelationshipsResult {
         block_new_reason: None,
         opportunities: vec![RelationshipOpportunity {
@@ -121,8 +181,7 @@ fn rejects_wrong_group_candidate_stale_stimulus_and_incomplete_realizations() {
     let planner = planner(&config, "session");
     let original = planner.state.clone();
     let mut wrong_candidate = result(&config);
-    wrong_candidate.opportunities[0].candidates =
-        config.relationships.groups[1].candidate_ids.clone();
+    wrong_candidate.opportunities[0].candidates = group(&config, OTHER_GROUP).candidate_ids.clone();
     let mut stale_stimulus = result(&config);
     stale_stimulus.opportunities[0].evidence[0].turn = 2;
     let mut missing_turn = result(&config);
@@ -210,7 +269,7 @@ fn checked_results_are_session_bound_and_finalize_is_once_and_required() {
 #[test]
 fn empty_or_newly_offscreen_opportunity_does_not_accumulate() {
     let config = config();
-    let group = &config.relationships.groups[0];
+    let group = group(&config, PRIMARY_GROUP);
     for empty in [true, false] {
         let mut planner = planner(&config, "scene-change");
         planner.state.relationships.groups.insert(
@@ -272,12 +331,8 @@ fn ordinary_dedup_checks_directed_pair_even_when_catalogs_reuse_an_id() {
         Counterpart, Realization, Relation, Relationship, Scale,
     };
     let config = config();
-    let group = &config.relationships.groups[0];
-    let drama = crate::components::planning::config::file::load_drama_config(std::path::Path::new(
-        "planning.toml",
-    ))
-    .unwrap()
-    .unwrap();
+    let group = group(&config, PRIMARY_GROUP);
+    let drama = ordinary_config().drama().unwrap().clone();
     let selection = |actor: &str, counterpart: &str| Selection {
         actor: actor.into(),
         facet: drama
@@ -315,14 +370,52 @@ fn ordinary_dedup_checks_directed_pair_even_when_catalogs_reuse_an_id() {
 
 fn ordinary_config() -> CheckedPlanningConfig {
     let (planning, _) = config().into_unchecked();
-    let mut drama = crate::components::planning::config::file::load_drama_config(
-        std::path::Path::new("planning.toml"),
-    )
-    .unwrap()
-    .unwrap()
-    .into_unchecked();
-    *drama.turn_pressure_mut() = 0.0;
-    *drama.minute_cap_mut() = 0.0;
+    use crate::components::planning::drama::{
+        ActivityCouplingConfig, CastSizeWeights, DiversityConfig, DramaConfig, Facet, Impact,
+        InterventionConfig,
+    };
+    let drama = DramaConfig::new(
+        crate::components::planning::characterization::Config {
+            enabled: true,
+            characterization_preference_probability: 0.5,
+            candidates: planning.relationships.candidates.clone(),
+        },
+        fixture_creative_config(),
+        InterventionConfig {
+            activity_coupling: ActivityCouplingConfig {
+                enabled: false,
+                instructions: "fixture coupling".into(),
+                strong_coupling_allowed_facets: vec![],
+            },
+            diversity: DiversityConfig {
+                appearance_window: 8,
+                appearance_penalty: 2,
+            },
+            cooldown_turns: 2,
+            activity_time: crate::components::planning::drama::time::ActivityTimeConfig::default(),
+            max_direction_actors: 4,
+            sampling_seed: None,
+        },
+        true,
+        vec![Facet {
+            id: "fixture_facet".into(),
+            characters: planning.characters.clone(),
+            description: "共同体验".into(),
+            boundary: None,
+            impact: Impact::SingleOrMultiBeat,
+            comedy_eligible: false,
+            profiles: crate::components::planning::drama::realization::default_profiles(),
+        }],
+        0.0,
+        0.0,
+        5.0,
+        10.0,
+        CastSizeWeights {
+            single: 1,
+            pair: 1,
+            trio: 1,
+        },
+    );
     let drama = drama.check(&planning.characters).unwrap();
     CheckedPlanningConfig::new(planning, Some(drama)).unwrap()
 }
@@ -400,7 +493,7 @@ fn install_drawn_selection(
         .relationships
         .candidates
         .iter()
-        .find(|c| c.id == config.relationships.groups[0].candidate_ids[0])
+        .find(|c| c.id == group(config, PRIMARY_GROUP).candidate_ids[0])
         .unwrap();
     let facet = config
         .drama()
@@ -440,7 +533,14 @@ fn ordinary_checked_assignment_transfers_pending_then_deduplicates_only_its_grou
         let config = ordinary_config();
         let mut planner = planner(&config, "ordinary-assignment");
         let mut recognition = result(&config);
-        let group = &config.relationships.groups[usize::from(!same_group)];
+        let group = group(
+            &config,
+            if same_group {
+                PRIMARY_GROUP
+            } else {
+                OTHER_GROUP
+            },
+        );
         recognition.opportunities[0].group_id = group.id.clone();
         recognition.opportunities[0].candidates = vec![group.candidate_ids[0].clone()];
         accept_with_ordinary_drama(&mut planner, recognition);
@@ -576,7 +676,7 @@ fn accept_relationships(
 #[test]
 fn time_jump_discards_old_opportunity_but_settles_prose_then_resumes() {
     let config = config();
-    let group = &config.relationships.groups[0];
+    let group = group(&config, PRIMARY_GROUP);
     let mut planner = planner(&config, "jump");
     planner.state.relationships.groups.insert(
         group.id.clone(),
@@ -642,4 +742,70 @@ fn time_jump_discards_old_opportunity_but_settles_prose_then_resumes() {
         next.state.relationships.groups[&group.id].missed_opportunities,
         1
     );
+}
+
+fn fixture_creative_config() -> crate::components::planning::drama::events::CreativePlanningConfig {
+    use crate::components::planning::drama::events::{
+        ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
+        EnvironmentConfig, FacetComedyConfig, ReactiveComedyConfig,
+    };
+    let step = ComedyStepConfig {
+        recent_events: 8,
+        history_window: 8,
+        timeout_seconds: 180,
+        instructions: "fixture step instructions".into(),
+    };
+    let task = CreativeTaskConfig {
+        candidate_count: 5,
+        recent_events: 8,
+        history_window: 8,
+        timeout_seconds: 180,
+        instructions: "fixture creative instructions".into(),
+    };
+    CreativePlanningConfig {
+        comedy_review_enabled: false,
+        facet_comedy: FacetComedyConfig {
+            enabled: false,
+            probability: 0.25,
+        },
+        comedy: task.clone(),
+        setups: task.clone(),
+        payoff: task,
+        comedy_review: step.clone(),
+        comedy_revision: step,
+        reactive_comedy: ReactiveComedyConfig {
+            enabled: false,
+            probability: 1.0,
+            candidate_count: 3,
+            recent_events: 8,
+            history_window: 8,
+            timeout_seconds: 180,
+            instructions: "reactive fixture".into(),
+        },
+        comedy_escalation: ComedyEscalationConfig {
+            enabled: false,
+            soft_beats: 3,
+            hard_max_beats: 5,
+            recent_events: 8,
+            history_window: 8,
+            timeout_seconds: 180,
+            instructions: "escalation fixture".into(),
+        },
+        environment: EnvironmentConfig {
+            enabled: false,
+            entry_probability: 0.5,
+            offbeat_probability: 0.2,
+            turn_pressure: 1.0,
+            minute_cap: 30.0,
+            minutes_per_pressure: 10.0,
+            probability_divisor: 16.0,
+            cooldown_turns: 2,
+            dedup_window: 8,
+            candidate_count: 4,
+            recent_events: 8,
+            history_window: 8,
+            timeout_seconds: 180,
+            instructions: "environment fixture".into(),
+        },
+    }
 }

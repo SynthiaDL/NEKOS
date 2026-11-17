@@ -21,44 +21,90 @@ fn command(binary: &str, temp: &Path) -> Command {
         "offline-runtime-{}.toml",
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let source = include_str!("../../runtime.toml")
-        .replace(
-            "planning_config = \"planning.toml\"",
-            &format!(
-                "planning_config = {}",
-                serde_json::to_string(root().join("planning.toml").to_str().unwrap()).unwrap()
-            ),
-        )
-        .replace(
-            "writing_config = \"writing.toml\"",
-            &format!(
-                "writing_config = {}",
-                serde_json::to_string(root().join("writing.toml").to_str().unwrap()).unwrap()
-            ),
-        )
-        .replace(
-            "review_config = \"review.toml\"",
-            &format!(
-                "review_config = {}",
-                serde_json::to_string(root().join("review.toml").to_str().unwrap()).unwrap()
-            ),
-        )
-        .replace(
-            "options_config = \"options.toml\"",
-            &format!(
-                "options_config = {}",
-                serde_json::to_string(root().join("options.toml").to_str().unwrap()).unwrap()
-            ),
-        )
-        .replace(
-            "bin = \"claude\"",
-            "bin = \"/nonexistent/nekos-offline-claude\"",
-        )
-        .replace("bin = \"agy\"", "bin = \"/nonexistent/nekos-offline-agy\"")
-        .replace(
-            "bin = \"codex\"",
-            "bin = \"/nonexistent/nekos-offline-codex\"",
-        );
+    let mut runtime: toml::Table = toml::from_str(include_str!("../../runtime.toml")).unwrap();
+    for field in [
+        "planning_config",
+        "writing_config",
+        "review_config",
+        "options_config",
+    ] {
+        let source = runtime[field].as_str().unwrap();
+        runtime[field] = root().join(source).to_str().unwrap().into();
+    }
+    let backends = runtime["llm_backends"].as_table_mut().unwrap();
+    for (name, backend) in backends {
+        match name.as_str() {
+            "claude_code" | "antigravity" | "codex_app_server" => {
+                let mut controlled = toml::Table::new();
+                controlled.insert("enabled".into(), true.into());
+                controlled.insert(
+                    "bin".into(),
+                    temp.join(format!("missing-{name}"))
+                        .to_str()
+                        .unwrap()
+                        .into(),
+                );
+                controlled.insert(
+                    "environment".into(),
+                    toml::Value::Table(toml::Table::from_iter([
+                        (
+                            "profile_dir".into(),
+                            temp.join(format!("profile-{name}"))
+                                .to_str()
+                                .unwrap()
+                                .into(),
+                        ),
+                        (
+                            "work_dir".into(),
+                            temp.join(format!("work-{name}")).to_str().unwrap().into(),
+                        ),
+                        (
+                            "execution_path".into(),
+                            toml::Value::Array(vec!["/usr/bin".into(), "/bin".into()]),
+                        ),
+                        ("allowed_exceptions".into(), toml::Value::Array(vec![])),
+                    ])),
+                );
+                match name.as_str() {
+                    "claude_code" => {
+                        controlled.insert("rotation_input_limit".into(), 128000.into());
+                    }
+                    "codex_app_server" => {
+                        controlled.insert("cache_read_ratio".into(), 0.1.into());
+                    }
+                    _ => {}
+                }
+                *backend = controlled.into();
+            }
+            "gemini" | "openai" | "openrouter" | "deepseek" => {
+                *backend =
+                    toml::Value::Table(toml::Table::from_iter([("enabled".into(), false.into())]));
+            }
+            other => panic!("uncontrolled backend in offline fixture: {other}"),
+        }
+    }
+    // Every function uses the controlled missing CLI, even if tracked bindings change to HTTP.
+    fn isolate_bindings(value: &mut toml::Value) {
+        match value {
+            toml::Value::Table(fields) => {
+                if let Some(backend) = fields.get_mut("backend") {
+                    *backend = "antigravity".into();
+                }
+                for (_, child) in fields.iter_mut() {
+                    isolate_bindings(child);
+                }
+            }
+            toml::Value::Array(items) => {
+                for child in items {
+                    isolate_bindings(child);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut source = toml::Value::Table(runtime);
+    isolate_bindings(&mut source);
+    let source = toml::to_string(&source).unwrap();
     std::fs::write(&path, source).unwrap();
     command.env("NEKOS_CONFIG", path);
     command
@@ -333,13 +379,12 @@ fn backend_comparison_requires_its_own_review_config_path() {
 
 #[test]
 fn comedy_count_does_not_change_setup_or_payoff_requests() {
-    let mut config = nekos::config::RuntimeConfigFile::load(&root().join("runtime.toml"))
-        .unwrap()
-        .drama_designer()
-        .as_ref()
-        .unwrap()
-        .event_designer()
-        .clone();
+    let mut config =
+        nekos::components::planning::config::file::load_drama_config(&root().join("planning.toml"))
+            .unwrap()
+            .unwrap()
+            .event_designer()
+            .clone();
     config.comedy.candidate_count = 1;
     for (phase, count) in [
         (DesignerPhase::Comedy, 1),
@@ -401,6 +446,8 @@ fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
         !call_attempt.status.success(),
         "offline runtime must block real provider binary execution"
     );
+    let error = String::from_utf8_lossy(&call_attempt.stderr);
+    assert!(error.contains("CLI binary is not a file"), "{error}");
 }
 
 #[test]

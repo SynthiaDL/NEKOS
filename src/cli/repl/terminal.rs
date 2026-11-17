@@ -507,7 +507,9 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
         Event::State(context) => render_state(out, context)?,
         Event::Config(config) => render_config(out, config)?,
         Event::Lanes(lanes) => render_lanes(out, lanes)?,
-        Event::DebugOptions { options, json } => render_debug_options(out, options.as_ref(), *json)?,
+        Event::DebugOptions { options, json } => {
+            render_debug_options(out, options.as_ref(), *json)?
+        }
         Event::Planning { state, action } => {
             render_planning(out, state, action.as_ref())?;
         }

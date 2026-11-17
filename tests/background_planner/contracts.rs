@@ -5,8 +5,10 @@ use nekos::config::Error as ConfigError;
 
 #[test]
 fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let p = planner_with_drama(true);
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let config =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let tasks = p.recognition_tasks().unwrap();
     let persona = tasks
         .iter()
@@ -209,10 +211,12 @@ fn enabled_drama_requires_planner_before_reading_its_resources() {
 
 #[test]
 fn checked_planning_prompts_render_the_session_player_character() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::config::CheckedPlanningConfig;
     use nekos::components::planning::{PlanningTask, WorldPlanningSession};
 
-    let mut config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let mut config =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let mut planning = config.planner.take().unwrap();
     planning.instructions.insert(
         PlanningTask::Background,

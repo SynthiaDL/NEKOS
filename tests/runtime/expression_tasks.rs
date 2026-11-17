@@ -1,4 +1,6 @@
-use super::support::{FakeReviewClient, FakeWriter, database, draft, output, prompts};
+use super::support::{
+    FakeReviewClient, FakeWriter, database, draft, isolated_turn_prompts, output,
+};
 use crate::common::TestPlanningClient;
 use nekos::{
     components::{
@@ -70,13 +72,14 @@ fn task(id: &str) -> TaskConfig {
     }
 }
 fn runtime(
+    runtime_fixture: &crate::common::RuntimeFixture,
     storage: nekos::storage::Storage,
     writer: FakeWriter,
     audits: FakeReviewClient,
     classifier: &Classifier,
     tasks: Vec<TaskConfig>,
 ) -> Orchestrator<FakeWriter, FakeReviewClient, TestPlanningClient> {
-    let mut p = prompts();
+    let mut p = isolated_turn_prompts(runtime_fixture);
     p.options.enabled = false;
     p.review.expression_tasks = tasks;
     let bindings = Clients {
@@ -120,6 +123,7 @@ fn runtime(
 }
 #[tokio::test]
 async fn arbitrary_task_ids_share_protocol_and_repair_without_new_workflow_branches() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -142,6 +146,7 @@ async fn arbitrary_task_ids_share_protocol_and_repair_without_new_workflow_branc
     let classifier = Classifier::default();
     let calls = classifier.calls.clone();
     let engine = runtime(
+        &runtime_fixture,
         storage.clone(),
         writer,
         audits,
@@ -158,6 +163,7 @@ async fn arbitrary_task_ids_share_protocol_and_repair_without_new_workflow_branc
 }
 #[tokio::test]
 async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -183,6 +189,7 @@ async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels(
         }],
     };
     let engine = runtime(
+        &runtime_fixture,
         storage,
         writer,
         FakeReviewClient::passing(3),
@@ -210,6 +217,7 @@ async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels(
 
 #[tokio::test]
 async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     use super::support::{EndpointClient, background_prompts};
     use nekos::components::planning::PlanningTask;
 
@@ -241,7 +249,7 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
     for entry in audits.audits.lock().unwrap().iter_mut() {
         entry.as_mut().unwrap().elapsed_minutes = Some(0);
     }
-    let mut p = background_prompts();
+    let mut p = background_prompts(&runtime_fixture);
     p.options.enabled = false;
     p.review.expression_tasks = vec![t];
     let bindings = Clients {

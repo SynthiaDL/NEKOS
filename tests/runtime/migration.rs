@@ -1,4 +1,4 @@
-use super::support::{FakeReviewClient, FakeWriter, database, prompts};
+use super::support::{FakeReviewClient, FakeWriter, database, isolated_turn_prompts};
 use crate::common::fixture_runtime;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::persistence::Error as PersistenceError;
@@ -9,6 +9,7 @@ use nekos::storage::Storage;
 
 #[tokio::test]
 async fn legacy_global_request_id_constraint_is_migrated() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("world.sqlite3");
     {
@@ -34,7 +35,7 @@ async fn legacy_global_request_id_constraint_is_migrated() {
         storage.clone(),
         FakeWriter::successful(2),
         FakeReviewClient::passing(2),
-        prompts(),
+        isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
     runtime

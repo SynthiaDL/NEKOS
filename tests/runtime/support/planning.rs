@@ -1,4 +1,4 @@
-use super::clients::{FakeReviewClient, FakeWriter, output, prompts};
+use super::clients::{FakeReviewClient, FakeWriter, isolated_turn_prompts, output};
 use crate::common::StartupFixture;
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::planning::persistence::planning_state;
@@ -188,8 +188,10 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
 }
 
 /// Background-only workflow configuration with no drama catalogs or policies loaded.
-pub(crate) fn background_prompts() -> StartupFixture {
-    let mut p = prompts();
+pub(crate) fn background_prompts(
+    runtime_fixture: &crate::common::RuntimeFixture,
+) -> StartupFixture {
+    let mut p = isolated_turn_prompts(runtime_fixture);
     p.planner = nekos::components::planning::config::file::load_planning_config(
         std::path::Path::new("planning.toml"),
     )
@@ -198,9 +200,10 @@ pub(crate) fn background_prompts() -> StartupFixture {
     p
 }
 
-pub(crate) fn endpoint_prompts() -> StartupFixture {
-    let mut p = prompts();
-    let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+pub(crate) fn endpoint_prompts(runtime_fixture: &crate::common::RuntimeFixture) -> StartupFixture {
+    let mut p = isolated_turn_prompts(runtime_fixture);
+    let production =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), runtime_fixture).unwrap();
     p.planner = production.planner;
     p.drama_designer = production.drama_designer;
     p.planner.as_mut().unwrap().relationships.enabled = false;
@@ -229,10 +232,11 @@ pub(crate) fn endpoint_prompts() -> StartupFixture {
 
 /// Seed committed comparison turns without allocating drama during fixture setup.
 pub(crate) async fn warmup_drama(
+    runtime_fixture: &crate::common::RuntimeFixture,
     storage: &Storage,
     session: &nekos::contracts::persistence::Session,
 ) -> nekos::contracts::persistence::Session {
-    let mut warmup = endpoint_prompts();
+    let mut warmup = endpoint_prompts(runtime_fixture);
     crate::typestate::edit_drama(&mut warmup, |config| {
         *config.turn_pressure_mut() = 0.0;
         *config.minute_cap_mut() = 0.0;
@@ -392,9 +396,10 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
     }
 }
 
-pub(crate) fn event_prompts() -> StartupFixture {
-    let mut p = endpoint_prompts();
-    let original = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+pub(crate) fn event_prompts(runtime_fixture: &crate::common::RuntimeFixture) -> StartupFixture {
+    let mut p = endpoint_prompts(runtime_fixture);
+    let original =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), runtime_fixture).unwrap();
     crate::typestate::edit_drama(&mut p, |drama| {
         drama.event_designer_mut().facet_comedy.enabled = true;
         drama.event_designer_mut().facet_comedy.probability = 1.0;

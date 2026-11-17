@@ -177,9 +177,7 @@ pub fn valid_key_line(key_line: &str, known_names: &[String], player: &str) -> b
 pub fn valid_comedy_initiation_mode(opening: &ComedyOpening, allow_gag_premise: bool) -> bool {
     match (opening.mode, opening.gag_premise.as_ref()) {
         (ComedyBeatMode::Closing, None) => true,
-        (ComedyBeatMode::Volley, Some(premise)) => {
-            allow_gag_premise && !premise.trim().is_empty()
-        }
+        (ComedyBeatMode::Volley, Some(premise)) => allow_gag_premise && !premise.trim().is_empty(),
         _ => false,
     }
 }
@@ -451,7 +449,11 @@ mod tests {
         assert!(!valid_key_line("香草：不许偷吃", &foreground, "嘉祥"));
         assert!(!valid_key_line("嘉祥: 我才没有", &foreground, "嘉祥"));
         assert!(!valid_key_line("路人甲：快看那边", &foreground, "嘉祥"));
-        assert!(!valid_key_line("*推了推眼镜* 这不科学", &foreground, "嘉祥"));
+        assert!(!valid_key_line(
+            "*推了推眼镜* 这不科学",
+            &foreground,
+            "嘉祥"
+        ));
     }
 
     #[test]

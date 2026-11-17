@@ -328,6 +328,14 @@ async fn commit_conflicts_and_partial_write_failures_leave_all_component_documen
 
 #[tokio::test]
 async fn non_writer_components_get_native_receipts_and_history_from_each_cli_backend() {
+    let cli_environment_1 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_agy").into(),
+        "antigravity",
+    );
+    let cli_environment_0 = crate::common::CliEnvironmentFixture::new(
+        env!("CARGO_BIN_EXE_fake_claude").into(),
+        "claude-code",
+    );
     #[derive(Deserialize, JsonSchema)]
     struct Greeting {
         greeting: String,
@@ -335,10 +343,7 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
     let backends: Vec<Arc<dyn Backend>> = vec![
         Arc::new(
             nekos::inference::backends::claude_code::ClaudeTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_claude").into(),
-                    "claude-code",
-                ),
+                cli_environment_0.prepared(),
                 "model".into(),
                 "low".into(),
                 128_000,
@@ -347,10 +352,7 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
         ),
         Arc::new(
             nekos::inference::backends::antigravity::AntigravityTransport::new(
-                crate::common::cli_environment(
-                    env!("CARGO_BIN_EXE_fake_agy").into(),
-                    "antigravity",
-                ),
+                cli_environment_1.prepared(),
                 "model".into(),
                 "low".into(),
             )

@@ -5,7 +5,8 @@ use nekos::components::planning::drama::events::Citation;
 use nekos::components::planning::drama::events::EventStatus;
 
 pub(super) fn catalog() -> DramaConfig {
-    crate::common::load_config(std::path::Path::new("runtime.toml"))
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture)
         .unwrap()
         .drama_designer
         .unwrap()
