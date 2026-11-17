@@ -142,14 +142,15 @@ async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification
         ("version-three", include_str!("../fixtures/storage_v3.sql")),
         ("version-four", include_str!("../fixtures/storage_v4.sql")),
         ("version-five", include_str!("../fixtures/storage_v5.sql")),
+        ("version-six", include_str!("../fixtures/storage_v6.sql")),
         ("unrecognized", "CREATE TABLE unrelated (value TEXT);"),
         (
             "malformed-current",
-            "PRAGMA user_version = 6; CREATE TABLE unrelated (value TEXT);",
+            "PRAGMA user_version = 7; CREATE TABLE unrelated (value TEXT);",
         ),
         (
             "newer",
-            "PRAGMA user_version = 7; CREATE TABLE future_layout (value TEXT);",
+            "PRAGMA user_version = 100; CREATE TABLE future_layout (value TEXT);",
         ),
     ] {
         let directory = tempfile::tempdir().unwrap();
@@ -171,6 +172,7 @@ async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification
                 | "version-three"
                 | "version-four"
                 | "version-five"
+                | "version-six"
         ) {
             assert!(error.to_string().contains("nekos-storage-migrate"));
         }

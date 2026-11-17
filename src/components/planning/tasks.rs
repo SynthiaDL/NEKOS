@@ -75,12 +75,6 @@ pub struct PersonaResult {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InteractionResult {
-    #[schemars(
-        required,
-        schema_with = "nullable_schema::<crate::components::planning::drama::activity::ActivityRecheck>"
-    )]
-    #[serde(deserialize_with = "required_nullable")]
-    pub activity_recheck: Option<crate::components::planning::drama::activity::ActivityRecheck>,
     pub activity_turns: Vec<crate::components::planning::drama::activity::Turn>,
     pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
     pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
@@ -247,15 +241,13 @@ mod tests {
         null_relationships["block_new_reason"] = serde_json::Value::Null;
         assert!(serde_json::from_value::<RelationshipsResult>(null_relationships).is_ok());
 
-        let missing_interaction = json!({
-            "activity_turns": [],
-            "required_actors": [],
-            "pending_requests": []
+        let interaction = json!({
+            "activity_turns": [], "required_actors": [], "pending_requests": []
         });
-        assert!(serde_json::from_value::<InteractionResult>(missing_interaction.clone()).is_err());
-        let mut null_interaction = missing_interaction;
-        null_interaction["activity_recheck"] = serde_json::Value::Null;
-        assert!(serde_json::from_value::<InteractionResult>(null_interaction).is_ok());
+        assert!(serde_json::from_value::<InteractionResult>(interaction.clone()).is_ok());
+        let mut legacy_interaction = interaction;
+        legacy_interaction["activity_recheck"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<InteractionResult>(legacy_interaction).is_err());
     }
 
     #[test]

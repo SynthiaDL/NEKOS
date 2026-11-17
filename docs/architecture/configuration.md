@@ -16,7 +16,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 启动配置不再提供 `character_canon`；该旧字段作为未知字段明确拒绝。场景上下文由 scene 提供，空白 `:new` 不携带额外设定。
 
-当前版本集中维护如下；世界存档 v16–v25 在读取边界迁移。
+当前版本集中维护如下；旧世界存档先用独立 migrate 工具升级，主程序只读当前版本。
 
 | 契约 | 当前版本 |
 | --- | --- |
@@ -27,8 +27,8 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 | `options.toml` | 1 |
 | `prompts/review/argon-expression-rules.json` | 2 |
 | `scenes/*.toml` | 2 |
-| planning state | 26 |
-| SQLite user_version | 6 |
+| planning state | 27 |
+| SQLite user_version | 7 |
 
 配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config`、`options_config` 路径相对于 runtime 文件；每个业务配置的指令、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
 
@@ -145,7 +145,7 @@ Writing、Review 与 workflow 的原始配置分别经 `check()` 转为 `Checked
 
 ## 活动许可配置
 
-Facet 目录不再接受 `planner_interruptible`；方向和 Persona 活跃 facet 不产生人物硬保护。目录随运行时契约一并迁移，旧字段在当前配置中拒绝，历史存档仅在版本迁移边界移除。既有活动时间档位保持原值；activity_time 必须另显式配置 ordinary_activity_release_rate 和 player_activity_release_rate，两者均为有限正数且互不继承。推荐值分别为 1.0 和 0.5；小于1放开更慢，大于1更快，最大时长不变，场合不受其影响。缺失新参数的旧配置明确拒绝，不提供静默缺省。活动计时在存档迁移中保持不变。具体提案与活动规则见 [Drama 规划](../behavior/planning-and-casting.md)。
+Facet 目录不再接受 `planner_interruptible`；方向和 Persona 活跃 facet 不产生人物硬保护。目录随运行时契约一并迁移，旧字段在当前配置中拒绝，历史存档仅在版本迁移边界移除。既有活动时间档位保持原值；activity_time 必须另显式配置 ordinary_activity_release_rate 和 player_activity_release_rate，两者均为有限正数且互不继承。推荐值分别为 1.0 和 0.5；小于1放开更慢，大于1更快，最大时长不变，场合不受其影响。缺失新参数的旧配置明确拒绝，不提供静默缺省。已确认活动计时在存档迁移中保持不变；待复核旧活动的默认拒绝与显式重置见[存储迁移](../usage/storage-migrations.md)。具体提案与活动规则见 [Drama 规划](../behavior/planning-and-casting.md)。
 
 ## 后端环境与网络配置
 

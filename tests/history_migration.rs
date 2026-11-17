@@ -32,7 +32,7 @@ fn seeded_database(path: &Path, legacy: bool) -> String {
         .unwrap();
     }
     db.execute("INSERT INTO turns(id, session_id, request_id, turn_sequence, user_input, end_time, usage_json)
-        VALUES ('turn', ?1, 'request', 1, 'input', '2026-09-03T12:01:00+09:00', '{}')", ["session"]).unwrap();
+        VALUES ('turn', ?1, 'request', 1, 'input', '2026-09-03T12:01:00+09:00', '[]')", ["session"]).unwrap();
     db.execute(
         "UPDATE session_last_turns SET last_turn_id='turn' WHERE session_id=?1",
         ["session"],

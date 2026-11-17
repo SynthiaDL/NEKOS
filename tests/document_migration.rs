@@ -1,4 +1,4 @@
-#[path = "fixtures/planning/mod.rs"]
+#[path = "../storage-migrate/tests/fixtures/planning/mod.rs"]
 mod historical_planning;
 use nekos::components::context::persistence::load_context;
 use nekos::components::planning::persistence::planning_state;
@@ -11,7 +11,7 @@ use serde_json::json;
 use tokio_rusqlite::rusqlite::{Connection, params};
 
 #[tokio::test]
-async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_history() {
+async fn explicit_migration_rewrites_v16_documents_before_runtime_reads() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("planning-v16.db");
     let db = legacy_database(&path);
@@ -41,7 +41,7 @@ async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_hist
         .unwrap();
     assert_eq!(
         stored,
-        Document::encode("nekos.planning", 16, &old).unwrap()
+        Document::encode("nekos.planning", migrated.version, &migrated).unwrap()
     );
     let fork = fork_before_validating_planning(&storage, "session", "old")
         .await
@@ -55,7 +55,7 @@ async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_hist
 }
 
 #[tokio::test]
-async fn business_rows_are_imported_once_without_changing_payloads_or_fork_boundaries() {
+async fn business_rows_are_imported_once_preserving_facts_and_invalidating_old_label_cache() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("legacy.db");
     let db = legacy_database(&path);
@@ -94,7 +94,7 @@ async fn business_rows_are_imported_once_without_changing_payloads_or_fork_bound
             .await
             .unwrap()
             .len(),
-        1
+        0
     );
     let document = storage
         .document_at(&current.boundary(), "nekos.planning")
@@ -234,8 +234,8 @@ fn legacy_database(path: &std::path::Path) -> Connection {
     db
 }
 
-#[test]
-fn v19_metrics_removal_preserves_gameplay_and_resets_only_legacy_pressure() {
+#[tokio::test]
+async fn explicit_v19_migration_preserves_gameplay_and_resets_only_legacy_pressure() {
     let mut expected = PlanningState::default();
     let drama = expected.drama.as_mut().unwrap();
     drama.cooldown_remaining = 2;
@@ -263,7 +263,16 @@ fn v19_metrics_removal_preserves_gameplay_and_resets_only_legacy_pressure() {
     old["drama"]["persona_evidence_floor"] = json!(30);
     old["drama"]["persona_evidence_watermarks"] = json!({"巧克力":42});
     old["drama"]["last_trace"] = json!({"repetition_pressure_increment":2});
-    let migrated = PlanningState::decode(&old.to_string()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("planning-v19.db");
+    let db = legacy_database(&path);
+    let source = old.to_string();
+    let native = json!({"role":"model","parts":[{"text":"native"}]}).to_string();
+    seed_legacy(&db, "session", &source, &source, &native);
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    let session = storage.get_session("session").await.unwrap();
+    let migrated = planning_state(&storage, &session.boundary()).await.unwrap();
     assert_eq!(migrated, expected);
     let mut current = migrated;
     current.drama.as_mut().unwrap().pressure = 3.4;
@@ -277,7 +286,7 @@ fn v19_metrics_removal_preserves_gameplay_and_resets_only_legacy_pressure() {
 }
 
 #[tokio::test]
-async fn narrative_v1_with_options_migrates_on_load_while_v2_rejects_unknown_fields() {
+async fn explicit_migration_rewrites_narrative_v1_while_runtime_rejects_invalid_v2() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("narrative-v1.db");
     let db = legacy_database(&path);
@@ -306,12 +315,12 @@ async fn narrative_v1_with_options_migrates_on_load_while_v2_rejects_unknown_fie
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     assert!(
         serde_json::from_str::<serde_json::Value>(&payload)
             .unwrap()
             .get("options")
-            .is_some()
+            .is_none()
     );
 
     db.execute(
@@ -326,7 +335,7 @@ async fn narrative_v1_with_options_migrates_on_load_while_v2_rejects_unknown_fie
 }
 
 #[tokio::test]
-async fn v24_to_v25_migration_initializes_environment_fields_and_rejects_malformed_v25() {
+async fn explicit_v24_migration_initializes_current_environment_fields() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("planning-v24.db");
     let db = legacy_database(&path);
@@ -346,7 +355,7 @@ async fn v24_to_v25_migration_initializes_environment_fields_and_rejects_malform
     assert!(migrated_creative.pending_environment_review.is_none());
     assert!(migrated_creative.recent_realized_environments.is_empty());
 
-    // Malformed v25 snapshots (negative pressure, blank condition, 0 or 3 sensory_details) are rejected.
+    // Malformed current snapshots (negative pressure, blank condition, 0 or 3 sensory_details) are rejected.
     let mut bad_pressure = serde_json::to_value(&migrated).unwrap();
     bad_pressure["drama"]["creative"]["environment_pressure"] = json!(-1.0);
     assert!(serde_json::from_value::<PlanningState>(bad_pressure).is_err());
@@ -372,4 +381,138 @@ async fn v24_to_v25_migration_initializes_environment_fields_and_rejects_malform
         "source_turn": 1
     });
     assert!(serde_json::from_value::<PlanningState>(bad_sensory_three).is_err());
+}
+
+#[tokio::test]
+async fn every_supported_frozen_planning_fixture_migrates_to_runtime_current_format() {
+    for version in 16..=27 {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(format!("planning-v{version}.db"));
+        let db = legacy_database(&path);
+        let source = historical_planning::state(version).to_string();
+        let native = json!({"role":"model","parts":[{"text":"native"}]}).to_string();
+        seed_legacy(&db, "session", &source, &source, &native);
+        drop(db);
+        nekos_storage_migrate::apply(&path).unwrap();
+        let storage = Storage::open(&path).await.unwrap();
+        let session = storage.get_session("session").await.unwrap();
+        let state = planning_state(&storage, &session.boundary()).await.unwrap();
+        assert_eq!(state.version, PlanningState::VERSION, "input v{version}");
+        let stored = storage
+            .document_at(&session.boundary(), "nekos.planning")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored,
+            Document::encode("nekos.planning", state.version, &state).unwrap()
+        );
+        assert_eq!(
+            load_context(&storage, "session").await.unwrap().transcript[0].narrative,
+            "正文"
+        );
+    }
+}
+
+#[tokio::test]
+async fn current_layout_runtime_rejects_old_planning_without_rewriting_then_explicit_apply_repairs()
+{
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("current-layout-old-payload.db");
+    let storage = Storage::open(&path).await.unwrap();
+    let source = historical_planning::state(25);
+    let original = Document::encode("nekos.planning", 25, &source).unwrap();
+    let session = storage
+        .create_session_with_documents("2026-10-01T12:00:00Z", "嘉祥", vec![original.clone()])
+        .await
+        .unwrap();
+    let error = planning_state(&storage, &session.boundary())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("nekos-storage-migrate"));
+    assert_eq!(
+        storage
+            .document_at(&session.boundary(), "nekos.planning")
+            .await
+            .unwrap()
+            .unwrap(),
+        original
+    );
+    assert!(PlanningState::decode(&source.to_string()).is_err());
+    drop(storage);
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    assert_eq!(
+        planning_state(&storage, &session.boundary())
+            .await
+            .unwrap()
+            .version,
+        PlanningState::VERSION
+    );
+}
+
+#[path = "document_migration/history_cases.rs"]
+mod history_cases;
+
+#[tokio::test]
+async fn business_migration_preserves_real_options_and_their_fork_visibility() {
+    use nekos::components::options::persistence::{StoredOptions, load_options, save_options};
+    use nekos::components::options::types::SuggestedOption;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("options.db");
+    let storage = Storage::open(&path).await.unwrap();
+    let session =
+        nekos::components::sessions::create_session(&storage, "2026-10-01T12:00:00Z", "嘉祥")
+            .await
+            .unwrap();
+    let options = StoredOptions {
+        player_character: "嘉祥".into(),
+        player_hint: Some("厨房".into()),
+        attempt_id: "options-attempt".into(),
+        options: vec![SuggestedOption {
+            input: "嘉祥：早安。".into(),
+            note: None,
+        }],
+    };
+    save_options(&storage, &session.boundary(), &options)
+        .await
+        .unwrap();
+    let db = Connection::open(&path).unwrap();
+    let source = historical_planning::state(25);
+    db.execute("UPDATE initial_documents SET version=25,payload_json=?1 WHERE session_id=?2 AND kind='nekos.planning'", params![source.to_string(),session.id]).unwrap();
+    drop(db);
+    drop(storage);
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    assert_eq!(
+        load_options(&storage, &session.boundary(), "嘉祥")
+            .await
+            .unwrap(),
+        Some(options.clone())
+    );
+    let fork =
+        nekos::components::sessions::fork_at_validating_planning(&storage, &session.id, None)
+            .await
+            .unwrap();
+    assert_eq!(
+        load_options(&storage, &fork.boundary(), "嘉祥")
+            .await
+            .unwrap(),
+        Some(options.clone())
+    );
+    drop(storage);
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    assert_eq!(
+        load_options(&storage, &session.boundary(), "嘉祥")
+            .await
+            .unwrap(),
+        Some(options.clone())
+    );
+    assert_eq!(
+        load_options(&storage, &fork.boundary(), "嘉祥")
+            .await
+            .unwrap(),
+        Some(options)
+    );
 }

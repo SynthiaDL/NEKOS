@@ -240,7 +240,6 @@ fn capacity_limits_new_batch() {
                 },
             }),
             RecognitionResult::Interaction(nekos::components::planning::InteractionResult {
-                activity_recheck: None,
                 activity_turns: if existing {
                     vec![nekos::components::planning::drama::activity::Turn {
                         turn: 1,

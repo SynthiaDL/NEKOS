@@ -39,7 +39,6 @@ impl ConversationState {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackendConversation {
-    #[serde(default)]
     pub owner_id: String,
     pub key: String,
     pub backend: String,

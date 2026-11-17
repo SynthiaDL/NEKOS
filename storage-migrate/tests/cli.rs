@@ -97,8 +97,8 @@ fn migration_keeps_consistent_original_backup_and_is_idempotent() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO activity_initial_states VALUES('session','{\"version\":15}')",
-        [],
+        "INSERT INTO activity_initial_states VALUES('session',?1)",
+        [include_str!("fixtures/planning/v16.json")],
     )
     .unwrap();
     // Keep a connection open so committed data remains in the WAL during backup.
@@ -145,7 +145,7 @@ fn migration_keeps_consistent_original_backup_and_is_idempotent() {
                 |row| row.get(0)
             )
             .unwrap(),
-        15
+        27
     );
     drop(current);
     apply(&path).unwrap();
@@ -368,13 +368,28 @@ fn seed_version_two(path: &Path) -> Connection {
         "PRAGMA user_version=2;
          INSERT INTO sessions(id,initial_time) VALUES('session','time');
          INSERT INTO sessions(id,initial_time,parent_session_id) VALUES('fork','time','session');
-         INSERT INTO initial_documents VALUES('session','nekos.world',16,'{\"version\":16}');
+
          INSERT INTO initial_documents VALUES('fork','nekos.world',16,NULL);
          INSERT INTO turns(id,session_id,request_id,turn_sequence,user_input,end_time,usage_json)
-           VALUES('turn','session','request',1,'input','time','{}');
-         INSERT INTO commit_documents VALUES('turn','nekos.world',16,'{\"version\":16}');",
+           VALUES('turn','session','request',1,'input','time','[]');
+",
     )
     .unwrap();
+    for table in ["initial_documents", "commit_documents"] {
+        let owner = if table == "initial_documents" {
+            "session"
+        } else {
+            "turn"
+        };
+        db.execute(
+            &format!("INSERT INTO {table} VALUES(?1,'nekos.world',16,?2)"),
+            nekos_storage_schema::rusqlite::params![
+                owner,
+                include_str!("fixtures/planning/v16.json")
+            ],
+        )
+        .unwrap();
+    }
     db
 }
 
@@ -394,9 +409,11 @@ fn version_two_renames_planning_documents_preserving_payloads_and_tombstones() {
                 .exists([])
                 .unwrap()
         );
-        assert_eq!(db.query_row::<String, _, _>(
-            &format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=16"),
-            [], |row| row.get(0)).unwrap(), "{\"version\":16}");
+        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=27"),[],|r|r.get(0)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&payload).unwrap()["version"],
+            27
+        );
     }
     assert!(db.prepare("SELECT 1 FROM initial_documents WHERE session_id='fork' AND kind='nekos.planning' AND payload_json IS NULL")
         .unwrap().exists([]).unwrap());
@@ -463,7 +480,7 @@ fn version_three_upgrades_prepared_results_scene_initial_time_and_stage_backend(
          INSERT INTO generation_attempts(id,session_id,request_id,status)
            VALUES('attempt-1','session','req-1','running');
          INSERT INTO generation_stages(attempt_id,stage_index,stage,provider,model,output,usage_json)
-           VALUES('attempt-1',0,'writer','openai-compatible','gpt-test','ok','{}');
+           VALUES('attempt-1',0,'writer','openai-compatible','gpt-test','ok','{\"input_tokens\":0,\"cached_input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}');
          INSERT INTO activity_planner_steps(run_key,step_index,request_json,output_json)
            VALUES('run-1',0,'{\"req\":1}','{\"out\":1}'),
                  ('run-1',1,'{\"req\":2}','{\"out\":2}');",
@@ -491,18 +508,9 @@ fn version_three_upgrades_prepared_results_scene_initial_time_and_stage_backend(
             .is_err()
     );
     assert_eq!(
-        db.query_row::<(String, String), _, _>(
-            "SELECT request_json, output_json FROM prepared_results WHERE run_key='run-1'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap(),
-        ("{\"req\":1}".into(), "{\"out\":1}".into())
-    );
-    assert_eq!(
         db.query_row::<i64, _, _>("SELECT count(*) FROM prepared_results", [], |r| r.get(0))
             .unwrap(),
-        1
+        0
     );
     assert_eq!(
         db.query_row::<String, _, _>(
@@ -556,7 +564,7 @@ fn version_four_adds_input_column_to_generation_stages() {
          INSERT INTO generation_attempts(id,session_id,request_id,status)
            VALUES('attempt-1','session','req-1','running');
          INSERT INTO generation_stages(attempt_id,stage_index,stage,backend,model,output,usage_json)
-           VALUES('attempt-1',0,'writer','openai-compatible','gpt-test','ok','{}');",
+           VALUES('attempt-1',0,'writer','openai-compatible','gpt-test','ok','{\"input_tokens\":0,\"cached_input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}');",
     )
     .unwrap();
     drop(db);
@@ -609,7 +617,7 @@ fn version_five_adds_kind_column_to_generation_attempts() {
          INSERT INTO generation_attempts(id,session_id,request_id,status)
            VALUES('attempt-1','session','req-1','running');
          INSERT INTO generation_stages(attempt_id,stage_index,stage,backend,model,input,output,usage_json)
-           VALUES('attempt-1',0,'writer','openai-compatible','gpt-test','prompt','ok','{}');",
+           VALUES('attempt-1',0,'writer','openai-compatible','gpt-test','prompt','ok','{\"input_tokens\":0,\"cached_input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}');",
     )
     .unwrap();
     drop(db);
@@ -649,4 +657,288 @@ fn version_five_adds_kind_column_to_generation_attempts() {
     drop(db);
     apply(&path).unwrap();
     assert_eq!(backup_paths(directory.path()).len(), 1);
+}
+
+fn seed_current(path: &Path) -> Connection {
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(SQL).unwrap();
+    db.pragma_update(None, "user_version", VERSION).unwrap();
+    db.execute_batch("INSERT INTO sessions(id,initial_time) VALUES('s','2026-10-01T00:00:00Z'); INSERT INTO session_last_turns VALUES('s',NULL);").unwrap();
+    db
+}
+
+#[test]
+fn current_layout_old_payload_is_audited_then_explicitly_migrated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.db");
+    let db = seed_current(&path);
+    db.execute(
+        "INSERT INTO initial_documents VALUES('s','nekos.planning',26,?1)",
+        [include_str!("fixtures/planning/v26.json")],
+    )
+    .unwrap();
+    db.execute_batch("INSERT INTO initial_documents VALUES('s','nekos.narrative',2,'{\"narrative\":\"hello\"}'); INSERT INTO prepared_results VALUES('r','{}','{}'); INSERT INTO derived_documents VALUES('nekos.options','key','nekos.options',1,'{\"player_character\":\"player\",\"player_hint\":null,\"attempt_id\":\"a\",\"options\":[{\"input\":\"player: hello\",\"note\":null}]}'); INSERT INTO commit_documents SELECT 'missing','irrelevant',1,NULL WHERE 0;").unwrap();
+    drop(db);
+    let audit = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(audit.layout, DatabaseState::Current);
+    assert!(audit.data_checked);
+    assert_eq!(audit.legacy_records, 2);
+    assert!(audit.issues.is_empty(), "{:?}", audit.issues);
+    apply(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row::<u32, _, _>(
+            "SELECT version FROM initial_documents WHERE kind='nekos.planning'",
+            [],
+            |r| r.get(0)
+        )
+        .unwrap(),
+        27
+    );
+    assert_eq!(
+        db.query_row::<i64, _, _>("SELECT count(*) FROM prepared_results", [], |r| r.get(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row::<i64, _, _>(
+            "SELECT count(*) FROM derived_documents WHERE kind='nekos.options'",
+            [],
+            |r| r.get(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        nekos_storage_migrate::audit(&path).unwrap().legacy_records,
+        0
+    );
+    apply(&path).unwrap();
+    assert_eq!(backup_paths(dir.path()).len(), 1);
+}
+
+#[test]
+fn activity_reset_requires_explicit_flag_and_preserves_watermark() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reset.db");
+    let db = seed_current(&path);
+    // This fixed historical document has not yet undergone one-time fact verification.
+    let mut value: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/planning/v26.json")).unwrap();
+    value["drama"]["activities"]["recheck_required"] = serde_json::json!(true);
+    value["drama"]["activities"]["through"] = serde_json::json!(9);
+    db.execute(
+        "INSERT INTO initial_documents VALUES('s','nekos.planning',26,?1)",
+        [value.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    assert!(format!("{:#}", apply(&path).unwrap_err()).contains("--reset-unverified-activities"));
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row::<u32, _, _>("SELECT version FROM initial_documents", [], |r| r.get(0))
+            .unwrap(),
+        26
+    );
+    drop(db);
+    let report = nekos_storage_migrate::apply_with_options(
+        &path,
+        nekos_storage_migrate::MigrationOptions {
+            reset_unverified_activities: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(report.reset_locations.len(), 1);
+    let db = Connection::open(&path).unwrap();
+    let payload: String = db
+        .query_row("SELECT payload_json FROM initial_documents", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(value["drama"]["activities"]["through"], 9);
+    assert_eq!(value["drama"]["activities"]["turns"], serde_json::json!([]));
+    assert!(
+        value["drama"]["activities"]
+            .get("recheck_required")
+            .is_none()
+    );
+}
+
+#[test]
+fn usage_statistics_are_preserved_and_last_bad_record_rolls_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.db");
+    let db = seed_current(&path);
+    db.execute_batch("INSERT INTO turns(id,session_id,request_id,turn_sequence,user_input,end_time,usage_json) VALUES('t','s','r',1,'input','time','[{\"input_tokens\":12,\"cached_input_tokens\":3,\"output_tokens\":4,\"total_tokens\":16}]'); INSERT INTO generation_attempts(id,session_id,request_id,kind,status) VALUES('a','s','r','turn','running'); INSERT INTO generation_stages(attempt_id,stage_index,stage,backend,model,output,usage_json) VALUES('a',0,'writer','b','m','out','{\"input_tokens\":12,\"cached_input_tokens\":3,\"output_tokens\":4,\"total_tokens\":16}'); INSERT INTO initial_documents VALUES('s','nekos.narrative',1,'{\"narrative\":\"keep\",\"options\":[]}'); INSERT INTO initial_documents VALUES('s','nekos.unknown',1,'{}');").unwrap();
+    drop(db);
+    assert!(apply(&path).is_err());
+    let db = Connection::open(&path).unwrap();
+    let original: String = db
+        .query_row("SELECT usage_json FROM turns", [], |r| r.get(0))
+        .unwrap();
+    assert!(!original.contains("reasoning_tokens"));
+    assert_eq!(
+        db.query_row::<u32, _, _>(
+            "SELECT version FROM initial_documents WHERE kind='nekos.narrative'",
+            [],
+            |r| r.get(0)
+        )
+        .unwrap(),
+        1
+    );
+    db.execute(
+        "DELETE FROM initial_documents WHERE kind='nekos.unknown'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    apply(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    let payload: String = db
+        .query_row("SELECT usage_json FROM turns", [], |r| r.get(0))
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(value[0]["input_tokens"], 12);
+    assert_eq!(value[0]["cached_input_tokens"], 3);
+    assert_eq!(value[0]["output_tokens"], 4);
+    assert_eq!(value[0]["total_tokens"], 16);
+    assert_eq!(value[0]["reasoning_tokens"], 0);
+    let stage: String = db
+        .query_row("SELECT usage_json FROM generation_stages", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stage).unwrap(),
+        value[0]
+    );
+}
+
+#[test]
+fn future_mismatched_null_and_broken_graph_are_rejected() {
+    for (version, payload) in [
+        (28, "{}"),
+        (27, "null"),
+        (27, "{\"version\":26,\"background\":{}}"),
+        (
+            27,
+            "{\"version\":27,\"background\":{},\"relationships\":{}}",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("invalid.db");
+        let db = seed_current(&path);
+        db.execute(
+            "INSERT INTO initial_documents VALUES('s','nekos.planning',?1,?2)",
+            nekos_storage_schema::rusqlite::params![version, payload],
+        )
+        .unwrap();
+        drop(db);
+        assert!(
+            !nekos_storage_migrate::audit(&path)
+                .unwrap()
+                .issues
+                .is_empty()
+        );
+        assert!(apply(&path).is_err());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("graph.db");
+    let db = seed_current(&path);
+    db.execute_batch("INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json) VALUES('t','s','t','r',1,'i','time','[]')").unwrap();
+    drop(db);
+    assert!(
+        format!("{:#}", nekos_storage_migrate::audit(&path).unwrap_err())
+            .contains("invalid turn graph")
+    );
+}
+
+#[test]
+fn opaque_null_is_preserved_and_incomplete_current_backend_record_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opaque.db");
+    let db = seed_current(&path);
+    db.execute_batch("INSERT INTO initial_documents VALUES('s','example.null',1,'null'); INSERT INTO backend_conversations(scope_key,backend,model,session_id,lane,state,record_json) VALUES('key','b','m','s','l','clean','{\"owner_id\":\"x\"}');").unwrap();
+    drop(db);
+    let report = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(report.opaque_documents.len(), 1);
+    assert!(report.issues.iter().any(|s| s.contains("conversation")));
+    assert!(apply(&path).is_err());
+    let db = Connection::open(&path).unwrap();
+    db.execute("DELETE FROM backend_conversations", []).unwrap();
+    drop(db);
+    apply(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row::<String, _, _>("SELECT payload_json FROM initial_documents", [], |r| r
+            .get(0))
+            .unwrap(),
+        "null"
+    );
+}
+
+#[test]
+fn version_six_invalidates_all_old_caches_and_reports_each_category() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v6.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_v6.sql"))
+        .unwrap();
+    db.execute_batch("INSERT INTO prepared_results VALUES('prepared','{}','{}'); INSERT INTO backend_prefix_caches VALUES('prefix','{\"name\":\"cache\",\"expires_at\":\"later\",\"cached_tokens\":1,\"message_count\":1,\"digest\":\"digest\"}'); INSERT INTO derived_documents VALUES('nekos.balance/old','key','nekos.balance',1,'[]'); INSERT INTO derived_documents VALUES('expression','key','nekos.expression-tasks',1,'{\"source\":\"text\",\"labels\":[]}');").unwrap();
+    drop(db);
+    let report = nekos_storage_migrate::apply_with_options(
+        &path,
+        nekos_storage_migrate::MigrationOptions {
+            reset_unverified_activities: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(report.invalidated_caches["prepared_results"], 1);
+    assert_eq!(report.invalidated_caches["backend_prefix_caches"], 1);
+    assert_eq!(report.invalidated_caches["expression_tasks"], 1);
+    assert_eq!(report.invalidated_caches["balance"], 1);
+    assert!(report.backup.is_some());
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+    let again = nekos_storage_migrate::apply_with_options(
+        &path,
+        nekos_storage_migrate::MigrationOptions {
+            reset_unverified_activities: false,
+        },
+    )
+    .unwrap();
+    assert!(again.invalidated_caches.is_empty());
+    assert!(again.backup.is_none());
+}
+
+#[test]
+fn a_physical_legacy_commit_is_reported_as_one_reset_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reset-commit.db");
+    let db = seed_current(&path);
+    db.execute_batch("INSERT INTO turns(id,session_id,request_id,turn_sequence,user_input,end_time,usage_json) VALUES('t','s','r',1,'input','time','[]'); UPDATE session_last_turns SET last_turn_id='t' WHERE session_id='s';").unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/planning/v18.json")).unwrap();
+    value["drama"]["activities"]["through"] = serde_json::json!(1);
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t','nekos.planning',18,?1)",
+        [value.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let inspection = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(
+        inspection.reset_required,
+        vec!["commit_documents/t/nekos.planning"]
+    );
+    let report = nekos_storage_migrate::apply_with_options(
+        &path,
+        nekos_storage_migrate::MigrationOptions {
+            reset_unverified_activities: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        report.reset_locations,
+        vec!["commit_documents/t/nekos.planning"]
+    );
+    assert_eq!(report.materialized_documents, 0);
 }

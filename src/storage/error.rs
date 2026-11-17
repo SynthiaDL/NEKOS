@@ -6,7 +6,7 @@ pub enum Error {
     Database(#[from] tokio_rusqlite::Error),
     #[error("SQLite error: {0}")]
     Sqlite(#[from] tokio_rusqlite::rusqlite::Error),
-    #[error("JSON error: {0}")]
+    #[error("持久数据 JSON 格式无效：{0}；请运行 nekos-storage-migrate check/apply 检查数据格式")]
     Json(#[from] serde_json::Error),
     #[error("invalid stored document: {0}")]
     InvalidStoredDocument(String),

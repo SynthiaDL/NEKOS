@@ -6,8 +6,12 @@ pub enum Error {
     Toml(#[from] toml::de::Error),
     #[error("invalid configuration: {0}")]
     InvalidConfiguration(String),
-    #[error("session has no compatible v24 planning state (existing session data is preserved)")]
+    #[error(
+        "会话缺少当前 Planning 状态；请先运行 nekos-storage-migrate check/apply（原数据保持不变）"
+    )]
     IncompatiblePlanningState,
+    #[error("持久 Planning 数据格式无效：{0}；请先运行 nekos-storage-migrate check/apply")]
+    InvalidStoredPlanningState(serde_json::Error),
     #[error("invalid model output: {0}")]
     InvalidModelOutput(String),
     #[error("invalid scene: {0}")]

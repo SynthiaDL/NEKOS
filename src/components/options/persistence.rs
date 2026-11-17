@@ -178,7 +178,7 @@ mod tests {
         docs.push(
             Document::encode(
                 "nekos.narrative",
-                1,
+                2,
                 &serde_json::json!({"elapsed_minutes": 1, "narrative": "巧克力：欢迎回来！"}),
             )
             .unwrap(),

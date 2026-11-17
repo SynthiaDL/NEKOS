@@ -1,4 +1,4 @@
-#[path = "fixtures/planning/mod.rs"]
+#[path = "../storage-migrate/tests/fixtures/planning/mod.rs"]
 mod historical_planning;
 use nekos::components::planning::config::file::PlanningConfigFile;
 use nekos::components::planning::persistence::planning_state;
@@ -45,9 +45,10 @@ async fn commit(
 }
 
 #[tokio::test]
-async fn v17_migrates_at_visible_head_including_inherited_documents_and_forks() {
+async fn explicit_v17_migration_preserves_visible_heads_and_existing_forks() {
     let dir = tempfile::tempdir().unwrap();
-    let storage = Storage::open(dir.path().join("planning.db")).await.unwrap();
+    let path = dir.path().join("planning.db");
+    let storage = Storage::open(&path).await.unwrap();
     let initial = legacy_state(17);
     let session = storage
         .create_session_with_documents(
@@ -64,10 +65,35 @@ async fn v17_migrates_at_visible_head_including_inherited_documents_and_forks() 
     let document = Document::encode("nekos.planning", 17, &source).unwrap();
     let one = commit(&storage, &session, 1, vec![document.clone()]).await;
     let two = commit(&storage, &one, 2, vec![]).await;
+    // Existing forks are migrated too, including an uncommitted empty multi-level fork.
+    let existing_fork = storage.fork_at(&two.id, Some("turn-2")).await.unwrap();
+    let empty_fork = storage.fork_at(&two.id, None).await.unwrap();
+    let nested_empty_fork = storage.fork_at(&empty_fork.id, None).await.unwrap();
+    drop(storage);
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
     let migrated = planning_state(&storage, &two.boundary()).await.unwrap();
     assert_eq!(migrated.version, PlanningState::VERSION);
     assert_eq!(migrated.relationships.through, 2);
     assert_eq!(migrated.relationships.last_advanced_turn, 2);
+    assert_eq!(
+        planning_state(&storage, &existing_fork.boundary())
+            .await
+            .unwrap()
+            .relationships
+            .through,
+        2
+    );
+    for fork in [&empty_fork, &nested_empty_fork] {
+        assert_eq!(
+            planning_state(&storage, &fork.boundary())
+                .await
+                .unwrap()
+                .relationships
+                .through,
+            0
+        );
+    }
     assert!(migrated.relationships.groups.is_empty());
     assert!(migrated.relationships.choice.is_none());
     assert!(migrated.relationships.trace.is_none());
@@ -95,7 +121,7 @@ async fn v17_migrates_at_visible_head_including_inherited_documents_and_forks() 
             .await
             .unwrap()
             .unwrap(),
-        document
+        Document::encode("nekos.planning", migrated.version, &migrated).unwrap()
     );
     assert_eq!(
         planning_state(&storage, &two.boundary()).await.unwrap(),
@@ -104,9 +130,10 @@ async fn v17_migrates_at_visible_head_including_inherited_documents_and_forks() 
 }
 
 #[tokio::test]
-async fn v16_chain_migration_removes_legacy_repetition_pressure() {
+async fn explicit_v16_chain_migration_removes_legacy_repetition_pressure() {
     let dir = tempfile::tempdir().unwrap();
-    let storage = Storage::open(dir.path().join("planning.db")).await.unwrap();
+    let path = dir.path().join("planning.db");
+    let storage = Storage::open(&path).await.unwrap();
     let mut source = legacy_state(16);
     source["drama"]["pressure"] = json!(6.25);
     source["drama"]["last_trace"] = json!({"turn": 10000});
@@ -116,6 +143,9 @@ async fn v16_chain_migration_removes_legacy_repetition_pressure() {
         .await
         .unwrap();
     let current = commit(&storage, &session, 1, vec![document.clone()]).await;
+    drop(storage);
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
     let migrated = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(migrated.version, PlanningState::VERSION);
     assert_eq!(migrated.relationships.through, 1);
@@ -123,7 +153,7 @@ async fn v16_chain_migration_removes_legacy_repetition_pressure() {
     assert!(migrated.relationships.groups.is_empty());
     let drama = migrated.drama.as_ref().unwrap();
     assert_eq!(json!(drama.pressure), json!(0.0));
-    let migrated_json = serde_json::to_value(migrated).unwrap();
+    let migrated_json = serde_json::to_value(&migrated).unwrap();
     for removed in ["topology", "history", "facet_history", "missed_facets"] {
         assert!(migrated_json["drama"].get(removed).is_none());
     }
@@ -133,7 +163,7 @@ async fn v16_chain_migration_removes_legacy_repetition_pressure() {
             .await
             .unwrap()
             .unwrap(),
-        document
+        Document::encode("nekos.planning", migrated.version, &migrated).unwrap()
     );
 }
 
@@ -216,4 +246,44 @@ fn group_catalog_rejects_unknown_mismatched_duplicate_members_and_duplicate_grou
         let file = PlanningConfigFile::parse(&toml::to_string(&edited).unwrap()).unwrap();
         assert!(file.planner(Path::new(".")).is_err());
     }
+}
+
+#[tokio::test]
+async fn explicit_migration_keeps_planning_tombstones_in_history_and_forks() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("tombstone.db");
+    let storage = Storage::open(&path).await.unwrap();
+    let initial = legacy_state(17);
+    let session = storage
+        .create_session_with_documents(
+            "2026-10-01T12:00:00Z",
+            "嘉祥",
+            vec![Document::encode("nekos.planning", 17, &initial).unwrap()],
+        )
+        .await
+        .unwrap();
+    let tombstone = Document::new("nekos.planning".into(), 17, None)
+        .check()
+        .unwrap();
+    let one = commit(&storage, &session, 1, vec![tombstone]).await;
+    let two = commit(&storage, &one, 2, vec![]).await;
+    let fork = storage.fork_at(&two.id, Some("turn-2")).await.unwrap();
+    drop(storage);
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    for session in [&one, &two, &fork] {
+        assert!(
+            storage
+                .document_at(&session.boundary(), "nekos.planning")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(planning_state(&storage, &session.boundary()).await.is_err());
+    }
+    let db = nekos_storage_schema::rusqlite::Connection::open(&path).unwrap();
+    let (version, payload): (u32, Option<String>) = db.query_row("SELECT version,payload_json FROM commit_documents WHERE turn_id='turn-1' AND kind='nekos.planning'", [], |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
+    assert_eq!(version, PlanningState::VERSION);
+    assert!(payload.is_none());
+    assert_eq!(db.query_row::<i64,_,_>("SELECT count(*) FROM commit_documents WHERE turn_id='turn-2' AND kind='nekos.planning'", [], |row| row.get(0)).unwrap(), 0);
 }

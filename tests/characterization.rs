@@ -573,7 +573,6 @@ fn run_two_phase_round_with_committed(
             appearances: vec![],
         }),
         RecognitionResult::Interaction(InteractionResult {
-            activity_recheck: None,
             activity_turns,
             required_actors: vec![],
             pending_requests: vec![],
@@ -1112,7 +1111,6 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
             appearances: vec![],
         }),
         RecognitionResult::Interaction(InteractionResult {
-            activity_recheck: None,
             activity_turns: vec![],
             required_actors: vec![],
             pending_requests: vec![],

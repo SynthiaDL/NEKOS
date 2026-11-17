@@ -1,6 +1,6 @@
 # 双模态喜剧节拍（`closing` 收束 Punchline vs `volley` 传球立规矩）与跨阶段输入投影去重提案
 
-状态：**已批准并实施**。本文档记录已采纳并落地的跨组件输入投影去重修复、`ComedyOpening` 双模态（`closing` / `volley`）契约演进、反应式接球连续性增强、移除 `reactive_comedy` 机械冷却及 `PlanningState` `v25 -> v26` 迁移方案。当前已实施的生产契约同时同步于 [Drama 规划](../behavior/creative.md#facet-喜剧机会)、[反应式吐槽与多拍喜剧连续回](reactive-multibeat-comedy-proposal.md)、[持久化](../usage/storage-migrations.md#v26-双模态喜剧节拍与反应式冷却移除)、[正文重复修正](../behavior/repetition.md)、[配置设计与迁移](../architecture/configuration.md) 与 [命令行](../usage/cli.md)。
+状态：**已批准并实施**。本文历史读取迁移边界已由[显式持久数据迁移](explicit-data-migration-proposal.md)替代。本文档记录已采纳并落地的跨组件输入投影去重修复、`ComedyOpening` 双模态（`closing` / `volley`）契约演进、反应式接球连续性增强、移除 `reactive_comedy` 机械冷却及 `PlanningState` `v25 -> v26` 迁移方案。当前已实施的生产契约同时同步于 [Drama 规划](../behavior/creative.md#facet-喜剧机会)、[反应式吐槽与多拍喜剧连续回](reactive-multibeat-comedy-proposal.md)、[持久化](../usage/storage-migrations.md#v26-双模态喜剧节拍与反应式冷却移除)、[正文重复修正](../behavior/repetition.md)、[配置设计与迁移](../architecture/configuration.md) 与 [命令行](../usage/cli.md)。
 
 > 阅读语境：本文作为决策记录保留采用时的需求、替代方案、实验依据和验证限制；下文的“现行”“拟议”“本次”均指该决策形成时，不能将历史方案全文用作当前契约。当前行为以状态说明链接的维护文档为准。
 >
@@ -152,7 +152,7 @@
 
 ### 4.5 存档版本迁移（`PlanningState` `v25 -> v26`）与 CLI 可观察性
 
-1. **持久化迁移（[src/components/planning/persistence.rs](../../src/components/planning/persistence.rs)、[src/components/planning/state/migrate.rs](../../src/components/planning/state/migrate.rs)）**：
+1. **持久化迁移（[src/components/planning/persistence.rs](../../src/components/planning/persistence.rs)、[历史迁移工具](../../storage-migrate)）**：
    - `PlanningState::VERSION` 升至 **26**，新增 `migrate_v25_to_v26`（完整保留 `v16..=v25 -> v26` 链式迁移，`v15` 及更早继续明确拒绝，SQLite 表结构不变）：
      - 移除 `drama.creative.reactive_cooldown_remaining`（同步移除 `CreativeState.reactive_cooldown_remaining`）；
      - 对 `drama.creative.selected_comedy_beat`：读取并移除外层布尔 `"closing_beat"`，将其内嵌 `opening` 的 `"mode"` 设为 `"closing"`（当 `closing_beat == true`）或 `"volley"`（当 `closing_beat == false`），并将 `"sample_line"` 重命名为 `"key_line"`；
@@ -169,7 +169,7 @@
 | --- | --- |
 | 投影去重与边界隔离 | [src/components/review/feedback.rs](../../src/components/review/feedback.rs)、[tools/src/lib.rs](../../tools/src/lib.rs) 移除 Writer 端的 `&metadata` 拼接；[brief.rs](../../src/components/planning/drama/brief.rs) 剥离 `comic_mechanism` 并统一暴露 `mode` / `foil_or_ally` / `key_line`；[projection.rs](../../src/components/planning/drama/projection.rs) 移除 `ReviewCreativeView.proposal_rejections`；[output.rs](../../src/components/planning/output.rs) 与 [proposals.rs](../../src/components/planning/proposals.rs) 将 `RepetitionView.proposals` 收窄为 `ProposalReferenceView`。 |
 | 双模态契约与接球连续性 | [events.rs](../../src/components/planning/drama/events.rs)、[designer.rs](../../src/components/planning/designer.rs)、[creative.rs](../../src/components/planning/creative.rs)、[advance.rs](../../src/components/planning/drama/advance.rs) 引入 `ComedyBeatMode`、双模态对齐校验与 `key_line` 防前缀校验，并向 `ReactiveComedyTask` 注入 `required_actors` 与 `pending_requests`。 |
-| 存档迁移与 CLI 调试 | [persistence.rs](../../src/components/planning/persistence.rs) 与 [state/migrate.rs](../../src/components/planning/state/migrate.rs) 升级 `v25 -> v26`；[drama_debug.rs](../../src/cli/repl/drama_debug.rs) 与 [repl/tests.rs](../../src/cli/repl/tests.rs) 同步 `:debug drama` / `:debug attempt` 中文渲染。 |
+| 存档迁移与 CLI 调试 | [persistence.rs](../../src/components/planning/persistence.rs) 与 [历史迁移工具](../../storage-migrate) 升级 `v25 -> v26`；[drama_debug.rs](../../src/cli/repl/drama_debug.rs) 与 [repl/tests.rs](../../src/cli/repl/tests.rs) 同步 `:debug drama` / `:debug attempt` 中文渲染。 |
 | 配置、Prompt、测试与文档 | 更新 [planning.toml](../../planning.toml)（`reactive_comedy.candidate_count = 1`）、6 份规划 Prompt 与 2 份 Writer Prompt；同步更新 `tests/`、`tools/` fixture 及 [docs/README.md](../README.md)、[drama-designer.md](../behavior/planning-and-casting.md)、[reactive-multibeat-comedy-proposal.md](reactive-multibeat-comedy-proposal.md)、[persistence.md](../architecture/persistence.md)、[repetition.md](../behavior/repetition.md)、[cli.md](../usage/cli.md)，实施完成后将本文档状态标为“已批准并实施”。 |
 
 ### 验证要求

@@ -147,7 +147,6 @@ struct PersonaInput<'a> {
 }
 #[derive(Serialize)]
 struct InteractionInput<'a> {
-    activity_recheck: Option<crate::components::planning::drama::activity::Turn>,
     enabled: bool,
     activity_turns: Vec<TurnRef>,
     previous_scenes: Option<PreviousScenes<'a>>,
@@ -619,29 +618,12 @@ impl WorldPlanningSession<'_> {
             .into_iter()
             .collect();
         turns.extend(&activities);
-        if state.activities.recheck_required {
-            turns.extend(
-                self.context()
-                    .transcript
-                    .iter()
-                    .map(|t| t.turn.turn_sequence),
-            );
-        }
         if let Some(last) = self.context().transcript.last() {
             turns.insert(last.turn.turn_sequence);
         }
         self.recognition_request::<_, InteractionResult>(
             PlanningTask::Interaction,
             InteractionInput {
-                activity_recheck: state.activities.recheck_required.then(|| {
-                    state.activities.turns.last().cloned().unwrap_or_else(|| {
-                        crate::components::planning::drama::activity::Turn {
-                            turn: state.activities.recognized_through_turn,
-                            activities: vec![],
-                            scenes: vec![],
-                        }
-                    })
-                }),
                 enabled: true,
                 activity_turns: turn_refs(activities),
                 previous_scenes: state.activities.turns.last().map(|t| PreviousScenes {

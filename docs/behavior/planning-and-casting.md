@@ -2,7 +2,7 @@
 
 [文档导航](../README.md) · [角色化与关系](relationships.md) · [创作与提案](creative.md) · [写作与审校](writing-and-review.md)
 
-Planning 根据已提交证据准备方向与创作提案；它们只有随可接受终稿原子提交才推进世界。领域规则位于 [drama/](../../src/components/planning/drama/)，规划部件位于 [components/planning/](../../src/components/planning/)，编排位于 [orchestrator/planning.rs](../../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../../runtime.toml)，领域与 prompt 配置为 [planning.toml](../../planning.toml)。组件边界见[运行时架构](../architecture/runtime-architecture.md)，状态版本与读取迁移见[持久化](../architecture/persistence.md)。
+Planning 根据已提交证据准备方向与创作提案；它们只有随可接受终稿原子提交才推进世界。领域规则位于 [drama/](../../src/components/planning/drama/)，规划部件位于 [components/planning/](../../src/components/planning/)，编排位于 [orchestrator/planning.rs](../../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../../runtime.toml)，领域与 prompt 配置为 [planning.toml](../../planning.toml)。组件边界见[运行时架构](../architecture/runtime-architecture.md)，状态版本与显式迁移见[持久化](../architecture/persistence.md)。
 
 ## 识别与规划
 
@@ -44,7 +44,7 @@ Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可
 
 只有实际进入普通抽签才累加基础回合压力与剧情时间压力：`turn_pressure + min(minutes, minute_cap) / minutes_per_pressure`；概率为 `min(累计压力 / probability_divisor, 1)`。冷却、禁止、容量及 payoff 优先级挡住时不加压、不补发跳过轮次的压力。成功安装普通方向后按既有规则重置压力和冷却。
 
-普通调度只保留基础/剧情时间压力及正文实际 facet 出现次数降权，不通过另一套人物重复识别全局加压。全局加压无法定向解决原人物的重复，反而可能使事件更密集；具体演法交给初稿后的 [正文重复修正](repetition.md)。不设 opening 固定间隔，仍可能连续抽中，不保证无重复。删除重叠判断的理由、替代方案及验证范围见 [Planning 简化决策](../decisions/planning-simplification-proposal.md)，旧混合压力的读取迁移见 [持久化](../architecture/persistence.md)。
+普通调度只保留基础/剧情时间压力及正文实际 facet 出现次数降权，不通过另一套人物重复识别全局加压。全局加压无法定向解决原人物的重复，反而可能使事件更密集；具体演法交给初稿后的 [正文重复修正](repetition.md)。不设 opening 固定间隔，仍可能连续抽中，不保证无重复。删除重叠判断的理由、替代方案及验证范围见 [Planning 简化决策](../decisions/planning-simplification-proposal.md)，旧混合压力的离线迁移见 [持久化](../architecture/persistence.md)。
 
 正文重复修正保护有效选中方向，允许调整重复演法及未提交 opening 细节，不重抽、不取消方向、不回溯已提交事件。其 SOFT 返修权限保持不变。
 
@@ -62,7 +62,7 @@ Interaction 只识别实际进行中的具体直接互动、场合、合理持�
 
 活动和场合分别通过上一提交边界的 `continues` index 延续。参与者相同但事情变化会建立新计时；明确延续必须至少保留一名参与者，引用不能跨过缺失轮次，也不能一项旧活动重复分裂成多个延续。接受操作原子校验引用、参与者和有序时长；活动起点仅由程序携带。首次估计沿用，之后正文明说的整个活动时长才更新估计。起点时间仍沿用已提交回合的开始边界；不重建同轮内部旅行、到达与活动开始的精确时刻，因此时间粒度仍有限制。
 
-普通选角保留原有活动转移、离场概率、忙碌对象权重和强耦合限制。`required_actors` 是本轮必须回应的事实；原先只用于拓扑的排除策略已删除，不新增普通选角过滤策略。未回应 NPC 请求仍按当前活动伙伴关系限制自主转向。旧存档的已展开方向转为历史来源记账；未展开提案保留人物和来源；旧普通 opening 在 v22 迁移时移除。活动重核及迁移见 [持久化](../architecture/persistence.md)。
+普通选角保留原有活动转移、离场概率、忙碌对象权重和强耦合限制。`required_actors` 是本轮必须回应的事实；原先只用于拓扑的排除策略已删除，不新增普通选角过滤策略。未回应 NPC 请求仍按当前活动伙伴关系限制自主转向。旧存档的已展开方向转为历史来源记账；未展开提案保留人物和来源；旧普通 opening 在 v22 迁移时移除。待复核旧活动的显式迁移处理见 [持久化](../architecture/persistence.md)。
 
 ## 抽签身份
 

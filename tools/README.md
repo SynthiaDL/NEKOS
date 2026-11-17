@@ -90,8 +90,10 @@ documents must not require a local experiment directory to be understandable.
 
 ## Artifacts and variants
 
-Current business replay fixtures require v25 planning snapshots and the current typed response
-contracts. Gameplay loading migrates supported v16–v22 stored documents at the component boundary; raw typed tool fixtures must be exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do
+Current business replay fixtures require v27 planning snapshots and current typed response
+contracts. Historical persistent data must first be upgraded with `nekos-storage-migrate`;
+gameplay and tool loading accept only the current format. Raw typed tool fixtures must be
+exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do
 not by themselves establish current business validity.
 
 `persona_probe` takes `{scene, foreground, turns:[{user,narrative}]}`.

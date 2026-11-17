@@ -1,4 +1,4 @@
-// Frozen empty stored payloads for the named historical schema versions.
+// Frozen empty stored payloads for supported historical versions and current v27.
 // Add scenario-specific historical fields in the test; never derive these from current state.
 pub fn state(version: u32) -> serde_json::Value {
     let source = match version {
@@ -7,9 +7,13 @@ pub fn state(version: u32) -> serde_json::Value {
         18 => include_str!("v18.json"),
         19 => include_str!("v19.json"),
         20 => include_str!("v20.json"),
+        21 => include_str!("v21.json"),
         22 => include_str!("v22.json"),
+        23 => include_str!("v23.json"),
         24 => include_str!("v24.json"),
         25 => include_str!("v25.json"),
+        26 => include_str!("v26.json"),
+        27 => include_str!("v27.json"),
         _ => panic!("no frozen planning fixture for v{version}"),
     };
     serde_json::from_str(source).unwrap()

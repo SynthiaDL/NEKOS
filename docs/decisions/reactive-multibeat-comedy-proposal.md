@@ -1,6 +1,6 @@
 # 反应式吐槽入口与多拍连续回加码机制提案
 
-状态：**已批准并实施**。本文档中的拟议架构、配置契约、状态迁移与验证要求已落地；其中部分契约（`ComedyOpening` 的 `mode` / `key_line` / 可选 `foil_or_ally`、`WriterBrief` 剥离 `comic_mechanism` 与 `closing_beat`、`reactive_comedy.candidate_count = 1` 以及移除 `reactive_comedy` 机械冷却 `cooldown_turns` / `reactive_cooldown_remaining`）已由 [双模态喜剧节拍与跨阶段输入投影去重提案](comedy-climax-and-projection-proposal.md)（`v26`）进一步更新。当前已实施的生产契约详见 [Drama 规划](../behavior/creative.md#facet-喜剧机会)、[配置设计与迁移](../architecture/configuration.md)、[持久化](../usage/storage-migrations.md#v26-双模态喜剧节拍与反应式冷却移除)、[正文重复修正](../behavior/repetition.md) 与 [命令行](../usage/cli.md)。
+状态：**已批准并实施**。本文历史读取迁移边界已由[显式持久数据迁移](explicit-data-migration-proposal.md)替代。本文档中的拟议架构、配置契约、状态迁移与验证要求已落地；其中部分契约（`ComedyOpening` 的 `mode` / `key_line` / 可选 `foil_or_ally`、`WriterBrief` 剥离 `comic_mechanism` 与 `closing_beat`、`reactive_comedy.candidate_count = 1` 以及移除 `reactive_comedy` 机械冷却 `cooldown_turns` / `reactive_cooldown_remaining`）已由 [双模态喜剧节拍与跨阶段输入投影去重提案](comedy-climax-and-projection-proposal.md)（`v26`）进一步更新。当前已实施的生产契约详见 [Drama 规划](../behavior/creative.md#facet-喜剧机会)、[配置设计与迁移](../architecture/configuration.md)、[持久化](../usage/storage-migrations.md#v26-双模态喜剧节拍与反应式冷却移除)、[正文重复修正](../behavior/repetition.md) 与 [命令行](../usage/cli.md)。
 
 > 阅读语境：本文作为决策记录保留采用时的需求、替代方案、实验依据和验证限制；下文的“现行”“拟议”“本次”均指该决策形成时，不能将历史方案全文用作当前契约。当前行为以状态说明链接的维护文档为准。
 >
@@ -153,7 +153,7 @@
 ### 3.5 存档版本迁移（`v23 -> v24`）与 CLI 可观察性
 
 1. **持久化状态迁移（`PlanningState` `v23 -> v24`）**：
-   - [src/components/planning/persistence.rs](../../src/components/planning/persistence.rs) 与 [src/components/planning/state/migrate.rs](../../src/components/planning/state/migrate.rs) 将 `PlanningState::VERSION` 升至 **24**，保留 `v16..=v23 -> v24` 的读取边界链式迁移（`v15` 及更早继续拒绝）：
+   - [src/components/planning/persistence.rs](../../src/components/planning/persistence.rs) 与 [历史迁移工具](../../storage-migrate) 将 `PlanningState::VERSION` 升至 **24**，保留 `v16..=v23 -> v24` 的读取边界链式迁移（`v15` 及更早继续拒绝）：
      - `v23 -> v24` 为 `drama.creative` 显式补齐初始空状态：`reactive_cooldown_remaining = 0`、`selected_comedy_beat = null`、`running_gag = null`、`ended_running_gags = []`，完整保留既有方向、实际事件、伏笔、角色化与提案拒绝记录；
      - 当前 `v24` 反序列化严格校验字段完整性（`selected_comedy_beat`、`running_gag` 内部枚举与字段一致性通过 `TryFrom` 校验，拒绝残缺或矛盾快照），不原地改写 SQLite 历史提交行。
 2. **全链路可观察性与 CLI `:debug` 支持**：
@@ -180,7 +180,7 @@
 | 识别、选角优先级与 `RunningGag` 状态机 | [src/components/planning/recognition.rs](../../src/components/planning/recognition.rs) 与 [src/orchestrator/planning.rs](../../src/orchestrator/planning.rs) 并发调度 `ReactiveGate`；[events.rs](../../src/components/planning/drama/events.rs) 新增 `RunningGag`、`SelectedComedyBeat` 及 `FactReview.running_gag` 核验流转；[advance.rs](../../src/components/planning/drama/advance.rs) 实施四级互斥 `CreativeTarget` 优先级与环境退场规则。 |
 | Creative 规划与动态 Schema | [creative.rs](../../src/components/planning/creative.rs) 与 [designer.rs](../../src/components/planning/designer.rs) 实现 `ReactiveComedy` 候选去重抽样、`FacetComedy` 多拍立项约束（禁止纯 `SingleBeat` 立项），以及 `ComedyEscalation` 基于 `(next_beat, soft_beats, hard_max_beats, current_input)` 的动态 `allowed_decisions` Schema 约束。 |
 | Writer 投影、提案打回与重复修正 | [brief.rs](../../src/components/planning/drama/brief.rs) 投影只读 `comedy_beat`；[proposals.rs](../../src/components/planning/proposals.rs) 支持 `ReactiveComedy` / `ComedyEscalation` 引用与打回清理；[output.rs](../../src/components/planning/output.rs) 与 [repetition.rs](../../src/components/review/repetition.rs) 投影 `active_running_gag`。 |
-| 存档迁移、CLI、Prompt 与维护文档 | [persistence.rs](../../src/components/planning/persistence.rs) 与 [state/migrate.rs](../../src/components/planning/state/migrate.rs) 升级 `v23 -> v24`；更新 `:debug config`、`:debug drama`、`:debug attempt`；新增 `prompts/planning/{reactive-gate,reactive-comedy,comedy-escalation}.md` 并同步 `events.md`、`comedy.md`、两份 Writer Prompt 与 `repetition-instructions.md`；同步更新 `tools/`、`tests/` 及 [drama-designer.md](../behavior/planning-and-casting.md)、[configuration.md](../architecture/configuration.md)、[persistence.md](../architecture/persistence.md)、[repetition.md](../behavior/repetition.md)、[cli.md](../usage/cli.md)、[runtime-architecture.md](../architecture/runtime-architecture.md)。 |
+| 存档迁移、CLI、Prompt 与维护文档 | [persistence.rs](../../src/components/planning/persistence.rs) 与 [历史迁移工具](../../storage-migrate) 升级 `v23 -> v24`；更新 `:debug config`、`:debug drama`、`:debug attempt`；新增 `prompts/planning/{reactive-gate,reactive-comedy,comedy-escalation}.md` 并同步 `events.md`、`comedy.md`、两份 Writer Prompt 与 `repetition-instructions.md`；同步更新 `tools/`、`tests/` 及 [drama-designer.md](../behavior/planning-and-casting.md)、[configuration.md](../architecture/configuration.md)、[persistence.md](../architecture/persistence.md)、[repetition.md](../behavior/repetition.md)、[cli.md](../usage/cli.md)、[runtime-architecture.md](../architecture/runtime-architecture.md)。 |
 
 ### 验证要求
 

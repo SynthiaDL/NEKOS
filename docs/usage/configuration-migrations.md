@@ -22,4 +22,4 @@ runtime v6 → v7、planning v5 → v6：将普通 opening、opening_review、op
 
 ## 后续功能演进
 
-表达任务、后端隔离、外生环境、独立 Options 与喜剧双模态的采用范围和版本转换分别见[设计决策索引](../decisions/README.md)。业务存档版本及加载转换另见[存储迁移参考](storage-migrations.md)，不与配置版本混用。
+表达任务、后端隔离、外生环境、独立 Options 与喜剧双模态的采用范围和版本转换分别见[设计决策索引](../decisions/README.md)。业务存档版本及离线迁移另见[存储迁移参考](storage-migrations.md)，不与配置版本混用。

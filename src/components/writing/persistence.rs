@@ -17,32 +17,18 @@ struct NativeReceipt {
     message: ModelContent,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NarrativeV1Wire {
-    #[serde(default)]
-    elapsed_minutes: u32,
-    narrative: String,
-    #[serde(default)]
-    options: Vec<serde_json::Value>,
-}
-
-fn migrate_v1_to_v2(wire: NarrativeV1Wire) -> TurnDraft {
-    let _ = wire.options;
-    TurnDraft {
-        elapsed_minutes: wire.elapsed_minutes,
-        narrative: wire.narrative,
-    }
-}
-
 fn decode_narrative_document(doc: &Document) -> Result<TurnDraft> {
-    match *doc.version() {
-        NARRATIVE_VERSION => Ok(doc.decode(NARRATIVE_VERSION)?),
-        1 => Ok(migrate_v1_to_v2(doc.decode(1)?)),
-        other => Err(Error::InvalidStoredDocument(format!(
-            "{NARRATIVE}: unsupported version {other}"
-        ))),
+    if *doc.version() != NARRATIVE_VERSION {
+        return Err(Error::InvalidStoredDocument(format!(
+            "{NARRATIVE}：不支持版本 {}；请先运行 nekos-storage-migrate check/apply",
+            doc.version()
+        )));
     }
+    doc.decode(NARRATIVE_VERSION).map_err(|error| {
+        Error::InvalidStoredDocument(format!(
+            "{NARRATIVE}：{error}；请先运行 nekos-storage-migrate check/apply"
+        ))
+    })
 }
 
 pub(crate) fn narrative_document(draft: &TurnDraft) -> Result<Document> {
@@ -146,48 +132,28 @@ mod tests {
     }
 
     #[test]
-    fn narrative_v1_with_options_migrates_cleanly_and_rejects_unknown_fields() {
-        let v1_with_options = Document::<Unchecked>::new(
-            NARRATIVE.into(),
-            1,
-            Some(json!({
-                "elapsed_minutes": 2,
-                "narrative": "香草：早安。",
-                "options": [{"label": "回应", "input": "嘉祥：早安。"}]
-            })),
-        )
-        .check()
-        .unwrap();
-        assert_eq!(
-            decode_narrative_document(&v1_with_options).unwrap(),
-            TurnDraft {
-                elapsed_minutes: 2,
-                narrative: "香草：早安。".into(),
-            }
+    fn narrative_rejects_v1_and_requires_explicit_zero_minutes() {
+        let old =
+            Document::<Unchecked>::new(NARRATIVE.into(), 1, Some(json!({"narrative":"旧正文"})))
+                .check()
+                .unwrap();
+        assert!(
+            decode_narrative_document(&old)
+                .unwrap_err()
+                .to_string()
+                .contains("nekos-storage-migrate")
         );
-
-        let v1_minimal = Document::<Unchecked>::new(
-            NARRATIVE.into(),
-            1,
-            Some(json!({"narrative": "巧克力：喵！"})),
-        )
-        .check()
-        .unwrap();
-        assert_eq!(
-            decode_narrative_document(&v1_minimal).unwrap(),
-            TurnDraft {
-                elapsed_minutes: 0,
-                narrative: "巧克力：喵！".into(),
-            }
-        );
-
-        let v1_unknown = Document::<Unchecked>::new(
-            NARRATIVE.into(),
-            1,
-            Some(json!({"narrative": "巧克力：喵！", "unexpected": true})),
-        )
-        .check()
-        .unwrap();
-        assert!(decode_narrative_document(&v1_unknown).is_err());
+        let missing =
+            Document::<Unchecked>::new(NARRATIVE.into(), 2, Some(json!({"narrative":"正文"})))
+                .check()
+                .unwrap();
+        assert!(decode_narrative_document(&missing).is_err());
+        let draft = TurnDraft {
+            elapsed_minutes: 0,
+            narrative: "正文".into(),
+        };
+        let doc = narrative_document(&draft).unwrap();
+        assert_eq!(doc.payload().as_ref().unwrap()["elapsed_minutes"], 0);
+        assert_eq!(decode_narrative_document(&doc).unwrap(), draft);
     }
 }

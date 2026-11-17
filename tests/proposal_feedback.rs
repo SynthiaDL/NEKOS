@@ -203,15 +203,13 @@ fn reject_invalid_or_contradictory_feedback_and_merge_duplicate_audits() {
     assert_eq!(records[0].sources, ["a", "b"]);
 }
 #[test]
-fn old_saved_states_and_old_corrector_payloads_default_to_no_rejections() {
+fn current_saved_state_requires_feedback_while_review_wire_allows_no_rejections() {
     let mut value = json!(PlanningState::default());
-    value["version"] = json!(16);
     value["drama"]["creative"]
         .as_object_mut()
         .unwrap()
         .remove("proposal_rejections");
-    let world = PlanningState::decode(&value.to_string()).unwrap();
-    assert!(world.drama.unwrap().creative.proposal_rejections.is_empty());
+    assert!(PlanningState::decode(&value.to_string()).is_err());
     let audit: nekos::components::review::types::AuditResult =
         serde_json::from_value(json!({"requires_revision":false,"review":"通过"})).unwrap();
     let verification: nekos::components::review::types::VerificationResult =
@@ -369,7 +367,7 @@ fn future_impacts_and_sources_survive_incremental_state_application() {
 }
 
 #[test]
-fn historical_feedback_sources_are_migrated_only_when_loading_worlds() {
+fn current_feedback_rejects_historical_source_shape() {
     let mut state = fixture();
     let r = rejection(RejectionScope::CurrentProposal);
     let proposals = catalog(&state, 3);
@@ -386,18 +384,13 @@ fn historical_feedback_sources_are_migrated_only_when_loading_worlds() {
         ..PlanningState::default()
     };
     let mut raw = json!(world);
-    raw["version"] = json!(16);
     let record = raw["drama"]["creative"]["proposal_rejections"][0]
         .as_object_mut()
         .unwrap();
     record.remove("sources");
     record.insert("source".into(), json!("audit,verification"));
     assert!(serde_json::from_value::<PlanningState>(raw.clone()).is_err());
-    let loaded = PlanningState::decode(&raw.to_string()).unwrap();
-    assert_eq!(
-        loaded.drama.unwrap().creative.proposal_rejections[0].sources,
-        ["audit", "verification"]
-    );
+    assert!(PlanningState::decode(&raw.to_string()).is_err());
 }
 
 fn check_rejections(

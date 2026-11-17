@@ -142,10 +142,11 @@ fn parallel_schemas_omit_redundant_evidence_text() {
             }
         }
         if task.task == nekos::components::planning::PlanningTask::Interaction {
-            let valid = serde_json::json!({"activity_recheck":null,"activity_turns":[],"required_actors":[],"pending_requests":[]});
+            let valid =
+                serde_json::json!({"activity_turns":[],"required_actors":[],"pending_requests":[]});
             jsonschema::validate(&task.request.schema, &valid).unwrap();
             let mut missing = valid;
-            missing.as_object_mut().unwrap().remove("activity_recheck");
+            missing.as_object_mut().unwrap().remove("activity_turns");
             assert!(jsonschema::validate(&task.request.schema, &missing).is_err());
             assert!(
                 nekos::components::planning::RecognitionResult::decode(task.task, missing).is_err()

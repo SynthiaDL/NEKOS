@@ -8,8 +8,8 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [Planning persistence](../../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v26 加载、v16/v17/v18/v19/v20/v21/v22/v23/v24/v25 迁移 |
-| [Writing persistence](../../src/components/writing/persistence.rs) | 正文（v2 写入与 v1→v2 迁移）与 Writer 原生响应编解码、历史响应读取 |
+| [Planning persistence](../../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v27 严格加载 |
+| [Writing persistence](../../src/components/writing/persistence.rs) | 正文（仅 v2 读写）与 Writer 原生响应编解码、历史响应读取 |
 | [Options persistence](../../src/components/options/persistence.rs) | 建议选项 `nekos.options`（v1）按边界存取与分叉继承复制 |
 | [ExpressionTasks persistence](../../src/components/expression_tasks/persistence.rs) | 标签缓存命名空间与编解码 |
 | [Scenes persistence](../../src/components/scenes/persistence.rs) | 将已检查场景转换为存储记录并导入 |
@@ -45,19 +45,23 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 ## 版本与迁移
 
-本节说明当前支持范围和操作边界。各历史版本转换细节集中在[存储迁移参考](../usage/storage-migrations.md)，不作为当前内存字段或模型协议的定义。
+所有历史持久数据转换由独立 [storage-migrate](../../storage-migrate/README.md) 工具执行。组件只读取当前格式：Planning v27、Narrative v2、完整 Usage 与带显式 owner_id 的后端会话记录。旧版本或缺少必需字段时拒绝，不默认补齐、不在下一轮模型调用中继续迁移。采用依据及取舍见[显式迁移决策](../decisions/explicit-data-migration-proposal.md)。
 
-规划状态当前写入 v26，读取 v16–v25 时在组件边界迁移；v15 及更早世界明确拒绝。历史形状规范化与版本升级集中在 [state/migrate.rs](../../src/components/planning/state/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
+[storage-schema/](../../storage-schema) 维护当前 SQL 布局和数据库持久化基线，当前 `user_version` 为 7，与 Planning 文档版本分别演进。空库由 runtime 初始化；已有旧库、未知布局及未来版本在启动时拒绝，提示停止所有访问者并运行迁移工具。启动 gate 保持业务中立，不每次扫描全部历史文档；组件在实际读取时严格检查当前格式，伪造版本标记也不会触发隐式修复。
 
-SQLite 布局迁移由独立 workspace 包 [storage-migrate](../../storage-migrate/README.md) 的 `nekos-storage-migrate` 执行。运行时打开空库时直接建立当前布局；打开已有数据库时先检查布局，旧布局、未知布局和较新版本均明确拒绝，不在启动时迁移。旧库需停止所有访问它的 runtime，再显式运行工具。普通读写只使用当前布局，不向旧业务表镜像写入。
+迁移工具检查全部 initial/commit 文档及持久统计，而非只看当前 session head 或 SQLite 版本。`check` 只读，区分布局基线与数据升级需求，报告旧记录和问题位置；`apply` 对当前标记的库也检查数据，完全当前才跳过。工具 Current 的含义限于声明的格式检查范围，完整当前业务语义仍由组件检查；任意现场数据并不因版本号合格就成为已验证业务事实。
 
-[storage-schema/](../../storage-schema) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 6，与规划状态文档 v26 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+Planning v16–v26 的历史算法只在迁移工具内，v15 及更早不支持。v16–v18 依赖可见提交边界的关系基线，先按升级前 parent 链解析，在需要的提交边界物化当前状态，保留稀疏继承和 fork 的原读取结果；这可能增加物理文档行。缺失状态和 tombstone 不会被填成新世界。
 
-`nekos.narrative` 文档当前写入 v2（仅含 `{ elapsed_minutes, narrative }`，启用 `deny_unknown_fields`）；读取 v1 历史存档时在 `Writing persistence` 边界通过 `migrate_v1_to_v2` 丢弃已退役的 `options` 字段，不原地改写旧库。建议选项单独编码为 `nekos.options`（v1，包含 `player_character`、`player_hint`、`attempt_id` 与 `options`），存放于 `derived_documents` 的 `"nekos.options"` 命名空间，按当前 `Boundary` 与 `player_character` 隔离读写；`:fork` / `:fork --before` 在分叉点存在同角色选项时通过 `copy_options_for_fork` 复制到新分支起始边界，后续父子分支各自重刷互不干扰。
+旧活动的 `recheck_required=true` 无法离线确认真假，默认迁移拒绝。显式 `--reset-unverified-activities` 仅清空待复核活动/场景投影，保留识别水位并报告记录位置；连续性和计时依据会丢失，后续只识别新增轮次，不能称为已经复核。原始数据可从备份恢复。v27 移除该标记和 Interaction 的历史重核协议，已确认活动不受重置影响。
 
-当前版本标记由新库初始化或工具成功迁移时写入。打开当前库时检查必要表及列是否可查询，不重新推断历史版本，也不重建或修复约束定义；外部手工修改 DDL 后保留版本标记不属于受保证的兼容范围。
+Narrative v1 转换到 v2，移除已退役的内嵌 options；已有 v2 中省略的 elapsed_minutes 也按既有零值语义显式补齐，当前 v2 始终写出该字段。旧 Usage 中缺失的缓存写入、可见输出和推理 token 数显式补 0，保留已有数值；历史未知量补零不代表恢复了真实计量。当前模型 provider 协议的可缺字段由外部协议解析处理，与本地存档兼容分开。
 
-工具的 `check --database FILE` 只读检查已有库，不创建缺失文件；`apply --database FILE` 只处理已有且受支持的旧库，在修改前建立相邻的一致完整数据库备份，完成当前布局与外键检查后写入当前布局版本。当前库无需重复迁移；未知或较新布局明确拒绝。工具不读取模型配置，也不调用模型。
+升级显式失效旧准备结果、后端会话/前缀缓存、受影响的 ExpressionTasks 缓存及退役 balance 派生状态，不删除远端资源。Options、Writer 原生响应（含 thought signature）、正文和尝试诊断保留。未知 NEKOS 业务 kind/未来版本拒绝，其他命名空间的通用文档原样保留并报告未验证。历史业务表、具名 marker 与备份作为恢复证据保留，不属于 runtime 当前读集。
+
+写入前使用 SQLite backup API 生成包含已提交 WAL 的完整备份。最终事务内完成布局升级、业务转换、统计补齐与缓存失效，通过检查后最后写版本标记；失败回滚该事务并报告备份路径。无版本旧库的前序历史导入仍可能分事务提交，整个命令不承诺单事务原子。停止所有 runtime 和其他写入者是执行前提。完全当前时重复 apply 不改文档、不清理新缓存、不新增备份。操作步骤和逐版本转换见[迁移参考](../usage/storage-migrations.md)。
+
+建议选项单独编码为 `nekos.options`（v1），按 `Boundary` 与 player_character 隔离保存；fork 复制分叉点同角色选项，父子分支后续独立。此类当前数据生成和复制不属于历史迁移。
 
 ## 内部命名与准备结果
 

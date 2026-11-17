@@ -1,0 +1,593 @@
+//! Offline persistent-format inspection and explicit historical projections.
+use crate::planning;
+use anyhow::{Context, Result, bail, ensure};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+#[derive(Debug, Default)]
+pub struct DataInspection {
+    pub legacy_records: usize,
+    pub legacy_locations: Vec<String>,
+    pub reset_required: Vec<String>,
+    pub issues: Vec<String>,
+    pub opaque_documents: Vec<String>,
+}
+#[derive(Debug)]
+struct DocumentChange {
+    table: &'static str,
+    owner: String,
+    kind: String,
+    version: u32,
+    payload: Option<String>,
+}
+#[derive(Default)]
+struct Plan {
+    inspection: DataInspection,
+    documents: Vec<DocumentChange>,
+    usage: Vec<(&'static str, String, Option<u64>, String)>,
+    clear_caches: bool,
+    materialized_documents: usize,
+}
+
+fn document_payload(
+    kind: &str,
+    version: u32,
+    payload: &str,
+    turn: Option<usize>,
+) -> Result<(u32, String, bool)> {
+    let mut value: Value = serde_json::from_str(payload)?;
+    if !kind.starts_with("nekos.") {
+        return Ok((version, payload.to_owned(), false));
+    }
+    ensure!(!value.is_null(), "JSON null is not a tombstone");
+    let mut reset = false;
+    let current = match kind {
+        "nekos.planning" => {
+            let migrated = planning::migrate(value, version, turn, true)?;
+            value = migrated.0;
+            reset = migrated.1;
+            27
+        }
+        "nekos.narrative" => {
+            ensure!(
+                matches!(version, 1 | 2),
+                "unsupported narrative version {version}"
+            );
+            let object = value
+                .as_object_mut()
+                .context("narrative must be an object")?;
+            ensure!(
+                object
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "elapsed_minutes" | "narrative")
+                        || (version == 1 && k == "options")),
+                "unknown narrative field"
+            );
+            ensure!(
+                object.get("narrative").is_some_and(Value::is_string),
+                "invalid narrative"
+            );
+            if let Some(options) = object.remove("options") {
+                ensure!(options.is_array(), "invalid narrative options");
+            }
+            let elapsed = object.entry("elapsed_minutes").or_insert(json!(0));
+            ensure!(
+                elapsed.as_u64().is_some_and(|v| u32::try_from(v).is_ok()),
+                "invalid elapsed_minutes"
+            );
+            2
+        }
+        "nekos.response.writer" => {
+            ensure!(version == 1, "unsupported writer receipt version {version}");
+            let object = value.as_object().context("invalid writer receipt")?;
+            ensure!(
+                object.get("model").is_some_and(Value::is_string)
+                    && object
+                        .get("message")
+                        .is_some_and(|m| m["role"].is_string() && m["parts"].is_array()),
+                "invalid writer receipt fields"
+            );
+            1
+        }
+        "nekos.options" => {
+            ensure!(version == 1, "unsupported options version {version}");
+            validate_options(&value)?;
+            1
+        }
+        "nekos.expression-tasks" => {
+            ensure!(
+                version == 1,
+                "unsupported expression cache version {version}"
+            );
+            ensure!(
+                value["source"].is_string() && value["labels"].is_array(),
+                "invalid expression cache"
+            );
+            1
+        }
+        kind if kind.starts_with("nekos.") => bail!("unknown NEKOS document kind {kind}"),
+        _ => return Ok((version, payload.to_owned(), false)),
+    };
+    Ok((current, serde_json::to_string(&value)?, reset))
+}
+fn validate_options(value: &Value) -> Result<()> {
+    let object = value.as_object().context("options must be an object")?;
+    ensure!(
+        object.keys().all(
+            |k| ["player_character", "player_hint", "attempt_id", "options"].contains(&k.as_str())
+        ),
+        "unknown options field"
+    );
+    for key in ["player_character", "attempt_id"] {
+        ensure!(
+            object
+                .get(key)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty()),
+            "invalid options {key}"
+        );
+    }
+    ensure!(
+        object
+            .get("player_hint")
+            .is_none_or(|v| v.is_null() || v.is_string()),
+        "invalid player_hint"
+    );
+    let options = value["options"]
+        .as_array()
+        .context("invalid options list")?;
+    for option in options {
+        ensure!(
+            option
+                .as_object()
+                .is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "input" | "note")))
+                && option["input"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+                && (option["note"].is_null() || option["note"].is_string()),
+            "invalid suggested option"
+        );
+    }
+    Ok(())
+}
+fn usage(payload: &str, list: bool) -> Result<String> {
+    let mut value: Value = serde_json::from_str(payload)?;
+    let entries = if list {
+        value
+            .as_array_mut()
+            .context("turn usage must be an array")?
+            .iter_mut()
+            .collect::<Vec<_>>()
+    } else {
+        vec![&mut value]
+    };
+    for entry in entries {
+        let object = entry.as_object_mut().context("usage must be an object")?;
+        for key in [
+            "cache_write_input_tokens",
+            "visible_output_tokens",
+            "reasoning_tokens",
+        ] {
+            object.entry(key).or_insert(json!(0));
+        }
+        for key in [
+            "input_tokens",
+            "cached_input_tokens",
+            "cache_write_input_tokens",
+            "output_tokens",
+            "visible_output_tokens",
+            "reasoning_tokens",
+            "total_tokens",
+        ] {
+            ensure!(
+                object.get(key).and_then(Value::as_u64).is_some(),
+                "invalid usage {key}"
+            );
+        }
+    }
+    Ok(serde_json::to_string(&value)?)
+}
+
+fn same_payload(a: &str, b: &str) -> bool {
+    serde_json::from_str::<Value>(a).ok() == serde_json::from_str::<Value>(b).ok()
+}
+
+fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
+    let mut plan = Plan {
+        clear_caches: invalidate,
+        ..Plan::default()
+    };
+    for (table, column) in [
+        ("initial_documents", "session_id"),
+        ("commit_documents", "turn_id"),
+    ] {
+        let mut query = db.prepare(&format!(
+            "SELECT {column},kind,version,payload_json FROM {table} ORDER BY {column},kind"
+        ))?;
+        let documents = query
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, u32>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (owner, kind, version, payload) in documents {
+            let location = format!("{table}/{owner}/{kind}");
+            if !kind.starts_with("nekos.") {
+                plan.inspection.opaque_documents.push(location.clone());
+            }
+            let turn = if table == "commit_documents" {
+                Some(db.query_row(
+                    "SELECT turn_sequence FROM turns WHERE id=?1",
+                    [&owner],
+                    |r| r.get::<_, usize>(0),
+                )?)
+            } else {
+                None
+            };
+            let Some(payload) = payload else {
+                let current = match kind.as_str() {
+                    "nekos.planning" if (16..=27).contains(&version) => 27,
+                    "nekos.narrative" if (1..=2).contains(&version) => 2,
+                    "nekos.response.writer" | "nekos.options" | "nekos.expression-tasks"
+                        if version == 1 =>
+                    {
+                        1
+                    }
+                    k if !k.starts_with("nekos.") => version,
+                    _ => {
+                        plan.inspection.issues.push(format!(
+                            "{location}: unsupported tombstone version {version}"
+                        ));
+                        continue;
+                    }
+                };
+                if version != current {
+                    plan.documents.push(DocumentChange {
+                        table,
+                        owner,
+                        kind,
+                        version: current,
+                        payload: None,
+                    });
+                    plan.inspection.legacy_records += 1;
+                    plan.inspection.legacy_locations.push(location.clone());
+                }
+                continue;
+            };
+            match document_payload(&kind, version, &payload, turn).with_context(|| location.clone())
+            {
+                Ok((current, converted, reset)) => {
+                    if reset {
+                        plan.inspection.reset_required.push(location.clone());
+                    }
+                    if version != current || !same_payload(&payload, &converted) {
+                        plan.inspection.legacy_records += 1;
+                        plan.inspection.legacy_locations.push(location.clone());
+                        plan.clear_caches = true;
+                        plan.documents.push(DocumentChange {
+                            table,
+                            owner,
+                            kind,
+                            version: current,
+                            payload: Some(converted),
+                        });
+                    }
+                }
+                Err(error) => plan.inspection.issues.push(format!("{error:#}")),
+            }
+        }
+    }
+    // Strictly increasing parent sequence both rejects broken links and proves acyclicity.
+    let invalid_graph:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM turns t LEFT JOIN turns p ON p.id=t.parent_turn_id WHERE t.turn_sequence<=0 OR (t.parent_turn_id IS NOT NULL AND (p.id IS NULL OR p.turn_sequence>=t.turn_sequence)))",[],|r|r.get(0))?;
+    ensure!(
+        !invalid_graph,
+        "invalid turn graph: missing parent or non-increasing/cyclic sequence"
+    );
+    // Read every source from the original snapshot before any replacement is applied.
+    let mut turns = db.prepare("SELECT id,session_id,turn_sequence FROM turns ORDER BY id")?;
+    for turn in turns.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, usize>(2)?,
+        ))
+    })? {
+        let (id, session, number) = turn?;
+        let source:Option<(u32,Option<String>)>=db.query_row("WITH RECURSIVE chain(id,parent_turn_id,depth) AS (SELECT id,parent_turn_id,0 FROM turns WHERE id=?1 UNION ALL SELECT t.id,t.parent_turn_id,c.depth+1 FROM turns t JOIN chain c ON t.id=c.parent_turn_id) SELECT d.version,d.payload_json FROM chain c JOIN commit_documents d ON d.turn_id=c.id WHERE d.kind='nekos.planning' ORDER BY c.depth LIMIT 1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let source=match source {Some(row)=>Some(row),None=>db.query_row("SELECT version,payload_json FROM initial_documents WHERE session_id=?1 AND kind='nekos.planning'",[session],|r|Ok((r.get(0)?,r.get(1)?))).optional()?};
+        if let Some((version, Some(payload))) = source
+            && (16..=18).contains(&version)
+        {
+            let location = format!("commit_documents/{id}/nekos.planning");
+            match document_payload("nekos.planning", version, &payload, Some(number)) {
+                Ok((current, converted, reset)) => {
+                    if reset {
+                        plan.inspection.reset_required.push(location.clone());
+                    }
+                    if let Some(existing) = plan.documents.iter_mut().find(|d| {
+                        d.table == "commit_documents" && d.owner == id && d.kind == "nekos.planning"
+                    }) {
+                        existing.payload = Some(converted);
+                    } else {
+                        plan.materialized_documents += 1;
+                        plan.documents.push(DocumentChange {
+                            table: "commit_documents",
+                            owner: id,
+                            kind: "nekos.planning".into(),
+                            version: current,
+                            payload: Some(converted),
+                        });
+                        plan.inspection.legacy_records += 1;
+                        plan.inspection.legacy_locations.push(location.clone());
+                    }
+                    plan.clear_caches = true;
+                }
+                Err(error) => plan
+                    .inspection
+                    .issues
+                    .push(format!("{location}: {error:#}")),
+            }
+        }
+    }
+    for table in ["turns", "generation_stages"] {
+        let columns = if table == "turns" {
+            "id,NULL"
+        } else {
+            "attempt_id,stage_index"
+        };
+        let mut rows = db.prepare(&format!("SELECT {columns},usage_json FROM {table}"))?;
+        for row in rows.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<u64>>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })? {
+            let (id, index, payload) = row?;
+            let location = format!("{table}/{id}/{index:?}/usage_json");
+            match usage(&payload, table == "turns") {
+                Ok(converted) if !same_payload(&payload, &converted) => {
+                    plan.usage.push((table, id, index, converted));
+                    plan.clear_caches = true;
+                    plan.inspection.legacy_records += 1;
+                    plan.inspection.legacy_locations.push(location.clone());
+                }
+                Ok(_) => {}
+                Err(error) => plan
+                    .inspection
+                    .issues
+                    .push(format!("{table}/{id}/{index:?}/usage_json: {error:#}")),
+            }
+        }
+    }
+    let mut rows =
+        db.prepare("SELECT namespace,cache_key,kind,version,payload_json FROM derived_documents")?;
+    for row in rows.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, u32>(3)?,
+            r.get::<_, String>(4)?,
+        ))
+    })? {
+        let (namespace, key, kind, version, payload) = row?;
+        let location = format!("derived_documents/{namespace}/{key}/{kind}");
+        if kind == "nekos.balance" && namespace.starts_with("nekos.balance/") && version == 1 {
+            plan.clear_caches = true;
+            plan.inspection.legacy_records += 1;
+            plan.inspection.legacy_locations.push(location.clone());
+            continue;
+        }
+        if !kind.starts_with("nekos.") {
+            plan.inspection.opaque_documents.push(location.clone());
+        }
+        match document_payload(&kind, version, &payload, None) {
+            Ok((current, converted, _))
+                if current != version || !same_payload(&payload, &converted) =>
+            {
+                plan.inspection.issues.push(format!(
+                    "{location}: historical gameplay document in unsupported derived location"
+                ));
+            }
+            Ok(_) => {}
+            Err(error) => plan
+                .inspection
+                .issues
+                .push(format!("{location}: {error:#}")),
+        }
+    }
+    let mut conversations =
+        db.prepare("SELECT scope_key,record_json FROM backend_conversations")?;
+    for row in
+        conversations.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+    {
+        let (key, payload) = row?;
+        let location = format!("backend_conversations/{key}");
+        match serde_json::from_str::<Value>(&payload) {
+            Ok(record) if record.is_object() => {
+                if let Err(error) = validate_conversation(&record) {
+                    plan.inspection
+                        .issues
+                        .push(format!("{location}: {error:#}"));
+                } else if record.get("owner_id").is_none() {
+                    plan.clear_caches = true;
+                    plan.inspection.legacy_records += 1;
+                    plan.inspection.legacy_locations.push(location);
+                }
+            }
+            _ => plan
+                .inspection
+                .issues
+                .push(format!("{location}: invalid record")),
+        }
+    }
+    let mut caches = db.prepare("SELECT scope_key,record_json FROM backend_prefix_caches")?;
+    for row in caches.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (key, payload) = row?;
+        if !serde_json::from_str::<Value>(&payload).is_ok_and(|v| {
+            v["name"].is_string()
+                && v["expires_at"].is_string()
+                && v["cached_tokens"].as_u64().is_some()
+                && v["message_count"].as_u64().is_some()
+                && v["digest"].is_string()
+        }) {
+            plan.inspection
+                .issues
+                .push(format!("backend_prefix_caches/{key}: invalid cache record"));
+        }
+    }
+    plan.inspection.reset_required = plan
+        .inspection
+        .reset_required
+        .into_iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(plan)
+}
+
+pub fn inspect(db: &Connection) -> Result<DataInspection> {
+    Ok(plan(db, false)?.inspection)
+}
+pub fn migrate(db: &Connection, invalidate: bool, reset: bool) -> Result<crate::MigrationReport> {
+    let plan = plan(db, invalidate)?;
+    ensure!(
+        plan.inspection.issues.is_empty(),
+        "unsupported or damaged persistent records:\n{}",
+        plan.inspection.issues.join("\n")
+    );
+    ensure!(
+        reset || plan.inspection.reset_required.is_empty(),
+        "unverified activities require --reset-unverified-activities:\n{}",
+        plan.inspection.reset_required.join("\n")
+    );
+    for change in plan.documents {
+        let column = if change.table == "initial_documents" {
+            "session_id"
+        } else {
+            "turn_id"
+        };
+        db.execute(&format!("INSERT INTO {} ({column},kind,version,payload_json) VALUES (?1,?2,?3,?4) ON CONFLICT({column},kind) DO UPDATE SET version=excluded.version,payload_json=excluded.payload_json",change.table),params![change.owner,change.kind,change.version,change.payload])?;
+    }
+    for (table, id, index, payload) in plan.usage {
+        if let Some(index) = index {
+            db.execute(
+                "UPDATE generation_stages SET usage_json=?1 WHERE attempt_id=?2 AND stage_index=?3",
+                params![payload, id, index],
+            )?;
+        } else {
+            db.execute(
+                &format!("UPDATE {table} SET usage_json=?1 WHERE id=?2"),
+                params![payload, id],
+            )?;
+        }
+    }
+    let mut invalidated_caches = std::collections::BTreeMap::new();
+    if plan.clear_caches {
+        for (category, query) in [
+            ("prepared_results", "SELECT count(*) FROM prepared_results"),
+            (
+                "backend_conversations",
+                "SELECT count(*) FROM backend_conversations",
+            ),
+            (
+                "backend_prefix_caches",
+                "SELECT count(*) FROM backend_prefix_caches",
+            ),
+            (
+                "expression_tasks",
+                "SELECT count(*) FROM derived_documents WHERE kind='nekos.expression-tasks'",
+            ),
+            (
+                "balance",
+                "SELECT count(*) FROM derived_documents WHERE kind='nekos.balance'",
+            ),
+        ] {
+            let count: u64 = db.query_row(query, [], |r| r.get(0))?;
+            invalidated_caches.insert(category.to_owned(), count);
+        }
+        db.execute_batch("DELETE FROM prepared_results; DELETE FROM backend_conversations; DELETE FROM backend_prefix_caches; DELETE FROM derived_documents WHERE kind IN ('nekos.expression-tasks','nekos.balance');")?;
+    }
+    let verified = inspect(db)?;
+    ensure!(
+        verified.issues.is_empty() && verified.legacy_records == 0,
+        "post-migration format verification failed: {verified:?}"
+    );
+    Ok(crate::MigrationReport {
+        changed_records: plan.inspection.legacy_records,
+        reset_locations: plan.inspection.reset_required,
+        backup: None,
+        invalidated_caches,
+        materialized_documents: plan.materialized_documents,
+    })
+}
+
+fn validate_conversation(record: &Value) -> Result<()> {
+    ensure!(
+        record.get("owner_id").is_none_or(Value::is_string),
+        "invalid owner_id"
+    );
+    for key in [
+        "key",
+        "backend",
+        "model",
+        "invocation_id",
+        "fingerprint",
+        "backend_identity",
+        "history_digest",
+    ] {
+        ensure!(record[key].is_string(), "invalid conversation {key}");
+    }
+    for key in [
+        "history_count",
+        "calls",
+        "seed_chars",
+        "cold_input_tokens",
+        "last_input_tokens",
+        "growth_tokens",
+    ] {
+        ensure!(record[key].as_u64().is_some(), "invalid conversation {key}");
+    }
+    ensure!(
+        matches!(
+            record["state"].as_str(),
+            Some("clean" | "pending" | "in_flight" | "stale")
+        ),
+        "invalid conversation state"
+    );
+    ensure!(
+        record
+            .get("handle")
+            .is_none_or(|v| v.is_null() || v.is_string()),
+        "invalid conversation handle"
+    );
+    let authority = &record["authority"];
+    for key in ["session_id", "lane", "request_id"] {
+        ensure!(authority[key].is_string(), "invalid authority {key}");
+    }
+    ensure!(
+        authority["context_revision"].as_u64().is_some(),
+        "invalid context revision"
+    );
+    for key in ["parent_turn_id", "attempt_id"] {
+        ensure!(
+            authority
+                .get(key)
+                .is_none_or(|v| v.is_null() || v.is_string()),
+            "invalid authority {key}"
+        );
+    }
+    ensure!(
+        authority["committed_turn_ids"]
+            .as_array()
+            .is_some_and(|a| a.iter().all(Value::is_string)),
+        "invalid authority committed turns"
+    );
+    Ok(())
+}

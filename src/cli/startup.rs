@@ -25,16 +25,22 @@ pub(super) fn run(
 }
 
 #[cfg(test)]
+#[path = "../../tests/support/runtime.rs"]
+mod runtime_fixture;
+
+#[cfg(test)]
 mod tests {
     #[tokio::test]
     async fn transport_preparation_failure_does_not_create_database_directory() {
         let directory = tempfile::tempdir().unwrap();
+        let runtime_fixture = super::runtime_fixture::RuntimeFixture::new();
         let database = directory.path().join("not-created/game.sqlite3");
         let mut file: toml::Value = toml::from_str(include_str!("../../runtime.toml")).unwrap();
         file["database"] = database.to_str().unwrap().into();
         // Binding validation succeeds, but the transport rejects this ratio.
         file["llm_backends"]["codex_app_server"]["cache_read_ratio"] = 1.0.into();
-        let config = nekos::config::RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
+        let config = runtime_fixture
+            .parse(&toml::to_string(&file).unwrap())
             .unwrap()
             .resolve(std::path::Path::new("runtime.toml"), |_| None)
             .unwrap();

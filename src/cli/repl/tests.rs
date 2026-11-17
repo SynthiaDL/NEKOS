@@ -306,12 +306,12 @@ async fn export_includes_branch_ancestors_and_supports_force() {
         db.execute(
             "INSERT INTO turns(id, session_id, parent_turn_id, request_id,
                  turn_sequence, user_input, end_time, usage_json)
-                 VALUES (?1, ?2, ?3, ?1, ?4, ?5, '2026-10-01T09:01:00Z', '{}')",
+                 VALUES (?1, ?2, ?3, ?1, ?4, ?5, '2026-10-01T09:01:00Z', '[]')",
             params![id, session, previous, sequence, input],
         )
         .unwrap();
         db.execute(
-            "INSERT INTO commit_documents VALUES (?1, 'nekos.narrative', 1, json_object('narrative', ?2, 'options', json('[]')))",
+            "INSERT INTO commit_documents VALUES (?1, 'nekos.narrative', 2, json_object('elapsed_minutes', 0, 'narrative', ?2))",
             params![id, narrative],
         )
         .unwrap();
@@ -829,15 +829,15 @@ async fn populate_two_turn_session<
     db.execute(
         "INSERT INTO turns(id, session_id, parent_turn_id, request_id,
              turn_sequence, user_input, end_time, usage_json)
-         VALUES ('turn-1', ?1, NULL, 'req-1', 1, '早安', '2026-10-01T09:00:00Z', '{}'),
-                ('turn-2', ?1, 'turn-1', 'req-2', 2, '散步', '2026-10-01T09:05:00Z', '{}')",
+         VALUES ('turn-1', ?1, NULL, 'req-1', 1, '早安', '2026-10-01T09:00:00Z', '[]'),
+                ('turn-2', ?1, 'turn-1', 'req-2', 2, '散步', '2026-10-01T09:05:00Z', '[]')",
         params![original_id],
     )
     .unwrap();
     db.execute(
         "INSERT INTO commit_documents VALUES
-         ('turn-1', 'nekos.narrative', 1, json_object('narrative', '香草：早安。', 'options', json('[]'))),
-         ('turn-2', 'nekos.narrative', 1, json_object('narrative', '香草：去公园。', 'options', json('[]')))",
+         ('turn-1', 'nekos.narrative', 2, json_object('elapsed_minutes', 0, 'narrative', '香草：早安。')),
+         ('turn-2', 'nekos.narrative', 2, json_object('elapsed_minutes', 0, 'narrative', '香草：去公园。'))",
         [],
     )
     .unwrap();

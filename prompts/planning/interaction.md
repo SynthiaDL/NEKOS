@@ -28,7 +28,3 @@ scenes 记录较大的共同情境，例如全家吃早餐、在展馆参观、�
 ### 本轮必须回应 required_actors
 
 输出 {actor,reason} 数组，仅列玩家当前明确互动对象、有本轮必须回应事项的 NPC，给具体依据。仅被提及、普通在场或旧创作方向不构成必须回应；具体未决请求、旧方向和侧面表现本身不另行产生本轮必须回应要求。
-
-### 迁移活动重核 activity_recheck
-
-输入 drama.activity_recheck 非 null 时，输出同边界重核 {turn,activities,scenes}，重新根据已提交正文区分真实活动和仅有请求；否则输出 null。此重核与 activity_turns 的新增轮次分开，先校正旧边界再继续识别新增轮次。每项 activities={activity,previous,start_confirmed}，scenes={scene,previous,start_confirmed}；activity/scene 为普通活动/场合字段，continues=null。previous 是旧重核边界对应数组的索引，没有对应项填 null。start_confirmed=true 仅当正文证据确认同一真实活动且旧 since 起点确实是实际开始（场合则确实是该场合开始）；确认同一事情不等于确认其旧起点可信。只有邀请、尚未实际牵手的旧起点不可确认；证据不足填 false，程序明确保存未知起点，不伪造新起点。重核提供必要历史正文，不将后台旧记录本身当成发生证据。

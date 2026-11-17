@@ -3,15 +3,12 @@ use serde::{Deserialize, Serialize};
 pub struct Usage {
     pub input_tokens: u64,
     pub cached_input_tokens: u64,
-    #[serde(default)]
     pub cache_write_input_tokens: u64,
     /// Provider-reported total output, including hidden reasoning tokens.
     pub output_tokens: u64,
     /// Output tokens represented by the returned candidate/text rather than hidden reasoning.
-    #[serde(default)]
     pub visible_output_tokens: u64,
     /// Hidden reasoning/thinking tokens reported by the provider.
-    #[serde(default)]
     pub reasoning_tokens: u64,
     pub total_tokens: u64,
 }
@@ -53,19 +50,29 @@ mod tests {
     use super::Usage;
 
     #[test]
-    fn usage_from_old_records_defaults_new_output_details() {
-        let usage: Usage = serde_json::from_str(
-            r#"{
-                "input_tokens": 10,
-                "cached_input_tokens": 5,
-                "output_tokens": 4,
-                "total_tokens": 14
-            }"#,
-        )
-        .unwrap();
-
-        assert_eq!(usage.output_tokens, 4);
-        assert_eq!(usage.visible_output_tokens, 0);
-        assert_eq!(usage.reasoning_tokens, 0);
+    fn usage_rejects_incomplete_persistent_records() {
+        assert!(
+            serde_json::from_str::<Usage>(
+                r#"{"input_tokens":10,"cached_input_tokens":5,"output_tokens":4,"total_tokens":14}"#
+            )
+            .is_err()
+        );
+        let usage = Usage::ZERO;
+        assert_eq!(
+            serde_json::from_str::<Usage>(&serde_json::to_string(&usage).unwrap()).unwrap(),
+            usage
+        );
+        for field in [
+            "cache_write_input_tokens",
+            "visible_output_tokens",
+            "reasoning_tokens",
+        ] {
+            let mut incomplete = serde_json::to_value(&usage).unwrap();
+            incomplete.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<Usage>(incomplete).is_err(),
+                "{field}"
+            );
+        }
     }
 }

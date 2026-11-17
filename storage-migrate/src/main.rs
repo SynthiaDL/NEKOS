@@ -21,13 +21,17 @@ enum Command {
     Apply {
         #[arg(long)]
         database: PathBuf,
+        /// Explicitly discard unverified historical activity/scene records, preserving watermarks.
+        #[arg(long)]
+        reset_unverified_activities: bool,
     },
 }
 
 fn main() -> Result<()> {
     match Args::parse().command {
         Command::Check { database } => {
-            let state = nekos_storage_migrate::check(database)?;
+            let inspection = nekos_storage_migrate::audit(database)?;
+            let state = inspection.layout;
             match state {
                 nekos_storage_migrate::DatabaseState::Current => {
                     println!(
@@ -56,10 +60,55 @@ fn main() -> Result<()> {
                     println!("Database layout is unrecognized.");
                 }
             }
+            if !inspection.data_checked {
+                println!(
+                    "Persistent data inspection deferred until legacy layout import; data is not declared current."
+                );
+            }
+            println!(
+                "Persistent format check: {} historical records, {} unverified activity boundaries, {} unsupported/damaged records; {} opaque extension documents (not validated).",
+                inspection.legacy_records,
+                inspection.reset_required.len(),
+                inspection.issues.len(),
+                inspection.opaque_documents.len()
+            );
+            for location in inspection.legacy_locations {
+                println!("Historical record: {location}");
+            }
+            for location in inspection.reset_required {
+                println!("Unverified activities: {location}");
+            }
+            for issue in inspection.issues {
+                println!("Unsupported/damaged: {issue}");
+            }
+            for location in inspection.opaque_documents {
+                println!("Opaque extension document: {location}");
+            }
         }
-        Command::Apply { database } => {
-            nekos_storage_migrate::apply(database)?;
-            println!("Database layout is current.");
+        Command::Apply {
+            database,
+            reset_unverified_activities,
+        } => {
+            let report = nekos_storage_migrate::apply_with_options(
+                database,
+                nekos_storage_migrate::MigrationOptions {
+                    reset_unverified_activities,
+                },
+            )?;
+            println!(
+                "Database layout and checked persistent formats are current; {} records migrated.",
+                report.changed_records
+            );
+            println!(
+                "Planning documents materialized: {}",
+                report.materialized_documents
+            );
+            for (category, count) in report.invalidated_caches {
+                println!("Invalidated {category}: {count}");
+            }
+            for location in report.reset_locations {
+                println!("Reset unverified activities: {location}");
+            }
         }
     }
     Ok(())

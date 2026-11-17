@@ -371,24 +371,13 @@ impl WorldPlanningSession<'_> {
             }
             RecognitionResult::Interaction(value) => {
                 let state = state.ok_or_else(|| invalid("missing drama state"))?;
-                let activities = match (&value.activity_recheck, state.activities.recheck_required)
-                {
-                    (Some(recheck), true) => {
-                        let mut characters = self.characters.clone();
-                        characters.push(player.clone());
-                        state.activities.clone().rechecked(recheck, &characters)?
-                    }
-                    (None, false) => state.activities.clone(),
-                    _ => {
-                        return Err(invalid(
-                            "activity recheck must match the migration requirement",
-                        ));
-                    }
-                };
                 let mut characters = self.characters.clone();
                 characters.push(player.clone());
-                let activities =
-                    activities.refreshed(&value.activity_turns, &committed, &characters)?;
+                let activities = state.activities.clone().refreshed(
+                    &value.activity_turns,
+                    &committed,
+                    &characters,
+                )?;
                 crate::components::planning::drama::validate::validate_required_actors(
                     &value.required_actors,
                     &self.characters,
@@ -812,7 +801,6 @@ impl WorldPlanningSession<'_> {
                 appearances: value.appearances,
             }));
             values.push(RecognitionResult::Interaction(InteractionResult {
-                activity_recheck: None,
                 activity_turns: a.activity_turns,
                 required_actors: a.required_actors,
                 pending_requests: a.pending_requests,

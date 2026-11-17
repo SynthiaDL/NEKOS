@@ -9,14 +9,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TurnDraft {
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub elapsed_minutes: u32,
     pub narrative: String,
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if requires a reference.
-fn is_zero(value: &u32) -> bool {
-    *value == 0
 }
 
 impl TurnDraft {

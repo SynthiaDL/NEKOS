@@ -10,7 +10,7 @@ cargo run -- --config runtime.toml
 
 ## 数据库升级
 
-启动只初始化空库或打开当前 SQLite 布局；已有旧库会明确报错并提示迁移工具。停止所有访问目标数据库的 runtime，使用显式文件路径检查和升级后再启动：
+启动只初始化空库或打开当前 SQLite 布局；已有旧持久化基线会明确报错并提示迁移工具；组件也只读取当前文档和记录格式。停止所有访问目标数据库的 runtime，使用显式文件路径检查和升级后再启动：
 
 ```sh
 cargo run -p nekos-storage-migrate -- check --database /path/to/nekos.db
@@ -18,7 +18,7 @@ cargo run -p nekos-storage-migrate -- apply --database /path/to/nekos.db
 cargo run -- --config runtime.toml
 ```
 
-工具独立于 `--config` / `NEKOS_CONFIG`，不加载模型及 runtime 设置。`check` 不创建或修改数据库；`apply` 在修改受支持旧库前保存完整备份，已是当前布局则跳过。备份、失败恢复及支持范围见 [迁移工具说明](../../storage-migrate/README.md)，布局版本与世界版本的区别见 [持久化](../architecture/persistence.md#版本与迁移)。
+工具独立于 `--config` / `NEKOS_CONFIG`，不加载模型及 runtime 设置。`check` 不创建或修改数据库；`apply` 在修改受支持旧库前保存完整备份，完全通过当前数据格式检查才跳过；布局已当前仍会检查旧 payload。待复核旧活动默认拒绝迁移；显式 `apply --reset-unverified-activities` 会清空这些活动投影并保留水位，原数据保留在备份中，工具报告受影响位置。备份、失败恢复及支持范围见 [迁移工具说明](../../storage-migrate/README.md)，布局版本与世界版本的区别见 [持久化](../architecture/persistence.md#版本与迁移)。
 
 ## 交互代码边界
 

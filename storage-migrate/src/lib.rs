@@ -1,5 +1,7 @@
 //! Explicit offline migration entry points. Stop the runtime before applying migrations.
+mod data;
 mod migrations;
+mod planning;
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;
@@ -11,7 +13,8 @@ pub use nekos_storage_schema::DatabaseState;
 use nekos_storage_schema::{SQL, VERSION, inspect, rusqlite, validate};
 use rusqlite::{Connection, MAIN_DB, OpenFlags};
 
-/// Inspect an existing database without creating it or changing SQLite settings.
+/// Inspect only the SQL layout without creating the database or changing SQLite settings.
+/// Use [`audit`] to inspect supported persistent data formats as well.
 /// A current version marker also requires the complete active table/column contract.
 pub fn check(path: impl AsRef<Path>) -> Result<DatabaseState> {
     let path = path.as_ref();
@@ -24,16 +27,87 @@ pub fn check(path: impl AsRef<Path>) -> Result<DatabaseState> {
     Ok(state)
 }
 
+/// Persistent-format inspection is separate from the business-neutral layout status.
+#[derive(Debug)]
+pub struct Inspection {
+    pub layout: DatabaseState,
+    pub data_checked: bool,
+    pub legacy_records: usize,
+    pub legacy_locations: Vec<String>,
+    pub reset_required: Vec<String>,
+    pub issues: Vec<String>,
+    pub opaque_documents: Vec<String>,
+}
+#[derive(Debug, Clone, Copy)]
+pub struct MigrationOptions {
+    pub reset_unverified_activities: bool,
+}
+#[derive(Debug)]
+pub struct MigrationReport {
+    pub changed_records: usize,
+    pub reset_locations: Vec<String>,
+    pub backup: Option<PathBuf>,
+    pub invalidated_caches: std::collections::BTreeMap<String, u64>,
+    pub materialized_documents: usize,
+}
+
+pub fn audit(path: impl AsRef<Path>) -> Result<Inspection> {
+    let layout = check(path.as_ref())?;
+    let db = Connection::open_with_flags(path.as_ref(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let data_checked =
+        matches!(layout, DatabaseState::Current | DatabaseState::Legacy) && version >= 6;
+    let inspected = if data_checked {
+        data::inspect(&db)?
+    } else {
+        data::DataInspection::default()
+    };
+    Ok(Inspection {
+        layout,
+        data_checked,
+        legacy_records: inspected.legacy_records,
+        legacy_locations: inspected.legacy_locations,
+        reset_required: inspected.reset_required,
+        issues: inspected.issues,
+        opaque_documents: inspected.opaque_documents,
+    })
+}
+
+/// Apply with the non-destructive default: unverified legacy activities require explicit reset.
+pub fn apply(path: impl AsRef<Path>) -> Result<()> {
+    apply_with_options(
+        path,
+        MigrationOptions {
+            reset_unverified_activities: false,
+        },
+    )
+    .map(|_| ())
+}
+
 /// Migrate an existing supported database, keeping a consistent full backup beside it.
 ///
 /// Historical stages retain their transaction boundaries. If a stage fails, earlier
 /// stages may already be committed; the reported backup contains the original database.
-pub fn apply(path: impl AsRef<Path>) -> Result<()> {
+pub fn apply_with_options(
+    path: impl AsRef<Path>,
+    options: MigrationOptions,
+) -> Result<MigrationReport> {
     let path = path.as_ref();
-    let state = check(path)?;
+    let inspection = audit(path)?;
+    let state = inspection.layout;
     match state {
-        DatabaseState::Current => return Ok(()),
-        DatabaseState::Legacy => {}
+        DatabaseState::Current
+            if inspection.legacy_records == 0 && inspection.issues.is_empty() =>
+        {
+            return Ok(MigrationReport {
+                changed_records: 0,
+                reset_locations: vec![],
+                backup: None,
+                invalidated_caches: std::collections::BTreeMap::new(),
+                materialized_documents: 0,
+            });
+        }
+        DatabaseState::Current | DatabaseState::Legacy => {}
         state => bail!("database cannot be migrated: {state:?}"),
     }
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
@@ -45,7 +119,7 @@ pub fn apply(path: impl AsRef<Path>) -> Result<()> {
     }
     let backup = backup_database(&db, path)?;
     eprintln!("Database backup: {}", backup.display());
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<MigrationReport> {
         let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version == 0 {
             migrations::migrate(&mut db).context("historical migration stage failed")?;
@@ -97,19 +171,23 @@ pub fn apply(path: impl AsRef<Path>) -> Result<()> {
         }
         tx.execute_batch(SQL)?;
         validate(&tx).context("validate migrated database layout")?;
+        let report = data::migrate(&tx, version < VERSION, options.reset_unverified_activities)
+            .context("migrate persistent data formats")?;
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             bail!("migrated database contains invalid foreign key references");
         }
         tx.pragma_update(None, "user_version", VERSION)?;
         tx.commit()?;
-        Ok(())
+        Ok(report)
     })();
-    result.with_context(|| {
+    let mut report = result.with_context(|| {
         format!(
             "migration failed; earlier stages may have committed; original database backup: {}",
             backup.display()
         )
-    })
+    })?;
+    report.backup = Some(backup);
+    Ok(report)
 }
 
 fn backup_database(db: &Connection, path: &Path) -> Result<PathBuf> {
