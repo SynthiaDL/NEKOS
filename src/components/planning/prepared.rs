@@ -255,7 +255,6 @@ mod tests {
                 logical_context: None,
                 name: "model_output_replay".into(),
                 instructions: "instructions".into(),
-                developer_instructions: String::new(),
                 input: "{}".into(),
                 schema: serde_json::json!({"type":"object","properties":{"accepted":{"type":"boolean"}},"required":["accepted"]}),
                 options: CallOptions::default(),

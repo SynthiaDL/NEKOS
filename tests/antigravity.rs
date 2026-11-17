@@ -77,8 +77,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         audit_task(
             &c,
             AuditTask::Character,
-            "base instructions",
-            "Runtime expression_style classification data has its own independent per-rule speech window. These speech blocks do not expand any character audit's authority.",
+            "base instructions\n\nRuntime expression_style classification data has its own independent per-rule speech window. These speech blocks do not expand any character audit's authority.",
             &logical,
         )
         .await
@@ -347,7 +346,6 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
     c.complete(StructuredRequest {
         logical_context: Some(logical.clone()),
         options: nekos::inference::types::CallOptions::default(),
-        developer_instructions: String::new(),
         name: "options".into(),
         instructions: "options instructions".into(),
         input: tail_1.into(),
@@ -382,7 +380,6 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
     c.complete(StructuredRequest {
         logical_context: Some(logical.clone()),
         options: nekos::inference::types::CallOptions::default(),
-        developer_instructions: String::new(),
         name: "options".into(),
         instructions: "options instructions".into(),
         input: tail_2.into(),
@@ -416,7 +413,6 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
     c.complete(StructuredRequest {
         logical_context: Some(logical),
         options: nekos::inference::types::CallOptions::default(),
-        developer_instructions: String::new(),
         name: "options".into(),
         instructions: "options instructions".into(),
         input: tail_3.into(),
@@ -449,7 +445,6 @@ async fn oversized_snapshot_current_input_fails_before_cli_truncation() {
         .complete(StructuredRequest {
             logical_context: Some(logical),
             options: nekos::inference::types::CallOptions::default(),
-            developer_instructions: String::new(),
             name: "options".into(),
             instructions: "options instructions".into(),
             input: oversized_input.into(),

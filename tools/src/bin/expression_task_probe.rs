@@ -51,7 +51,6 @@ async fn main() -> nekos::Result<()> {
     let output = nekos::components::expression_tasks::client::recognize(
         &client,
         &request.instructions,
-        &request.question,
         request.context.clone(),
     )
     .await?;

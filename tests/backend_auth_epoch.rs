@@ -80,7 +80,6 @@ async fn authentication_change_discards_in_flight_result_and_disables_cache_repl
     let request = StructuredRequest {
         name: "epoch".into(),
         instructions: "test".into(),
-        developer_instructions: String::new(),
         input: "test".into(),
         logical_context: None,
         schema: serde_json::json!({"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}),

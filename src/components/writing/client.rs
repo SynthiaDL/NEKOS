@@ -27,7 +27,6 @@ pub async fn write_context(
         logical_context: Some(context.clone()),
         name: "writer_result".into(),
         instructions: instructions.into(),
-        developer_instructions: String::new(),
         input: context.input.clone(),
         schema: serde_json::to_value(schema_for!(WriterResult))?,
         options: CallOptions {

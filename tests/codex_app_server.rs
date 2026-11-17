@@ -39,7 +39,6 @@ mod lifecycle {
             logical_context: None,
             name: "initialization".into(),
             instructions: "test".into(),
-            developer_instructions: String::new(),
             input: "test".into(),
             schema: json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"]}),
             options: CallOptions::default(),
@@ -181,8 +180,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         ]);
         recognize(
             &client,
-            "base",
-            "Runtime expression_style classification data has its own independent per-rule speech window. These speech blocks do not expand any character audit's authority.",
+            "base\n\nRuntime expression_style classification data has its own independent per-rule speech window. These speech blocks do not expand any character audit's authority.",
             logical.clone(),
         )
         .await

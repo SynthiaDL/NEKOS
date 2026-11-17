@@ -213,7 +213,6 @@ impl OpenAiClient {
             ));
         }
         let instructions = &request.instructions;
-        let developer_instructions = &request.developer_instructions;
         let name = &request.name;
         let reasoning_effort = request
             .options
@@ -233,9 +232,6 @@ impl OpenAiClient {
                     "model": self.model,
                     "instructions": instructions,
                     "input": [{
-                        "role": "developer",
-                        "content": [{"type": "input_text", "text": developer_instructions}]
-                    }, {
                         "role": "user",
                         "content": request_content(input)
                     }],
@@ -283,7 +279,6 @@ impl OpenAiClient {
         strict_schema: bool,
     ) -> Result<Value> {
         let instructions = &request.instructions;
-        let developer_instructions = &request.developer_instructions;
         let name = &request.name;
         let schema_text = serde_json::to_string(&schema)?;
         let system = format!(
@@ -299,14 +294,6 @@ impl OpenAiClient {
             .into()
         };
         let mut messages = vec![json!({"role": "system", "content": system})];
-        if !developer_instructions.trim().is_empty() {
-            let role = if matches!(self.provider_mode, HttpProviderMode::DeepSeek) {
-                "system"
-            } else {
-                "developer"
-            };
-            messages.push(json!({"role": role, "content": developer_instructions}));
-        }
         messages.extend(history.iter().copied().map(openrouter_message));
         messages.push(json!({"role": "user", "content": user}));
         let response_format = match (&self.provider_mode, strict_schema) {
@@ -908,7 +895,6 @@ mod tests {
         crate::inference::types::Invocation::new(StructuredRequest {
             name: "contract".into(),
             instructions: "system".into(),
-            developer_instructions: "question".into(),
             input: "input".into(),
             schema: json!({"type":"object","properties":{},"additionalProperties":false}),
             logical_context: None,
@@ -948,7 +934,8 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert_eq!(body["messages"][1]["role"], "system");
+        assert_eq!(body["messages"][0]["role"], "system");
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
         assert!(body.get("provider").is_none());
         let router = base
             .with_deepseek()
@@ -965,7 +952,8 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert_eq!(body["messages"][1]["role"], "developer");
+        assert_eq!(body["messages"][0]["role"], "system");
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
         assert!(body.get("provider").is_some());
     }
 

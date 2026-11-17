@@ -49,7 +49,6 @@ impl<'a> AuditInput<'a> {
 pub struct AuditRequest {
     pub task: AuditTask,
     pub instructions: String,
-    pub question: String,
     pub context: LogicalContext,
 }
 pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest {
@@ -67,7 +66,6 @@ pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest
     request_with_shared(
         audit.task,
         &audit.instructions,
-        &audit.question,
         audit.history,
         &turn,
         &format!("audit:{}", audit.id),
@@ -88,7 +86,6 @@ pub(crate) fn continuity_request(
     request_with_shared(
         AuditTask::Continuity,
         &config.instructions,
-        &config.question,
         config.history,
         &turn,
         "revision_continuity",
@@ -98,7 +95,6 @@ pub(crate) fn continuity_request(
 fn request_with_shared(
     task: AuditTask,
     instructions: &str,
-    question: &str,
     history: HistorySelection,
     turn: &TurnContext<'_>,
     lane: &str,
@@ -107,7 +103,6 @@ fn request_with_shared(
     AuditRequest {
         task,
         instructions: render_player_character(instructions, &turn.context.session.player_character),
-        question: render_player_character(question, &turn.context.session.player_character),
         context: turn.snapshot(
             lane,
             history,
@@ -165,7 +160,6 @@ mod tests {
             id: AuditId::new("arbitrary-name").unwrap(),
             task: AuditTask::Continuity,
             instructions: "for {{PLAYER_CHARACTER}}".into(),
-            question: "check".into(),
             history: HistorySelection::Recent { turns: 1 },
         };
         let request = audit_request(
@@ -204,7 +198,6 @@ mod tests {
         };
         let config = SingleReviewConfig {
             instructions: "check".into(),
-            question: "check".into(),
             history: HistorySelection::Recent { turns: 1 },
         };
         let request = continuity_request(

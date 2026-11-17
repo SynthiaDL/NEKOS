@@ -129,7 +129,6 @@ fn request() -> StructuredRequest {
         logical_context: None,
         name: "component".into(),
         instructions: "fixed task".into(),
-        developer_instructions: String::new(),
         input: "current".into(),
         schema: json!({"type":"object","properties":{"answer":{"type":"string"},"messages":{"type":"array"}},"required":["answer","messages"],"additionalProperties":false}),
         options: CallOptions::default(),
@@ -837,7 +836,10 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
         .unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].state, nekos::inference::ConversationState::Clean);
-    assert_eq!(records[0].authority.parent_turn_id.as_deref(), Some("turn-1"));
+    assert_eq!(
+        records[0].authority.parent_turn_id.as_deref(),
+        Some("turn-1")
+    );
     assert_eq!(records[0].authority.attempt_id, None);
     assert!(calls.closed.lock().unwrap().is_empty());
 
@@ -857,7 +859,10 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
         .backend_conversations_for_session("one")
         .await
         .unwrap();
-    assert_eq!(after_abort[0].state, nekos::inference::ConversationState::Stale);
+    assert_eq!(
+        after_abort[0].state,
+        nekos::inference::ConversationState::Stale
+    );
     assert_eq!(calls.closed.lock().unwrap().len(), 1);
 
     let mut third_ctx = context("one", "options", "opt-3");

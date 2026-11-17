@@ -95,26 +95,17 @@ struct AuditCall<'a, R: ?Sized> {
     client: &'a R,
     task: AuditTask,
     instructions: &'a str,
-    question: &'a str,
 }
 
 impl<R: StructuredClient + ?Sized> ReviewCall<AuditResult> for AuditCall<'_, R> {
     async fn execute(&self, context: &LogicalContext) -> crate::Result<ReviewOutput<AuditResult>> {
-        audit_task(
-            self.client,
-            self.task,
-            self.instructions,
-            self.question,
-            context,
-        )
-        .await
+        audit_task(self.client, self.task, self.instructions, context).await
     }
 }
 
 struct VerificationCall<'a, R: ?Sized> {
     client: &'a R,
     instructions: &'a str,
-    question: &'a str,
 }
 
 impl<R: StructuredClient + ?Sized> ReviewCall<VerificationResult> for VerificationCall<'_, R> {
@@ -122,7 +113,7 @@ impl<R: StructuredClient + ?Sized> ReviewCall<VerificationResult> for Verificati
         &self,
         context: &LogicalContext,
     ) -> crate::Result<ReviewOutput<VerificationResult>> {
-        verify_context(self.client, self.instructions, self.question, context).await
+        verify_context(self.client, self.instructions, context).await
     }
 }
 
@@ -207,7 +198,6 @@ pub(crate) async fn checked_audit<R: StructuredClient>(
             client,
             task: request.task,
             instructions: &request.instructions,
-            question: &request.question,
         },
     )
     .await
@@ -217,7 +207,6 @@ pub(crate) async fn checked_verification<R: StructuredClient>(
     client: &R,
     proposals: &ProposalCatalog,
     instructions: &str,
-    question: &str,
     context: LogicalContext,
 ) -> crate::Result<ReviewOutput<ReviewResult<VerificationResult, FeedbackChecked>>> {
     execute_with_feedback_check(
@@ -226,7 +215,6 @@ pub(crate) async fn checked_verification<R: StructuredClient>(
         VerificationCall {
             client,
             instructions,
-            question,
         },
     )
     .await

@@ -7,3 +7,5 @@
 present=true 时 evidence 必须逐字引用 data.speech 中该人物台词的代表性连续片段；present=false 时 evidence 必须是空字符串。只返回输入指定的规则与人物，不省略阴性判断，不返回发言块 ID、不重复计同人同轮的多段表达。
 
 世界资料中的方向、opening 和未来计划是提议，不证明已发生；retired_direction_references 只是来源索引。具体事实只用于理解分类，不因此新增审校或提案否决任务。
+
+输出 rules，各项包含 rule_id 和 results；每个 result 包含 actor、turn（固定为 current）、present、evidence。

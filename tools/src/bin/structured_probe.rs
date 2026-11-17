@@ -24,8 +24,6 @@ struct Args {
     #[arg(long)]
     instructions: PathBuf,
     #[arg(long)]
-    developer_instructions: Option<PathBuf>,
-    #[arg(long)]
     input: PathBuf,
     #[arg(long)]
     schema: PathBuf,
@@ -46,11 +44,6 @@ async fn main() -> Result<()> {
     let request = StructuredRequest {
         logical_context: None,
         options: nekos::inference::types::CallOptions::default(),
-        developer_instructions: args
-            .developer_instructions
-            .map(std::fs::read_to_string)
-            .transpose()?
-            .unwrap_or_default(),
         name: "experiment".into(),
         instructions: std::fs::read_to_string(args.instructions)?,
         input: std::fs::read_to_string(args.input)?.into(),

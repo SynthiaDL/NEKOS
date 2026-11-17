@@ -29,7 +29,6 @@ pub struct TaskConfig {
     pub enabled: bool,
     pub writer_model: String,
     pub instructions: String,
-    pub question: String,
     pub context: ContextConfig,
     pub ruleset: RuleSet,
 }
@@ -188,11 +187,10 @@ impl TaskConfig {
         if self.id.trim().is_empty()
             || self.writer_model.trim().is_empty()
             || self.instructions.trim().is_empty()
-            || self.question.trim().is_empty()
             || self.context.recent_turns > 1000
         {
             return Err(invalid(
-                "expression task requires ID, writer model, instructions, question and context window <=1000",
+                "expression task requires ID, writer model, instructions and context window <=1000",
             ));
         }
         self.ruleset
@@ -317,7 +315,6 @@ pub struct RawTask {
     enabled: bool,
     writer_model: String,
     instructions_files: Vec<PathBuf>,
-    question_file: PathBuf,
     context: ContextConfig,
     ruleset_file: PathBuf,
 }
@@ -333,7 +330,6 @@ impl RawTask {
             enabled: self.enabled,
             writer_model: self.writer_model,
             instructions: crate::components::prompt::instructions(base, &self.instructions_files)?,
-            question: crate::config::files::read(base, &self.question_file)?,
             context: self.context,
             ruleset,
         };

@@ -26,7 +26,7 @@ pub(crate) async fn prepare<'a>(
         return Ok(inline(messages));
     }
     let key = configuration_fingerprint(
-        &json!({"format":"backend-prefix-v1","backend":backend.identity(),"session":authority.session_id,"lane":authority.lane,"revision":authority.context_revision,"instructions":task.instructions,"developer":task.developer_instructions,"fixed":context.fixed}),
+        &json!({"format":"backend-prefix-v1","backend":backend.identity(),"session":authority.session_id,"lane":authority.lane,"revision":authority.context_revision,"instructions":task.instructions,"fixed":context.fixed}),
     );
     if let Some(mut saved) = store.backend_prefix_cache(&key).await? {
         let expiry = OffsetDateTime::parse(&saved.expires_at, &Rfc3339)

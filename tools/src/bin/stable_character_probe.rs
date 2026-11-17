@@ -39,7 +39,7 @@ async fn main() -> nekos::Result<()> {
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = runtime.review();
-    // Select an audit explicitly; instruction and question variants are independent controls.
+    // Select an audit explicitly; instruction variants are independent controls.
     let audit_id = std::env::var("PROBE_AUDIT")
         .map_err(|error| {
             nekos::Error::new(error).context("PROBE_AUDIT must select the audited function")
@@ -69,7 +69,7 @@ async fn main() -> nekos::Result<()> {
                 .build_structured(store.as_ref())?,
         )
     };
-    // Variant B: PROBE_APPEND names a file appended to the production question.
+    // Variant B: PROBE_APPEND names a file appended to the production instructions.
     let variant = std::env::var("PROBE_VARIANT").expect("PROBE_VARIANT must label the experiment");
     let mut variant_audit = audit.clone();
     if let Ok(path) = std::env::var("PROBE_INSTRUCTIONS") {
@@ -83,7 +83,7 @@ async fn main() -> nekos::Result<()> {
     }
     if let Ok(path) = std::env::var("PROBE_APPEND") {
         variant_audit
-            .question
+            .instructions
             .push_str(&std::fs::read_to_string(path)?);
     }
     let mut pending = FuturesUnordered::new();
@@ -123,7 +123,6 @@ async fn main() -> nekos::Result<()> {
             if export_only {
                 let artifact = serde_json::json!({
                     "instructions": request.instructions,
-                    "question": request.question,
                     "context": {
                         "fixed": request.context.fixed,
                         "history": request.context.history,
@@ -146,7 +145,6 @@ async fn main() -> nekos::Result<()> {
                         client,
                         request.task,
                         &request.instructions,
-                        &request.question,
                         &request.context,
                     ),
                 )

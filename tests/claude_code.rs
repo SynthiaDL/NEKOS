@@ -86,7 +86,6 @@ async fn clients_sharing_a_backend_authenticate_once_and_survive_an_owner_drop()
         logical_context: None,
         name: "shared backend".into(),
         instructions: "Return greeting.".into(),
-        developer_instructions: String::new(),
         input: "Hello".into(),
         schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
         options: CallOptions::default(),
@@ -128,8 +127,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         audit_task(
             &c,
             AuditTask::Character,
-            "base instructions",
-            "Runtime expression_style classification data has its own independent per-rule speech window. These speech blocks do not expand any character audit's authority.",
+            "base instructions\n\nRuntime expression_style classification data has its own independent per-rule speech window. These speech blocks do not expand any character audit's authority.",
             &logical,
         )
         .await
@@ -172,7 +170,6 @@ async fn structured_components_isolate_processes_and_support_overrides() {
             logical_context: None,
             name: name.into(),
             instructions: "independent".into(),
-            developer_instructions: String::new(),
             input: format!("EVIDENCE={}", capture.display()).into(),
             schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
             options: CallOptions::default(),
@@ -235,7 +232,6 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
             logical_context: None,
             name: format!("component-{i}"),
             instructions: "independent".into(),
-            developer_instructions: String::new(),
             input: format!("EVIDENCE={}", capture.display()).into(),
             schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
             options: CallOptions::default(),
@@ -293,7 +289,6 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
         logical_context: Some(logical),
         name: "fixture".into(),
         instructions: "task unchanged".into(),
-        developer_instructions: String::new(),
         input: input.into(),
         schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
         options: CallOptions::default(),

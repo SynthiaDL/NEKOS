@@ -136,7 +136,10 @@ impl LogicalContext {
     pub fn wire_input(&self) -> String {
         self.wire_input_with_fixed(true)
     }
-    pub(crate) fn snapshot_reference_and_tail(&self, include_fixed: bool) -> (Option<String>, String) {
+    pub(crate) fn snapshot_reference_and_tail(
+        &self,
+        include_fixed: bool,
+    ) -> (Option<String>, String) {
         let fixed = if include_fixed { &self.fixed[..] } else { &[] };
         let reference = if self.kind == ContextKind::Snapshot
             && (!fixed.is_empty() || !self.history.is_empty())
@@ -589,7 +592,7 @@ impl Runtime {
             committed_turn_ids: vec![],
         });
         let fingerprint = configuration_fingerprint(
-            &json!({"backend":self.identity(),"kind":context.kind,"instructions":request.instructions,"developer":request.developer_instructions,"schema":request.schema,"options":request.options,"fixed":context.fixed}),
+            &json!({"backend":self.identity(),"kind":context.kind,"instructions":request.instructions,"schema":request.schema,"options":request.options,"fixed":context.fixed}),
         );
         let key = configuration_fingerprint(&json!([
             self.backend.name(),
@@ -619,7 +622,6 @@ impl Runtime {
         };
         let messages = context.messages();
         let clean_chars = request.instructions.chars().count()
-            + request.developer_instructions.chars().count()
             + context.wire_input().chars().count()
             + serde_json::to_string(&messages)?.chars().count();
         let (existing, selected_reason) = self

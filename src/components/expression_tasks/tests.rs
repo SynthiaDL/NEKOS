@@ -9,7 +9,6 @@ fn task() -> TaskConfig {
         enabled: true,
         writer_model: "writer".into(),
         instructions: "classify".into(),
-        question: "labels".into(),
         context: ContextConfig {
             scene: false,
             recent_turns: 1,

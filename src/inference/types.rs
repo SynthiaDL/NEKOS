@@ -152,7 +152,6 @@ pub struct StructuredRequest {
     pub logical_context: Option<crate::inference::LogicalContext>,
     pub name: String,
     pub instructions: String,
-    pub developer_instructions: String,
     pub input: CallInput,
     pub schema: Value,
     pub options: CallOptions,
@@ -211,7 +210,6 @@ impl StructuredRequest {
             "logical_context":self.logical_context.as_ref().map(|c|serde_json::json!({"kind":c.kind,"fixed":c.fixed,"history":c.history})),
             "client": identity, "backend": client.backend_name(), "model": client.model_name(),
             "name": self.name, "instructions": self.instructions,
-            "developer_instructions": self.developer_instructions,
             "schema": self.schema, "options": self.options, "input": self.input,
         }))))
     }
@@ -515,7 +513,6 @@ mod tests {
             logical_context: None,
             name: "options".into(),
             instructions: String::new(),
-            developer_instructions: String::new(),
             input: "".into(),
             schema: json!({}),
             options,

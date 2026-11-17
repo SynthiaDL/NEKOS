@@ -45,7 +45,6 @@ fn request() -> StructuredRequest {
         logical_context: None,
         name: "task".into(),
         instructions: "system".into(),
-        developer_instructions: "developer".into(),
         input: "input".into(),
         schema: json!({"type":"object"}),
         options: CallOptions::default(),
@@ -64,9 +63,6 @@ fn preparation_identity_covers_the_complete_request_and_client() {
     variants.push(r);
     let mut r = original.clone();
     r.instructions = "other".into();
-    variants.push(r);
-    let mut r = original.clone();
-    r.developer_instructions = "other".into();
     variants.push(r);
     let mut r = original.clone();
     r.input = "other".into();

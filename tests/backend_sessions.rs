@@ -69,7 +69,6 @@ fn request() -> StructuredRequest {
         logical_context: None,
         name: "fixture".into(),
         instructions: "Fixed background. No tools.".into(),
-        developer_instructions: String::new(),
         input: "input".into(),
         schema: json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
         options: CallOptions::default(),
@@ -350,9 +349,12 @@ async fn codex_scoped_snapshot_survives_manager_restart() {
     let rt = Runtime::new(backend("codex"), Some(s.clone()));
     let mut c = context("persona");
     let handle = rt.execute(request(), &c).await.unwrap().handle;
-    rt.finish_attempt("a", nekos::inference::AttemptCompletion::TurnCommitted("turn-one"))
-        .await
-        .unwrap();
+    rt.finish_attempt(
+        "a",
+        nekos::inference::AttemptCompletion::TurnCommitted("turn-one"),
+    )
+    .await
+    .unwrap();
     drop(rt);
     let rt = Runtime::new(backend("codex"), Some(s));
     let a = c.authority.as_mut().unwrap();
@@ -392,7 +394,10 @@ async fn moving_client_into_configuration_preserves_its_lifecycle_owner() {
     second
         .runtime()
         .unwrap()
-        .finish_attempt("a", nekos::inference::AttemptCompletion::TurnCommitted("turn-one"))
+        .finish_attempt(
+            "a",
+            nekos::inference::AttemptCompletion::TurnCommitted("turn-one"),
+        )
         .await
         .unwrap();
     let committed = store

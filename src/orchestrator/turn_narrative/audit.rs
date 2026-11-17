@@ -48,7 +48,6 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                     expression_tasks::client::recognize(
                         client,
                         &request.instructions,
-                        &request.question,
                         request.context.clone(),
                     )
                     .await?,

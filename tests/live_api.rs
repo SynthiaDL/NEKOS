@@ -187,8 +187,7 @@ async fn live_corrector_reuses_cache_for_repeated_audit_prefix() {
         let output = audit_task(
             &corrector,
             nekos::components::review::client::AuditTask::General,
-            instructions,
-            "Review the candidate using the required boolean fields.",
+            &format!("{instructions}\n\nReview the candidate using the required boolean fields."),
             &context,
         )
         .await

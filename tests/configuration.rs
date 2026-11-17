@@ -190,9 +190,35 @@ fn audit_ids_are_checked_at_both_configuration_boundaries() {
 }
 
 #[test]
-fn review_requires_v4_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
+fn review_requires_v5_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
     let source = include_str!("../review.toml");
-    assert!(ReviewConfigFile::parse(&source.replacen("version = 4", "version = 3", 1)).is_err());
+    for stale in [3, 4] {
+        let error = ReviewConfigFile::parse(&source.replacen(
+            "version = 5",
+            &format!("version = {stale}"),
+            1,
+        ))
+        .err()
+        .unwrap();
+        assert!(error.to_string().contains("only v5 is supported"));
+    }
+    // v4 split every function into instructions and a separate question file.
+    for table in ["verification", "revision_continuity", "repetition"] {
+        let mut legacy: toml::Value = toml::from_str(source).unwrap();
+        legacy[table]
+            .as_table_mut()
+            .unwrap()
+            .insert("question_file".into(), "question.md".into());
+        assert!(ReviewConfigFile::parse(&toml::to_string(&legacy).unwrap()).is_err());
+    }
+    for (array, index) in [("audits", 0), ("expression_tasks", 0)] {
+        let mut legacy: toml::Value = toml::from_str(source).unwrap();
+        legacy[array][index]
+            .as_table_mut()
+            .unwrap()
+            .insert("question_file".into(), "question.md".into());
+        assert!(ReviewConfigFile::parse(&toml::to_string(&legacy).unwrap()).is_err());
+    }
     assert!(ReviewConfigFile::parse(&source.replace("id = ", "name = ")).is_err());
     let mut review: toml::Value = toml::from_str(source).unwrap();
     review["audits"][0].as_table_mut().unwrap().remove("id");
@@ -868,7 +894,6 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
         logical_context: Some(context),
         name: "metrics-independent".into(),
         instructions: "Return the greeting.".into(),
-        developer_instructions: String::new(),
         input: input.into(),
         schema: json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
         options: CallOptions::default(),
@@ -1151,7 +1176,6 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
         "enabled",
         "actors",
         "instructions_files",
-        "question_file",
         "recent_window",
         "focus_window",
         "replay_window",
@@ -1732,7 +1756,12 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
     let planning =
         crate::common::config_with_source("planning_config", planning_source, Path::new("."))
             .unwrap();
-    let env = &planning.drama_designer.as_ref().unwrap().event_designer().environment;
+    let env = &planning
+        .drama_designer
+        .as_ref()
+        .unwrap()
+        .event_designer()
+        .environment;
     assert!(env.enabled);
     assert!((env.entry_probability - 0.50).abs() < f64::EPSILON);
     assert!((env.offbeat_probability - 0.20).abs() < f64::EPSILON);

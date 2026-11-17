@@ -41,7 +41,6 @@ pub async fn audit(
         logical_context: Some(input.context.clone()),
         name: lane.into(),
         instructions: input.instructions.clone(),
-        developer_instructions: input.question.clone(),
         input: input.context.input.clone(),
         schema,
         options: CallOptions::default(),

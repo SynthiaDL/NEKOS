@@ -35,7 +35,6 @@ impl ReplayClient {
                     client,
                     request.task,
                     &request.instructions,
-                    &request.question,
                     &request.context,
                 )
                 .await
@@ -134,14 +133,10 @@ async fn run_attempt(
         serde_json::to_string_pretty(&summary)?,
     )?;
     if let Some(runtime) = client.runtime() {
-        let completion = fixture
-            .attempt
-            .linked_turn_id
-            .as_deref()
-            .map_or(
-                nekos::inference::AttemptCompletion::Aborted,
-                nekos::inference::AttemptCompletion::TurnCommitted,
-            );
+        let completion = fixture.attempt.linked_turn_id.as_deref().map_or(
+            nekos::inference::AttemptCompletion::Aborted,
+            nekos::inference::AttemptCompletion::TurnCommitted,
+        );
         runtime.finish_attempt(&attempt_id, completion).await?;
     }
     Ok(())

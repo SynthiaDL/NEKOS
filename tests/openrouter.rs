@@ -94,8 +94,7 @@ async fn provider_assembly_uses_production_audit_contracts() {
         let result = audit_task(
             &client,
             AuditTask::General,
-            "audit",
-            "review",
+            "audit\n\nreview",
             &common::history_context(&[], "input"),
         )
         .await
@@ -294,7 +293,6 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
     let request = StructuredRequest {
         logical_context: None,
         options: nekos::inference::types::CallOptions::default(),
-        developer_instructions: String::new(),
         name: "smoke".into(),
         instructions: "Return the required JSON object".into(),
         input: "Say hello".into(),
@@ -325,8 +323,7 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
     let output = nekos::components::review::client::audit_task(
         &client,
         nekos::components::review::client::AuditTask::General,
-        "审校。",
-        "只检查来源。",
+        "审校。只检查来源。",
         &nekos::inference::LogicalContext {
             kind: nekos::inference::ContextKind::Snapshot,
             fixed: vec![nekos::inference::types::ModelContent::user_text("前缀")],
@@ -361,7 +358,7 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
         .iter()
         .map(|m| m["role"].as_str().unwrap())
         .collect();
-    assert_eq!(roles, ["system", "system", "user"]);
+    assert_eq!(roles, ["system", "user"]);
     let contract = body["messages"][0]["content"].as_str().unwrap();
     assert!(contract.contains("requires_revision") && !contract.contains("\"outcome\""));
 }

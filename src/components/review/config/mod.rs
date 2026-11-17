@@ -21,12 +21,10 @@ pub struct AuditConfig {
     pub id: AuditId,
     pub task: AuditTask,
     pub instructions: String,
-    pub question: String,
     pub history: HistorySelection,
 }
 #[derive(Debug, Clone)]
 pub struct SingleReviewConfig {
-    pub question: String,
     pub instructions: String,
     pub history: HistorySelection,
 }
@@ -48,12 +46,9 @@ impl ReviewConfig {
         }
         let mut ids = std::collections::BTreeSet::new();
         for a in &self.audits {
-            if a.instructions.trim().is_empty()
-                || a.question.trim().is_empty()
-                || !a.history.is_valid()
-            {
+            if a.instructions.trim().is_empty() || !a.history.is_valid() {
                 return Err(Error::InvalidConfiguration(
-                    "audit requires instructions, question and positive history_window".into(),
+                    "audit requires instructions and positive history_window".into(),
                 ));
             }
             if matches!(a.id.as_str(), "revision_continuity" | "verification") {
@@ -81,10 +76,7 @@ impl ReviewConfig {
             }
         }
         for stage in [&self.verification, &self.revision_continuity] {
-            if stage.instructions.trim().is_empty()
-                || stage.question.trim().is_empty()
-                || !stage.history.is_valid()
-            {
+            if stage.instructions.trim().is_empty() || !stage.history.is_valid() {
                 return Err(Error::InvalidConfiguration(
                     "review functions require instructions and positive windows".into(),
                 ));

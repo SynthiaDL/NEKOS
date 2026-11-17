@@ -43,7 +43,6 @@ pub async fn audit_task(
     client: &(impl StructuredClient + ?Sized),
     task_kind: AuditTask,
     instructions: &str,
-    question: &str,
     context: &LogicalContext,
 ) -> Result<ReviewOutput<AuditResult>> {
     let lane = context
@@ -55,7 +54,6 @@ pub async fn audit_task(
         logical_context: Some(context.clone()),
         name: lane.into(),
         instructions: instructions.into(),
-        developer_instructions: question.into(),
         input: context.input.clone(),
         schema,
         options: CallOptions::default(),
@@ -69,7 +67,6 @@ pub async fn audit_task(
 pub async fn verify_context(
     client: &(impl StructuredClient + ?Sized),
     instructions: &str,
-    question: &str,
     context: &LogicalContext,
 ) -> Result<ReviewOutput<VerificationResult>> {
     let schema = serde_json::to_value(schema_for!(super::wire::VerificationWire))?;
@@ -77,7 +74,6 @@ pub async fn verify_context(
         logical_context: Some(context.clone()),
         name: "verification".into(),
         instructions: instructions.into(),
-        developer_instructions: question.into(),
         input: context.input.clone(),
         schema,
         options: CallOptions::default(),
@@ -278,27 +274,15 @@ mod task_contract_tests {
                 committed_turn_ids: vec![],
             }),
         );
-        let continuity = audit_task(
-            &client,
-            AuditTask::Continuity,
-            "instructions",
-            "question",
-            &context,
-        )
-        .await
-        .unwrap();
+        let continuity = audit_task(&client, AuditTask::Continuity, "instructions", &context)
+            .await
+            .unwrap();
         assert_eq!(continuity.value.elapsed_minutes, Some(3));
         context.authority.as_mut().unwrap().lane = "audit:continuity_reality".into();
-        audit_task(
-            &client,
-            AuditTask::Character,
-            "instructions",
-            "question",
-            &context,
-        )
-        .await
-        .unwrap();
-        let labels = recognize(&client, "instructions", "question", context.clone())
+        audit_task(&client, AuditTask::Character, "instructions", &context)
+            .await
+            .unwrap();
+        let labels = recognize(&client, "instructions", context.clone())
             .await
             .unwrap();
         assert!(labels.value.rules.is_empty());

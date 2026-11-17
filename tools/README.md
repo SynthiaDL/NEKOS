@@ -126,14 +126,14 @@ result records use `id` for the selected audit identity. Single-audit comparison
 Backend comparisons read `fixtures/*.json` with those fields plus
 `attempt:{id,linked_turn_id}`. All three use production world/rejection projections.
 
-Single-audit `--export-only` writes `request-VARIANT-NAME-RUN.json` using the production audit request builder and schema, including the selected history and current instructions/question. It opens no database, prepares no transport and makes no model call. Historical supported planning snapshots are decoded by the same component loader used in call mode.
+Single-audit `--export-only` writes `request-VARIANT-NAME-RUN.json` using the production audit request builder and schema, including the selected history and current instructions. It opens no database, prepares no transport and makes no model call. Historical supported planning snapshots are decoded by the same component loader used in call mode.
 
 For single-audit comparisons:
 
 - `PROBE_AUDIT`: required audit ID, parsed as `AuditId` and matched against review configuration and runtime bindings.
 - `PROBE_VARIANT`: required output label.
 - `PROBE_INSTRUCTIONS`: file replacing the full Review audit instructions.
-- `PROBE_APPEND`: file appended to the selected audit question.
+- `PROBE_APPEND`: file appended to the selected audit instructions.
 - `PROBE_REPAIR_RULE`: file appended to the Review audit instructions, without a magic-text anchor.
 
 `NEKOS_REVIEW_CONFIG` is required for backend comparisons and selects the complete review file.

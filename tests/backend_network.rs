@@ -78,7 +78,7 @@ async fn explicit_ca_trust_does_not_disable_hostname_validation() {
             NetworkSettings::new(None, custom.then_some(ca)).unwrap(),
         )
         .unwrap();
-        let result=client.complete(StructuredRequest { name:"tls-test".into(), instructions:"test".into(), developer_instructions:String::new(), input:"test".into(), logical_context:None, schema:serde_json::json!({"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}), options:CallOptions::default() }).await;
+        let result=client.complete(StructuredRequest { name:"tls-test".into(), instructions:"test".into(), input:"test".into(), logical_context:None, schema:serde_json::json!({"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}), options:CallOptions::default() }).await;
         worker.join().unwrap();
         assert_eq!(
             result.is_ok(),

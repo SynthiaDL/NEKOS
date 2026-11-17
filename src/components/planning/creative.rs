@@ -727,7 +727,6 @@ impl<'a> CreativePlanning<'a> {
                     instructions,
                     &self.context.session.player_character,
                 ),
-                developer_instructions: String::new(),
                 options: CallOptions::default(),
                 input: serde_json::to_string(&payload)?.into(),
                 schema,
@@ -1142,9 +1141,10 @@ impl<'a> CreativePlanning<'a> {
                     self.state.accept_comedy_opening(&owner_id, None)?;
                 }
                 OpeningOutcome::Empty {
-                    mode: OpeningMode::Payoff
-                    | OpeningMode::ReactiveComedy
-                    | OpeningMode::EnvironmentDesign,
+                    mode:
+                        OpeningMode::Payoff
+                        | OpeningMode::ReactiveComedy
+                        | OpeningMode::EnvironmentDesign,
                     ..
                 } => {}
                 OpeningOutcome::EscalationDrop { gag_id, reason } => {
@@ -1307,7 +1307,6 @@ mod tests {
             logical_context: None,
             name: "fixture".into(),
             instructions: String::new(),
-            developer_instructions: String::new(),
             input: "".into(),
             options: CallOptions::default(),
             schema: serde_json::to_value(schemars::schema_for!(T)).unwrap(),

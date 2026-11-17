@@ -99,14 +99,7 @@ impl GeminiClient {
                 "cache_key",
             ));
         }
-        let system_instruction = if r.developer_instructions.is_empty() {
-            std::borrow::Cow::Borrowed(r.instructions.as_str())
-        } else {
-            std::borrow::Cow::Owned(format!(
-                "{}\n\n{}",
-                r.instructions, r.developer_instructions
-            ))
-        };
+        let system_instruction = r.instructions.as_str();
         let thinking_enabled = r.options.thinking_enabled.unwrap_or(self.thinking_enabled);
         let mut schema = r.schema.clone();
         normalize_schema_for_provider(&mut schema);

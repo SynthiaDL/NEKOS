@@ -151,7 +151,6 @@ pub async fn generate_options(
             )),
             name: "options".into(),
             instructions: instructions.clone(),
-            developer_instructions: String::new(),
             input: CallInput::Text(input_text.clone()),
             schema: schema.clone(),
             options: options.clone(),
@@ -288,7 +287,10 @@ mod tests {
         }
     }
 
-    fn checked_config(protocol_repair_attempts: usize, thinking_enabled: bool) -> CheckedOptionsConfig {
+    fn checked_config(
+        protocol_repair_attempts: usize,
+        thinking_enabled: bool,
+    ) -> CheckedOptionsConfig {
         OptionsConfig {
             enabled: true,
             option_count: 3,
@@ -401,7 +403,10 @@ mod tests {
         assert_eq!(input_json["player_character"], "嘉祥");
         assert_eq!(input_json["option_count"], 3);
         assert_eq!(input_json["player_hint"], "问问店里的准备情况");
-        assert_eq!(input_json["world"]["foreground"], serde_json::json!(["香草"]));
+        assert_eq!(
+            input_json["world"]["foreground"],
+            serde_json::json!(["香草"])
+        );
     }
 
     #[tokio::test]
@@ -432,7 +437,10 @@ mod tests {
         let repair_json: Value = serde_json::from_str(&reqs[1].input.text()).unwrap();
         assert_eq!(repair_json["player_hint"], Value::Null);
         assert_eq!(repair_json["world"], Value::Null);
-        assert_eq!(repair_json["protocol_correction"]["rejected_output"], bad_npc);
+        assert_eq!(
+            repair_json["protocol_correction"]["rejected_output"],
+            bad_npc
+        );
         assert!(
             repair_json["protocol_correction"]["error"]
                 .as_str()

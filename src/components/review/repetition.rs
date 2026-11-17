@@ -25,7 +25,6 @@ pub struct RepetitionConfig {
     pub enabled: bool,
     pub actors: Vec<String>,
     pub instructions: String,
-    pub question: String,
     pub recent_window: usize,
     pub focus_window: usize,
     pub replay_window: usize,
@@ -37,9 +36,9 @@ impl RepetitionConfig {
                 "repetition.actors requires unique, nonempty NPC names".into(),
             ));
         }
-        if self.instructions.trim().is_empty() || self.question.trim().is_empty() {
+        if self.instructions.trim().is_empty() {
             return Err(crate::config::Error::InvalidConfiguration(
-                "repetition requires independent instructions and question".into(),
+                "repetition requires independent instructions".into(),
             ));
         }
         if self.focus_window == 0
@@ -82,7 +81,6 @@ pub struct RepetitionInput<'a> {
 /// Prepared request keeps the evidence boundaries needed to accept its response.
 pub struct RepetitionRequest {
     pub instructions: String,
-    pub question: String,
     pub context: LogicalContext,
     actors: BTreeSet<String>,
     recent_turns: BTreeSet<u64>,
@@ -137,10 +135,6 @@ pub fn prepare(
     Ok(RepetitionRequest {
         instructions: render_player_character(
             &config.instructions,
-            &input.context.session.player_character,
-        ),
-        question: render_player_character(
-            &config.question,
             &input.context.session.player_character,
         ),
         context: LogicalContext {
@@ -245,7 +239,6 @@ pub async fn assess(
         logical_context: Some(request.context.clone()),
         name: "repetition".into(),
         instructions: request.instructions.clone(),
-        developer_instructions: request.question.clone(),
         input: request.context.input.clone(),
         schema: serde_json::to_value(schema_for!(RepetitionResult))?,
         options: CallOptions::default(),
@@ -390,7 +383,6 @@ mod tests {
             enabled: true,
             actors: vec!["npc".into()],
             instructions: "for {{PLAYER_CHARACTER}}".into(),
-            question: "check".into(),
             recent_window: 8,
             focus_window: 4,
             replay_window: 16,

@@ -63,7 +63,6 @@ fn request() -> StructuredRequest {
     StructuredRequest {
         logical_context: None,
         options: nekos::inference::types::CallOptions::default(),
-        developer_instructions: String::new(),
         name: "new_call".into(),
         instructions: "instructions".into(),
         input: "input".into(),
@@ -196,7 +195,7 @@ async fn per_call_openai_options_do_not_mutate_client_defaults() -> Result<()> {
         nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     )?;
     let mut r = request();
-    r.developer_instructions = "independent call instruction".into();
+    r.instructions = "independent call instruction".into();
     r.input = CallInput::Parts(vec![
         InputPart::cached("stable context"),
         InputPart::text("question"),
@@ -213,21 +212,19 @@ async fn per_call_openai_options_do_not_mutate_client_defaults() -> Result<()> {
     assert_eq!(calls[0]["reasoning"]["effort"], "high");
     assert_eq!(calls[0]["max_output_tokens"], 1024);
     assert_eq!(calls[0]["prompt_cache_key"], "separate-cache-key");
-    assert_eq!(
-        calls[0]["input"][0]["content"][0]["text"],
-        "independent call instruction"
-    );
-    assert_eq!(calls[0]["input"][1]["content"][0]["text"], "stable context");
+    assert_eq!(calls[0]["instructions"], "independent call instruction");
+    assert_eq!(calls[0]["input"].as_array().unwrap().len(), 1);
+    assert_eq!(calls[0]["input"][0]["content"][0]["text"], "stable context");
     assert!(
-        calls[0]["input"][1]["content"][0]
+        calls[0]["input"][0]["content"][0]
             .get("prompt_cache_breakpoint")
             .is_some()
     );
     assert_eq!(calls[1]["reasoning"]["effort"], "medium");
     assert!(calls[1].get("max_output_tokens").is_none());
     assert!(calls[1].get("prompt_cache_key").is_none());
-    assert_eq!(calls[1]["input"][1]["content"].as_array().unwrap().len(), 1);
-    assert_eq!(calls[1]["input"][1]["content"][0]["text"], "input");
+    assert_eq!(calls[1]["input"][0]["content"].as_array().unwrap().len(), 1);
+    assert_eq!(calls[1]["input"][0]["content"][0]["text"], "input");
     Ok(())
 }
 #[tokio::test]
@@ -246,7 +243,7 @@ async fn per_call_gemini_options_do_not_mutate_client_defaults() -> Result<()> {
     let mut r = request();
     r.options.thinking_enabled = Some(true);
     r.options.max_output_tokens = Some(512);
-    r.developer_instructions = "call-specific constraints".into();
+    r.instructions = "call-specific constraints".into();
     client.complete(r.clone()).await?;
     client.complete(request()).await?;
     let calls = captured.join().unwrap();
@@ -291,13 +288,19 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
     r.schema = json!({"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false});
     r.options.max_output_tokens = Some(512);
     r.options.thinking_enabled = Some(false);
-    r.developer_instructions = "developer context".into();
+    r.instructions = "call-specific context".into();
     let output = r.decode::<Value, _>(client.complete(r.clone()).await?)?;
     assert_eq!(output.value["answer"], "hello");
     let call = captured.join().unwrap();
     assert_eq!(call["max_tokens"], 512);
     assert_eq!(call["reasoning"]["enabled"], false);
-    assert_eq!(call["messages"][1]["content"], "developer context");
+    assert_eq!(call["messages"].as_array().unwrap().len(), 2);
+    assert!(
+        call["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("call-specific context")
+    );
     assert!(
         !call["messages"][0]["content"]
             .as_str()
@@ -428,7 +431,7 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
             let evidence = dir.path().join(format!("{index}-{call_index}"));
             let mut r = request();
             r.input = format!("EVIDENCE={}\n", evidence.display()).into();
-            r.developer_instructions = "unique developer instruction".into();
+            r.instructions = "unique call instruction".into();
             r.options.reasoning_effort = effort.map(str::to_owned);
             client.complete(r.clone()).await?;
             let entry = std::fs::read_dir(evidence)?.next().unwrap()?;
@@ -436,11 +439,13 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
             let expected = effort.unwrap_or("medium");
             if index == 0 {
                 assert_eq!(captured["turn"]["effort"], expected);
-                assert!(
-                    captured["start"]["developerInstructions"]
-                        .as_str()
-                        .unwrap()
-                        .contains("unique developer instruction")
+                assert_eq!(
+                    captured["start"]["baseInstructions"],
+                    "unique call instruction"
+                );
+                assert_eq!(
+                    captured["start"]["developerInstructions"],
+                    "Return only the structured result. No tools."
                 );
             } else {
                 let args = captured["args"].as_array().unwrap();
@@ -450,7 +455,7 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
                     captured["agent"]
                         .as_str()
                         .unwrap()
-                        .contains("unique developer instruction")
+                        .contains("unique call instruction")
                 );
                 assert!(!args.iter().any(|v| v == "--conversation"));
             }
@@ -677,8 +682,7 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
             let output = audit_task(
                 &client,
                 task,
-                "audit",
-                "check",
+                "audit\n\ncheck",
                 &common::history_context(&[], "candidate"),
             )
             .await?;
@@ -727,8 +731,7 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
         );
         let output = verify_context(
             &client,
-            "verify",
-            "check",
+            "verify\n\ncheck",
             &common::history_context(&[], "revision"),
         )
         .await?;

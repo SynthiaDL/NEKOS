@@ -86,7 +86,6 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
             logical_context: None,
             name: "renamed_persona_replay".into(),
             instructions: "instructions".into(),
-            developer_instructions: String::new(),
             input: "{}".into(),
             schema: serde_json::json!({}),
             options: CallOptions::default(),

@@ -131,10 +131,6 @@ async fn main() -> nekos::Result<()> {
                 ConfigError::InvalidConfiguration("frozen request missing instructions".into())
             })?
             .into();
-        task.request.developer_instructions = frozen["developer_instructions"]
-            .as_str()
-            .unwrap_or("")
-            .into();
         task.request.input = serde_json::to_string(&frozen["input"])?.into();
         task.request.schema = frozen["schema"].clone();
     }
@@ -142,7 +138,7 @@ async fn main() -> nekos::Result<()> {
     std::fs::write(
         args.output_dir.join("request.json"),
         serde_json::to_string_pretty(&serde_json::json!({
-        "name":task.request.name,"instructions":task.request.instructions,"developer_instructions":task.request.developer_instructions,
+        "name":task.request.name,"instructions":task.request.instructions,
         "input":serde_json::from_str::<serde_json::Value>(&task.request.input.text())?,"schema":task.request.schema}))?,
     )?;
     let client_config = runtime
@@ -201,7 +197,7 @@ async fn main() -> nekos::Result<()> {
         std::fs::write(
             args.output_dir.join(format!("request-{index}.json")),
             serde_json::to_string_pretty(
-                &serde_json::json!({"name":task.request.name,"instructions":task.request.instructions,"developer_instructions":task.request.developer_instructions,"input":serde_json::from_str::<serde_json::Value>(&task.request.input.text())?,"schema":task.request.schema,"logical_context_fingerprint":task.request.logical_context.as_ref().unwrap().fingerprint()}),
+                &serde_json::json!({"name":task.request.name,"instructions":task.request.instructions,"input":serde_json::from_str::<serde_json::Value>(&task.request.input.text())?,"schema":task.request.schema,"logical_context_fingerprint":task.request.logical_context.as_ref().unwrap().fingerprint()}),
             )?,
         )?;
         let started = Instant::now();

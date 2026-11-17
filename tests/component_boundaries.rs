@@ -81,7 +81,6 @@ fn request() -> StructuredRequest {
         logical_context: None,
         name: "new_emotion_audit".into(),
         instructions: "Classify the supplied interaction.".into(),
-        developer_instructions: String::new(),
         input: "asked a question".into(),
         schema: serde_json::to_value(schemars::schema_for!(NewAuditResult)).unwrap(),
         options: CallOptions::default(),

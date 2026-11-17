@@ -118,7 +118,6 @@ async fn experimental_schema_keeps_task_contract_and_configured_options() {
             let input = AuditRequest {
                 task,
                 instructions: "audit".into(),
-                question: "review".into(),
                 context: LogicalContext::snapshot("frozen input".into(), None),
             };
             let result = nekos_tools::claim_ledger::audit(&client, &input).await;

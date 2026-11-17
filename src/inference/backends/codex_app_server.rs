@@ -630,10 +630,7 @@ impl crate::inference::Backend for CodexTransport {
                 let h = self
                     .start_conversation(
                         &request.instructions,
-                        &format!(
-                            "Return only the structured result. No tools.\n{}",
-                            request.developer_instructions
-                        ),
+                        "Return only the structured result. No tools.",
                         &self.cwd,
                     )
                     .await?;

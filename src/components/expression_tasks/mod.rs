@@ -33,7 +33,6 @@ pub enum RequestTarget {
 pub struct Request {
     pub context: LogicalContext,
     pub instructions: String,
-    pub question: String,
     pub source: String,
     pub target: RequestTarget,
     expected: BTreeMap<String, BTreeSet<String>>,
@@ -143,10 +142,6 @@ fn request(
         &task.instructions,
         &scope.context.session.player_character,
     );
-    let question = crate::components::prompt::render_player_character(
-        &task.question,
-        &scope.context.session.player_character,
-    );
     let (lane, historical_turn_id) = match &target {
         RequestTarget::Candidate => (format!("expression_task:{}:current", task.id), None),
         RequestTarget::Historical { turn_id, .. } => (
@@ -178,7 +173,6 @@ fn request(
     Ok(Request {
         context,
         instructions,
-        question,
         source,
         target,
         expected,
@@ -229,7 +223,6 @@ fn task_namespace(
             "backend": client.backend_name(),
             "model": client.model_name(),
             "instructions": task.instructions,
-            "question": task.question,
             "context": task.context,
             "speakers": task.ruleset.speakers,
             "aliases": task.ruleset.aliases,

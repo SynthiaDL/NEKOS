@@ -317,9 +317,8 @@ pub(crate) fn prepare_call<'a>(
         )
     };
     let instructions = format!(
-        "{}\n\n{}\n\n{}{}",
+        "{}\n\n{}{}",
         request.instructions,
-        request.developer_instructions,
         if history.is_some() {
             profile.history_protocol
         } else {

@@ -61,7 +61,6 @@ pub fn designer_request(
         logical_context: None,
         name: format!("drama_{}", phase.label()),
         instructions: render_player_character(&config.instructions, payload.player_character()),
-        developer_instructions: String::new(),
         input: serde_json::to_string(&Envelope {
             payload,
             phase: phase.label(),

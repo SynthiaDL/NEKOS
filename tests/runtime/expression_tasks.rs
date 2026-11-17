@@ -48,7 +48,6 @@ fn task(id: &str) -> TaskConfig {
         enabled: true,
         writer_model: "fake-writer".into(),
         instructions: "classification".into(),
-        question: "classify".into(),
         context: ContextConfig {
             scene: false,
             recent_turns: 1,

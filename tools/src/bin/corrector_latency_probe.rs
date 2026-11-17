@@ -71,12 +71,11 @@ async fn main() -> nekos::Result<()> {
                 },
             );
             let instructions = &request.instructions;
-            let question = &request.question;
             let logical = &request.context;
             std::fs::write(
                 dir.join(format!("request-{round}-{}.json", audit.id)),
                 serde_json::to_string_pretty(
-                    &serde_json::json!({"instructions":instructions,"question":question,"fixed":logical.fixed,"history":logical.history,"input":logical.input.text(),"authority":logical.authority,"fingerprint":logical.fingerprint()}),
+                    &serde_json::json!({"instructions":instructions,"fixed":logical.fixed,"history":logical.history,"input":logical.input.text(),"authority":logical.authority,"fingerprint":logical.fingerprint()}),
                 )?,
             )?;
             requests.push((audit.id.clone(), request));
@@ -94,7 +93,6 @@ async fn main() -> nekos::Result<()> {
                             client,
                             request.task,
                             &request.instructions,
-                            &request.question,
                             &request.context,
                         ),
                     )

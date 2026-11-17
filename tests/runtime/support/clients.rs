@@ -238,7 +238,6 @@ pub(crate) fn prompts_with_audit_count(count: usize) -> StartupFixture {
                 enabled: false,
                 actors: vec!["巧克力".into(), "香草".into()],
                 instructions: "repetition instructions".into(),
-                question: "review repetition".into(),
                 recent_window: 8,
                 focus_window: 4,
                 replay_window: 16,
@@ -253,7 +252,6 @@ pub(crate) fn prompts_with_audit_count(count: usize) -> StartupFixture {
                     } else {
                         nekos::components::review::client::AuditTask::General
                     },
-                    question: format!("question {index}"),
                     history: if index == 0 {
                         nekos::components::context::HistorySelection::Full
                     } else {
@@ -262,13 +260,11 @@ pub(crate) fn prompts_with_audit_count(count: usize) -> StartupFixture {
                 })
                 .collect(),
             verification: nekos::components::review::config::VerificationConfig {
-                question: "verify".into(),
                 instructions: "critic".into(),
                 history: nekos::components::context::HistorySelection::Full,
             },
             revision_continuity: nekos::components::review::config::SingleReviewConfig {
                 instructions: "critic".into(),
-                question: "question 0".into(),
                 history: nekos::components::context::HistorySelection::Full,
             },
         },

@@ -7,10 +7,7 @@ use crate::components::{
 };
 use crate::{
     components::prompt::instructions,
-    config::{
-        Error, Result,
-        files::{self, read},
-    },
+    config::{Error, Result, files},
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -21,7 +18,6 @@ struct RawAudit {
     id: AuditId,
     task: AuditTask,
     instructions_files: Vec<PathBuf>,
-    question_file: PathBuf,
     history_window: HistorySelection,
 }
 
@@ -29,7 +25,6 @@ struct RawAudit {
 #[serde(deny_unknown_fields)]
 struct RawSingleReview {
     instructions_files: Vec<PathBuf>,
-    question_file: PathBuf,
     history_window: HistorySelection,
 }
 
@@ -49,14 +44,12 @@ fn audit(base: &Path, r: RawAudit) -> Result<AuditConfig> {
         id: r.id,
         task: r.task,
         instructions: instructions(base, &r.instructions_files)?,
-        question: read(base, &r.question_file)?,
         history: r.history_window,
     })
 }
 
 fn single_review(base: &Path, r: &RawSingleReview) -> Result<SingleReviewConfig> {
     Ok(SingleReviewConfig {
-        question: read(base, &r.question_file)?,
         instructions: instructions(base, &r.instructions_files)?,
         history: r.history_window,
     })
@@ -65,9 +58,9 @@ fn single_review(base: &Path, r: &RawSingleReview) -> Result<SingleReviewConfig>
 impl ReviewConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 4 {
+        if file.version != 5 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported review config version {}; only v4 is supported",
+                "unsupported review config version {}; only v5 is supported",
                 file.version
             )));
         }
@@ -110,7 +103,6 @@ struct RawRepetition {
     enabled: bool,
     actors: Vec<String>,
     instructions_files: Vec<PathBuf>,
-    question_file: PathBuf,
     recent_window: usize,
     focus_window: usize,
     replay_window: usize,
@@ -122,7 +114,6 @@ impl RawRepetition {
             enabled: self.enabled,
             actors: self.actors,
             instructions: instructions(base, &self.instructions_files)?,
-            question: read(base, &self.question_file)?,
             recent_window: self.recent_window,
             focus_window: self.focus_window,
             replay_window: self.replay_window,

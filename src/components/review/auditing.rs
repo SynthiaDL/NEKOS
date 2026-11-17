@@ -141,10 +141,6 @@ pub(crate) async fn verify<R: StructuredClient>(
             &config.instructions,
             &turn.context.session.player_character,
         ),
-        &crate::components::prompt::render_player_character(
-            &config.question,
-            &turn.context.session.player_character,
-        ),
         context,
     )
     .await

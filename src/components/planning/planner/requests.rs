@@ -354,7 +354,6 @@ impl WorldPlanningSession<'_> {
             logical_context: None,
             name: task.label().into(),
             instructions: instructions.into(),
-            developer_instructions: String::new(),
             input: serde_json::to_string(input)?.into(),
             schema,
             options: CallOptions::default(),
