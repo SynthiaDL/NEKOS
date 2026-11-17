@@ -1,6 +1,8 @@
 # 外生环境多样性（Environment Diversity）设计提案
 
-状态：**已批准并实施**。本文档记录已批准并落地的外生环境多样性（Environment Diversity）设计契约、实验依据与持久化迁移方案；当前生产行为同步维护在 [Drama 规划](drama-designer.md#外生环境多样性environment-diversity)、[配置设计与迁移](configuration.md)、[运行时架构](runtime-architecture.md)、[持久化](persistence.md#v25-外生环境多样性状态)、[正文重复修正](repetition.md) 与 [命令行](cli.md)。
+状态：**已批准并实施**。本文档记录已批准并落地的外生环境多样性（Environment Diversity）设计契约、实验依据与持久化迁移方案；当前生产行为同步维护在 [Drama 规划](../behavior/creative.md#外生环境多样性environment-diversity)、[配置设计与迁移](../architecture/configuration.md)、[运行时架构](../architecture/runtime-architecture.md)、[持久化](../usage/storage-migrations.md#v25-外生环境多样性状态)、[正文重复修正](../behavior/repetition.md) 与 [命令行](../usage/cli.md)。
+
+> 阅读语境：本文作为决策记录保留采用时的需求、替代方案、实验依据和验证限制；下文的“现行”“拟议”“本次”均指该决策形成时，不能将历史方案全文用作当前契约。当前行为以状态说明链接的维护文档为准。
 
 ---
 
@@ -9,8 +11,8 @@
 当前规划与写作管线中的随机性与创作介入全部围绕**角色内生驱动（Endogenous）**展开，缺少**外生世界随机源（Exogenous World Variance）**：
 
 1. **规划层仅覆盖角色侧面、人际取向与内生笑点，不产生外部现场变数**：
-   - [Drama 规划](drama-designer.md) 中的普通选角（`facet`）、角色化（`characterization`）、独立关系取向（`relationships`）、喜剧包袱（`comedy` / `reactive_comedy` / `comedy_escalation`）以及伏笔回收（`setups` / `payoff`）均以角色内部动机、互动关系或前文已发生事件为起点；
-   - [后台规划](runtime-architecture.md)（`background`）只维护离屏 NPC 的位置与行动（`actor/location/action`），不负责天气、街区/场馆客流密度、设施维护实况或现场突发插曲。
+   - [Drama 规划](../behavior/planning-and-casting.md) 中的普通选角（`facet`）、角色化（`characterization`）、独立关系取向（`relationships`）、喜剧包袱（`comedy` / `reactive_comedy` / `comedy_escalation`）以及伏笔回收（`setups` / `payoff`）均以角色内部动机、互动关系或前文已发生事件为起点；
+   - [后台规划](../architecture/runtime-architecture.md)（`background`）只维护离屏 NPC 的位置与行动（`actor/location/action`），不负责天气、街区/场馆客流密度、设施维护实况或现场突发插曲。
 2. **仅靠 Writer 自发创造环境必然发生均值坍缩（Mode Collapse）**：
    - 尽管 Writer 指令允许创造具体刺激与环境变化，但同时受“进入新地点时只补充眼前需要的自然变化，不为安排人物出场而制造新问题”以及多路审校对无据突变的约束，自回归生成在缺乏外部随机对称性破缺时，几乎总是收敛到先验概率最高、最平顺的默认样板间：
      - 工作日开店总是温和有序地迎来普通客流，极少分化出“风和日丽却半天不见客影的慵懒清闲日”或“一开门就撞上集中采购的高密忙碌日”；
@@ -132,12 +134,12 @@
 
 遵守所有业务功能配置独立、无隐藏默认值、无继承回退的约束：
 
-1. **[runtime.toml](../runtime.toml)（升至 `version = 11`）**：
+1. **[runtime.toml](../../runtime.toml)（升至 `version = 11`）**：
    - 在 `[planning]` 下新增两个独立的客户端绑定（即使取值与 `reactive_gate` / `comedy` 相同也显式独立声明）：
      - `[planning.environment_gate]`（推荐：`backend = "antigravity"`, `model = "gemini-4-argon-low"`, `reasoning_effort = "low"`, `thinking = "backend"`）
      - `[planning.environment_design]`（推荐：`backend = "antigravity"`, `model = "gemini-4-argon-low"`, `reasoning_effort = "low"`, `thinking = "backend"`）
    - 当 `drama_designer.enabled = false` 或 `event_designer.environment.enabled = false` 时，启动仍完整校验 `planning.toml` 字段与指令文件存在性，但**不检查、不装配** `environment_gate` 与 `environment_design` 的客户端及凭据；启用时在 `StartupConfig::check` 与 `Orchestrator::new` 一次完成绑定校验与准备。
-2. **[planning.toml](../planning.toml)（升至 `version = 8`）**：
+2. **[planning.toml](../../planning.toml)（升至 `version = 8`）**：
    - `[planner.instructions_files]` 新增 `environment_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/environment-gate.md"]`；
    - `[planner.input_windows]` 新增 `environment_gate = 8`；
    - `[drama_designer.event_designer.environment]` 独立显式声明全部策略参数（所有字段必填，启用 `deny_unknown_fields`）：

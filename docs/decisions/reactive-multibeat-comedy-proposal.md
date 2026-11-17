@@ -1,6 +1,10 @@
 # 反应式吐槽入口与多拍连续回加码机制提案
 
-状态：**已批准并实施**。本文档中的拟议架构、配置契约、状态迁移与验证要求已落地；其中部分契约（`ComedyOpening` 的 `mode` / `key_line` / 可选 `foil_or_ally`、`WriterBrief` 剥离 `comic_mechanism` 与 `closing_beat`、`reactive_comedy.candidate_count = 1` 以及移除 `reactive_comedy` 机械冷却 `cooldown_turns` / `reactive_cooldown_remaining`）已由 [双模态喜剧节拍与跨阶段输入投影去重提案](comedy-climax-and-projection-proposal.md)（`v26`）进一步更新。当前已实施的生产契约详见 [Drama 规划](drama-designer.md#facet-喜剧机会)、[配置设计与迁移](configuration.md)、[持久化](persistence.md#v26-双模态喜剧节拍与反应式冷却移除)、[正文重复修正](repetition.md) 与 [命令行](cli.md)。
+状态：**已批准并实施**。本文档中的拟议架构、配置契约、状态迁移与验证要求已落地；其中部分契约（`ComedyOpening` 的 `mode` / `key_line` / 可选 `foil_or_ally`、`WriterBrief` 剥离 `comic_mechanism` 与 `closing_beat`、`reactive_comedy.candidate_count = 1` 以及移除 `reactive_comedy` 机械冷却 `cooldown_turns` / `reactive_cooldown_remaining`）已由 [双模态喜剧节拍与跨阶段输入投影去重提案](comedy-climax-and-projection-proposal.md)（`v26`）进一步更新。当前已实施的生产契约详见 [Drama 规划](../behavior/creative.md#facet-喜剧机会)、[配置设计与迁移](../architecture/configuration.md)、[持久化](../usage/storage-migrations.md#v26-双模态喜剧节拍与反应式冷却移除)、[正文重复修正](../behavior/repetition.md) 与 [命令行](../usage/cli.md)。
+
+> 阅读语境：本文作为决策记录保留采用时的需求、替代方案、实验依据和验证限制；下文的“现行”“拟议”“本次”均指该决策形成时，不能将历史方案全文用作当前契约。当前行为以状态说明链接的维护文档为准。
+>
+> 后续替代关系见上方状态说明及 [双模态喜剧节拍](comedy-climax-and-projection-proposal.md)；下文涉及旧冷却和旧字段的设计、参数与验证要求保留为采用时语境。
 
 ---
 
@@ -9,10 +13,10 @@
 在 [结构化喜剧包袱核、侧面喜剧资格与泛化对象解锁提案](comedy-beat-proposal.md)（v23）落地后，单拍侧面喜剧的首轮包袱结构、侧面资格过滤与泛化对象解锁已就位，但日常群像轻喜剧仍有两类核心形态无法被现行机制稳定覆盖：
 
 1. **无新方向回合（`dirs=[]`）缺乏反应式吐槽入口（需演进规则 1）**：
-   - **现行规则**：[Drama 规划](drama-designer.md#facet-喜剧机会) 仅在本轮普通选角新安装 `Direction` 且抽中 `facet_comedy` 时触发喜剧规划。
+   - **现行规则**：[Drama 规划](../behavior/creative.md#facet-喜剧机会) 仅在本轮普通选角新安装 `Direction` 且抽中 `facet_comedy` 时触发喜剧规划。
    - **实证缺口**：统计近期 3 个完整会话共 69 个已提交回合，**80.8%–85.0%（57/69 轮）未安装新方向（`dirs=[]`）**，且常连续 8–14 轮无新方向。当玩家在这些回合输入双关谐音、口误、甩锅辩解、荒诞提议（如“晚上锁死大门”）或现场出现鲜明反差细节（如看水族馆小章鱼联想到章鱼烧尺寸）时，规划层完全静默，只能碰运气依赖 Writer 自发接梗，既无结构化反差支点，也无法通过提案引用接受审校约束。
 2. **跨轮连续回在 `T+1` 发生喜剧阶梯断层（需演进规则 2）**：
-   - **现行规则**：`Direction` 在第 `T` 轮被演出后，于 `T+1` 边界由 `DirectionReview` 立即判定为 `Completed` 并移入 `ended`（以释放 `max_direction_actors` 与角色独占 `occupancy`）；后续仅由 `ActualEvent` 保存客观事项（`matter`）与具体未回应请求（`unresolved`）。同时 [正文重复修正](repetition.md) 的 `RepetitionView` 仅投影当轮 `Direction`、独立关系取向与未提交提案，不包含跨轮连续笑点语义。
+   - **现行规则**：`Direction` 在第 `T` 轮被演出后，于 `T+1` 边界由 `DirectionReview` 立即判定为 `Completed` 并移入 `ended`（以释放 `max_direction_actors` 与角色独占 `occupancy`）；后续仅由 `ActualEvent` 保存客观事项（`matter`）与具体未回应请求（`unresolved`）。同时 [正文重复修正](../behavior/repetition.md) 的 `RepetitionView` 仅投影当轮 `Direction`、独立关系取向与未提交提案，不包含跨轮连续笑点语义。
    - **实证缺口**：多拍连续回（如“晚上锁门抓门哭泣步步升级”“回转寿司要求亲手喂到空盘叠成小山”“时雨兄控警戒区层层加码”）的笑点生命力在于**每一拍顺着玩家的新反应把同一荒唐规则往更离谱但自洽的方向推高一档，并在高潮处干净落袋**。仅剩客观 `ActualEvent` 时，Writer 在 `T+1` / `T+2` 极易提前说漏底牌、原地复读上一拍句式或直接散场跑题；若强行引导跨轮围绕同一笑点加码，又缺少 `RepetitionView` 对“阶梯升级 vs 原地踏步”的显式区分。
 
 ---
@@ -103,29 +107,29 @@
 ### 3.3 Writer 投影、后置审校打回与 `RepetitionView` 阶梯保护
 
 1. **`WriterBrief` 只读投影（隔离内部计数）**：
-   - 在 [src/components/planning/drama/brief.rs](../src/components/planning/drama/brief.rs) 的 `WriterBrief` 新增可选字段 `comedy_beat: Option<ComedyBeatBrief<'a>>`，仅在当轮存在未绑定 `Direction` 的独立喜剧提案（`ReactiveComedy` 或 `ComedyEscalation`）时填充：
+   - 在 [src/components/planning/drama/brief.rs](../../src/components/planning/drama/brief.rs) 的 `WriterBrief` 新增可选字段 `comedy_beat: Option<ComedyBeatBrief<'a>>`，仅在当轮存在未绑定 `Direction` 的独立喜剧提案（`ReactiveComedy` 或 `ComedyEscalation`）时填充：
      - 携带 `kind`（`reactive` | `escalation`）、`closing_beat: bool`（单拍 `ReactiveComedy` 为无 `gag_premise` 时或 `ComedyEscalation` 选 `Resolve` 时为 `true`）及 `ComedyOpening` 展示字段（`setup`、`comic_mechanism`、`foil_or_ally`、`sample_line`、`new_details`、`actors`、`unresolved`）；
      - **不向 Writer 暴露** `soft_beats`、`hard_max_beats`、`current_beat` 或 `gag_premise` 账本字段。当 `closing_beat == true` 时，Writer 契约要求在当拍完成笑点收尾并自然交还现场日常，不再留下拉扯尾巴。
 2. **提案目录与后置审校精确打回（`ProposalCatalog` & `proposal_rejections`）**：
-   - [src/components/planning/proposals.rs](../src/components/planning/proposals.rs) 的 `ProposalKind` 与 `ProposalContent` 新增 `ReactiveComedy`（引用格式 `reactive_comedy:<id>:turn-<n>`）与 `ComedyEscalation`（引用格式 `comedy_escalation:<gag_id>:turn-<n>`）。
+   - [src/components/planning/proposals.rs](../../src/components/planning/proposals.rs) 的 `ProposalKind` 与 `ProposalContent` 新增 `ReactiveComedy`（引用格式 `reactive_comedy:<id>:turn-<n>`）与 `ComedyEscalation`（引用格式 `comedy_escalation:<gag_id>:turn-<n>`）。
    - 当 `comedy_review_enabled == true` 时，`SelectedOpening` 对 `FacetComedy`、`ReactiveComedy`、`ComedyEscalation` 统一走前置 `comedy_review` / `comedy_revision`；生产默认 `comedy_review_enabled = false` 时跳过前置串行审校，统一由初稿后的五路并行 `audits` 与 `verification` 把关。
    - 一旦任一审校通过 `proposal_rejections` 打回该引用，`DramaState::reject_proposals` 立即清空 `creative.selected_comedy_beat = None`（使同轮 `RevisionWriter` 输入移除该错误包袱并收到错误前提说明）：
      - 若被打回的是本轮新建 `Proposed` `RunningGag` 的首拍，同步清除该 `Proposed` `RunningGag` 且不触发反应式冷却；
      - 若被打回的是 `ComedyEscalation` 且 `scope` 为 `RejectionScope::FuturePlan`，同步将该 `RunningGag` 置为 `Dropped` 归档。
 3. **`RepetitionView` 连续回阶梯保护**：
-   - [src/components/planning/output.rs](../src/components/planning/output.rs) 的 `RepetitionView` 新增只读字段 `#[serde(skip_serializing_if = "Option::is_none")] pub active_running_gag: Option<RunningGagRepetitionView<'a>>`（暴露 `id`、`premise`、`actors`、`next_beat`、`closing_beat` 与 `prior_beats`），并将 `ReactiveComedy` 与 `ComedyEscalation` 纳入 `pending_opening_references()`，允许 `editable_scope = revise_uncommitted_opening` 在必要时局部修剪未提交包袱的重复措辞。
-   - 同步更新 [prompts/review/repetition.md](../prompts/review/repetition.md)：明确当 `active_running_gag` 存在时，**围绕同一核心前提顺接 `current_input` 做出的阶梯加码（新增荒唐条件、提高赌注、同伴进一步当真配合）或收束顶格受保护**，不得仅因延续同一搞笑主题判为 `recent` 作用集中或 `continue_committed_event_only`；但若正文未顺接玩家新输入、仅原地复述 `prior_beats` 已用过的同一句式与笑点而无实质推进，仍可正常发出局部软调整。
+   - [src/components/planning/output.rs](../../src/components/planning/output.rs) 的 `RepetitionView` 新增只读字段 `#[serde(skip_serializing_if = "Option::is_none")] pub active_running_gag: Option<RunningGagRepetitionView<'a>>`（暴露 `id`、`premise`、`actors`、`next_beat`、`closing_beat` 与 `prior_beats`），并将 `ReactiveComedy` 与 `ComedyEscalation` 纳入 `pending_opening_references()`，允许 `editable_scope = revise_uncommitted_opening` 在必要时局部修剪未提交包袱的重复措辞。
+   - 同步更新 [prompts/review/repetition.md](../../prompts/review/repetition.md)：明确当 `active_running_gag` 存在时，**围绕同一核心前提顺接 `current_input` 做出的阶梯加码（新增荒唐条件、提高赌注、同伴进一步当真配合）或收束顶格受保护**，不得仅因延续同一搞笑主题判为 `recent` 作用集中或 `continue_committed_event_only`；但若正文未顺接玩家新输入、仅原地复述 `prior_beats` 已用过的同一句式与笑点而无实质推进，仍可正常发出局部软调整。
 
 ### 3.4 全显式独立配置契约（`runtime v7 -> v8`、`planning v6 -> v7`）
 
 严格遵循显式配置独立性原则，三项新增规划能力各自拥有独立配置表、独立指令列表、独立窗口与独立客户端模型绑定，**不继承 `comedy` 或其他任务配置，不在生产配置反序列化类型上使用 `Default` 或 `#[serde(default)]`**：
 
-1. **[runtime.toml](../runtime.toml)（升至 `version = 8`）新增独立模型绑定**：
+1. **[runtime.toml](../../runtime.toml)（升至 `version = 8`）新增独立模型绑定**：
    - `[planning.reactive_gate]`：`backend = "antigravity"`, `model = "gemini-4-argon-low"`, `reasoning_effort = "low"`, `thinking = "backend"`
    - `[planning.reactive_comedy]`：`backend = "antigravity"`, `model = "gemini-4-argon-low"`, `reasoning_effort = "low"`, `thinking = "backend"`
    - `[planning.comedy_escalation]`：`backend = "antigravity"`, `model = "gemini-4-argon-low"`, `reasoning_effort = "low"`, `thinking = "backend"`
    - 禁用装配规则：当 `drama_designer.enabled = false` 或 `reactive_comedy.enabled = false` 时，不装配 `reactive_gate` 与 `reactive_comedy` 客户端；当 `drama_designer.enabled = false` 或 `comedy_escalation.enabled = false` 时，不装配 `comedy_escalation` 客户端；配置文件中的完整字段与静态校验在禁用态仍保留。
-2. **[planning.toml](../planning.toml)（升至 `version = 7`）新增显式配置**：
+2. **[planning.toml](../../planning.toml)（升至 `version = 7`）新增显式配置**：
    - `[planner.instructions_files]` 新增 `reactive_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/reactive-gate.md"]`。
    - `[planner.input_windows]` 新增 `reactive_gate = 4`。
    - `[drama_designer.event_designer.reactive_comedy]`（独立结构体 `ReactiveComedyConfig`，`#[serde(deny_unknown_fields)]`）：
@@ -149,7 +153,7 @@
 ### 3.5 存档版本迁移（`v23 -> v24`）与 CLI 可观察性
 
 1. **持久化状态迁移（`PlanningState` `v23 -> v24`）**：
-   - [src/components/planning/persistence.rs](../src/components/planning/persistence.rs) 与 [src/components/planning/state/migrate.rs](../src/components/planning/state/migrate.rs) 将 `PlanningState::VERSION` 升至 **24**，保留 `v16..=v23 -> v24` 的读取边界链式迁移（`v15` 及更早继续拒绝）：
+   - [src/components/planning/persistence.rs](../../src/components/planning/persistence.rs) 与 [src/components/planning/state/migrate.rs](../../src/components/planning/state/migrate.rs) 将 `PlanningState::VERSION` 升至 **24**，保留 `v16..=v23 -> v24` 的读取边界链式迁移（`v15` 及更早继续拒绝）：
      - `v23 -> v24` 为 `drama.creative` 显式补齐初始空状态：`reactive_cooldown_remaining = 0`、`selected_comedy_beat = null`、`running_gag = null`、`ended_running_gags = []`，完整保留既有方向、实际事件、伏笔、角色化与提案拒绝记录；
      - 当前 `v24` 反序列化严格校验字段完整性（`selected_comedy_beat`、`running_gag` 内部枚举与字段一致性通过 `TryFrom` 校验，拒绝残缺或矛盾快照），不原地改写 SQLite 历史提交行。
 2. **全链路可观察性与 CLI `:debug` 支持**：
@@ -172,11 +176,11 @@
 
 | 模块 / 范围 | 具体修改内容 |
 | --- | --- |
-| 配置契约与启动装配 | `runtime.toml`（v8）与 `planning.toml`（v7）；[src/config/](../src/config/)、[src/components/planning/config/](../src/components/planning/config/) 与 [src/orchestrator/clients.rs](../src/orchestrator/clients.rs) 新增 `PlanningTask::{ReactiveGate, ReactiveComedy, ComedyEscalation}` 的独立配置校验与按需客户端装配。 |
-| 识别、选角优先级与 `RunningGag` 状态机 | [src/components/planning/recognition.rs](../src/components/planning/recognition.rs) 与 [src/orchestrator/planning.rs](../src/orchestrator/planning.rs) 并发调度 `ReactiveGate`；[events.rs](../src/components/planning/drama/events.rs) 新增 `RunningGag`、`SelectedComedyBeat` 及 `FactReview.running_gag` 核验流转；[advance.rs](../src/components/planning/drama/advance.rs) 实施四级互斥 `CreativeTarget` 优先级与环境退场规则。 |
-| Creative 规划与动态 Schema | [creative.rs](../src/components/planning/creative.rs) 与 [designer.rs](../src/components/planning/designer.rs) 实现 `ReactiveComedy` 候选去重抽样、`FacetComedy` 多拍立项约束（禁止纯 `SingleBeat` 立项），以及 `ComedyEscalation` 基于 `(next_beat, soft_beats, hard_max_beats, current_input)` 的动态 `allowed_decisions` Schema 约束。 |
-| Writer 投影、提案打回与重复修正 | [brief.rs](../src/components/planning/drama/brief.rs) 投影只读 `comedy_beat`；[proposals.rs](../src/components/planning/proposals.rs) 支持 `ReactiveComedy` / `ComedyEscalation` 引用与打回清理；[output.rs](../src/components/planning/output.rs) 与 [repetition.rs](../src/components/review/repetition.rs) 投影 `active_running_gag`。 |
-| 存档迁移、CLI、Prompt 与维护文档 | [persistence.rs](../src/components/planning/persistence.rs) 与 [state/migrate.rs](../src/components/planning/state/migrate.rs) 升级 `v23 -> v24`；更新 `:debug config`、`:debug drama`、`:debug attempt`；新增 `prompts/planning/{reactive-gate,reactive-comedy,comedy-escalation}.md` 并同步 `events.md`、`comedy.md`、两份 Writer Prompt 与 `repetition-instructions.md`；同步更新 `tools/`、`tests/` 及 [drama-designer.md](drama-designer.md)、[configuration.md](configuration.md)、[persistence.md](persistence.md)、[repetition.md](repetition.md)、[cli.md](cli.md)、[runtime-architecture.md](runtime-architecture.md)。 |
+| 配置契约与启动装配 | `runtime.toml`（v8）与 `planning.toml`（v7）；[src/config/](../../src/config)、[src/components/planning/config/](../../src/components/planning/config) 与 [src/orchestrator/clients.rs](../../src/orchestrator/clients.rs) 新增 `PlanningTask::{ReactiveGate, ReactiveComedy, ComedyEscalation}` 的独立配置校验与按需客户端装配。 |
+| 识别、选角优先级与 `RunningGag` 状态机 | [src/components/planning/recognition.rs](../../src/components/planning/recognition.rs) 与 [src/orchestrator/planning.rs](../../src/orchestrator/planning.rs) 并发调度 `ReactiveGate`；[events.rs](../../src/components/planning/drama/events.rs) 新增 `RunningGag`、`SelectedComedyBeat` 及 `FactReview.running_gag` 核验流转；[advance.rs](../../src/components/planning/drama/advance.rs) 实施四级互斥 `CreativeTarget` 优先级与环境退场规则。 |
+| Creative 规划与动态 Schema | [creative.rs](../../src/components/planning/creative.rs) 与 [designer.rs](../../src/components/planning/designer.rs) 实现 `ReactiveComedy` 候选去重抽样、`FacetComedy` 多拍立项约束（禁止纯 `SingleBeat` 立项），以及 `ComedyEscalation` 基于 `(next_beat, soft_beats, hard_max_beats, current_input)` 的动态 `allowed_decisions` Schema 约束。 |
+| Writer 投影、提案打回与重复修正 | [brief.rs](../../src/components/planning/drama/brief.rs) 投影只读 `comedy_beat`；[proposals.rs](../../src/components/planning/proposals.rs) 支持 `ReactiveComedy` / `ComedyEscalation` 引用与打回清理；[output.rs](../../src/components/planning/output.rs) 与 [repetition.rs](../../src/components/review/repetition.rs) 投影 `active_running_gag`。 |
+| 存档迁移、CLI、Prompt 与维护文档 | [persistence.rs](../../src/components/planning/persistence.rs) 与 [state/migrate.rs](../../src/components/planning/state/migrate.rs) 升级 `v23 -> v24`；更新 `:debug config`、`:debug drama`、`:debug attempt`；新增 `prompts/planning/{reactive-gate,reactive-comedy,comedy-escalation}.md` 并同步 `events.md`、`comedy.md`、两份 Writer Prompt 与 `repetition-instructions.md`；同步更新 `tools/`、`tests/` 及 [drama-designer.md](../behavior/planning-and-casting.md)、[configuration.md](../architecture/configuration.md)、[persistence.md](../architecture/persistence.md)、[repetition.md](../behavior/repetition.md)、[cli.md](../usage/cli.md)、[runtime-architecture.md](../architecture/runtime-architecture.md)。 |
 
 ### 验证要求
 

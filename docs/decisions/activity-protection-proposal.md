@@ -1,6 +1,8 @@
 # 活动保护与方向记账简化提案
 
-状态：用户已批准并实现。当前规则见 [Drama 规划](drama-designer.md)、[配置](configuration.md)及[持久化](persistence.md)；本文保留变更需要、取舍与验证范围。
+状态：用户已批准并实现。当前规则见 [Drama 规划](../behavior/planning-and-casting.md)、[配置](../architecture/configuration.md)及[持久化](../architecture/persistence.md)；本文保留变更需要、取舍与验证范围。
+
+> 阅读语境：本文作为决策记录保留采用时的需求、替代方案、实验依据和验证限制；下文的“现行”“拟议”“本次”均指该决策形成时，不能将历史方案全文用作当前契约。当前行为以状态说明链接的维护文档为准。
 
 ## 问题与范围
 

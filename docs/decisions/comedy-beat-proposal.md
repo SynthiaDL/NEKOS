@@ -1,6 +1,10 @@
 # 结构化喜剧包袱核、侧面喜剧资格与泛化对象解锁提案
 
-状态：**已批准并实施**。当前契约维护在 [Drama 规划](drama-designer.md#facet-喜剧机会)、[配置设计与迁移](configuration.md)、[持久化](persistence.md#v23-结构化喜剧包袱核与旧-opening-清理) 与 [命令行](cli.md)；以下保留采用时的动因、依据、变更范围与验证要求。
+状态：**已批准并实施**。当前契约维护在 [Drama 规划](../behavior/creative.md#facet-喜剧机会)、[配置设计与迁移](../architecture/configuration.md)、[持久化](../usage/storage-migrations.md#v23-结构化喜剧包袱核与旧-opening-清理) 与 [命令行](../usage/cli.md)；以下保留采用时的动因、依据、变更范围与验证要求。
+
+> 阅读语境：本文作为决策记录保留采用时的需求、替代方案、实验依据和验证限制；下文的“现行”“拟议”“本次”均指该决策形成时，不能将历史方案全文用作当前契约。当前行为以状态说明链接的维护文档为准。
+>
+> 本文当时排除的反应式入口与多拍机制后来已由 [反应式与多拍连续回](reactive-multibeat-comedy-proposal.md) 采用；单拍包袱核及输入投影随后由 [双模态喜剧节拍](comedy-climax-and-projection-proposal.md) 更新。
 
 本次提案仅覆盖已完成离线实测验证的四项核心改动，**不包含“玩家输入触发的反应式吐槽入口”与“多拍连续回加码机制”**（这两项需后续另行实验评估，不在本次范围内）。
 
@@ -8,7 +12,7 @@
 
 ## 1. 需修订的现行规则与具体痛点
 
-现行 [Drama 规划](drama-designer.md#facet-喜剧机会) 与生产配置包含以下设计约束，在实际运行与受控重放中暴露出四处耦合瓶颈：
+现行 [Drama 规划](../behavior/creative.md#facet-喜剧机会) 与生产配置包含以下设计约束，在实际运行与受控重放中暴露出四处耦合瓶颈：
 
 1. **半截引子载荷约束（需修订规则 1）**：现行规则要求 `comedy` 与 `payoff` 共用 `Opening { beginning, new_details, actors, selection_actors, unresolved }` 载荷，`beginning` 仅提供至多 80 字的起手引子，明确禁止包含后续反应链或接招落点（“共享 `Opening` 内容载荷保持不变……没有采用完整反应链”）。
    - **实际不足**：日常群像轻喜剧（如一本正经的歪理升级、同伴冷面拆穿、双子顺竿爬合流、老实人当真配合）的笑点恰恰成立在“起手错位 → 搭档接招/反杀”的互动关系中。仅给半截起手动作时，规划端退化为摔跤、听岔、举错物件等干瘪由头，正文端缺乏反差支点，难以形成鲜明包袱。
@@ -59,19 +63,19 @@
    - `PlanningTask::ComedyRevision` 仍严格要求返回恰好 `1` 条候选，且保持 `actors` 与 `selection_actors` 集合不变。
    - `Payoff` 的候选验收规则保持现状不变。
 3. **Prompt 同步**：
-   - 更新 [prompts/planning/comedy.md](../prompts/planning/comedy.md)：定义单拍喜剧闭环（`setup` / `comic_mechanism` / `foil_or_ally` / `sample_line`）、机制多样性要求、禁止现代职场/理工/学术黑话与喝水喷茶套路、保护玩家边界与既有事实，不捏造未发生前史。
-   - 同步更新 [prompts/planning/comedy-review.md](../prompts/planning/comedy-review.md) 与 [prompts/planning/comedy-revision.md](../prompts/planning/comedy-revision.md) 以匹配 `selected_opening: ComedyOpening` 字段语义（删除旧“最多 80 字引子且不写反应链”描述，保留仅审行动因果衔接与人物/玩家边界、不给笑点打分的职责）。
-   - 同步更新 [prompts/nekopara-background-writer.md](../prompts/nekopara-background-writer.md) 与 [prompts/nekopara-revision-writer.md](../prompts/nekopara-revision-writer.md) 中对 `directions_by_actor[].opening` 的说明：明确它是可选的当拍喜剧包袱核提案，采用时围绕其具体由头、反差机制与接招方向自然成文，`sample_line` 可化用而不必死板照抄，与事实、人设或玩家输入冲突时优先服从事实与玩家边界，必要时调整或放弃。
+   - 更新 [prompts/planning/comedy.md](../../prompts/planning/comedy.md)：定义单拍喜剧闭环（`setup` / `comic_mechanism` / `foil_or_ally` / `sample_line`）、机制多样性要求、禁止现代职场/理工/学术黑话与喝水喷茶套路、保护玩家边界与既有事实，不捏造未发生前史。
+   - 同步更新 [prompts/planning/comedy-review.md](../../prompts/planning/comedy-review.md) 与 [prompts/planning/comedy-revision.md](../../prompts/planning/comedy-revision.md) 以匹配 `selected_opening: ComedyOpening` 字段语义（删除旧“最多 80 字引子且不写反应链”描述，保留仅审行动因果衔接与人物/玩家边界、不给笑点打分的职责）。
+   - 同步更新 [prompts/nekopara-background-writer.md](../../prompts/nekopara-background-writer.md) 与 [prompts/nekopara-revision-writer.md](../../prompts/nekopara-revision-writer.md) 中对 `directions_by_actor[].opening` 的说明：明确它是可选的当拍喜剧包袱核提案，采用时围绕其具体由头、反差机制与接招方向自然成文，`sample_line` 可化用而不必死板照抄，与事实、人设或玩家输入冲突时优先服从事实与玩家边界，必要时调整或放弃。
 
 ### 3.2 侧面目录显式声明喜剧资格（`Facet.comedy_eligible`）
 
 1. **显式目录契约（无隐式默认值）**：
-   - 在 [src/components/planning/drama/mod.rs](../src/components/planning/drama/mod.rs) 的 `Facet` 结构体新增必填字段 `pub comedy_eligible: bool`（不加 `#[serde(default)]`）。
+   - 在 [src/components/planning/drama/mod.rs](../../src/components/planning/drama/mod.rs) 的 `Facet` 结构体新增必填字段 `pub comedy_eligible: bool`（不加 `#[serde(default)]`）。
    - `SelectedFacet`（持久化于已安装 `Selection` 并投影给 Writer/Review）**不携带**该抽样门控布尔值，避免向生成/审校模型泄漏内部抽签开关。
    - `FacetComedyDraws::prepare` 接收来自目录的侧面喜剧资格：
      - 当 `!config.enabled` 或 `!comedy_eligible` 时，**不生成随机数**（`roll: None, requested: false`），并在逐项 `FacetComedyDraw` 诊断中显式记录 `eligible: bool`。
      - 仅当 `config.enabled && comedy_eligible` 时，按既有独立标签 `facet-comedy-v1` 与 `(seed, actor, facet_id)` 抽取 `[0, 1)` 随机值并与 `probability` 比较。
-2. **[prompts/drama-facets.json](../prompts/drama-facets.json) 全量 41 个侧面的显式配置清单**：
+2. **[prompts/drama-facets.json](../../prompts/drama-facets.json) 全量 41 个侧面的显式配置清单**：
    - **`comedy_eligible = true`（23 项，涵盖好奇探索、冷面吐槽、偏好争取、调侃较劲、得意邀功、怕黑逞强、玩心整活、兄控打趣、异文化认真请教、护食讨食与追弄小物件）**：
      - 巧克力：`chocola_1`、`chocola_2`、`chocola_3`
      - 香草：`vanilla_humor`、`vanilla_preference`、`vanilla_2`
@@ -111,10 +115,10 @@
 
 ### 3.4 显式配置调整与后置审校衔接
 
-1. **[runtime.toml](../runtime.toml) 模型绑定**：
+1. **[runtime.toml](../../runtime.toml) 模型绑定**：
    - `[planning.comedy]` 显式切换为 `backend = "antigravity"`、`model = "gemini-4-argon-low"`、`reasoning_effort = "low"`、`thinking = "backend"`。
    - `[planning.comedy_revision]` 独立显式更新为同一能力档位（`antigravity:gemini-4-argon-low`、`reasoning_effort = "low"`、`thinking = "backend"`），保证未来或测试显式开启 `comedy_review_enabled = true` 时返修能力匹配，不因共享继承耦合配置。
-2. **[planning.toml](../planning.toml) 参数调整**：
+2. **[planning.toml](../../planning.toml) 参数调整**：
    - `[drama_designer.event_designer]` 中设置 `comedy_review_enabled = false`。
    - `[drama_designer.event_designer.comedy]` 中设置 `candidate_count = 3`（`facet_comedy.probability = 0.25`、`setups.candidate_count = 5`、`payoff.candidate_count = 5` 保持各自独立显式值不变）。
 3. **关闭前置 `comedy_review` 后的两道既有安全阀**：
@@ -138,13 +142,13 @@
 
 | 模块 / 范围 | 具体修改内容 |
 | --- | --- |
-| 侧面目录与配置校验 | [src/components/planning/drama/mod.rs](../src/components/planning/drama/mod.rs) `Facet` 增加必填 `comedy_eligible: bool`；[prompts/drama-facets.json](../prompts/drama-facets.json) 全量 41 条侧面显式补齐该字段；同步更新测试及工具中的 `Facet` 构造。 |
-| 选角、喜剧抽签与泛化对象解锁 | [src/components/planning/drama/realization.rs](../src/components/planning/drama/realization.rs) `PreparedSlot` 携带 `target: Target`；[src/components/planning/drama/casting.rs](../src/components/planning/drama/casting.rs)、[advance.rs](../src/components/planning/drama/advance.rs) 与 [session.rs](../src/components/planning/planner/session.rs) 在 `allow_event_design && payoff.is_none()` 时于 `install()` 前完成 `FacetComedyDraws::prepare` 及泛化池无角色化 slot 的 `Relationship::Solo` 解锁，并将抽签结果直接传递给 [creative.rs](../src/components/planning/creative.rs)。 |
-| `ComedyOpening` 契约与提案归档 | [src/components/planning/drama/events.rs](../src/components/planning/drama/events.rs) 定义 `ComedyOpening` 与 `ComedyOpenings`；[designer.rs](../src/components/planning/designer.rs) 支持 `Comedy` 返回 `0..=candidate_count` 条候选并按 `setup` 去重；更新 [brief.rs](../src/components/planning/drama/brief.rs)、[proposals.rs](../src/components/planning/proposals.rs) 与 [creative.rs](../src/components/planning/creative.rs)，保持 `Payoff` 继续使用 `Opening`。 |
-| 存档版本迁移（v22 → v23） | [src/components/planning/persistence.rs](../src/components/planning/persistence.rs) 与 [state/migrate.rs](../src/components/planning/state/migrate.rs) 将规划状态升至 **v23**（v16–v22 在读取边界链式迁入，v15 及更早继续拒绝）：清除旧快照 `drama.directions[].opening` 与 `drama.ended[].direction.opening` 中的旧版半截 `Opening` 载荷（置 `null`，完整保留方向 `core`、人物、侧面、角色化、证据与退出记录），移除 `drama.creative.proposal_rejections` 中仅针对旧版 `kind == "opening"` 的历史归档条目（完整保留所有 `setup` / `payoff` 否决记录、实际事件与伏笔）。领域类型只保留当前 v23 字段，不捏造虚假包袱字段，也不原地批量改写用户 SQLite 数据库。 |
-| Prompt 与生产配置 | 更新 [prompts/planning/comedy.md](../prompts/planning/comedy.md)、[comedy-review.md](../prompts/planning/comedy-review.md)、[comedy-revision.md](../prompts/planning/comedy-revision.md)、[nekopara-background-writer.md](../prompts/nekopara-background-writer.md)、[nekopara-revision-writer.md](../prompts/nekopara-revision-writer.md)；更新 [runtime.toml](../runtime.toml) 与 [planning.toml](../planning.toml)。 |
-| CLI 调试自省与可观察性 | [src/cli/repl/drama_debug.rs](../src/cli/repl/drama_debug.rs) 增加 `ComedyOpening` 字段（触发由头、喜剧机制、接招/帮腔、参考台词）与 `FacetComedyDraw.eligible`（具备喜剧资格）的中文可读标签，并在 `:debug drama` 当前创作方向摘要中展示待展开的喜剧包袱核摘要；[src/cli/repl/terminal.rs](../src/cli/repl/terminal.rs) 与 [src/orchestrator/mod.rs](../src/orchestrator/mod.rs) 的 `:debug config` 暴露 `facet_comedy` 开关/概率、具备喜剧资格的侧面数、`comedy.candidate_count` 及 `comedy_review_enabled` 状态。 |
-| 实验工具、Fixture 与文档 | 同步迁移 [tools/src/designer.rs](../tools/src/designer.rs)、[tools/src/bin/comedy_latency_probe.rs](../tools/src/bin/comedy_latency_probe.rs)、`tests/fixtures/drama-comedy-input.json` 及工作区集成测试；实施时同步更新 [docs/drama-designer.md](drama-designer.md)、[docs/configuration.md](configuration.md)、[docs/persistence.md](persistence.md)、[docs/cli.md](cli.md)、[docs/README.md](README.md)，并将本提案状态更新为“已批准并实施”。 |
+| 侧面目录与配置校验 | [src/components/planning/drama/mod.rs](../../src/components/planning/drama/mod.rs) `Facet` 增加必填 `comedy_eligible: bool`；[prompts/drama-facets.json](../../prompts/drama-facets.json) 全量 41 条侧面显式补齐该字段；同步更新测试及工具中的 `Facet` 构造。 |
+| 选角、喜剧抽签与泛化对象解锁 | [src/components/planning/drama/realization.rs](../../src/components/planning/drama/realization.rs) `PreparedSlot` 携带 `target: Target`；[src/components/planning/drama/casting.rs](../../src/components/planning/drama/casting.rs)、[advance.rs](../../src/components/planning/drama/advance.rs) 与 [session.rs](../../src/components/planning/planner/session.rs) 在 `allow_event_design && payoff.is_none()` 时于 `install()` 前完成 `FacetComedyDraws::prepare` 及泛化池无角色化 slot 的 `Relationship::Solo` 解锁，并将抽签结果直接传递给 [creative.rs](../../src/components/planning/creative.rs)。 |
+| `ComedyOpening` 契约与提案归档 | [src/components/planning/drama/events.rs](../../src/components/planning/drama/events.rs) 定义 `ComedyOpening` 与 `ComedyOpenings`；[designer.rs](../../src/components/planning/designer.rs) 支持 `Comedy` 返回 `0..=candidate_count` 条候选并按 `setup` 去重；更新 [brief.rs](../../src/components/planning/drama/brief.rs)、[proposals.rs](../../src/components/planning/proposals.rs) 与 [creative.rs](../../src/components/planning/creative.rs)，保持 `Payoff` 继续使用 `Opening`。 |
+| 存档版本迁移（v22 → v23） | [src/components/planning/persistence.rs](../../src/components/planning/persistence.rs) 与 [state/migrate.rs](../../src/components/planning/state/migrate.rs) 将规划状态升至 **v23**（v16–v22 在读取边界链式迁入，v15 及更早继续拒绝）：清除旧快照 `drama.directions[].opening` 与 `drama.ended[].direction.opening` 中的旧版半截 `Opening` 载荷（置 `null`，完整保留方向 `core`、人物、侧面、角色化、证据与退出记录），移除 `drama.creative.proposal_rejections` 中仅针对旧版 `kind == "opening"` 的历史归档条目（完整保留所有 `setup` / `payoff` 否决记录、实际事件与伏笔）。领域类型只保留当前 v23 字段，不捏造虚假包袱字段，也不原地批量改写用户 SQLite 数据库。 |
+| Prompt 与生产配置 | 更新 [prompts/planning/comedy.md](../../prompts/planning/comedy.md)、[comedy-review.md](../../prompts/planning/comedy-review.md)、[comedy-revision.md](../../prompts/planning/comedy-revision.md)、[nekopara-background-writer.md](../../prompts/nekopara-background-writer.md)、[nekopara-revision-writer.md](../../prompts/nekopara-revision-writer.md)；更新 [runtime.toml](../../runtime.toml) 与 [planning.toml](../../planning.toml)。 |
+| CLI 调试自省与可观察性 | [src/cli/repl/drama_debug.rs](../../src/cli/repl/drama_debug.rs) 增加 `ComedyOpening` 字段（触发由头、喜剧机制、接招/帮腔、参考台词）与 `FacetComedyDraw.eligible`（具备喜剧资格）的中文可读标签，并在 `:debug drama` 当前创作方向摘要中展示待展开的喜剧包袱核摘要；[src/cli/repl/terminal.rs](../../src/cli/repl/terminal.rs) 与 [src/orchestrator/mod.rs](../../src/orchestrator/mod.rs) 的 `:debug config` 暴露 `facet_comedy` 开关/概率、具备喜剧资格的侧面数、`comedy.candidate_count` 及 `comedy_review_enabled` 状态。 |
+| 实验工具、Fixture 与文档 | 同步迁移 [tools/src/designer.rs](../../tools/src/designer.rs)、[tools/src/bin/comedy_latency_probe.rs](../../tools/src/bin/comedy_latency_probe.rs)、`tests/fixtures/drama-comedy-input.json` 及工作区集成测试；实施时同步更新 [docs/behavior/planning-and-casting.md](../behavior/planning-and-casting.md)、[docs/architecture/configuration.md](../architecture/configuration.md)、[docs/architecture/persistence.md](../architecture/persistence.md)、[docs/usage/cli.md](../usage/cli.md)、[docs/README.md](../README.md)，并将本提案状态更新为“已批准并实施”。 |
 
 ---
 

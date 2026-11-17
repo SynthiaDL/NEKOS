@@ -1,12 +1,12 @@
 # 命令行与交互
 
-[args.rs](../src/cli/args.rs) 只解析 `--config` / `NEKOS_CONFIG`；[config/](../src/config/) 负责读取完整配置、解析凭据来源及校验，[startup.rs](../src/cli/startup.rs) 校验启动配置、打开存储、构建客户端与 runtime 并进入 REPL，[repl/](../src/cli/repl/) 提供交互。配置及 transport 构造错误在打开数据库前检查。
+[args.rs](../../src/cli/args.rs) 只解析 `--config` / `NEKOS_CONFIG`；[config/](../../src/config) 负责读取完整配置、解析凭据来源及校验，[startup.rs](../../src/cli/startup.rs) 校验启动配置、打开存储、构建客户端与 runtime 并进入 REPL，[repl/](../../src/cli/repl) 提供交互。配置及 transport 构造错误在打开数据库前检查。
 
 ```sh
 cargo run -- --config runtime.toml
 ```
 
-模型调用及基础设施设置在 [runtime.toml](../runtime.toml)，prompt 与领域策略在 [planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)、[options.toml](../options.toml)。各功能独立配置，没有旧角色组、默认补齐或 Persona 继承。程序不自动读取 `.env`。字段语义、禁用条件及来源见 [配置设计](configuration.md)。
+模型调用及基础设施设置在 [runtime.toml](../../runtime.toml)，prompt 与领域策略在 [planning.toml](../../planning.toml)、[writing.toml](../../writing.toml)、[review.toml](../../review.toml)、[options.toml](../../options.toml)。各功能独立配置，没有旧角色组、默认补齐或 Persona 继承。程序不自动读取 `.env`。字段语义、禁用条件及来源见 [配置设计](../architecture/configuration.md)。
 
 ## 数据库升级
 
@@ -18,16 +18,16 @@ cargo run -p nekos-storage-migrate -- apply --database /path/to/nekos.db
 cargo run -- --config runtime.toml
 ```
 
-工具独立于 `--config` / `NEKOS_CONFIG`，不加载模型及 runtime 设置。`check` 不创建或修改数据库；`apply` 在修改受支持旧库前保存完整备份，已是当前布局则跳过。备份、失败恢复及支持范围见 [迁移工具说明](../storage-migrate/README.md)，布局版本与世界版本的区别见 [持久化](persistence.md#版本与迁移)。
+工具独立于 `--config` / `NEKOS_CONFIG`，不加载模型及 runtime 设置。`check` 不创建或修改数据库；`apply` 在修改受支持旧库前保存完整备份，已是当前布局则跳过。备份、失败恢复及支持范围见 [迁移工具说明](../../storage-migrate/README.md)，布局版本与世界版本的区别见 [持久化](../architecture/persistence.md#版本与迁移)。
 
 ## 交互代码边界
 
-REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
+REPL 的 [入口循环](../../src/cli/repl/mod.rs) 只连接以下职责：
 
-- [command.rs](../src/cli/repl/command.rs) 将冒号命令经 `shlex` 分词后交给 `clap` 解码，普通文本直接作为回合输入，不访问 runtime 或终端。解析错误和帮助由入口交给展示层输出，不进入执行器，也不结束交互循环。
-- [execute.rs](../src/cli/repl/execute.rs) 通过 `current_session_id` 字段保存当前选中的会话 ID，并由同名方法提供只读访问；执行命令，调用各组件的持久化自由函数及 workflow，通过 [result.rs](../src/cli/repl/result.rs) 返回结构化事件和失败。只有选择、新建或分支成功后才切换当前会话。
-- [terminal.rs](../src/cli/repl/terminal.rs) 管理 readline、输入历史、提示符和标准流，并将执行结果渲染为终端文字，不访问 runtime；格式化函数接收指定的输出和错误流，便于直接测试。
-- [files.rs](../src/cli/repl/files.rs) 承担场景文件查找、Markdown 导出格式化及导出文件写入。[drama_debug.rs](../src/cli/repl/drama_debug.rs) 只格式化已提交的 Drama 数据。
+- [command.rs](../../src/cli/repl/command.rs) 将冒号命令经 `shlex` 分词后交给 `clap` 解码，普通文本直接作为回合输入，不访问 runtime 或终端。解析错误和帮助由入口交给展示层输出，不进入执行器，也不结束交互循环。
+- [execute.rs](../../src/cli/repl/execute.rs) 通过 `current_session_id` 字段保存当前选中的会话 ID，并由同名方法提供只读访问；执行命令，调用各组件的持久化自由函数及 workflow，通过 [result.rs](../../src/cli/repl/result.rs) 返回结构化事件和失败。只有选择、新建或分支成功后才切换当前会话。
+- [terminal.rs](../../src/cli/repl/terminal.rs) 管理 readline、输入历史、提示符和标准流，并将执行结果渲染为终端文字，不访问 runtime；格式化函数接收指定的输出和错误流，便于直接测试。
+- [files.rs](../../src/cli/repl/files.rs) 承担场景文件查找、Markdown 导出格式化及导出文件写入。[drama_debug.rs](../../src/cli/repl/drama_debug.rs) 只格式化已提交的 Drama 数据。
 
 新增命令时分别定义输入、执行结果与展示，不在执行函数内打印消息，也不把终端展示放入 workflow 或业务部件。一次命令在后续步骤失败前已完成的效果仍作为事件保留，例如场景已导入但新建会话失败。命令失败与生成失败显式区分，后者保留原有“未提交”的提示；两者都不会终止输入循环。输出流自身写入失败则向上传播，避免继续执行但丢失反馈。
 
@@ -85,7 +85,7 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 
 相对路径基于工作目录；包含空格时需加引号或转义，例如 `:export "exports/my session.md"`。自动创建缺失的父目录；若目标文件已存在且未提供 `--force`，操作被拒绝以防止误覆盖；添加 `--force` 允许覆盖已有文件。导出仅访问已存储数据，不调用模型。
 
-配置或持久化语义变化必须同时检查本页；分支和世界版本限制见 [持久化](persistence.md)，模型调用行为见 [后端](backends.md)。
+配置或持久化语义变化必须同时检查本页；分支和世界版本限制见 [持久化](../architecture/persistence.md)，模型调用行为见 [后端](../architecture/backends.md)。
 
 ## 后端专属环境操作
 

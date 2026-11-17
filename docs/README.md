@@ -1,48 +1,44 @@
-# 文档索引与维护约定
+# 文档导航
 
-仓库区分持久文档和 worklog。持久文档解释当前实现、设计约束与已采纳的证据，随代码进入 Git。`worklog/` 是被忽略的本地目录，保存 agent 的 session 笔记、短期跨 session 交接、实验输入输出、测量及临时结论，可以过时，无需定期清理。
+`docs/` 维护当前设计、运行契约和已采纳依据；`worklog/` 保存本地实验、原始输出和临时结论，不作为当前要求。开发前先读[开发规则](development.md)，理解系统先读[运行时架构](architecture/runtime-architecture.md)。
 
-后续开发如何定位改动、演进接口及处理规则例外，见 [开发规则与设计变更](development.md)。
+## 按任务查阅
 
-## 当前文档
+| 你要做什么 | 从这里开始 |
+| --- | --- |
+| 启动、继续会话、查看诊断或导出正文 | [命令行与交互](usage/cli.md) |
+| 修改模型、prompt 来源、窗口或功能开关 | [配置与装配](architecture/configuration.md)，具体值以跟踪的 TOML 文件为准 |
+| 理解组件所有权、执行顺序与扩展边界 | [运行时架构](architecture/runtime-architecture.md)、[开发规则](development.md) |
+| 查人物为何被选中、为何触发某种互动 | [规划与选角](behavior/planning-and-casting.md)、[角色化与关系取向](behavior/relationships.md) |
+| 查喜剧、连续回、事件、伏笔或环境变化 | [创作与提案](behavior/creative.md) |
+| 查正文生成、返修、重复与表达控制 | [写作与审校](behavior/writing-and-review.md) |
+| 查建议选项的输入和生成边界 | [按需建议选项](behavior/options.md) |
+| 查分支、事务、存档或升级 | [持久化](architecture/persistence.md)、[存储迁移参考](usage/storage-migrations.md) |
+| 查后端会话、缓存、隔离或认证 | [模型后端](architecture/backends.md) |
+| 编写人物指南、核对原作依据 | [人物编写](authoring/characters.md)、[人物证据解释](authoring/character-evidence.md) |
+| 设计实验或判断结论能否采纳 | [评估原则](authoring/evaluation.md) |
+| 了解方案为什么这样选、哪些旧方案被替代 | [设计决策索引](decisions/README.md) |
 
-已批准并实施：[外生环境多样性（Environment Diversity）设计提案](environment-diversity-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#外生环境多样性environment-diversity)、[配置设计与迁移](configuration.md)、[运行时架构](runtime-architecture.md)、[持久化](persistence.md#v25-外生环境多样性状态)、[正文重复修正](repetition.md) 与 [命令行](cli.md)。
+## 文档职责
 
-已批准并实施：[建议选项（Options）独立重设计提案](options-redesign-proposal.md)；当前契约见 [配置设计与迁移](configuration.md)、[持久化](persistence.md)、[运行时架构](runtime-architecture.md) 与 [命令行](cli.md)。
+根目录只保留本文和[开发规则](development.md)，其余按职责查阅：
 
-已批准、实施中：[LLM 后端配置与状态隔离提案](backend-isolation-proposal.md)。
+| 目录 | 内容 |
+| --- | --- |
+| `architecture/` | 组件职责、配置装配、持久化契约、后端机制 |
+| `behavior/` | 规划选角、角色化与关系、创作、写作审校、建议选项 |
+| `usage/` | CLI 使用、配置升级、存储迁移 |
+| `authoring/` | 人物指南编写、证据解释、评估方法 |
+| `decisions/` | 已采纳设计的动因、取舍、验证限制和后续替代关系 |
+| `reference/` | 结构化来源证据等参考资料 |
 
-已批准并实施：[双模态喜剧节拍与跨阶段输入投影去重提案](comedy-climax-and-projection-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#facet-喜剧机会)、[持久化](persistence.md#v26-双模态喜剧节拍与反应式冷却移除)、[正文重复修正](repetition.md)、[配置设计与迁移](configuration.md) 与 [命令行](cli.md)。
+当前行为只在所属主题维护，其他文档链接过去。迁移文档中的旧字段不是当前契约；决策记录说明采用时的理由，不要求按提案演进顺序阅读当前实现。[来源证据库](reference/characterization-evidence.json)由 `cargo run -p nekos-tools --bin evidence` 查询和校验。
 
-已批准并实施（部分规则已由上述双模态与冷却移除方案更新）：[反应式吐槽入口与多拍连续回加码机制提案](reactive-multibeat-comedy-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#facet-喜剧机会) 与 [正文重复修正](repetition.md)。
+## 配置与外部入口
 
-已批准并实施的喜剧包袱核与侧面资格方案：[结构化喜剧包袱核、侧面喜剧资格与泛化对象解锁提案](comedy-beat-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#facet-喜剧机会)。
+完整配置以 [runtime.toml](../runtime.toml)、[planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)、[options.toml](../options.toml) 和 [prompts/](../prompts) 为权威来源，不在文档中复制整份配置或 prompt。
 
-已批准的迁移及取舍：[普通 Opening 删除与 facet 喜剧迁移方案](facet-comedy-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#facet-喜剧机会)。
-
-已批准的表达任务重构与取舍：[模型专属表达识别任务配置提案](expression-task-configuration-proposal.md)；当前契约见[表达控制](expression-controls.md)。
-
-已实施的设计与取舍：[活动保护与方向记账简化提案](activity-protection-proposal.md)。
-
-已批准的跨功能变更及取舍见 [Planning 简化设计](planning-simplification-proposal.md)：移除 Planner 重复加压、拓扑及内部选择降重、表达控制配置化。
-
-| 文档 | 内容 | 应随哪些变化更新 |
-| --- | --- | --- |
-| [开发规则](development.md) | 后续改动归属、契约演进、验证及规则变更流程 | 开发约定或架构约束的调整 |
-| [配置设计与迁移](configuration.md) | 完整配置、Planning v3 窗口归属、功能加载与装配 | 配置契约、装配及配置版本 |
-| [运行时架构](runtime-architecture.md) | 五块职责、独立业务组件、控制流归属与类型边界 | 模块依赖、workflow、组件或调用契约 |
-| [持久化](persistence.md) | 提交边界、分支读取、版本与迁移 | 文档存取、事务、分支、数据库迁移 |
-| [Drama 规划](drama-designer.md) | 识别、选角、方向、事件与创作 | 规划阶段、领域约束、抽样与 creative 生命周期 |
-| [人物表现平衡](expression-controls.md) | 可配置表达任务、人物回合识别、统计组及压制 | 识别类别、窗口、修订接线 |
-| [正文重复修正](repetition.md) | 单次逐人物作用与完整桥段判断、规划保护及 SOFT 返修 | 重复输入、保护范围、反馈及 workflow 接线 |
-| [台词密度](line-density.md) | 回合提醒的作用与边界 | Writer 提醒及其注入方式 |
-| [后端](backends.md) | CLI/HTTP 协议、会话复用、失败与计量 | 传输、认证、会话策略、超时 |
-| [命令行](cli.md) | 配置装配、会话与分支、调试自省、流边界与中断、导出 | CLI 参数、命令、调试视图与交互语义 |
-| [人物指南编写](authoring/characters.md) | 事实与演出层次、分类、证据 | 人物指南结构、候选及原作解释 |
-| [评估原则](authoring/evaluation.md) | 可复现实验、质量维度、结论边界 | 评估方法、采纳标准 |
-| [角色化来源证据](reference/characterization-evidence.json) | 当前候选、facet 与指南解释的原作摘录（通过 `nekos-tools` 的 `evidence` 命令查询与维护） | 对应候选、facet 或指南解释及其证据 |
-
-实验工具的参数和输入约束维护在 [tools/README.md](../tools/README.md)，独立数据库迁移命令维护在 [storage-migrate/README.md](../storage-migrate/README.md)，场景数据维护在 [scenes/README.md](../scenes/README.md)。具体模型、基础设施设置见 [runtime.toml](../runtime.toml)；prompt、目录与推荐值以 [planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)、[prompts/](../prompts/) 和 [.env.example](../.env.example) 为准，避免在多份文档中维护副本。
+实验工具见 [tools/README.md](../tools/README.md)，数据库升级命令见 [storage-migrate/README.md](../storage-migrate/README.md)，场景格式与目录见 [scenes/README.md](../scenes/README.md)，凭据来源示例见 [.env.example](../.env.example)。
 
 ## 维护规则
 
@@ -52,5 +48,3 @@
 4. 采纳实验结论时，提炼决策、理由、适用条件与尚未验证的部分；需要支撑长期决策的最小证据也必须进入 Git。持久文档不能依赖某台机器上的报告才能读懂。
 5. 可复用的测试和工具 fixture 仍放各自目录。原作证据可以持久保存；完整模型响应、重复 prompt 快照和逐次测量留在 worklog。
 6. 只有本地文件不需要迁移保证。worklog 无清理义务，也不作为产品规范；缺失 worklog 不应影响构建、测试或理解当前设计。
-
-本次整理前的 `analysis/` 及旧 `docs/`、`specs/` 原文已保留到本地 worklog。它们不属于当前设计入口。

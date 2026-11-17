@@ -2,31 +2,31 @@
 
 NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模型调用与持久存储提供稳定的通用契约，使新增业务任务通常无需修改每个 backend 或数据库实现。
 
-本文描述当前实现。后续扩展、契约调整及例外处理遵守 [开发规则](development.md)；具体文件布局与阶段数量可以随需求演进。
+本文描述当前实现。后续扩展、契约调整及例外处理遵守 [开发规则](../development.md)；具体文件布局与阶段数量可以随需求演进。
 
 ## 职责与依赖
 
 | 部分 | 当前实现 | 职责 |
 | --- | --- | --- |
-| Workflow 编排 | [orchestrator/](../src/orchestrator/) | 阶段依赖、并发、截止时间、业务返修预算、诊断记录和最终提交 |
-| 业务部件 | [components/](../src/components/) | 输入选择、prompt/schema、结果解释、领域不变量和单项能力的执行 |
-| 模型调用 | [inference/](../src/inference/) | 通用结构化请求、provider 协议、原生响应、会话与缓存 |
-| 持久化 | [storage/](../src/storage/) 与 [contracts/persistence.rs](../src/contracts/persistence.rs) | 提交、分支、版本化不透明文档、诊断、准备结果及后端状态 |
-| 命令行 | [cli/](../src/cli/) | 参数入口、客户端装配、REPL 与结果展示；通用配置解析在 `config/` |
+| Workflow 编排 | [orchestrator/](../../src/orchestrator) | 阶段依赖、并发、截止时间、业务返修预算、诊断记录和最终提交 |
+| 业务部件 | [components/](../../src/components) | 输入选择、prompt/schema、结果解释、领域不变量和单项能力的执行 |
+| 模型调用 | [inference/](../../src/inference) | 通用结构化请求、provider 协议、原生响应、会话与缓存 |
+| 持久化 | [storage/](../../src/storage) 与 [contracts/persistence.rs](../../src/contracts/persistence.rs) | 提交、分支、版本化不透明文档、诊断、准备结果及后端状态 |
+| 命令行 | [cli/](../../src/cli) | 参数入口、客户端装配、REPL 与结果展示；通用配置解析在 `config/` |
 
 组件通过各自的持久化自由函数将领域对象编码为存储文档，函数显式接收 `&Storage`；具体归属见 [持久化](persistence.md#业务读写归属)。这些函数依赖中立存储，不含 SQL 或 provider 协议；`Storage` 不附带业务便捷方法。`contracts/` 保存共享的持久化、usage 和中立后端会话/缓存记录；Storage 不依赖 inference。
 
-数据库布局与历史升级独立于业务 runtime。轻量包 [storage-schema/](../storage-schema/) 持有当前 SQL 和 SQLite 布局版本，runtime 仅初始化空库及检查已有库；[storage-migrate/](../storage-migrate/README.md) 持有历史布局识别、升级和备份操作，通过显式命令运行，不依赖 runtime 或模型配置。规划状态 v16/v17/v18/v19/v20/v21/v22/v23/v24/v25 至 v26 的迁移由组件加载边界拥有，数据库升级不会增加已移除世界版本的支持。
+数据库布局与历史升级独立于业务 runtime。轻量包 [storage-schema/](../../storage-schema) 持有当前 SQL 和 SQLite 布局版本，runtime 仅初始化空库及检查已有库；[storage-migrate/](../../storage-migrate/README.md) 持有历史布局识别、升级和备份操作，通过显式命令运行，不依赖 runtime 或模型配置。规划状态 v16/v17/v18/v19/v20/v21/v22/v23/v24/v25 至 v26 的迁移由组件加载边界拥有，数据库升级不会增加已移除世界版本的支持。
 
 这一拆分让历史业务数据转换退出中立 storage 的启动路径。当前布局由共同包维护，避免工具复制 SQL 后与 runtime 漂移，也避免工具反向依赖整个 runtime。只增加 CLI 包装但继续由 `Storage::open` 迁移，无法形成显式升级边界；将维护工具放入现有实验 `nekos-tools` 则会改变其不打开 gameplay 数据库的约定，因此单独建包。提交原子性、分支 parent 链及 tombstone 语义保持不变；迁移的操作限制与验证见 [持久化](persistence.md#版本与迁移)。
 
-实验入口及其文件路径、artifact DTO、变体开关和输出报告位于 [`tools/`](../tools/README.md)。工具依赖生产能力；主项目不保存仅供工具使用的来源或实验状态。可复用的业务请求、schema、领域校验和中立传输继续由所属生产模块维护，工具通过这些入口调用。隔离 Designer 的请求封装在工具侧；生产创作管线自行选择历史和业务输入，两者共用候选接受规则。
+实验入口及其文件路径、artifact DTO、变体开关和输出报告位于 [`tools/`](../../tools/README.md)。工具依赖生产能力；主项目不保存仅供工具使用的来源或实验状态。可复用的业务请求、schema、领域校验和中立传输继续由所属生产模块维护，工具通过这些入口调用。隔离 Designer 的请求封装在工具侧；生产创作管线自行选择历史和业务输入，两者共用候选接受规则。
 
 运行时装配指把用户配置转换成客户端和角色分配，再构造 `Orchestrator`。它是 CLI 的启动工作；每项功能的配置在 `runtime.toml` 明确声明，workflow 使用按功能建立的客户端绑定。
 
 ## 组件所有权与公开契约
 
-Planning 的持久聚合状态命名为 `PlanningState`，定义在 [planning/state](../src/components/planning/state/mod.rs)。它保存后台人物事实、识别进度、Drama 提案及调度状态；其中的创作方向不等于已经发生的事实，也不构成完整世界数据库。正文和场景上下文分别由所属组件维护。存档标识为 `nekos.planning`；迁移边界见 [持久化](persistence.md#版本与迁移)。
+Planning 的持久聚合状态命名为 `PlanningState`，定义在 [planning/state](../../src/components/planning/state/mod.rs)。它保存后台人物事实、识别进度、Drama 提案及调度状态；其中的创作方向不等于已经发生的事实，也不构成完整世界数据库。正文和场景上下文分别由所属组件维护。存档标识为 `nekos.planning`；迁移边界见 [持久化](persistence.md#版本与迁移)。
 
 已采用按能力归属的组件组织。此前横向拆分模型与执行代码，使 workflow 及消费者需要进入世界/Drama 状态应用反馈；因此每个组件完整拥有其业务模型、状态转换、校验、配置和执行实现；内部模块按实际复杂度组织。事件生命周期、选角、方向与创作状态归 Planning，正文与表达风格归 Writing，按需建议选项归 Options，表达分类和频率规则归 ExpressionTasks，场景导入归 Scenes，回合完成和时间合法性归 Turns。
 
@@ -40,7 +40,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 ## 独立建议选项（Options）
 
-[Options](../src/components/options/) 是独立的按需辅助组件，从 `Writing` 正文管线完全解耦。`Orchestrator::run_options` / `run_options_cancellable` 在当前 `Boundary`（包含第 0 轮）记录 `AttemptKind::Options` 尝试，读取已提交上下文与（若启用 Planning）只读认知投影 `OptionsWorldView`（仅含当前 `foreground` 与近期已发生/暂停事件，严格排除离屏位置、未落实 `directions`、`opening`、`selected_comedy_beat`、`running_gag`、`selected_environment`、`hooks` 与 `payoff`），以 `ContextKind::Snapshot`（lane `"options"`）独立采样。`Options` 在 `protocol_repair_attempts` 预算内执行局部协议纠错，校验 `SuggestedOption { input, note }` 的数量、非空、单行、互异性与主控发言边界（禁止代写 NPC 台词），并将所有生成与纠错阶段记录到 `AttemptTrace`。成功完成后保存 `nekos.options` 并以 `AttemptCompletion::ReadOnlyCompleted` 完成物理会话清理（保持 `Snapshot` 会话为 `Clean` 且保留 `parent_turn_id`，支持同轮连续重刷复用热会话）；失败或 `Ctrl+C` 取消则以 `AttemptCompletion::Aborted` 置 `Stale` 并落盘状态。
+Options 是独立的按需辅助组件，由 workflow 调度并记录只读生成尝试，不随正文回合自动执行。业务输入、认知边界和结果接受契约见[按需建议选项](../behavior/options.md)；命令见[CLI](../usage/cli.md#会话命令)，持久化边界见[持久化](persistence.md)。
 
 ## 控制流归属
 
@@ -50,15 +50,15 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 ## 一轮执行
 
-1. `plan_world` 组织背景、人物、互动、事件和指标识别；并发结果保留各自诊断，完成后原子组装到临时状态。角色化判断在选角后按实际候选收窄。仅在需要时执行 comedy、setups 或 payoff 创作。
+1. `plan_world` 组织背景、人物、互动、事件等独立识别任务；并发结果保留各自诊断，完成后原子组装到临时状态。角色化判断在选角后按实际候选收窄。仅在需要时执行 comedy、setups 或 payoff 创作。
 2. `TurnNarrativePipeline::generate` 生成当前轮故事正文：先生成 draft，并发运行配置的审校，按配置并行执行单次重复修正、配置的 ExpressionTasks 识别，按显式预算进行 Writer 返修。重复修正一次合并逐人物的两种判断，只提供 SOFT 调整授权，不在返修后重跑。每次返修后的 verification 和 continuity 并发执行；两者必须通过，continuity 提供最终经过时间，不以去重未完全落实为失败理由。
 3. 外层 attempt 生命周期一次提交终稿、规划状态文档、usage 和请求身份。生成、审校或提交失败不推进 gameplay head；已记录诊断和准备结果可保留。
 
 `TurnNarrativePipeline` 由外层 workflow 显式注入初稿、返修、审校、验证、返修连续性检查以及可选重复修正、ExpressionTasks 的客户端引用；各功能绑定独立，正文流程不持有完整 `Clients`，也不依赖 Planning 客户端类型。
 
-[turn_narrative/](../src/orchestrator/turn_narrative/) 分为 draft、audit、revision 和 verification 阶段；workflow 的 `NarrativeTurn` 固定调用上下文和本轮抽样身份。业务能力分属 [Writing](../src/components/writing/)、[Review](../src/components/review/)、[ExpressionTasks](../src/components/expression_tasks/)。Planning 的 `PlanReview` 按值接收暂存计划，拥有提案目录身份、否决记录，负责检查反馈归属、合并并应用调整；审校完成后消费式返回同一份调整后的计划和本轮新反馈，供 workflow 提交，不再另存完整计划副本并重新应用反馈；Review 的 `ReviewWorldContext` 委托这些操作，显式调用 Writing 与 Review 各自的世界输入渲染器并为两方附上提案否决指导，同时为 ExpressionTasks 提供不带计时与否决包装的 `ReviewView` JSON；`RevisionState` 保留后续候选和验证反馈，首轮直接借用固定原稿；Writing 使用自己的初稿/返修输入契约，workflow 将候选和修复要求传入，Writing 自行构造模型请求。
+[turn_narrative/](../../src/orchestrator/turn_narrative) 分为 draft、audit、revision 和 verification 阶段；workflow 的 `NarrativeTurn` 固定调用上下文和本轮抽样身份。业务能力分属 [Writing](../../src/components/writing)、[Review](../../src/components/review)、[ExpressionTasks](../../src/components/expression_tasks)。Planning 的 `PlanReview` 按值接收暂存计划，拥有提案目录身份、否决记录，负责检查反馈归属、合并并应用调整；审校完成后消费式返回同一份调整后的计划和本轮新反馈，供 workflow 提交，不再另存完整计划副本并重新应用反馈；Review 的 `ReviewWorldContext` 委托这些操作，显式调用 Writing 与 Review 各自的世界输入渲染器并为两方附上提案否决指导，同时为 ExpressionTasks 提供不带计时与否决包装的 `ReviewView` JSON；`RevisionState` 保留后续候选和验证反馈，首轮直接借用固定原稿；Writing 使用自己的初稿/返修输入契约，workflow 将候选和修复要求传入，Writing 自行构造模型请求。
 
-共享的 [`components::context`](../src/components/context.rs) 提供 `TurnContext`、`HistorySelection`、已提交文本渲染和调用 authority 构造。它只携带上下文与身份；各能力独立选择历史窗口、准备模型输入并拥有自身决策。`WorldInputs` 保留类型化背景和时间契约，Writing 与 Review 分别将这些数据渲染为自己的模型输入。
+共享的 [`components::context`](../../src/components/context.rs) 提供 `TurnContext`、`HistorySelection`、已提交文本渲染和调用 authority 构造。它只携带上下文与身份；各能力独立选择历史窗口、准备模型输入并拥有自身决策。`WorldInputs` 保留类型化背景和时间契约，Writing 与 Review 分别将这些数据渲染为自己的模型输入。
 
 `AttemptTrace` 统一记录阶段序号、诊断与用量。诊断事件和准备结果重放不新增模型用量。并发调用不共享可变 trace；结果由编排层收集记录，成功的兄弟任务结果在传播失败前也应保留。
 
@@ -72,7 +72,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 - `PlanningRequest` 在渲染前声明所选已提交回合序号，再绑定到固定上下文的 turn ID。缺失或重复选择应报错，workflow 不扫描 prompt JSON 猜历史权限。
 - 领域判断保留结构化数据，调用边界再渲染。不要通过搜索修复说明、lane 名称或诊断 trace 恢复业务状态。JSON 适合协议、存储和诊断边界，内部决策优先使用类型。
 
-选择及其专属数据在内部由一个枚举变体持有，不再用标签与独立可选字段交叉表达。配置后端、对象关系、提案内容和创作计划各自拥有其变体；必须一起存在的 payoff ID 与 opening 合为 `Option<SelectedPayoff>`。`Option` 与 `Result` 也用于表达有无或成功失败，无需为独立选项强造互斥分支。各领域细节见 [Drama](drama-designer.md)，配置见 [配置设计](configuration.md)，存储与缓存分别见 [持久化](persistence.md) 和 [后端](backends.md)。
+选择及其专属数据在内部由一个枚举变体持有，不再用标签与独立可选字段交叉表达。配置后端、对象关系、提案内容和创作计划各自拥有其变体；必须一起存在的 payoff ID 与 opening 合为 `Option<SelectedPayoff>`。`Option` 与 `Result` 也用于表达有无或成功失败，无需为独立选项强造互斥分支。各领域细节见 [Drama](../behavior/planning-and-casting.md)，配置见 [配置设计](configuration.md)，存储与缓存分别见 [持久化](persistence.md) 和 [后端](backends.md)。
 
 外部协议的平铺 JSON 可以保留在所属边界的 wire DTO 中。解码检查相关字段组合，再构造内部变体；序列化从变体投影回有效 wire 形状。引用、文本、范围、快照身份和状态转换合法性仍由各接受边界验证。存档的已知旧形状只在存档加载边界规范化，不作为当前模型结果的兼容入口。
 
@@ -82,7 +82,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 审查中发现字符串判断时，先查它是否在代替缺失契约。不要机械地把所有文字改成 enum；对真正影响行为的语义建立契约。测试应能独立改变标签、顺序和 lane 而不改变业务含义。
 
-请求构造与输出解码分别保持业务类型。[规划请求](../src/components/planning/planner/requests.rs) 由各功能直接选择输入、历史范围和对应结果 schema，不再从完整 background/drama 请求裁剪字段。输出 schema 保留原 wire 的存在性与可空性：例如事件 `block_new_reason` 必须出现，但没有禁止理由时显式返回 `null`。Characterization 在选角前只准备原提交边界的最小拥有型快照、独立指令及候选，包括所选历史、方向、开放事件和公共输入；候选收窄后才首次渲染请求，不预先构造完整请求再覆盖。隔离 probe 的完整 offered-pool 请求显式调用同一快照渲染器；creative 同样保留类型化选角与 payload。模型输入中的世界、hook 和否决反馈通过显式投影排除诊断及被拒绝的旧创作文本，不递归扫描 JSON 字段形状来识别业务对象。
+请求构造与输出解码分别保持业务类型。[规划请求](../../src/components/planning/planner/requests.rs) 由各功能直接选择输入、历史范围和对应结果 schema，不再从完整 background/drama 请求裁剪字段。输出 schema 保留原 wire 的存在性与可空性：例如事件 `block_new_reason` 必须出现，但没有禁止理由时显式返回 `null`。Characterization 在选角前只准备原提交边界的最小拥有型快照、独立指令及候选，包括所选历史、方向、开放事件和公共输入；候选收窄后才首次渲染请求，不预先构造完整请求再覆盖。隔离 probe 的完整 offered-pool 请求显式调用同一快照渲染器；creative 同样保留类型化选角与 payload。模型输入中的世界、hook 和否决反馈通过显式投影排除诊断及被拒绝的旧创作文本，不递归扫描 JSON 字段形状来识别业务对象。
 
 在协议、持久化和诊断边界，可以保留动态 JSON；进入业务判断前，应按所属契约解码为明确类型。`inference/` 使用 JSON 表示 schema 和 provider 原生消息，`storage/` 与持久化契约保存不透明的文档载荷；业务组件也可保留无效模型响应，用于局部协议纠错。这些用途不表示可以从 JSON 字段形状或渲染文本推断业务任务与控制流。
 
@@ -132,7 +132,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 ## 模型调用边界
 
-[StructuredRequest](../src/inference/types.rs) 承载指令、schema、输入、调用选项和可选 `LogicalContext`。业务组件直接通过 `StructuredClient` 调用通用 inference，并解码为自己的结果类型；backend 不理解 Writer、Audit 或新增业务结果。
+[StructuredRequest](../../src/inference/types.rs) 承载指令、schema、输入、调用选项和可选 `LogicalContext`。业务组件直接通过 `StructuredClient` 调用通用 inference，并解码为自己的结果类型；backend 不理解 Writer、Audit 或新增业务结果。
 
 `ModelOutput` 区分值、usage、metrics 和附加上下文。原生模型响应通过可选 `ModelContent` 保留，供需要签名或原生消息历史的部件使用。没有原生内容的后端无需伪造。Writer 选择完整的已提交逻辑历史，`native_history` 处理原生字段与跨 attempt 签名；通用 inference 管理物理会话。
 
@@ -154,7 +154,7 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 配置版本和升级步骤以 [配置设计与迁移](configuration.md) 为准，世界版本为 v26。旧配置形状拒绝；v16–v25 存储形状升级集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
 
-验证入口：[组件边界](../tests/component_boundaries.rs)、[通用结构化调用](../tests/structured_calls.rs)、[推理](../tests/inference.rs)、[运行时](../tests/runtime.rs)、[存储文档迁移](../tests/document_migration.rs)。离线测试验证接线与不变量，不证明模型输出的文学质量。
+验证入口：[组件边界](../../tests/component_boundaries.rs)、[通用结构化调用](../../tests/structured_calls.rs)、[推理](../../tests/inference.rs)、[运行时](../../tests/runtime.rs)、[存储文档迁移](../../tests/document_migration.rs)。离线测试验证接线与不变量，不证明模型输出的文学质量。
 
 ## 规划和审校的接受边界
 
@@ -164,13 +164,13 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 模型审校由 `auditing::audit` 执行，单项请求只接收 `AuditConfig` 与具名 `AuditInput`；`auditing::verify` 与 `auditing::check_revision_continuity` 各自只接收所需的 `VerificationConfig` 或 `SingleReviewConfig`。ExpressionTasks 拥有按规则/人物/回合的识别、来源绑定缓存及个人/组统计决定；Review 将结构化决定转换为 Finding，不执行其专属统计或拼写修复文案。
 
-Review 内的 [重复修正](repetition.md) 拥有独立的 `RepetitionConfig`、请求、逐人物结果与语义接受边界，使用独立客户端直接调用通用 inference。Planning 的 [`RepetitionView`](../src/components/planning/output.rs) 只投影当前写作方向、关系取向、事实和本轮提案引用（`pending_opening_references()` 覆盖 `reactive_comedy:*`、`comedy_escalation:*` 与 `environment:*`），不含抽签计数或诊断；Review 不访问 Planning 内部状态。已检查反馈保留来源与 `EditableScope`，以 `AuthorizedAdjustment` Finding 合并；无需扫描反馈文字或 lane 恢复权限。workflow 只安排初稿后的这一次调用并记录诊断，返修和最终提交仍由原有预算及边界负责。
+Review 内的 [重复修正](../behavior/repetition.md) 拥有独立的 `RepetitionConfig`、请求、逐人物结果与语义接受边界，使用独立客户端直接调用通用 inference。Planning 的 [`RepetitionView`](../../src/components/planning/output.rs) 只投影当前写作方向、关系取向、事实和本轮提案引用（`pending_opening_references()` 覆盖 `reactive_comedy:*`、`comedy_escalation:*` 与 `environment:*`），不含抽签计数或诊断；Review 不访问 Planning 内部状态。已检查反馈保留来源与 `EditableScope`，以 `AuthorizedAdjustment` Finding 合并；无需扫描反馈文字或 lane 恢复权限。workflow 只安排初稿后的这一次调用并记录诊断，返修和最终提交仍由原有预算及边界负责。
 
 各能力调用时才渲染自己的指令。历史范围保留 `HistorySelection::Full | Recent { turns }`，正文选择和 authority 使用同一选择规则；ExpressionTasks 为每个目标回合分别选择同期上下文和 authority，不用当前正文回填过去标签。Full 只表示完整已提交历史。Persona 始终只使用已提交证据，Characterization 的开关不改变其输入范围。
 
 `DramaState` 保持一个原子 aggregate。`CreativeState` 的事件账本、hook 生命周期和本轮选择在临时拥有值上组合后一次应用；内部消费式操作在失败时丢弃暂存值，对外可变入口仍保持失败不改状态。Hook 候选接受先完成覆盖与数量检查，后续筛选和抽签不再返回错误，因此在该检查后直接追加结果。方向的生命周期组合称为 `DirectionCore`。普通选角消费活动、场合和转移许可，不再存在拓扑重复调度路径。Planner Metrics 重复加压已移除；选择历史和未选中计数不再影响权重，侧面降重只使用正文实际出现。
 
-业务验证只在调用期间借用已提交正文，不在识别与创作准备对象中重复持有完整正文。审校结果在记录诊断后按值转为 Finding；返修判定在拒绝时归还同一候选，固定原稿始终留给 verification。ExpressionTasks 仅为配置窗口需要的目标准备识别请求，历史缓存绑定来源；候选标签仅在同一正文提交时保存。Writer 解码消费已有正文和选项字符串，仅在需要修正转义换行时重建文本。
+业务验证只在调用期间借用已提交正文，不在识别与创作准备对象中重复持有完整正文。审校结果在记录诊断后按值转为 Finding；返修判定在拒绝时归还同一候选，固定原稿始终留给 verification。ExpressionTasks 仅为配置窗口需要的目标准备识别请求，历史缓存绑定来源；候选标签仅在同一正文提交时保存。Writer 解码消费已有正文字符串，仅在需要修正转义换行时重建文本。
 
 Drama 的 appearances 统一由 `prepare_appearances` 先验证完整输入，再只复制窗口保留的数据；不可用角色在 facet 候选构造前排除，场景没有施加实际限制时借用原 eligibility。以上准备仍保持输入顺序、抽样种子与失败不改状态的边界。诊断序列化产生的拥有型字符串直接移入存储记录，协议纠错序列化借用被拒绝的 JSON；需要独立拥有的状态快照、schema 证明和诊断结果仍由原所有者保存。
 
@@ -178,7 +178,7 @@ Drama 的 appearances 统一由 `prepare_appearances` 先验证完整输入，�
 
 ## Planning 内部职责
 
-Planning 聚合持有完整临时状态，领域模块提供明确结果，不另建通用规则引擎。各模型任务继续独立拥有配置、prompt 与客户端绑定。业务优先级和生命周期的唯一说明见 [Drama 规划](drama-designer.md)，修改流程见 [开发规则](development.md#planning-的后续演进)。
+Planning 聚合持有完整临时状态，领域模块提供明确结果，不另建通用规则引擎。各模型任务继续独立拥有配置、prompt 与客户端绑定。业务优先级和生命周期的唯一说明见 [Drama 规划](../behavior/planning-and-casting.md)，修改流程见 [开发规则](../development.md#planning-的后续演进)。
 
 | 部分 | 规则负责人 | 传递的结果 |
 | --- | --- | --- |
@@ -193,7 +193,7 @@ Planning 聚合持有完整临时状态，领域模块提供明确结果，不�
 Planning 的边界、背景接受、创作准备、修订版本和提案目录使用各自的命名 ID 类型。进程内 `AtomicU64` 只负责生成唯一编号，复制 ID 保留身份、接受状态变化时分配新 ID；计数器采用 Relaxed 顺序，不承担状态同步。编号不进入请求、缓存和存档，计数空间耗尽时明确失败，不回绕复用。业务数据的共享所有权仍由其自身契约决定。
 
 
-独立关系取向同样归 Planning 聚合：所属识别任务提供已检查的当前候选机会和新正文实现批次；关系状态操作负责证据消费、机会累计、组间选择和一次抽取。Workflow 只在普通角色化之后调用该操作，继续拥有并发、截止时间和最终提交。该功能不借用普通选角压力或 Direction 生命周期，Writer/Review 消费的是绑定本轮的明确取向，不扫描诊断来恢复业务语义。完整规则及配置分别见 [Drama](drama-designer.md#独立关系取向)、[配置设计](configuration.md)。
+独立关系取向同样归 Planning 聚合：所属识别任务提供已检查的当前候选机会和新正文实现批次；关系状态操作负责证据消费、机会累计、组间选择和一次抽取。Workflow 只在普通角色化之后调用该操作，继续拥有并发、截止时间和最终提交。该功能不借用普通选角压力或 Direction 生命周期，Writer/Review 消费的是绑定本轮的明确取向，不扫描诊断来恢复业务语义。完整规则及配置分别见 [Drama](../behavior/relationships.md#独立关系取向)、[配置设计](configuration.md)。
 
 ### 审查的历史方向投影
 

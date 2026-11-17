@@ -1,6 +1,6 @@
 # SQLite 数据库迁移工具
 
-`nekos-storage-migrate` 是独立的 workspace 包，用于显式检查和升级已有 NEKOS SQLite 数据库。它不依赖业务 runtime，不读取 `runtime.toml` 或模型配置，也不调用模型。当前布局由 [storage-schema](../storage-schema/) 与 runtime 共同使用；数据库布局版本和规划状态存档版本各自独立，支持范围见 [持久化](../docs/persistence.md#版本与迁移)。
+`nekos-storage-migrate` 是独立的 workspace 包，用于显式检查和升级已有 NEKOS SQLite 数据库。它不依赖业务 runtime，不读取 `runtime.toml` 或模型配置，也不调用模型。当前布局由 [storage-schema](../storage-schema) 与 runtime 共同使用；数据库布局版本和规划状态存档版本各自独立，支持范围见 [持久化](../docs/architecture/persistence.md#版本与迁移)。
 
 运行时直接初始化空库，对已有旧库报错并提示迁移命令。迁移前停止所有访问目标文件的 runtime 和其他写入程序；工具没有跨进程的停机保护，不能与 gameplay 写入并行运行。
 
@@ -36,4 +36,4 @@ cargo run -p nekos-storage-migrate -- apply --database /path/to/nekos.db
 
 迁移沿用各阶段的事务边界，整个命令不是单个事务。失败可能发生在前序阶段已提交之后，错误会给出完整备份路径。保留该备份和错误信息；排查后可再次 `check` 确认状态，或在所有连接停止后从备份恢复原库。恢复时应保存故障现场并正确处理原库的 `-wal`、`-shm` 文件，避免旧 sidecar 与恢复的主库混用。不要用迁移后的主文件覆盖这份升级前备份。
 
-历史正文转换、缓存失效范围、分支不变量及验证入口见 [持久化](../docs/persistence.md#版本与迁移)。工具不会删除远端 provider 会话或缓存。
+历史正文转换、缓存失效范围、分支不变量及验证入口见 [持久化](../docs/architecture/persistence.md#版本与迁移)。工具不会删除远端 provider 会话或缓存。

@@ -1,6 +1,10 @@
 # 普通 Opening 删除与 facet 喜剧迁移方案
 
-状态：已批准并实施。当前契约维护在 [Drama 规划](drama-designer.md#facet-喜剧机会)，配置与存档迁移分别见 [配置设计](configuration.md) 和 [持久化](persistence.md#v22-普通-opening-退役)。以下保留采用时的目的、取舍与验证要求。
+状态：已批准并实施。当前契约维护在 [Drama 规划](../behavior/creative.md#facet-喜剧机会)，配置与存档迁移分别见 [配置设计](../architecture/configuration.md) 和 [持久化](../usage/storage-migrations.md#v22-普通-opening-退役)。以下保留采用时的目的、取舍与验证要求。
+
+> 阅读语境：本文作为决策记录保留采用时的需求、替代方案、实验依据和验证限制；下文的“现行”“拟议”“本次”均指该决策形成时，不能将历史方案全文用作当前契约。当前行为以状态说明链接的维护文档为准。
+>
+> 普通 Opening 退役是此阶段的决策；喜剧引子随后由 [结构化喜剧包袱核](comedy-beat-proposal.md)、[反应式与多拍连续回](reactive-multibeat-comedy-proposal.md) 及 [双模态喜剧节拍](comedy-climax-and-projection-proposal.md) 继续演进。
 
 ## 目的与依据
 

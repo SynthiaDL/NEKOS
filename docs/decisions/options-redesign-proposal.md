@@ -1,6 +1,8 @@
 # 建议选项（Options）独立重设计提案
 
-状态：**已批准并实施**。本文档记录重设计动机、契约演进与关键取舍；当前已实现行为以 [配置设计与迁移](configuration.md)、[持久化](persistence.md)、[运行时架构](runtime-architecture.md) 与 [命令行](cli.md) 为准。
+状态：**已批准并实施**。本文档记录重设计动机、契约演进与关键取舍；当前已实现行为以 [配置设计与迁移](../architecture/configuration.md)、[持久化](../architecture/persistence.md)、[运行时架构](../architecture/runtime-architecture.md) 与 [命令行](../usage/cli.md) 为准。
+
+> 阅读语境：本文作为决策记录保留采用时的需求、替代方案、实验依据和验证限制；下文的“现行”“拟议”“本次”均指该决策形成时，不能将历史方案全文用作当前契约。当前行为以状态说明链接的维护文档为准。
 
 ---
 
@@ -22,12 +24,12 @@ NEKOS 早期在 `Writing` 组件中预留了内联建议选项（`writing.toml` 
 
 ## 2. 需批准的规则与契约变更
 
-根据 [开发规则](development.md#需要突破规则时)，以下两项契约演进涉及持久层不变量、数据库布局版本与跨组件配置边界，需在获得明确批准后实施：
+根据 [开发规则](../development.md#需要突破规则时)，以下两项契约演进涉及持久层不变量、数据库布局版本与跨组件配置边界，需在获得明确批准后实施：
 
 ### 2.1 正交引入 `AttemptKind::{Turn, Options}` 与只读尝试会话完成契约（SQLite `v5 -> v6`）
 
-- **原规则**：[持久化](persistence.md#内部命名与准备结果) 规定 `GenerationAttempt` 仅含 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }, Cancelled}` 与 `linked_turn_id: Option<String>`，且所有 `Completed` / `Duplicate` 尝试必须携带非空 `linked_turn_id`；[src/inference/mod.rs](../src/inference/mod.rs) 的 `Runtime::finish_attempt(attempt, committed)` 将 `committed == None` 一律视为失败/取消，置物理会话为 `Stale` 并关闭。
-- **原方案不足的具体原因**：`:options [hint]` 是在同一回合边界内可按需调用、失败重试或多次重刷的非推进型生成（包括第 0 轮 `head == None`），绝不创建 `turns` 行；但按 [可观察性规则](development.md#可观察性与交互同步演进)，其每次调用仍须记录在 `GenerationAttempt` / `GenerationStage` 中，且同一边界多次调用 `:options` 不应误杀可复用的 `Snapshot` 物理会话，也不应顶掉无参 `:debug attempt` 对上一轮正文尝试的默认指向。
+- **原规则**：[持久化](../architecture/persistence.md#内部命名与准备结果) 规定 `GenerationAttempt` 仅含 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }, Cancelled}` 与 `linked_turn_id: Option<String>`，且所有 `Completed` / `Duplicate` 尝试必须携带非空 `linked_turn_id`；[src/inference/mod.rs](../../src/inference/mod.rs) 的 `Runtime::finish_attempt(attempt, committed)` 将 `committed == None` 一律视为失败/取消，置物理会话为 `Stale` 并关闭。
+- **原方案不足的具体原因**：`:options [hint]` 是在同一回合边界内可按需调用、失败重试或多次重刷的非推进型生成（包括第 0 轮 `head == None`），绝不创建 `turns` 行；但按 [可观察性规则](../development.md#可观察性与交互同步演进)，其每次调用仍须记录在 `GenerationAttempt` / `GenerationStage` 中，且同一边界多次调用 `:options` 不应误杀可复用的 `Snapshot` 物理会话，也不应顶掉无参 `:debug attempt` 对上一轮正文尝试的默认指向。
 - **考虑过但未采用的替代方案**：
   1. *向 `AttemptStatus` 塞入 `Standalone` 状态*：混淆了“任务种类”与“执行状态”——失败或取消时仍为 `failed`/`cancelled`，无法区分是正文回合还是选项尝试；单轮多次重刷时还会污染默认 `:debug attempt` 指向。
   2. *不记录 `GenerationAttempt`*：违反所有模型调用均须落盘 `GenerationStage` 并支持取消记录与 `:debug attempt` 自省的规则。
@@ -83,7 +85,7 @@ NEKOS 早期在 `Writing` 组件中预留了内联建议选项（`writing.toml` 
     - 严禁出现任何非 `{{PLAYER_CHARACTER}}` 的 `人物名：` 发言块，也不得在动作中预写 NPC 的反应结果（校验规则与 Writer 禁止代写主控台词严格镜像）。
   - `note: Option<String>`：可选背景/知识点简注。涉及专业工艺、店务常识或前情设定依据时填写非空白一句话向玩家解释；纯直白日常互动无需解释时填 `null`（拒绝空白字符串 `Some("")`）。
 
-*不引入 `situation`、`label` 与 `OptionKind` 的理由*：局势推理由模型原生 `thinking` 承担，无需顶层 `situation` 元说明；单行 `input` 在 CLI 中直接全文展示，再加 `label` 只会造成同义梗概重复；将“专业/设定知识”与“开新话题 / 接现场互动”做成单选枚举混杂了两个正交维度且无运行时分支语义（[运行时架构](runtime-architecture.md#显式语义)）。认知依据统一由可选 `note` 承载，方向区分由提示词多样性约束保证。
+*不引入 `situation`、`label` 与 `OptionKind` 的理由*：局势推理由模型原生 `thinking` 承担，无需顶层 `situation` 元说明；单行 `input` 在 CLI 中直接全文展示，再加 `label` 只会造成同义梗概重复；将“专业/设定知识”与“开新话题 / 接现场互动”做成单选枚举混杂了两个正交维度且无运行时分支语义（[运行时架构](../architecture/runtime-architecture.md#显式语义)）。认知依据统一由可选 `note` 承载，方向区分由提示词多样性约束保证。
 
 输出违背数量、非空、单行或主控发言边界时，在 `protocol_repair_attempts` 预算内于 `Options` 组件内部执行局部纠错（记录 `options_repair_<n>` 阶段诊断），超限则失败并记录 `AttemptStatus::Failed`。
 

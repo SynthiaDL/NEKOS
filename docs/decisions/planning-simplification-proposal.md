@@ -1,6 +1,10 @@
 # Planning 重复压力、调度与表达控制简化提案
 
-状态：**已采用并实现**。本文记录已批准的变更边界与取舍；现状契约分别维护在 [Drama 规划](drama-designer.md)、[表达控制](expression-controls.md) 和 [持久化](persistence.md)。
+状态：**已采用并实现**。本文记录已批准的变更边界与取舍；现状契约分别维护在 [Drama 规划](../behavior/planning-and-casting.md)、[表达控制](../behavior/expression-controls.md) 和 [持久化](../architecture/persistence.md)。
+
+> 阅读语境：本文作为决策记录保留采用时的需求、替代方案、实验依据和验证限制；下文的“现行”“拟议”“本次”均指该决策形成时，不能将历史方案全文用作当前契约。当前行为以状态说明链接的维护文档为准。
+>
+> 其中表达控制配置化继续由 [模型专属表达识别任务配置](expression-task-configuration-proposal.md) 演进；本文的固定任务背景不代表当前入口。
 
 ## 需求与边界
 
@@ -12,7 +16,7 @@
 
 ## 1. Planner 重复加压已退出
 
-最初采用的逐人物证据水位只解决同一证据重复计费，不能解决 Metrics 与正文审校（Review）的判断差异，以及全局加压引入其他人物事件的问题。现已移除 Metrics 任务、重复加压与消费水位，保留基础/剧情时间压力；现状与取舍见 [Drama 规划](drama-designer.md)，旧压力清零规则见 [v20 迁移](persistence.md#v20-移除-planner-metrics)。
+最初采用的逐人物证据水位只解决同一证据重复计费，不能解决 Metrics 与正文审校（Review）的判断差异，以及全局加压引入其他人物事件的问题。现已移除 Metrics 任务、重复加压与消费水位，保留基础/剧情时间压力；现状与取舍见 [Drama 规划](../behavior/planning-and-casting.md)，旧压力清零规则见 [v20 迁移](../usage/storage-migrations.md#v20-移除-planner-metrics)。
 
 ## 2. 删除内部选择历史的降重与补偿
 
@@ -44,11 +48,11 @@ Interaction 收窄为：具体进行中的直接互动、实际参与者、起�
 
 两个组件分别拥有完整配置、目录、prompt、客户端绑定、显式启停和校验，不互相继承或隐式补值。
 
-- 模型专属表达规则已进一步迁移为可配置任务实例，使用人物回合标签与独立统计组；当前契约由 [表达控制](expression-controls.md) 维护。
+- 模型专属表达规则已进一步迁移为可配置任务实例，使用人物回合标签与独立统计组；当前契约由 [表达控制](../behavior/expression-controls.md) 维护。
 - 每个功能显式选择完整规则集并绑定 Writer 模型身份；不猜模型家族、不按字符串片段自动启停、不隐式继承。未知或不匹配绑定在启动阶段报错，示例包括显式禁用。
 - 完整迁移示例保留现有规则，不根据小样本自动关闭 Argon 或加强 Flash 的限制。
 - 第一版不扩大为动作/旁白重复检测，不增加新的干预模式。保持现有文本范围、事实与玩家意图保护、局部修订及 workflow 预算。
-- Writer 独立表达签现已另行移除；人物指南中的表达风格和此处的漂移识别功能保留，现状见[表达控制](expression-controls.md)。
+- Writer 独立表达签现已另行移除；人物指南中的表达风格和此处的漂移识别功能保留，现状见[表达控制](../behavior/expression-controls.md)。
 
 ## 未采用的替代方案
 

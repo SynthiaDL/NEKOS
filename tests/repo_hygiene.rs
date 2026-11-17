@@ -1439,20 +1439,25 @@ fn characterization_catalogs_and_evidence_keep_canonical_ids() {
 fn characterization_evidence_store_and_markdown_citations_pass() {
     let root = repo_root();
     let evidence_path = root.join("docs/reference/characterization-evidence.json");
-    let markdown_path = root.join("docs/authoring/characters.md");
     let transcripts_dir = root.join("raw_transcripts");
-    let report = nekos_tools::evidence::check_evidence(
-        &evidence_path,
-        Some(&markdown_path),
-        transcripts_dir.is_dir().then_some(&transcripts_dir),
-    )
-    .unwrap_or_else(|e| panic!("failed to run evidence check: {e}"));
+    for document in [
+        "docs/authoring/characters.md",
+        "docs/authoring/character-evidence.md",
+    ] {
+        let markdown_path = root.join(document);
+        let report = nekos_tools::evidence::check_evidence(
+            &evidence_path,
+            Some(&markdown_path),
+            transcripts_dir.is_dir().then_some(&transcripts_dir),
+        )
+        .unwrap_or_else(|e| panic!("failed to run evidence check for {document}: {e}"));
 
-    assert!(
-        report.errors.is_empty(),
-        "evidence hygiene check failed with errors:\n{}",
-        report.errors.join("\n")
-    );
+        assert!(
+            report.errors.is_empty(),
+            "evidence hygiene check failed for {document} with errors:\n{}",
+            report.errors.join("\n")
+        );
+    }
 }
 
 #[test]
@@ -1565,60 +1570,62 @@ fn maintained_docs_declare_current_versions() {
     let planning_state_version = PlanningState::VERSION;
     let storage_schema_version = nekos_storage_schema::VERSION;
 
-    let configuration_doc = std::fs::read_to_string(root.join("docs/configuration.md")).unwrap();
-    let persistence_doc = std::fs::read_to_string(root.join("docs/persistence.md")).unwrap();
+    let configuration_doc =
+        std::fs::read_to_string(root.join("docs/architecture/configuration.md")).unwrap();
+    let persistence_doc =
+        std::fs::read_to_string(root.join("docs/architecture/persistence.md")).unwrap();
     let architecture_doc =
-        std::fs::read_to_string(root.join("docs/runtime-architecture.md")).unwrap();
+        std::fs::read_to_string(root.join("docs/architecture/runtime-architecture.md")).unwrap();
 
     let expected_declarations = [
         (
-            "docs/configuration.md",
+            "docs/architecture/configuration.md",
             &configuration_doc,
             format!(
                 "`runtime.toml` 为 v{runtime_version}，planning 为 v{planning_version}，writing 为 v{writing_version}，review 为 v{review_version}（表达规则集 JSON 为 v{ruleset_version}，场景文件为 v{scene_version}）；世界存档为 v{planning_state_version}"
             ),
         ),
         (
-            "docs/configuration.md",
+            "docs/architecture/configuration.md",
             &configuration_doc,
             format!("文件态模型配置（`runtime v{runtime_version}`）"),
         ),
         (
-            "docs/configuration.md",
+            "docs/architecture/configuration.md",
             &configuration_doc,
             format!(
                 "当前版本（runtime v{runtime_version}、planning v{planning_version}、writing v{writing_version}、review v{review_version}）"
             ),
         ),
         (
-            "docs/persistence.md",
+            "docs/architecture/persistence.md",
             &persistence_doc,
             format!("编码与 v{planning_state_version} 加载"),
         ),
         (
-            "docs/persistence.md",
+            "docs/architecture/persistence.md",
             &persistence_doc,
             format!("规划状态当前写入 v{planning_state_version}"),
         ),
         (
-            "docs/persistence.md",
+            "docs/architecture/persistence.md",
             &persistence_doc,
             format!(
                 "当前 SQLite `user_version` 为 {storage_schema_version}，与规划状态文档 v{planning_state_version} 各自演进"
             ),
         ),
         (
-            "docs/runtime-architecture.md",
+            "docs/architecture/runtime-architecture.md",
             &architecture_doc,
             format!("至 v{planning_state_version} 的迁移由组件加载边界拥有"),
         ),
         (
-            "docs/runtime-architecture.md",
+            "docs/architecture/runtime-architecture.md",
             &architecture_doc,
             format!("规划状态存档为 v{planning_state_version}"),
         ),
         (
-            "docs/runtime-architecture.md",
+            "docs/architecture/runtime-architecture.md",
             &architecture_doc,
             format!("世界版本为 v{planning_state_version}"),
         ),
@@ -1883,7 +1890,7 @@ mod helper_tests {
         let md = "\
 ```triple-backtick inline code``` at line start does NOT open an unclosed fence!
 See [`tools/`](../tools/README.md) and `[ignored](missing.md)`.
-Also check [titled](docs/configuration.md \"Config (v6\") and [angle](<scenes/README.md#top>).
+Also check [titled](docs/architecture/configuration.md \"Config (v6\") and [angle](<scenes/README.md#top>).
 
 ```markdown
 [also_ignored](does_not_exist.md)
@@ -1905,7 +1912,7 @@ link](docs/README.md#top) and [anchor](#section) and [web](https://example.com).
             resolved,
             vec![
                 "../tools/README.md",
-                "docs/configuration.md",
+                "docs/architecture/configuration.md",
                 "scenes/README.md",
                 "docs/README.md",
                 "storage-migrate/README.md",
