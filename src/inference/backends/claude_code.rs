@@ -351,6 +351,7 @@ impl crate::inference::Backend for ClaudeTransport {
                 key,
                 schema,
                 wire_input,
+                ..
             } = crate::inference::backends::cli::prepare_call(
                 request,
                 context,

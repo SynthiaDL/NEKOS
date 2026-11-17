@@ -308,3 +308,159 @@ async fn configuration_is_explicit() {
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_truncation() {
+    use nekos::inference::types::{StructuredClient, StructuredRequest};
+    let (dir, storage, session) = fixture().await;
+    let c = client(&storage, "options");
+    let mut logical = context(&session, "options-1", "options");
+    logical.fixed = vec![ModelContent::user_text("世界设定：都市日常。")];
+    logical.history = (1..=160)
+        .map(|turn| {
+            if turn <= 145 {
+                ModelContent::user_text(format!(
+                    "第{turn}轮：{}",
+                    "休假安排与日常对话。".repeat(38)
+                ))
+            } else if turn < 160 {
+                ModelContent::model_text(format!("第{turn}轮：客厅练琴与下午茶。"))
+            } else {
+                ModelContent::user_text("第160轮：客厅练琴。")
+            }
+        })
+        .collect();
+    assert!(logical.wire_input().len() > 160_000);
+
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"greeting": {"type": "string"}},
+        "required": ["greeting"],
+        "additionalProperties": false
+    });
+    let capture_1 = dir.path().join("snapshot-1");
+    let tail_1 = format!(
+        "{{\"current_time\":\"16:00\",\"scene\":\"客厅练琴\"}}\nEVIDENCE={}",
+        capture_1.display()
+    );
+    logical.input = tail_1.clone().into();
+    c.complete(StructuredRequest {
+        logical_context: Some(logical.clone()),
+        options: nekos::inference::types::CallOptions::default(),
+        developer_instructions: String::new(),
+        name: "options".into(),
+        instructions: "options instructions".into(),
+        input: tail_1.into(),
+        schema: schema.clone(),
+    })
+    .await
+    .unwrap();
+
+    let row_1 = evidence(&capture_1).remove(0);
+    let sent_1 = row_1["input"].as_str().unwrap();
+    assert!(sent_1.len() < 128_000);
+    assert!(sent_1.contains("[NEKOS_AUTHORITY"));
+    assert!(sent_1.contains("客厅练琴"));
+    assert!(sent_1.contains("EVIDENCE="));
+    assert!(!sent_1.contains("休假安排"));
+    let agent_1 = row_1["agent"].as_str().unwrap();
+    assert!(agent_1.contains("## NEKOS snapshot reference data"));
+    assert!(agent_1.contains("世界设定：都市日常。"));
+    assert!(agent_1.contains("第1轮：休假安排"));
+    assert!(agent_1.contains("第160轮：客厅练琴。"));
+
+    // Same-boundary re-roll with identical snapshot reference reuses the live worker.
+    let capture_2 = dir.path().join("snapshot-2");
+    let tail_2 = format!(
+        "{{\"current_time\":\"16:00\",\"scene\":\"客厅练琴\"}}\nEVIDENCE={}",
+        capture_2.display()
+    );
+    if let Some(authority) = logical.authority.as_mut() {
+        authority.request_id = "options-2".into();
+    }
+    logical.input = tail_2.clone().into();
+    c.complete(StructuredRequest {
+        logical_context: Some(logical.clone()),
+        options: nekos::inference::types::CallOptions::default(),
+        developer_instructions: String::new(),
+        name: "options".into(),
+        instructions: "options instructions".into(),
+        input: tail_2.into(),
+        schema: schema.clone(),
+    })
+    .await
+    .unwrap();
+
+    let row_2 = evidence(&capture_2).remove(0);
+    assert_eq!(row_1["conversation"], row_2["conversation"]);
+    let sent_2 = row_2["input"].as_str().unwrap();
+    assert!(sent_2.len() < 128_000);
+    assert!(sent_2.contains("EVIDENCE="));
+    assert!(sent_2.contains("客厅练琴"));
+
+    // Subsequent turn where history grew by 1 turn must start a fresh conversation with updated agent data.
+    let capture_3 = dir.path().join("snapshot-3");
+    let tail_3 = format!(
+        "{{\"current_time\":\"19:00\",\"scene\":\"晚饭后散步\"}}\nEVIDENCE={}",
+        capture_3.display()
+    );
+    logical
+        .history
+        .push(ModelContent::user_text("第161轮：晚饭后散步。"));
+    if let Some(authority) = logical.authority.as_mut() {
+        authority.attempt_id = Some("options-3".into());
+        authority.request_id = "options-3".into();
+        authority.committed_turn_ids = vec!["turn-161".into()];
+    }
+    logical.input = tail_3.clone().into();
+    c.complete(StructuredRequest {
+        logical_context: Some(logical),
+        options: nekos::inference::types::CallOptions::default(),
+        developer_instructions: String::new(),
+        name: "options".into(),
+        instructions: "options instructions".into(),
+        input: tail_3.into(),
+        schema,
+    })
+    .await
+    .unwrap();
+
+    let row_3 = evidence(&capture_3).remove(0);
+    assert_ne!(row_1["conversation"], row_3["conversation"]);
+    let sent_3 = row_3["input"].as_str().unwrap();
+    assert!(sent_3.len() < 128_000);
+    assert!(!sent_3.contains("休假安排"));
+    let agent_3 = row_3["agent"].as_str().unwrap();
+    assert!(agent_3.contains("## NEKOS snapshot reference data"));
+    assert!(agent_3.contains("第161轮：晚饭后散步。"));
+}
+
+#[tokio::test]
+async fn oversized_snapshot_current_input_fails_before_cli_truncation() {
+    use nekos::inference::types::{StructuredClient, StructuredRequest};
+    let (_, storage, session) = fixture().await;
+    let c = client(&storage, "options");
+    let mut logical = context(&session, "options-oversized", "options");
+    logical.fixed.clear();
+    logical.history.clear();
+    let oversized_input = "字".repeat(50_000);
+    logical.input = oversized_input.clone().into();
+    let error = c
+        .complete(StructuredRequest {
+            logical_context: Some(logical),
+            options: nekos::inference::types::CallOptions::default(),
+            developer_instructions: String::new(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: oversized_input.into(),
+            schema: serde_json::json!({
+                "type": "object",
+                "properties": {"greeting": {"type": "string"}},
+                "required": ["greeting"],
+                "additionalProperties": false
+            }),
+        })
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("safe inline limit"));
+}

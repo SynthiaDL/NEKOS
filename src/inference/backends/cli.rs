@@ -281,6 +281,7 @@ pub(crate) struct CallProfile<'a> {
 pub(crate) struct PreparedCall<'a> {
     pub effort: &'a str,
     pub history: Option<&'a [&'a ModelContent]>,
+    pub include_fixed: bool,
     pub instructions: String,
     pub key: String,
     pub schema: Value,
@@ -344,6 +345,7 @@ pub(crate) fn prepare_call<'a>(
     Ok(PreparedCall {
         effort,
         history,
+        include_fixed,
         instructions,
         key,
         schema,

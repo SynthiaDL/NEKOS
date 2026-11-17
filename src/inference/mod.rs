@@ -136,44 +136,57 @@ impl LogicalContext {
     pub fn wire_input(&self) -> String {
         self.wire_input_with_fixed(true)
     }
-    pub(crate) fn wire_input_with_fixed(&self, include_fixed: bool) -> String {
-        if self.kind == ContextKind::History {
-            return self.input.text().into_owned();
-        }
+    pub(crate) fn snapshot_reference_and_tail(&self, include_fixed: bool) -> (Option<String>, String) {
         let fixed = if include_fixed { &self.fixed[..] } else { &[] };
-        let mut text = String::new();
-        if self.kind == ContextKind::Snapshot && (!fixed.is_empty() || !self.history.is_empty()) {
+        let reference = if self.kind == ContextKind::Snapshot
+            && (!fixed.is_empty() || !self.history.is_empty())
+        {
             let native = fixed
                 .iter()
                 .chain(&self.history)
                 .any(|m| !m.is_plain_user_text());
             if native {
-                text.push_str(
-                    &serde_json::to_string(&fixed.iter().chain(&self.history).collect::<Vec<_>>())
+                Some(
+                    serde_json::to_string(&fixed.iter().chain(&self.history).collect::<Vec<_>>())
                         .unwrap(),
-                );
+                )
             } else {
-                text.push_str(
-                    &fixed
+                Some(
+                    fixed
                         .iter()
                         .chain(&self.history)
                         .flat_map(|m| &m.parts)
                         .filter_map(|p| p["text"].as_str())
                         .collect::<Vec<_>>()
                         .join("\n\n"),
-                );
+                )
             }
-            text.push_str("\n\n");
-        }
+        } else {
+            None
+        };
+        let mut tail = String::new();
         if let Some(a) = &self.authority {
             let _ = writeln!(
-                text,
+                tail,
                 "[NEKOS_AUTHORITY {}]\nOnly this request's supplied context is authoritative. Earlier physical-session inputs and results are not story history.",
                 serde_json::to_string(a).unwrap()
             );
         }
-        text.push_str(&self.input.text());
-        text
+        tail.push_str(&self.input.text());
+        (reference, tail)
+    }
+    pub(crate) fn wire_input_with_fixed(&self, include_fixed: bool) -> String {
+        if self.kind == ContextKind::History {
+            return self.input.text().into_owned();
+        }
+        let (reference, tail) = self.snapshot_reference_and_tail(include_fixed);
+        if let Some(mut reference) = reference {
+            reference.push_str("\n\n");
+            reference.push_str(&tail);
+            reference
+        } else {
+            tail
+        }
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
