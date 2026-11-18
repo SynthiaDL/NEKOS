@@ -47,8 +47,27 @@ impl Drop for Foreground {
 
 /// A subprocess may leave descendants holding pipes or credentials open.
 /// Always clean its entire group before releasing the authentication lock.
+#[cfg(unix)]
 struct ProcessGroup(u32);
+
+#[cfg(windows)]
+struct ProcessGroup(nekos_windows_isolation::JobObject);
+
 impl ProcessGroup {
+    #[cfg_attr(unix, allow(clippy::unnecessary_wraps))]
+    fn attach(pid: u32) -> nekos::Result<Self> {
+        #[cfg(unix)]
+        {
+            Ok(Self(pid))
+        }
+        #[cfg(windows)]
+        {
+            let job = nekos_windows_isolation::JobObject::new()?;
+            job.assign_pid(pid)?;
+            Ok(Self(job))
+        }
+    }
+
     fn terminate(&self) -> nekos::Result<()> {
         #[cfg(unix)]
         {
@@ -60,6 +79,10 @@ impl ProcessGroup {
                 Ok(()) | Err(nix::errno::Errno::ESRCH) => (),
                 Err(error) => return Err(error.into()),
             }
+        }
+        #[cfg(windows)]
+        {
+            self.0.terminate(1)?;
         }
         Ok(())
     }
@@ -80,11 +103,10 @@ pub(super) async fn output(
         .stderr(std::process::Stdio::piped())
         .stdin(std::process::Stdio::null());
     let child = command.spawn()?;
-    let _group = ProcessGroup(
-        child
-            .id()
-            .ok_or_else(|| anyhow::anyhow!("后端进程已退出"))?,
-    );
+    let pid = child
+        .id()
+        .ok_or_else(|| anyhow::anyhow!("后端进程已退出"))?;
+    let _group = ProcessGroup::attach(pid)?;
     Ok(child.wait_with_output().await?)
 }
 
@@ -105,12 +127,17 @@ async fn authenticate_with_timeout(
     interactive: bool,
     timeout: std::time::Duration,
 ) -> nekos::Result<std::process::ExitStatus> {
+    #[cfg(unix)]
     use std::io::IsTerminal;
+    #[cfg(windows)]
+    if interactive {
+        command.creation_flags(0);
+    }
     let mut child = command.spawn()?;
     let pid = child
         .id()
         .ok_or_else(|| anyhow::anyhow!("认证进程已退出"))?;
-    let group = ProcessGroup(pid);
+    let group = ProcessGroup::attach(pid)?;
     #[cfg(unix)]
     let _foreground = if std::io::stdin().is_terminal() {
         Some(Foreground::acquire(pid)?)
@@ -152,5 +179,24 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("authentication descendant survived timeout");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn authentication_timeout_kills_descendants() {
+        let mut command = tokio::process::Command::new("cmd");
+        command.args(["/C", "ping -n 60 127.0.0.1 > nul"]);
+        command.creation_flags(
+            nekos_windows_isolation::CREATE_NEW_PROCESS_GROUP
+                | nekos_windows_isolation::CREATE_NO_WINDOW,
+        );
+        command.kill_on_drop(true);
+        let result =
+            authenticate_with_timeout(&mut command, false, std::time::Duration::from_secs(1)).await;
+        assert!(result.is_err());
     }
 }

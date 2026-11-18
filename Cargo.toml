@@ -11,6 +11,7 @@ license = "Apache-2.0"
 nekos-contracts = { path = "contracts" }
 nekos-storage = { path = "storage" }
 nekos-inference = { path = "inference" }
+nekos-windows-isolation = { path = "windows-isolation" }
 
 accessory = "2.1.1"
 clap = { version = "4.5", features = ["derive", "env"] }
@@ -66,7 +67,7 @@ struct_field_names = "allow"
 too_many_lines = "allow"
 
 [workspace]
-members = ["contracts", "storage", "inference", "tools", "storage-schema", "storage-migrate"]
+members = ["contracts", "storage", "inference", "windows-isolation", "tools", "storage-schema", "storage-migrate"]
 default-members = ["."]
 resolver = "3"
 

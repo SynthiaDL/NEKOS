@@ -92,7 +92,7 @@ impl CliEnvironment {
             && backend != "antigravity"
         {
             return Err(Error::InvalidConfiguration(
-                "shared-keyring is only supported for Antigravity on Linux".into(),
+                "shared-keyring is only supported for Antigravity".into(),
             ));
         }
         if backend == "antigravity"
@@ -104,27 +104,14 @@ impl CliEnvironment {
                 "Antigravity managed-settings scope has not been verified".into(),
             ));
         }
-        if !cfg!(target_os = "linux") {
+        if !cfg!(any(target_os = "linux", target_os = "windows")) {
             return Err(Error::InvalidConfiguration(
-                "CLI profile isolation currently supports Linux only".into(),
+                "CLI profile isolation currently supports Linux and Windows only".into(),
             ));
         }
         let mut checked = self.clone();
         checked.resolve(Path::new("."))?;
-        let binary = if Path::new(binary).is_absolute() {
-            PathBuf::from(binary)
-        } else {
-            checked
-                .execution_path
-                .iter()
-                .map(|p| p.join(binary))
-                .find(|p| p.is_file())
-                .ok_or_else(|| {
-                    Error::InvalidConfiguration(format!(
-                        "CLI binary {binary:?} not found in explicit execution_path"
-                    ))
-                })?
-        };
+        let binary = resolve_binary(binary, &checked.execution_path)?;
         let binary = std::path::absolute(binary)?;
         if !binary.is_file() {
             return Err(Error::InvalidConfiguration(
@@ -284,6 +271,63 @@ fn authentication_lock(directory: &Path, exclusive: bool) -> Result<std::fs::Fil
     Ok(lock)
 }
 
+fn resolve_binary(binary: &str, execution_path: &[PathBuf]) -> Result<PathBuf> {
+    let candidate = Path::new(binary);
+    if candidate.is_absolute() {
+        #[cfg(windows)]
+        if candidate.extension().is_none() {
+            for ext in ["exe", "com", "cmd", "bat"] {
+                let with_ext = candidate.with_extension(ext);
+                if with_ext.is_file() {
+                    return Ok(with_ext);
+                }
+            }
+        }
+        return Ok(candidate.to_path_buf());
+    }
+    #[cfg(unix)]
+    {
+        execution_path
+            .iter()
+            .map(|p| p.join(binary))
+            .find(|p| p.is_file())
+            .ok_or_else(|| {
+                Error::InvalidConfiguration(format!(
+                    "CLI binary {binary:?} not found in explicit execution_path"
+                ))
+            })
+    }
+    #[cfg(windows)]
+    {
+        if candidate.extension().is_some() {
+            execution_path
+                .iter()
+                .map(|p| p.join(binary))
+                .find(|p| p.is_file())
+                .ok_or_else(|| {
+                    Error::InvalidConfiguration(format!(
+                        "CLI binary {binary:?} not found in explicit execution_path"
+                    ))
+                })
+        } else {
+            // Skip extensionless POSIX sh shims (e.g. npm's `claude` alongside `claude.cmd`).
+            execution_path
+                .iter()
+                .find_map(|dir| {
+                    ["exe", "com", "cmd", "bat"]
+                        .into_iter()
+                        .map(|ext| dir.join(format!("{binary}.{ext}")))
+                        .find(|p| p.is_file())
+                })
+                .ok_or_else(|| {
+                    Error::InvalidConfiguration(format!(
+                        "CLI binary {binary:?} not found in explicit execution_path"
+                    ))
+                })
+        }
+    }
+}
+
 fn binary_revision(binary: &Path) -> Result<String> {
     #[cfg(unix)]
     {
@@ -298,11 +342,53 @@ fn binary_revision(binary: &Path) -> Result<String> {
             }),
         ))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        Err(Error::InvalidConfiguration(
-            "CLI isolation requires Linux".into(),
+        use std::os::windows::fs::MetadataExt;
+        let target = std::fs::canonicalize(binary)?;
+        let metadata = std::fs::metadata(&target)?;
+        Ok(crate::types::configuration_fingerprint(
+            &serde_json::json!({
+                "target": target,
+                "size": metadata.file_size(),
+                "last_write_time": metadata.last_write_time(),
+                "creation_time": metadata.creation_time(),
+                "attributes": metadata.file_attributes(),
+            }),
         ))
+    }
+}
+
+/// Child process handle that keeps platform process-tree isolation (e.g. a
+/// Windows Job Object) alive for the lifetime of the spawned backend process.
+pub struct ManagedChild {
+    child: tokio::process::Child,
+    #[cfg(windows)]
+    _job: nekos_windows_isolation::JobObject,
+}
+
+impl std::ops::Deref for ManagedChild {
+    type Target = tokio::process::Child;
+
+    fn deref(&self) -> &Self::Target {
+        &self.child
+    }
+}
+
+impl std::ops::DerefMut for ManagedChild {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.child
+    }
+}
+
+impl ManagedChild {
+    pub async fn wait_with_output(self) -> std::io::Result<std::process::Output> {
+        #[cfg(windows)]
+        let job = self._job;
+        let output = self.child.wait_with_output().await?;
+        #[cfg(windows)]
+        drop(job);
+        Ok(output)
     }
 }
 
@@ -373,12 +459,7 @@ impl PreparedEnvironment {
             ));
         }
         reject_project_ancestors(&self.cwd)?;
-        let managed = match self.backend.as_str() {
-            "claude-code" => Some("/etc/claude-code"),
-            "codex-app-server" => Some("/etc/codex"),
-            _ => None,
-        };
-        if managed.is_some_and(|path| Path::new(path).exists())
+        if managed_settings_exists(&self.backend)
             && !self
                 .settings
                 .allowed_exceptions
@@ -414,13 +495,28 @@ impl PreparedEnvironment {
     pub fn spawn(
         &self,
         configure: impl FnOnce(&mut Command) -> Result<()>,
-    ) -> Result<tokio::process::Child> {
+    ) -> Result<ManagedChild> {
         let authentication = self.settings.profile_dir.join("authentication");
         let _lock = authentication_lock(&authentication, false)?;
         self.validate_identity_under_authentication_lock(false)?;
         let mut command = self.build_command_inner()?;
         configure(&mut command)?;
-        Ok(command.spawn()?)
+        #[cfg(windows)]
+        let job = nekos_windows_isolation::JobObject::new()?;
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut child = command.spawn()?;
+        #[cfg(windows)]
+        if let Some(pid) = child.id()
+            && let Err(error) = job.assign_pid(pid)
+        {
+            let _ = child.start_kill();
+            return Err(error.into());
+        }
+        Ok(ManagedChild {
+            child,
+            #[cfg(windows)]
+            _job: job,
+        })
     }
     fn build_command_with_authentication_policy(
         &self,
@@ -449,6 +545,32 @@ impl PreparedEnvironment {
                     .map_err(|_| Error::InvalidConfiguration("invalid execution_path".into()))?,
             )
             .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            command
+                .env("USERPROFILE", root.join("home"))
+                .env("APPDATA", root.join("config"))
+                .env("LOCALAPPDATA", root.join("data"))
+                .env("TEMP", root.join("tmp"))
+                .env("TMP", root.join("tmp"));
+            for var in [
+                "SystemRoot",
+                "WINDIR",
+                "COMSPEC",
+                "PATHEXT",
+                "NUMBER_OF_PROCESSORS",
+                "PROCESSOR_ARCHITECTURE",
+            ] {
+                if let Some(value) = std::env::var_os(var) {
+                    command.env(var, value);
+                }
+            }
+            command.creation_flags(
+                nekos_windows_isolation::CREATE_NEW_PROCESS_GROUP
+                    | nekos_windows_isolation::CREATE_NO_WINDOW,
+            );
+        }
+        #[cfg(unix)]
         if self
             .settings
             .allowed_exceptions
@@ -481,6 +603,38 @@ impl PreparedEnvironment {
     }
 }
 
+fn managed_settings_exists(backend: &str) -> bool {
+    #[cfg(unix)]
+    {
+        let managed = match backend {
+            "claude-code" => Some("/etc/claude-code"),
+            "codex-app-server" => Some("/etc/codex"),
+            _ => None,
+        };
+        managed.is_some_and(|path| Path::new(path).exists())
+    }
+    #[cfg(windows)]
+    {
+        let program_data = std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        let program_files = std::env::var_os("ProgramFiles")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+        match backend {
+            "claude-code" => {
+                program_data.join("ClaudeCode").exists()
+                    || program_files.join("ClaudeCode").exists()
+            }
+            "codex-app-server" => {
+                program_data.join("codex").exists()
+                    || program_data.join("OpenAI").join("Codex").exists()
+            }
+            _ => false,
+        }
+    }
+}
+
 fn reject_project_ancestors(path: &Path) -> Result<()> {
     const MARKERS: [&str; 6] = [
         ".git",
@@ -502,19 +656,26 @@ fn reject_project_ancestors(path: &Path) -> Result<()> {
 }
 
 fn check_no_symlink(path: &Path) -> Result<()> {
-    if let Ok(metadata) = std::fs::symlink_metadata(path)
-        && metadata.file_type().is_symlink()
-    {
-        return Err(Error::InvalidConfiguration(format!(
-            "CLI directory contains symlink: {}",
-            path.display()
-        )));
+    if let Ok(metadata) = std::fs::symlink_metadata(path) {
+        let is_symlink = metadata.file_type().is_symlink();
+        #[cfg(windows)]
+        let is_reparse = nekos_windows_isolation::is_reparse_point(&metadata);
+        #[cfg(not(windows))]
+        let is_reparse = false;
+        if is_symlink || is_reparse {
+            return Err(Error::InvalidConfiguration(format!(
+                "CLI directory contains symlink: {}",
+                path.display()
+            )));
+        }
     }
     Ok(())
 }
 
 fn ensure_private_dir(path: &Path) -> Result<()> {
     check_no_symlink(path)?;
+    #[cfg(windows)]
+    let existed = path.exists();
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -533,6 +694,18 @@ fn ensure_private_dir(path: &Path) -> Result<()> {
                 path.display()
             )));
         }
+    }
+    #[cfg(windows)]
+    {
+        if !existed {
+            nekos_windows_isolation::ensure_private_directory_acl(path)?;
+        }
+        nekos_windows_isolation::verify_private_directory_acl(path).map_err(|error| {
+            Error::InvalidConfiguration(format!(
+                "CLI directory must have private permissions: {}: {error}",
+                path.display()
+            ))
+        })?;
     }
     Ok(())
 }
@@ -554,11 +727,19 @@ fn private_directory_under(root: &Path, relative: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn dummy_binary(root: &Path) -> String {
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let path = bin_dir.join("dummy-cli");
+        std::fs::write(&path, "dummy").unwrap();
+        path.to_str().unwrap().to_string()
+    }
+
     fn settings(root: &Path) -> CliEnvironment {
         CliEnvironment {
             profile_dir: root.join("profile"),
             work_dir: root.join("work"),
-            execution_path: vec!["/usr/bin".into(), "/bin".into()],
+            execution_path: vec![root.join("bin")],
             allowed_exceptions: vec![],
         }
     }
@@ -566,15 +747,17 @@ mod tests {
     #[test]
     fn profile_identity_persists_and_environments_are_separate() {
         let root = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(root.path());
         let config = settings(root.path());
-        let first = config.prepare("/bin/true", "claude-code").unwrap();
-        let second = config.prepare("/bin/true", "claude-code").unwrap();
+        let first = config.prepare(&binary, "claude-code").unwrap();
+        let second = config.prepare(&binary, "claude-code").unwrap();
         assert_eq!(first.identity(), second.identity());
         let other = tempfile::tempdir().unwrap();
+        let other_binary = dummy_binary(other.path());
         assert_ne!(
             first.identity(),
             settings(other.path())
-                .prepare("/bin/true", "claude-code")
+                .prepare(&other_binary, "claude-code")
                 .unwrap()
                 .identity()
         );
@@ -591,10 +774,11 @@ mod tests {
     #[test]
     fn rejects_project_ancestors_and_overlapping_directories() {
         let root = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(root.path());
         std::fs::write(root.path().join("CLAUDE.md"), "must not be loaded").unwrap();
         assert!(
             settings(root.path())
-                .prepare("/bin/true", "claude-code")
+                .prepare(&binary, "claude-code")
                 .is_err()
         );
         std::fs::remove_file(root.path().join("CLAUDE.md")).unwrap();
@@ -607,15 +791,17 @@ mod tests {
     #[test]
     fn rejects_symlinked_profiles() {
         let root = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(root.path());
         let outside = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(outside.path(), root.path().join("profile")).unwrap();
         assert!(
             settings(root.path())
-                .prepare("/bin/true", "claude-code")
+                .prepare(&binary, "claude-code")
                 .is_err()
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn child_receives_only_explicit_environment() {
         let root = tempfile::tempdir().unwrap();
@@ -644,16 +830,58 @@ mod tests {
         assert_eq!(keys, expected);
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_child_receives_isolated_profile_and_minimal_system_env() {
+        let root = tempfile::tempdir().unwrap();
+        let bin_dir = root.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::write(bin_dir.join("claude"), "#!/bin/sh\necho wrong\n").unwrap();
+        std::fs::write(
+            bin_dir.join("claude.cmd"),
+            "@echo off\r\nif defined OPENAI_API_KEY exit /b 80\r\necho USERPROFILE=%USERPROFILE%\r\necho APPDATA=%APPDATA%\r\necho LOCALAPPDATA=%LOCALAPPDATA%\r\necho CLAUDE_CONFIG_DIR=%CLAUDE_CONFIG_DIR%\r\n",
+        )
+        .unwrap();
+        let prepared = settings(root.path())
+            .prepare("claude", "claude-code")
+            .unwrap();
+        assert_eq!(
+            prepared.binary.file_name().unwrap(),
+            std::ffi::OsStr::new("claude.cmd")
+        );
+        let output = prepared.command().unwrap().output().await.unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains(&format!(
+            "USERPROFILE={}",
+            root.path().join("profile").join("home").display()
+        )));
+        assert!(text.contains(&format!(
+            "APPDATA={}",
+            root.path().join("profile").join("config").display()
+        )));
+        assert!(text.contains(&format!(
+            "LOCALAPPDATA={}",
+            root.path().join("profile").join("data").display()
+        )));
+        assert!(text.contains(&format!(
+            "CLAUDE_CONFIG_DIR={}",
+            root.path().join("profile").join("home\\.claude").display()
+        )));
+    }
+
     #[test]
     fn concurrent_preparation_uses_one_profile_identity() {
         let root = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(root.path());
         let config = settings(root.path());
         let threads: Vec<_> = (0..8)
             .map(|_| {
                 let config = config.clone();
+                let binary = binary.clone();
                 std::thread::spawn(move || {
                     config
-                        .prepare("/bin/true", "codex-app-server")
+                        .prepare(&binary, "codex-app-server")
                         .unwrap()
                         .identity()
                 })
@@ -667,18 +895,19 @@ mod tests {
     #[test]
     fn authentication_change_invalidates_existing_preparations() {
         let directory = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(directory.path());
         let config = settings(directory.path());
-        let first = config.prepare("/bin/true", "claude-code").unwrap();
-        let other = config.prepare("/bin/true", "claude-code").unwrap();
+        let first = config.prepare(&binary, "claude-code").unwrap();
+        let other = config.prepare(&binary, "claude-code").unwrap();
         let credential = config.profile_dir.join("home/.claude/test-credential");
         std::fs::write(&credential, "test-only").unwrap();
         let change = first.begin_authentication_change().unwrap();
         assert!(first.command().is_err());
         assert!(other.check_identity().is_err());
-        assert!(config.prepare("/bin/true", "claude-code").is_err());
+        assert!(config.prepare(&binary, "claude-code").is_err());
         assert!(other.begin_authentication_change().is_err());
         change.finish().unwrap();
-        let next = config.prepare("/bin/true", "claude-code").unwrap();
+        let next = config.prepare(&binary, "claude-code").unwrap();
         assert_ne!(first.identity(), next.identity());
         assert_eq!(std::fs::read_to_string(credential).unwrap(), "test-only");
         assert!(next.command().is_ok());
@@ -687,12 +916,13 @@ mod tests {
     #[test]
     fn interrupted_authentication_requires_explicit_recovery() {
         let root = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(root.path());
         let config = settings(root.path());
-        let first = config.prepare("/bin/true", "claude-code").unwrap();
+        let first = config.prepare(&binary, "claude-code").unwrap();
         drop(first.begin_authentication_change().unwrap());
-        assert!(config.prepare("/bin/true", "claude-code").is_err());
+        assert!(config.prepare(&binary, "claude-code").is_err());
         let recovery = config
-            .prepare_for_authentication("/bin/true", "claude-code")
+            .prepare_for_authentication(&binary, "claude-code")
             .unwrap();
         assert!(recovery.command().is_err());
         assert!(recovery.command_for_authentication().is_ok());
@@ -701,19 +931,20 @@ mod tests {
             .unwrap()
             .finish()
             .unwrap();
-        assert!(config.prepare("/bin/true", "claude-code").is_ok());
+        assert!(config.prepare(&binary, "claude-code").is_ok());
     }
 
     #[test]
     fn failed_authentication_finalization_keeps_profile_blocked() {
         let root = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(root.path());
         let config = settings(root.path());
-        let first = config.prepare("/bin/true", "claude-code").unwrap();
+        let first = config.prepare(&binary, "claude-code").unwrap();
         let change = first.begin_authentication_change().unwrap();
         drop(change);
         let state = read_state(&config.profile_dir.join("authentication")).unwrap();
         assert!(state.pending);
-        assert!(config.prepare("/bin/true", "claude-code").is_err());
+        assert!(config.prepare(&binary, "claude-code").is_err());
     }
 
     #[cfg(unix)]
@@ -724,8 +955,9 @@ mod tests {
         std::fs::create_dir(&real).unwrap();
         let link = root.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
+        let binary = dummy_binary(&link);
         let config = settings(&link);
-        assert!(config.prepare("/bin/true", "antigravity").is_ok());
+        assert!(config.prepare(&binary, "antigravity").is_ok());
         assert!(!link.join("profile/home/.codex").exists());
         assert!(!link.join("profile/home/.claude").exists());
     }
@@ -750,16 +982,17 @@ mod tests {
     #[test]
     fn exceptions_are_explicit_and_backend_scoped() {
         let directory = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(directory.path());
         let mut config = settings(directory.path());
         config.allowed_exceptions = vec![IsolationException::SharedKeyring];
-        assert!(config.prepare("/bin/true", "codex-app-server").is_err());
-        assert!(config.prepare("/bin/true", "claude-code").is_err());
-        let agy = config.prepare("/bin/true", "antigravity").unwrap();
+        assert!(config.prepare(&binary, "codex-app-server").is_err());
+        assert!(config.prepare(&binary, "claude-code").is_err());
+        let agy = config.prepare(&binary, "antigravity").unwrap();
         assert!(agy.summary().contains("部分隔离"));
         config.allowed_exceptions = vec![IsolationException::ManagedSettings];
         assert!(
             config
-                .prepare("/bin/true", "claude-code")
+                .prepare(&binary, "claude-code")
                 .unwrap()
                 .summary()
                 .contains("部分隔离")

@@ -34,11 +34,11 @@ Codex 直接持有 `Rpc`，Claude 与 Antigravity 直接持有 worker 池的 `Mu
 
 | 后端 | 实现 | NEKOS 的协议与隔离 |
 | --- | --- | --- |
-| Claude Code | [claude_code.rs](../../inference/src/backends/claude_code.rs) | `stream-json`、system prompt 文件及 JSON schema；独立进程组隔离；空工具与严格 MCP；仅接受 `StructuredOutput` 结构化返回 |
-| Antigravity | [antigravity.rs](../../inference/src/backends/antigravity.rs) | `stream-json`、自定义精简 Agent 和 JSON schema；独立进程组隔离；仅保留结构化返回的 `finish`，禁用业务工具、subagent、继承 MCP 及命令执行 |
-| Codex app-server | [codex_app_server.rs](../../inference/src/backends/codex_app_server.rs) | RPC thread/turn 生命周期、独立进程组隔离、`drop` 时发送异步 `turn/interrupt`、结构化结果与独立 lane，支持会话恢复与轮换 |
+| Claude Code | [claude_code.rs](../../inference/src/backends/claude_code.rs) | `stream-json`、system prompt 文件及 JSON schema；独立进程组/Job Object 隔离；空工具与严格 MCP；仅接受 `StructuredOutput` 结构化返回 |
+| Antigravity | [antigravity.rs](../../inference/src/backends/antigravity.rs) | `stream-json`、自定义精简 Agent 和 JSON schema；独立进程组/Job Object 隔离；仅保留结构化返回的 `finish`，禁用业务工具、subagent、继承 MCP 及命令执行 |
+| Codex app-server | [codex_app_server.rs](../../inference/src/backends/codex_app_server.rs) | RPC thread/turn 生命周期、独立进程组/Job Object 隔离、`drop` 时发送异步 `turn/interrupt`、结构化结果与独立 lane，支持会话恢复与轮换 |
 
-Claude 与 Antigravity 的共享进程协议工具位于 [cli.rs](../../inference/src/backends/cli.rs)。遇到意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 时直接失败，不会自动切换模型或 backend。Unix 平台下，所有 CLI 后端子进程均配置独立进程组（`process_group(0)`），防止终端按下 `Ctrl+C` 时前台进程组信号直接杀死共享常驻进程；生成取消时，Codex 通过 `TurnInterruptGuard` 发送 `turn/interrupt` 协议通知上游中断本轮生成。
+Claude 与 Antigravity 的共享进程协议工具位于 [cli.rs](../../inference/src/backends/cli.rs)。遇到意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 时直接失败，不会自动切换模型或 backend。Unix 平台下，所有 CLI 后端子进程均配置独立进程组（`process_group(0)`）；Windows 平台下通过独立 `nekos-windows-isolation` crate（保持核心 crate `unsafe_code = "forbid"`）使用 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 与 `TerminateJobObject`）结合 `CREATE_NEW_PROCESS_GROUP`（非交互推理另设 `CREATE_NO_WINDOW`）隔离并回收进程树，防止终端按下 `Ctrl+C` 时信号波及共享常驻进程或遗留子进程（Windows 真实 CLI 隔离能力待实测）；生成取消时，Codex 通过 `TurnInterruptGuard` 发送 `turn/interrupt` 协议通知上游中断本轮生成。
 
 底层传输与握手细节（逐次 RPC 启停、上下文指纹准备、原生会话初始化与清理等）统一使用 `tracing::debug!`；编排与业务里程碑使用 `tracing::info!`。日常使用时推荐在 `runtime.toml` 中设置 `logging.filter = "nekos=warn"`。
 
@@ -110,4 +110,4 @@ CLI transport 通过通用的 `SessionEvents::initialized` 回调记录原生会
 
 CLI 可执行文件标识纳入实际目标路径及文件的设备号、inode、大小与纳秒级 mtime/ctime；同路径替换、原地更新或 symlink 目标变化均会使旧客户端失效，新客户端重新建立标识。该检查不覆盖启动脚本间接加载的依赖文件。
 
-认证进程的状态查询与注销限时 30 秒，人工登录不设超时。正常结束、超时或取消均会清理独立进程组并回收直接子进程；清理失败会导致命令失败并保留未完成标记。外部共享 keyring 的账号变更不受本机制监视，token 自动刷新也不等同于账号切换。
+认证进程的状态查询与注销限时 30 秒，人工登录不设超时。正常结束、超时或取消均会清理独立进程组（Unix）或终止 Job Object 进程树（Windows）并回收子进程；清理失败会导致命令失败并保留未完成标记。外部共享 keyring（Linux D-Bus Secret Service / Windows Credential Manager）的账号变更不受本机制监视，token 自动刷新也不等同于账号切换。

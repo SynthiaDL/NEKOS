@@ -194,8 +194,15 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
     use nekos_inference::backends::{
         antigravity::AntigravityTransport, codex_app_server::CodexTransport,
     };
+    let dir = tempfile::tempdir().unwrap();
+    let bin_a = dir.path().join("bin-a");
+    let bin_b = dir.path().join("bin-b");
+    std::fs::write(&bin_a, "a").unwrap();
+    std::fs::write(&bin_b, "b").unwrap();
+    let bin_a = bin_a.to_string_lossy().into_owned();
+    let bin_b = bin_b.to_string_lossy().into_owned();
     let codex_environment =
-        common::CliEnvironmentFixture::new("/bin/true".into(), "codex-app-server");
+        common::CliEnvironmentFixture::new(bin_a.clone(), "codex-app-server");
     let codex = |effort: &str| {
         CodexTransport::new(codex_environment.prepared(), "model".into(), effort.into()).unwrap()
     };
@@ -203,7 +210,7 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
     assert_eq!(baseline, codex("medium").identity());
     assert_ne!(baseline, codex("high").identity());
     let other_codex_environment =
-        common::CliEnvironmentFixture::new("/bin/false".into(), "codex-app-server");
+        common::CliEnvironmentFixture::new(bin_b.clone(), "codex-app-server");
     assert_ne!(
         baseline,
         CodexTransport::new(
@@ -214,7 +221,7 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
         .unwrap()
         .identity()
     );
-    let agy_environment = common::CliEnvironmentFixture::new("/bin/true".into(), "antigravity");
+    let agy_environment = common::CliEnvironmentFixture::new(bin_a, "antigravity");
     let agy = |effort: &str| {
         AntigravityTransport::new(agy_environment.prepared(), "model".into(), effort.into())
             .unwrap()
@@ -223,7 +230,7 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
     assert_eq!(baseline, agy("medium").identity());
     assert_ne!(baseline, agy("high").identity());
     let other_agy_environment =
-        common::CliEnvironmentFixture::new("/bin/false".into(), "antigravity");
+        common::CliEnvironmentFixture::new(bin_b, "antigravity");
     assert_ne!(
         baseline,
         AntigravityTransport::new(

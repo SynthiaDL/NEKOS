@@ -8,7 +8,7 @@
 
 NEKOS 当前按功能独立配置模型，按 backend 独立配置连接，但 CLI 仍使用个人 HOME、配置目录或认证服务，HTTP 客户端也未统一关闭环境代理。目标是使用户日常 CLI 设置、项目指令、环境变量及会话不再隐式影响 NEKOS。
 
-用户选择的边界为配置与状态隔离，每个 backend 一份专属登录；不引入容器或操作系统文件访问沙箱。Linux 是首个验收平台。同一操作系统用户仍可能访问其他目录，不把此方案描述为安全沙箱。账号侧服务策略也不能由本机配置消除。
+用户选择的边界为配置与状态隔离，每个 backend 一份专属登录；不引入容器或操作系统文件访问沙箱。Linux 是首个验收平台，现同步扩展至原生 Windows（`x86_64-pc-windows-msvc`）；在完成真实 Windows CLI 实测前，Windows 隔离能力仍标记为待实测。同一操作系统用户仍可能访问其他目录，不把此方案描述为安全沙箱。账号侧服务策略也不能由本机配置消除。
 
 ## 已批准的规则变更及具体例外
 
@@ -16,8 +16,8 @@ NEKOS 当前按功能独立配置模型，按 backend 独立配置连接，但 C
 
 | 例外 | 具体需要与影响 | 仍须保证 |
 | --- | --- | --- |
-| `shared-keyring` | CLI 可能依赖系统 keyring，无法证明独立目录内登录使用独立凭据。允许访问该 backend 的系统凭据服务；认证、刷新及注销状态可能与个人 CLI 耦合。 | 不复制个人配置，不继承个人会话；不得将状态标成完全隔离。不能保证独立注销时拒绝 logout。 |
-| `managed-settings` | CLI 可能强制读取机器或组织策略，无法经启动参数关闭。允许该类外部策略影响有效配置。 | 不允许个人 settings、skills、MCP、hooks 或环境变量因此被一并继承；仍执行 NEKOS 的请求与结果契约检查。 |
+| `shared-keyring` | CLI 可能依赖系统 keyring（Linux D-Bus Secret Service、Windows Credential Manager / DPAPI），无法证明独立目录内登录使用独立凭据。允许访问该 backend 的系统凭据服务；认证、刷新及注销状态可能与个人 CLI 耦合。 | 不复制个人配置，不继承个人会话；不得将状态标成完全隔离。不能保证独立注销时拒绝 logout。 |
+| `managed-settings` | CLI 可能强制读取机器或组织策略（如 Linux `/etc/...`，Windows `%ProgramData%\ClaudeCode`、`%ProgramFiles%\ClaudeCode`、`%ProgramData%\codex`），无法经启动参数关闭。允许该类外部策略影响有效配置。 | 不允许个人 settings、skills、MCP、hooks 或环境变量因此被一并继承；仍执行 NEKOS 的请求与结果契约检查。 |
 
 这两项是具名、显式、长期可选的兼容边界，不是静默回退或临时豁免。各 backend 只接受经其适配器确认适用的变体；不得使用任意字符串或 `allow_all`。推荐配置为 `allowed_exceptions = []`，只有用户在配置中显式选择例外才允许使用。批准本提案不等于为当前运行环境自动启用例外。
 
@@ -29,11 +29,21 @@ NEKOS 当前按功能独立配置模型，按 backend 独立配置连接，但 C
 
 每个启用的 CLI backend 显式声明 `profile_dir`、执行搜索路径、代理与 CA 设置、`allowed_exceptions`。不同 backend 保存完整独立值，复用类型不继承配置。禁用表继续只接受 `enabled = false`。路径相对于 runtime 文件解析。
 
-profile 中区分持久 HOME、配置、缓存、状态和临时工作目录；目录权限为 0700，凭据文件限制为当前用户访问。拒绝不同 backend 使用相同或重叠 profile，拒绝受管目录经符号链接逃出 profile。不修改或清理用户个人目录。工作目录必须避免通过祖先路径发现仓库指令；验证配置向上查找行为，不能仅依靠 cwd 在 `.nekos/` 下便声称独立。
+profile 中区分持久 HOME、配置、缓存、状态和临时工作目录；Unix 目录权限为 0700、Windows 使用受保护 NTFS DACL（仅当前用户、`SYSTEM`、`Administrators`）并检查 `FILE_ATTRIBUTE_REPARSE_POINT` 拒绝符号链接/联接点逃逸，凭据文件限制为当前用户访问。拒绝不同 backend 使用相同或重叠 profile，拒绝受管目录经符号链接或重解析点逃出 profile。不修改或清理用户个人目录。工作目录必须避免通过祖先路径发现仓库指令；验证配置向上查找行为，不能仅依靠 cwd 在 `.nekos/` 下便声称独立。
 
 profile 持有原子创建的随机持久身份。进程退出保留登录、原生会话及身份；仅按现有共享所有权规则清理临时文件。创建和加载身份需处理多进程竞争，配置校验完成后才创建运行目录。profile 生命周期与临时 WorkingDirectory 生命周期分开。
 
-inference 层统一构造所有 CLI Command：解析并固定 binary 绝对路径；清空继承环境；设置专属 HOME、XDG、临时路径及显式执行搜索路径；按后端编码代理与 CA 参数。不得修改 NEKOS 主进程的环境。禁止任意环境透传，认证检查、登录与推理共用相同构造入口。保留 process_group(0)、超时和取消回收。
+inference 层统一构造所有 CLI Command：解析并固定 binary 绝对路径；清空继承环境；设置专属 HOME、XDG、临时路径及显式执行搜索路径；按后端编码代理与 CA 参数。不得修改 NEKOS 主进程的环境。禁止任意环境透传，认证检查、登录与推理共用相同构造入口。Unix 保留 `process_group(0)`，Windows 通过 Job Object 与 `CREATE_NEW_PROCESS_GROUP`（非交互/推理另设 `CREATE_NO_WINDOW`）实现超时和取消时的进程树回收。
+
+### Windows 平台隔离适配
+
+针对原生 Windows（`x86_64-pc-windows-msvc`），遵循以下平台契约，且真实 Windows CLI 隔离能力在完成实测前保持“待实测”：
+
+- **进程树与 `unsafe` 边界**：通过独立 crate `nekos-windows-isolation` 封装 Win32 调用，使核心 crate 保持 `unsafe_code = "forbid"`。子进程使用 `CREATE_NEW_PROCESS_GROUP`（非交互及推理调用另设 `CREATE_NO_WINDOW`），并绑定启用 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的 Job Object，在超时、取消或退出时通过 `TerminateJobObject` 回收整棵进程树。交互式 `login` 直接继承当前控制台（无 `tcsetpgrp`），但仍绑定 Job Object 以便在超时或 `Ctrl+C` 时清理进程树。
+- **环境清空与路径重定向**：执行 `env_clear()` 后仅保留最小固定 OS 运行时白名单（`SystemRoot`、`WINDIR`、`COMSPEC`、`PATHEXT`、`NUMBER_OF_PROCESSORS`、`PROCESSOR_ARCHITECTURE`），并将 `USERPROFILE`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`、`HOME` 及 `XDG_*` 重定向至专属 profile 目录。
+- **目录权限与重解析点**：受管目录设置受保护 NTFS DACL（仅授权当前用户、`SYSTEM`、`Administrators`），并检查 `FILE_ATTRIBUTE_REPARSE_POINT` 防止符号链接或目录联接点（junction）逃逸。
+- **可执行文件解析**：按 `.exe`、`.com`、`.cmd`、`.bat` 顺序解析可执行文件，忽略无扩展名的 POSIX sh 垫片脚本。
+- **跨平台例外路径**：`shared-keyring` 在 Windows 对应 Windows Credential Manager / DPAPI（不检查 `DBUS_SESSION_BUS_ADDRESS`）；`managed-settings` 对应 `%ProgramData%\ClaudeCode`、`%ProgramFiles%\ClaudeCode`、`%ProgramData%\codex`。
 
 - Codex：专属 CODEX_HOME，显式文件凭据存储；app-server 启动 cwd 与 thread cwd 均受管，继续禁用工具、Apps、MCP 和 skills 注入。
 - Claude：专属 CLAUDE_CONFIG_DIR 与 HOME；保留 safe mode、空 settings 来源及严格 MCP。保留 claude.ai 认证契约，不以 bare 模式改为 API key。
@@ -76,9 +86,9 @@ runtime v8 升至 v9，完整迁移 src、tools、tests、runtime 示例和相�
 
 ## 当前实施状态
 
-已实现：CLI 专属 profile、清空环境的统一启动入口、仓库外工作目录约束、runtime v9、认证/inspect 命令、具名例外接线、HTTP 独立代理及 CA 配置、认证变更身份失效、运行态 debug 摘要。认证已补齐跨进程互斥、持久未完成标记、显式收尾错误及超时/取消进程组清理；程序文件修订进入身份并在复用前检查。HTTP 关闭环境代理与系统 CA 继承，保持证书链和主机名验证。离线测试覆盖污染环境、显式代理、TLS CA、认证期间旧结果拒绝及配置脱敏；fake CLI 仅证明本地契约。
+已实现：CLI 专属 profile、清空环境的统一启动入口、仓库外工作目录约束、runtime v9、认证/inspect 命令、具名例外接线、HTTP 独立代理及 CA 配置、认证变更身份失效、运行态 debug 摘要。认证已补齐跨进程互斥、持久未完成标记、显式收尾错误及超时/取消进程组清理；程序文件修订进入身份并在复用前检查。HTTP 关闭环境代理与系统 CA 继承，保持证书链和主机名验证。离线测试覆盖污染环境、显式代理、TLS CA、认证期间旧结果拒绝及配置脱敏；fake CLI 仅证明本地契约。Windows（`x86_64-pc-windows-msvc`）已扩展独立 `nekos-windows-isolation` crate（Job Object、`CREATE_NEW_PROCESS_GROUP`/`CREATE_NO_WINDOW`、NTFS DACL 与重解析点检查、Windows 可执行文件解析及环境白名单/目录重定向，核心 crate 保持 `unsafe_code = "forbid"`）。
 
-尚未完成：真实 CLI 版本的能力认证与兼容范围维护、已登录生成路径的文件访问验证、Antigravity 独立凭据/keyring 实测，以及 CLI 显式代理/CA 注入。当前所有 CLI 都保持“未验证”或“部分隔离”状态，不能宣布完整提案交付或严格隔离已认证。真实测试需要用户在专属环境登录；HTTP 真实服务联调另需各 provider 的 API key。
+尚未完成：真实 CLI 版本的能力认证与兼容范围维护、Windows 平台真实 CLI 隔离能力实测（当前仍为待实测）、已登录生成路径的文件访问验证、Antigravity 独立凭据/keyring 实测，以及 CLI 显式代理/CA 注入。当前所有 CLI 都保持“未验证”或“部分隔离”状态，不能宣布完整提案交付或严格隔离已认证。真实测试需要用户在专属环境登录；HTTP 真实服务联调另需各 provider 的 API key。
 
 沙箱会短暂向 `/tmp` 注入配置目录，触发预期的祖先检查拒绝；测试可在沙箱外并指定 `TMPDIR=/var/tmp` 执行。运行配置使用新的 `nekos-isolated-*` 工作目录名，避免复用旧 transport 创建的非私有目录；不会自动修改旧目录权限。
 

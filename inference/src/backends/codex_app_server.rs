@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, Command},
+    process::{ChildStdin, Command},
     sync::{Mutex, broadcast},
 };
 
@@ -78,7 +78,7 @@ fn zero_tool_config() -> Value {
 struct Process {
     stdin: Arc<Mutex<ChildStdin>>,
     events: broadcast::Sender<Value>,
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<super::environment::ManagedChild>>,
     reader: tokio::task::JoinHandle<()>,
 }
 
@@ -825,13 +825,15 @@ mod tests {
     #[test]
     fn app_server_uses_codex_auth_instead_of_openai_backend_key() {
         let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("dummy-codex");
+        std::fs::write(&binary, "dummy").unwrap();
         let environment = super::super::environment::CliEnvironment {
             profile_dir: directory.path().join("profile"),
             work_dir: directory.path().join("work"),
-            execution_path: vec!["/usr/bin".into(), "/bin".into()],
+            execution_path: vec![directory.path().to_path_buf()],
             allowed_exceptions: vec![],
         }
-        .prepare("/bin/true", "codex-app-server")
+        .prepare(binary.to_str().unwrap(), "codex-app-server")
         .unwrap();
         let command = app_server_command(&environment).unwrap();
         assert!(!command.as_std().get_envs().any(|(key, value)| {
@@ -848,13 +850,15 @@ mod tests {
     #[test]
     fn app_server_disables_bundled_skills_before_initialize() {
         let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("dummy-codex");
+        std::fs::write(&binary, "dummy").unwrap();
         let environment = super::super::environment::CliEnvironment {
             profile_dir: directory.path().join("profile"),
             work_dir: directory.path().join("work"),
-            execution_path: vec!["/usr/bin".into(), "/bin".into()],
+            execution_path: vec![directory.path().to_path_buf()],
             allowed_exceptions: vec![],
         }
-        .prepare("/bin/true", "codex-app-server")
+        .prepare(binary.to_str().unwrap(), "codex-app-server")
         .unwrap();
         let command = app_server_command(&environment).unwrap();
         let args: Vec<_> = command.as_std().get_args().collect();

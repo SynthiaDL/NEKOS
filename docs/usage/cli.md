@@ -67,7 +67,7 @@ REPL 的[入口循环](../../src/cli/repl/mod.rs)协调以下模块：
 ### 标准流边界与中断机制
 
 - **标准流分离**：`tracing` 日志与模型传输进度（`TurnProgress`）写入 `stderr`；非交互式（`stdin` 为非 TTY 管道或脚本输入）时，隐藏启动横幅与 `session> ` 行提示符，使 `stdout` 仅输出命令与正文结果。
-- **`Ctrl+C` 中断与子进程隔离**：Unix 下 CLI 后端子进程（`codex app-server`、`agy`、`claude`）运行于独立进程组（`process_group(0)`），防止终端中断信号波及后台常驻进程。生成期间首次按 `Ctrl+C` 取消当前回合，向存储记录 `AttemptStatus::Cancelled` 并失效物理复用会话后返回提示符；清理等待期间收到第二次 `Ctrl+C` 立即退出。非 TTY 下收到中断在完成取消落库后退出进程。一旦进入本地 `commit_turn` 事务，提交将完整执行而不中断。
+- **`Ctrl+C` 中断与子进程隔离**：CLI 后端子进程（`codex app-server`、`agy`、`claude`）在 Unix 下运行于独立进程组（`process_group(0)`），在 Windows 下绑定至 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` + `TerminateJobObject`）并设置 `CREATE_NEW_PROCESS_GROUP`（非交互推理另设 `CREATE_NO_WINDOW`），防止终端中断信号波及后台常驻进程并在超时或取消时回收整棵进程树（Windows 真实 CLI 隔离能力待实测）。生成期间首次按 `Ctrl+C` 取消当前回合，向存储记录 `AttemptStatus::Cancelled` 并失效物理复用会话后返回提示符；清理等待期间收到第二次 `Ctrl+C` 立即退出。非 TTY 下收到中断在完成取消落库后退出进程。一旦进入本地 `commit_turn` 事务，提交将完整执行而不中断。
 - **短 ID 与回合选择器**：UUIDv7 采用末 8 位随机十六进制字符作为短 ID，避免同一分钟内前缀碰撞。Session、Turn 与 Attempt 统一通过“精确匹配 → 唯一前缀/后缀匹配 → 多重匹配报错”规则解析。回合支持从 1 开始的数字（`1..=N`）、`#N` 或短 ID。
 - **会话恢复回显**：启动加载、`:session load` 及 `:fork` 成功后回显会话状态头、最近 1 轮正文（0 轮会话显示场景标题）及当前边界匹配的建议选项。
 
@@ -91,8 +91,8 @@ REPL 的[入口循环](../../src/cli/repl/mod.rs)协调以下模块：
 
 `nekos --config runtime.toml backend inspect <backend>` 用于检查后端配置：HTTP 后端展示脱敏网络策略；CLI 后端展示 profile、工作目录、允许例外，并在同一受管环境中运行 `--version`（超时 10 秒，不发送模型请求；检查会创建尚不存在的专属目录）。未完成真实兼容验证时显示“未验证”，存在允许例外时显示“部分隔离”。`:debug config` 同步展示运行中后端的脱敏环境与网络摘要。
 
-`backend auth <backend> login|status|logout` 在相同受管环境中执行上游认证入口，不装配业务客户端或打开剧情数据库（CLI backend 标识为 `claude-code`、`codex-app-server`、`antigravity`）。登录要求交互终端，Unix 下认证子进程取得终端前台权并在退出时归还。Codex 使用文件凭据存储；Claude 保留 `claude.ai` 登录；Antigravity 的 `login` 打开上游交互界面供人工登录，`status`/`logout` 无专用入口且会直接报错；显式启用共享 keyring 时拒绝 `logout`。
+`backend auth <backend> login|status|logout` 在相同受管环境中执行上游认证入口，不装配业务客户端或打开剧情数据库（CLI backend 标识为 `claude-code`、`codex-app-server`、`antigravity`）。登录要求交互终端：Unix 下认证子进程取得终端前台权并在退出时归还；Windows 下直接继承当前控制台（无 `tcsetpgrp`），仍绑定 Job Object 以便在超时或 `Ctrl+C` 时清理进程树。Codex 使用文件凭据存储；Claude 保留 `claude.ai` 登录；Antigravity 的 `login` 打开上游交互界面供人工登录，`status`/`logout` 无专用入口且会直接报错；显式启用共享 keyring 时拒绝 `logout`。
 
-`login`/`logout` 在调用上游前会使旧客户端标识失效，同一 profile 的并发认证会立即被拒绝；状态查询与凭据变更互斥。查询与注销限时 30 秒，人工登录不限时。退出、取消和超时均清理子进程组。认证收尾会检查标识轮换是否成功，失败返回非零退出码。
+`login`/`logout` 在调用上游前会使旧客户端标识失效，同一 profile 的并发认证会立即被拒绝；状态查询与凭据变更互斥。查询与注销限时 30 秒，人工登录不限时。退出、取消和超时均清理子进程组（Unix）或 Job Object 进程树（Windows）。认证收尾会检查标识轮换是否成功，失败返回非零退出码。
 
 若认证异常退出、被强杀或收尾失败，profile 会保留 `authentication/pending` 标记，普通客户端准备及生成将拒绝使用该 profile。此时可通过 `backend inspect` 查看阻塞原因，或通过 `backend auth <backend> status` 查询状态，并重新执行 `login`/`logout` 正常收尾以恢复，随后重启 NEKOS。持久会话及 backend 标识通过固定在 Boundary 上的 `:debug lanes` 查询。

@@ -65,7 +65,7 @@
 - **阶段记录与实时进度**：新增模型调用须通过 `AttemptTrace` 记录 `GenerationStage`（含动态 `request.input`、完整 `Usage` 的缓存读写字段及 `ModelMetrics`）；影响本轮行为的本地抽签、门控或提案否决须记录结构化本地诊断阶段，并在 `:debug attempt` 中提供可读渲染（格式化的紧凑 JSON 及中文摘要头）。具有明显实际耗时的独立编排阶段须通过与终端无关的 `TurnProgress` 上报进度，不在 workflow 或组件内拼接终端提示。
 - **配置与状态自省**：新增功能开关、窗口或 `backend:model` 绑定须同步接入 `:debug config`（禁止输出凭据值）；新增持久化状态或物理会话元数据须提供绑定在 `Boundary` 上的 `:debug` 查看入口，默认展示高信噪比中文摘要，按需提供子视图或 `json` 原始视图。
 - **日志分级与标准流隔离**：底层逐次 RPC、上下文指纹计算、缓存与原生会话握手归入 `tracing::debug!`，组件与回合级里程碑使用 `tracing::info!`。`stdout` 仅输出命令与回合结果（`stdin` 非 TTY 时隐藏启动横幅与行提示符）；日志、阶段进度、警告与错误统一输出到 `stderr`。
-- **CLI 分层、寻址与中断安全**：冒号命令统一由 `command.rs` 使用 `shlex` 与 `clap` 子命令解析，普通文本始终作为字面玩家输入处理；`execute.rs` 仅维护会话选择与命令效果并返回结构化 `Event`，不直接操作终端或调用 `process::exit`；`terminal.rs` 负责渲染、readline 与 `ReplHelper` Tab 补全。新增实体或回合引用统一复用 `selector.rs`（UUID 末 8 位 `short_id` 与“精确匹配 → 唯一前缀/后缀 → 歧义报错”规则）。REPL 面向用户的提示、摘要与报错使用中文（命令名、`--flag` 与内部 stage/status 枚举值保持英文）。新增外部进程或有状态传输后端须支持 Unix 独立进程组隔离（`process_group(0)`），并确保单轮 `Ctrl+C` 取消时能正确清理会话并记录 `AttemptStatus::Cancelled`。
+- **CLI 分层、寻址与中断安全**：冒号命令统一由 `command.rs` 使用 `shlex` 与 `clap` 子命令解析，普通文本始终作为字面玩家输入处理；`execute.rs` 仅维护会话选择与命令效果并返回结构化 `Event`，不直接操作终端或调用 `process::exit`；`terminal.rs` 负责渲染、readline 与 `ReplHelper` Tab 补全。新增实体或回合引用统一复用 `selector.rs`（UUID 末 8 位 `short_id` 与“精确匹配 → 唯一前缀/后缀 → 歧义报错”规则）。REPL 面向用户的提示、摘要与报错使用中文（命令名、`--flag` 与内部 stage/status 枚举值保持英文）。新增外部进程或有状态传输后端须支持进程树隔离（Unix 使用 `process_group(0)`；Windows 通过 `nekos-windows-isolation` 绑定 Job Object 并配合 `CREATE_NEW_PROCESS_GROUP`，非交互场景另设 `CREATE_NO_WINDOW`，核心 crate 保持 `unsafe_code = "forbid"`），并确保单轮 `Ctrl+C` 取消时能正确清理会话并记录 `AttemptStatus::Cancelled`。
 
 ## 实现与验证
 

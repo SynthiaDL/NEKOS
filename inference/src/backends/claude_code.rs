@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines},
-    process::{Child, ChildStdin, ChildStdout},
+    process::{ChildStdin, ChildStdout},
     sync::Mutex,
 };
 
@@ -46,7 +46,7 @@ pub struct ClaudeTransport {
 // A worker is removed from its slot while a turn is running. Cancellation
 // drops it (kill_on_drop), so a partially consumed stream is never reused.
 struct Worker {
-    child: Child,
+    child: super::environment::ManagedChild,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     conversation_id: String,

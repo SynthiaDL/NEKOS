@@ -1231,6 +1231,7 @@ dependencies = [
  "nekos-storage-migrate",
  "nekos-storage-schema",
  "nekos-tools",
+ "nekos-windows-isolation",
  "nix",
  "rand 0.9.5",
  "rustls",
@@ -1269,6 +1270,7 @@ dependencies = [
  "jsonschema",
  "nekos-contracts",
  "nekos-storage",
+ "nekos-windows-isolation",
  "reqwest",
  "secrecy",
  "serde",
@@ -1337,6 +1339,13 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "nekos-windows-isolation"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

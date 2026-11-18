@@ -10,6 +10,7 @@ license = "Apache-2.0"
 [dependencies]
 nekos-contracts = { path = "../contracts" }
 nekos-storage = { path = "../storage" }
+nekos-windows-isolation = { path = "../windows-isolation" }
 jsonschema = { version = "0.58", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "socks"] }
 secrecy = "0.10"
