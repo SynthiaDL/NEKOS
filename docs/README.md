@@ -9,7 +9,7 @@
 | 启动、继续会话、查看诊断或导出正文 | [命令行与交互](usage/cli.md) |
 | 修改模型、prompt 来源、窗口或功能开关 | [配置与装配](architecture/configuration.md)，具体值以跟踪的 TOML 文件为准 |
 | 理解组件所有权、执行顺序与扩展边界 | [运行时架构](architecture/runtime-architecture.md)、[开发规则](development.md) |
-| 查人物为何被选中、为何触发某种互动 | [规划与选角](behavior/planning-and-casting.md)、[角色化与关系取向](behavior/relationships.md) |
+| 查人物为何被选中、为何触发某种互动 | [规划与选角](behavior/planning-and-casting.md)、[人物特质与关系取向](behavior/relationships.md) |
 | 查喜剧、连续回、事件、伏笔或环境变化 | [创作与提案](behavior/creative.md) |
 | 查正文生成、返修、重复与表达控制 | [写作与审校](behavior/writing-and-review.md) |
 | 查建议选项的输入和生成边界 | [按需建议选项](behavior/options.md) |
@@ -26,7 +26,7 @@
 | 目录 | 内容 |
 | --- | --- |
 | `architecture/` | 组件职责、配置装配、持久化契约、后端机制 |
-| `behavior/` | 规划选角、角色化与关系、创作、写作审校、建议选项 |
+| `behavior/` | 规划选角、人物特质与关系、创作、写作审校、建议选项 |
 | `usage/` | CLI 使用、配置升级、存储迁移 |
 | `authoring/` | 人物指南编写、来源查询、评估方法 |
 | `decisions/` | 已采纳设计的动因、取舍、验证限制和后续替代关系 |
