@@ -699,7 +699,10 @@ impl<'a> CreativePlanning<'a> {
                     self.config.event_designer().environment.candidate_count,
                 )?
             }
-            _ => serde_json::to_value(schemars::schema_for!(Openings))?,
+            PlanningTask::Payoff => {
+                Openings::schema(self.config.event_designer().payoff.candidate_count)?
+            }
+            _ => unreachable!("creative task"),
         })
     }
     fn task(&self, request: CreativeRequest<'_>) -> Result<PlanningRequest> {
@@ -1900,7 +1903,7 @@ mod tests {
                     hook: ready_payoff_hook(),
                     foreground: foreground.clone(),
                 },
-                json!({"candidates":vec![payoff; creative.config.event_designer().payoff.candidate_count]}),
+                json!({"candidates":vec![payoff; 2]}),
             ),
             (
                 OpeningPlan::EnvironmentDesign {

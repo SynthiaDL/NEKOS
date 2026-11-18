@@ -346,11 +346,11 @@ pub fn dedup_environment_candidates(
 pub fn valid_payoff_opening_indices(
     result: &Openings,
     constraints: &OpeningConstraints,
-    expected_candidate_count: usize,
+    max_candidate_count: usize,
 ) -> Result<Vec<usize>> {
-    if !result.candidates.is_empty() && result.candidates.len() != expected_candidate_count {
+    if result.candidates.len() > max_candidate_count {
         return Err(ComponentError::InvalidModelOutput(
-            "return configured candidate count or an empty list".into(),
+            "return at most the configured candidate count".into(),
         )
         .into());
     }
@@ -389,6 +389,59 @@ mod tests {
             unresolved: "香草如何回应".into(),
             gag_premise: None,
         }
+    }
+
+    #[test]
+    fn payoff_accepts_zero_to_limit_and_preserves_candidate_filtering() {
+        use crate::components::planning::drama::events::Opening;
+        use nekos_inference::types::SchemaValue;
+
+        let constraints = OpeningConstraints {
+            foreground: vec!["香草".into(), "嘉祥".into()],
+            required: vec![],
+            counterparts: vec![],
+        };
+        let opening = |index| Opening {
+            beginning: format!("开端 {index}"),
+            new_details: vec![],
+            actors: vec!["香草".into()],
+            selection_actors: vec!["香草".into()],
+            unresolved: "下一步尚未展开".into(),
+        };
+        let schema = Openings::schema(5).unwrap();
+        for count in [0, 1, 3, 5] {
+            let result = Openings {
+                candidates: (0..count).map(opening).collect(),
+            };
+            assert!(
+                SchemaValue::new(serde_json::to_value(&result).unwrap())
+                    .check(&schema, "payoff")
+                    .is_ok()
+            );
+            assert_eq!(
+                valid_payoff_opening_indices(&result, &constraints, 5).unwrap(),
+                (0..count).collect::<Vec<_>>()
+            );
+        }
+        let excessive = Openings {
+            candidates: (0..6).map(opening).collect(),
+        };
+        assert!(
+            SchemaValue::new(serde_json::to_value(&excessive).unwrap())
+                .check(&schema, "payoff")
+                .is_err()
+        );
+        assert!(valid_payoff_opening_indices(&excessive, &constraints, 5).is_err());
+        let mut offscreen = opening(2);
+        offscreen.actors = vec!["椰子".into()];
+        offscreen.selection_actors = vec!["椰子".into()];
+        let result = Openings {
+            candidates: vec![opening(0), opening(0), opening(1), offscreen],
+        };
+        assert_eq!(
+            valid_payoff_opening_indices(&result, &constraints, 5).unwrap(),
+            vec![0, 2]
+        );
     }
 
     #[test]

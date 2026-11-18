@@ -73,7 +73,7 @@ pub fn designer_request(
                 config.candidate_count,
             )?,
             PhaseChecked::Comedy { .. } => ComedyOpenings::schema(config.candidate_count)?,
-            PhaseChecked::Payoff { .. } => serde_json::to_value(schemars::schema_for!(Openings))?,
+            PhaseChecked::Payoff { .. } => Openings::schema(config.candidate_count)?,
         },
         options: CallOptions::default(),
     })
@@ -390,6 +390,50 @@ mod tests {
                 .is_err()
         );
         assert!(request.check_output(json!({"events":[]})).is_err());
+    }
+
+    #[test]
+    fn payoff_export_and_validation_share_the_configured_upper_bound() {
+        let input: DesignerInput = serde_json::from_value(json!({
+            "player_character":"嘉祥", "foreground":["香草"],
+            "committed_turns":[{"turn":1,"narrative":"桌上留着一盒红茶糖。"}],
+            "task":{
+                "id":"tea-hook", "event_id":"tea-event", "created_turn":1,
+                "status":"ready", "evidence":[{"turn":1}], "ready_since":1,
+                "reason":"红茶糖已在桌上",
+                "proposal":{
+                    "detail":"桌上的红茶糖", "existing_evidence":{"turn":1},
+                    "future_direction":"取糖品尝", "earliest_time":null,
+                    "required_conditions":[], "invalidating_conditions":[]
+                }
+            }
+        }))
+        .unwrap();
+        let checked = input.check(DesignerPhase::Payoff).unwrap();
+        let config = nekos::components::planning::config::file::load_drama_config(
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../planning.toml")),
+        )
+        .unwrap()
+        .unwrap();
+        let count = config.event_designer().payoff.candidate_count;
+        let request = designer_request(config.event_designer(), &checked).unwrap();
+        let opening = json!({
+            "beginning":"香草拿起红茶糖准备品尝。", "new_details":[],
+            "actors":["香草"], "selection_actors":["香草"], "unresolved":"糖的味道尚待品尝"
+        });
+        let raw = request
+            .check_output(json!({"candidates":[opening.clone()]}))
+            .unwrap();
+        assert_eq!(
+            validate_designer_output(&checked, count, raw).unwrap()["valid_indices"],
+            json!([0])
+        );
+        assert!(request.check_output(json!({"candidates":[]})).is_ok());
+        assert!(
+            request
+                .check_output(json!({"candidates":vec![opening; count + 1]}))
+                .is_err()
+        );
     }
 
     #[test]

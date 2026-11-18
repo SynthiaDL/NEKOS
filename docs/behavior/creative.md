@@ -10,6 +10,10 @@ Creative 包含 facet 喜剧引子、为新关闭实际事件生成的 setups、
 
 Setups 的 `task` 是已结束且尚未尝试生成伏笔的 `Completed | Interrupted` 事件清单（`EventStatus::allows_setup_generation()`，不含 `Invalidated` 事件），与用于创作参考的 `recent_events` 窗口无关。每个 task 事件必须恰好返回一项，无适合伏笔时显式给空 candidates；不允许遗漏旧的长期事件，也不为活跃事件临时新增条目。请求 schema 按该批次约束事件 ID 枚举、条目数量和每项候选上限；语义校验仍检查事件 ID 唯一且完整。覆盖错误分别列出 expected、missing、unexpected、duplicates；候选超限单独报告事件与数量，供既有协议纠错预算使用。该校验在任何伏笔或尝试标记写入前完成，不自动补齐漏项或吞掉多余条目，不增加模型调用预算。生产请求和独立 designer 工具共用 Planning 拥有的 schema 生成函数。
 
+Setups 的模型选择以 [runtime.toml](../../runtime.toml) 的独立绑定为准。本次采用 Hydrogen low：四个冻结输入的比较中，它比 Flash low 提供了更多伏笔方向，平均耗时约 12.32 秒，Flash low 约 9.16 秒；Hydrogen low 每例重复两次，Flash low 每例一次。该取舍接受额外等待以保留更多提案方向，未经过盲评或后续正文质量验证，不能据此认定文学质量全面提升。候选、事件覆盖校验及触发条件保持原契约，其他功能的模型选择不随 Setups 改变。
+
+Payoff 的 `candidate_count` 同样表示上限，允许返回 `0..=candidate_count` 条开端，不再要求非空时凑满配置数量，以免为填满候选重复构思或延长生成。没有合适提案时返回空数组；超过上限明确失败，不截断或补齐。生产与隔离工具共用 `Openings::schema`，在 schema 和候选验收两处约束上限；既有前景人物、发起者、必需对象及按 `beginning.trim()` 去重规则不变，仍在合法候选中等权选择一条。各功能候选数独立，Payoff 的调整不改变其他任务的契约。
+
 推进操作一次产出 `RoundDecision`。先应用方向提案 review，再更新活动许可；优先选择非强耦合且未禁止的 ready payoff，然后处理冷却递减、禁止、容量和普通抽签。只有实际进入普通抽签才增加压力；普通方向安装后重置压力与冷却。决定携带 setups 是否允许以及 comedy、payoff 或无创作的目标身份；创作模块不重算优先级。强耦合关闭 setups 和 comedy/payoff，角色化仍在选角后进行。Setups 与 comedy/payoff 基于同一批次准备，已有 hook 的选择在接受新 setups 前完成。
 
 创作准备从 session 读取已检查配置、上下文、输入和角色化后的方向。Setup 准备、候选选择和 opening 修订各绑定所属准备身份；修订接受后旧修订结果失效。完整 `CreativeUpdate` 绑定来源边界，应用返回 `Result`，先核对身份再安装快照；跨计划、过期和重复应用均拒绝。Workflow 仍负责调用并发、超时及返修预算，不由创作组件自行调度。

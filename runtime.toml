@@ -174,7 +174,7 @@ thinking = "enabled"
 
 [planning.setups]
 backend = "antigravity"
-model = "gemini-3.8-flash-low"
+model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 thinking = "enabled"
 

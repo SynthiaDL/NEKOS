@@ -102,7 +102,7 @@ planning v8 → v9：在 `[drama_designer.intervention.counterpart_selection]` �
 
 `planner.input_windows` 分别定义各规划功能的近期上下文，由 `PlanningConfig` 持有。`0` 明确表示不额外添加近期正文。未处理事件、互动记录属于必要输入，不会为了满足近期窗口而被截掉；事件任务的 `event_turns` 始终只标记尚未识别的事实，额外上下文不会扩大处理范围。Persona 的证据始终只来自已提交历史；开关 Characterization 不会加入本轮输入或改变该能力的证据范围。内部选择历史不再参与权重；仅正文实际侧面出现次数由 `intervention.diversity.appearance_window` 控制窗口。
 
-Comedy、Setups、Payoff 各有指令、候选数量、近期事件数、历史窗口及期限（其中 Comedy 允许返回 `0..=candidate_count` 条 `ComedyOpening` 候选，[planning.toml](../../planning.toml) 推荐 `candidate_count = 3`、`comedy_review_enabled = false`）；Comedy review 和 Comedy revision 处理选定的一份 `ComedyOpening`，各自独立声明指令、近期事件数、历史窗口及期限，不声明无效的 `candidate_count`（返修请求固定单条修订）。[runtime.toml](../../runtime.toml) 中 `[planning.comedy]` 与 `[planning.comedy_revision]` 各自独立显式绑定模型，不通过继承耦合。Comedy 候选数不改变 Setups 或 Payoff。Workflow 的 Writer 返修预算由 `workflow.max_revision_rounds` 明确给出，范围为 1..10。
+Comedy、Setups、Payoff 各有指令、候选数量、近期事件数、历史窗口及期限。Payoff 的 `candidate_count` 表示返回数量上限，允许 `0..=candidate_count`，推荐值仍见 [planning.toml](../../planning.toml)；验收规则见[创作与提案](../behavior/creative.md)。Comedy 允许返回 `0..=candidate_count` 条 `ComedyOpening` 候选，[planning.toml](../../planning.toml) 推荐 `candidate_count = 3`、`comedy_review_enabled = false`。Comedy review 和 Comedy revision 处理选定的一份 `ComedyOpening`，各自独立声明指令、近期事件数、历史窗口及期限，不声明无效的 `candidate_count`（返修请求固定单条修订）。[runtime.toml](../../runtime.toml) 中 `[planning.comedy]` 与 `[planning.comedy_revision]` 各自独立显式绑定模型，不通过继承耦合。Comedy 候选数不改变 Setups 或 Payoff。Workflow 的 Writer 返修预算由 `workflow.max_revision_rounds` 明确给出，范围为 1..10。
 
 Relationships 的近期机会、正文实现 backlog 与当前玩家约束各有明确输入用途：当前输入只检查本轮独立关系取向的禁止条件，不扩充正文证据；新提交正文批次独立于近期窗口完整处理。禁令由该功能自己识别，普通 Drama 关闭时仍适用。
 

@@ -331,6 +331,14 @@ pub struct Openings {
     pub candidates: Vec<Opening>,
 }
 
+impl Openings {
+    pub fn schema(max_candidate_count: usize) -> Result<serde_json::Value> {
+        let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
+        schema["properties"]["candidates"]["maxItems"] = max_candidate_count.into();
+        Ok(schema)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ComedyBeatMode {
