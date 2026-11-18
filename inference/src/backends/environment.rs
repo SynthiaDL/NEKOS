@@ -131,55 +131,33 @@ impl CliEnvironment {
                 "CLI binary is not a file".into(),
             ));
         }
-        for directory in [&checked.profile_dir, &checked.work_dir] {
-            private_directory(directory)?;
+        private_directory_root(&checked.profile_dir)?;
+        private_directory_root(&checked.work_dir)?;
+        for directory in ["home", "config", "cache", "data", "state", "tmp"] {
+            private_directory_under(&checked.profile_dir, directory)?;
         }
-        for directory in [
-            "home",
-            "config",
-            "cache",
-            "data",
-            "state",
-            "tmp",
-            "home/.codex",
-            "home/.claude",
-        ] {
-            private_directory(&checked.profile_dir.join(directory))?;
+        match backend {
+            "codex-app-server" => private_directory_under(&checked.profile_dir, "home/.codex")?,
+            "claude-code" => private_directory_under(&checked.profile_dir, "home/.claude")?,
+            _ => {}
         }
         let authentication = checked.profile_dir.join("authentication");
-        private_directory(&authentication)?;
-        let _authentication_lock =
-            authentication_lock(&authentication, false, allow_pending_authentication)?;
-        // Creating a unique directory is atomic across processes. Its name is
-        // the identity, so readers cannot observe a partially written UUID.
-        let identity_dir = checked.profile_dir.join("identity");
-        private_directory(&identity_dir)?;
-        let lock = std::fs::File::open(&identity_dir)?;
-        lock.lock()?;
-        let mut identities =
-            std::fs::read_dir(&identity_dir)?.collect::<std::io::Result<Vec<_>>>()?;
-        if identities.is_empty() {
-            let id = uuid::Uuid::now_v7().to_string();
-            private_directory(&identity_dir.join(id))?;
-            identities = std::fs::read_dir(&identity_dir)?.collect::<std::io::Result<Vec<_>>>()?;
-        }
-        if identities.len() != 1 {
+        private_directory_under(&checked.profile_dir, "authentication")?;
+        let _authentication_lock = authentication_lock(&authentication, false)?;
+        let state = load_or_init_state(&authentication)?;
+        if !allow_pending_authentication && state.pending {
             return Err(Error::InvalidConfiguration(
-                "CLI profile identity is ambiguous".into(),
+                "上次后端认证未完成；请重新执行 login/logout 恢复，暂不可生成".into(),
             ));
         }
-        let identity = identities[0].file_name().to_string_lossy().into_owned();
-        uuid::Uuid::parse_str(&identity)
-            .map_err(|_| Error::InvalidConfiguration("invalid CLI profile identity".into()))?;
-        lock.unlock()?;
-        let cwd = checked.work_dir.join(&identity);
-        private_directory(&cwd)?;
+        let cwd = checked.work_dir.join(&state.identity);
+        private_directory_under(&checked.work_dir, &state.identity)?;
         Ok(PreparedEnvironment {
             settings: checked,
             binary_revision: binary_revision(&binary)?,
             binary,
             backend: backend.into(),
-            identity,
+            identity: state.identity,
             cwd,
         })
     }
@@ -195,55 +173,114 @@ pub struct PreparedEnvironment {
     cwd: PathBuf,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct ProfileState {
+    identity: String,
+    pending: bool,
+}
+
+fn state_path(authentication: &Path) -> PathBuf {
+    authentication.join("state.json")
+}
+
+fn lock_file_path(authentication: &Path, name: &str) -> Result<std::fs::File> {
+    let path = authentication.join(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    Ok(options.open(path)?)
+}
+
+fn read_state(authentication: &Path) -> Result<ProfileState> {
+    let raw = std::fs::read(state_path(authentication))?;
+    let state: ProfileState = serde_json::from_slice(&raw)
+        .map_err(|_| Error::InvalidConfiguration("invalid CLI profile state".into()))?;
+    uuid::Uuid::parse_str(&state.identity)
+        .map_err(|_| Error::InvalidConfiguration("invalid CLI profile identity".into()))?;
+    Ok(state)
+}
+
+fn write_state(authentication: &Path, state: &ProfileState) -> Result<()> {
+    let tmp = authentication.join(format!("state.json.tmp.{}", uuid::Uuid::now_v7()));
+    let bytes = serde_json::to_vec(state)?;
+    {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+    }
+    std::fs::rename(tmp, state_path(authentication))?;
+    Ok(())
+}
+
+fn load_or_init_state(authentication: &Path) -> Result<ProfileState> {
+    if state_path(authentication).exists() {
+        return read_state(authentication);
+    }
+    let init_lock = lock_file_path(authentication, "init.lock")?;
+    init_lock.lock()?;
+    let state = if state_path(authentication).exists() {
+        read_state(authentication)?
+    } else {
+        let initial = ProfileState {
+            identity: uuid::Uuid::now_v7().to_string(),
+            pending: false,
+        };
+        write_state(authentication, &initial)?;
+        initial
+    };
+    init_lock.unlock()?;
+    Ok(state)
+}
+
 /// Holds the cross-process authentication lock. An unfinished operation leaves
 /// a durable marker; only a subsequent authentication operation may recover it.
 #[must_use]
 pub struct AuthenticationChange {
-    directory: PathBuf,
     authentication: PathBuf,
-    _lock: std::fs::File,
+    identity: String,
+    lock: std::fs::File,
 }
 impl AuthenticationChange {
     pub fn finish(self) -> Result<()> {
-        rotate_identity(&self.directory)?;
-        std::fs::remove_dir(self.authentication.join("pending"))?;
+        write_state(
+            &self.authentication,
+            &ProfileState {
+                identity: uuid::Uuid::now_v7().to_string(),
+                pending: false,
+            },
+        )?;
+        let _ = &self.identity;
+        self.lock.unlock()?;
         Ok(())
     }
 }
 
-fn rotate_identity(directory: &Path) -> Result<()> {
-    let lock = std::fs::File::open(directory)?;
-    lock.lock()?;
-    let identities = std::fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
-    if identities.len() != 1 {
-        return Err(Error::InvalidConfiguration(
-            "CLI profile identity is ambiguous".into(),
-        ));
+impl Drop for AuthenticationChange {
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
     }
-    std::fs::rename(
-        identities[0].path(),
-        directory.join(uuid::Uuid::now_v7().to_string()),
-    )?;
-    Ok(())
 }
 
-fn authentication_lock(
-    directory: &Path,
-    exclusive: bool,
-    allow_pending_authentication: bool,
-) -> Result<std::fs::File> {
-    let lock = std::fs::File::open(directory)?;
+fn authentication_lock(directory: &Path, exclusive: bool) -> Result<std::fs::File> {
+    let lock = lock_file_path(directory, "lock")?;
     let result = if exclusive {
         lock.try_lock()
     } else {
         lock.try_lock_shared()
     };
     result.map_err(|_| Error::InvalidConfiguration("后端认证操作正在进行，请等待完成".into()))?;
-    if !allow_pending_authentication && directory.join("pending").exists() {
-        return Err(Error::InvalidConfiguration(
-            "上次后端认证未完成；请重新执行 login/logout 恢复，暂不可生成".into(),
-        ));
-    }
     Ok(lock)
 }
 
@@ -287,50 +324,52 @@ impl PreparedEnvironment {
     /// Credential-changing operations rotate the profile generation before
     /// invoking the upstream CLI, including failed or cancelled login attempts.
     pub fn authentication_status_lock(&self) -> Result<std::fs::File> {
-        let lock = authentication_lock(
-            &self.settings.profile_dir.join("authentication"),
-            false,
-            true,
-        )?;
-        self.validate_identity_under_authentication_lock()?;
+        let authentication = self.settings.profile_dir.join("authentication");
+        let lock = authentication_lock(&authentication, false)?;
+        self.validate_identity_under_authentication_lock(true)?;
         Ok(lock)
     }
     pub fn begin_authentication_change(&self) -> Result<AuthenticationChange> {
         let authentication = self.settings.profile_dir.join("authentication");
-        let lock = authentication_lock(&authentication, true, true)?;
-        self.validate_identity_under_authentication_lock()?;
-        private_directory(&authentication.join("pending"))?;
-        let directory = self.settings.profile_dir.join("identity");
-        rotate_identity(&directory)?;
+        let lock = authentication_lock(&authentication, true)?;
+        self.validate_identity_under_authentication_lock(true)?;
+        let next_identity = uuid::Uuid::now_v7().to_string();
+        write_state(
+            &authentication,
+            &ProfileState {
+                identity: next_identity.clone(),
+                pending: true,
+            },
+        )?;
         Ok(AuthenticationChange {
-            directory,
             authentication,
-            _lock: lock,
+            identity: next_identity,
+            lock,
         })
     }
     pub fn check_identity(&self) -> Result<()> {
-        let _lock = authentication_lock(
-            &self.settings.profile_dir.join("authentication"),
-            false,
-            false,
-        )?;
-        self.validate_identity_under_authentication_lock()
+        let authentication = self.settings.profile_dir.join("authentication");
+        let _lock = authentication_lock(&authentication, false)?;
+        self.validate_identity_under_authentication_lock(false)
     }
-    fn validate_identity_under_authentication_lock(&self) -> Result<()> {
+    fn validate_identity_under_authentication_lock(
+        &self,
+        allow_pending_authentication: bool,
+    ) -> Result<()> {
         if binary_revision(&self.binary)? != self.binary_revision {
             return Err(Error::InvalidConfiguration(
                 "后端程序已更新，请重新启动 NEKOS".into(),
             ));
         }
-        if !self
-            .settings
-            .profile_dir
-            .join("identity")
-            .join(&self.identity)
-            .is_dir()
-        {
+        let state = read_state(&self.settings.profile_dir.join("authentication"))?;
+        if state.identity != self.identity {
             return Err(Error::InvalidConfiguration(
                 "后端登录状态已变更，请重新启动 NEKOS；旧进程和会话不可复用".into(),
+            ));
+        }
+        if !allow_pending_authentication && state.pending {
+            return Err(Error::InvalidConfiguration(
+                "上次后端认证未完成；请重新执行 login/logout 恢复，暂不可生成".into(),
             ));
         }
         reject_project_ancestors(&self.cwd)?;
@@ -356,8 +395,12 @@ impl PreparedEnvironment {
     }
     pub fn identity(&self) -> String {
         crate::types::configuration_fingerprint(&serde_json::json!({
-            "policy": "cli-environment-v2", "binary_revision": self.binary_revision, "profile": self.identity,
-            "settings": self.settings, "binary": self.binary, "backend": self.backend,
+            "policy": "cli-environment-v3",
+            "binary_revision": self.binary_revision,
+            "profile": self.identity,
+            "settings": self.settings,
+            "binary": self.binary,
+            "backend": self.backend,
         }))
     }
     pub fn command(&self) -> Result<Command> {
@@ -366,16 +409,29 @@ impl PreparedEnvironment {
     pub fn command_for_authentication(&self) -> Result<Command> {
         self.build_command_with_authentication_policy(true)
     }
+    /// Validate identity and spawn while holding the shared authentication lock,
+    /// eliminating the TOCTOU window between `command()` and `spawn()`.
+    pub fn spawn(
+        &self,
+        configure: impl FnOnce(&mut Command) -> Result<()>,
+    ) -> Result<tokio::process::Child> {
+        let authentication = self.settings.profile_dir.join("authentication");
+        let _lock = authentication_lock(&authentication, false)?;
+        self.validate_identity_under_authentication_lock(false)?;
+        let mut command = self.build_command_inner()?;
+        configure(&mut command)?;
+        Ok(command.spawn()?)
+    }
     fn build_command_with_authentication_policy(
         &self,
         allow_pending_authentication: bool,
     ) -> Result<Command> {
-        let _lock = authentication_lock(
-            &self.settings.profile_dir.join("authentication"),
-            false,
-            allow_pending_authentication,
-        )?;
-        self.validate_identity_under_authentication_lock()?;
+        let authentication = self.settings.profile_dir.join("authentication");
+        let _lock = authentication_lock(&authentication, false)?;
+        self.validate_identity_under_authentication_lock(allow_pending_authentication)?;
+        self.build_command_inner()
+    }
+    fn build_command_inner(&self) -> Result<Command> {
         let root = &self.settings.profile_dir;
         let mut command = Command::new(&self.binary);
         command
@@ -426,38 +482,39 @@ impl PreparedEnvironment {
 }
 
 fn reject_project_ancestors(path: &Path) -> Result<()> {
+    const MARKERS: [&str; 6] = [
+        ".git",
+        ".claude",
+        ".codex",
+        ".gemini",
+        "AGENTS.md",
+        "CLAUDE.md",
+    ];
     for ancestor in path.ancestors() {
-        if [
-            ".git",
-            ".claude",
-            ".codex",
-            ".gemini",
-            "AGENTS.md",
-            "CLAUDE.md",
-        ]
-        .iter()
-        .any(|name| ancestor.join(name).exists())
-        {
+        if let Some(name) = MARKERS.iter().find(|name| ancestor.join(name).exists()) {
             return Err(Error::InvalidConfiguration(format!(
                 "CLI work directory has project/configuration ancestor {}",
-                ancestor.display()
+                ancestor.join(name).display()
             )));
         }
     }
     Ok(())
 }
 
-fn private_directory(path: &Path) -> Result<()> {
-    for ancestor in path.ancestors() {
-        if let Ok(metadata) = std::fs::symlink_metadata(ancestor)
-            && metadata.file_type().is_symlink()
-        {
-            return Err(Error::InvalidConfiguration(format!(
-                "CLI directory contains symlink: {}",
-                ancestor.display()
-            )));
-        }
+fn check_no_symlink(path: &Path) -> Result<()> {
+    if let Ok(metadata) = std::fs::symlink_metadata(path)
+        && metadata.file_type().is_symlink()
+    {
+        return Err(Error::InvalidConfiguration(format!(
+            "CLI directory contains symlink: {}",
+            path.display()
+        )));
     }
+    Ok(())
+}
+
+fn ensure_private_dir(path: &Path) -> Result<()> {
+    check_no_symlink(path)?;
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -466,6 +523,7 @@ fn private_directory(path: &Path) -> Result<()> {
         builder.mode(0o700);
     }
     builder.create(path)?;
+    check_no_symlink(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -475,6 +533,19 @@ fn private_directory(path: &Path) -> Result<()> {
                 path.display()
             )));
         }
+    }
+    Ok(())
+}
+
+fn private_directory_root(root: &Path) -> Result<()> {
+    ensure_private_dir(root)
+}
+
+fn private_directory_under(root: &Path, relative: &str) -> Result<()> {
+    let mut current = root.to_path_buf();
+    for component in Path::new(relative).components() {
+        current.push(component);
+        ensure_private_dir(&current)?;
     }
     Ok(())
 }
@@ -639,10 +710,24 @@ mod tests {
         let config = settings(root.path());
         let first = config.prepare("/bin/true", "claude-code").unwrap();
         let change = first.begin_authentication_change().unwrap();
-        std::fs::create_dir(config.profile_dir.join("identity/invalid")).unwrap();
-        assert!(change.finish().is_err());
-        assert!(config.profile_dir.join("authentication/pending").exists());
+        drop(change);
+        let state = read_state(&config.profile_dir.join("authentication")).unwrap();
+        assert!(state.pending);
         assert!(config.prepare("/bin/true", "claude-code").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ancestor_symlink_above_profile_root_is_allowed() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let config = settings(&link);
+        assert!(config.prepare("/bin/true", "antigravity").is_ok());
+        assert!(!link.join("profile/home/.codex").exists());
+        assert!(!link.join("profile/home/.claude").exists());
     }
 
     #[test]

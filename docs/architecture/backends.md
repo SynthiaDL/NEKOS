@@ -24,7 +24,7 @@ OpenAI Responses 的内容项在协议边界按 `type` 解码为 `output_text`�
 
 ## CLI 后端的共享实例
 
-Codex、Claude 与 Antigravity 的共享单位是完成装配的整个 backend。调用方通过 `Arc<dyn Backend>` 共享同一份配置与运行状态，再由 `InferenceClient` 提供结构化调用接口；三个具体 CLI transport 不实现 `Clone` 或 `StructuredClient`。独立调用时显式构造 `InferenceClient::new(backend, None)`，需要持久会话时传入存储。克隆已有客户端会保持同一 Runtime 生命周期；独立构造客户端则会建立新的 Runtime 实例，两者不可混用。
+Codex、Claude 与 Antigravity 的共享单位是完成装配的后端资源与（参数相同的）transport 实例：启动装配阶段按启用的后端只准备一次 `PreparedEnvironment`、`CodexRpc`（`app-server` 常驻进程）或 `HttpPool`（HTTP 连接池），相同 `(BackendSettings, model)` 的功能复用同一 `Arc<dyn Backend>`，不同模型的 Codex 功能仍共享同一 `CodexRpc`；调用方通过 `Arc<dyn Backend>` 共享同一份配置与运行状态，再由 `InferenceClient` 提供结构化调用接口；三个具体 CLI transport 不实现 `Clone` 或 `StructuredClient`。独立调用时显式构造 `InferenceClient::new(backend, None)`，需要持久会话时传入存储。克隆已有客户端会保持同一 Runtime 生命周期；独立构造客户端则会建立新的 Runtime 实例，两者不可混用。
 
 Codex 直接持有 `Rpc`，Claude 与 Antigravity 直接持有 worker 池的 `Mutex`，Claude 直接持有认证 `OnceCell`。由于这些字段没有独立于 backend 的持有者，transport 值本身无需再套一层 `Arc`。池内的 worker 槽、Codex 进程与 `stdin`、诊断缓冲区、工作目录与文件准备锁仍各自保留同步与持有关系；HTTP 连接池继续由 `reqwest::Client` 管理。
 
@@ -78,7 +78,7 @@ Codex 与 Antigravity 的基于缓存成本的会话轮换，是依据配置的�
 
 ## HTTP 后端
 
-HTTP transport 统一使用显式网络设置，不继承环境代理、系统 CA 和 TLS 密钥日志环境变量。四个后端分别声明直连或代理模式，以及使用内置根证书或额外指定 PEM CA（见[配置](configuration.md#后端环境与网络配置)）。主机名与证书链验证始终启用。配置指纹包含有效网络设置及 CA 内容，Gemini 另包含显式绑定地址。
+HTTP transport 统一使用显式网络设置，不继承环境代理、系统 CA 和 TLS 密钥日志环境变量。四个后端分别声明直连或代理模式（见[配置](configuration.md#后端环境与网络配置)），统一使用内置根证书且始终启用主机名与证书链验证。配置指纹包含有效网络设置，Gemini 另包含显式绑定地址。
 
 [http/mod.rs](../../inference/src/backends/http/mod.rs) 提供 Gemini、OpenAI、OpenRouter 和 DeepSeek（OpenAI 兼容协议）适配，各角色允许选用的后端由参数类型定义。凭据环境变量名、base URL 及重试次数在 `runtime.toml` 各自的 `llm_backends.<backend>` 表中显式声明，OpenRouter provider 在各功能的调用配置中分别指定且固定使用，不自动回退到其他 provider。
 
@@ -106,7 +106,7 @@ Antigravity 的 `CollectionState` 私有同步操作负责 `init` 会话校验�
 
 CLI transport 通过通用的 `SessionEvents::initialized` 回调记录原生会话，并在持久化完成后才发送输入；同一事件接口直接传入协议收集器。
 
-认证入口通过 profile 级的跨进程锁串行执行 `login`/`logout`，状态查询则持共享锁以与凭据变更互斥。认证开始前创建 `authentication/pending` 标记并轮换 profile 标识；正常收尾时须显式完成第二次标识轮换并移除标记，任一步失败即返回错误。若发生异常中断或强杀，标记保留，后续准备与生成将拒绝使用该 profile，须重新执行同一 profile 的 `login`/`logout` 恢复。认证期间拒绝准备新客户端，已有客户端在调用前和接受模型结果前会校验标识，失效客户端会清理进程并停止准备缓存重放。认证完成后需重启 NEKOS，过程不修改剧情存档。
+认证入口通过 profile 级的跨进程锁（`authentication/lock`）串行执行 `login`/`logout`，状态查询与推理启动（`PreparedEnvironment::spawn` 在持共享锁期间完成身份校验与 `spawn`）则持共享锁以与凭据变更互斥。认证状态持久化在 `authentication/state.json`（含 `identity` 与 `pending` 标记）：认证开始前原子置位 `pending = true` 并轮换 `identity`；仅当认证子进程正常退出（`status.success()`）时才完成第二次 `identity` 轮换并清除 `pending`，非零退出、异常中断或强杀均保留 `pending = true`，后续准备与生成将拒绝使用该 profile，须重新执行同一 profile 的 `login`/`logout` 成功收尾恢复。认证期间拒绝准备新客户端，已有客户端在调用前和接受模型结果前会校验标识，失效客户端会清理进程并停止准备缓存重放。认证完成后需重启 NEKOS，过程不修改剧情存档。
 
 CLI 可执行文件标识纳入实际目标路径及文件的设备号、inode、大小与纳秒级 mtime/ctime；同路径替换、原地更新或 symlink 目标变化均会使旧客户端失效，新客户端重新建立标识。该检查不覆盖启动脚本间接加载的依赖文件。
 

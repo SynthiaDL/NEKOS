@@ -7,7 +7,7 @@ use nekos_inference::types::ConfiguredClient;
 use nekos_storage::Storage;
 use std::sync::Arc;
 
-#[derive(strum::VariantArray, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(strum::VariantArray, Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BackendKind {
     ClaudeCode,
@@ -22,7 +22,7 @@ pub enum BackendKind {
     DeepSeek,
 }
 /// Backend selection owns exactly the options supported by that backend.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BackendSettings {
     ClaudeCode(CliSettings),
     Antigravity(CliSettings),
@@ -42,17 +42,17 @@ pub enum BackendSettings {
         options: HttpSettings,
     },
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CliSettings {
     pub reasoning_effort: String,
     pub thinking: CliThinking,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CliThinking {
     Backend,
     Enabled,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HttpSettings {
     pub thinking_enabled: Option<bool>,
     pub max_output_tokens: Option<u32>,
@@ -150,7 +150,193 @@ pub fn prepare_client(
     backends: &LlmBackendsConfig,
 ) -> Result<PreparedClient> {
     config.validate(backends)?;
-    config.prepare_validated(backends)
+    PreparedBackends::default().prepare_validated(config, backends)
+}
+
+#[derive(Default)]
+pub(super) struct PreparedBackends {
+    claude_code: Option<nekos_inference::backends::environment::PreparedEnvironment>,
+    antigravity: Option<nekos_inference::backends::environment::PreparedEnvironment>,
+    codex_rpc: Option<nekos_inference::backends::codex_app_server::CodexRpc>,
+    gemini_http: Option<nekos_inference::backends::http::HttpPool>,
+    openai_http: Option<nekos_inference::backends::http::HttpPool>,
+    openrouter_http: Option<nekos_inference::backends::http::HttpPool>,
+    deepseek_http: Option<nekos_inference::backends::http::HttpPool>,
+    transports: std::collections::HashMap<(BackendSettings, String), Arc<dyn Backend>>,
+}
+
+impl PreparedBackends {
+    pub(super) fn prepare_validated(
+        &mut self,
+        config: ClientConfig,
+        backends: &LlmBackendsConfig,
+    ) -> Result<PreparedClient> {
+        let transport = self.build_backend(&config, backends)?;
+        Ok(PreparedClient { config, transport })
+    }
+
+    fn build_backend(
+        &mut self,
+        config: &ClientConfig,
+        backends: &LlmBackendsConfig,
+    ) -> Result<Arc<dyn Backend>> {
+        use nekos_inference::backends::{
+            antigravity::AntigravityTransport,
+            claude_code::ClaudeTransport,
+            codex_app_server::CodexTransport,
+            http::{
+                DEEPSEEK_REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, GeminiClient, OpenAiClient,
+            },
+        };
+        let key = (config.backend.clone(), config.model.clone());
+        if let Some(existing) = self.transports.get(&key) {
+            return Ok(Arc::clone(existing));
+        }
+        let transport: Arc<dyn Backend> = match &config.backend {
+            BackendSettings::ClaudeCode(options) => {
+                let backend = backends.claude_code.as_ref().expect("validated backend");
+                let env = match &self.claude_code {
+                    Some(env) => env,
+                    None => self
+                        .claude_code
+                        .insert(backend.environment.prepare(&backend.bin, "claude-code")?),
+                };
+                Arc::new(ClaudeTransport::new(
+                    env.clone(),
+                    config.model.clone(),
+                    options.reasoning_effort.clone(),
+                    backend.rotation_input_limit,
+                )?)
+            }
+            BackendSettings::Antigravity(options) => {
+                let backend = backends.antigravity.as_ref().expect("validated backend");
+                let env = match &self.antigravity {
+                    Some(env) => env,
+                    None => self
+                        .antigravity
+                        .insert(backend.environment.prepare(&backend.bin, "antigravity")?),
+                };
+                Arc::new(AntigravityTransport::new(
+                    env.clone(),
+                    config.model.clone(),
+                    options.reasoning_effort.clone(),
+                )?)
+            }
+            BackendSettings::CodexAppServer(options) => {
+                let backend = backends
+                    .codex_app_server
+                    .as_ref()
+                    .expect("validated backend");
+                let rpc = match &self.codex_rpc {
+                    Some(rpc) => rpc,
+                    None => self.codex_rpc.insert(CodexTransport::new_rpc(
+                        backend
+                            .environment
+                            .prepare(&backend.bin, "codex-app-server")?,
+                    )),
+                };
+                Arc::new(
+                    CodexTransport::with_shared_rpc(
+                        rpc,
+                        config.model.clone(),
+                        options.reasoning_effort.clone(),
+                    )?
+                    .with_cache_read_ratio(backend.cache_read_ratio)?,
+                )
+            }
+            BackendSettings::Gemini(_) => {
+                let backend = backends.gemini.as_ref().expect("validated backend");
+                let pool = match &self.gemini_http {
+                    Some(pool) => pool.clone(),
+                    None => self
+                        .gemini_http
+                        .insert(
+                            backend
+                                .network
+                                .pool(backend.bind_address, DEFAULT_REQUEST_TIMEOUT)?,
+                        )
+                        .clone(),
+                };
+                Arc::new(GeminiClient::new_with_pool(
+                    backend.api_key.validated_value().to_owned(),
+                    &backend.api_base,
+                    &config.model,
+                    backend.max_attempts,
+                    backend.network.clone(),
+                    backend.bind_address,
+                    pool,
+                ))
+            }
+            BackendSettings::OpenAi {
+                reasoning_effort, ..
+            } => {
+                let backend = backends.openai.as_ref().expect("validated backend");
+                let pool = match &self.openai_http {
+                    Some(pool) => pool.clone(),
+                    None => self
+                        .openai_http
+                        .insert(backend.network.pool(None, DEFAULT_REQUEST_TIMEOUT)?)
+                        .clone(),
+                };
+                Arc::new(OpenAiClient::new_with_pool(
+                    backend.api_key.validated_value().to_owned(),
+                    &backend.api_base,
+                    config.model.clone(),
+                    backend.max_attempts,
+                    reasoning_effort.clone(),
+                    backend.network.clone(),
+                    pool,
+                )?)
+            }
+            BackendSettings::DeepSeek {
+                reasoning_effort, ..
+            } => {
+                let backend = backends.deepseek.as_ref().expect("validated backend");
+                let pool = match &self.deepseek_http {
+                    Some(pool) => pool.clone(),
+                    None => self
+                        .deepseek_http
+                        .insert(backend.network.pool(None, DEEPSEEK_REQUEST_TIMEOUT)?)
+                        .clone(),
+                };
+                Arc::new(OpenAiClient::new_deepseek_with_pool(
+                    backend.api_key.validated_value().to_owned(),
+                    &backend.api_base,
+                    config.model.clone(),
+                    backend.max_attempts,
+                    reasoning_effort.clone(),
+                    backend.network.clone(),
+                    pool,
+                )?)
+            }
+            BackendSettings::OpenRouter {
+                provider,
+                reasoning_effort,
+                ..
+            } => {
+                let backend = backends.openrouter.as_ref().expect("validated backend");
+                let pool = match &self.openrouter_http {
+                    Some(pool) => pool.clone(),
+                    None => self
+                        .openrouter_http
+                        .insert(backend.network.pool(None, DEFAULT_REQUEST_TIMEOUT)?)
+                        .clone(),
+                };
+                Arc::new(OpenAiClient::new_openrouter_with_pool(
+                    backend.api_key.validated_value().to_owned(),
+                    &backend.api_base,
+                    config.model.clone(),
+                    backend.max_attempts,
+                    reasoning_effort.clone(),
+                    provider.clone(),
+                    backend.network.clone(),
+                    pool,
+                )?)
+            }
+        };
+        self.transports.insert(key, Arc::clone(&transport));
+        Ok(transport)
+    }
 }
 
 impl ClientConfig {
@@ -243,111 +429,6 @@ impl ClientConfig {
             }
         }
         Ok(())
-    }
-    // Startup calls this only after validating the entire immutable configuration.
-    // Independent callers must use prepare_client, which validates the binding first.
-    pub(super) fn prepare_validated(self, backends: &LlmBackendsConfig) -> Result<PreparedClient> {
-        let transport = self.build_backend(backends)?;
-        Ok(PreparedClient {
-            config: self,
-            transport,
-        })
-    }
-    fn build_backend(&self, backends: &LlmBackendsConfig) -> Result<Arc<dyn Backend>> {
-        use nekos_inference::backends::{
-            antigravity::AntigravityTransport,
-            claude_code::ClaudeTransport,
-            codex_app_server::CodexTransport,
-            http::{GeminiClient, OpenAiClient},
-        };
-        Ok(match &self.backend {
-            BackendSettings::ClaudeCode(options) => {
-                let config = backends.claude_code.as_ref().expect("validated backend");
-                Arc::new(ClaudeTransport::new(
-                    config.environment.prepare(&config.bin, "claude-code")?,
-                    self.model.clone(),
-                    options.reasoning_effort.clone(),
-                    config.rotation_input_limit,
-                )?)
-            }
-            BackendSettings::Antigravity(options) => {
-                let config = backends.antigravity.as_ref().expect("validated backend");
-                Arc::new(AntigravityTransport::new(
-                    config.environment.prepare(&config.bin, "antigravity")?,
-                    self.model.clone(),
-                    options.reasoning_effort.clone(),
-                )?)
-            }
-            BackendSettings::CodexAppServer(options) => {
-                let config = backends
-                    .codex_app_server
-                    .as_ref()
-                    .expect("validated backend");
-                Arc::new(
-                    CodexTransport::new(
-                        config
-                            .environment
-                            .prepare(&config.bin, "codex-app-server")?,
-                        self.model.clone(),
-                        options.reasoning_effort.clone(),
-                    )?
-                    .with_cache_read_ratio(config.cache_read_ratio)?,
-                )
-            }
-            BackendSettings::Gemini(_) => {
-                let config = backends.gemini.as_ref().expect("validated backend");
-                Arc::new(GeminiClient::new_with_network(
-                    config.api_key.validated_value().to_owned(),
-                    &config.api_base,
-                    &self.model,
-                    config.max_attempts,
-                    config.network.clone(),
-                    config.bind_address,
-                )?)
-            }
-            BackendSettings::OpenAi {
-                reasoning_effort, ..
-            } => {
-                let config = backends.openai.as_ref().expect("validated backend");
-                Arc::new(OpenAiClient::new(
-                    config.api_key.validated_value().to_owned(),
-                    &config.api_base,
-                    self.model.clone(),
-                    config.max_attempts,
-                    reasoning_effort.clone(),
-                    config.network.clone(),
-                )?)
-            }
-            BackendSettings::DeepSeek {
-                reasoning_effort, ..
-            } => {
-                let config = backends.deepseek.as_ref().expect("validated backend");
-                Arc::new(OpenAiClient::new_deepseek(
-                    config.api_key.validated_value().to_owned(),
-                    &config.api_base,
-                    self.model.clone(),
-                    config.max_attempts,
-                    reasoning_effort.clone(),
-                    config.network.clone(),
-                )?)
-            }
-            BackendSettings::OpenRouter {
-                provider,
-                reasoning_effort,
-                ..
-            } => {
-                let config = backends.openrouter.as_ref().expect("validated backend");
-                Arc::new(OpenAiClient::new_openrouter(
-                    config.api_key.validated_value().to_owned(),
-                    &config.api_base,
-                    self.model.clone(),
-                    config.max_attempts,
-                    reasoning_effort.clone(),
-                    provider.clone(),
-                    config.network.clone(),
-                )?)
-            }
-        })
     }
 }
 impl PreparedClient {

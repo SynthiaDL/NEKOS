@@ -3,7 +3,7 @@ mod gemini;
 mod network;
 mod openai_compatible;
 mod schema;
-pub use network::NetworkSettings;
+pub use network::{HttpPool, NetworkSettings, validate_proxy_and_ca};
 
 pub use gemini::GeminiClient;
 pub use openai_compatible::OpenAiClient;
@@ -18,7 +18,8 @@ use serde::{Deserialize, de::DeserializeOwned};
 use std::net::IpAddr;
 use std::time::Duration;
 
-pub(super) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+pub const DEEPSEEK_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Deserialize)]
 struct ApiErrorEnvelope {

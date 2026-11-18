@@ -174,6 +174,7 @@ impl ClaudeTransport {
         let mut slot = slot.lock().await;
         let directory = crate::backends::cli::WorkingDirectory::acquire(cwd).await;
         let signature = crate::types::configuration_fingerprint(&json!([
+            self.model,
             instructions,
             schema,
             effort,
@@ -466,52 +467,54 @@ impl ClaudeTransport {
         })
         .await?;
         let id = conversation.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
-        let mut command = self.binary.command()?;
-        command
-            .current_dir(cwd)
-            .args([
-                "-p",
-                "--safe-mode",
-                "--setting-sources",
-                "",
-                "--tools",
-                "",
-                "--strict-mcp-config",
-                "--mcp-config",
-                "{\"mcpServers\":{}}",
-                "--no-chrome",
-                "--disable-slash-commands",
-                "--permission-mode",
-                "dontAsk",
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--model",
-                &self.model,
-                "--effort",
-                effort,
-                "--system-prompt-file",
-            ])
-            .arg(&system_file)
-            .arg("--json-schema")
-            .arg(serde_json::to_string(&schema)?);
-        if conversation.is_some() {
-            command.args(["--resume", &id]);
-        } else {
-            command.args(["--session-id", &id]);
-        }
-        let child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
+        let encoded_schema = serde_json::to_string(&schema)?;
+        let child = self.binary.spawn(|command| {
+            command
+                .current_dir(cwd)
+                .args([
+                    "-p",
+                    "--safe-mode",
+                    "--setting-sources",
+                    "",
+                    "--tools",
+                    "",
+                    "--strict-mcp-config",
+                    "--mcp-config",
+                    "{\"mcpServers\":{}}",
+                    "--no-chrome",
+                    "--disable-slash-commands",
+                    "--permission-mode",
+                    "dontAsk",
+                    "--input-format",
+                    "stream-json",
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
+                    "--model",
+                    &self.model,
+                    "--effort",
+                    effort,
+                    "--system-prompt-file",
+                ])
+                .arg(&system_file)
+                .arg("--json-schema")
+                .arg(&encoded_schema);
+            if conversation.is_some() {
+                command.args(["--resume", &id]);
+            } else {
+                command.args(["--session-id", &id]);
+            }
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            Ok(())
+        });
         let mut child = match child {
             Ok(child) => child,
             Err(error) => {
                 crate::backends::cli::remove_file(system_file, directory.clone());
-                return Err(error.into());
+                return Err(error);
             }
         };
         let stdin = child

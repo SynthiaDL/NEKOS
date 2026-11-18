@@ -1252,7 +1252,6 @@ fn check_catalog_alignment(
 pub const EVIDENCE_MARKDOWN_PATHS: &[&str] = &[
     "docs/authoring/characters.md",
     "docs/authoring/character-evidence.md",
-    "docs/reference/character-policy-adoption-notes.md",
 ];
 
 /// Comprehensive verification of characterization evidence structure, citations, optional local TSV alignment, and optional production catalogs.

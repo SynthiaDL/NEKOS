@@ -21,7 +21,7 @@ use std::{
 
 const OPENROUTER_REQUEST_TIMEOUT: Duration = DEFAULT_REQUEST_TIMEOUT;
 // DeepSeek thinking has long reasoning tails on full-history audits.
-const DEEPSEEK_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+use super::DEEPSEEK_REQUEST_TIMEOUT;
 
 #[derive(Clone)]
 pub struct OpenAiClient {
@@ -79,6 +79,7 @@ impl OpenAiClient {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_with_mode(
         api_key: String,
         api_base: &str,
@@ -87,9 +88,14 @@ impl OpenAiClient {
         reasoning_effort: String,
         provider_mode: HttpProviderMode,
         network: NetworkSettings,
+        http: Option<reqwest::Client>,
     ) -> Result<Self> {
+        let http = match http {
+            Some(client) => client,
+            None => network.client(None, provider_mode.request_timeout())?,
+        };
         Ok(Self {
-            http: network.client(None, provider_mode.request_timeout())?,
+            http,
             network,
             api_key: SecretString::from(api_key),
             api_base: api_base.trim_end_matches('/').to_owned(),
@@ -116,6 +122,28 @@ impl OpenAiClient {
             reasoning_effort,
             HttpProviderMode::OpenAi,
             network,
+            None,
+        )
+    }
+
+    pub fn new_with_pool(
+        api_key: String,
+        api_base: &str,
+        model: String,
+        max_attempts: u32,
+        reasoning_effort: String,
+        network: NetworkSettings,
+        pool: super::HttpPool,
+    ) -> Result<Self> {
+        Self::new_with_mode(
+            api_key,
+            api_base,
+            model,
+            max_attempts,
+            reasoning_effort,
+            HttpProviderMode::OpenAi,
+            network,
+            Some(pool.0),
         )
     }
 
@@ -136,6 +164,28 @@ impl OpenAiClient {
             reasoning_effort,
             HttpProviderMode::DeepSeek,
             network,
+            None,
+        )
+    }
+
+    pub fn new_deepseek_with_pool(
+        api_key: String,
+        api_base: &str,
+        model: String,
+        max_attempts: u32,
+        reasoning_effort: String,
+        network: NetworkSettings,
+        pool: super::HttpPool,
+    ) -> Result<Self> {
+        Self::new_with_mode(
+            api_key,
+            api_base,
+            model,
+            max_attempts,
+            reasoning_effort,
+            HttpProviderMode::DeepSeek,
+            network,
+            Some(pool.0),
         )
     }
 
@@ -157,6 +207,30 @@ impl OpenAiClient {
             reasoning_effort,
             HttpProviderMode::OpenRouter { route: provider },
             network,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_openrouter_with_pool(
+        api_key: String,
+        api_base: &str,
+        model: String,
+        max_attempts: u32,
+        reasoning_effort: String,
+        provider: String,
+        network: NetworkSettings,
+        pool: super::HttpPool,
+    ) -> Result<Self> {
+        Self::new_with_mode(
+            api_key,
+            api_base,
+            model,
+            max_attempts,
+            reasoning_effort,
+            HttpProviderMode::OpenRouter { route: provider },
+            network,
+            Some(pool.0),
         )
     }
 

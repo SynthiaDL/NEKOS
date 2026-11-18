@@ -2,7 +2,7 @@
 
 `nekos-storage-migrate` 是独立 workspace 包，负责已有 NEKOS SQLite 数据库的历史布局、业务文档、持久统计及受影响缓存升级。它不依赖业务 runtime、不读取模型配置、不调用模型。主程序只初始化空库、检查已有库基线并读取当前数据格式；旧数据必须显式迁移。
 
-当前数据库持久化基线为 7，Planning 文档为 v27，Narrative 文档为 v2。它们分别演进；基线升级可以要求数据转换而不增删 SQL 列。当前 SQL 与基线由 [storage-schema](../storage-schema) 维护，业务转换归本工具。范围和采用依据见[持久化](../docs/architecture/persistence.md#版本与迁移)及[显式迁移决策](../docs/decisions/explicit-data-migration-proposal.md)。
+当前数据库持久化基线为 7，Planning 文档为 v27，Narrative 文档为 v2。它们分别演进；基线升级可以要求数据转换而不增删 SQL 列。当前 SQL 与基线由 [storage-schema](../storage-schema) 维护，业务转换归本工具。范围和采用依据见[持久化](../docs/architecture/persistence.md#版本与迁移)。
 
 ## 检查与执行
 

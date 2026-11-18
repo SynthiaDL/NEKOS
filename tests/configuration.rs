@@ -18,7 +18,6 @@ enabled = true
 api_key_env = "GEMINI_API_KEY"
 api_base = "https://generativelanguage.googleapis.com/v1beta"
 proxy = "none"
-tls = { mode = "builtin" }
 bind_address = "none"
 max_attempts = 3
 "#,
@@ -426,19 +425,9 @@ fn validation_errors_keep_fields_and_typed_causes_without_credential_values() {
     assert!(!format!("{error:?}").contains("private-credential-value"));
 
     file["draft"]["reasoning_effort"] = toml::Value::String("low".into());
-    file["llm_backends"]["codex_app_server"]["enabled"] = toml::Value::Boolean(false);
-    file["llm_backends"]["codex_app_server"]
-        .as_table_mut()
-        .unwrap()
-        .remove("bin");
-    file["llm_backends"]["codex_app_server"]
-        .as_table_mut()
-        .unwrap()
-        .remove("cache_read_ratio");
-    file["llm_backends"]["codex_app_server"]
-        .as_table_mut()
-        .unwrap()
-        .remove("environment");
+    let mut disabled = toml::map::Map::new();
+    disabled.insert("enabled".into(), toml::Value::Boolean(false));
+    file["llm_backends"]["codex_app_server"] = toml::Value::Table(disabled);
     let error = resolve_diagnostic(&file, |_| None);
     let rendered = format!("{error:#}");
     assert!(rendered.contains("configuration field planning."));
@@ -506,7 +495,6 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
         "api_key_env",
         "api_base",
         "proxy",
-        "tls",
         "bind_address",
         "max_attempts",
     ] {
@@ -578,7 +566,7 @@ fn http_backends_resolve_independent_connections_retries_and_credential_sources(
     file["llm_backends"]["gemini"] = enabled_gemini();
     for (backend, attempts) in [("openai", 2), ("openrouter", 4), ("deepseek", 5)] {
         file["llm_backends"][backend] = toml::from_str(&format!(
-            "enabled = true\napi_key_env = \"{backend}_KEY\"\napi_base = \"https://{backend}.example/v1\"\nmax_attempts = {attempts}\nproxy = \"none\"\ntls = {{ mode = \"builtin\" }}\n"
+            "enabled = true\napi_key_env = \"{backend}_KEY\"\napi_base = \"https://{backend}.example/v1\"\nmax_attempts = {attempts}\nproxy = \"none\"\n"
         )).unwrap();
     }
     let mut read = Vec::new();
@@ -657,7 +645,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 
     assert!(
         runtime_fixture
-            .parse(&source.replacen("version = 11", "version = 10", 1))
+            .parse(&source.replacen("version = 12", "version = 11", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
@@ -1680,7 +1668,7 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
             enabled_gemini()
         } else {
             toml::from_str(&format!(
-                "enabled = true\napi_key_env = \"{http}_KEY\"\napi_base = \"https://{http}.example/v1\"\nmax_attempts = 1\nproxy = \"none\"\ntls = {{ mode = \"builtin\" }}\n"
+                "enabled = true\napi_key_env = \"{http}_KEY\"\napi_base = \"https://{http}.example/v1\"\nmax_attempts = 1\nproxy = \"none\"\n"
             ))
             .unwrap()
         };
@@ -1793,7 +1781,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 11", "version = 10", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 12", "version = 11", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
@@ -1911,7 +1899,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .contains_key(&PlanningTask::EnvironmentDesign)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 11", "version = 10", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 12", "version = 11", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
@@ -2005,7 +1993,7 @@ fn invalid_runtime_diagnostics_do_not_retain_proxy_credentials() {
     file["llm_backends"]["gemini"]
         .as_table_mut()
         .unwrap()
-        .remove("tls");
+        .remove("bind_address");
     let error = runtime_fixture
         .parse(&toml::to_string(&file).unwrap())
         .err()

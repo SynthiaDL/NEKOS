@@ -50,30 +50,16 @@ pub struct GeminiConfig {
 
 /// Credentials are excluded from Debug and serialized diagnostics.
 #[derive(Clone)]
-pub struct OpenAiConfig {
+pub struct StandardHttpConfig {
     pub network: NetworkSettings,
     pub api_key: ApiCredential,
     pub api_base: String,
     pub max_attempts: u32,
 }
 
-/// Credentials are excluded from Debug and serialized diagnostics.
-#[derive(Clone)]
-pub struct OpenRouterConfig {
-    pub network: NetworkSettings,
-    pub api_key: ApiCredential,
-    pub api_base: String,
-    pub max_attempts: u32,
-}
-
-/// Credentials are excluded from Debug and serialized diagnostics.
-#[derive(Clone)]
-pub struct DeepSeekConfig {
-    pub network: NetworkSettings,
-    pub api_key: ApiCredential,
-    pub api_base: String,
-    pub max_attempts: u32,
-}
+pub type OpenAiConfig = StandardHttpConfig;
+pub type OpenRouterConfig = StandardHttpConfig;
+pub type DeepSeekConfig = StandardHttpConfig;
 
 /// File sections are required even when explicitly disabled.
 #[derive(Deserialize)]
@@ -115,7 +101,6 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for BackendFile<T> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HttpBackendFile {
-    pub tls: TlsFile,
     pub proxy: String,
     pub api_key_env: String,
     pub api_base: String,
@@ -125,7 +110,6 @@ pub(super) struct HttpBackendFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GeminiFile {
-    pub tls: TlsFile,
     pub api_key_env: String,
     pub api_base: String,
     pub max_attempts: u32,
@@ -159,12 +143,11 @@ fn check_http(backend: BackendKind, api_base: &str, max_attempts: u32) -> Result
 
 fn resolve_gemini(
     config: GeminiFile,
-    base: &std::path::Path,
     key: &mut impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
 ) -> Result<GeminiConfig> {
     check_http(BackendKind::Gemini, &config.api_base, config.max_attempts)?;
-    let network = resolve_network(&config.proxy, config.tls, base)
-        .map_err(|e| e.at_field("llm_backends.gemini.network"))?;
+    let network =
+        resolve_network(&config.proxy).map_err(|e| e.at_field("llm_backends.gemini.network"))?;
     let bind_address = if config.bind_address == "none" {
         None
     } else {
@@ -179,6 +162,22 @@ fn resolve_gemini(
         max_attempts: config.max_attempts,
         network,
         bind_address,
+    })
+}
+
+fn resolve_standard_http(
+    backend: BackendKind,
+    config: HttpBackendFile,
+    key: &mut impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
+) -> Result<StandardHttpConfig> {
+    let table = backend.backends_table_key();
+    check_http(backend, &config.api_base, config.max_attempts)?;
+    Ok(StandardHttpConfig {
+        network: resolve_network(&config.proxy)
+            .map_err(|e| e.at_field(format!("llm_backends.{table}.network")))?,
+        api_key: key(backend, &config.api_key_env)?,
+        api_base: config.api_base,
+        max_attempts: config.max_attempts,
     })
 }
 
@@ -241,78 +240,30 @@ impl LlmBackendsFile {
             gemini: self
                 .gemini
                 .0
-                .map(|config| resolve_gemini(config, base, &mut key))
+                .map(|config| resolve_gemini(config, &mut key))
                 .transpose()?,
             openai: self
                 .openai
                 .0
-                .map(|config| -> Result<OpenAiConfig> {
-                    check_http(BackendKind::OpenAi, &config.api_base, config.max_attempts)?;
-                    Ok(OpenAiConfig {
-                        network: resolve_network(&config.proxy, config.tls, base)
-                            .map_err(|e| e.at_field("llm_backends.openai.network"))?,
-                        api_key: key(BackendKind::OpenAi, &config.api_key_env)?,
-                        api_base: config.api_base,
-                        max_attempts: config.max_attempts,
-                    })
-                })
+                .map(|config| resolve_standard_http(BackendKind::OpenAi, config, &mut key))
                 .transpose()?,
             openrouter: self
                 .openrouter
                 .0
-                .map(|config| -> Result<OpenRouterConfig> {
-                    check_http(
-                        BackendKind::OpenRouter,
-                        &config.api_base,
-                        config.max_attempts,
-                    )?;
-                    Ok(OpenRouterConfig {
-                        network: resolve_network(&config.proxy, config.tls, base)
-                            .map_err(|e| e.at_field("llm_backends.openrouter.network"))?,
-                        api_key: key(BackendKind::OpenRouter, &config.api_key_env)?,
-                        api_base: config.api_base,
-                        max_attempts: config.max_attempts,
-                    })
-                })
+                .map(|config| resolve_standard_http(BackendKind::OpenRouter, config, &mut key))
                 .transpose()?,
             deepseek: self
                 .deepseek
                 .0
-                .map(|config| -> Result<DeepSeekConfig> {
-                    check_http(BackendKind::DeepSeek, &config.api_base, config.max_attempts)?;
-                    Ok(DeepSeekConfig {
-                        network: resolve_network(&config.proxy, config.tls, base)
-                            .map_err(|e| e.at_field("llm_backends.deepseek.network"))?,
-                        api_key: key(BackendKind::DeepSeek, &config.api_key_env)?,
-                        api_base: config.api_base,
-                        max_attempts: config.max_attempts,
-                    })
-                })
+                .map(|config| resolve_standard_http(BackendKind::DeepSeek, config, &mut key))
                 .transpose()?,
         })
     }
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "mode", rename_all = "kebab-case", deny_unknown_fields)]
-pub(super) enum TlsFile {
-    Builtin,
-    BuiltinAndFile { path: std::path::PathBuf },
-}
-fn resolve_network(proxy: &str, tls: TlsFile, base: &std::path::Path) -> Result<NetworkSettings> {
-    let ca = match tls {
-        TlsFile::Builtin => None,
-        TlsFile::BuiltinAndFile { path } => {
-            if path.as_os_str().is_empty() {
-                return Err(Error::InvalidConfiguration(
-                    "CA path must not be empty".into(),
-                ));
-            }
-            Some(base.join(path))
-        }
-    };
+fn resolve_network(proxy: &str) -> Result<NetworkSettings> {
     Ok(NetworkSettings::new(
         (proxy != "none").then_some(proxy),
-        ca.as_deref(),
+        None,
     )?)
 }

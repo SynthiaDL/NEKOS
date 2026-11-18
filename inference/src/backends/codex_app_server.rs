@@ -114,6 +114,9 @@ impl Drop for Process {
     }
 }
 
+#[derive(Clone)]
+pub struct CodexRpc(Arc<Rpc>);
+
 struct Rpc {
     binary: PreparedEnvironment,
     next_id: AtomicU64,
@@ -137,7 +140,10 @@ impl Rpc {
             return Ok(Arc::clone(process));
         }
         *slot = None;
-        let mut child = app_server_command(&self.binary)?.spawn()?;
+        let mut child = self.binary.spawn(|command| {
+            configure_app_server(command);
+            Ok(())
+        })?;
         let stdin = child
             .stdin
             .take()
@@ -249,8 +255,7 @@ impl Rpc {
     }
 }
 
-fn app_server_command(binary: &PreparedEnvironment) -> Result<Command> {
-    let mut command = binary.command()?;
+fn configure_app_server(command: &mut Command) {
     command
         .arg("app-server")
         // This is a dedicated inference process. Do not let user-level Codex
@@ -268,13 +273,15 @@ fn app_server_command(binary: &PreparedEnvironment) -> Result<Command> {
         .arg("skills.bundled.enabled=false")
         .arg("--listen")
         .arg("stdio://")
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    command.process_group(0);
-    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+}
+
+#[cfg(test)]
+fn app_server_command(binary: &PreparedEnvironment) -> Result<Command> {
+    let mut command = binary.command()?;
+    configure_app_server(&mut command);
     Ok(command)
 }
 
@@ -364,16 +371,22 @@ fn parse_usage(value: &Value) -> Usage {
 }
 
 impl CodexTransport {
-    pub fn new(binary: PreparedEnvironment, model: String, effort: String) -> Result<Self> {
-        let cwd = binary.work_dir().to_path_buf();
+    pub fn new_rpc(binary: PreparedEnvironment) -> CodexRpc {
+        CodexRpc(Arc::new(Rpc::new(binary)))
+    }
+    pub fn with_shared_rpc(rpc: &CodexRpc, model: String, effort: String) -> Result<Self> {
+        let cwd = rpc.0.binary.work_dir().to_path_buf();
         std::fs::create_dir_all(&cwd)?;
         Ok(Self {
-            rpc: Arc::new(Rpc::new(binary)),
+            rpc: Arc::clone(&rpc.0),
             model,
             effort,
             cwd,
             cache_read_ratio: 0.1,
         })
+    }
+    pub fn new(binary: PreparedEnvironment, model: String, effort: String) -> Result<Self> {
+        Self::with_shared_rpc(&Self::new_rpc(binary), model, effort)
     }
     pub fn with_cache_read_ratio(mut self, ratio: f64) -> Result<Self> {
         if !ratio.is_finite() || ratio <= 0.0 || ratio >= 1.0 {

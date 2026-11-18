@@ -137,7 +137,9 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
     let result =
         super::backend_terminal::authenticate(child, matches!(action, AuthAction::Login)).await;
     let status = result?;
-    if let Some(change) = authentication_change {
+    if status.success()
+        && let Some(change) = authentication_change
+    {
         change.finish()?;
     }
     Ok(if status.success() {

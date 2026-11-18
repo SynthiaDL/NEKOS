@@ -47,16 +47,37 @@ impl GeminiClient {
         network: NetworkSettings,
         bind_address: Option<IpAddr>,
     ) -> Result<Self> {
-        Ok(Self {
+        let pool = network.pool(bind_address, super::DEFAULT_REQUEST_TIMEOUT)?;
+        Ok(Self::new_with_pool(
+            api_key,
+            api_base,
+            model,
+            max_attempts,
+            network,
+            bind_address,
+            pool,
+        ))
+    }
+
+    pub fn new_with_pool(
+        api_key: String,
+        api_base: &str,
+        model: &str,
+        max_attempts: u32,
+        network: NetworkSettings,
+        bind_address: Option<IpAddr>,
+        pool: super::HttpPool,
+    ) -> Self {
+        Self {
             thinking_enabled: false,
-            http: network.client(bind_address, super::DEFAULT_REQUEST_TIMEOUT)?,
+            http: pool.0,
             network,
             bind_address,
             api_key: SecretString::from(api_key),
             api_base: api_base.trim_end_matches('/').to_owned(),
             model: model.trim_start_matches("models/").to_owned(),
             max_attempts: max_attempts.max(1),
-        })
+        }
     }
 
     pub(crate) async fn complete_request(

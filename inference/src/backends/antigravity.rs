@@ -524,36 +524,35 @@ impl AntigravityTransport {
             Self::prepare_agent(cwd, &instructions)
         })
         .await?;
-        let mut command = self.binary.command()?;
-        #[cfg(unix)]
-        command.process_group(0);
-        command
-            .current_dir(cwd)
-            .args([
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-                "--agent",
-                AGENT,
-                "--disable-slash-commands",
-                "--model",
-                &self.model,
-                "--effort",
-                effort,
-                "--print-timeout",
-                "0",
-                "--json-schema",
-            ])
-            .arg(serde_json::to_string(&schema)?)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        if let Some(id) = conversation {
-            command.arg("--conversation").arg(id);
-        }
-        let mut child = command.spawn()?;
+        let encoded_schema = serde_json::to_string(&schema)?;
+        let mut child = self.binary.spawn(|command| {
+            command
+                .current_dir(cwd)
+                .args([
+                    "--input-format",
+                    "stream-json",
+                    "--output-format",
+                    "stream-json",
+                    "--agent",
+                    AGENT,
+                    "--disable-slash-commands",
+                    "--model",
+                    &self.model,
+                    "--effort",
+                    effort,
+                    "--print-timeout",
+                    "0",
+                    "--json-schema",
+                ])
+                .arg(&encoded_schema)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            if let Some(id) = conversation {
+                command.arg("--conversation").arg(id);
+            }
+            Ok(())
+        })?;
         let stdin = child
             .stdin
             .take()

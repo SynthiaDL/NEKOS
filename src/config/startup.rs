@@ -331,16 +331,16 @@ impl StartupConfig<StartupChecked> {
                 )));
             }
         };
-        client
-            .clone()
-            .prepare_validated(&self.llm_backends)
+        super::client::PreparedBackends::default()
+            .prepare_validated(client.clone(), &self.llm_backends)
             .map_err(|error| error.at_field(field))
     }
 
     pub fn prepare(self) -> Result<StartupConfig<StartupReady>> {
-        let prepare = |field: String, client: ClientConfig| {
-            client
-                .prepare_validated(&self.llm_backends)
+        let mut backends = super::client::PreparedBackends::default();
+        let mut prepare = |field: String, client: ClientConfig| {
+            backends
+                .prepare_validated(client, &self.llm_backends)
                 .map(super::PreparedClient::into_binding)
                 .map_err(|e| e.at_field(field))
         };
