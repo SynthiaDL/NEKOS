@@ -60,7 +60,7 @@ Payoff 的 `candidate_count` 表示返回数量上限，允许返回 `0..=candid
 
 在角色内在方向之外，Drama 规划通过独立的外生环境门控、双节奏抽签与偏离度分档引入现场环境变化：
 
-1. **Batch-1 并行门控（`PlanningTask::EnvironmentGate`）**：当 `drama_designer.enabled && event_designer.environment.enabled` 且无活跃/待核验 `RunningGag` 时，在识别阶段并发发出 `EnvironmentGate`（即使 `environment_cooldown_remaining > 0` 仍运行以覆盖不受冷却限制的 `Entry`），输出 `EnvironmentGateVerdict { trigger_kind, stage_context, prohibition_reason }`（区分 `Entry`、`MidScene` 与 `None`；`Entry` 允许在第 1 轮且无紧迫局部私密焦点时触发，不将同场所内部走动判为 `Entry`；玩家自定环境、私密温存、安静抚慰与紧耦合工序均拦截为 `None`）。
+1. **Batch-1 并行门控（`PlanningTask::EnvironmentGate`）**：当 `drama_designer.enabled && event_designer.environment.enabled` 且无活跃/待核验 `RunningGag` 时，在识别阶段并发发出 `EnvironmentGate`（即使 `environment_cooldown_remaining > 0` 仍运行以覆盖不受冷却限制的 `Entry`），输出 `EnvironmentGateVerdict { trigger_kind, stage_context, prohibition_reason }`（区分 `Entry`、`MidScene` 与 `None`；`Entry` 允许在第 1 轮且无紧迫局部私密焦点时触发，不将普通同场所内部走动判为 `Entry`，仅大型复合封闭空间跨区初展允许 `Entry`；玩家自定环境、私密温存、安静抚慰与紧耦合工序均拦截为 `None`）。
 2. **双节奏抽签与偏离度分档**：当 `payoff.is_none() && escalation.is_none()` 且 `environment.enabled` 时，在 `draw_ordinary` 之前结算环境抽签：
    - `Entry` 忽略 `environment_cooldown_remaining` 且不累加/不消耗 `environment_pressure`，以 `environment-entry-v1` 按 `entry_probability` 抽取；
    - `MidScene` 受 `environment_cooldown_remaining == 0` 门控，累加 `environment_pressure += turn_pressure + minutes.min(minute_cap) / minutes_per_pressure`，以 `environment-mid-v1` 按 `(environment_pressure / probability_divisor).min(1.0)` 抽取；

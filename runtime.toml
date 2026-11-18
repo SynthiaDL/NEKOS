@@ -200,9 +200,9 @@ thinking = "backend"
 
 [planning.reactive_gate]
 backend = "antigravity"
-model = "gemini-4-argon-low"
+model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "backend"
+thinking = "enabled"
 
 [planning.reactive_comedy]
 backend = "antigravity"
@@ -218,9 +218,9 @@ thinking = "backend"
 
 [planning.environment_gate]
 backend = "antigravity"
-model = "gemini-4-argon-low"
+model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "backend"
+thinking = "enabled"
 
 [planning.environment_design]
 backend = "antigravity"
