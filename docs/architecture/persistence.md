@@ -43,7 +43,7 @@ Fork 会继承该边界已有的方向、事件、hooks 和拒绝反馈，不继
 
 ## 版本与迁移
 
-所有历史持久数据的转换由独立的 [storage-migrate](../../storage-migrate/README.md) 工具执行。主程序组件只读取当前格式：Planning v27、Narrative v2、完整 `Usage` 与带显式 `owner_id` 的后端会话记录。遇到旧版本或缺少必需字段时直接拒绝。采用依据及取舍见[显式迁移决策](../decisions/explicit-data-migration-proposal.md)。
+所有历史持久数据的转换由独立的 [storage-migrate](../../storage-migrate/README.md) 工具执行，不在主程序正常读取路径中隐式迁移。主程序组件只读取当前格式：Planning v27、Narrative v2、完整 `Usage` 与带显式 `owner_id` 的后端会话记录，遇到旧版本或缺少必需字段时直接拒绝。
 
 [storage-schema/](../../storage-schema) 维护当前 SQL 布局和数据库持久化基线，当前 `user_version` 为 7，与 Planning 文档版本独立演进。空库由 runtime 初始化；旧库、未知布局及未来版本在启动时拒绝，提示停止所有访问者并运行迁移工具。启动检查保持业务中立，不每次扫描全部历史文档；组件在实际读取时严格校验当前格式。
 

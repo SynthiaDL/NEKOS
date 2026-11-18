@@ -40,6 +40,6 @@ Writer 模型与识别模型分别独立配置，切换 Writer 时显式选择�
 
 完整推荐配置维护在 [Argon 规则集](../../prompts/review/argon-expression-rules.json)：前三类使用个人频率控制（调度类另有全员组），技术腔使用香草个人窗口，揭短为 `always`。单位统一为组内发言回合，多人组不按同轮命中人数累加；触发频率尚待真实会话校准。
 
-配置重构的动因、迁移版本与取舍见[表达任务配置决策](../decisions/expression-task-configuration-proposal.md)，当前配置契约见[配置与装配](../architecture/configuration.md)。
+当前配置契约见[配置与装配](../architecture/configuration.md)。
 
 离线验证覆盖配置/绑定边界、个人与组回合计数、沉默窗口、重叠组、分类覆盖与证据、历史语境隔离、缓存失效以及动态实例触发返修（Mock 客户端测试仅验证协议与调度，实际误报率、自然度与延迟需线上实测）。离线识别工具 `expression_task_probe` 复用生产请求构造与输出校验，不访问玩法数据库，详见[工具说明](../../tools/README.md)。

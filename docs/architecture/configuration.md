@@ -2,7 +2,7 @@
 
 配置按所有者组织：[runtime.toml](../../runtime.toml) 声明启动、基础设施、各功能模型绑定及 `[workflow]` 调度策略；[planning.toml](../../planning.toml) 声明规划与 Drama 的指令来源和策略；[writing.toml](../../writing.toml) 声明初稿与返修的指令来源和写作策略；[review.toml](../../review.toml) 声明审校、终验、重复修正与 ExpressionTasks 的指令来源和策略；[options.toml](../../options.toml) 声明按需建议选项的指令来源和生成策略。所有配置文件均显式给出完整取值，运行时不继承其他功能设置，也不自动补齐缺失项。
 
-旧配置升级步骤见[配置迁移参考](../usage/configuration-migrations.md)，设计背景见[设计决策](../decisions/README.md)。
+旧配置升级步骤见[配置迁移参考](../usage/configuration-migrations.md)。
 
 ## 启动与来源
 

@@ -18,4 +18,4 @@
 
 模型与后端绑定由 [runtime.toml](../../runtime.toml) 的独立 Options 配置声明，指令、数量、窗口和协议纠错策略由 [options.toml](../../options.toml) 声明（装配规则见[配置与装配](../architecture/configuration.md)）。
 
-用户通过 `:options` 生成或重刷、`:choose` 选用（命令与取消行为见[CLI](../usage/cli.md#会话命令)）。结果按固定边界及主控角色保存，分叉继承与同轮覆盖规则见[持久化](../architecture/persistence.md#版本与迁移)。组件拆分及只读尝试的设计依据见[决策记录](../decisions/options-redesign-proposal.md)。
+用户通过 `:options` 生成或重刷、`:choose` 选用（命令与取消行为见[CLI](../usage/cli.md#会话命令)）。结果按固定边界及主控角色保存，分叉继承与同轮覆盖规则见[持久化](../architecture/persistence.md#版本与迁移)。

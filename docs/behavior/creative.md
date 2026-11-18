@@ -48,7 +48,7 @@ Payoff 的 `candidate_count` 表示返回数量上限，允许返回 `0..=candid
 
 ## 反应式吐槽与连续笑点（`RunningGag`）
 
-当未安装新方向或已有活跃连续笑点时，Drama 规划通过独立入口与 `RunningGag` 状态机处理日常反应式吐槽与跨轮阶梯加码（设计依据见[反应式吐槽与多拍连续回提案](../decisions/reactive-multibeat-comedy-proposal.md)与[双模态喜剧节拍与跨阶段输入投影去重提案](../decisions/comedy-climax-and-projection-proposal.md)）：
+当未安装新方向或已有活跃连续笑点时，Drama 规划通过独立入口与 `RunningGag` 状态机处理日常反应式吐槽与跨轮阶梯加码：
 
 1. **Batch-1 并行门控（`PlanningTask::ReactiveGate`）**：当 `drama_designer.enabled && event_designer.reactive_comedy.enabled` 且无活跃/待核验 `RunningGag` 时，在识别阶段并发发出 `ReactiveGate`，输出 `ReactiveGateVerdict { should_trigger, tone_category, hook_summary, prohibition_reason }`（纯温存、安静休息、严肃协调与平淡过渡保持静默；`hook_summary` 仅客观概括现场言行反差）。
 2. **五级互斥 `CreativeTarget` 优先级**：当 `!strongly_coupled()` 且 `block_new_reason.is_none()` 时，每轮至多选择一个主目标：`Payoff > ComedyEscalation > Environment > 新增普通 Direction（含 FacetComedy） > ReactiveComedy`。其中 `ComedyEscalation` 在同轮安装普通方向时屏蔽 `FacetComedyDraws`，避免同轮双重喜剧；`ReactiveComedy` 仅在本轮未安装新方向（`new_direction.is_none()`）、未命中 `Environment`、`foreground` 含非玩家 NPC 且 `ReactiveGate` 放行并通过 `reactive_comedy.probability` 抽签时触发（`ReactiveComedyTask` 复用同轮 Batch-1 `Interaction` 的 `required_actors` 与 `pending_requests`；`planning.toml` 推荐 `candidate_count = 1`），不创建 `Direction`、不占 `max_direction_actors`、不修改普通压力与冷却。
@@ -58,7 +58,7 @@ Payoff 的 `candidate_count` 表示返回数量上限，允许返回 `0..=candid
 
 ## 环境多样性（Environment Diversity）
 
-在角色内在方向之外，Drama 规划通过独立的外生环境门控、双节奏抽签与偏离度分档引入现场环境变化（设计与实验依据见[外生环境多样性提案](../decisions/environment-diversity-proposal.md)）：
+在角色内在方向之外，Drama 规划通过独立的外生环境门控、双节奏抽签与偏离度分档引入现场环境变化：
 
 1. **Batch-1 并行门控（`PlanningTask::EnvironmentGate`）**：当 `drama_designer.enabled && event_designer.environment.enabled` 且无活跃/待核验 `RunningGag` 时，在识别阶段并发发出 `EnvironmentGate`（即使 `environment_cooldown_remaining > 0` 仍运行以覆盖不受冷却限制的 `Entry`），输出 `EnvironmentGateVerdict { trigger_kind, stage_context, prohibition_reason }`（区分 `Entry`、`MidScene` 与 `None`；`Entry` 允许在第 1 轮且无紧迫局部私密焦点时触发，不将同场所内部走动判为 `Entry`；玩家自定环境、私密温存、安静抚慰与紧耦合工序均拦截为 `None`）。
 2. **双节奏抽签与偏离度分档**：当 `payoff.is_none() && escalation.is_none()` 且 `environment.enabled` 时，在 `draw_ordinary` 之前结算环境抽签：

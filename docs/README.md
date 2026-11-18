@@ -17,7 +17,6 @@
 | 查后端会话、缓存、隔离或认证 | [模型后端](architecture/backends.md) |
 | 编写人物指南、核对原作依据 | [人物编写](authoring/characters.md)、[人物来源查询](authoring/character-evidence.md) |
 | 设计实验或判断结论能否采纳 | [评估原则](authoring/evaluation.md) |
-| 了解方案为什么这样选、哪些旧方案被替代 | [设计决策索引](decisions/README.md) |
 
 ## 文档职责
 
@@ -29,7 +28,6 @@
 | `behavior/` | 规划选角、人物特质与关系、创作、写作审校、建议选项 |
 | `usage/` | CLI 使用、配置升级、存储迁移 |
 | `authoring/` | 人物指南编写、来源查询、评估方法 |
-| `decisions/` | 已采纳设计的动因、取舍、验证限制和后续替代关系 |
 | `reference/` | 结构化来源证据等参考资料 |
 
 当前行为只在所属主题维护，其他文档链接过去。迁移文档中的旧字段不是当前契约；决策记录说明采用时的理由，不要求按提案演进顺序阅读当前实现。[来源证据库](reference/characterization-evidence.json)由 `cargo run -p nekos-tools --bin evidence` 查询和校验。

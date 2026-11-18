@@ -47,7 +47,7 @@ Facet 的 `impact`、realization profile、规模与 counterpart 关系决定可
 
 仅当实际进入普通抽签时才累加基础回合压力与剧情时间压力：`turn_pressure + min(minutes, minute_cap) / minutes_per_pressure`，触发概率为 `min(累计压力 / probability_divisor, 1)`。被冷却、禁止、容量或 `payoff` 优先级挡住时不加压也不补发。成功安装普通方向后重置压力与冷却。
 
-普通调度仅保留上述压力与正文实际 facet 出现次数降权，具体演法重复交给初稿后的[正文重复修正](repetition.md)处理；未设置 `opening` 固定间隔，仍可能连续抽中。删除旧混合压力的依据见[Planning 简化决策](../decisions/planning-simplification-proposal.md)，离线迁移见[持久化](../architecture/persistence.md)。正文重复修正会保护有效选中方向，仅调整重复演法与未提交 opening 细节。
+普通调度仅保留上述压力与正文实际 facet 出现次数降权，具体演法重复交给初稿后的[正文重复修正](repetition.md)处理；未设置 `opening` 固定间隔，仍可能连续抽中。离线迁移见[持久化](../architecture/persistence.md)。正文重复修正会保护有效选中方向，仅调整重复演法与未提交 opening 细节。
 
 人物抽签采用等权。侧面权重保留正文实际出现次数反馈：`max(1, 1000 / (1 + 出现次数 × appearance_penalty))`，窗口由 `appearance_window` 配置，同轮同人物同侧面最多计一次（选中但未写出的侧面不计入）。
 

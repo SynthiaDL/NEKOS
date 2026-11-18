@@ -22,4 +22,4 @@
 
 ## 后续功能演进
 
-表达任务、后端隔离、环境多样性、独立 Options 与喜剧双模态的版本演进细节见[设计决策索引](../decisions/README.md)。业务存档版本及离线迁移见[存储迁移参考](storage-migrations.md)。
+业务存档版本及离线迁移见[存储迁移参考](storage-migrations.md)。
