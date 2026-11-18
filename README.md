@@ -25,3 +25,11 @@ cargo clippy --workspace --all-targets
 默认 workspace 成员为主程序，完整回归使用 `--workspace`。中立契约、存储和推理分别位于 `nekos-contracts`、`nekos-storage`、`nekos-inference`，依赖关系见[运行时架构](docs/architecture/runtime-architecture.md#cargo-包边界)；实验工具在独立的 `nekos-tools` 包中，数据库维护在 `nekos-storage-migrate` 包中，当前 SQLite 布局由 `nekos-storage-schema` 共享。工具用途、离线导出方式和付费调用参数见 [工具说明](tools/README.md)。场景输入见 [scenes](scenes/README.md)。
 
 当前设计和使用约定见 [文档索引](docs/README.md)。临时实验及 agent 的 session 记录放在本地 `worklog/`，不进入 Git。
+
+## 打包与分发（Linux GNU）
+
+仅支持 `x86_64-unknown-linux-gnu`。运行以下命令构建并打包发布归档（包含 release 二进制、完整配置、`prompts/` 与 `la-soleil-*` 场景，产物输出至 `dist/`）：
+
+```sh
+bash scripts/package-linux-gnu.sh
+```
