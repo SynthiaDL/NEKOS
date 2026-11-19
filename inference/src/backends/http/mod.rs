@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn explicit_network_settings_ignore_ambient_proxy_variables() {
-        use std::io::{Read, Write};
+        use std::io::{BufRead, BufReader, Write};
         const CHILD: &str = "NEKOS_NETWORK_ISOLATION_TEST";
         if let Ok(mode) = std::env::var(CHILD) {
             let address = std::env::var("NEKOS_NETWORK_TEST_ADDRESS").unwrap();
@@ -181,16 +181,28 @@ mod tests {
                         Err(error) => panic!("{error}"),
                     }
                 };
+                // Winsock can inherit the listener's nonblocking mode on accept.
+                socket.set_nonblocking(false).unwrap();
                 socket
                     .set_read_timeout(Some(std::time::Duration::from_secs(3)))
                     .unwrap();
-                let mut request = [0; 4096];
-                let count = socket.read(&mut request).unwrap();
-                if mode == "proxy" {
-                    assert!(
-                        String::from_utf8_lossy(&request[..count])
-                            .starts_with("GET http://nekos-proxy-test.invalid/request ")
-                    );
+                let mut headers = BufReader::new(&socket).lines();
+                let request_line = headers.next().expect("missing request line").unwrap();
+                let expected = if mode == "proxy" {
+                    "GET http://nekos-proxy-test.invalid/request HTTP/1.1"
+                } else {
+                    "GET / HTTP/1.1"
+                };
+                assert_eq!(request_line, expected);
+                loop {
+                    if headers
+                        .next()
+                        .expect("incomplete request headers")
+                        .unwrap()
+                        .is_empty()
+                    {
+                        break;
+                    }
                 }
                 socket
                     .write_all(

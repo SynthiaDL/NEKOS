@@ -1292,44 +1292,40 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let bin_dir = root.path().join("bin");
         std::fs::create_dir_all(&bin_dir).unwrap();
-        let pid_file = root.path().join("descendant.pid");
-        let system32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
-        let mut config = settings(root.path());
-        config
-            .execution_path
-            .extend([system32.join("WindowsPowerShell/v1.0"), system32]);
         let launcher = bin_dir.join("spawn-tree.cmd");
         std::fs::write(
             &launcher,
-            format!(
-                "@echo off\r\npowershell -NoProfile -Command \"$p = Start-Process -FilePath ping.exe -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru; Set-Content -Path '{}' -Value $p.Id; Wait-Process -Id $p.Id\"\r\n",
-                pid_file.display()
-            ),
+            "@echo off\r\n\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -Command \"[Console]::WriteLine($PID); [Threading.Thread]::Sleep(120000)\"\r\n",
         )
         .unwrap();
-        let prepared = config.prepare("spawn-tree", "claude-code").unwrap();
-        let child = prepared
+        let prepared = settings(root.path())
+            .prepare("spawn-tree", "claude-code")
+            .unwrap();
+        let mut child = prepared
             .spawn(|command| {
                 command
                     .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null());
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::inherit());
                 Ok(())
             })
             .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let descendant_pid = loop {
-            if let Ok(text) = std::fs::read_to_string(&pid_file)
-                && let Ok(pid) = text.trim().parse::<u32>()
-            {
-                break pid;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "descendant did not report readiness in time"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        };
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+        let descendant_pid: u32 =
+            tokio::time::timeout(std::time::Duration::from_secs(60), output.next_line())
+                .await
+                .expect("PowerShell did not publish its PID within 60 seconds")
+                .expect("failed to read launcher stdout")
+                .expect("launcher closed stdout before publishing a descendant PID; see stderr")
+                .trim()
+                .parse()
+                .expect("expected a numeric PowerShell PID");
+        assert_ne!(
+            Some(descendant_pid),
+            child.id(),
+            "expected a descendant of the batch launcher"
+        );
         assert!(nekos_windows_isolation::is_process_alive(descendant_pid).unwrap());
         drop(child);
         let exit_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
