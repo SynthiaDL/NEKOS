@@ -44,7 +44,7 @@ impl RuntimeFixture {
                     .is_some_and(|entries| !entries.is_empty());
                 if has_nonempty_execution_path
                     && let Some(bin) = bin_name
-                    && !bin.is_empty()
+                    && !bin.trim().is_empty()
                     && !Path::new(&bin).is_absolute()
                     && !bin.contains('/')
                     && !bin.contains('\\')

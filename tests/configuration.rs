@@ -1645,13 +1645,20 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
             if cli == "codex_app_server" {
                 table.insert("cache_read_ratio".into(), 0.8.into());
             }
+            let failure = runtime_fixture
+                .parse(&toml::to_string(&file).unwrap())
+                .unwrap()
+                .resolve(Path::new("runtime.toml"), |_| None)
+                .err()
+                .expect("blank CLI binary must be rejected");
+            let diagnostic = format!("{:#}", anyhow::Error::new(failure));
             assert!(
-                runtime_fixture
-                    .parse(&toml::to_string(&file).unwrap())
-                    .unwrap()
-                    .resolve(Path::new("runtime.toml"), |_| None)
-                    .is_err(),
-                "{cli} must reject blank bin"
+                diagnostic.contains(&format!("llm_backends.{cli}.bin")),
+                "{diagnostic}"
+            );
+            assert!(
+                diagnostic.contains("value must not be blank"),
+                "{diagnostic}"
             );
         }
     }
