@@ -212,19 +212,19 @@ pub struct SessionPolicy {
     pub cache_read_ratio: Option<f64>,
 }
 impl SessionPolicy {
-    pub fn for_backend(backend: &str) -> Self {
+    pub fn for_backend_model(backend: &str, model: &str) -> Self {
+        let input_limit = match backend {
+            "codex-app-server" => match model.trim() {
+                "gpt-6.1-sol" | "gpt-6.2-sol" | "gpt-6.1-terra" => 450_000,
+                _ => 256_000,
+            },
+            "antigravity" => 256_000,
+            _ => 128_000,
+        };
         Self {
             reuse_snapshots: backend == "codex-app-server",
-            history_input_limit: if matches!(backend, "codex-app-server" | "antigravity") {
-                256_000
-            } else {
-                128_000
-            },
-            snapshot_input_limit: if matches!(backend, "codex-app-server" | "antigravity") {
-                256_000
-            } else {
-                128_000
-            },
+            history_input_limit: input_limit,
+            snapshot_input_limit: input_limit,
             cache_read_ratio: (backend == "codex-app-server").then_some(0.1),
         }
     }
@@ -281,7 +281,7 @@ pub trait Backend: Send + Sync {
     fn model(&self) -> &str;
     fn identity(&self) -> String;
     fn policy(&self) -> SessionPolicy {
-        SessionPolicy::for_backend(self.name())
+        SessionPolicy::for_backend_model(self.name(), self.model())
     }
     /// True only when the provider proves the native session was missing before model input.
     fn missing_session(&self, _error: &Error) -> bool {

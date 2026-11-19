@@ -405,15 +405,28 @@ fn http_snapshot_keeps_cache_boundaries_and_selected_window() {
     assert!(!parts[3].cache_boundary);
 }
 #[test]
-fn policies_are_provider_specific_and_invalid_settings_fail() {
-    assert_eq!(
-        SessionPolicy::for_backend("codex-app-server").cache_read_ratio,
-        Some(0.1)
-    );
-    let p = SessionPolicy::for_backend("claude-code");
+fn policies_are_provider_and_model_specific_and_invalid_settings_fail() {
+    for model in ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.1-terra"] {
+        let p = SessionPolicy::for_backend_model("codex-app-server", model);
+        assert_eq!(p.cache_read_ratio, Some(0.1));
+        assert!(p.reuse_snapshots);
+        assert_eq!(p.history_input_limit, 450_000);
+        assert_eq!(p.snapshot_input_limit, 450_000);
+    }
+    for model in ["gpt-6.2-astra", "gpt-6-sol", "unknown-model"] {
+        let p = SessionPolicy::for_backend_model("codex-app-server", model);
+        assert_eq!(p.cache_read_ratio, Some(0.1));
+        assert_eq!(p.history_input_limit, 256_000);
+        assert_eq!(p.snapshot_input_limit, 256_000);
+    }
+    let p = SessionPolicy::for_backend_model("antigravity", "gemini-4-argon-low");
+    assert_eq!(p.history_input_limit, 256_000);
+    assert_eq!(p.snapshot_input_limit, 256_000);
+    let p = SessionPolicy::for_backend_model("claude-code", "claude-opus-4-6");
     assert_eq!(p.cache_read_ratio, None);
     assert!(!p.reuse_snapshots);
     assert_eq!(p.history_input_limit, 128_000);
+    assert_eq!(p.snapshot_input_limit, 128_000);
     let (rt, _) = runtime("codex-app-server", None);
     let mut p = rt.policy().clone();
     p.cache_read_ratio = Some(1.0);

@@ -84,7 +84,7 @@ CLI 单轮生成超时为 120 秒，完整调用超时为 180 秒，清理最多
 
 Claude 仅计入当次 `result.usage`，不重复计入跨会话累计 `modelUsage`；物理上下文轮换计数与单次计费量分开统计。Antigravity 按 step 去重计量，恢复时不把旧累计值再次落库。
 
-Codex 与 Antigravity 的基于缓存成本的会话轮换，是依据配置的缓存价格比、干净输入估计与增长量计算的输入成本近似，且硬输入阈值优先。它只针对输入成本估算，不包含输出成本、延迟或订阅额度，也不执行自动历史压缩。算法及持久状态见 [inference.rs](../../inference/src/lib.rs) 和 [sessions.rs](../../inference/src/sessions.rs)。
+Codex 与 Antigravity 的基于缓存成本的会话轮换，是依据配置的缓存价格比、干净输入估计与增长量计算的输入成本近似，且硬输入阈值优先。它只针对输入成本估算，不包含输出成本、延迟或订阅额度，也不执行自动历史压缩。硬输入阈值（`history_input_limit` 与 `snapshot_input_limit`）按 `(backend, model)` 确定：Codex 的 500k 上下文模型（`gpt-6.1-sol`、`gpt-6.2-sol`、`gpt-6.1-terra`）使用 `450_000`，其余 Codex 模型及 Antigravity 使用 `256_000`。算法及持久状态见 [inference.rs](../../inference/src/lib.rs) 和 [sessions.rs](../../inference/src/sessions.rs)。
 
 极小的合法缓存价格比可能使计算出的成本轮换周期超出 `u64` 范围；此时不设置成本轮换周期，仅硬输入阈值生效。
 

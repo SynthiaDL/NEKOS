@@ -385,7 +385,7 @@ impl crate::Backend for ClaudeTransport {
         )
     }
     fn policy(&self) -> crate::SessionPolicy {
-        let mut p = crate::SessionPolicy::for_backend(BACKEND);
+        let mut p = crate::SessionPolicy::for_backend_model(BACKEND, &self.model);
         p.history_input_limit = self.rotation_input_limit;
         p.snapshot_input_limit = self.rotation_input_limit;
         p

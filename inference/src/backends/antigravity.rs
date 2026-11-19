@@ -410,7 +410,7 @@ impl crate::Backend for AntigravityTransport {
         )
     }
     fn policy(&self) -> crate::SessionPolicy {
-        let mut p = crate::SessionPolicy::for_backend(BACKEND);
+        let mut p = crate::SessionPolicy::for_backend_model(BACKEND, &self.model);
         p.reuse_snapshots = true;
         p
     }

@@ -578,7 +578,7 @@ impl crate::Backend for CodexTransport {
         Some(CALL_TIMEOUT)
     }
     fn policy(&self) -> crate::SessionPolicy {
-        let mut p = crate::SessionPolicy::for_backend("codex-app-server");
+        let mut p = crate::SessionPolicy::for_backend_model("codex-app-server", &self.model);
         p.cache_read_ratio = Some(self.cache_read_ratio);
         p
     }
