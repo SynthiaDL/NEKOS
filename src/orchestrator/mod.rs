@@ -739,6 +739,27 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         &self.storage
     }
 
+    /// Probe configured external CLI versions once per backend instance.
+    ///
+    /// Probing is non-fatal: unverified versions or probe failures emit warnings
+    /// and are reflected in `:debug config` without blocking startup or turns.
+    pub async fn probe_cli_versions(&self) {
+        let mut seen = std::collections::HashSet::new();
+        let runtimes: Vec<_> = self
+            .inference_runtimes()
+            .into_iter()
+            .filter(|runtime| {
+                seen.insert(std::ptr::from_ref(runtime.backend()).cast::<()>().addr())
+            })
+            .collect();
+        futures::future::join_all(
+            runtimes
+                .into_iter()
+                .map(nekos_inference::Runtime::check_cli_version),
+        )
+        .await;
+    }
+
     pub fn debug_config(&self) -> DebugConfigInfo {
         use strum::VariantArray;
         DebugConfigInfo {

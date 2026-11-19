@@ -1,0 +1,1185 @@
+//! Standalone offline read-only SQLite database audit engine.
+
+use nekos_contracts::Usage;
+use nekos_inference::backends::version::{
+    CliVersionStatus, SemVer, evaluate_cli_version, parse_cli_version, verified_version_range,
+};
+use rusqlite::{Connection, OpenFlags, types::Value};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::Path;
+use time::{Date, OffsetDateTime, format_description, format_description::well_known::Rfc3339};
+
+const AUDIT_COLUMNS: [&str; 3] = ["cli_version", "instructions_bytes", "session_reused"];
+const STUCK_CONVERSATION_STATES: [&str; 3] = ["stale", "in_flight", "pending"];
+const BILLING_SPIKE_MIN_RATIO: u64 = 3;
+const BILLING_SPIKE_MIN_DELTA: u64 = 20_000;
+const CACHE_RATIO_PREV_MIN: f64 = 0.4;
+const CACHE_RATIO_DROP_FACTOR: f64 = 0.5;
+const PROMPT_BLOAT_BYTE_MULTIPLIER: f64 = 1.2;
+const PROMPT_BLOAT_EXTRA_TOKENS: u64 = 2_000;
+const BASELINE_DRIFT_RATIO_FACTOR: f64 = 1.5;
+const BASELINE_DRIFT_EXTRA_TOKENS: f64 = 1_000.0;
+const COLD_START_CHURN_THRESHOLD: usize = 3;
+
+#[derive(Debug, Clone, Default)]
+pub struct AuditFilters {
+    pub backend: Option<String>,
+    pub session: Option<String>,
+    pub since: Option<i64>,
+    pub since_raw: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditFiltersReport {
+    pub backend: Option<String>,
+    pub session: Option<String>,
+    pub since: Option<i64>,
+    pub since_raw: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetectorCategory {
+    CacheUsage,
+    PromptInjection,
+    CliVersion,
+    SessionStability,
+}
+
+impl DetectorCategory {
+    pub const ALL: [Self; 4] = [
+        Self::CacheUsage,
+        Self::PromptInjection,
+        Self::CliVersion,
+        Self::SessionStability,
+    ];
+
+    pub const fn chinese_label(self) -> &'static str {
+        match self {
+            Self::CacheUsage => "缓存使用异常",
+            Self::PromptInjection => "系统提示词覆盖 / 隐式注入检测",
+            Self::CliVersion => "CLI 版本审计",
+            Self::SessionStability => "会话稳定性异常",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnomalyKind {
+    CacheMissOnReuse,
+    CacheRatioDrop,
+    UsageInvariantViolation,
+    CumulativeBillingSpike,
+    PromptBloat,
+    VersionBaselineDrift,
+    UnverifiedCliVersion,
+    MissingCliVersion,
+    SessionColdStartChurn,
+    ConversationStuckState,
+}
+
+impl AnomalyKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CacheMissOnReuse => "cache_miss_on_reuse",
+            Self::CacheRatioDrop => "cache_ratio_drop",
+            Self::UsageInvariantViolation => "usage_invariant_violation",
+            Self::CumulativeBillingSpike => "cumulative_billing_spike",
+            Self::PromptBloat => "prompt_bloat",
+            Self::VersionBaselineDrift => "version_baseline_drift",
+            Self::UnverifiedCliVersion => "unverified_cli_version",
+            Self::MissingCliVersion => "missing_cli_version",
+            Self::SessionColdStartChurn => "session_cold_start_churn",
+            Self::ConversationStuckState => "conversation_stuck_state",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionVerificationStatus {
+    Verified,
+    Unverified,
+    Unparseable,
+    Missing,
+    NotApplicable,
+}
+
+impl VersionVerificationStatus {
+    pub const fn chinese_label(self) -> &'static str {
+        match self {
+            Self::Verified => "已验证",
+            Self::Unverified => "未验证",
+            Self::Unparseable => "无法解析",
+            Self::Missing => "缺失",
+            Self::NotApplicable => "不适用",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CliVersionSummary {
+    pub backend: String,
+    pub cli_version: Option<String>,
+    pub stage_count: usize,
+    pub verification_status: VersionVerificationStatus,
+    pub verified_range: Option<String>,
+    pub anomaly_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Anomaly {
+    pub kind: AnomalyKind,
+    pub detector: DetectorCategory,
+    pub backend: String,
+    pub model: Option<String>,
+    pub stage: Option<String>,
+    pub session_id: Option<String>,
+    pub attempt_id: Option<String>,
+    pub stage_index: Option<i64>,
+    pub cli_version: Option<String>,
+    pub scope_key: Option<String>,
+    pub created_at: Option<i64>,
+    pub message: String,
+    pub details: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AuditReport {
+    pub db_path: String,
+    pub schema_version: i32,
+    pub audit_columns_present: bool,
+    pub missing_audit_columns: Vec<String>,
+    pub filters: AuditFiltersReport,
+    pub scanned_stages: usize,
+    pub scanned_conversations: usize,
+    pub cli_version_summary: Vec<CliVersionSummary>,
+    pub anomalies: Vec<Anomaly>,
+}
+
+#[derive(Debug)]
+struct StageRow {
+    attempt_id: String,
+    stage_index: i64,
+    session_id: Option<String>,
+    stage: String,
+    backend: String,
+    model: String,
+    input_bytes: u64,
+    output_non_empty: bool,
+    usage_json: String,
+    usage: Result<Usage, String>,
+    created_at: i64,
+    cli_version: Option<String>,
+    instructions_bytes: Option<u64>,
+    session_reused: Option<bool>,
+}
+
+impl StageRow {
+    fn normalized_cli_version(&self) -> Option<String> {
+        self.cli_version
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    }
+
+    fn effective_sent_bytes(&self) -> u64 {
+        self.instructions_bytes.unwrap_or(0).saturating_add(self.input_bytes)
+    }
+}
+
+#[derive(Debug)]
+struct ConversationRow {
+    scope_key: String,
+    backend: String,
+    model: String,
+    session_id: String,
+    lane: String,
+    state: String,
+    attempt_id: Option<String>,
+    updated_at: i64,
+}
+
+/// Parse a `--since` timestamp argument as Unix seconds, RFC3339, or `YYYY-MM-DD` (UTC midnight).
+pub fn parse_since_timestamp(raw: &str) -> Result<i64, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("--since 时间戳不能为空".into());
+    }
+    if let Ok(seconds) = trimmed.parse::<i64>() {
+        return Ok(seconds);
+    }
+    if let Ok(dt) = OffsetDateTime::parse(trimmed, &Rfc3339) {
+        return Ok(dt.unix_timestamp());
+    }
+    let date_format = format_description::parse_borrowed::<2>("[year]-[month]-[day]")
+        .map_err(|err| format!("内部日期格式解析失败: {err}"))?;
+    if let Ok(date) = Date::parse(trimmed, &date_format) {
+        let dt = date
+            .with_hms(0, 0, 0)
+            .map_err(|err| format!("构造日期时间失败: {err}"))?
+            .assume_utc();
+        return Ok(dt.unix_timestamp());
+    }
+    Err(format!(
+        "无法解析 --since 时间戳 `{raw}`：请提供 Unix 秒级时间戳、RFC3339（如 2026-11-19T00:00:00Z）或 YYYY-MM-DD"
+    ))
+}
+
+/// Open the SQLite database strictly in read-only mode and run all offline audit detectors.
+pub fn audit_database(db_path: &Path, filters: &AuditFilters) -> Result<AuditReport, String> {
+    if !db_path.exists() {
+        return Err(format!("数据库文件不存在: {}", db_path.display()));
+    }
+    let conn = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|err| format!("无法以只读方式打开数据库 {}: {err}", db_path.display()))?;
+
+    let schema_version: i32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|err| format!("读取 PRAGMA user_version 失败: {err}"))?;
+
+    let stage_columns = table_columns(&conn, "generation_stages")?;
+    let has_attempts_table = table_exists(&conn, "generation_attempts")?;
+    let has_conversations_table = table_exists(&conn, "backend_conversations")?;
+
+    let missing_audit_columns: Vec<String> = AUDIT_COLUMNS
+        .iter()
+        .filter(|col| !stage_columns.contains(**col))
+        .map(|col| (*col).to_owned())
+        .collect();
+    let audit_columns_present = !stage_columns.is_empty() && missing_audit_columns.is_empty();
+
+    let stages = if stage_columns.is_empty() {
+        Vec::new()
+    } else {
+        load_stages(&conn, &stage_columns, has_attempts_table, filters)?
+    };
+    let conversations = if has_conversations_table {
+        load_conversations(&conn, filters)?
+    } else {
+        Vec::new()
+    };
+
+    let mut anomalies = Vec::new();
+    detect_cache_usage_anomalies(&stages, &mut anomalies);
+    detect_prompt_injection_anomalies(&stages, &mut anomalies);
+    detect_cli_version_anomalies(&stages, &mut anomalies);
+    detect_session_stability_anomalies(&stages, &conversations, &mut anomalies);
+
+    let cli_version_summary = build_cli_version_summary(&stages, &anomalies);
+
+    Ok(AuditReport {
+        db_path: db_path.display().to_string(),
+        schema_version,
+        audit_columns_present,
+        missing_audit_columns,
+        filters: AuditFiltersReport {
+            backend: filters.backend.clone(),
+            session: filters.session.clone(),
+            since: filters.since,
+            since_raw: filters.since_raw.clone(),
+        },
+        scanned_stages: stages.len(),
+        scanned_conversations: conversations.len(),
+        cli_version_summary,
+        anomalies,
+    })
+}
+
+fn table_exists(conn: &Connection, table: &str) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [table],
+        |row| row.get(0),
+    )
+    .map_err(|err| format!("检查数据表 {table} 失败: {err}"))
+}
+
+fn table_columns(conn: &Connection, table: &str) -> Result<BTreeSet<String>, String> {
+    if !table_exists(conn, table)? {
+        return Ok(BTreeSet::new());
+    }
+    let query = format!("PRAGMA table_info({table})");
+    let mut stmt = conn
+        .prepare(&query)
+        .map_err(|err| format!("查询 {table} 列信息失败: {err}"))?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| format!("读取 {table} 列信息失败: {err}"))?;
+    let mut cols = BTreeSet::new();
+    for col in rows {
+        cols.insert(col.map_err(|err| format!("解析 {table} 列名失败: {err}"))?);
+    }
+    Ok(cols)
+}
+
+fn load_stages(
+    conn: &Connection,
+    columns: &BTreeSet<String>,
+    has_attempts_table: bool,
+    filters: &AuditFilters,
+) -> Result<Vec<StageRow>, String> {
+    let backend_col = if columns.contains("backend") {
+        "gs.backend"
+    } else if columns.contains("provider") {
+        "gs.provider"
+    } else {
+        return Err("generation_stages 表缺少 backend/provider 列".into());
+    };
+    let input_expr = if columns.contains("input") {
+        "gs.input"
+    } else {
+        "NULL"
+    };
+    let cli_version_expr = if columns.contains("cli_version") {
+        "gs.cli_version"
+    } else {
+        "NULL"
+    };
+    let instructions_bytes_expr = if columns.contains("instructions_bytes") {
+        "gs.instructions_bytes"
+    } else {
+        "NULL"
+    };
+    let session_reused_expr = if columns.contains("session_reused") {
+        "gs.session_reused"
+    } else {
+        "NULL"
+    };
+    let session_expr = if has_attempts_table {
+        "ga.session_id"
+    } else {
+        "NULL"
+    };
+    let join_clause = if has_attempts_table {
+        "LEFT JOIN generation_attempts ga ON ga.id = gs.attempt_id"
+    } else {
+        ""
+    };
+
+    let mut sql = format!(
+        "SELECT gs.attempt_id, gs.stage_index, {session_expr}, gs.stage, {backend_col}, gs.model, \
+         {input_expr}, gs.output, gs.usage_json, gs.created_at, \
+         {cli_version_expr}, {instructions_bytes_expr}, {session_reused_expr} \
+         FROM generation_stages gs {join_clause}"
+    );
+
+    let mut conditions = Vec::new();
+    let mut params: Vec<Value> = Vec::new();
+    if let Some(backend) = &filters.backend {
+        params.push(Value::Text(backend.clone()));
+        conditions.push(format!("{backend_col} = ?{}", params.len()));
+    }
+    if let Some(session) = &filters.session {
+        if has_attempts_table {
+            params.push(Value::Text(session.clone()));
+            conditions.push(format!("ga.session_id = ?{}", params.len()));
+        } else {
+            return Ok(Vec::new());
+        }
+    }
+    if let Some(since) = filters.since {
+        params.push(Value::Integer(since));
+        conditions.push(format!("gs.created_at >= ?{}", params.len()));
+    }
+    if !conditions.is_empty() {
+        let _ = write!(sql, " WHERE {}", conditions.join(" AND "));
+    }
+    sql.push_str(" ORDER BY gs.created_at ASC, gs.attempt_id ASC, gs.stage_index ASC");
+
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|err| format!("准备 generation_stages 查询失败: {err}"))?;
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(params), |row| {
+            let input: Option<String> = row.get(6)?;
+            let output: String = row.get(7)?;
+            let usage_json: String = row.get(8)?;
+            let instructions_bytes_raw: Option<i64> = row.get(11)?;
+            let session_reused_raw: Option<i64> = row.get(12)?;
+            let usage = serde_json::from_str::<Usage>(&usage_json).map_err(|err| err.to_string());
+            let instructions_bytes = instructions_bytes_raw.and_then(|v| u64::try_from(v).ok());
+            let session_reused = match session_reused_raw {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                _ => None,
+            };
+            Ok(StageRow {
+                attempt_id: row.get(0)?,
+                stage_index: row.get(1)?,
+                session_id: row.get(2)?,
+                stage: row.get(3)?,
+                backend: row.get(4)?,
+                model: row.get(5)?,
+                input_bytes: input.as_deref().map_or(0, |s| s.len() as u64),
+                output_non_empty: !output.is_empty(),
+                usage_json,
+                usage,
+                created_at: row.get(9)?,
+                cli_version: row.get(10)?,
+                instructions_bytes,
+                session_reused,
+            })
+        })
+        .map_err(|err| format!("执行 generation_stages 查询失败: {err}"))?;
+
+    let mut result = Vec::new();
+    for row in rows {
+        result.push(row.map_err(|err| format!("读取 generation_stages 行失败: {err}"))?);
+    }
+    Ok(result)
+}
+
+fn load_conversations(
+    conn: &Connection,
+    filters: &AuditFilters,
+) -> Result<Vec<ConversationRow>, String> {
+    let mut sql = String::from(
+        "SELECT scope_key, backend, model, session_id, lane, state, attempt_id, updated_at \
+         FROM backend_conversations",
+    );
+    let mut conditions = Vec::new();
+    let mut params: Vec<Value> = Vec::new();
+    if let Some(backend) = &filters.backend {
+        params.push(Value::Text(backend.clone()));
+        conditions.push(format!("backend = ?{}", params.len()));
+    }
+    if let Some(session) = &filters.session {
+        params.push(Value::Text(session.clone()));
+        conditions.push(format!("session_id = ?{}", params.len()));
+    }
+    if let Some(since) = filters.since {
+        params.push(Value::Integer(since));
+        conditions.push(format!("updated_at >= ?{}", params.len()));
+    }
+    if !conditions.is_empty() {
+        let _ = write!(sql, " WHERE {}", conditions.join(" AND "));
+    }
+    sql.push_str(" ORDER BY updated_at ASC, scope_key ASC");
+
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|err| format!("准备 backend_conversations 查询失败: {err}"))?;
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(params), |row| {
+            Ok(ConversationRow {
+                scope_key: row.get(0)?,
+                backend: row.get(1)?,
+                model: row.get(2)?,
+                session_id: row.get(3)?,
+                lane: row.get(4)?,
+                state: row.get(5)?,
+                attempt_id: row.get(6)?,
+                updated_at: row.get(7)?,
+            })
+        })
+        .map_err(|err| format!("执行 backend_conversations 查询失败: {err}"))?;
+
+    let mut result = Vec::new();
+    for row in rows {
+        result.push(row.map_err(|err| format!("读取 backend_conversations 行失败: {err}"))?);
+    }
+    Ok(result)
+}
+
+fn stage_anomaly(
+    stage: &StageRow,
+    kind: AnomalyKind,
+    detector: DetectorCategory,
+    message: String,
+    details: serde_json::Value,
+) -> Anomaly {
+    Anomaly {
+        kind,
+        detector,
+        backend: stage.backend.clone(),
+        model: Some(stage.model.clone()),
+        stage: Some(stage.stage.clone()),
+        session_id: stage.session_id.clone(),
+        attempt_id: Some(stage.attempt_id.clone()),
+        stage_index: Some(stage.stage_index),
+        cli_version: stage.normalized_cli_version(),
+        scope_key: None,
+        created_at: Some(stage.created_at),
+        message,
+        details,
+    }
+}
+
+fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly>) {
+    // Per-stage checks: usage invariants and reused-session cache misses.
+    for stage in stages {
+        let usage = match &stage.usage {
+            Ok(usage) => usage,
+            Err(err) => {
+                anomalies.push(stage_anomaly(
+                    stage,
+                    AnomalyKind::UsageInvariantViolation,
+                    DetectorCategory::CacheUsage,
+                    format!("usage_json 无法解析为完整 Usage 结构: {err}"),
+                    serde_json::json!({
+                        "reason": "invalid_usage_json",
+                        "error": err,
+                        "usage_json": stage.usage_json,
+                    }),
+                ));
+                continue;
+            }
+        };
+
+        if stage.backend != "local" && stage.output_non_empty && *usage == Usage::ZERO {
+            anomalies.push(stage_anomaly(
+                stage,
+                AnomalyKind::UsageInvariantViolation,
+                DetectorCategory::CacheUsage,
+                "非空输出但模型 Usage 全为零".into(),
+                serde_json::json!({
+                    "reason": "non_empty_output_zero_usage",
+                    "usage": usage,
+                }),
+            ));
+        }
+
+        if usage.cached_input_tokens > usage.input_tokens {
+            anomalies.push(stage_anomaly(
+                stage,
+                AnomalyKind::UsageInvariantViolation,
+                DetectorCategory::CacheUsage,
+                format!(
+                    "cached_input_tokens ({}) 大于 input_tokens ({})",
+                    usage.cached_input_tokens, usage.input_tokens
+                ),
+                serde_json::json!({
+                    "reason": "cached_exceeds_input",
+                    "input_tokens": usage.input_tokens,
+                    "cached_input_tokens": usage.cached_input_tokens,
+                }),
+            ));
+        }
+
+        if usage.output_tokens > 0
+            && usage
+                .visible_output_tokens
+                .saturating_add(usage.reasoning_tokens)
+                > usage.output_tokens
+        {
+            anomalies.push(stage_anomaly(
+                stage,
+                AnomalyKind::UsageInvariantViolation,
+                DetectorCategory::CacheUsage,
+                format!(
+                    "visible_output_tokens ({}) + reasoning_tokens ({}) 大于 output_tokens ({})",
+                    usage.visible_output_tokens, usage.reasoning_tokens, usage.output_tokens
+                ),
+                serde_json::json!({
+                    "reason": "output_breakdown_exceeds_output",
+                    "output_tokens": usage.output_tokens,
+                    "visible_output_tokens": usage.visible_output_tokens,
+                    "reasoning_tokens": usage.reasoning_tokens,
+                }),
+            ));
+        }
+
+        if stage.session_reused == Some(true)
+            && usage.input_tokens > 0
+            && usage.cached_input_tokens == 0
+        {
+            anomalies.push(stage_anomaly(
+                stage,
+                AnomalyKind::CacheMissOnReuse,
+                DetectorCategory::CacheUsage,
+                format!(
+                    "复用会话（session_reused=true）但 cached_input_tokens=0（input_tokens={}）",
+                    usage.input_tokens
+                ),
+                serde_json::json!({
+                    "input_tokens": usage.input_tokens,
+                    "cached_input_tokens": usage.cached_input_tokens,
+                    "session_reused": true,
+                }),
+            ));
+        }
+    }
+
+    // Sequential checks grouped by (session_id, backend, model, stage).
+    let mut groups: BTreeMap<(&str, &str, &str, &str), Vec<&StageRow>> = BTreeMap::new();
+    for stage in stages {
+        let Some(session_id) = stage.session_id.as_deref() else {
+            continue;
+        };
+        groups
+            .entry((session_id, &stage.backend, &stage.model, &stage.stage))
+            .or_default()
+            .push(stage);
+    }
+
+    for group_stages in groups.values() {
+        let mut prev_reused_ratio: Option<(f64, &StageRow)> = None;
+        let mut prev_valid_stage: Option<(&StageRow, &Usage)> = None;
+
+        for stage in group_stages {
+            let Ok(usage) = &stage.usage else {
+                continue;
+            };
+
+            // Cache ratio drop on reused sessions.
+            if stage.session_reused == Some(false) {
+                prev_reused_ratio = None;
+            } else if stage.session_reused == Some(true) && usage.input_tokens > 0 {
+                let ratio = ratio_u64(usage.cached_input_tokens, usage.input_tokens);
+                if usage.cached_input_tokens > 0
+                    && let Some((prev_ratio, prev_stage)) = prev_reused_ratio
+                    && prev_ratio >= CACHE_RATIO_PREV_MIN
+                    && ratio < prev_ratio * CACHE_RATIO_DROP_FACTOR
+                {
+                    anomalies.push(stage_anomaly(
+                        stage,
+                        AnomalyKind::CacheRatioDrop,
+                        DetectorCategory::CacheUsage,
+                        format!(
+                            "复用会话缓存命中率骤降：从 {:.1}% 降至 {:.1}%（上一阶段 attempt={} stage_index={}）",
+                            prev_ratio * 100.0,
+                            ratio * 100.0,
+                            prev_stage.attempt_id,
+                            prev_stage.stage_index
+                        ),
+                        serde_json::json!({
+                            "previous_ratio": prev_ratio,
+                            "current_ratio": ratio,
+                            "previous_attempt_id": prev_stage.attempt_id,
+                            "previous_stage_index": prev_stage.stage_index,
+                            "input_tokens": usage.input_tokens,
+                            "cached_input_tokens": usage.cached_input_tokens,
+                        }),
+                    ));
+                }
+                prev_reused_ratio = Some((ratio, stage));
+            }
+
+            // Cumulative billing spike between consecutive stages of non-local backends.
+            if stage.backend != "local"
+                && let Some((prev_stage, prev_usage)) = prev_valid_stage
+                && prev_usage.input_tokens > 0
+            {
+                let token_delta = usage.input_tokens.saturating_sub(prev_usage.input_tokens);
+                let prev_bytes = prev_stage.effective_sent_bytes();
+                let curr_bytes = stage.effective_sent_bytes();
+                let byte_delta = curr_bytes.saturating_sub(prev_bytes);
+                let input_grew_proportionally = (prev_bytes > 0
+                    && curr_bytes >= prev_bytes.saturating_mul(BILLING_SPIKE_MIN_RATIO))
+                    || byte_delta >= token_delta;
+
+                if usage.input_tokens > prev_usage.input_tokens.saturating_mul(BILLING_SPIKE_MIN_RATIO)
+                    && token_delta > BILLING_SPIKE_MIN_DELTA
+                    && !input_grew_proportionally
+                {
+                    anomalies.push(stage_anomaly(
+                        stage,
+                        AnomalyKind::CumulativeBillingSpike,
+                        DetectorCategory::CacheUsage,
+                        format!(
+                            "疑似累计计费尖峰：input_tokens 从 {} 骤增至 {}（+{}），但输入字节数仅从 {} 变为 {}",
+                            prev_usage.input_tokens,
+                            usage.input_tokens,
+                            token_delta,
+                            prev_bytes,
+                            curr_bytes
+                        ),
+                        serde_json::json!({
+                            "previous_attempt_id": prev_stage.attempt_id,
+                            "previous_stage_index": prev_stage.stage_index,
+                            "previous_input_tokens": prev_usage.input_tokens,
+                            "current_input_tokens": usage.input_tokens,
+                            "token_delta": token_delta,
+                            "previous_bytes": prev_bytes,
+                            "current_bytes": curr_bytes,
+                        }),
+                    ));
+                }
+            }
+
+            prev_valid_stage = Some((stage, usage));
+        }
+    }
+}
+
+fn detect_prompt_injection_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly>) {
+    // Per-stage cold-start prompt bloat detection and grouping for cross-version baseline drift.
+    type GroupKey<'a> = (&'a str, &'a str, &'a str);
+    type VersionSamples<'a> = BTreeMap<GroupKey<'a>, BTreeMap<String, Vec<(f64, u64)>>>;
+    let mut version_samples: VersionSamples<'_> = BTreeMap::new();
+
+    for stage in stages {
+        if stage.session_reused != Some(false) {
+            continue;
+        }
+        let Some(instructions_bytes) = stage.instructions_bytes else {
+            continue;
+        };
+        let Ok(usage) = &stage.usage else {
+            continue;
+        };
+
+        let sent_bytes = instructions_bytes.saturating_add(stage.input_bytes);
+        let threshold = prompt_bloat_threshold(sent_bytes);
+        if usage.input_tokens > threshold {
+            anomalies.push(stage_anomaly(
+                stage,
+                AnomalyKind::PromptBloat,
+                DetectorCategory::PromptInjection,
+                format!(
+                    "冷启动输入 token 异常膨胀：input_tokens={} > 阈值 {}（instructions_bytes={} + input_bytes={} = {} 字节）",
+                    usage.input_tokens,
+                    threshold,
+                    instructions_bytes,
+                    stage.input_bytes,
+                    sent_bytes
+                ),
+                serde_json::json!({
+                    "input_tokens": usage.input_tokens,
+                    "instructions_bytes": instructions_bytes,
+                    "input_bytes": stage.input_bytes,
+                    "sent_bytes": sent_bytes,
+                    "threshold": threshold,
+                }),
+            ));
+        }
+
+        if sent_bytes > 0
+            && let Some(version) = stage.normalized_cli_version()
+        {
+            let ratio = ratio_u64(usage.input_tokens, sent_bytes);
+            version_samples
+                .entry((&stage.backend, &stage.model, &stage.stage))
+                .or_default()
+                .entry(version)
+                .or_default()
+                .push((ratio, usage.input_tokens));
+        }
+    }
+
+    for ((backend, model, stage_name), by_version) in version_samples {
+        if by_version.len() < 2 {
+            continue;
+        }
+        let mut versions: Vec<(Option<SemVer>, String, f64, f64, usize)> = by_version
+            .into_iter()
+            .map(|(ver, samples)| {
+                let mut ratios: Vec<f64> = samples.iter().map(|(r, _)| *r).collect();
+                let mut tokens: Vec<f64> = samples.iter().map(|(_, t)| u64_to_f64(*t)).collect();
+                let median_ratio = median_f64(&mut ratios);
+                let median_tokens = median_f64(&mut tokens);
+                let parsed = parse_cli_version(&ver);
+                (parsed, ver, median_ratio, median_tokens, samples.len())
+            })
+            .collect();
+
+        versions.sort_by(|a, b| match (a.0, b.0) {
+            (Some(va), Some(vb)) => va.cmp(&vb).then_with(|| a.1.cmp(&b.1)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.1.cmp(&b.1),
+        });
+
+        let (_, ref base_version, base_ratio, base_tokens, base_count) = versions[0];
+        if base_ratio <= 0.0 {
+            continue;
+        }
+
+        for (_, ver, ver_ratio, ver_tokens, ver_count) in &versions[1..] {
+            if *ver_ratio > base_ratio * BASELINE_DRIFT_RATIO_FACTOR
+                && *ver_tokens > base_tokens + BASELINE_DRIFT_EXTRA_TOKENS
+            {
+                let extra_tokens = *ver_tokens - base_tokens;
+                let ratio_increase_pct = ((*ver_ratio / base_ratio) - 1.0) * 100.0;
+                anomalies.push(Anomaly {
+                    kind: AnomalyKind::VersionBaselineDrift,
+                    detector: DetectorCategory::PromptInjection,
+                    backend: backend.to_owned(),
+                    model: Some(model.to_owned()),
+                    stage: Some(stage_name.to_owned()),
+                    session_id: None,
+                    attempt_id: None,
+                    stage_index: None,
+                    cli_version: Some(ver.clone()),
+                    scope_key: None,
+                    created_at: None,
+                    message: format!(
+                        "跨 CLI 版本冷启动基线漂移：版本 {ver} 的中位 token/字节比 ({ver_ratio:.2}) 较基线版本 {base_version} ({base_ratio:.2}) 上升 {ratio_increase_pct:.1}%（中位输入 token 增加 {extra_tokens:.0}）"
+                    ),
+                    details: serde_json::json!({
+                        "baseline_version": base_version,
+                        "baseline_median_ratio": base_ratio,
+                        "baseline_median_input_tokens": base_tokens,
+                        "baseline_samples": base_count,
+                        "current_version": ver,
+                        "current_median_ratio": ver_ratio,
+                        "current_median_input_tokens": ver_tokens,
+                        "current_samples": ver_count,
+                    }),
+                });
+            }
+        }
+    }
+}
+
+fn detect_cli_version_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly>) {
+    for stage in stages {
+        let Some(range) = verified_version_range(&stage.backend) else {
+            continue;
+        };
+        let normalized = stage.normalized_cli_version();
+        let is_missing = normalized
+            .as_deref()
+            .is_none_or(|ver| ver.eq_ignore_ascii_case("unknown"));
+
+        if is_missing {
+            anomalies.push(stage_anomaly(
+                stage,
+                AnomalyKind::MissingCliVersion,
+                DetectorCategory::CliVersion,
+                format!(
+                    "CLI 后端 {} 缺少有效 cli_version（当前值={}，已验证范围 {}）",
+                    stage.backend,
+                    normalized.as_deref().unwrap_or("<NULL>"),
+                    range
+                ),
+                serde_json::json!({
+                    "cli_version": normalized,
+                    "verified_range": range.to_string(),
+                }),
+            ));
+            continue;
+        }
+
+        let raw_version = normalized.as_deref().unwrap_or_default();
+        if let Some(status) = evaluate_cli_version(&stage.backend, raw_version)
+            && !status.is_verified()
+        {
+            anomalies.push(stage_anomaly(
+                stage,
+                AnomalyKind::UnverifiedCliVersion,
+                DetectorCategory::CliVersion,
+                format!("CLI 后端 {} 使用了未验证版本：{}", stage.backend, status.summary()),
+                serde_json::json!({
+                    "cli_version": raw_version,
+                    "verified_range": range.to_string(),
+                    "status": match status {
+                        CliVersionStatus::Unverified { .. } => "unverified",
+                        CliVersionStatus::Unparseable { .. } => "unparseable",
+                        CliVersionStatus::ProbeFailed { .. } => "probe_failed",
+                        CliVersionStatus::Verified { .. } => "verified",
+                    },
+                }),
+            ));
+        }
+    }
+}
+
+fn detect_session_stability_anomalies(
+    stages: &[StageRow],
+    conversations: &[ConversationRow],
+    anomalies: &mut Vec<Anomaly>,
+) {
+    let mut cli_groups: BTreeMap<(&str, &str, &str, &str), Vec<&StageRow>> = BTreeMap::new();
+    for stage in stages {
+        if verified_version_range(&stage.backend).is_none() {
+            continue;
+        }
+        let Some(session_id) = stage.session_id.as_deref() else {
+            continue;
+        };
+        cli_groups
+            .entry((session_id, &stage.backend, &stage.model, &stage.stage))
+            .or_default()
+            .push(stage);
+    }
+
+    for group_stages in cli_groups.values() {
+        let mut run: Vec<&StageRow> = Vec::new();
+        for stage in group_stages {
+            if stage.session_reused == Some(false) {
+                run.push(stage);
+            } else {
+                flush_cold_start_run(&run, anomalies);
+                run.clear();
+            }
+        }
+        flush_cold_start_run(&run, anomalies);
+    }
+
+    for conv in conversations {
+        if STUCK_CONVERSATION_STATES.contains(&conv.state.as_str()) {
+            anomalies.push(Anomaly {
+                kind: AnomalyKind::ConversationStuckState,
+                detector: DetectorCategory::SessionStability,
+                backend: conv.backend.clone(),
+                model: Some(conv.model.clone()),
+                stage: Some(conv.lane.clone()),
+                session_id: Some(conv.session_id.clone()),
+                attempt_id: conv.attempt_id.clone(),
+                stage_index: None,
+                cli_version: None,
+                scope_key: Some(conv.scope_key.clone()),
+                created_at: Some(conv.updated_at),
+                message: format!(
+                    "backend_conversations 处于停滞状态 state={}（scope_key={}，lane={}）",
+                    conv.state, conv.scope_key, conv.lane
+                ),
+                details: serde_json::json!({
+                    "scope_key": conv.scope_key,
+                    "lane": conv.lane,
+                    "state": conv.state,
+                    "attempt_id": conv.attempt_id,
+                    "updated_at": conv.updated_at,
+                }),
+            });
+        }
+    }
+}
+
+fn flush_cold_start_run(run: &[&StageRow], anomalies: &mut Vec<Anomaly>) {
+    if run.len() < COLD_START_CHURN_THRESHOLD {
+        return;
+    }
+    let last = run[run.len() - 1];
+    let attempt_ids: Vec<&str> = run.iter().map(|s| s.attempt_id.as_str()).collect();
+    anomalies.push(stage_anomaly(
+        last,
+        AnomalyKind::SessionColdStartChurn,
+        DetectorCategory::SessionStability,
+        format!(
+            "同一会话/阶段连续 {} 次冷启动（session_reused=false），疑似会话频繁重建",
+            run.len()
+        ),
+        serde_json::json!({
+            "consecutive_cold_starts": run.len(),
+            "attempt_ids": attempt_ids,
+        }),
+    ));
+}
+
+fn build_cli_version_summary(
+    stages: &[StageRow],
+    anomalies: &[Anomaly],
+) -> Vec<CliVersionSummary> {
+    let mut stage_counts: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
+    for stage in stages {
+        *stage_counts
+            .entry((stage.backend.clone(), stage.normalized_cli_version()))
+            .or_insert(0) += 1;
+    }
+
+    let mut anomaly_counts: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
+    for anomaly in anomalies {
+        if anomaly.kind == AnomalyKind::ConversationStuckState {
+            continue;
+        }
+        *anomaly_counts
+            .entry((anomaly.backend.clone(), anomaly.cli_version.clone()))
+            .or_insert(0) += 1;
+    }
+
+    stage_counts
+        .into_iter()
+        .map(|((backend, cli_version), stage_count)| {
+            let range = verified_version_range(&backend);
+            let verification_status = match range {
+                None => VersionVerificationStatus::NotApplicable,
+                Some(_) => match cli_version.as_deref() {
+                    None => VersionVerificationStatus::Missing,
+                    Some(ver) if ver.eq_ignore_ascii_case("unknown") => {
+                        VersionVerificationStatus::Missing
+                    }
+                    Some(ver) => match evaluate_cli_version(&backend, ver) {
+                        Some(CliVersionStatus::Verified { .. }) => {
+                            VersionVerificationStatus::Verified
+                        }
+                        Some(CliVersionStatus::Unverified { .. }) => {
+                            VersionVerificationStatus::Unverified
+                        }
+                        Some(
+                            CliVersionStatus::Unparseable { .. }
+                            | CliVersionStatus::ProbeFailed { .. },
+                        )
+                        | None => VersionVerificationStatus::Unparseable,
+                    },
+                },
+            };
+            let anomaly_count = anomaly_counts
+                .get(&(backend.clone(), cli_version.clone()))
+                .copied()
+                .unwrap_or(0);
+            CliVersionSummary {
+                backend,
+                cli_version,
+                stage_count,
+                verification_status,
+                verified_range: range.map(|r| r.to_string()),
+                anomaly_count,
+            }
+        })
+        .collect()
+}
+
+/// Render a high-signal Chinese text audit report.
+pub fn render_chinese_report(report: &AuditReport) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "=== NEKOS SQLite 数据库离线审计报告 ===");
+    let _ = writeln!(out, "数据库路径: {}", report.db_path);
+    if report.audit_columns_present {
+        let _ = writeln!(out, "Schema 版本: v{}", report.schema_version);
+    } else if report.missing_audit_columns.is_empty() {
+        let _ = writeln!(
+            out,
+            "Schema 版本: v{}（未检测到 generation_stages 表）",
+            report.schema_version
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "Schema 版本: v{}（缺少 v8 审计列: {}，相关字段按 NULL 处理）",
+            report.schema_version,
+            report.missing_audit_columns.join(", ")
+        );
+    }
+
+    let mut active_filters = Vec::new();
+    if let Some(backend) = &report.filters.backend {
+        active_filters.push(format!("backend={backend}"));
+    }
+    if let Some(session) = &report.filters.session {
+        active_filters.push(format!("session={session}"));
+    }
+    if let Some(since) = report.filters.since {
+        let raw = report
+            .filters
+            .since_raw
+            .as_deref()
+            .map_or_else(|| since.to_string(), str::to_owned);
+        active_filters.push(format!("since={raw} ({since})"));
+    }
+    if !active_filters.is_empty() {
+        let _ = writeln!(out, "过滤条件: {}", active_filters.join(", "));
+    }
+
+    let _ = writeln!(
+        out,
+        "扫描统计: 阶段记录={}，后端会话记录={}，发现异常={}",
+        report.scanned_stages,
+        report.scanned_conversations,
+        report.anomalies.len()
+    );
+
+    let _ = writeln!(out, "\n--- 后端与 CLI 版本摘要 ---");
+    if report.cli_version_summary.is_empty() {
+        let _ = writeln!(out, "（无匹配的阶段记录）");
+    } else {
+        for item in &report.cli_version_summary {
+            let version = item.cli_version.as_deref().unwrap_or("<NULL>");
+            let range_suffix = item
+                .verified_range
+                .as_deref()
+                .map_or_else(String::new, |r| format!("，已验证范围 {r}"));
+            let _ = writeln!(
+                out,
+                "- backend={} | cli_version={} | 阶段数={} | 状态={}{} | 关联异常={}",
+                item.backend,
+                version,
+                item.stage_count,
+                item.verification_status.chinese_label(),
+                range_suffix,
+                item.anomaly_count
+            );
+        }
+    }
+
+    let _ = writeln!(out, "\n--- 异常明细 ---");
+    if report.anomalies.is_empty() {
+        let _ = writeln!(out, "未发现异常。");
+        return out;
+    }
+
+    for category in DetectorCategory::ALL {
+        let items: Vec<&Anomaly> = report
+            .anomalies
+            .iter()
+            .filter(|a| a.detector == category)
+            .collect();
+        if items.is_empty() {
+            continue;
+        }
+        let _ = writeln!(out, "\n[{}]（{} 项）", category.chinese_label(), items.len());
+        for anomaly in items {
+            let mut loc = Vec::new();
+            loc.push(format!("backend={}", anomaly.backend));
+            if let Some(model) = &anomaly.model {
+                loc.push(format!("model={model}"));
+            }
+            if let Some(stage) = &anomaly.stage {
+                loc.push(format!("stage={stage}"));
+            }
+            if let Some(session_id) = &anomaly.session_id {
+                loc.push(format!("session={session_id}"));
+            }
+            if let Some(attempt_id) = &anomaly.attempt_id {
+                if let Some(stage_index) = anomaly.stage_index {
+                    loc.push(format!("attempt={attempt_id}#{stage_index}"));
+                } else {
+                    loc.push(format!("attempt={attempt_id}"));
+                }
+            }
+            if let Some(scope_key) = &anomaly.scope_key {
+                loc.push(format!("scope_key={scope_key}"));
+            }
+            let _ = writeln!(
+                out,
+                "  - [{}] ({}) {}",
+                anomaly.kind.as_str(),
+                loc.join(", "),
+                anomaly.message
+            );
+        }
+    }
+
+    out
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn u64_to_f64(value: u64) -> f64 {
+    value as f64
+}
+
+fn ratio_u64(numerator: u64, denominator: u64) -> f64 {
+    if denominator == 0 {
+        0.0
+    } else {
+        u64_to_f64(numerator) / u64_to_f64(denominator)
+    }
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn prompt_bloat_threshold(sent_bytes: u64) -> u64 {
+    ((sent_bytes as f64) * PROMPT_BLOAT_BYTE_MULTIPLIER) as u64 + PROMPT_BLOAT_EXTRA_TOKENS
+}
+
+fn median_f64(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let mid = values.len() / 2;
+    if values.len() % 2 == 1 {
+        values[mid]
+    } else {
+        f64::midpoint(values[mid - 1], values[mid])
+    }
+}

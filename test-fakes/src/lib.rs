@@ -40,9 +40,9 @@ impl FakeBackend {
 
     pub const fn default_version(self) -> &'static str {
         match self {
-            Self::Claude => "2.1.303 (Claude Code fake)",
-            Self::Antigravity => "agy 1.4.5 (fake)",
-            Self::Codex => "codex-cli 0.1.0 (fake)",
+            Self::Claude => "2.1.303 (Claude Code)",
+            Self::Antigravity => "1.5.12",
+            Self::Codex => "codex-cli 0.166.0",
         }
     }
 }
@@ -279,10 +279,19 @@ pub fn assert_isolated_environment() {
 /// Handle `--version` uniformly across all fake CLIs.
 pub fn handle_version_flag(args: &[String], control: &ControlSpec, backend: FakeBackend) -> bool {
     if args.iter().skip(1).any(|arg| arg == "--version") {
+        let sidecar = args
+            .first()
+            .map(|bin| Path::new(bin).with_extension("version"))
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map(|raw| raw.trim().to_owned());
         let version = control
             .version
             .as_deref()
+            .or(sidecar.as_deref())
             .unwrap_or_else(|| backend.default_version());
+        if version.contains("FAIL") {
+            std::process::exit(1);
+        }
         println!("{version}");
         let _ = std::io::stdout().flush();
         return true;

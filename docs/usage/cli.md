@@ -77,7 +77,7 @@ REPL 的[入口循环](../../src/cli/repl/mod.rs)协调以下模块：
 
 - **选角与关系调试**：`:debug config` 展示普通对象采样的策略、采样搭档配对、是否包含当前会话玩家及核心对象权重占比；`:debug drama draw` 与 `:debug attempt --stage drama_draw` 用中文解释各对象的核心资格来源、占比公式应用情况及忙碌折算前后权重（采样配对不表示故事关系，详见[普通选角](../behavior/planning-and-casting.md)）。独立关系取向的累计、证据游标与本轮选择可在 `:debug planning relationships` 查看；attempt 中的 `relationship_characterizations` 为模型识别，`relationship_draw` 为本地抽签诊断，与 `drama_draw` 相互独立。
 - **喜剧与环境配置摘要**：`:debug config` 脱敏展示 `facet_comedy` 开关与概率、`comedy_eligible` 统计、`comedy.candidate_count`、`comedy_review_enabled`、`reactive_gate`、`reactive_comedy`、`comedy_escalation`（启用、`soft_beats`、`hard_max_beats`）以及 `environment_gate`、`environment_design`、`environment` 的绑定与参数摘要。
-- **Drama 与 Attempt 详情**：`:debug drama`（含 `draw`、`show`、`json`）以中文标签展示待展开的 `ComedyOpening`（模式 `收束包袱 (closing)` / `传球加码 (volley)`、触发由头、喜剧机制、接招/帮腔及 `key_line`）、`FacetComedyDraw.eligible`、当轮待展开的 `selected_comedy_beat`、当前活跃/待核验的 `RunningGag` 及近期已结束 `RunningGag`，以及环境压力、冷却剩余轮数、当轮 `selected_environment`（触发口、偏离度档位、`condition` 现场实况与 `sensory_details` 感官锚点）、环境待核验状态与 `recent_realized_environments`。`:debug attempt` 同时展示 `reactive_gate`、`reactive_comedy`、`comedy_escalation`、`environment_gate`、`environment_design` 的模型调用阶段与抽签/门控诊断。
+- **Drama 与 Attempt 详情**：`:debug drama`（含 `draw`、`show`、`json`）以中文标签展示待展开的 `ComedyOpening`（模式 `收束包袱 (closing)` / `传球加码 (volley)`、触发由头、喜剧机制、接招/帮腔及 `key_line`）、`FacetComedyDraw.eligible`、当轮待展开的 `selected_comedy_beat`、当前活跃/待核验的 `RunningGag` 及近期已结束 `RunningGag`，以及环境压力、冷却剩余轮数、当轮 `selected_environment`（触发口、偏离度档位、`condition` 现场实况与 `sensory_details` 感官锚点）、环境待核验状态与 `recent_realized_environments`。`:debug attempt` 同时展示 `reactive_gate`、`reactive_comedy`、`comedy_escalation`、`environment_gate`、`environment_design` 的模型调用阶段与抽签/门控诊断，并在存在时展示各阶段的 `cli_version`、`instructions_bytes` 与 `session_reused` 审计元数据。
 
 空白行会被忽略；`:continue` 将空输入送入同一规划、生成、审校和提交管线，不代表玩家采取动作或同意建议。每次新命令生成新的请求标识，重复调用幂等性由 `(session_id, request_id)` 控制。
 
@@ -91,7 +91,7 @@ REPL 的[入口循环](../../src/cli/repl/mod.rs)协调以下模块：
 
 ## 后端专属环境操作
 
-`nekos --config runtime.toml backend inspect <backend>` 用于检查后端配置：HTTP 后端展示脱敏网络策略；CLI 后端展示 profile、工作目录、允许例外，并在同一受管环境中运行 `--version`（超时 10 秒，不发送模型请求；检查会创建尚不存在的专属目录）。未完成真实兼容验证时显示“未验证”，存在允许例外时显示“部分隔离”。`:debug config` 同步展示运行中后端的脱敏环境与网络摘要。
+`nekos --config runtime.toml backend inspect <backend>` 用于检查后端配置：HTTP 后端展示脱敏网络策略；CLI 后端展示 profile、工作目录、允许例外，并在同一受管环境中运行 `--version`（超时 10 秒，不发送模型请求；检查会创建尚不存在的专属目录），同时展示实测版本号、是否命中内置已验证版本范围（已验证/未验证/无法解析/探测失败）及对应 semver 范围。未完成真实兼容验证时显示“未验证”，存在允许例外时显示“部分隔离”。`:debug config` 同步展示运行中后端的脱敏环境、网络策略及 CLI 已验证/未验证版本范围状态摘要。
 
 `backend auth <backend> login|status|logout` 在相同受管环境中执行上游认证入口，不装配业务客户端或打开剧情数据库（CLI backend 标识为 `claude-code`、`codex-app-server`、`antigravity`）。登录要求交互终端：Unix 下认证子进程取得终端前台权并在退出时归还；Windows 下直接继承当前控制台（无 `tcsetpgrp`），仍绑定 Job Object 以便在超时或 `Ctrl+C` 时清理进程树。Codex 使用文件凭据存储；Claude 保留 `claude.ai` 登录；Antigravity 的 `login` 打开上游交互界面供人工登录，`status`/`logout` 无专用入口且会直接报错；显式启用共享 keyring 时拒绝 `logout`。
 

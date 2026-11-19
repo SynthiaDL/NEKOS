@@ -2,7 +2,7 @@
 use super::Storage;
 use crate::Result;
 use nekos_contracts::persistence::{
-    AttemptKind, AttemptStatus, GenerationAttempt, GenerationStage,
+    AttemptKind, AttemptStatus, DocumentError, GenerationAttempt, GenerationStage,
 };
 use std::fmt::Write as _;
 use tokio_rusqlite::rusqlite;
@@ -42,8 +42,9 @@ impl Storage {
                 db.execute(
                     "INSERT INTO generation_stages
                      (attempt_id, stage_index, stage, backend, model, input, output, usage_json,
-                      duration_ms, request_attempts, retry_wait_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                      duration_ms, request_attempts, retry_wait_ms, cli_version,
+                      instructions_bytes, session_reused)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                     rusqlite::params![
                         stage.attempt_id,
                         i64::from(stage.stage_index),
@@ -55,7 +56,12 @@ impl Storage {
                         usage,
                         i64::try_from(stage.duration_ms).unwrap_or(i64::MAX),
                         i64::from(stage.request_attempts),
-                        i64::try_from(stage.retry_wait_ms).unwrap_or(i64::MAX)
+                        i64::try_from(stage.retry_wait_ms).unwrap_or(i64::MAX),
+                        stage.cli_version,
+                        stage
+                            .instructions_bytes
+                            .map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX)),
+                        stage.session_reused.map(i64::from),
                     ],
                 )?;
                 Ok(())
@@ -231,7 +237,8 @@ impl Storage {
             .call(move |db| {
                 let mut statement = db.prepare(
                     "SELECT attempt_id, stage_index, stage, backend, model, input, output, usage_json,
-                            duration_ms, request_attempts, retry_wait_ms
+                            duration_ms, request_attempts, retry_wait_ms, cli_version,
+                            instructions_bytes, session_reused
                      FROM generation_stages
                      WHERE attempt_id = ?1
                      ORDER BY stage_index",
@@ -255,6 +262,9 @@ impl Storage {
                     duration_ms: row.duration_ms,
                     request_attempts: row.request_attempts,
                     retry_wait_ms: row.retry_wait_ms,
+                    cli_version: row.cli_version,
+                    instructions_bytes: row.instructions_bytes,
+                    session_reused: row.session_reused,
                 })
             })
             .collect()
@@ -274,10 +284,27 @@ struct StageRow {
     duration_ms: u64,
     request_attempts: u32,
     retry_wait_ms: u64,
+    cli_version: Option<String>,
+    instructions_bytes: Option<u64>,
+    session_reused: Option<bool>,
 }
 
 impl StageRow {
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let session_reused = match row.get::<_, Option<i64>>(13)? {
+            None => None,
+            Some(0) => Some(false),
+            Some(1) => Some(true),
+            Some(invalid) => {
+                return Err(rusqlite::Error::FromSqlConversionFailure(
+                    13,
+                    rusqlite::types::Type::Integer,
+                    Box::new(DocumentError::InvalidStoredDocument(format!(
+                        "invalid generation_stages.session_reused value: {invalid}"
+                    ))),
+                ));
+            }
+        };
         Ok(Self {
             attempt_id: row.get(0)?,
             stage_index: row.get(1)?,
@@ -290,6 +317,9 @@ impl StageRow {
             duration_ms: row.get(8)?,
             request_attempts: row.get(9)?,
             retry_wait_ms: row.get(10)?,
+            cli_version: row.get(11)?,
+            instructions_bytes: row.get(12)?,
+            session_reused,
         })
     }
 }
@@ -564,5 +594,98 @@ mod tests {
                 .id,
             "turn-attempt"
         );
+    }
+
+    #[tokio::test]
+    async fn generation_stage_cli_audit_metadata_round_trips_and_encodes_bool_as_zero_one() {
+        let storage = Storage::open(":memory:").await.unwrap();
+        let session = storage
+            .create_session_with_documents("time", "player", vec![])
+            .await
+            .unwrap();
+        storage
+            .start_attempt(GenerationAttempt {
+                id: "attempt".into(),
+                session_id: session.id,
+                request_id: "req".into(),
+                parent_turn_id: None,
+                kind: AttemptKind::Turn,
+                status: AttemptStatus::Running,
+                linked_turn_id: None,
+                created_at: 0,
+                finished_at: None,
+            })
+            .await
+            .unwrap();
+
+        let stages = vec![
+            GenerationStage {
+                attempt_id: "attempt".into(),
+                stage_index: 0,
+                stage: "writer".into(),
+                backend: "openai-compatible".into(),
+                model: "gpt-test".into(),
+                input: Some("in-0".into()),
+                output: "out-0".into(),
+                usage: nekos_contracts::Usage::ZERO,
+                duration_ms: 10,
+                request_attempts: 1,
+                retry_wait_ms: 0,
+                cli_version: None,
+                instructions_bytes: None,
+                session_reused: None,
+            },
+            GenerationStage {
+                attempt_id: "attempt".into(),
+                stage_index: 1,
+                stage: "writer".into(),
+                backend: "claude-cli".into(),
+                model: "sonnet".into(),
+                input: Some("in-1".into()),
+                output: "out-1".into(),
+                usage: nekos_contracts::Usage::ZERO,
+                duration_ms: 20,
+                request_attempts: 1,
+                retry_wait_ms: 0,
+                cli_version: Some("claude-code 1.2.3".into()),
+                instructions_bytes: Some(4096),
+                session_reused: Some(false),
+            },
+            GenerationStage {
+                attempt_id: "attempt".into(),
+                stage_index: 2,
+                stage: "writer".into(),
+                backend: "claude-cli".into(),
+                model: "sonnet".into(),
+                input: Some("in-2".into()),
+                output: "out-2".into(),
+                usage: nekos_contracts::Usage::ZERO,
+                duration_ms: 30,
+                request_attempts: 1,
+                retry_wait_ms: 0,
+                cli_version: Some("claude-code 1.2.3".into()),
+                instructions_bytes: Some(0),
+                session_reused: Some(true),
+            },
+        ];
+
+        for stage in &stages {
+            storage.record_stage(stage.clone()).await.unwrap();
+        }
+
+        assert_eq!(storage.stages("attempt").await.unwrap(), stages);
+
+        let raw_flags: Vec<Option<i64>> = storage
+            .connection
+            .call(|db| {
+                let mut stmt = db.prepare(
+                    "SELECT session_reused FROM generation_stages
+                     WHERE attempt_id = 'attempt' ORDER BY stage_index",
+                )?;
+                stmt.query_map([], |row| row.get(0))?.collect()
+            })
+            .await
+            .unwrap();
+        assert_eq!(raw_flags, vec![None, Some(0), Some(1)]);
     }
 }

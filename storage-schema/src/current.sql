@@ -69,6 +69,9 @@ CREATE TABLE IF NOT EXISTS generation_stages (
     duration_ms INTEGER NOT NULL DEFAULT 0,
     request_attempts INTEGER NOT NULL DEFAULT 0,
     retry_wait_ms INTEGER NOT NULL DEFAULT 0,
+    cli_version TEXT,
+    instructions_bytes INTEGER,
+    session_reused INTEGER,
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     PRIMARY KEY(attempt_id, stage_index)
 );

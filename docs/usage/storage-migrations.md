@@ -2,6 +2,10 @@
 
 本文记录仍受支持的历史布局与业务文档转换步骤。当前格式与读写契约以[持久化](../architecture/persistence.md)为准，数据库升级的操作步骤见[迁移工具](../../storage-migrate/README.md)；所有历史转换由该工具显式完成，主程序只读取当前格式。
 
+## v8 持久化基线与 CLI 审计列
+
+数据库基线 v8（`migrate_v7_to_v8`）为 `generation_stages` 表新增三个可空审计列：`cli_version TEXT`（外部 CLI 版本号）、`instructions_bytes INTEGER`（系统指令字节数）与 `session_reused INTEGER`（物理会话是否复用标记）。`v7 → v8` 迁移为历史阶段行统一保留 `NULL`（不伪造未知历史值）；业务文档格式仍为 Planning v27 与 Narrative v2，升级流程与备份规则与下述基线迁移一致。
+
 ## v7 持久化基线与 v27 规划状态
 
 数据库基线 v7 要求全部当前读集完成显式迁移，不能仅升级表结构。Planning v16–v26 转为 v27，Narrative v1 转为 v2，已有 v2 中省略的时间字段与历史 `Usage` 缺失统计字段也会规范化。即使数据库布局已是最新，`check` 仍会检查数据升级需求。

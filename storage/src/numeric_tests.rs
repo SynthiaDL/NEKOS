@@ -36,6 +36,9 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
         duration_ms: u64::try_from(i64::MAX).unwrap(),
         request_attempts: u32::MAX,
         retry_wait_ms: u64::try_from(i64::MAX).unwrap(),
+        cli_version: Some("cli 1.0".into()),
+        instructions_bytes: Some(u64::try_from(i64::MAX).unwrap()),
+        session_reused: Some(true),
     };
     storage.record_stage(stage.clone()).await.unwrap();
     assert_eq!(
@@ -49,6 +52,9 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
         ("request_attempts", -1),
         ("request_attempts", i64::from(u32::MAX) + 1),
         ("retry_wait_ms", -1),
+        ("instructions_bytes", -1),
+        ("session_reused", -1),
+        ("session_reused", 2),
     ] {
         storage
             .connection

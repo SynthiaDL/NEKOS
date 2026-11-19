@@ -44,7 +44,7 @@ impl<'a> AttemptTrace<'a> {
             output.input.clone(),
             serde_json::to_string_pretty(&output.value)?,
             output.usage.clone(),
-            output.metrics,
+            output.metrics.clone(),
         )
         .await?;
         self.usage.push(output.usage.clone());
@@ -105,6 +105,9 @@ impl<'a> AttemptTrace<'a> {
     ) -> Result<()> {
         let attempt_id = self.attempt_id;
         let stage_index = &mut self.stage_index;
+        let cli_version = metrics.cli_version;
+        let instructions_bytes = metrics.instructions_bytes;
+        let session_reused = metrics.session_reused;
         self.storage
             .record_stage(GenerationStage {
                 attempt_id: attempt_id.to_owned(),
@@ -118,6 +121,9 @@ impl<'a> AttemptTrace<'a> {
                 duration_ms: metrics.duration_ms,
                 request_attempts: metrics.request_attempts,
                 retry_wait_ms: metrics.retry_wait_ms,
+                cli_version: cli_version.clone(),
+                instructions_bytes,
+                session_reused,
             })
             .await?;
         tracing::debug!(
@@ -135,6 +141,9 @@ impl<'a> AttemptTrace<'a> {
             duration_ms = metrics.duration_ms,
             request_attempts = metrics.request_attempts,
             retry_wait_ms = metrics.retry_wait_ms,
+            cli_version = cli_version.as_deref(),
+            instructions_bytes,
+            session_reused,
             "generation stage persisted"
         );
         *stage_index += 1;
@@ -184,6 +193,9 @@ mod tests {
                 duration_ms: 25,
                 request_attempts: 2,
                 retry_wait_ms: 3,
+                cli_version: Some("2.1.303".into()),
+                instructions_bytes: Some(512),
+                session_reused: Some(true),
             },
             input: None,
             context: (),
@@ -257,9 +269,12 @@ mod tests {
             (
                 stages[1].duration_ms,
                 stages[1].request_attempts,
-                stages[1].retry_wait_ms
+                stages[1].retry_wait_ms,
+                stages[1].cli_version.as_deref(),
+                stages[1].instructions_bytes,
+                stages[1].session_reused,
             ),
-            (25, 2, 3)
+            (25, 2, 3, Some("2.1.303"), Some(512), Some(true))
         );
     }
 

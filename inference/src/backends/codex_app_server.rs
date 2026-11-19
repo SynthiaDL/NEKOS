@@ -121,6 +121,7 @@ struct Rpc {
     binary: PreparedEnvironment,
     next_id: AtomicU64,
     process: Mutex<Option<Arc<Process>>>,
+    version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
 }
 
 impl Rpc {
@@ -129,6 +130,7 @@ impl Rpc {
             binary,
             next_id: AtomicU64::new(1),
             process: Mutex::new(None),
+            version: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -400,6 +402,9 @@ impl CodexTransport {
     pub fn model_name(&self) -> &str {
         &self.model
     }
+    async fn ensure_version_probed(&self) -> &super::version::CliVersionStatus {
+        super::version::probe_once(&self.rpc.version, &self.rpc.binary, "codex-app-server").await
+    }
     /// Native session lifecycle; canonical story synchronization belongs to the consumer.
     pub(crate) async fn start_conversation(
         &self,
@@ -592,8 +597,21 @@ impl crate::Backend for CodexTransport {
     fn check_configuration(&self) -> Result<()> {
         self.rpc.binary.check_identity()
     }
+    fn check_cli_version(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async move {
+            let _ = self.ensure_version_probed().await;
+            Ok(())
+        })
+    }
     fn configuration_summary(&self) -> Option<String> {
-        Some(self.rpc.binary.summary())
+        Some(format!(
+            "{}；{}",
+            self.rpc.binary.summary(),
+            super::version::configuration_version_summary(
+                "codex-app-server",
+                self.rpc.version.get()
+            )
+        ))
     }
     fn identity(&self) -> String {
         crate::types::configuration_fingerprint(
@@ -619,6 +637,8 @@ impl crate::Backend for CodexTransport {
                 ));
             }
             crate::backends::cli::validate_options(&request.options, "codex-app-server")?;
+            let cli_version = self.ensure_version_probed().await.version_string();
+            let session_reused = handle.is_some();
             let started = Instant::now();
             let thread = if let Some(h) = handle {
                 self.resume_conversation(h).await?;
@@ -660,6 +680,9 @@ impl crate::Backend for CodexTransport {
                         duration_ms: super::elapsed_ms(started),
                         request_attempts: 1,
                         retry_wait_ms: 0,
+                        cli_version,
+                        instructions_bytes: Some(request.instructions.len() as u64),
+                        session_reused: Some(session_reused),
                     },
                     input: None,
                     context: (),

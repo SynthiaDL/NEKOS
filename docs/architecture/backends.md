@@ -66,6 +66,18 @@ Agent 启用 `excludeDefaultComponents` 与独立临时工作目录，关闭 sla
 
 当 `History` 的完整历史、增量同步或 `Snapshot` 的参考上下文超过内联字节阈值时，参考数据转入 Agent 文件承载；`History` 在不超限时保持增量同步，超限则冷启动重建，`Snapshot` 参考数据变化时重建会话。若当前请求自身仍超限则直接报错，不静默截断。具体阈值与消息构造以实现为准。
 
+### 外部 CLI 版本范围与探测
+
+[version.rs](../../inference/src/backends/version.rs) 为各外部 CLI 后端维护内置已验证语义化版本范围（左闭右开）：
+
+| 后端 | 已验证版本范围 |
+| --- | --- |
+| `claude-code` | `>=2.1.303, <2.2.0` |
+| `antigravity` | `>=1.5.12, <1.6.0` |
+| `codex-app-server` | `>=0.166.0, <0.167.0` |
+
+CLI 后端在启动或首次使用时，在同一受管环境内通过异步单次探测（`OnceCell`，超时 10 秒，不发送模型请求）执行 `--version` 并解析 `X.Y.Z` 版本号。版本检查采用**仅警告（warn-only）**策略：当检测到版本号超出已验证范围、输出无法解析或探测失败时，仅记录 `tracing::warn!` 而不硬阻塞正常执行。探测结果与对应版本范围会展示在 `backend inspect` 与 `:debug config` 中；解析出的 CLI 版本（连同 `instructions_bytes`、`session_reused`）也会随阶段元数据持久化到 `generation_stages` 供离线审计。
+
 ### 超时与计量
 
 CLI 单轮生成超时为 120 秒，完整调用超时为 180 秒，清理最多等待 5 秒；Codex RPC 超时为 30 秒，收到成功正文后最多额外等待 `usage` 2 秒。收到其他事件不会无限延长超时；缺失计量明细时保留缺失状态。

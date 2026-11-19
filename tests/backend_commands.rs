@@ -62,6 +62,7 @@ fn management_uses_isolated_environment_without_business_startup() {
         String::from_utf8_lossy(&inspect.stderr)
     );
     assert!(String::from_utf8_lossy(&inspect.stdout).contains("fixture-version"));
+    assert!(String::from_utf8_lossy(&inspect.stdout).contains("版本验证状态：未验证"));
     let state = || read_auth_state(root.path()).expect("authentication state.json must exist");
     let (original, pending) = state();
     assert!(!pending);
@@ -80,6 +81,74 @@ fn management_uses_isolated_environment_without_business_startup() {
     assert_ne!(after_logout, original);
     assert!(!pending_after);
     assert!(!root.path().join(".nekos").exists());
+}
+
+#[test]
+fn inspect_reports_verified_and_unverified_cli_versions() {
+    let (_verified_root, verified_path) = fixture(|_| ControlSpec {
+        version: Some("codex-cli 0.166.0".into()),
+        ..Default::default()
+    });
+    let verified = run(&verified_path, &["inspect", "codex-app-server"]);
+    assert!(
+        verified.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    let verified_out = String::from_utf8_lossy(&verified.stdout);
+    assert!(verified_out.contains("已解析版本：0.166.0"), "{verified_out}");
+    assert!(
+        verified_out.contains("已验证版本范围：>=0.166.0, <0.167.0"),
+        "{verified_out}"
+    );
+    assert!(
+        verified_out.contains("版本验证状态：已验证"),
+        "{verified_out}"
+    );
+
+    let (_unverified_root, unverified_path) = fixture(|_| ControlSpec {
+        version: Some("codex-cli 0.165.0".into()),
+        ..Default::default()
+    });
+    let unverified = run(&unverified_path, &["inspect", "codex-app-server"]);
+    assert!(
+        unverified.status.success(),
+        "unverified CLI version must remain warn-only: {}",
+        String::from_utf8_lossy(&unverified.stderr)
+    );
+    let unverified_out = String::from_utf8_lossy(&unverified.stdout);
+    assert!(
+        unverified_out.contains("已解析版本：0.165.0"),
+        "{unverified_out}"
+    );
+    assert!(
+        unverified_out.contains("已验证版本范围：>=0.166.0, <0.167.0"),
+        "{unverified_out}"
+    );
+    assert!(
+        unverified_out.contains("版本验证状态：未验证"),
+        "{unverified_out}"
+    );
+
+    let (_unparseable_root, unparseable_path) = fixture(|_| ControlSpec {
+        version: Some("codex-dev".into()),
+        ..Default::default()
+    });
+    let unparseable = run(&unparseable_path, &["inspect", "codex-app-server"]);
+    assert!(
+        unparseable.status.success(),
+        "unparseable CLI version must remain warn-only: {}",
+        String::from_utf8_lossy(&unparseable.stderr)
+    );
+    let unparseable_out = String::from_utf8_lossy(&unparseable.stdout);
+    assert!(
+        unparseable_out.contains("已解析版本：无法解析"),
+        "{unparseable_out}"
+    );
+    assert!(
+        unparseable_out.contains("版本验证状态：未验证"),
+        "{unparseable_out}"
+    );
 }
 
 #[cfg(unix)]

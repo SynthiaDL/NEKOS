@@ -21,7 +21,8 @@ cargo clippy --workspace --all-targets
 ```
 
 Calls use account/API quota when an executable is invoked in its call mode. No tool
-opens the gameplay database. Process-backed experiments keep their backend sessions
+opens the gameplay database except `db_audit`, which opens it strictly read-only
+(`SQLITE_OPEN_READ_ONLY`) and never writes or auto-migrates. Process-backed experiments keep their backend sessions
 in their output directory. Export-only paths do not start a model process.
 
 Model-call tools require an explicit `NEKOS_CONFIG` pointing to a complete runtime
@@ -61,6 +62,12 @@ Final request options remain subject to inference and backend call validation.
 | `expression_task_probe` | `--context FILE --narrative FILE --input TEXT --task ID --output FILE [--world FILE]` | Replay a configured expression task on frozen StoryContext JSON and candidate text using production request/validation. Requires a world text file when context.world=review; no gameplay DB access. Makes a real model call. |
 | `brief_dump` | JSONL on stdin | Emit `{key,directions:[{actor,facet,new}]}` from `{key,turn,world}`. Incompatible or malformed snapshots fail with a line number. |
 | `evidence` | `list \| show \| upsert-source \| check` | Zero-config inspection, excerpt extraction and hygiene validation for characterization evidence. |
+| `db_audit` | `--db PATH [--json] [--backend NAME] [--session ID] [--since VALUE]` | Standalone offline read-only (`SQLITE_OPEN_READ_ONLY`) audit of a gameplay SQLite DB for cache, prompt, CLI version and session stability anomalies. |
+
+`db_audit` is the sole tool permitted to open a gameplay SQLite database, strictly under `SQLITE_OPEN_READ_ONLY` (it never creates, writes, or auto-migrates the DB and makes no model calls):
+- Flags: `--db` (path to the gameplay SQLite file), `--json` (machine-readable JSON report), `--backend` (filter by backend), `--session` (filter by session ID), and `--since` (filter records from a time threshold).
+- Anomaly categories: (1) cache usage, (2) system prompt bloat / version drift, (3) CLI version audit, and (4) session stability.
+- Exit code: `0` when clean (no anomalies found), `1` when any anomaly is detected.
 
 `evidence` provides zero-config, sub-second inspection and maintenance for `docs/reference/characterization-evidence.json`:
 - `evidence list [--character 角色 | --query 关键词]`: list matching candidate, facet, guide, and source IDs with 1-line summaries and line ranges in the evidence JSON file.

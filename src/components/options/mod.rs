@@ -268,6 +268,7 @@ mod tests {
                         duration_ms: 20,
                         request_attempts: 1,
                         retry_wait_ms: 0,
+                        ..ModelMetrics::default()
                     },
                     input: None,
                     context: (),

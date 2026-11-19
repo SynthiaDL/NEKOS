@@ -68,6 +68,7 @@ impl StructuredClient for ScriptedOptionsClient {
                     duration_ms: 5,
                     request_attempts: 1,
                     retry_wait_ms: 0,
+                    ..ModelMetrics::default()
                 },
                 input: None,
                 context: (),

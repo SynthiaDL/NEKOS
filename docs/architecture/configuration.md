@@ -26,7 +26,7 @@ CLI 仅接收配置文件路径，不再提供旧的 Writer、Corrector、Planne
 | `prompts/review/argon-expression-rules.json` | 2 |
 | `scenes/*.toml` | 2 |
 | planning state | 27 |
-| SQLite user_version | 7 |
+| SQLite user_version | 8 |
 
 配置版本与世界版本独立演进。数据库以及 `planning_config`、`writing_config`、`review_config`、`options_config` 路径相对于 runtime 配置文件解析；各业务配置的指令、提醒和目录路径相对于声明它的业务配置文件解析。`workflow.max_revision_rounds` 仅在 runtime 配置中声明。
 

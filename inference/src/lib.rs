@@ -268,6 +268,9 @@ pub trait Backend: Send + Sync {
     fn check_configuration(&self) -> Result<()> {
         Ok(())
     }
+    fn check_cli_version(&self) -> BackendFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
     fn invalidate_configuration(&self) -> BackendFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }
@@ -405,6 +408,9 @@ impl Runtime {
     }
     pub fn configuration_summary(&self) -> Option<String> {
         self.backend.configuration_summary()
+    }
+    pub async fn check_cli_version(&self) {
+        let _ = self.backend.check_cli_version().await;
     }
     pub fn identity(&self) -> String {
         self.identity.clone()
@@ -1024,6 +1030,9 @@ impl InferenceClient {
     }
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+    pub async fn check_cli_version(&self) {
+        self.runtime.check_cli_version().await;
     }
 }
 impl crate::types::StructuredClient for InferenceClient {

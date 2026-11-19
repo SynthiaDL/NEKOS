@@ -52,6 +52,7 @@ pub struct AntigravityTransport {
     effort: String,
     root: PathBuf,
     workers: crate::backends::cli::Workers<Worker>,
+    version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
 }
 // A worker is removed from its slot while a turn is running. Cancellation
 // drops it (kill_on_drop), so a partially consumed stream is never reused.
@@ -140,10 +141,14 @@ impl AntigravityTransport {
             effort,
             root,
             workers: Mutex::new(HashMap::new()),
+            version: tokio::sync::OnceCell::new(),
         })
     }
     pub fn model_name(&self) -> &str {
         &self.model
+    }
+    async fn ensure_version_probed(&self) -> &super::version::CliVersionStatus {
+        super::version::probe_once(&self.version, &self.binary, BACKEND).await
     }
     fn prepare_agent(
         environment: &PreparedEnvironment,
@@ -175,6 +180,7 @@ impl AntigravityTransport {
             context,
             include_fixed,
         } = request;
+        let cli_version = self.ensure_version_probed().await.version_string();
         let slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
         let mut slot = slot.lock().await;
         let directory = crate::backends::cli::WorkingDirectory::acquire(cwd).await;
@@ -265,6 +271,8 @@ impl AntigravityTransport {
             conversation
         };
         let input_to_send = sent_input.as_ref();
+        let instructions_bytes = agent_instructions.len() as u64;
+        let session_reused = cached.is_some() || conversation.is_some();
         let started = Instant::now();
         let mut worker = if let Some(worker) = cached {
             worker
@@ -344,6 +352,9 @@ impl AntigravityTransport {
                     duration_ms: super::elapsed_ms(started),
                     request_attempts: 1,
                     retry_wait_ms: 0,
+                    cli_version,
+                    instructions_bytes: Some(instructions_bytes),
+                    session_reused: Some(session_reused),
                 },
                 input: None,
                 context: (),
@@ -380,8 +391,18 @@ impl crate::Backend for AntigravityTransport {
     fn check_configuration(&self) -> Result<()> {
         self.binary.check_identity()
     }
+    fn check_cli_version(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async move {
+            let _ = self.ensure_version_probed().await;
+            Ok(())
+        })
+    }
     fn configuration_summary(&self) -> Option<String> {
-        Some(self.binary.summary())
+        Some(format!(
+            "{}；{}",
+            self.binary.summary(),
+            super::version::configuration_version_summary(BACKEND, self.version.get())
+        ))
     }
     fn identity(&self) -> String {
         crate::types::configuration_fingerprint(

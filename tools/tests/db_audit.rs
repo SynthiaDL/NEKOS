@@ -1,0 +1,930 @@
+use nekos_contracts::Usage;
+use nekos_tools::db_audit::{
+    AnomalyKind, AuditReport, VersionVerificationStatus, parse_since_timestamp,
+};
+use rusqlite::{Connection, params};
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+use tempfile::TempDir;
+
+fn create_v8_db(path: &Path) -> Connection {
+    let conn = Connection::open(path).expect("open temp sqlite db");
+    conn.execute_batch(nekos_storage_schema::SQL)
+        .expect("apply v8 schema");
+    conn.pragma_update(None, "user_version", nekos_storage_schema::VERSION)
+        .expect("set user_version");
+    conn
+}
+
+fn insert_session(conn: &Connection, session_id: &str) {
+    conn.execute(
+        "INSERT OR IGNORE INTO sessions (id, player_character, context_revision, initial_time) \
+         VALUES (?1, 'tester', 0, '2026-11-19T00:00:00Z')",
+        [session_id],
+    )
+    .expect("insert session");
+}
+
+fn insert_attempt(conn: &Connection, attempt_id: &str, session_id: &str, created_at: i64) {
+    insert_session(conn, session_id);
+    conn.execute(
+        "INSERT OR IGNORE INTO generation_attempts \
+         (id, session_id, request_id, kind, status, created_at) \
+         VALUES (?1, ?2, ?3, 'turn', 'completed', ?4)",
+        params![attempt_id, session_id, format!("req-{attempt_id}"), created_at],
+    )
+    .expect("insert attempt");
+}
+
+struct StageSeed<'a> {
+    attempt_id: &'a str,
+    stage_index: i64,
+    session_id: &'a str,
+    stage: &'a str,
+    backend: &'a str,
+    model: &'a str,
+    input: Option<&'a str>,
+    output: &'a str,
+    usage: Usage,
+    created_at: i64,
+    cli_version: Option<&'a str>,
+    instructions_bytes: Option<i64>,
+    session_reused: Option<bool>,
+}
+
+fn insert_stage(conn: &Connection, seed: &StageSeed<'_>) {
+    insert_attempt(conn, seed.attempt_id, seed.session_id, seed.created_at);
+    let usage_json = serde_json::to_string(&seed.usage).expect("serialize usage");
+    conn.execute(
+        "INSERT INTO generation_stages \
+         (attempt_id, stage_index, stage, backend, model, input, output, usage_json, \
+          duration_ms, request_attempts, retry_wait_ms, cli_version, instructions_bytes, \
+          session_reused, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 100, 1, 0, ?9, ?10, ?11, ?12)",
+        params![
+            seed.attempt_id,
+            seed.stage_index,
+            seed.stage,
+            seed.backend,
+            seed.model,
+            seed.input,
+            seed.output,
+            usage_json,
+            seed.cli_version,
+            seed.instructions_bytes,
+            seed.session_reused.map(i64::from),
+            seed.created_at,
+        ],
+    )
+    .expect("insert stage");
+}
+
+struct ConversationSeed<'a> {
+    scope_key: &'a str,
+    backend: &'a str,
+    model: &'a str,
+    session_id: &'a str,
+    lane: &'a str,
+    state: &'a str,
+    attempt_id: Option<&'a str>,
+    updated_at: i64,
+}
+
+fn insert_conversation(conn: &Connection, seed: &ConversationSeed<'_>) {
+    conn.execute(
+        "INSERT INTO backend_conversations \
+         (scope_key, backend, model, session_id, lane, state, attempt_id, record_json, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '{}', ?8)",
+        params![
+            seed.scope_key,
+            seed.backend,
+            seed.model,
+            seed.session_id,
+            seed.lane,
+            seed.state,
+            seed.attempt_id,
+            seed.updated_at,
+        ],
+    )
+    .expect("insert conversation");
+}
+
+fn usage(input: u64, cached: u64, output: u64) -> Usage {
+    Usage {
+        input_tokens: input,
+        cached_input_tokens: cached,
+        cache_write_input_tokens: 0,
+        output_tokens: output,
+        visible_output_tokens: output,
+        reasoning_tokens: 0,
+        total_tokens: input + output,
+    }
+}
+
+fn run_db_audit(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_db_audit"))
+        .args(args)
+        .output()
+        .expect("run db_audit binary")
+}
+
+fn parse_json_stdout(output: &Output) -> AuditReport {
+    let stdout = String::from_utf8(output.stdout.clone()).expect("utf8 stdout");
+    serde_json::from_str(&stdout).unwrap_or_else(|err| {
+        panic!("failed to parse JSON stdout: {err}\nstdout:\n{stdout}");
+    })
+}
+
+#[test]
+fn clean_v8_database_exits_zero_and_renders_reports() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("clean.sqlite");
+    let conn = create_v8_db(&db_path);
+
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-1",
+            stage_index: 0,
+            session_id: "sess-1",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some("hello world"),
+            output: "narrative output",
+            usage: usage(1_200, 0, 200),
+            created_at: 1_700_000_000,
+            cli_version: Some("2.1.303"),
+            instructions_bytes: Some(2_000),
+            session_reused: Some(false),
+        },
+    );
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-2",
+            stage_index: 0,
+            session_id: "sess-1",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some("next turn"),
+            output: "narrative output 2",
+            usage: usage(1_400, 1_100, 180),
+            created_at: 1_700_000_100,
+            cli_version: Some("2.1.303"),
+            instructions_bytes: Some(2_000),
+            session_reused: Some(true),
+        },
+    );
+    // Local backend with zero usage and non-empty output is allowed.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-2",
+            stage_index: 1,
+            session_id: "sess-1",
+            stage: "local-check",
+            backend: "local",
+            model: "rules",
+            input: Some("check"),
+            output: "ok",
+            usage: Usage::ZERO,
+            created_at: 1_700_000_105,
+            cli_version: None,
+            instructions_bytes: None,
+            session_reused: None,
+        },
+    );
+    // HTTP backend without cli_version is allowed.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-2",
+            stage_index: 2,
+            session_id: "sess-1",
+            stage: "planner",
+            backend: "gemini",
+            model: "gemini-2.5-pro",
+            input: Some("plan"),
+            output: "plan json",
+            usage: usage(900, 400, 120),
+            created_at: 1_700_000_110,
+            cli_version: None,
+            instructions_bytes: Some(1_000),
+            session_reused: Some(false),
+        },
+    );
+    insert_conversation(
+        &conn,
+        &ConversationSeed {
+            scope_key: "scope-ready",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            session_id: "sess-1",
+            lane: "writer",
+            state: "ready",
+            attempt_id: Some("att-2"),
+            updated_at: 1_700_000_100,
+        },
+    );
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+
+    let text_out = run_db_audit(&["--db", db_arg]);
+    assert_eq!(text_out.status.code(), Some(0));
+    assert!(text_out.stderr.is_empty());
+    let text = String::from_utf8(text_out.stdout).expect("utf8");
+    assert!(text.contains("Schema 版本: v8"));
+    assert!(text.contains("未发现异常"));
+    assert!(text.contains("claude-code"));
+    assert!(text.contains("已验证"));
+
+    let json_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(json_out.status.code(), Some(0));
+    let report = parse_json_stdout(&json_out);
+    assert_eq!(report.schema_version, 8);
+    assert!(report.audit_columns_present);
+    assert!(report.missing_audit_columns.is_empty());
+    assert_eq!(report.scanned_stages, 4);
+    assert_eq!(report.scanned_conversations, 1);
+    assert!(report.anomalies.is_empty());
+    assert_eq!(report.cli_version_summary.len(), 3);
+}
+
+#[test]
+fn detects_cache_usage_anomalies_and_respects_proportional_growth() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("cache.sqlite");
+    let conn = create_v8_db(&db_path);
+
+    // 1. Reused session with 80% cache hit ratio (baseline).
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-1",
+            stage_index: 0,
+            session_id: "sess-cache",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some("turn 1"),
+            output: "out 1",
+            usage: usage(2_000, 1_600, 200),
+            created_at: 1_700_000_000,
+            cli_version: Some("2.1.303"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(true),
+        },
+    );
+    // 2. Cache ratio drop: 80% -> 20% (< 50% of 80%).
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-2",
+            stage_index: 0,
+            session_id: "sess-cache",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some("turn 2"),
+            output: "out 2",
+            usage: usage(2_000, 400, 200),
+            created_at: 1_700_000_010,
+            cli_version: Some("2.1.303"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(true),
+        },
+    );
+    // 3. Cache miss on reuse: cached_input_tokens == 0.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-3",
+            stage_index: 0,
+            session_id: "sess-cache",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some("turn 3"),
+            output: "out 3",
+            usage: usage(2_000, 0, 200),
+            created_at: 1_700_000_020,
+            cli_version: Some("2.1.303"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(true),
+        },
+    );
+    // 4. Cumulative billing spike: 2_000 -> 30_000 (>3x and +28_000 > 20_000) without input growth.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-4",
+            stage_index: 0,
+            session_id: "sess-cache",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some("turn 4"),
+            output: "out 4",
+            usage: usage(30_000, 15_000, 200),
+            created_at: 1_700_000_030,
+            cli_version: Some("2.1.303"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(true),
+        },
+    );
+    // 5. Usage invariant violations on HTTP backend:
+    //    - non-empty output with zero usage
+    //    - cached_input_tokens > input_tokens
+    //    - visible_output_tokens + reasoning_tokens > output_tokens
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-5",
+            stage_index: 0,
+            session_id: "sess-inv",
+            stage: "review",
+            backend: "gemini",
+            model: "gemini-2.5-pro",
+            input: Some("review"),
+            output: "non-empty",
+            usage: Usage::ZERO,
+            created_at: 1_700_000_040,
+            cli_version: None,
+            instructions_bytes: None,
+            session_reused: None,
+        },
+    );
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-5",
+            stage_index: 1,
+            session_id: "sess-inv",
+            stage: "review",
+            backend: "gemini",
+            model: "gemini-2.5-pro",
+            input: Some("review 2"),
+            output: "non-empty",
+            usage: Usage {
+                input_tokens: 100,
+                cached_input_tokens: 150,
+                cache_write_input_tokens: 0,
+                output_tokens: 50,
+                visible_output_tokens: 40,
+                reasoning_tokens: 30,
+                total_tokens: 150,
+            },
+            created_at: 1_700_000_050,
+            cli_version: None,
+            instructions_bytes: None,
+            session_reused: None,
+        },
+    );
+    // 6. Legitimate large input growth should NOT trigger cumulative_billing_spike.
+    let huge_input = "x".repeat(120_000);
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-6",
+            stage_index: 0,
+            session_id: "sess-growth",
+            stage: "planner",
+            backend: "gemini",
+            model: "gemini-2.5-pro",
+            input: Some("small"),
+            output: "ok",
+            usage: usage(5_000, 0, 100),
+            created_at: 1_700_000_060,
+            cli_version: None,
+            instructions_bytes: Some(1_000),
+            session_reused: None,
+        },
+    );
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-7",
+            stage_index: 0,
+            session_id: "sess-growth",
+            stage: "planner",
+            backend: "gemini",
+            model: "gemini-2.5-pro",
+            input: Some(&huge_input),
+            output: "ok",
+            usage: usage(40_000, 0, 100),
+            created_at: 1_700_000_070,
+            cli_version: None,
+            instructions_bytes: Some(1_000),
+            session_reused: None,
+        },
+    );
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let json_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(json_out.status.code(), Some(1));
+    let report = parse_json_stdout(&json_out);
+
+    let kinds: Vec<AnomalyKind> = report.anomalies.iter().map(|a| a.kind).collect();
+    assert!(kinds.contains(&AnomalyKind::CacheRatioDrop));
+    assert!(kinds.contains(&AnomalyKind::CacheMissOnReuse));
+    assert!(kinds.contains(&AnomalyKind::CumulativeBillingSpike));
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| **k == AnomalyKind::UsageInvariantViolation)
+            .count(),
+        3
+    );
+    assert!(
+        !report
+            .anomalies
+            .iter()
+            .any(|a| a.session_id.as_deref() == Some("sess-growth"))
+    );
+
+    let text_out = run_db_audit(&["--db", db_arg]);
+    assert_eq!(text_out.status.code(), Some(1));
+    let text = String::from_utf8(text_out.stdout).expect("utf8");
+    assert!(text.contains("缓存使用异常"));
+    assert!(text.contains("[cache_miss_on_reuse]"));
+    assert!(text.contains("[cache_ratio_drop]"));
+    assert!(text.contains("[cumulative_billing_spike]"));
+    assert!(text.contains("[usage_invariant_violation]"));
+}
+
+#[test]
+fn detects_prompt_bloat_and_version_baseline_drift() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("prompt.sqlite");
+    let conn = create_v8_db(&db_path);
+
+    // Baseline version 2.1.303: sent_bytes = 2000 + 200 = 2200, input_tokens = 1200 (ratio ~0.545).
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-base-1",
+            stage_index: 0,
+            session_id: "sess-1",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some(&"a".repeat(200)),
+            output: "ok",
+            usage: usage(1_200, 0, 100),
+            created_at: 1_700_000_000,
+            cli_version: Some("2.1.303"),
+            instructions_bytes: Some(2_000),
+            session_reused: Some(false),
+        },
+    );
+    // Higher version 2.1.310: sent_bytes = 2200, input_tokens = 6000
+    // Triggers both prompt_bloat (> 2200*1.2 + 2000 = 4640) and version_baseline_drift (>1.5x ratio and +4800 > 1000 tokens).
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-new-1",
+            stage_index: 0,
+            session_id: "sess-2",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some(&"a".repeat(200)),
+            output: "ok",
+            usage: usage(6_000, 0, 100),
+            created_at: 1_700_000_100,
+            cli_version: Some("2.1.310"),
+            instructions_bytes: Some(2_000),
+            session_reused: Some(false),
+        },
+    );
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let json_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(json_out.status.code(), Some(1));
+    let report = parse_json_stdout(&json_out);
+
+    let kinds: Vec<AnomalyKind> = report.anomalies.iter().map(|a| a.kind).collect();
+    assert!(kinds.contains(&AnomalyKind::PromptBloat));
+    assert!(kinds.contains(&AnomalyKind::VersionBaselineDrift));
+
+    let text_out = run_db_audit(&["--db", db_arg]);
+    assert_eq!(text_out.status.code(), Some(1));
+    let text = String::from_utf8(text_out.stdout).expect("utf8");
+    assert!(text.contains("系统提示词覆盖 / 隐式注入检测"));
+    assert!(text.contains("[prompt_bloat]"));
+    assert!(text.contains("[version_baseline_drift]"));
+}
+
+#[test]
+fn detects_cli_version_anomalies_and_builds_summary() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("versions.sqlite");
+    let conn = create_v8_db(&db_path);
+
+    // Unverified claude-code version
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-1",
+            stage_index: 0,
+            session_id: "sess-1",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some("hi"),
+            output: "ok",
+            usage: usage(500, 0, 100),
+            created_at: 1_700_000_000,
+            cli_version: Some("2.0.1"),
+            instructions_bytes: Some(500),
+            session_reused: Some(false),
+        },
+    );
+    // Missing cli_version on codex-app-server
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-2",
+            stage_index: 0,
+            session_id: "sess-1",
+            stage: "planner",
+            backend: "codex-app-server",
+            model: "gpt-5",
+            input: Some("hi"),
+            output: "ok",
+            usage: usage(500, 0, 100),
+            created_at: 1_700_000_010,
+            cli_version: None,
+            instructions_bytes: Some(500),
+            session_reused: Some(false),
+        },
+    );
+    // "unknown" cli_version on antigravity -> missing_cli_version
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-3",
+            stage_index: 0,
+            session_id: "sess-1",
+            stage: "review",
+            backend: "antigravity",
+            model: "gemini-pro",
+            input: Some("hi"),
+            output: "ok",
+            usage: usage(500, 0, 100),
+            created_at: 1_700_000_020,
+            cli_version: Some("unknown"),
+            instructions_bytes: Some(500),
+            session_reused: Some(false),
+        },
+    );
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let json_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(json_out.status.code(), Some(1));
+    let report = parse_json_stdout(&json_out);
+
+    assert_eq!(
+        report
+            .anomalies
+            .iter()
+            .filter(|a| a.kind == AnomalyKind::UnverifiedCliVersion)
+            .count(),
+        1
+    );
+    assert_eq!(
+        report
+            .anomalies
+            .iter()
+            .filter(|a| a.kind == AnomalyKind::MissingCliVersion)
+            .count(),
+        2
+    );
+    let claude_summary = report
+        .cli_version_summary
+        .iter()
+        .find(|s| s.backend == "claude-code")
+        .expect("claude summary");
+    assert_eq!(
+        claude_summary.verification_status,
+        VersionVerificationStatus::Unverified
+    );
+    assert_eq!(claude_summary.stage_count, 1);
+    assert_eq!(claude_summary.anomaly_count, 1);
+
+    let text_out = run_db_audit(&["--db", db_arg]);
+    assert_eq!(text_out.status.code(), Some(1));
+    let text = String::from_utf8(text_out.stdout).expect("utf8");
+    assert!(text.contains("CLI 版本审计"));
+    assert!(text.contains("[unverified_cli_version]"));
+    assert!(text.contains("[missing_cli_version]"));
+}
+
+#[test]
+fn detects_session_stability_anomalies() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("stability.sqlite");
+    let conn = create_v8_db(&db_path);
+
+    // 3 consecutive cold starts on CLI backend -> session_cold_start_churn
+    for i in 0..3 {
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: &format!("att-churn-{i}"),
+                stage_index: 0,
+                session_id: "sess-churn",
+                stage: "writer",
+                backend: "antigravity",
+                model: "gemini-pro",
+                input: Some("turn"),
+                output: "ok",
+                usage: usage(600, 0, 100),
+                created_at: 1_700_000_000 + i * 10,
+                cli_version: Some("1.5.12"),
+                instructions_bytes: Some(500),
+                session_reused: Some(false),
+            },
+        );
+    }
+
+    // Stuck conversations: stale, in_flight, pending (flagged) + ready (not flagged).
+    for (idx, state) in ["stale", "in_flight", "pending", "ready"].iter().enumerate() {
+        let scope_key = format!("scope-{state}");
+        insert_conversation(
+            &conn,
+            &ConversationSeed {
+                scope_key: &scope_key,
+                backend: "antigravity",
+                model: "gemini-pro",
+                session_id: "sess-churn",
+                lane: "writer",
+                state,
+                attempt_id: Some("att-churn-2"),
+                updated_at: 1_700_000_100 + i64::try_from(idx).unwrap(),
+            },
+        );
+    }
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let json_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(json_out.status.code(), Some(1));
+    let report = parse_json_stdout(&json_out);
+
+    assert_eq!(
+        report
+            .anomalies
+            .iter()
+            .filter(|a| a.kind == AnomalyKind::SessionColdStartChurn)
+            .count(),
+        1
+    );
+    assert_eq!(
+        report
+            .anomalies
+            .iter()
+            .filter(|a| a.kind == AnomalyKind::ConversationStuckState)
+            .count(),
+        3
+    );
+
+    let text_out = run_db_audit(&["--db", db_arg]);
+    assert_eq!(text_out.status.code(), Some(1));
+    let text = String::from_utf8(text_out.stdout).expect("utf8");
+    assert!(text.contains("会话稳定性异常"));
+    assert!(text.contains("[session_cold_start_churn]"));
+    assert!(text.contains("[conversation_stuck_state]"));
+}
+
+#[test]
+fn filters_by_backend_session_and_since() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("filters.sqlite");
+    let conn = create_v8_db(&db_path);
+
+    // Anomaly on sess-a / claude-code at 2026-11-01T00:00:00Z
+    let ts_old = parse_since_timestamp("2026-11-01T00:00:00Z").unwrap();
+    let ts_new = parse_since_timestamp("2026-11-15T00:00:00Z").unwrap();
+
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-old",
+            stage_index: 0,
+            session_id: "sess-a",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some("old"),
+            output: "ok",
+            usage: usage(500, 0, 100),
+            created_at: ts_old,
+            cli_version: Some("1.0.0"), // unverified
+            instructions_bytes: Some(500),
+            session_reused: Some(false),
+        },
+    );
+    // Clean stage on sess-b / antigravity at 2026-11-15T00:00:00Z
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-new",
+            stage_index: 0,
+            session_id: "sess-b",
+            stage: "writer",
+            backend: "antigravity",
+            model: "gemini-pro",
+            input: Some("new"),
+            output: "ok",
+            usage: usage(500, 0, 100),
+            created_at: ts_new,
+            cli_version: Some("1.5.12"),
+            instructions_bytes: Some(500),
+            session_reused: Some(false),
+        },
+    );
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+
+    // Unfiltered: finds unverified claude-code.
+    let all = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(all.status.code(), Some(1));
+    assert_eq!(parse_json_stdout(&all).anomalies.len(), 1);
+
+    // Filter by --backend antigravity -> clean (exit 0).
+    let by_backend = run_db_audit(&["--db", db_arg, "--backend", "antigravity", "--json"]);
+    assert_eq!(by_backend.status.code(), Some(0));
+    let report = parse_json_stdout(&by_backend);
+    assert_eq!(report.scanned_stages, 1);
+    assert!(report.anomalies.is_empty());
+
+    // Filter by --session sess-b -> clean (exit 0).
+    let by_session = run_db_audit(&["--db", db_arg, "--session", "sess-b", "--json"]);
+    assert_eq!(by_session.status.code(), Some(0));
+    assert_eq!(parse_json_stdout(&by_session).scanned_stages, 1);
+
+    // Filter by --since YYYY-MM-DD -> excludes ts_old, clean (exit 0).
+    let by_date = run_db_audit(&["--db", db_arg, "--since", "2026-11-10", "--json"]);
+    assert_eq!(by_date.status.code(), Some(0));
+    assert_eq!(parse_json_stdout(&by_date).scanned_stages, 1);
+
+    // Filter by --since RFC3339 -> excludes ts_old, clean (exit 0).
+    let by_rfc3339 = run_db_audit(&[
+        "--db",
+        db_arg,
+        "--since",
+        "2026-11-15T00:00:00Z",
+        "--json",
+    ]);
+    assert_eq!(by_rfc3339.status.code(), Some(0));
+    assert_eq!(parse_json_stdout(&by_rfc3339).scanned_stages, 1);
+
+    // Filter by --since Unix seconds -> includes both, exit 1.
+    let ts_old_str = ts_old.to_string();
+    let by_unix = run_db_audit(&["--db", db_arg, "--since", &ts_old_str, "--json"]);
+    assert_eq!(by_unix.status.code(), Some(1));
+    assert_eq!(parse_json_stdout(&by_unix).scanned_stages, 2);
+}
+
+#[test]
+fn handles_pre_v8_schema_gracefully() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("legacy_v7.sqlite");
+    let conn = Connection::open(&db_path).expect("open legacy db");
+    conn.execute_batch(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, initial_time TEXT NOT NULL);
+         CREATE TABLE generation_attempts (
+             id TEXT PRIMARY KEY,
+             session_id TEXT NOT NULL,
+             request_id TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             status TEXT NOT NULL,
+             created_at INTEGER NOT NULL
+         );
+         CREATE TABLE generation_stages (
+             attempt_id TEXT NOT NULL,
+             stage_index INTEGER NOT NULL,
+             stage TEXT NOT NULL,
+             backend TEXT NOT NULL,
+             model TEXT NOT NULL,
+             input TEXT,
+             output TEXT NOT NULL,
+             usage_json TEXT NOT NULL,
+             duration_ms INTEGER NOT NULL DEFAULT 0,
+             request_attempts INTEGER NOT NULL DEFAULT 0,
+             retry_wait_ms INTEGER NOT NULL DEFAULT 0,
+             created_at INTEGER NOT NULL DEFAULT 0,
+             PRIMARY KEY(attempt_id, stage_index)
+         );
+         CREATE TABLE backend_conversations (
+             scope_key TEXT PRIMARY KEY,
+             backend TEXT NOT NULL,
+             model TEXT NOT NULL,
+             session_id TEXT NOT NULL,
+             lane TEXT NOT NULL,
+             state TEXT NOT NULL,
+             attempt_id TEXT,
+             record_json TEXT NOT NULL,
+             updated_at INTEGER NOT NULL DEFAULT 0
+         );",
+    )
+    .expect("create v7 tables");
+    conn.pragma_update(None, "user_version", 7)
+        .expect("set v7");
+    conn.execute(
+        "INSERT INTO sessions (id, initial_time) VALUES ('sess-v7', '2026-10-01T00:00:00Z')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO generation_attempts (id, session_id, request_id, kind, status, created_at) \
+         VALUES ('att-v7', 'sess-v7', 'req-v7', 'turn', 'completed', 1700000000)",
+        [],
+    )
+    .unwrap();
+    let usage_json = serde_json::to_string(&usage(800, 200, 100)).unwrap();
+    conn.execute(
+        "INSERT INTO generation_stages \
+         (attempt_id, stage_index, stage, backend, model, input, output, usage_json, created_at) \
+         VALUES ('att-v7', 0, 'writer', 'gemini', 'gemini-2.5-pro', 'hi', 'ok', ?1, 1700000000)",
+        [usage_json],
+    )
+    .unwrap();
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let json_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(json_out.status.code(), Some(0));
+    let report = parse_json_stdout(&json_out);
+    assert_eq!(report.schema_version, 7);
+    assert!(!report.audit_columns_present);
+    assert_eq!(
+        report.missing_audit_columns,
+        vec!["cli_version", "instructions_bytes", "session_reused"]
+    );
+    assert_eq!(report.scanned_stages, 1);
+
+    let text_out = run_db_audit(&["--db", db_arg]);
+    assert_eq!(text_out.status.code(), Some(0));
+    let text = String::from_utf8(text_out.stdout).expect("utf8");
+    assert!(text.contains("Schema 版本: v7"));
+    assert!(text.contains("缺少 v8 审计列"));
+}
+
+#[test]
+fn guarantees_strict_read_only_access_and_never_creates_missing_db() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("readonly.sqlite");
+    let conn = create_v8_db(&db_path);
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-ro",
+            stage_index: 0,
+            session_id: "sess-ro",
+            stage: "writer",
+            backend: "claude-code",
+            model: "claude-sonnet",
+            input: Some("hi"),
+            output: "ok",
+            usage: usage(800, 0, 100),
+            created_at: 1_700_000_000,
+            cli_version: Some("2.1.303"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(false),
+        },
+    );
+    drop(conn);
+
+    let bytes_before = fs::read(&db_path).expect("read db bytes before");
+    let mut perms = fs::metadata(&db_path).expect("metadata").permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&db_path, perms).expect("set read-only");
+
+    let db_arg = db_path.to_str().unwrap();
+    let out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(out.status.code(), Some(0));
+
+    let bytes_after = fs::read(&db_path).expect("read db bytes after");
+    assert_eq!(bytes_before, bytes_after);
+    assert!(!dir.path().join("readonly.sqlite-wal").exists());
+    assert!(!dir.path().join("readonly.sqlite-shm").exists());
+
+    // Non-existent DB fails cleanly with non-zero exit and does not create the file.
+    let missing_path = dir.path().join("does_not_exist.sqlite");
+    let missing_out = run_db_audit(&["--db", missing_path.to_str().unwrap()]);
+    assert!(!missing_out.status.success());
+    assert_ne!(missing_out.status.code(), Some(0));
+    assert!(!missing_path.exists());
+    assert!(missing_out.stdout.is_empty());
+    assert!(!missing_out.stderr.is_empty());
+}

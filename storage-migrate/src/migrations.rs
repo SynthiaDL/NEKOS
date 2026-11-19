@@ -515,6 +515,14 @@ fn migrate_scene_layout(db: &mut rusqlite::Connection) -> rusqlite::Result<()> {
     result.and(restored)
 }
 
+pub(crate) fn migrate_v7_to_v8(tx: &rusqlite::Connection) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "ALTER TABLE generation_stages ADD COLUMN cli_version TEXT;
+         ALTER TABLE generation_stages ADD COLUMN instructions_bytes INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN session_reused INTEGER;",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

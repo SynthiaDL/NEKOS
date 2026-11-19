@@ -169,6 +169,10 @@ pub fn apply_with_options(
             )
             .context("add kind column to generation_attempts")?;
         }
+        if version < 8 {
+            migrations::migrate_v7_to_v8(&tx)
+                .context("add external CLI audit columns to generation_stages")?;
+        }
         tx.execute_batch(SQL)?;
         validate(&tx).context("validate migrated database layout")?;
         let report = data::migrate(&tx, version < VERSION, options.reset_unverified_activities)

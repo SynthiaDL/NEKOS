@@ -290,7 +290,13 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
             std::path::PathBuf::from(args[i + 1].as_str().unwrap())
         })
         .collect();
-    assert_eq!(paths.iter().filter(|p| p.exists()).count(), 0);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while paths.iter().any(|p| p.exists()) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("system prompt files must be cleaned up while client is still alive");
     drop(client);
     assert!(paths.iter().all(|p| !p.exists()));
 }
@@ -348,4 +354,53 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
     assert!(body.contains("SELECTED HISTORY"));
     assert!(body.contains("CURRENT USER"));
     assert!(!body.contains("STATIC CATALOG"));
+}
+
+#[tokio::test]
+async fn unverified_cli_version_via_sidecar_warns_without_failing_inference() {
+    use nekos_inference::{
+        InferenceClient,
+        backends::claude_code::ClaudeTransport,
+        types::{CallOptions, StructuredClient, StructuredRequest},
+    };
+    let fake_cli = FakeCliFixture::new(FakeBackend::Claude, &ControlSpec::default());
+    let sidecar = std::path::PathBuf::from(fake_cli.binary_string()).with_extension("version");
+    std::fs::write(&sidecar, "2.0.0 (Claude Code)\n").unwrap();
+    let cli_environment =
+        crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "claude-code");
+    let client = InferenceClient::new(
+        std::sync::Arc::new(
+            ClaudeTransport::new(
+                cli_environment.prepared(),
+                "fixture".into(),
+                "low".into(),
+                128_000,
+            )
+            .unwrap(),
+        ),
+        None,
+    );
+    client.check_cli_version().await;
+    let summary = client.runtime().configuration_summary().unwrap();
+    assert!(summary.contains("2.0.0"), "{summary}");
+    assert!(summary.contains("未验证"), "{summary}");
+    assert!(summary.contains(">=2.1.303, <2.2.0"), "{summary}");
+
+    let request = StructuredRequest {
+        logical_context: None,
+        name: "unverified-version-check".into(),
+        instructions: "Return greeting.".into(),
+        input: "Hello".into(),
+        schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
+        options: CallOptions::default(),
+    };
+    let output = client.complete(request).await.unwrap();
+    assert_eq!(output.metrics.cli_version.as_deref(), Some("2.0.0"));
+    assert!(
+        output
+            .metrics
+            .instructions_bytes
+            .is_some_and(|bytes| bytes > 0)
+    );
+    assert_eq!(output.metrics.session_reused, Some(false));
 }

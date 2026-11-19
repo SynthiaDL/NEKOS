@@ -9,16 +9,19 @@ description = "Explicit experiment and replay tools for NEKOS"
 [dependencies]
 nekos-contracts = { path = "../contracts" }
 nekos-storage = { path = "../storage" }
+nekos-storage-schema = { path = "../storage-schema" }
 nekos-inference = { path = "../inference" }
 
 accessory = "2.1.1"
 nekos = { path = ".." }
 clap = { version = "4.5", features = ["derive", "env"] }
 futures = "0.3"
+rusqlite = { version = "0.37", features = ["bundled"] }
 schemars = { version = "1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+time = { version = "0.3", features = ["formatting", "parsing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

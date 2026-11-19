@@ -42,6 +42,7 @@ pub struct ClaudeTransport {
     workers: crate::backends::cli::Workers<Worker>,
     rotation_input_limit: u64,
     authenticated: tokio::sync::OnceCell<()>,
+    version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
 }
 #[derive(PartialEq, Eq)]
 struct WorkerSignature {
@@ -157,11 +158,16 @@ impl ClaudeTransport {
             rotation_input_limit,
             workers: Mutex::new(HashMap::new()),
             authenticated: tokio::sync::OnceCell::new(),
+            version: tokio::sync::OnceCell::new(),
         })
     }
 
     pub fn model_name(&self) -> &str {
         &self.model
+    }
+
+    async fn ensure_version_probed(&self) -> &super::version::CliVersionStatus {
+        super::version::probe_once(&self.version, &self.binary, BACKEND).await
     }
 
     async fn authenticate(&self) -> Result<()> {
@@ -202,6 +208,7 @@ impl ClaudeTransport {
             reference_history,
         } = request;
         self.authenticate().await?;
+        let cli_version = self.ensure_version_probed().await.version_string();
         let slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
         let mut slot = slot.lock().await;
         let directory = crate::backends::cli::WorkingDirectory::acquire(cwd).await;
@@ -242,6 +249,7 @@ impl ClaudeTransport {
             input.to_owned()
         };
         let started = Instant::now();
+        let session_reused = cached.is_some() || conversation.is_some();
         let mut worker = if let Some(worker) = cached {
             worker
         } else {
@@ -316,6 +324,9 @@ impl ClaudeTransport {
                     duration_ms: super::elapsed_ms(started),
                     request_attempts: 1,
                     retry_wait_ms: 0,
+                    cli_version,
+                    instructions_bytes: Some(instructions.len() as u64),
+                    session_reused: Some(session_reused),
                 },
                 input: None,
                 context: (),
@@ -354,8 +365,18 @@ impl crate::Backend for ClaudeTransport {
     fn check_configuration(&self) -> Result<()> {
         self.binary.check_identity()
     }
+    fn check_cli_version(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async move {
+            let _ = self.ensure_version_probed().await;
+            Ok(())
+        })
+    }
     fn configuration_summary(&self) -> Option<String> {
-        Some(self.binary.summary())
+        Some(format!(
+            "{}；{}",
+            self.binary.summary(),
+            super::version::configuration_version_summary(BACKEND, self.version.get())
+        ))
     }
     fn identity(&self) -> String {
         crate::types::configuration_fingerprint(

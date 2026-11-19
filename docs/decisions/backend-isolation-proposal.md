@@ -86,9 +86,9 @@ runtime v8 升至 v9，完整迁移 src、tools、tests、runtime 示例和相�
 
 ## 当前实施状态
 
-已实现：CLI 专属 profile、清空环境的统一启动入口、仓库外工作目录约束、runtime v9、认证/inspect 命令、具名例外接线、HTTP 独立代理及内置根证书、认证变更身份失效、运行态 debug 摘要。认证已补齐跨进程互斥、持久未完成标记、显式收尾错误及超时/取消进程组清理；程序文件修订进入身份并在复用前检查。HTTP 关闭环境代理与系统 CA 继承，保持证书链和主机名验证。离线测试覆盖污染环境、显式代理、认证期间旧结果拒绝及配置脱敏；fake CLI 仅证明本地契约。Windows（`x86_64-pc-windows-msvc`）已扩展独立 `nekos-windows-isolation` crate（Job Object、`CREATE_NEW_PROCESS_GROUP`/`CREATE_NO_WINDOW`、NTFS DACL 与重解析点检查、Windows 可执行文件解析及环境白名单/目录重定向，核心 crate 保持 `unsafe_code = "forbid"`）。
+已实现：CLI 专属 profile、清空环境的统一启动入口、仓库外工作目录约束、runtime v9、认证/inspect 命令、具名例外接线、HTTP 独立代理及内置根证书、认证变更身份失效、运行态 debug 摘要。认证已补齐跨进程互斥、持久未完成标记、显式收尾错误及超时/取消进程组清理；程序文件修订进入身份并在复用前检查。HTTP 关闭环境代理与系统 CA 继承，保持证书链和主机名验证。离线测试覆盖污染环境、显式代理、认证期间旧结果拒绝及配置脱敏；fake CLI 仅证明本地契约。Windows（`x86_64-pc-windows-msvc`）已扩展独立 `nekos-windows-isolation` crate（Job Object、`CREATE_NEW_PROCESS_GROUP`/`CREATE_NO_WINDOW`、NTFS DACL 与重解析点检查、Windows 可执行文件解析及环境白名单/目录重定向，核心 crate 保持 `unsafe_code = "forbid"`）。外部 CLI 已实现内置已验证 semver 版本范围检查与异步单次 warn-only `--version` 探测，`backend inspect` 与 `:debug config` 已展示已验证/未验证版本状态与范围，且 `generation_stages` 已持久化 `cli_version`、`instructions_bytes` 与 `session_reused` 审计元数据。
 
-尚未完成：真实 CLI 版本的能力认证与兼容范围维护、Windows 平台真实 CLI 隔离能力实测（当前仍为待实测）、已登录生成路径的文件访问验证、Antigravity 独立凭据/keyring 实测，以及 CLI 显式代理/CA 注入。当前所有 CLI 都保持“未验证”或“部分隔离”状态，不能宣布完整提案交付或严格隔离已认证。真实测试需要用户在专属环境登录；HTTP 真实服务联调另需各 provider 的 API key。
+尚未完成：Windows 平台真实 CLI 隔离能力实测（当前仍为待实测）、已登录生成路径的完整文件访问与端到端隔离验证、Antigravity 独立凭据/keyring 实测，以及 CLI 显式代理/CA 注入。当前所有 CLI 的隔离状态仍保持“未验证”或“部分隔离”，不能宣布完整提案交付或严格隔离已认证。真实测试需要用户在专属环境登录；HTTP 真实服务联调另需各 provider 的 API key。
 
 沙箱会短暂向 `/tmp` 注入配置目录，触发预期的祖先检查拒绝；测试可在沙箱外并指定 `TMPDIR=/var/tmp` 执行。运行配置使用新的 `nekos-isolated-*` 工作目录名，避免复用旧 transport 创建的非私有目录；不会自动修改旧目录权限。
 

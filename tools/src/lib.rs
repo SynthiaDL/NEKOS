@@ -1,5 +1,6 @@
 //! Explicit artifact adapters for the experiment executables.
 pub mod claim_ledger;
+pub mod db_audit;
 pub mod designer;
 pub mod evidence;
 use nekos::Result;

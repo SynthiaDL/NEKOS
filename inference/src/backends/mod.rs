@@ -7,6 +7,7 @@ mod cli;
 pub mod codex_app_server;
 pub mod environment;
 pub mod http;
+pub mod version;
 
 pub(super) fn elapsed_ms(started_at: Instant) -> u64 {
     #[allow(

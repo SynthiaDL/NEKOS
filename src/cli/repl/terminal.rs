@@ -660,6 +660,22 @@ fn print_stage_detail(
         stage.usage.reasoning_tokens,
         stage.usage.total_tokens
     )?;
+    let mut metadata = Vec::new();
+    if let Some(cli_version) = &stage.cli_version {
+        metadata.push(format!("CLI 版本={cli_version}"));
+    }
+    if let Some(instructions_bytes) = stage.instructions_bytes {
+        metadata.push(format!("指令字节数={instructions_bytes}"));
+    }
+    if let Some(session_reused) = stage.session_reused {
+        metadata.push(format!(
+            "复用会话={}",
+            if session_reused { "是" } else { "否" }
+        ));
+    }
+    if !metadata.is_empty() {
+        writeln!(out, "元数据: {}", metadata.join(" · "))?;
+    }
     if show_input && let Some(input_text) = &stage.input {
         writeln!(out, "\n[阶段动态输入]\n{input_text}")?;
     }

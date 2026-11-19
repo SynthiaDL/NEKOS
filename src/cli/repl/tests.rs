@@ -1505,6 +1505,9 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             duration_ms: 10,
             request_attempts: 1,
             retry_wait_ms: 0,
+            cli_version: Some("1.5.12".into()),
+            instructions_bytes: Some(256),
+            session_reused: Some(false),
         },
         nekos_contracts::persistence::GenerationStage {
             attempt_id: "att-env-1".into(),
@@ -1518,6 +1521,9 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             duration_ms: 20,
             request_attempts: 1,
             retry_wait_ms: 0,
+            cli_version: Some("1.5.12".into()),
+            instructions_bytes: Some(512),
+            session_reused: Some(true),
         },
         nekos_contracts::persistence::GenerationStage {
             attempt_id: "att-env-1".into(), stage_index: 2, stage: "drama_draw".into(),
@@ -1528,6 +1534,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
                 "counterpart_weights":[{"actor":"甲", "targets":["乙","会话玩家",null], "weight_sources":["configured_partner","current_player","solo"], "bias_applied":false,"base_weights":[1,1,1],"busy_multipliers":[200,1000,1000],"weights":[200,1000,1000]}]
             }).to_string(),
             usage: Usage::ZERO, duration_ms: 0, request_attempts: 0, retry_wait_ms: 0,
+            cli_version: None, instructions_bytes: None, session_reused: None,
         },
     ];
     let mut attempt_out = Vec::new();
@@ -1535,6 +1542,15 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
     let attempt_str = String::from_utf8(attempt_out).unwrap();
     assert!(attempt_str.contains("[外生环境门控]"), "{attempt_str}");
     assert!(attempt_str.contains("[外生环境候选构思]"), "{attempt_str}");
+    assert!(
+        attempt_str.contains("元数据: CLI 版本=1.5.12 · 指令字节数=256 · 复用会话=否"),
+        "{attempt_str}"
+    );
+    assert!(
+        attempt_str.contains("元数据: CLI 版本=1.5.12 · 指令字节数=512 · 复用会话=是"),
+        "{attempt_str}"
+    );
+    assert_eq!(attempt_str.matches("元数据:").count(), 2, "{attempt_str}");
     for expected in [
         "对象采样策略",
         "对象抽签权重",

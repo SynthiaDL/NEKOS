@@ -295,6 +295,7 @@ pub(crate) fn output<T, C: Default>(value: T) -> ModelOutput<T, C> {
             duration_ms: 7,
             request_attempts: 1,
             retry_wait_ms: 0,
+            ..ModelMetrics::default()
         },
         usage: Usage {
             input_tokens: 10,

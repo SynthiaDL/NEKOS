@@ -476,6 +476,81 @@ async fn moving_client_into_configuration_preserves_its_lifecycle_owner() {
     assert_eq!(committed[0].state, ConversationState::Clean);
 }
 
+#[tokio::test]
+async fn cli_backends_populate_audit_metadata_on_cold_and_warm_calls() {
+    for (kind, expected_version) in [
+        ("codex", "0.166.0"),
+        ("claude", "2.1.303"),
+        ("agy", "1.5.12"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path().join("db")).await.unwrap();
+        let (backend, _fixture, _environment) = backend(kind);
+        let rt = Runtime::new(backend, Some(storage));
+        let mut c = context(if kind == "codex" { "persona" } else { "writer" });
+        if kind == "codex" {
+            c.kind = nekos_inference::ContextKind::Snapshot;
+        } else {
+            c.kind = nekos_inference::ContextKind::History;
+        }
+        c.fixed = vec![ModelContent::user_text("CANON")];
+        c.history = vec![
+            ModelContent::user_text("AUTHORITATIVE"),
+            ModelContent::model_text("committed"),
+        ];
+        c.input = "cold-turn".into();
+
+        let first = rt.execute(request(), &c).await.unwrap();
+        assert_eq!(
+            first.output.metrics.cli_version.as_deref(),
+            Some(expected_version),
+            "{kind} cold cli_version"
+        );
+        assert!(
+            first
+                .output
+                .metrics
+                .instructions_bytes
+                .is_some_and(|bytes| bytes > 0),
+            "{kind} cold instructions_bytes: {:?}",
+            first.output.metrics.instructions_bytes
+        );
+        assert_eq!(
+            first.output.metrics.session_reused,
+            Some(false),
+            "{kind} cold session_reused"
+        );
+
+        if kind != "codex" {
+            c.history.push(ModelContent::user_text(c.input.text()));
+            c.history.push(first.response.unwrap());
+        }
+        c.input = "warm-turn".into();
+
+        let second = rt.execute(request(), &c).await.unwrap();
+        assert_eq!(first.handle, second.handle, "{kind} must reuse session");
+        assert_eq!(
+            second.output.metrics.cli_version.as_deref(),
+            Some(expected_version),
+            "{kind} warm cli_version"
+        );
+        assert!(
+            second
+                .output
+                .metrics
+                .instructions_bytes
+                .is_some_and(|bytes| bytes > 0),
+            "{kind} warm instructions_bytes: {:?}",
+            second.output.metrics.instructions_bytes
+        );
+        assert_eq!(
+            second.output.metrics.session_reused,
+            Some(true),
+            "{kind} warm session_reused"
+        );
+    }
+}
+
 fn insert_old_thread(path: &std::path::Path, session: &str, handle: &str) {
     let db = tokio_rusqlite::rusqlite::Connection::open(path).unwrap();
     db.execute("INSERT INTO corrector_threads(session_id,lane,thread_id,fingerprint,full_context) VALUES(?1,'audit',?2,'old',1)", [session,handle]).unwrap();

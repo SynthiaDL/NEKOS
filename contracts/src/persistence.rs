@@ -345,6 +345,9 @@ pub struct GenerationStage {
     pub duration_ms: u64,
     pub request_attempts: u32,
     pub retry_wait_ms: u64,
+    pub cli_version: Option<String>,
+    pub instructions_bytes: Option<u64>,
+    pub session_reused: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

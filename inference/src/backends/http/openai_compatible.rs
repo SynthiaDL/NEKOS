@@ -437,6 +437,9 @@ impl OpenAiClient {
             duration_ms: elapsed_ms(started_at),
             request_attempts: stats.request_attempts,
             retry_wait_ms: stats.retry_wait_ms,
+            cli_version: None,
+            instructions_bytes: Some(request.request().instructions.len() as u64),
+            session_reused: Some(false),
         };
         Ok(value)
     }
