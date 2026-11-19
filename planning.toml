@@ -13,6 +13,7 @@ characterizations = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plann
 relationships = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/relationships.md"]
 reactive_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/reactive-gate.md"]
 environment_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/environment-gate.md"]
+input_constraints = ["prompts/planning/input-constraints.md"]
 
 [planner.input_windows]
 background = 8
@@ -24,6 +25,7 @@ relationships = 8
 coupling = 8
 reactive_gate = 4
 environment_gate = 8
+input_constraints = 4
 
 [drama_designer]
 enabled = true

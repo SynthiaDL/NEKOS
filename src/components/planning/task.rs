@@ -22,6 +22,7 @@ pub enum PlanningTask {
     ComedyEscalation,
     EnvironmentGate,
     EnvironmentDesign,
+    InputConstraints,
 }
 
 impl PlanningTask {
@@ -35,7 +36,8 @@ impl PlanningTask {
             | Self::Characterizations
             | Self::Relationships
             | Self::ReactiveGate
-            | Self::EnvironmentGate => true,
+            | Self::EnvironmentGate
+            | Self::InputConstraints => true,
             Self::Coupling
             | Self::Setups
             | Self::Comedy
@@ -59,7 +61,8 @@ impl PlanningTask {
             | Self::Relationships
             | Self::Coupling
             | Self::ReactiveGate
-            | Self::EnvironmentGate => true,
+            | Self::EnvironmentGate
+            | Self::InputConstraints => true,
             Self::Setups
             | Self::Comedy
             | Self::Payoff
@@ -91,6 +94,7 @@ impl PlanningTask {
             Self::ComedyEscalation => "drama_comedy_escalation",
             Self::EnvironmentGate => "drama_environment_gate",
             Self::EnvironmentDesign => "drama_environment_design",
+            Self::InputConstraints => "turn_input_constraints",
         }
     }
 
@@ -114,6 +118,7 @@ impl PlanningTask {
             Self::ComedyEscalation => "comedy_escalation",
             Self::EnvironmentGate => "environment_gate",
             Self::EnvironmentDesign => "environment_design",
+            Self::InputConstraints => "input_constraints",
         }
     }
 }

@@ -589,14 +589,18 @@ fn run_two_phase_round_with_committed(
         }),
         RecognitionResult::Interaction(InteractionResult {
             activity_turns,
-            required_actors: vec![],
             pending_requests: vec![],
         }),
         RecognitionResult::Events(EventsResult {
             reviews: vec![],
             facts: serde_json::from_value(json!({"events":[],"event_updates":[],"hooks":[]}))
                 .unwrap(),
-            block_new_reason: None,
+        }),
+        RecognitionResult::InputConstraints(nekos::components::planning::InputConstraintsResult {
+            required_actors: vec![],
+            events_block_new_reason: None,
+            relationships_block_new_reason: None,
+            rejected_hook_ids: vec![],
         }),
     ]
     .into_iter()
@@ -1132,7 +1136,6 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
         }),
         RecognitionResult::Interaction(InteractionResult {
             activity_turns: vec![],
-            required_actors: vec![],
             pending_requests: vec![],
         }),
         RecognitionResult::Events(EventsResult {
@@ -1144,12 +1147,16 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
             .unwrap(),
             facts: serde_json::from_value(json!({"events":[],"event_updates":[],"hooks":[]}))
                 .unwrap(),
-            block_new_reason: None,
         }),
         RecognitionResult::Relationships(nekos::components::planning::RelationshipsResult {
             opportunities: vec![],
             realizations: vec![],
-            block_new_reason: None,
+        }),
+        RecognitionResult::InputConstraints(nekos::components::planning::InputConstraintsResult {
+            required_actors: vec![],
+            events_block_new_reason: None,
+            relationships_block_new_reason: None,
+            rejected_hook_ids: vec![],
         }),
     ]
     .into_iter()

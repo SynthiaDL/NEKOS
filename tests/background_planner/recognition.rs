@@ -114,12 +114,9 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
         (PlanningTask::Persona, vec!["appearances", "eligibility"]),
         (
             PlanningTask::Interaction,
-            vec!["activity_turns", "pending_requests", "required_actors"],
+            vec!["activity_turns", "pending_requests"],
         ),
-        (
-            PlanningTask::Events,
-            vec!["block_new_reason", "facts", "reviews"],
-        ),
+        (PlanningTask::Events, vec!["facts", "reviews"]),
     ];
     for (request, (kind, fields)) in tasks.iter().zip(expected) {
         assert_eq!(request.task, kind);
@@ -261,12 +258,15 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
         visible: vec![],
     };
     let persona = json!({"appearances":[],"eligibility":characters.iter().map(|actor| json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()});
-    let interaction = json!({"activity_turns":[],"required_actors":[],"pending_requests":[]});
-    let events = json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":"no new direction"});
+    let interaction = json!({"activity_turns":[],"pending_requests":[]});
+    let events = json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]}});
+    let input_constraints = json!({"required_actors":[],"events_block_new_reason":"no new direction","relationships_block_new_reason":null,"rejected_hook_ids":[]});
     let parts = vec![
         RecognitionResult::decode(PlanningTask::Persona, persona.clone()).unwrap(),
         RecognitionResult::decode(PlanningTask::Interaction, interaction).unwrap(),
         RecognitionResult::decode(PlanningTask::Events, events.clone()).unwrap(),
+        RecognitionResult::decode(PlanningTask::InputConstraints, input_constraints.clone())
+            .unwrap(),
     ];
     let mut expected = planner_with_drama(true);
     crate::typestate::accept_world(
@@ -274,7 +274,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
         serde_json::from_value(json!({"background":background,"appearances":[],"drama":{
             "eligibility":persona["eligibility"],
             "activity_turns":[],"required_actors":[],"pending_requests":[],
-            "reviews":[],"facts":events["facts"],"block_new_reason":events["block_new_reason"]
+            "reviews":[],"facts":events["facts"],"block_new_reason":input_constraints["events_block_new_reason"]
         }}))
         .unwrap(),
     )
@@ -384,8 +384,8 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
         .unwrap();
     assert_eq!(planner.state(), &before);
     assert!(planner.state().drama.as_ref().unwrap().last_trace.is_none());
-    let invalid = RecognitionResult::decode(PlanningTask::Interaction, serde_json::json!({
-        "activity_turns":[],"required_actors":[{"actor":"嘉祥","reason":"player must not be allocated"}],"pending_requests":[]
+    let invalid = RecognitionResult::decode(PlanningTask::InputConstraints, serde_json::json!({
+        "required_actors":[{"actor":"嘉祥","reason":"player must not be allocated"}],"events_block_new_reason":null,"relationships_block_new_reason":null,"rejected_hook_ids":[]
     })).unwrap();
     assert!(
         planner
@@ -395,11 +395,12 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     assert_eq!(planner.state(), &before);
     let interaction = RecognitionResult::decode(
         PlanningTask::Interaction,
-        serde_json::json!({"activity_turns":[],"required_actors":[],"pending_requests":[]}),
+        serde_json::json!({"activity_turns":[],"pending_requests":[]}),
     )
     .unwrap();
-    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null},"block_new_reason":null})).unwrap();
-    let validated = [&persona, &interaction, &events]
+    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null}})).unwrap();
+    let constraints = RecognitionResult::decode(PlanningTask::InputConstraints, serde_json::json!({"required_actors":[],"events_block_new_reason":null,"relationships_block_new_reason":null,"rejected_hook_ids":[]})).unwrap();
+    let validated = [&persona, &interaction, &events, &constraints]
         .into_iter()
         .map(|result| {
             planner
@@ -444,7 +445,7 @@ fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
         Recognition::new(
             RecognitionResult::decode(
                 PlanningTask::Interaction,
-                serde_json::json!({"activity_turns":[],"required_actors":[],"pending_requests":[]}),
+                serde_json::json!({"activity_turns":[],"pending_requests":[]}),
             )
             .unwrap(),
         )

@@ -207,7 +207,7 @@ enum DebugCommand {
         /// 限制查看条数
         #[arg(long)]
         limit: Option<usize>,
-        /// 按类型过滤 (turn, options)
+        /// 按类型过滤 (turn, options, prewarm)
         #[arg(long)]
         kind: Option<String>,
         /// 按状态过滤 (running, completed, failed, cancelled)
@@ -221,7 +221,7 @@ enum DebugCommand {
         /// 按回合反查生成该轮的尝试
         #[arg(long)]
         turn: Option<String>,
-        /// 按类型过滤 (turn, options)
+        /// 按类型过滤 (turn, options, prewarm)
         #[arg(long)]
         kind: Option<String>,
         /// 按阶段名称过滤

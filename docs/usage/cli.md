@@ -55,10 +55,12 @@ REPL 的[入口循环](../../src/cli/repl/mod.rs)协调以下模块：
 | `:debug planning [background\|relationships\|json]` | 查看规划摘要或指定子视图 |
 | `:debug drama [draw\|history\|json\|show <id>]` | 查看戏剧演进状态或单项详情 |
 | `:debug history [--limit <N>\|--all\|--turn <turn>]` | 查看回合历史（头部含关联 attempt 短 ID） |
-| `:debug attempts [--limit <N>\|--all] [--kind <turn\|options>] [--status <status>]` | 查看生成尝试记录（展示 `kind` 与 `cache_write` 汇总） |
-| `:debug attempt [id] [--turn <turn>] [--kind <turn\|options>] [--stage <filter>] [--input]` | 查看单次尝试详情（无参默认取最近一条 `turn` 尝试） |
+| `:debug attempts [--limit <N>\|--all] [--kind <turn\|options\|prewarm>] [--status <status>]` | 查看生成尝试记录（展示 `kind` 与 `cache_write` 汇总） |
+| `:debug attempt [id] [--turn <turn>] [--kind <turn\|options\|prewarm>] [--stage <filter>] [--input]` | 查看单次尝试详情（无参默认取最近一条 `turn` 尝试） |
 | `:help`、`:help <command>`、`:<command> --help` | 查看自动生成的命令帮助 |
 | `:quit` | 退出 |
+
+交互式预热的模型用量及输入可通过 `:debug attempt --kind prewarm --input` 查询。正文尝试中的 `*_prewarm_replay` 阶段记录采用的响应，阶段用量为零。已提交回合的用量汇总包含实际采用的预热调用。
 
 冒号命令使用 shell 风格的参数分词（空格分隔参数，支持单引号、双引号和反斜杠转义，如 `:export "my session.md"`、`:player '山田 太郎'`），但不执行变量展开、通配符、命令替换或 shell 命令。路径中的反斜杠可用单引号保留（如 `:export 'C:\notes\session.md'`），以 `-` 开头的参数用 `--` 分隔（如 `:export -- -notes.md`）。帮助信息写入标准输出，解析错误写入标准错误。
 

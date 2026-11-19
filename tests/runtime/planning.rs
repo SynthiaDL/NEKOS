@@ -535,3 +535,243 @@ async fn background_only_workflow_commits_without_drama_clients() {
     assert_eq!(input["phase"], "update");
     assert!(input["drama"]["state"]["directions"].is_null());
 }
+
+struct RecognitionBackend(EndpointClient);
+impl nekos_inference::Backend for RecognitionBackend {
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn model(&self) -> &str {
+        "prewarm-fixture"
+    }
+    fn identity(&self) -> String {
+        self.model().to_owned()
+    }
+    fn generate<'a>(
+        &'a self,
+        request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _: &'a nekos_inference::LogicalContext,
+        handle: Option<&'a str>,
+        events: &'a dyn nekos_inference::SessionEvents,
+        _: &'a nekos_inference::Delivery<'a>,
+    ) -> nekos_inference::BackendFuture<'a, nekos_inference::BackendResponse> {
+        use nekos_inference::types::StructuredClient;
+        Box::pin(async move {
+            let handle = handle.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
+            events.initialized(&handle).await?;
+            Ok(nekos_inference::BackendResponse {
+                physical_input_tokens: None,
+                response: None,
+                handle: Some(handle),
+                output: self.0.complete(request.request().clone()).await?,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
+    use nekos::components::planning::PlanningTask;
+    use nekos_contracts::persistence::{AttemptKind, AttemptStatus};
+    #[derive(Clone, Copy, PartialEq)]
+    enum Outcome {
+        Commit,
+        Discard,
+        SwitchSession,
+        Cancel,
+    }
+    for outcome in [
+        Outcome::Commit,
+        Outcome::Discard,
+        Outcome::SwitchSession,
+        Outcome::Cancel,
+    ] {
+        let adopt = outcome == Outcome::Commit;
+        let fixture = crate::common::RuntimeFixture::new();
+        let (directory, storage) = database().await;
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+            .await
+            .unwrap();
+        let fast = EndpointClient::default();
+        // Events can only return after Background starts in the adopting turn.
+        let slow = EndpointClient {
+            ready: Some(Arc::new(Barrier::new(2))),
+            ..Default::default()
+        };
+        let runtime = Arc::new(
+            fixture_runtime(
+                storage.clone(),
+                FakeWriter::successful(1),
+                FakeReviewClient::passing(1),
+                endpoint_prompts(&fixture),
+            )
+            .unwrap()
+            .with_fixture_recognition(Arc::new(nekos_inference::InferenceClient::new(
+                Arc::new(RecognitionBackend(fast.clone())),
+                Some(storage.clone()),
+            )))
+            .fixture_client(
+                [PlanningTask::Events, PlanningTask::Background],
+                Arc::new(slow.clone()),
+            ),
+        );
+        let worker = runtime
+            .prewarm_world_recognition(&session.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let prewarm_id = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if let Some(a) = storage.attempts(&session.id).await.unwrap().first()
+                    && storage.stages(&a.id).await.unwrap().len() == 2
+                {
+                    assert_eq!(a.kind, AttemptKind::Prewarm);
+                    break a.id.clone();
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            runtime
+                .prewarm_world_recognition(&session.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        if adopt {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                runtime.run_turn(&session.id, "继续", "adopt"),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let turn = storage
+                .attempts(&session.id)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|a| a.kind == AttemptKind::Turn)
+                .unwrap();
+            let db =
+                tokio_rusqlite::rusqlite::Connection::open(directory.path().join("world.sqlite3"))
+                    .unwrap();
+            let json: String = db
+                .query_row(
+                    "SELECT usage_json FROM turns WHERE request_id = 'adopt'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let usage: Vec<nekos_contracts::Usage> = serde_json::from_str(&json).unwrap();
+            let expected_tokens: u64 = storage
+                .stages(&prewarm_id)
+                .await
+                .unwrap()
+                .iter()
+                .chain(storage.stages(&turn.id).await.unwrap().iter())
+                .map(|stage| stage.usage.total_tokens)
+                .sum();
+            assert_eq!(
+                usage.iter().map(|u| u.total_tokens).sum::<u64>(),
+                expected_tokens
+            );
+            let replay: Vec<_> = storage
+                .stages(&turn.id)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|s| s.model == "prewarm")
+                .collect();
+            assert_eq!(replay.len(), 3);
+            assert!(
+                replay
+                    .iter()
+                    .all(|s| s.usage == nekos_contracts::Usage::ZERO)
+            );
+        } else if matches!(outcome, Outcome::Cancel | Outcome::SwitchSession) {
+            let target = if outcome == Outcome::SwitchSession {
+                create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+                    .await
+                    .unwrap()
+                    .id
+            } else {
+                session.id.clone()
+            };
+            let (signal, cancel) = tokio::sync::oneshot::channel();
+            signal.send(()).unwrap();
+            let error = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                runtime.run_turn_cancellable(
+                    &target,
+                    "继续",
+                    "cancel-adoption",
+                    &|_| {},
+                    Some(cancel),
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert!(error.is::<nekos::orchestrator::TurnCancelled>());
+            let attempts = storage.attempts(&target).await.unwrap();
+            assert!(
+                attempts
+                    .iter()
+                    .any(|a| a.kind == AttemptKind::Turn && a.status == AttemptStatus::Cancelled)
+            );
+        } else {
+            runtime.discard_prewarm();
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(5), worker)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(fast.calls.lock().unwrap().len(), 2);
+        assert_eq!(slow.calls.lock().unwrap().len(), if adopt { 2 } else { 0 });
+        let conversations = storage
+            .backend_conversations_for_session(&session.id)
+            .await
+            .unwrap();
+        assert_eq!(conversations.len(), 2);
+        let head = storage.boundary(&session.id).await.unwrap().head;
+        for conversation in conversations {
+            if adopt {
+                assert_eq!(
+                    conversation.state,
+                    nekos_inference::ConversationState::Clean
+                );
+                assert_eq!(conversation.authority.parent_turn_id, head);
+                assert!(conversation.authority.attempt_id.is_none());
+            } else {
+                assert_eq!(
+                    conversation.state,
+                    nekos_inference::ConversationState::Stale
+                );
+            }
+        }
+        let stages = storage.stages(&prewarm_id).await.unwrap();
+        assert_eq!(stages.len(), if adopt { 3 } else { 2 });
+        assert!(
+            stages.iter().all(|s| s.input.is_some()
+                && s.usage.cached_input_tokens == 5
+                && s.duration_ms == 7)
+        );
+        assert_eq!(
+            storage
+                .get_attempt(&prewarm_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            if adopt {
+                AttemptStatus::Completed
+            } else {
+                AttemptStatus::Cancelled
+            }
+        );
+    }
+}

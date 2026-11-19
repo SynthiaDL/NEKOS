@@ -119,10 +119,28 @@ fn planner<'a>(config: &'a CheckedPlanningConfig, session: &str) -> WorldPlannin
     .unwrap()
 }
 
+fn checked_constraints(
+    planner: &WorldPlanningSession,
+    bg: &Background<BackgroundChecked>,
+) -> Recognition<crate::components::planning::RecognitionChecked> {
+    planner
+        .check_recognition(
+            Recognition::new(RecognitionResult::InputConstraints(
+                crate::components::planning::InputConstraintsResult {
+                    required_actors: vec![],
+                    rejected_hook_ids: vec![],
+                    events_block_new_reason: None,
+                    relationships_block_new_reason: None,
+                },
+            )),
+            bg,
+        )
+        .unwrap()
+}
+
 fn result(config: &CheckedPlanningConfig) -> RelationshipsResult {
     let group = group(&config, PRIMARY_GROUP);
     RelationshipsResult {
-        block_new_reason: None,
         opportunities: vec![RelationshipOpportunity {
             group_id: group.id.clone(),
             candidates: vec![group.candidate_ids[0].clone()],
@@ -162,7 +180,7 @@ fn request_separates_recent_opportunity_from_realization_backlog() {
     assert_eq!(tasks.len(), 1, "relationships works without ordinary drama");
     assert_eq!(tasks[0].task, PlanningTask::Relationships);
     let input: serde_json::Value = serde_json::from_str(&tasks[0].request.input.text()).unwrap();
-    assert_eq!(input["current_input"], planner.input);
+    assert!(input.get("current_input").is_none());
     assert_eq!(tasks[0].committed_turns, [2, 3]);
     assert_eq!(
         input["drama"]["opportunity_turns"],
@@ -192,15 +210,12 @@ fn rejects_wrong_group_candidate_stale_stimulus_and_incomplete_realizations() {
     duplicate
         .realizations
         .push(duplicate.realizations[0].clone());
-    let mut blank_prohibition = result(&config);
-    blank_prohibition.block_new_reason = Some("  ".into());
     for invalid in [
         wrong_candidate,
         stale_stimulus,
         missing_turn,
         old_realization,
         duplicate,
-        blank_prohibition,
     ] {
         assert!(planner.prepare_relationships(invalid).is_err());
         assert_eq!(planner.state, original);
@@ -211,14 +226,15 @@ fn rejects_wrong_group_candidate_stale_stimulus_and_incomplete_realizations() {
 fn prohibition_field_is_required_on_schema_and_direct_decode_boundaries() {
     let config = config();
     let planner = planner(&config, "required-prohibition");
-    let task = &planner.recognition_tasks().unwrap()[0];
-    let missing = serde_json::json!({"opportunities":[],"realizations":[]});
+    let task = planner.input_constraints_task().unwrap().unwrap();
+    let missing = serde_json::json!({"required_actors":[],"rejected_hook_ids":[]});
     assert!(task.request.check_output(missing.clone()).is_err());
-    assert!(RecognitionResult::decode(PlanningTask::Relationships, missing.clone()).is_err());
+    assert!(RecognitionResult::decode(PlanningTask::InputConstraints, missing.clone()).is_err());
     let mut explicit = missing;
-    explicit["block_new_reason"] = serde_json::Value::Null;
+    explicit["events_block_new_reason"] = serde_json::Value::Null;
+    explicit["relationships_block_new_reason"] = serde_json::Value::Null;
     assert!(task.request.check_output(explicit.clone()).is_ok());
-    assert!(RecognitionResult::decode(PlanningTask::Relationships, explicit).is_ok());
+    assert!(RecognitionResult::decode(PlanningTask::InputConstraints, explicit).is_ok());
 }
 
 #[test]
@@ -234,9 +250,11 @@ fn checked_results_are_session_bound_and_finalize_is_once_and_required() {
         )
         .unwrap();
     let second_original = second.state.clone();
+    let second_bg = background(&second);
+    let constraints = checked_constraints(&second, &second_bg);
     assert!(
         second
-            .prepare_recognitions(background(&second), vec![checked])
+            .prepare_recognitions(second_bg, vec![checked, constraints])
             .is_err()
     );
     assert_eq!(second.state, second_original);
@@ -246,8 +264,25 @@ fn checked_results_are_session_bound_and_finalize_is_once_and_required() {
             &first_background,
         )
         .unwrap();
-    first
+    let error = first
         .prepare_recognitions(first_background, vec![checked])
+        .err()
+        .expect("relationships-only planning requires an explicit constraints result");
+    assert!(
+        error
+            .to_string()
+            .contains("missing input constraints result")
+    );
+    let first_background = background(&first);
+    let checked = first
+        .check_recognition(
+            Recognition::new(RecognitionResult::Relationships(result(&config))),
+            &first_background,
+        )
+        .unwrap();
+    let constraints = checked_constraints(&first, &first_background);
+    first
+        .prepare_recognitions(first_background, vec![checked, constraints])
         .unwrap()
         .apply(&mut first)
         .unwrap();
@@ -309,8 +344,9 @@ fn empty_or_newly_offscreen_opportunity_does_not_accumulate() {
                 &background,
             )
             .unwrap();
+        let constraints = checked_constraints(&planner, &background);
         planner
-            .prepare_recognitions(background, vec![checked])
+            .prepare_recognitions(background, vec![checked, constraints])
             .unwrap()
             .apply(&mut planner)
             .unwrap();
@@ -454,19 +490,23 @@ fn accept_with_ordinary_drama(
                 scenes: vec![],
             })
             .collect(),
-        required_actors: vec![],
         pending_requests: vec![],
     };
     let events = EventsResult {
         reviews: vec![],
         facts: crate::components::planning::drama::events::FactReview::default(),
-        block_new_reason: None,
     };
     let checked = [
         RecognitionResult::Relationships(relationships),
         RecognitionResult::Persona(persona),
         RecognitionResult::Interaction(interaction),
         RecognitionResult::Events(events),
+        RecognitionResult::InputConstraints(crate::components::planning::InputConstraintsResult {
+            required_actors: vec![],
+            events_block_new_reason: None,
+            relationships_block_new_reason: None,
+            rejected_hook_ids: vec![],
+        }),
     ]
     .into_iter()
     .map(|value| {
@@ -667,8 +707,9 @@ fn accept_relationships(
             &background,
         )
         .unwrap();
+    let constraints = checked_constraints(planner, &background);
     planner
-        .prepare_recognitions(background, vec![checked])
+        .prepare_recognitions(background, vec![checked, constraints])
         .unwrap()
         .apply(planner)
         .unwrap();

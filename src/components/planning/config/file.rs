@@ -192,8 +192,11 @@ fn planner(
         task.uses_planner_instructions()
             && (*task == PlanningTask::Background
                 || (*task == PlanningTask::Relationships && relationships.enabled)
+                || (*task == PlanningTask::InputConstraints
+                    && (relationships.enabled || drama_enabled))
                 || (drama_enabled
                     && *task != PlanningTask::Relationships
+                    && *task != PlanningTask::InputConstraints
                     && (*task != PlanningTask::Characterizations || characterizations_enabled)
                     && (*task != PlanningTask::ReactiveGate || designer.reactive_comedy.enabled)
                     && (*task != PlanningTask::EnvironmentGate || designer.environment.enabled)))

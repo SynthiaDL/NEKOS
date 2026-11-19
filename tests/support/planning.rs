@@ -93,13 +93,17 @@ pub fn advance_with_reactive_gate<T>(
         }),
         RecognitionResult::Interaction(nekos::components::planning::InteractionResult {
             activity_turns: assessment.activity_turns,
-            required_actors: assessment.required_actors,
             pending_requests: assessment.pending_requests,
         }),
         RecognitionResult::Events(nekos::components::planning::EventsResult {
             reviews: assessment.reviews,
             facts: assessment.facts,
-            block_new_reason: assessment.block_new_reason,
+        }),
+        RecognitionResult::InputConstraints(nekos::components::planning::InputConstraintsResult {
+            required_actors: assessment.required_actors,
+            events_block_new_reason: assessment.block_new_reason,
+            relationships_block_new_reason: None,
+            rejected_hook_ids: vec![],
         }),
     ];
     if let Some(gate) = gate {
@@ -150,6 +154,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 PlanningTask::Characterizations,
                 PlanningTask::ReactiveGate,
                 PlanningTask::EnvironmentGate,
+                PlanningTask::InputConstraints,
             ]
             .into_iter()
             .map(|task| (task, "fixture instructions".into()))
@@ -164,6 +169,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 (PlanningTask::Coupling, 8),
                 (PlanningTask::ReactiveGate, 4),
                 (PlanningTask::EnvironmentGate, 8),
+                (PlanningTask::InputConstraints, 4),
             ]
             .into_iter()
             .collect(),

@@ -2,8 +2,8 @@
 use super::products::PlannedWorld;
 use super::session::{RelationshipInputReady, RelationshipPending, WorldPlanningSession};
 use super::{
-    EventsResult, InteractionResult, PersonaResult, PlanningRequest, PlanningTask,
-    RecognitionResult, Result, WorldPlanningUpdate, invalid,
+    EventsResult, InputConstraintsResult, InteractionResult, PersonaResult, PlanningRequest,
+    PlanningTask, RecognitionResult, Result, WorldPlanningUpdate, invalid,
 };
 use crate::components::context::StoryContext;
 use crate::components::planning::drama::{DramaAdvanceContext, DramaState, InterventionAssessment};
@@ -53,6 +53,7 @@ pub(super) enum CheckedRecognition {
             >,
         >,
     },
+    InputConstraints(InputConstraintsResult),
 }
 impl Recognition {
     pub fn new(result: RecognitionResult) -> Self {
@@ -140,6 +141,7 @@ struct Recognitions {
     coupling: Option<crate::components::planning::drama::ActivityCoupling>,
     reactive_gate: Option<crate::components::planning::drama::events::ReactiveGateVerdict>,
     environment_gate: Option<crate::components::planning::drama::events::EnvironmentGateVerdict>,
+    input_constraints: Option<InputConstraintsResult>,
 }
 impl Recognitions {
     fn output(
@@ -178,6 +180,9 @@ impl Recognitions {
         let events = self
             .events
             .ok_or_else(|| invalid("missing events result"))?;
+        let constraints = self
+            .input_constraints
+            .ok_or_else(|| invalid("missing input constraints result"))?;
         Ok((
             WorldPlanningUpdate {
                 background,
@@ -185,11 +190,11 @@ impl Recognitions {
                 drama: Some(InterventionAssessment {
                     eligibility: persona.eligibility,
                     activity_turns: interaction.activity_turns,
-                    required_actors: interaction.required_actors,
+                    required_actors: constraints.required_actors,
                     pending_requests: interaction.pending_requests,
                     reviews: events.reviews,
                     facts: events.facts,
-                    block_new_reason: events.block_new_reason,
+                    block_new_reason: constraints.events_block_new_reason,
                 }),
             },
             self.coupling,
@@ -383,17 +388,52 @@ impl WorldPlanningSession<'_> {
                     &committed,
                     &characters,
                 )?;
-                crate::components::planning::drama::validate::validate_required_actors(
-                    &value.required_actors,
-                    &self.characters,
-                    player,
-                )?;
                 for request in &value.pending_requests {
                     request.validate(&self.characters, committed.last().map_or(0, |(n, _)| *n))?;
                 }
                 CheckedRecognition::Interaction { value, activities }
             }
             RecognitionResult::Events(value) => self.prepare_events(value, &background.value)?,
+            RecognitionResult::InputConstraints(value) => {
+                crate::components::planning::drama::validate::validate_required_actors(
+                    &value.required_actors,
+                    &self.characters,
+                    player,
+                )?;
+                if value
+                    .events_block_new_reason
+                    .as_ref()
+                    .is_some_and(|r| r.trim().is_empty())
+                {
+                    return Err(invalid("empty block reason"));
+                }
+                if value
+                    .relationships_block_new_reason
+                    .as_ref()
+                    .is_some_and(|r| r.trim().is_empty())
+                {
+                    return Err(invalid("relationship prohibition reason must not be empty"));
+                }
+                if let Some(state) = state {
+                    let mut seen_hooks = BTreeSet::new();
+                    for id in &value.rejected_hook_ids {
+                        if !seen_hooks.insert(id)
+                            || !state
+                                .creative
+                                .hooks
+                                .iter()
+                                .any(|h| &h.id == id && h.status.is_open())
+                        {
+                            return Err(invalid(
+                                "rejected hook id must uniquely reference an open hook",
+                            ));
+                        }
+                    }
+                } else if !value.rejected_hook_ids.is_empty() {
+                    return Err(invalid("rejected hooks require drama state"));
+                }
+                CheckedRecognition::InputConstraints(value)
+            }
         };
         Ok(Recognition {
             state: RecognitionChecked {
@@ -411,13 +451,6 @@ impl WorldPlanningSession<'_> {
             return Err(invalid(
                 "disabled relationships must not return recognition",
             ));
-        }
-        if value
-            .block_new_reason
-            .as_ref()
-            .is_some_and(|reason| reason.trim().is_empty())
-        {
-            return Err(invalid("relationship prohibition reason must not be empty"));
         }
         let recent: BTreeSet<_> = self
             .recent_turns(PlanningTask::Relationships)
@@ -527,7 +560,7 @@ impl WorldPlanningSession<'_> {
         Ok(CheckedRecognition::Relationships {
             input: RelationshipInputReady {
                 opportunities,
-                block_new_reason: value.block_new_reason,
+                block_new_reason: None,
             },
             observations,
             through,
@@ -561,13 +594,6 @@ impl WorldPlanningSession<'_> {
             event_designer.environment.cooldown_turns,
             event_designer.environment.dedup_window,
         )?;
-        if value
-            .block_new_reason
-            .as_ref()
-            .is_some_and(|r| r.trim().is_empty())
-        {
-            return Err(invalid("empty block reason"));
-        }
         if value.reviews.len() != state.directions().count()
             || state.directions().any(|d| {
                 value
@@ -699,14 +725,39 @@ impl WorldPlanningSession<'_> {
                     reviews = changes;
                     batch.events.replace(value).is_some()
                 }
+                CheckedRecognition::InputConstraints(value) => {
+                    batch.input_constraints.replace(value).is_some()
+                }
             };
             if duplicate {
                 return Err(invalid("duplicate recognition component"));
             }
         }
-        let relationships = batch.relationships.take();
+        let mut relationships = batch.relationships.take();
         if self.relationships.enabled && relationships.is_none() {
             return Err(invalid("missing relationship recognition"));
+        }
+        if let Some(rel) = relationships.as_mut() {
+            let constraints = batch
+                .input_constraints
+                .as_ref()
+                .ok_or_else(|| invalid("missing input constraints result"))?;
+            rel.block_new_reason
+                .clone_from(&constraints.relationships_block_new_reason);
+        }
+        if let (Some(drama), Some(constraints)) =
+            (next.drama.as_mut(), batch.input_constraints.as_ref())
+            && !constraints.rejected_hook_ids.is_empty()
+        {
+            for hook in &mut drama.creative.hooks {
+                if constraints.rejected_hook_ids.contains(&hook.id)
+                    && hook.status == crate::components::planning::drama::events::HookStatus::Ready
+                {
+                    hook.status =
+                        crate::components::planning::drama::events::HookStatus::Established;
+                    hook.ready_since = None;
+                }
+            }
         }
         let reactive_gate = batch.reactive_gate.take();
         let environment_gate = batch.environment_gate.take();
@@ -807,14 +858,20 @@ impl WorldPlanningSession<'_> {
             }));
             values.push(RecognitionResult::Interaction(InteractionResult {
                 activity_turns: a.activity_turns,
-                required_actors: a.required_actors,
                 pending_requests: a.pending_requests,
             }));
             values.push(RecognitionResult::Events(EventsResult {
                 facts: a.facts,
                 reviews: a.reviews,
-                block_new_reason: a.block_new_reason,
             }));
+            values.push(RecognitionResult::InputConstraints(
+                InputConstraintsResult {
+                    required_actors: a.required_actors,
+                    events_block_new_reason: a.block_new_reason,
+                    relationships_block_new_reason: None,
+                    rejected_hook_ids: Vec::new(),
+                },
+            ));
         } else if !value.appearances.is_empty() {
             return Err(invalid("appearances require drama assessment"));
         }

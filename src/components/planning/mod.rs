@@ -16,9 +16,9 @@ pub use planner::{
 };
 pub use recognition::{CharacterizationTemplate, DrawCharacterizations, DrawChecked, DrawVerdicts};
 pub use tasks::{
-    CharacterizationsResult, EventsResult, InteractionResult, PersonaResult, PlanningRequest,
-    PlanningTask, RecognitionResult, RelationshipEvidence, RelationshipOpportunity,
-    RelationshipRealization, RelationshipsResult,
+    CharacterizationsResult, EventsResult, InputConstraintsResult, InteractionResult,
+    PersonaResult, PlanningRequest, PlanningTask, RecognitionResult, RelationshipEvidence,
+    RelationshipOpportunity, RelationshipRealization, RelationshipsResult,
 };
 
 pub mod designer;

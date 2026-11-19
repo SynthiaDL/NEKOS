@@ -83,6 +83,7 @@ pub trait PlanningFixture: Sized {
             }),
             client,
         )
+        .fixture_client([InputConstraints], std::sync::Arc::new(UnconstrainedInput))
     }
     fn with_fixture_background(
         self,
@@ -284,6 +285,31 @@ pub fn checked_planning(
     }
 }
 
+struct UnconstrainedInput;
+impl nekos_inference::types::StructuredClient for UnconstrainedInput {
+    fn model_name(&self) -> &'static str {
+        "unconstrained-input-fixture"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn complete(
+        &self,
+        request: nekos_inference::types::StructuredRequest,
+    ) -> nekos_inference::BackendFuture<'_, nekos_inference::types::ModelOutput<serde_json::Value>>
+    {
+        Box::pin(async move {
+            assert_eq!(request.name, PlanningTask::InputConstraints.label());
+            Ok(nekos_inference::types::ModelOutput {
+                value: serde_json::json!({"required_actors":[], "rejected_hook_ids":[], "events_block_new_reason":null, "relationships_block_new_reason":null}),
+                usage: nekos_contracts::Usage::ZERO,
+                metrics: Default::default(),
+                input: None,
+                context: (),
+            })
+        })
+    }
+}
 struct UnusedPlanningClient;
 impl nekos_inference::types::StructuredClient for UnusedPlanningClient {
     fn model_name(&self) -> &'static str {

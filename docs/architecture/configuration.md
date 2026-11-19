@@ -40,7 +40,7 @@ CLI 仅接收配置文件路径，不再提供旧的 Writer、Corrector、Planne
 
 `AuditId` 在解析时拒绝空串或纯空白，保留其余文本原值；审校列表拒绝重复 ID，启动装配要求审校 ID 与客户端表键完全匹配。内部客户端映射使用 `BTreeMap<AuditId, …>`，仅在日志、lane 与反馈文本边界转换为字符串。`PlanningTask` 同时唯一标识规划能力及其单份客户端绑定，规划映射按任务枚举索引。
 
-`planning` 下分别配置 `background`、`persona`、`interaction`、`events`、`reactive_gate`、`environment_gate`、`characterizations`、`relationships`、`coupling`、`setups`、`comedy`、`payoff`、`comedy_review`、`comedy_revision`、`reactive_comedy`、`comedy_escalation` 和 `environment_design`。各任务相互独立，修改任一绑定不影响其他任务。
+`planning` 下分别配置 `background`、`persona`、`interaction`、`events`、`reactive_gate`、`environment_gate`、`input_constraints`、`characterizations`、`relationships`、`coupling`、`setups`、`comedy`、`payoff`、`comedy_review`、`comedy_revision`、`reactive_comedy`、`comedy_escalation` 和 `environment_design`。各任务相互独立，修改任一绑定不影响其他任务。
 
 `ClientConfig` 表示未校验的客户端设置，私有持有模型名与 `BackendSettings`，提供只读 getter、显式构造、拆解及修改入口。`PreparedClient` 表示已校验并完成 transport 构造的客户端，仅提供只读访问与通用客户端装配入口；需要修改时通过 `into_config()` 转回 `ClientConfig`，修改后须重新准备。各后端变体携带各自适用的选项：
 

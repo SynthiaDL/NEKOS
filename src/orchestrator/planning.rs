@@ -6,14 +6,14 @@ use crate::components::planning::PlanningRequest;
 use crate::components::planning::PlanningTask;
 use crate::components::planning::WorldPlanningSession;
 use crate::components::planning::persistence as planning_storage;
-use crate::components::planning::prepared::CallEvent;
-use crate::components::planning::prepared::OutputOrigin;
-use crate::components::planning::prepared::PlanningCallExecutor;
+use crate::components::planning::prepared::{CallEvent, OutputOrigin, PlanningCallExecutor};
 use crate::components::planning::recognition::Recognizing;
 use nekos_inference::types::ModelMetrics;
 use nekos_inference::types::StructuredClient;
 use nekos_storage::Storage;
 mod creative;
+
+use super::prewarm::PrewarmOutputs;
 
 pub(super) struct PlanningPipeline<'a, P> {
     pub(super) storage: &'a Storage,
@@ -46,6 +46,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         input: &str,
         root_session_id: &str,
         trace: &mut AttemptTrace<'_>,
+        prewarmed: PrewarmOutputs,
     ) -> Result<(StoryContext, Option<PlannedWorld>)> {
         let Some(planning_config) = self.config else {
             return Ok((context, None));
@@ -67,7 +68,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             results,
             deferred,
         } = self
-            .recognize_world(&planner, planner.context(), trace)
+            .recognize_world(&planner, planner.context(), trace, prewarmed)
             .await?;
         planner
             .prepare_recognitions(background, results)?
@@ -123,6 +124,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         planner: &WorldPlanningSession<'_>,
         context: &StoryContext,
         trace: &mut AttemptTrace<'_>,
+        mut prewarmed: PrewarmOutputs,
     ) -> Result<RecognizedWorld> {
         let attempt_id = trace.attempt_id().to_owned();
         let request_id = trace.request_id().to_owned();
@@ -139,6 +141,9 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         if let Some(task) = planner.environment_gate_task()? {
             tasks.push(task);
         }
+        if let Some(task) = planner.input_constraints_task()? {
+            tasks.push(task);
+        }
         for task in &mut tasks {
             task.bind(context, &attempt_id, &request_id)?;
         }
@@ -153,11 +158,19 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             self.record_events(&background_task, events, trace).await?;
             result
         };
-        let recognition = futures::future::join_all(
-            tasks
-                .iter()
-                .map(|task| async { self.call(task).start(task).await }),
-        );
+        let recognition = futures::future::join_all(tasks.iter().map(|task| {
+            let cached = prewarmed
+                .remove(&task.task)
+                .filter(|entry| entry.input == task.request.input.text());
+            async move {
+                match cached {
+                    Some(entry) => entry.result.await.map_err(|_| {
+                        anyhow::anyhow!("prewarm worker stopped before reporting its result")
+                    })?,
+                    None => self.call(task).start(task).await,
+                }
+            }
+        }));
         let (background, raw) = tokio::join!(background, recognition);
         let background = match background {
             Ok(value) => value,
@@ -227,6 +240,10 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
                     let (backend, model) = match origin {
                         OutputOrigin::Model => (client.backend_name(), client.model_name()),
                         OutputOrigin::PreparedReplay => ("local", "prepared_cache"),
+                        OutputOrigin::PrewarmReplay => {
+                            trace.record_prewarmed_stage(&label, output).await?;
+                            continue;
+                        }
                     };
                     trace
                         .record_model_stage(&label, backend, model, &output)

@@ -749,8 +749,10 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         let kind_filter = parse_attempt_kind(kind.as_deref())?;
         let session_id = self.session_id()?;
         let attempt = if let Some(turn_sel) = turn {
-            if kind_filter == Some(AttemptKind::Options) {
-                anyhow::bail!("--turn 与 --kind options 不能同时使用");
+            if let Some(kind) = kind_filter
+                && kind != AttemptKind::Turn
+            {
+                anyhow::bail!("--turn 与 --kind {kind} 不能同时使用");
             }
             let transcript =
                 context_storage::transcript(self.runtime.storage(), session_id).await?;
@@ -788,6 +790,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                             "当前会话暂无正文生成尝试（可使用 --kind options 查看选项尝试）"
                         )
                     }
+                    AttemptKind::Prewarm => anyhow::anyhow!("当前会话暂无预热尝试"),
                     AttemptKind::Options => anyhow::anyhow!("当前会话暂无建议选项生成尝试"),
                 })?
         };
@@ -869,12 +872,12 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
 }
 
 fn parse_attempt_kind(raw: Option<&str>) -> Result<Option<AttemptKind>> {
-    match raw {
-        None => Ok(None),
-        Some("turn") => Ok(Some(AttemptKind::Turn)),
-        Some("options") => Ok(Some(AttemptKind::Options)),
-        Some(other) => anyhow::bail!("无效的类型过滤参数: {other}（有效取值: turn, options）"),
-    }
+    raw.map(|value| {
+        value.parse().map_err(|_| {
+            anyhow::anyhow!("无效的类型过滤参数: {value}（有效取值: turn, options, prewarm）")
+        })
+    })
+    .transpose()
 }
 
 async fn discover_scenes(

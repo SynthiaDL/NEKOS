@@ -21,7 +21,12 @@ pub(super) fn run(
         let player_character = prepared.player_character().clone();
         let runtime = Orchestrator::from_startup(storage, prepared)?;
         let scenes_dir = config_dir.join("scenes");
-        Box::pin(super::repl::run(&runtime, &player_character, scenes_dir)).await
+        Box::pin(super::repl::run(
+            std::sync::Arc::new(runtime),
+            &player_character,
+            scenes_dir,
+        ))
+        .await
     })
 }
 

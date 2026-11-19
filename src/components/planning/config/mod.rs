@@ -30,6 +30,10 @@ pub fn planning_enabled(
     if task == PlanningTask::Relationships {
         return planner.is_some_and(|p| p.relationships.enabled);
     }
+    if task == PlanningTask::InputConstraints {
+        return planner.is_some_and(|p| p.relationships.enabled)
+            || drama.is_some_and(|d| *d.enabled());
+    }
     let Some(d) = drama.filter(|d| *d.enabled()) else {
         return false;
     };

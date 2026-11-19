@@ -51,6 +51,26 @@ impl<'a> AttemptTrace<'a> {
         Ok(())
     }
 
+    /// The prewarm attempt owns the model stage. Its adopter owns the committed turn cost.
+    pub(super) async fn record_prewarmed_stage<T: serde::Serialize>(
+        &mut self,
+        stage: &str,
+        output: ModelOutput<T>,
+    ) -> Result<()> {
+        self.persist_stage(
+            stage,
+            "local",
+            "prewarm",
+            output.input,
+            serde_json::to_string_pretty(&output.value)?,
+            Usage::ZERO,
+            ModelMetrics::default(),
+        )
+        .await?;
+        self.usage.push(output.usage);
+        Ok(())
+    }
+
     /// Diagnostic events have no billable model usage.
     pub(super) async fn record_stage(
         &mut self,

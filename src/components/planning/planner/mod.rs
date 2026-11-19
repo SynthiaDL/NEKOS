@@ -4,6 +4,7 @@ use crate::Error;
 use crate::Result;
 use crate::components::error::Error as ComponentError;
 use crate::components::planning::tasks::EventsResult;
+use crate::components::planning::tasks::InputConstraintsResult;
 use crate::components::planning::tasks::InteractionResult;
 use crate::components::planning::tasks::PersonaResult;
 use crate::components::planning::tasks::PlanningRequest;

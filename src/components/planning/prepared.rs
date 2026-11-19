@@ -16,6 +16,7 @@ use serde_json::Value;
 pub(crate) enum OutputOrigin {
     Model,
     PreparedReplay,
+    PrewarmReplay,
 }
 pub(crate) enum CallEvent {
     Output {
@@ -122,6 +123,7 @@ impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
                 label: if decoded.is_ok() {
                     match origin {
                         OutputOrigin::Model => request.name.clone(),
+                        OutputOrigin::PrewarmReplay => format!("{}_prewarm_replay", request.name),
                         OutputOrigin::PreparedReplay => format!("{}_replay", request.name),
                     }
                 } else {

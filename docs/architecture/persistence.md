@@ -67,10 +67,10 @@ Narrative v1 迁移至 v2 时会移除已退役的内嵌 options；已有 v2 中
 
 内部 Rust 名称与存档字段映射如下：`appearances_through_turn` 序列化为 `appearances_through`，activities 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`setup_attempted_event_ids` 为 `setup_attempted`。`CreativeState.selected_payoff` 在内存中以 `SelectedPayoff` 同时保存 hook ID 与 opening，文件仍编码为 `selected_payoff` 和 `payoff_opening`（两者只出现一项时拒绝解码）。`Direction.core`（`direction`）、`Replacement.direction_id`（`direction_id`）、`SceneRecord.initial_time`（`scenes.initial_time`）及 `GenerationStage.backend`（`generation_stages.backend`）均已与存档及 SQL 字段一致。
 
-生成尝试在内存中通过正交的 `kind: AttemptKind::{Turn, Options}`、`status: AttemptStatus::{Running, Completed, Duplicate, Failed { error }, Cancelled}` 以及 `linked_turn_id: Option<String>` 表示，SQL 与 JSON 对应 `kind`、`status`、`error`、`linked_turn_id`。约束如下：
+生成尝试在内存中通过正交的 `kind: AttemptKind::{Turn, Options, Prewarm}`、`status: AttemptStatus::{Running, Completed, Duplicate, Failed { error }, Cancelled}` 以及 `linked_turn_id: Option<String>` 表示，SQL 与 JSON 对应 `kind`、`status`、`error`、`linked_turn_id`。约束如下：
 
 - `AttemptKind::Turn`：`completed` / `duplicate` 要求非空 `linked_turn_id`，`running` / `failed` / `cancelled` 要求 `linked_turn_id == None`。
-- `AttemptKind::Options`：所有允许状态（`running` / `completed` / `failed` / `cancelled`）均要求 `linked_turn_id == None` 且拒绝 `duplicate`，完成更新使用 `WHERE id = ?1 AND kind = 'options' AND linked_turn_id IS NULL`。
+- `AttemptKind::Options` 与 `AttemptKind::Prewarm`：所有允许状态（`running` / `completed` / `failed` / `cancelled`）均要求 `linked_turn_id == None` 且拒绝 `duplicate`，完成更新使用 `WHERE id = ?1 AND kind IN ('options','prewarm') AND linked_turn_id IS NULL`。
 - 边界校验：未知状态或类型、失败却缺少错误、非失败却附带错误均拒绝；失败与取消写入遵循 `WHERE id = ?1 AND linked_turn_id IS NULL`，不会覆盖已关联回合的提交记录。
 
 `GenerationAttempt` 读取秒级时间戳 `created_at` 与 `finished_at`，供 CLI 展示耗时与启动时间。Session 的分支来源使用 `Option<ForkOrigin { session_id, head }>`；`head` 可为空以支持从首回合前分支，但无父 session 时不可携带父回合。UUIDv7 统一取末 8 位随机十六进制字符作为交互短 ID。

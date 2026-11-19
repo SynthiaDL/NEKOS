@@ -108,10 +108,8 @@ fn parallel_schemas_omit_redundant_evidence_text() {
     assert!(background.schema["properties"].get("drama").is_none());
     for task in planner.recognition_tasks().unwrap() {
         if task.task == nekos::components::planning::PlanningTask::Events {
-            let mut output = serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null},"block_new_reason":null});
+            let output = serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null}});
             jsonschema::validate(&task.request.schema, &output).unwrap();
-            output.as_object_mut().unwrap().remove("block_new_reason");
-            assert!(jsonschema::validate(&task.request.schema, &output).is_err());
         }
         let properties = task.request.schema["properties"].as_object().unwrap();
         let required = task.request.schema["required"].as_array().unwrap();
@@ -142,8 +140,7 @@ fn parallel_schemas_omit_redundant_evidence_text() {
             }
         }
         if task.task == nekos::components::planning::PlanningTask::Interaction {
-            let valid =
-                serde_json::json!({"activity_turns":[],"required_actors":[],"pending_requests":[]});
+            let valid = serde_json::json!({"activity_turns":[],"pending_requests":[]});
             jsonschema::validate(&task.request.schema, &valid).unwrap();
             let mut missing = valid;
             missing.as_object_mut().unwrap().remove("activity_turns");

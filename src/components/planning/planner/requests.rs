@@ -1,7 +1,7 @@
 //! Each function selects typed business inputs before rendering a transport request.
 use super::{
-    EventsResult, InteractionResult, PersonaResult, PlanningRequest, PlanningTask, Result,
-    StructuredRequest, WorldPlanningSession, invalid,
+    EventsResult, InputConstraintsResult, InteractionResult, PersonaResult, PlanningRequest,
+    PlanningTask, Result, StructuredRequest, WorldPlanningSession, invalid,
 };
 use crate::components::context::TranscriptTurn;
 use crate::components::planning::characterization::Candidate;
@@ -230,6 +230,23 @@ struct EnvironmentGateInput<'a> {
     scene: &'a str,
     committed_turns: Vec<CommittedTurn<'a>>,
     current_input: &'a str,
+}
+#[derive(Serialize)]
+struct PendingHookView<'a> {
+    id: &'a str,
+    status: crate::components::planning::drama::events::HookStatus,
+    detail: &'a str,
+}
+#[derive(Serialize)]
+struct InputConstraintsInput<'a> {
+    scene: &'a str,
+    committed_time: &'a str,
+    player_character: &'a str,
+    characters: &'a [String],
+    foreground: &'a [String],
+    committed_turns: Vec<CommittedTurn<'a>>,
+    current_input: &'a str,
+    pending_hooks: Vec<PendingHookView<'a>>,
 }
 /// The committed evidence and world projections needed after the draw, captured by value.
 pub(crate) struct CharacterizationSnapshot {
@@ -484,6 +501,58 @@ impl WorldPlanningSession<'_> {
         )?;
         Ok(Some(request))
     }
+    pub fn input_constraints_task(&self) -> Result<Option<PlanningRequest>> {
+        if !self.drama_enabled() && !self.relationships.enabled {
+            return Ok(None);
+        }
+        let turns = self.recent_turns(PlanningTask::InputConstraints);
+        let committed_turns = self
+            .context()
+            .transcript
+            .iter()
+            .filter(|t| turns.contains(&t.turn.turn_sequence))
+            .map(CommittedTurn::from)
+            .collect();
+        let pending_hooks = if self.drama_enabled() {
+            self.state()
+                .drama
+                .as_ref()
+                .map(|d| {
+                    d.creative
+                        .hooks
+                        .iter()
+                        .filter(|h| h.status.is_open())
+                        .map(|h| PendingHookView {
+                            id: &h.id,
+                            status: h.status,
+                            detail: &h.proposal.detail,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let request = Self::request_for::<_, InputConstraintsResult>(
+            PlanningTask::InputConstraints,
+            &self.instructions[&PlanningTask::InputConstraints],
+            &InputConstraintsInput {
+                scene: &self.context().scene_context,
+                committed_time: &self.context().current_time,
+                player_character: &self.context().session.player_character,
+                characters: self.characters(),
+                foreground: &self.state().background.foreground,
+                committed_turns,
+                current_input: self.input(),
+                pending_hooks,
+            },
+        )?;
+        Ok(Some(PlanningRequest {
+            task: PlanningTask::InputConstraints,
+            committed_turns: turns,
+            request,
+        }))
+    }
     fn recognition_request<D: Serialize, O: schemars::JsonSchema>(
         &self,
         task: PlanningTask,
@@ -507,12 +576,8 @@ impl WorldPlanningSession<'_> {
         rules: &str,
         schema: serde_json::Value,
     ) -> Result<PlanningRequest> {
-        let include_input = !matches!(
-            task,
-            PlanningTask::Persona | PlanningTask::Characterizations
-        );
         let input = RecognitionInput {
-            common: self.common(task.label(), drama, &turns, include_input),
+            common: self.common(task.label(), drama, &turns, false),
             foreground: &self.state().background.foreground,
         };
         Ok(PlanningRequest {

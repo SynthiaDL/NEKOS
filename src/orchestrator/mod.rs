@@ -8,6 +8,7 @@ use crate::config::Error as ConfigError;
 use nekos_storage::Error as StorageError;
 mod clients;
 mod planning;
+mod prewarm;
 pub use clients::Clients;
 mod trace;
 mod turn_narrative;
@@ -79,6 +80,7 @@ pub struct Orchestrator<W, R, P> {
     revision_writer: CheckedWritingConfig,
     review: CheckedReviewConfig,
     options: CheckedOptionsConfig,
+    prewarm: std::sync::Mutex<Option<prewarm::PrewarmedRecognitions>>,
 }
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
@@ -191,6 +193,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             revision_writer,
             review,
             options,
+            prewarm: std::sync::Mutex::new(None),
         }
     }
     pub fn planner_enabled(&self) -> bool {
@@ -202,8 +205,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         task: crate::components::planning::PlanningTask,
         client: P,
     ) -> Self {
+        self.discard_prewarm();
         self.clients.planning.insert(task, client);
         self
+    }
+
+    pub fn discard_prewarm(&self) {
+        self.prewarm.lock().expect("prewarm mutex poisoned").take();
     }
 
     /// Run a caller-identified request; reuse its ID within the session for retries.
@@ -250,8 +258,15 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 )
                 .await?;
             }
-            let backend_session_reuse_lease =
-                nekos_inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
+            let prewarm = {
+                let mut cache = self.prewarm.lock().expect("prewarm mutex poisoned");
+                cache.take().filter(|entry| entry.boundary == initial_context.session.boundary())
+            };
+            let shared_lease = prewarm.as_ref().and_then(|entry| entry.lease.as_ref()?.upgrade());
+            let backend_session_reuse_lease = match shared_lease {
+                Some(lease) => Some(lease),
+                None => nekos_inference::lock_session_reuse(&self.inference_runtimes(), session_id).await.map(std::sync::Arc::new),
+            };
             let backend_session_reuse_lock = if let Some(guard) = backend_session_reuse_lease {
                 if let Some(existing) =
                     turn_storage::completed_by_request(&self.storage, session_id, request_id)
@@ -297,12 +312,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
             let root_session_id = self.storage.root_session_id(&context.session.id).await?;
 
+            let (prewarmed, lifecycle) = prewarm.map(|entry| (entry.outputs, Some(entry.lifecycle))).unwrap_or_default();
             let model_future = Box::pin(self.generate_turn_models(
                 &context,
                 input,
                 request_id,
                 &root_session_id,
-                &attempt_id,
+                prewarmed,
                 progress,
                 &mut trace,
             ));
@@ -336,6 +352,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     backend_session_cleanup
                         .finish(AttemptCompletion::Aborted)
                         .await;
+                    if let Some(lifecycle) = lifecycle { lifecycle.finish(None).await; }
                     if let Err(record_error) = self.storage.cancel_attempt(&attempt_id).await {
                         tracing::error!(%attempt_id, error = %record_error, "failed to persist cancelled attempt");
                     }
@@ -376,6 +393,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                         tracing::error!(%attempt_id, error = %record_error, "failed to persist generation failure");
                     }
                 }
+            }
+            if let Some(lifecycle) = lifecycle {
+                lifecycle.finish(result.as_ref().ok().and_then(|(_, turn)| turn.as_deref())).await;
             }
             drop(backend_session_reuse_lock);
             result.map(|(turn, _)| turn)
@@ -591,7 +611,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             options: option_set.options,
         };
         options_storage::save_options(&self.storage, &boundary, &stored).await?;
-        self.storage.complete_options_attempt(attempt_id).await?;
+        self.storage.complete_read_only_attempt(attempt_id).await?;
         Ok(stored)
     }
 
@@ -602,7 +622,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         input: &str,
         request_id: &str,
         root_session_id: &str,
-        _attempt_id: &str,
+        prewarmed: prewarm::PrewarmOutputs,
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         trace: &mut AttemptTrace<'_>,
     ) -> Result<GeneratedTurnArtifacts> {
@@ -612,8 +632,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             clients: &self.clients.planning,
             progress,
         };
-        let (context, plan) =
-            Box::pin(planning.plan_world(context.clone(), input, root_session_id, trace)).await?;
+        let (context, plan) = Box::pin(planning.plan_world(
+            context.clone(),
+            input,
+            root_session_id,
+            trace,
+            prewarmed,
+        ))
+        .await?;
         let narrative = TurnNarrativePipeline {
             storage: &self.storage,
             draft_client: &self.clients.draft,

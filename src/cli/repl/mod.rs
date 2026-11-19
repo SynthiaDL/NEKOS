@@ -1,4 +1,5 @@
 //! Wire input, command execution and presentation together.
+use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use nekos::Result;
 use nekos::orchestrator::Orchestrator;
 use nekos_inference::types::StructuredClient;
@@ -12,13 +13,40 @@ pub(super) mod selector;
 mod terminal;
 
 pub async fn run<
-    W: StructuredClient,
-    C: StructuredClient,
-    P: nekos_inference::types::StructuredClient,
+    W: StructuredClient + 'static,
+    C: StructuredClient + 'static,
+    P: nekos_inference::types::StructuredClient + 'static,
 >(
-    runtime: &Orchestrator<W, C, P>,
+    runtime: std::sync::Arc<Orchestrator<W, C, P>>,
     player_character: &str,
     scenes_dir: std::path::PathBuf,
+) -> Result<std::process::ExitCode> {
+    let mut workers = FuturesUnordered::new();
+    let outcome = run_loop(&runtime, player_character, scenes_dir, &mut workers).await;
+    runtime.discard_prewarm();
+    while let Some(result) = workers.next().await {
+        report_worker(result);
+    }
+    outcome
+}
+
+fn report_worker(result: std::result::Result<Result<()>, tokio::task::JoinError>) {
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "prewarm worker failed"),
+        Err(error) => tracing::warn!(%error, "prewarm worker stopped"),
+    }
+}
+
+async fn run_loop<
+    W: StructuredClient + 'static,
+    C: StructuredClient + 'static,
+    P: StructuredClient + 'static,
+>(
+    runtime: &std::sync::Arc<Orchestrator<W, C, P>>,
+    player_character: &str,
+    scenes_dir: std::path::PathBuf,
+    workers: &mut FuturesUnordered<tokio::task::JoinHandle<Result<()>>>,
 ) -> Result<std::process::ExitCode> {
     let mut terminal = terminal::Terminal::new()?;
     let mut executor = execute::Executor::new(runtime, player_character, scenes_dir)
@@ -27,11 +55,32 @@ pub async fn run<
     let initial_echo = executor.initial_echo().await;
     terminal::Terminal::banner(initial_echo.as_ref())?;
     loop {
+        while let Some(Some(result)) = workers.next().now_or_never() {
+            report_worker(result);
+        }
         terminal.update_completions(
             executor.available_scene_ids().await,
             executor.available_session_ids().await,
         );
-        let Some(line) = terminal.read_line(executor.current_session_id())? else {
+        let (returned_terminal, line_result) = if terminal.is_interactive()
+            && let Some(session_id) = executor.current_session_id().map(str::to_owned)
+        {
+            match runtime.prewarm_world_recognition(&session_id).await {
+                Ok(Some(worker)) => workers.push(worker),
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%error, "recognition prewarm unavailable"),
+            }
+            tokio::task::spawn_blocking(move || {
+                let res = terminal.read_line(Some(&session_id));
+                (terminal, res)
+            })
+            .await?
+        } else {
+            let res = terminal.read_line(executor.current_session_id());
+            (terminal, res)
+        };
+        terminal = returned_terminal;
+        let Some(line) = line_result? else {
             break;
         };
         let input = line.trim();

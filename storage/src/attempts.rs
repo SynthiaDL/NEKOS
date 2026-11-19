@@ -100,7 +100,7 @@ impl Storage {
         Ok(())
     }
 
-    pub async fn complete_options_attempt(&self, attempt_id: &str) -> Result<()> {
+    pub async fn complete_read_only_attempt(&self, attempt_id: &str) -> Result<()> {
         let attempt_id = attempt_id.to_owned();
         self.connection
             .call(move |db| {
@@ -108,7 +108,7 @@ impl Storage {
                 tx.execute(
                     "UPDATE generation_attempts
                      SET status = 'completed', error = NULL, finished_at = unixepoch()
-                     WHERE id = ?1 AND kind = 'options' AND linked_turn_id IS NULL",
+                     WHERE id = ?1 AND kind IN ('options','prewarm') AND linked_turn_id IS NULL",
                     rusqlite::params![attempt_id],
                 )?;
                 tx.commit()?;
@@ -492,14 +492,14 @@ mod tests {
             })
             .await
             .unwrap();
-        storage.complete_options_attempt("opt-1").await.unwrap();
+        storage.complete_read_only_attempt("opt-1").await.unwrap();
         let opt = storage.get_attempt("opt-1").await.unwrap().unwrap();
         assert_eq!(opt.kind, AttemptKind::Options);
         assert_eq!(opt.status, AttemptStatus::Completed);
         assert_eq!(opt.linked_turn_id, None);
         assert!(opt.finished_at.is_some());
 
-        // complete_options_attempt must not affect turn attempts.
+        // complete_read_only_attempt must not affect turn attempts.
         storage
             .start_attempt(GenerationAttempt {
                 id: "turn-running".into(),
@@ -515,7 +515,7 @@ mod tests {
             .await
             .unwrap();
         storage
-            .complete_options_attempt("turn-running")
+            .complete_read_only_attempt("turn-running")
             .await
             .unwrap();
         assert_eq!(

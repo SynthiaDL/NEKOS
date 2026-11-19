@@ -1,4 +1,4 @@
-只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。各任务仅读取同一已提交边界，不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的 {turn} 引用它并限定处理范围。foreground 是已提交现场。事件任务只识别 event_turns 中的新增已提交事实；较早事实沿用事件、方向与伏笔账本，不因省略旧正文重建、撤销或遗忘。current_input 尚未提交，不作已发生事实的证据。
+只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。各任务仅读取同一已提交边界，不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的 {turn} 引用它并限定处理范围。foreground 是已提交现场。事件任务只识别 event_turns 中的新增已提交事实；较早事实沿用事件、方向与伏笔账本，不因省略旧正文重建、撤销或遗忘。本任务仅读取已提交边界（不含尚未提交的本轮玩家输入）。
 ### 方向反馈 reviews
 
 恰好核对 state.directions 中每个 direction，输出 direction_id/status/evidence。每名 NPC 至多属于一条方向；人物被新方向取代时，程序已把她从旧方向移出。单 beat 方向已经由程序到期移出，不必复核；混合方向中旧 single_beat 项不需继续强调。
@@ -8,7 +8,6 @@
 - evidence.turn 仅指创建后正文中实际演出的侧面表现。若人物已提出具体请求、对象未参与，可提供 turn 且 realized=false，精确保留未落实项；没有实际演出时 turn=null。completed 须有至少一条实际演出依据，不要求每项 realized=true。不要把当前未提交输入或纯后台提案作为表现证据。
 - active/waiting/paused 是历史方向状态；新反馈用 pending/completed/interrupted。方向状态与实际事件状态分别判断，结束创作提案不结束实际活动、请求、明确意愿或承诺。方向归档后不恢复旧 opening 或持续任务；后续事实仍由事件账本承接。
 - multi_beat 的具体实际活动、请求、明确意愿或承诺按事实登记，不为侧面已经表现而编造跨轮活动；一句意愿本身不证明受邀活动已启动。组合不要求每项兑现才结束，未用项如实保留。
-- block_new_reason 仅用于玩家明确拒绝新介入或真实禁令。普通指定互动、已有 pending/waiting 不自动阻止新抽签。
 
 ## 实际事件与伏笔 facts
 
@@ -23,7 +22,7 @@ facts={events,event_updates,hooks}，三个数组只包含新增或变化的事�
 - 事件 status=active/paused/waiting/completed/interrupted/invalidated。active 表示实际正在推进；paused 仅用于具备明确未完成目标、多阶段过程或双方明确约定稍后继续同一事项的暂时停顿（只因本轮没写到不算暂停；active/paused 均可 unresolved=[]；waiting 必须有具体 unresolved 且实际依赖玩家选择）。日常短暂亲昵、抚摸、拥抱、依偎、撒娇或嬉闹若没有具体后续任务（unresolved=[]），只要一方松手、起身、切换场景或转做其他事情即记为 completed，不要因为无人嘴上宣布“永远结束”而标成 paused，也不要把几小时后另一次同类亲昵/依偎追加进旧事件（应另建新事件）。暂停保留真实请求及已经说出的返回意愿，实际重新参与后才恢复 active，不因时间经过或方向变化自动恢复。
 - 三种关闭状态正交区分：completed 表示具体事项或请求已兑现，或自洽互动自然收束；interrupted 表示被明确拒绝、冲突或外部打断中途截断；invalidated 表示既未兑现也未被主动打断，但新提交事实（committed_time、foreground 与 event_turns）表明其前提或机会窗口已经自然消解或过期（例如时间跨过定时请求或休息窗口如“12:00 叫我”“休息到午饭”、更晚饭点后的早间洗碗、当事角色已自行醒来或进入后续阶段，或仅绑定当场姿势/同场的即时微请求如“现在按住她乱晃的尾巴”在众人分散/换场后失去现场前提且未转为跨场承诺）。
 - 每轮比照 committed_time、foreground 与 event_turns 逐条复核 state.creative.events 中的未结束事件（与复核 hooks 同理）：若 event_turns 确立了时间跳跃、阶段转换或场景分离使原事件前提消解，输出 event_update 将 status 置为 invalidated，在 changes 记明前提消解原因、清空已过期的 unresolved、置 player_dependency=null，并在 evidence 引用确立该转变的 event_turns 轮次。窗口未过的真实跨场承诺与约定保持开启，绝不脱离已提交状态/时间/场景变化仅凭经过轮数判定失效。
-- hooks 只输出状态、条件判断或证据发生变化的未回收/失效伏笔：id/status/evidence/reason。proposed 尚未建立；established 已由终稿建立；ready 已满足 earliest_time 与实际条件，且当前玩家输入未明确拒绝；recovered 新终稿实际展开回收；invalidated 已提交变化已经消解、替代其前提或使原来的展开机会过去。提案不是事实，future_direction 不是保证发生的结果。
+- hooks 只输出状态、条件判断或证据发生变化的未回收/失效伏笔：id/status/evidence/reason。proposed 尚未建立；established 已由终稿建立；ready 已满足 earliest_time 与客观实际条件（玩家本轮输入是否拒绝由其他任务判定）；recovered 新终稿实际展开回收；invalidated 已提交变化已经消解、替代其前提或使原来的展开机会过去。提案不是事实，future_direction 不是保证发生的结果。
 - 每次结合伏笔的具体内容与最新已提交正文，判断其前提是否还成立、展开机会是否仍在，以及现在展开是否需要重新制造已经结束的状态。required_conditions、invalidating_conditions 是参考线索，不是穷尽清单；没有命中所列失效条件，也可依据实际变化判定 invalidated。失效更新在 evidence 引用支持判断的已提交轮次，reason 简述哪项变化使原铺垫不再适用，不补造失效事件。
 - 例如，伏笔依赖一次抚摸后的惬意赖坐，但人物随后已平静起身、换装出门，则原机会可以已经过去，不必等她警觉跳起或激烈活动才失效。相反，约好回程分享食物时，当前还在逛店、尚未回程，只是机会未到；暂时不相容可从 ready 退回 established。没有新台词、经过多轮、方向被取代或当前人物离屏，都不能单独作为失效依据；未兑现的承诺和仍成立的愿望按正文保留。不为回收旧伏笔重新制造已经结束的前提，也不要求所有伏笔最终回收。
 - facts 中的 evidence={turn} 指向当前分支已提交 narrative 的相关轮次，不输出证据文本，只输出新增依据，程序保留累计历史，不追溯改写前情、不添加当前未提交输入为证据。不要创造事件方案、伏笔回收步骤、固定台词或他人反应链。

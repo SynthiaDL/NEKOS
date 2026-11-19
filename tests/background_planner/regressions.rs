@@ -126,7 +126,6 @@ fn future_rejection_keeps_event_source_resolvable() {
     let bg = planner.check_background(background(actors)).unwrap();
     let value = nekos::components::planning::EventsResult {
         reviews,
-        block_new_reason: None,
         facts: FactReview {
             event_updates: vec![EventUpdate {
                 id: "event".into(),
@@ -249,7 +248,6 @@ fn capacity_limits_new_batch() {
                 } else {
                     vec![]
                 },
-                required_actors: vec![],
                 pending_requests: vec![],
             }),
             RecognitionResult::Events(nekos::components::planning::EventsResult {
@@ -262,9 +260,16 @@ fn capacity_limits_new_batch() {
                 } else {
                     vec![]
                 },
-                block_new_reason: None,
                 facts: FactReview::default(),
             }),
+            RecognitionResult::InputConstraints(
+                nekos::components::planning::InputConstraintsResult {
+                    required_actors: vec![],
+                    events_block_new_reason: None,
+                    relationships_block_new_reason: None,
+                    rejected_hook_ids: vec![],
+                },
+            ),
         ];
         let values = raw
             .into_iter()

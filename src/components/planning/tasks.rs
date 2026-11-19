@@ -76,7 +76,6 @@ pub struct PersonaResult {
 #[serde(deny_unknown_fields)]
 pub struct InteractionResult {
     pub activity_turns: Vec<crate::components::planning::drama::activity::Turn>,
-    pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
     pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -84,9 +83,6 @@ pub struct InteractionResult {
 pub struct EventsResult {
     pub reviews: Vec<crate::components::planning::drama::Review>,
     pub facts: crate::components::planning::drama::events::FactReview,
-    #[serde(deserialize_with = "required_nullable")]
-    #[schemars(required, schema_with = "nullable_schema::<String>")]
-    pub block_new_reason: Option<String>,
 }
 impl EventsResult {
     pub fn schema(
@@ -161,9 +157,18 @@ pub struct RelationshipRealization {
 pub struct RelationshipsResult {
     pub opportunities: Vec<RelationshipOpportunity>,
     pub realizations: Vec<RelationshipRealization>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InputConstraintsResult {
+    pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
     #[serde(deserialize_with = "required_nullable")]
     #[schemars(required, schema_with = "nullable_schema::<String>")]
-    pub block_new_reason: Option<String>,
+    pub events_block_new_reason: Option<String>,
+    #[serde(deserialize_with = "required_nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<String>")]
+    pub relationships_block_new_reason: Option<String>,
+    pub rejected_hook_ids: Vec<String>,
 }
 #[derive(Debug, Clone)]
 pub enum RecognitionResult {
@@ -174,6 +179,7 @@ pub enum RecognitionResult {
     Coupling(crate::components::planning::drama::ActivityCoupling),
     ReactiveGate(crate::components::planning::drama::events::ReactiveGateVerdict),
     EnvironmentGate(crate::components::planning::drama::events::EnvironmentGateVerdict),
+    InputConstraints(InputConstraintsResult),
 }
 impl RecognitionResult {
     pub fn decode(task: PlanningTask, value: serde_json::Value) -> Result<Self> {
@@ -185,6 +191,9 @@ impl RecognitionResult {
             PlanningTask::Coupling => Self::Coupling(serde_json::from_value(value)?),
             PlanningTask::ReactiveGate => Self::ReactiveGate(serde_json::from_value(value)?),
             PlanningTask::EnvironmentGate => Self::EnvironmentGate(serde_json::from_value(value)?),
+            PlanningTask::InputConstraints => {
+                Self::InputConstraints(serde_json::from_value(value)?)
+            }
             _ => {
                 return Err(ComponentError::InvalidModelOutput(
                     "task is not a recognition component".into(),
@@ -212,37 +221,23 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{EventsResult, InteractionResult, RelationshipsResult};
+    use super::{EventsResult, InputConstraintsResult, InteractionResult};
     use serde_json::json;
 
     #[test]
     fn required_nullable_fields_reject_omission_and_accept_explicit_null() {
-        let missing_events = json!({
-            "reviews": [],
-            "facts": {
-                "events": [],
-                "event_updates": [],
-                "hooks": [],
-                "running_gag": null,
-                "reactive_performed": null,
-                "environment_performed": null
-            }
+        let missing = json!({
+            "required_actors": [],
+            "rejected_hook_ids": []
         });
-        assert!(serde_json::from_value::<EventsResult>(missing_events.clone()).is_err());
-        let mut null_events = missing_events;
-        null_events["block_new_reason"] = serde_json::Value::Null;
-        assert!(serde_json::from_value::<EventsResult>(null_events).is_ok());
-
-        let missing_relationships = json!({"opportunities": [], "realizations": []});
-        assert!(
-            serde_json::from_value::<RelationshipsResult>(missing_relationships.clone()).is_err()
-        );
-        let mut null_relationships = missing_relationships;
-        null_relationships["block_new_reason"] = serde_json::Value::Null;
-        assert!(serde_json::from_value::<RelationshipsResult>(null_relationships).is_ok());
+        assert!(serde_json::from_value::<InputConstraintsResult>(missing.clone()).is_err());
+        let mut with_nulls = missing;
+        with_nulls["events_block_new_reason"] = serde_json::Value::Null;
+        with_nulls["relationships_block_new_reason"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<InputConstraintsResult>(with_nulls).is_ok());
 
         let interaction = json!({
-            "activity_turns": [], "required_actors": [], "pending_requests": []
+            "activity_turns": [], "pending_requests": []
         });
         assert!(serde_json::from_value::<InteractionResult>(interaction.clone()).is_ok());
         let mut legacy_interaction = interaction;

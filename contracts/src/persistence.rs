@@ -151,18 +151,21 @@ pub struct GenerationAttempt {
 pub enum AttemptKind {
     Turn,
     Options,
+    Prewarm,
 }
 impl AttemptKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Turn => "turn",
             Self::Options => "options",
+            Self::Prewarm => "prewarm",
         }
     }
     pub fn decode(kind: &str) -> Result<Self> {
         match kind {
             "turn" => Ok(Self::Turn),
             "options" => Ok(Self::Options),
+            "prewarm" => Ok(Self::Prewarm),
             _ => Err(DocumentError::InvalidStoredDocument(format!(
                 "invalid generation attempt kind: {kind}"
             ))),
@@ -176,7 +179,7 @@ impl AttemptKind {
                 None,
             )
             | (
-                Self::Options,
+                Self::Options | Self::Prewarm,
                 AttemptStatus::Running
                 | AttemptStatus::Completed
                 | AttemptStatus::Cancelled
@@ -202,20 +205,22 @@ impl AttemptKind {
                     status.as_str()
                 )))
             }
-            (Self::Options, AttemptStatus::Duplicate, _) => {
-                Err(DocumentError::InvalidStoredDocument(
-                    "options generation attempt cannot have status duplicate".into(),
-                ))
+            (Self::Options | Self::Prewarm, AttemptStatus::Duplicate, _) => {
+                Err(DocumentError::InvalidStoredDocument(format!(
+                    "{} generation attempt cannot have status duplicate",
+                    self.as_str()
+                )))
             }
             (
-                Self::Options,
+                Self::Options | Self::Prewarm,
                 AttemptStatus::Running
                 | AttemptStatus::Completed
                 | AttemptStatus::Cancelled
                 | AttemptStatus::Failed { .. },
                 Some(_),
             ) => Err(DocumentError::InvalidStoredDocument(format!(
-                "options generation attempt with status {} cannot link a committed turn",
+                "{} generation attempt with status {} cannot link a committed turn",
+                self.as_str(),
                 status.as_str()
             ))),
         }

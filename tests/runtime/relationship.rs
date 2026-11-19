@@ -44,10 +44,15 @@ impl StructuredClient for RelationshipClient {
         request: StructuredRequest,
     ) -> nekos_inference::BackendFuture<'_, ModelOutput<Value>> {
         Box::pin(async move {
-            assert_eq!(request.name, "relationship_characterizations");
             let input: Value = serde_json::from_str(&request.input.text())?;
-            assert!(input["current_input"].is_string());
-            let blocked = input["current_input"] == BLOCKED_INPUT;
+            if request.name == PlanningTask::InputConstraints.label() {
+                return Ok(output(
+                    json!({"required_actors":[], "rejected_hook_ids":[], "events_block_new_reason":null,
+                    "relationships_block_new_reason": (input["current_input"] == BLOCKED_INPUT).then_some("本轮明确禁止额外关系角色化")}),
+                ));
+            }
+            assert_eq!(request.name, PlanningTask::Relationships.label());
+            assert!(input.get("current_input").is_none());
             self.calls.lock().unwrap().push(input.clone());
             let evidence = input["drama"]["opportunity_turns"]
                 .as_array()
@@ -90,7 +95,6 @@ impl StructuredClient for RelationshipClient {
                 })
                 .collect();
             Ok(output(json!({
-                "block_new_reason": blocked.then_some("本轮明确禁止额外关系角色化"),
                 "opportunities": opportunities,
                 "realizations": realizations,
             })))
@@ -168,7 +172,10 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()))
-    .fixture_client([PlanningTask::Relationships], Arc::new(client.clone()));
+    .fixture_client(
+        [PlanningTask::Relationships, PlanningTask::InputConstraints],
+        Arc::new(client.clone()),
+    );
     assert!(
         failing
             .run_turn(&session.id, "继续看图鉴", "relationship-fail")
@@ -193,7 +200,10 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()))
-    .fixture_client([PlanningTask::Relationships], Arc::new(client.clone()));
+    .fixture_client(
+        [PlanningTask::Relationships, PlanningTask::InputConstraints],
+        Arc::new(client.clone()),
+    );
     runtime
         .run_turn(&session.id, "继续看图鉴", "relationship-retry")
         .await
@@ -271,7 +281,10 @@ async fn natural_prose_realization_resets_accumulation_without_a_selected_charac
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()))
-    .fixture_client([PlanningTask::Relationships], Arc::new(client.clone()));
+    .fixture_client(
+        [PlanningTask::Relationships, PlanningTask::InputConstraints],
+        Arc::new(client.clone()),
+    );
     runtime
         .run_turn(&session.id, "继续看图鉴", "relationship-natural")
         .await
@@ -313,7 +326,10 @@ async fn competing_commits_do_not_accumulate_the_same_opportunity_twice() {
         )
         .unwrap()
         .with_fixture_background(Arc::new(EndpointClient::default()))
-        .fixture_client([PlanningTask::Relationships], Arc::new(client.clone()))
+        .fixture_client(
+            [PlanningTask::Relationships, PlanningTask::InputConstraints],
+            Arc::new(client.clone()),
+        )
     };
     let left = make(FakeWriter::concurrent(ready.clone()));
     let right = make(FakeWriter::concurrent(ready));
@@ -359,7 +375,10 @@ async fn current_relationship_prohibition_blocks_scheduling_but_still_consumes_a
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()))
-    .fixture_client([PlanningTask::Relationships], Arc::new(client));
+    .fixture_client(
+        [PlanningTask::Relationships, PlanningTask::InputConstraints],
+        Arc::new(client),
+    );
     runtime
         .run_turn(
             &session.id,

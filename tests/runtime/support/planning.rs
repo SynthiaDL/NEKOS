@@ -153,7 +153,6 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             if r.name == "relationship_characterizations" {
                 return Ok(output(serde_json::json!({
                     "opportunities": [],
-                    "block_new_reason": null,
                     "realizations": input["drama"]["realization_turns"]
                         .as_array()
                         .into_iter()
