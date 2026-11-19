@@ -59,7 +59,9 @@ SHA_PATH="${ARCHIVE_PATH}.sha256"
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
     echo "==> Building release binaries for $TARGET..."
-    cargo build --release --locked --target "$TARGET" -p nekos -p nekos-storage-migrate
+    cargo build --release --locked --target "$TARGET" \
+        -p nekos --bin nekos \
+        -p nekos-storage-migrate --bin nekos-storage-migrate
 fi
 
 BIN_NEKOS="$ROOT_DIR/target/$TARGET/release/nekos"

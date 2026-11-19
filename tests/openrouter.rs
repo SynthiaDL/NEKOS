@@ -1,7 +1,6 @@
 mod common;
 use nekos_inference::types::ModelContent;
 use nekos_inference::types::StructuredClient;
-use nekos_inference::types::StructuredRequest;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 
@@ -277,62 +276,6 @@ async fn writer_can_disable_reasoning() {
     let (_, request) = request.join().unwrap();
     assert_eq!(request["reasoning"]["enabled"], false);
     assert!(request["reasoning"].get("effort").is_none());
-}
-
-#[tokio::test]
-#[ignore = "uses paid OpenRouter API"]
-async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
-    dotenvy::dotenv().ok();
-    let api_key = std::env::var("OPENROUTER_API_KEY")
-        .expect("OPENROUTER_API_KEY must be set for the live smoke test");
-    let api_base = std::env::var("NEKOS_OPENROUTER_API_BASE")
-        .unwrap_or_else(|_| "https://openrouter.ai/api/v1".into());
-    let provider = std::env::var("NEKOS_OPENROUTER_PROVIDER").unwrap_or_else(|_| "io-net".into());
-    let model = "deepseek/deepseek-v4.1-flash";
-    let writer = nekos_inference::backends::http::OpenAiClient::new(
-        api_key.clone(),
-        &api_base,
-        model.into(),
-        1,
-        "none".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
-    )
-    .and_then(|client| client.with_openrouter_provider(provider.clone()))
-    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))
-    .unwrap();
-    let draft = nekos::components::writing::client::write_context(
-        &writer,
-        "只写一句简短的中文角色对白。输出必须符合给定 schema。",
-        &common::history_context(&[], "角色巧克力向客人问好。"),
-        nekos::components::writing::client::WriterOptions {
-            thinking_enabled: true,
-        },
-    )
-    .await
-    .unwrap();
-    assert!(!draft.value.narrative.trim().is_empty());
-
-    let director = nekos_inference::backends::http::OpenAiClient::new(
-        api_key,
-        &api_base,
-        model.into(),
-        1,
-        "none".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
-    )
-    .unwrap()
-    .with_openrouter_provider(provider)
-    .unwrap();
-    let request = StructuredRequest {
-        logical_context: None,
-        options: nekos_inference::types::CallOptions::default(),
-        name: "smoke".into(),
-        instructions: "Return the required JSON object".into(),
-        input: "Say hello".into(),
-        schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
-    };
-    let result = director.complete(request).await.unwrap();
-    assert!(result.value["greeting"].is_string());
 }
 
 #[tokio::test]

@@ -33,3 +33,5 @@ cargo clippy --workspace --all-targets
 ```sh
 bash scripts/package-linux-gnu.sh
 ```
+
+发布构建只编译 `nekos` 和 `nekos-storage-migrate` 两个可执行文件。Windows 和 Linux 工作流均运行完整 workspace 测试，测试构建保留回溯所需的文件名和行号，测试失败后也允许保存 Cargo 依赖缓存。
