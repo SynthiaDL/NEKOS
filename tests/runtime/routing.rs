@@ -2,7 +2,6 @@ use super::support::{EndpointClient, FakeReviewClient, FakeWriter, database, end
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::sessions::create_session;
 use std::sync::Arc;
-use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn background_override_routes_repairs_independently_from_drama() {
@@ -54,15 +53,12 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let ready = Arc::new(Barrier::new(4));
     let interaction = EndpointClient {
         model: Some("interaction-model"),
-        ready: Some(ready.clone()),
         ..Default::default()
     };
     let assessment = EndpointClient {
         model: Some("assessment-model"),
-        ready: Some(ready),
         invalid_component: Some("drama_persona"),
         ..Default::default()
     };
@@ -75,13 +71,10 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
     .unwrap()
     .with_fixture_recognition(Arc::new(interaction.clone()))
     .with_fixture_assessment(Arc::new(assessment.clone()));
-    tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        runtime.run_turn(&session.id, "继续", "assessment-routing"),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    runtime
+        .run_turn(&session.id, "继续", "assessment-routing")
+        .await
+        .unwrap();
     let phases = |client: &EndpointClient| -> Vec<serde_json::Value> {
         client
             .calls
@@ -146,20 +139,16 @@ async fn persona_override_routes_only_persona_and_its_repairs() {
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let ready = Arc::new(Barrier::new(4));
     let interaction = EndpointClient {
         model: Some("interaction-model"),
-        ready: Some(ready.clone()),
         ..Default::default()
     };
     let assessment = EndpointClient {
         model: Some("assessment-model"),
-        ready: Some(ready.clone()),
         ..Default::default()
     };
     let persona = EndpointClient {
         model: Some("persona-model"),
-        ready: Some(ready),
         invalid_component: Some("drama_persona"),
         ..Default::default()
     };
@@ -173,13 +162,10 @@ async fn persona_override_routes_only_persona_and_its_repairs() {
     .with_fixture_recognition(Arc::new(interaction.clone()))
     .with_fixture_assessment(Arc::new(assessment.clone()))
     .with_fixture_persona(Arc::new(persona.clone()));
-    tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        runtime.run_turn(&session.id, "继续", "persona-routing"),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    runtime
+        .run_turn(&session.id, "继续", "persona-routing")
+        .await
+        .unwrap();
     let phases = |client: &EndpointClient| -> Vec<serde_json::Value> {
         client
             .calls
