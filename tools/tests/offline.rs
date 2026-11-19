@@ -39,7 +39,7 @@ fn command(binary: &str, temp: &Path) -> Command {
                 controlled.insert("enabled".into(), true.into());
                 controlled.insert(
                     "bin".into(),
-                    temp.join(format!("missing-{name}"))
+                    temp.join(format!("missing-{name}{}", std::env::consts::EXE_SUFFIX))
                         .to_str()
                         .unwrap()
                         .into(),
