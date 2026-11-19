@@ -59,7 +59,8 @@ pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest
             input.context.transcript.len(),
             input.user_input,
             input.draft,
-        ) + input.world_context_text
+            input.world_context_text,
+        )
     } else {
         candidate_input(&turn, input.world_context_text, input.draft)
     };
@@ -82,7 +83,8 @@ pub(crate) fn continuity_request(
         input.context.transcript.len(),
         input.user_input,
         input.draft,
-    ) + input.world_context_text;
+        input.world_context_text,
+    );
     request_with_shared(
         AuditTask::Continuity,
         &config.instructions,
@@ -111,7 +113,10 @@ fn request_with_shared(
     }
 }
 fn candidate_input(turn: &TurnContext<'_>, world: &str, draft: &TurnDraft) -> String {
-    review_candidate_input(turn.context, turn.input, draft) + world
+    format!(
+        "{world}{}",
+        review_candidate_input(turn.context, turn.input, draft)
+    )
 }
 
 #[cfg(test)]

@@ -117,12 +117,50 @@ fn request(
         narrative,
         &scope.context.session.player_character,
     );
+    #[derive(serde::Serialize)]
+    struct RuleDefinition<'a> {
+        id: &'a str,
+        actors: &'a [String],
+        definition: String,
+    }
+    #[derive(serde::Serialize)]
+    struct HistoryEntry<'a> {
+        turn_id: &'a str,
+        time: &'a str,
+        input: &'a str,
+        narrative: &'a str,
+    }
+    #[derive(serde::Serialize)]
+    struct TaskData<'a> {
+        rules: Vec<RuleDefinition<'a>>,
+        player: &'a str,
+        scene: Option<&'a str>,
+        world: Option<&'a str>,
+        history: Vec<HistoryEntry<'a>>,
+        time: &'a str,
+        input: &'a str,
+        speech: &'a BTreeMap<String, String>,
+        candidate: Option<&'a str>,
+    }
+    #[derive(serde::Serialize)]
+    struct TaskEnvelope<'a> {
+        target: &'static str,
+        data: &'a TaskData<'a>,
+        classify: &'a BTreeMap<String, BTreeSet<String>>,
+    }
     let definitions: Vec<_> = task
         .ruleset
         .rules
         .iter()
         .filter(|r| r.enabled)
-        .map(|r| json!({"id":r.id,"actors":r.actors,"definition":crate::components::prompt::render_player_character(&r.definition, &scope.context.session.player_character)}))
+        .map(|r| RuleDefinition {
+            id: &r.id,
+            actors: &r.actors,
+            definition: crate::components::prompt::render_player_character(
+                &r.definition,
+                &scope.context.session.player_character,
+            ),
+        })
         .collect();
     let recent = crate::components::context::recent_slice(
         &scope.context.transcript,
@@ -130,13 +168,27 @@ fn request(
     );
     let history: Vec<_> = recent
         .iter()
-        .map(|t| json!({"turn_id":t.turn.id,"input":t.turn.user_input,"narrative":t.narrative,"time":t.turn.end_time}))
+        .map(|t| HistoryEntry {
+            turn_id: &t.turn.id,
+            time: &t.turn.end_time,
+            input: &t.turn.user_input,
+            narrative: &t.narrative,
+        })
         .collect();
-    let payload = json!({"rules":definitions,"player":scope.context.session.player_character,
-        "scene":if task.context.scene {Some(scope.context.scene_context.as_str())}else{None},
-        "history":history,"input":scope.input,"time":scope.context.current_time,
-        "candidate":if task.context.include_target_narrative {Some(narrative)}else{None},
-        "world":if task.context.world==WorldMode::Review {Some(world)}else{None},"speech":speech});
+    let payload = TaskData {
+        rules: definitions,
+        player: &scope.context.session.player_character,
+        scene: task
+            .context
+            .scene
+            .then_some(scope.context.scene_context.as_str()),
+        world: (task.context.world == WorldMode::Review).then_some(world),
+        history,
+        time: &scope.context.current_time,
+        input: scope.input,
+        speech: &speech,
+        candidate: task.context.include_target_narrative.then_some(narrative),
+    };
     let source = configuration_fingerprint(&payload);
     let instructions = crate::components::prompt::render_player_character(
         &task.instructions,
@@ -166,9 +218,11 @@ fn request(
         input_binding: InputBinding::Whole,
         fixed: vec![],
         history: Vec::<ModelContent>::new(),
-        input: CallInput::Text(serde_json::to_string(
-            &json!({"data":payload,"classify":expected,"target":"current"}),
-        )?),
+        input: CallInput::Text(serde_json::to_string(&TaskEnvelope {
+            target: "current",
+            data: &payload,
+            classify: &expected,
+        })?),
     };
     Ok(Request {
         context,

@@ -24,10 +24,12 @@ pub fn writer_revision_turn_input(
     world: &str,
     config: &WritingConfig,
 ) -> String {
-    let mut text = crate::components::writing::inputs::writer_revision_input(
-        context, user_input, candidate, repair,
-    );
+    let mut text =
+        crate::components::writing::inputs::render_writer_turn_input(context, user_input);
     text.push_str(world);
+    crate::components::writing::inputs::append_writer_revision_section(
+        &mut text, candidate, repair,
+    );
     append_turn_reminder(&mut text, config);
     text
 }

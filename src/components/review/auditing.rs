@@ -119,8 +119,12 @@ pub(crate) async fn verify<R: StructuredClient>(
     revised: &TurnDraft,
     state: &RevisionState,
 ) -> Result<ReviewOutput<ReviewResult<VerificationResult, FeedbackChecked>>> {
-    let shared = review_context_input(turn.context, turn.context.transcript.len(), turn.input)
-        + &world_context.review_world_input;
+    let shared = review_context_input(
+        turn.context,
+        turn.context.transcript.len(),
+        turn.input,
+        &world_context.review_world_input,
+    );
     let context = turn.snapshot(
         "verification",
         config.history,

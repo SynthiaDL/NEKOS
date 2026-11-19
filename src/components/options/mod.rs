@@ -52,11 +52,11 @@ impl GenerateOptionsError {
 
 #[derive(Serialize)]
 struct OptionsInput<'a> {
-    current_time: &'a str,
     player_character: &'a str,
     option_count: usize,
-    player_hint: Option<&'a str>,
     world: Option<&'a OptionsWorldView<'a>>,
+    current_time: &'a str,
+    player_hint: Option<&'a str>,
 }
 
 #[derive(Serialize)]

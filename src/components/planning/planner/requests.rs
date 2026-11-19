@@ -37,14 +37,14 @@ struct TurnRef {
 struct CommonInput<'a, D> {
     protocol: &'static str,
     phase: &'a str,
-    committed_time: &'a str,
     scene: &'a str,
     player_character: &'a str,
     characters: &'a [String],
+    drama: D,
+    committed_turns: Vec<CommittedTurn<'a>>,
+    committed_time: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     current_input: Option<&'a str>,
-    committed_turns: Vec<CommittedTurn<'a>>,
-    drama: D,
 }
 #[derive(Serialize)]
 struct RecognitionInput<'a, D> {
@@ -54,11 +54,11 @@ struct RecognitionInput<'a, D> {
 }
 #[derive(Serialize)]
 struct BackgroundInput<'a> {
+    contract: &'static str,
     #[serde(flatten)]
     common: CommonInput<'a, BackgroundDrama<'a>>,
-    previously_settled_at: &'a Option<String>,
     background: &'a crate::components::planning::background::BackgroundState,
-    contract: &'static str,
+    previously_settled_at: &'a Option<String>,
 }
 #[derive(Serialize)]
 struct BackgroundDrama<'a> {
@@ -141,9 +141,9 @@ impl<'a> From<&'a Facet> for CatalogFacetView<'a> {
 #[derive(Serialize)]
 struct PersonaInput<'a> {
     enabled: bool,
+    catalog: Vec<CatalogFacetView<'a>>,
     metric_window: Vec<TurnRef>,
     appearance_turns: Vec<TurnRef>,
-    catalog: Vec<CatalogFacetView<'a>>,
 }
 #[derive(Serialize)]
 struct InteractionInput<'a> {
@@ -209,26 +209,26 @@ struct RelationshipsInput<'a> {
 struct CouplingInput<'a> {
     scene: &'a str,
     player_character: &'a str,
-    current_input: &'a str,
     committed_turns: Vec<CommittedTurn<'a>>,
+    current_input: &'a str,
 }
 #[derive(Serialize)]
 struct ReactiveGateInput<'a> {
     scene: &'a str,
-    current_time: &'a str,
-    foreground: &'a [String],
     player_character: &'a str,
-    current_input: &'a str,
+    foreground: &'a [String],
     committed_turns: Vec<CommittedTurn<'a>>,
+    current_time: &'a str,
+    current_input: &'a str,
 }
 #[derive(Serialize)]
 struct EnvironmentGateInput<'a> {
-    turn_number: usize,
-    current_time: &'a str,
+    scene: &'a str,
     player_character: &'a str,
     foreground: &'a [String],
-    scene: &'a str,
     committed_turns: Vec<CommittedTurn<'a>>,
+    turn_number: usize,
+    current_time: &'a str,
     current_input: &'a str,
 }
 #[derive(Serialize)]
@@ -240,13 +240,13 @@ struct PendingHookView<'a> {
 #[derive(Serialize)]
 struct InputConstraintsInput<'a> {
     scene: &'a str,
-    committed_time: &'a str,
     player_character: &'a str,
     characters: &'a [String],
     foreground: &'a [String],
-    committed_turns: Vec<CommittedTurn<'a>>,
-    current_input: &'a str,
     pending_hooks: Vec<PendingHookView<'a>>,
+    committed_turns: Vec<CommittedTurn<'a>>,
+    committed_time: &'a str,
+    current_input: &'a str,
 }
 /// The committed evidence and world projections needed after the draw, captured by value.
 pub(crate) struct CharacterizationSnapshot {

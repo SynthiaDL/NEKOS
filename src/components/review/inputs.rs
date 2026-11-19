@@ -11,9 +11,15 @@ use std::fmt::Write as _;
 use crate::components::context::StoryContext;
 use crate::components::writing::TurnDraft;
 
-pub fn review_context_input(context: &StoryContext, after: usize, user_input: &str) -> String {
+pub fn review_context_input(
+    context: &StoryContext,
+    after: usize,
+    user_input: &str,
+    world: &str,
+) -> String {
     let mut output = String::from("## 缓存锚点后的对话记录\n");
     append_transcript(&mut output, &context.transcript[after..]);
+    output.push_str(world);
     let _ = write!(
         output,
         "\n\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}",
@@ -27,9 +33,11 @@ pub fn review_shared_input(
     after: usize,
     user_input: &str,
     draft: &TurnDraft,
+    world: &str,
 ) -> String {
     let mut output = String::from("## 缓存锚点后的对话记录\n");
     append_transcript(&mut output, &context.transcript[after..]);
+    output.push_str(world);
     output.push_str(&review_candidate_input(context, user_input, draft));
     output
 }
@@ -247,10 +255,13 @@ mod tests {
                 elapsed_minutes: 1,
                 narrative: "巧克力：蛋糕！".into(),
             },
+            "\n\n## 世界状态\n{}",
         );
         assert!(prefix.contains("嘉祥：我回来了。"));
         assert!(!input.contains("嘉祥：我回来了。"));
         assert!(input.contains("巧克力：蛋糕！"));
+        assert!(input.find("## 世界状态").unwrap() < input.find("## 当前时间").unwrap());
+        assert!(input.find("## 当前时间").unwrap() < input.find("## Writer 候选").unwrap());
     }
 
     #[test]

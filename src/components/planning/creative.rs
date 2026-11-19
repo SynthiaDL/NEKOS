@@ -212,18 +212,18 @@ impl<'a> CreativeRequest<'a> {
 }
 #[derive(Serialize)]
 struct CreativeInput<'a, T> {
+    phase: &'static str,
     scene: &'a str,
-    current_time: &'a Option<String>,
-    foreground: &'a [String],
-    visible_changes: &'a Option<Vec<crate::components::planning::background::Perceptible>>,
     player_character: &'a str,
-    current_input: &'a str,
-    committed_turns: Vec<super::planner::requests::CommittedTurn<'a>>,
-    recent_events: Vec<&'a crate::components::planning::drama::events::ActualEvent>,
-    proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     candidate_count: Option<usize>,
-    phase: &'static str,
+    foreground: &'a [String],
+    visible_changes: &'a Option<Vec<crate::components::planning::background::Perceptible>>,
+    recent_events: Vec<&'a crate::components::planning::drama::events::ActualEvent>,
+    proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
+    committed_turns: Vec<super::planner::requests::CommittedTurn<'a>>,
+    current_time: &'a Option<String>,
+    current_input: &'a str,
     task: &'a T,
     #[serde(skip_serializing_if = "Option::is_none")]
     facet_comedy: Option<&'a FacetComedyDraws>,

@@ -104,11 +104,48 @@ pub fn prepare(
     let history = &input.context.transcript;
     let recent = crate::components::context::recent_slice(history, config.recent_window);
     let replay = crate::components::context::recent_slice(history, config.replay_window);
-    let turns = |entries: &[crate::components::context::TranscriptTurn]| {
-        entries.iter().map(|t| {
-        serde_json::json!({"turn":t.turn.turn_sequence,"turn_id":t.turn.id,"time":t.turn.end_time,"user_input":t.turn.user_input,"narrative":t.narrative})
-    }).collect::<Vec<_>>()
-    };
+    #[derive(Serialize)]
+    struct PolicyView {
+        recent_window: usize,
+        focus_window: usize,
+        replay_window: usize,
+    }
+    #[derive(Serialize)]
+    struct TurnView<'a> {
+        turn: u64,
+        turn_id: &'a str,
+        time: &'a str,
+        user_input: &'a str,
+        narrative: &'a str,
+    }
+    #[derive(Serialize)]
+    struct CurrentView<'a> {
+        turn: u64,
+        time: &'a str,
+        user_input: &'a str,
+        narrative: &'a str,
+    }
+    #[derive(Serialize)]
+    struct Payload<'a> {
+        policy: PolicyView,
+        actors: &'a [String],
+        planner_context: Option<&'a RepetitionView<'a>>,
+        replay_history: Vec<TurnView<'a>>,
+        recent_history: Vec<TurnView<'a>>,
+        current: CurrentView<'a>,
+    }
+    fn turns(entries: &[crate::components::context::TranscriptTurn]) -> Vec<TurnView<'_>> {
+        entries
+            .iter()
+            .map(|t| TurnView {
+                turn: t.turn.turn_sequence,
+                turn_id: &t.turn.id,
+                time: &t.turn.end_time,
+                user_input: &t.turn.user_input,
+                narrative: &t.narrative,
+            })
+            .collect()
+    }
     let planner_refs = input
         .planner_context
         .as_ref()
@@ -124,14 +161,23 @@ pub fn prepare(
                 .map(str::to_owned)
                 .collect()
         });
-    let payload = serde_json::json!({
-        "actors":&actors,
-        "recent_history":turns(recent),
-        "replay_history":turns(replay),
-        "current":{"turn":input.context.next_turn_sequence(),"time":input.context.current_time,"user_input":input.user_input,"narrative":input.draft.narrative},
-        "planner_context":input.planner_context,
-        "policy":{"recent_window":config.recent_window,"focus_window":config.focus_window,"replay_window":config.replay_window},
-    });
+    let payload = Payload {
+        policy: PolicyView {
+            recent_window: config.recent_window,
+            focus_window: config.focus_window,
+            replay_window: config.replay_window,
+        },
+        actors: &actors,
+        planner_context: input.planner_context.as_ref(),
+        replay_history: turns(replay),
+        recent_history: turns(recent),
+        current: CurrentView {
+            turn: input.context.next_turn_sequence(),
+            time: &input.context.current_time,
+            user_input: input.user_input,
+            narrative: &input.draft.narrative,
+        },
+    };
     Ok(RepetitionRequest {
         instructions: render_player_character(
             &config.instructions,
