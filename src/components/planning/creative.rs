@@ -45,17 +45,14 @@ impl FacetComedyDraws {
         seed: &str,
         candidates: &[(&str, &str, bool)],
     ) -> Self {
-        use rand::{Rng, SeedableRng, rngs::StdRng};
-        use sha2::{Digest, Sha256};
         let facets: Vec<_> = candidates
             .iter()
             .map(|&(actor, facet_id, eligible)| {
                 let roll = (config.enabled && eligible).then(|| {
-                    let mut rng = StdRng::from_seed(
-                        Sha256::digest(format!("{seed}\nfacet-comedy-v1\n{actor:?}\n{facet_id:?}"))
-                            .into(),
-                    );
-                    rng.random::<f64>()
+                    crate::components::planning::drama::roll_f64(
+                        seed,
+                        &format!("facet-comedy-v1\n{actor:?}\n{facet_id:?}"),
+                    )
                 });
                 FacetComedyDraw {
                     actor: actor.to_owned(),

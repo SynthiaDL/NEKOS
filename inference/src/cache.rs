@@ -6,7 +6,7 @@ use crate::{
 use crate::{Error, Result};
 pub use nekos_contracts::backend::PrefixCache;
 use nekos_storage::Storage;
-use serde_json::json;
+use serde::Serialize;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 pub(crate) async fn prepare<'a>(
     store: Option<&Storage>,
@@ -15,6 +15,16 @@ pub(crate) async fn prepare<'a>(
     context: &LogicalContext,
     messages: &'a [&'a ModelContent],
 ) -> Result<Delivery<'a>> {
+    #[derive(Serialize)]
+    struct PrefixKey<'a> {
+        format: &'static str,
+        backend: String,
+        session: &'a str,
+        lane: &'a str,
+        revision: u64,
+        instructions: &'a str,
+        fixed: &'a [ModelContent],
+    }
     let (Some(cache), Some(store), Some(authority)) =
         (backend.explicit_cache(), store, &context.authority)
     else {
@@ -23,14 +33,20 @@ pub(crate) async fn prepare<'a>(
     if context.kind != ContextKind::History {
         return Ok(inline(messages));
     }
-    let key = configuration_fingerprint(
-        &json!({"format":"backend-prefix-v1","backend":backend.identity(),"session":authority.session_id,"lane":authority.lane,"revision":authority.context_revision,"instructions":task.instructions,"fixed":context.fixed}),
-    );
+    let key = configuration_fingerprint(&PrefixKey {
+        format: "backend-prefix-v1",
+        backend: backend.identity(),
+        session: &authority.session_id,
+        lane: &authority.lane,
+        revision: authority.context_revision,
+        instructions: &task.instructions,
+        fixed: &context.fixed,
+    });
     if let Some(mut saved) = store.backend_prefix_cache(&key).await? {
         let expiry = OffsetDateTime::parse(&saved.expires_at, &Rfc3339)
             .map_err(|e| Error::InvalidModelOutput(format!("invalid cache expiry: {e}")))?;
         if saved.message_count <= messages.len()
-            && saved.digest == configuration_fingerprint(&json!(&messages[..saved.message_count]))
+            && saved.digest == configuration_fingerprint(&messages[..saved.message_count])
             && expiry > OffsetDateTime::now_utc()
         {
             let tail = &messages[saved.message_count..];
@@ -81,7 +97,7 @@ pub(crate) async fn prepare<'a>(
                 expires_at: v.expires_at,
                 cached_tokens: v.cached_tokens,
                 message_count: messages.len(),
-                digest: configuration_fingerprint(&json!(messages)),
+                digest: configuration_fingerprint(messages),
             };
             store.save_backend_prefix_cache(&key, &saved).await?;
             tracing::debug!(

@@ -43,6 +43,30 @@ pub struct ClaudeTransport {
     rotation_input_limit: u64,
     authenticated: tokio::sync::OnceCell<()>,
 }
+#[derive(PartialEq, Eq)]
+struct WorkerSignature {
+    model: String,
+    instructions: String,
+    schema: Value,
+    effort: String,
+    rotation_input_limit: u64,
+}
+impl WorkerSignature {
+    fn matches(
+        &self,
+        model: &str,
+        instructions: &str,
+        schema: &Value,
+        effort: &str,
+        rotation_input_limit: u64,
+    ) -> bool {
+        self.model == model
+            && self.instructions == instructions
+            && &self.schema == schema
+            && self.effort == effort
+            && self.rotation_input_limit == rotation_input_limit
+    }
+}
 // A worker is removed from its slot while a turn is running. Cancellation
 // drops it (kill_on_drop), so a partially consumed stream is never reused.
 struct Worker {
@@ -50,7 +74,7 @@ struct Worker {
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     conversation_id: String,
-    signature: String,
+    signature: WorkerSignature,
     diagnostics: crate::backends::cli::StderrDiagnostics,
     reference_history: Option<Vec<ModelContent>>,
     last_input_tokens: u64,
@@ -181,17 +205,16 @@ impl ClaudeTransport {
         let slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
         let mut slot = slot.lock().await;
         let directory = crate::backends::cli::WorkingDirectory::acquire(cwd).await;
-        let signature = crate::types::configuration_fingerprint(&json!([
-            self.model,
-            instructions,
-            schema,
-            effort,
-            self.rotation_input_limit
-        ]));
         // Owning the worker outside the pool makes cancellation kill_on_drop.
         let mut cached = slot.take();
         if let Some(worker) = cached.as_mut()
-            && (worker.signature != signature
+            && (!worker.signature.matches(
+                &self.model,
+                instructions,
+                &schema,
+                effort,
+                self.rotation_input_limit,
+            )
                 || (hooks.is_some() && conversation.is_none())
                 || conversation.is_some_and(|id| id != worker.conversation_id)
                 || worker.child.try_wait()?.is_some()
@@ -228,7 +251,13 @@ impl ClaudeTransport {
                 schema: &schema,
                 conversation,
                 effort,
-                signature,
+                signature: WorkerSignature {
+                    model: self.model.clone(),
+                    instructions: instructions.to_owned(),
+                    schema: schema.clone(),
+                    effort: effort.to_owned(),
+                    rotation_input_limit: self.rotation_input_limit,
+                },
                 directory,
             })
             .await?
@@ -351,6 +380,9 @@ impl crate::Backend for ClaudeTransport {
         Box::pin(async move {
             self.binary.check_identity()?;
             let messages = delivery.inline_messages()?;
+            let stable_cwd = context.authority.is_some()
+                && (handle.is_some() || context.kind == crate::ContextKind::History);
+            let identity = stable_cwd.then(|| self.identity());
             let crate::backends::cli::PreparedCall {
                 effort,
                 history,
@@ -363,7 +395,7 @@ impl crate::Backend for ClaudeTransport {
                 request,
                 context,
                 messages,
-                Some(&self.identity()),
+                identity.as_deref(),
                 &crate::backends::cli::CallProfile {
                     backend: BACKEND,
                     display_name: "Claude Code",
@@ -372,9 +404,7 @@ impl crate::Backend for ClaudeTransport {
                     fixed_reference: crate::backends::cli::FixedReference::System,
                 },
             )?;
-            let cwd = if context.authority.is_some()
-                && (handle.is_some() || context.kind == crate::ContextKind::History)
-            {
+            let cwd = if let Some(key) = key {
                 self.root.join(format!("inference-{key}"))
             } else {
                 self.root
@@ -451,7 +481,7 @@ struct WorkerPreparation<'a> {
     schema: &'a Value,
     conversation: Option<&'a str>,
     effort: &'a str,
-    signature: String,
+    signature: WorkerSignature,
     directory: std::sync::Arc<crate::backends::cli::WorkingDirectory>,
 }
 impl ClaudeTransport {

@@ -145,12 +145,23 @@ impl CliEnvironment {
         }
         let cwd = checked.work_dir.join(&state.identity);
         private_directory_under(&checked.work_dir, &state.identity)?;
+        let rev = binary_revision(&binary)?;
+        let backend_name = backend.into();
+        let identity = crate::types::configuration_fingerprint(&serde_json::json!({
+            "policy": "cli-environment-v3",
+            "binary_revision": &rev,
+            "profile": &state.identity,
+            "settings": &checked,
+            "binary": &binary,
+            "backend": &backend_name,
+        }));
         Ok(PreparedEnvironment {
             settings: checked,
-            binary_revision: binary_revision(&binary)?,
+            binary_revision: rev,
             binary,
-            backend: backend.into(),
-            identity: state.identity,
+            backend: backend_name,
+            profile_identity: state.identity,
+            identity,
             cwd,
         })
     }
@@ -160,8 +171,9 @@ impl CliEnvironment {
 pub struct PreparedEnvironment {
     settings: CliEnvironment,
     binary: PathBuf,
-    binary_revision: String,
+    binary_revision: BinaryRevision,
     backend: String,
+    profile_identity: String,
     identity: String,
     cwd: PathBuf,
 }
@@ -337,37 +349,65 @@ fn resolve_binary(binary: &str, execution_path: &[PathBuf]) -> Result<PathBuf> {
     }
 }
 
-fn binary_revision(binary: &Path) -> Result<String> {
+#[cfg(unix)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct BinaryRevision {
+    target: PathBuf,
+    device: u64,
+    inode: u64,
+    size: u64,
+    mtime: [i64; 2],
+    ctime: [i64; 2],
+}
+
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct BinaryRevision {
+    target: PathBuf,
+    size: u64,
+    last_write_time: u64,
+    creation_time: u64,
+    attributes: u32,
+    content: String,
+}
+
+fn binary_revision(binary: &Path) -> Result<BinaryRevision> {
     let target = std::fs::canonicalize(binary)?;
     let metadata = std::fs::metadata(&target)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        Ok(crate::types::configuration_fingerprint(
-            &serde_json::json!({
-                "target": target, "device": metadata.dev(), "inode": metadata.ino(),
-                "size": metadata.len(), "mtime": [metadata.mtime(), metadata.mtime_nsec()],
-                "ctime": [metadata.ctime(), metadata.ctime_nsec()],
-            }),
-        ))
+        Ok(BinaryRevision {
+            target,
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.len(),
+            mtime: [metadata.mtime(), metadata.mtime_nsec()],
+            ctime: [metadata.ctime(), metadata.ctime_nsec()],
+        })
     }
     #[cfg(windows)]
     {
-        use sha2::{Digest, Sha256};
+        use std::io::Read;
         use std::os::windows::fs::MetadataExt;
-        let mut hash = Sha256::new();
-        std::io::copy(&mut std::fs::File::open(&target)?, &mut hash)?;
-        let content = format!("{:x}", hash.finalize());
-        Ok(crate::types::configuration_fingerprint(
-            &serde_json::json!({
-                "target": target,
-                "size": metadata.file_size(),
-                "last_write_time": metadata.last_write_time(),
-                "creation_time": metadata.creation_time(),
-                "attributes": metadata.file_attributes(),
-                "content": content,
-            }),
-        ))
+        let mut file = std::fs::File::open(&target)?;
+        let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        Ok(BinaryRevision {
+            target,
+            size: metadata.file_size(),
+            last_write_time: metadata.last_write_time(),
+            creation_time: metadata.creation_time(),
+            attributes: metadata.file_attributes(),
+            content: format!("{:032x}", hasher.digest128()),
+        })
     }
 }
 
@@ -661,7 +701,7 @@ impl PreparedEnvironment {
             ));
         }
         let state = read_state(&self.settings.profile_dir.join("authentication"))?;
-        if state.identity != self.identity {
+        if state.identity != self.profile_identity {
             return Err(Error::InvalidConfiguration(
                 "后端登录状态已变更，请重新启动 NEKOS；旧进程和会话不可复用".into(),
             ));
@@ -687,15 +727,8 @@ impl PreparedEnvironment {
     pub fn work_dir(&self) -> &Path {
         &self.cwd
     }
-    pub fn identity(&self) -> String {
-        crate::types::configuration_fingerprint(&serde_json::json!({
-            "policy": "cli-environment-v3",
-            "binary_revision": self.binary_revision,
-            "profile": self.identity,
-            "settings": self.settings,
-            "binary": self.binary,
-            "backend": self.backend,
-        }))
+    pub fn identity(&self) -> &str {
+        &self.identity
     }
     pub fn command(&self) -> Result<Command> {
         self.build_command_with_authentication_policy(false)
@@ -1442,6 +1475,7 @@ mod tests {
                         .prepare(&binary, "codex-app-server")
                         .unwrap()
                         .identity()
+                        .to_owned()
                 })
             })
             .collect();

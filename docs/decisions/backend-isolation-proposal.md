@@ -53,11 +53,11 @@ inference 层统一构造所有 CLI Command：解析并固定 binary 绝对路�
 
 ## HTTP 与配置身份
 
-四个 HTTP backend 分别显式声明直连或指定代理 URL；统一关闭 reqwest 自动代理后应用配置。TLS 显式选择内置根证书，或内置根证书加指定 CA 文件，不读取环境证书路径，不允许跳过证书验证。代理 URL 中的认证信息和凭据值不得出现在 Debug、错误链或配置输出中。
+四个 HTTP backend 分别显式声明直连或指定代理 URL；统一关闭 reqwest 自动代理后应用配置。TLS 统一使用内置根证书，不读取环境证书路径，不允许跳过证书验证。代理 URL 中的认证信息和凭据值不得出现在 Debug、错误链或配置输出中。
 
 HTTP 继续只读取各自 api_key_env 指定的凭据。生产及工具的独立构造路径均使用相同网络设置构造器，不能保留绕过显式网络配置的便捷入口。
 
-backend 身份纳入 profile 身份、规范化路径、隔离策略版本、例外、有效网络配置及影响行为的配置内容摘要；不纳入 token 内容。CA 内容变化须改变有效配置身份，避免仅路径未变而继续复用旧客户端。旧物理会话和准备缓存不再兼容，从现有权威输入重建；不迁移个人会话，不删除剧情存档。
+backend 身份纳入 profile 身份、规范化路径、隔离策略版本、例外、有效网络配置及影响行为的配置内容摘要；不纳入 token 内容。旧物理会话和准备缓存不再兼容，从现有权威输入重建；不迁移个人会话，不删除剧情存档。
 
 ## CLI 与可观察性
 
@@ -78,7 +78,7 @@ runtime v8 升至 v9，完整迁移 src、tools、tests、runtime 示例和相�
 1. fake CLI 注入个人配置、指令、API key、代理及 IDE 环境，断言所有启动路径只接收声明环境，cwd 和配置目录一致；凭据值不得出现在断言失败或诊断中。
 2. profile 重叠、符号链接、权限错误、并发初始化、认证缺失、例外适用性及未知版本处理。
 3. 不同 profile 会话隔离、旧身份失效、并发 lane、恢复、取消及临时文件清理；退出后登录状态保留。
-4. 本地 HTTP 服务验证环境代理不起作用、显式代理生效、CA 内容更新、无效证书被拒绝；四种后端均覆盖统一构造入口。
+4. 本地 HTTP 服务验证环境代理不起作用、显式代理生效；四种后端均覆盖统一构造入口。
 5. CLI 命令、帮助、中文错误、配置脱敏、非 TTY 输出、进度与现有 debug lanes 的兼容。
 6. 针对实际 CLI 版本观察配置查找、认证存储和文件访问，验证个人目录及项目指令未被读取；明确机器策略和 keyring 的实际边界。真实登录需人工参与，自动测试不发送付费模型请求。
 
@@ -86,7 +86,7 @@ runtime v8 升至 v9，完整迁移 src、tools、tests、runtime 示例和相�
 
 ## 当前实施状态
 
-已实现：CLI 专属 profile、清空环境的统一启动入口、仓库外工作目录约束、runtime v9、认证/inspect 命令、具名例外接线、HTTP 独立代理及 CA 配置、认证变更身份失效、运行态 debug 摘要。认证已补齐跨进程互斥、持久未完成标记、显式收尾错误及超时/取消进程组清理；程序文件修订进入身份并在复用前检查。HTTP 关闭环境代理与系统 CA 继承，保持证书链和主机名验证。离线测试覆盖污染环境、显式代理、TLS CA、认证期间旧结果拒绝及配置脱敏；fake CLI 仅证明本地契约。Windows（`x86_64-pc-windows-msvc`）已扩展独立 `nekos-windows-isolation` crate（Job Object、`CREATE_NEW_PROCESS_GROUP`/`CREATE_NO_WINDOW`、NTFS DACL 与重解析点检查、Windows 可执行文件解析及环境白名单/目录重定向，核心 crate 保持 `unsafe_code = "forbid"`）。
+已实现：CLI 专属 profile、清空环境的统一启动入口、仓库外工作目录约束、runtime v9、认证/inspect 命令、具名例外接线、HTTP 独立代理及内置根证书、认证变更身份失效、运行态 debug 摘要。认证已补齐跨进程互斥、持久未完成标记、显式收尾错误及超时/取消进程组清理；程序文件修订进入身份并在复用前检查。HTTP 关闭环境代理与系统 CA 继承，保持证书链和主机名验证。离线测试覆盖污染环境、显式代理、认证期间旧结果拒绝及配置脱敏；fake CLI 仅证明本地契约。Windows（`x86_64-pc-windows-msvc`）已扩展独立 `nekos-windows-isolation` crate（Job Object、`CREATE_NEW_PROCESS_GROUP`/`CREATE_NO_WINDOW`、NTFS DACL 与重解析点检查、Windows 可执行文件解析及环境白名单/目录重定向，核心 crate 保持 `unsafe_code = "forbid"`）。
 
 尚未完成：真实 CLI 版本的能力认证与兼容范围维护、Windows 平台真实 CLI 隔离能力实测（当前仍为待实测）、已登录生成路径的文件访问验证、Antigravity 独立凭据/keyring 实测，以及 CLI 显式代理/CA 注入。当前所有 CLI 都保持“未验证”或“部分隔离”状态，不能宣布完整提案交付或严格隔离已认证。真实测试需要用户在专属环境登录；HTTP 真实服务联调另需各 provider 的 API key。
 

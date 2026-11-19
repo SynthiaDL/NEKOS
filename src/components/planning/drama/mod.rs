@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 fn invalid(message: &str) -> Error {
     Error::InvalidModelOutput(format!("drama designer: {message}"))
@@ -432,13 +431,20 @@ impl DirectionCore {
     }
 }
 
+fn seeded_rng(seed: &str, label: &str) -> StdRng {
+    let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+    hasher.update(seed.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(label.as_bytes());
+    StdRng::seed_from_u64(hasher.digest())
+}
+
 pub(crate) fn roll_f64(seed: &str, label: &str) -> f64 {
-    let mut rng = StdRng::from_seed(Sha256::digest(format!("{seed}\n{label}")).into());
-    rng.random()
+    seeded_rng(seed, label).random()
 }
 
 pub(crate) fn pick(seed: &str, label: &str, weights: &[u64]) -> (usize, u64) {
-    let mut rng = StdRng::from_seed(Sha256::digest(format!("{seed}\n{label}")).into());
+    let mut rng = seeded_rng(seed, label);
     let roll = rng.random_range(0..weights.iter().sum::<u64>());
     let mut rest = roll;
     for (i, weight) in weights.iter().enumerate() {

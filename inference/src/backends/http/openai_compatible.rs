@@ -785,14 +785,14 @@ impl crate::Backend for OpenAiClient {
                 && request.request().options.cache_key.is_none()
                 && let Some(a) = &context.authority
             {
-                derived_cache_key = Some(crate::types::configuration_fingerprint(&json!([
+                derived_cache_key = Some(crate::types::configuration_fingerprint(&(
                     "logical-http-prefix-v1",
-                    a.session_id,
-                    a.lane,
+                    &a.session_id,
+                    &a.lane,
                     a.context_revision,
-                    request.request().instructions,
-                    context.fixed
-                ])));
+                    &request.request().instructions,
+                    &context.fixed,
+                )));
             }
             let out = self
                 .complete_native(
@@ -981,7 +981,7 @@ mod tests {
             "model".into(),
             1,
             "none".into(),
-            super::NetworkSettings::new(None, None).unwrap(),
+            super::NetworkSettings::new(None).unwrap(),
         )
         .unwrap();
         let deepseek = base
@@ -1038,7 +1038,7 @@ mod tests {
                 "model".into(),
                 1,
                 "none".into(),
-                super::NetworkSettings::new(None, None).unwrap(),
+                super::NetworkSettings::new(None).unwrap(),
             )
             .unwrap();
             client.provider_mode = mode;

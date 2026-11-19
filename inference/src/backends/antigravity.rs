@@ -404,6 +404,7 @@ impl crate::Backend for AntigravityTransport {
         Box::pin(async move {
             self.binary.check_identity()?;
             let messages = delivery.inline_messages()?;
+            let identity = context.authority.is_some().then(|| self.identity());
             let crate::backends::cli::PreparedCall {
                 effort,
                 history,
@@ -416,7 +417,7 @@ impl crate::Backend for AntigravityTransport {
                 request,
                 context,
                 messages,
-                Some(&self.identity()),
+                identity.as_deref(),
                 &crate::backends::cli::CallProfile {
                     backend: BACKEND,
                     display_name: "Antigravity",
@@ -425,7 +426,7 @@ impl crate::Backend for AntigravityTransport {
                     fixed_reference: crate::backends::cli::FixedReference::Input,
                 },
             )?;
-            let cwd = if context.authority.is_some() {
+            let cwd = if let Some(key) = key {
                 self.root.join(format!("inference-{key}"))
             } else {
                 self.root

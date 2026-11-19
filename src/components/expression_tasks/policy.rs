@@ -3,7 +3,6 @@ use super::config::{DecisionConfig, Eligibility, Rule, RuleSet, TaskConfig};
 use rand::{Rng, SeedableRng};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -161,11 +160,11 @@ pub fn decide(
                 .iter()
                 .find(|l| l.rule_id == r.id && &l.actor == actor);
             let p = actor_probability(r, actor, history);
-            let seed = Sha256::digest(
-                serde_json::to_vec(&("expression-tasks-v1", boundary, &task.id, &r.id, actor))
+            let seed = xxhash_rust::xxh3::xxh3_64(
+                &serde_json::to_vec(&("expression-tasks-v1", boundary, &task.id, &r.id, actor))
                     .expect("serializable seed"),
             );
-            let roll = rand::rngs::StdRng::from_seed(seed.into()).random::<f64>();
+            let roll = rand::rngs::StdRng::seed_from_u64(seed).random::<f64>();
             let disallowed = roll < p;
             let hit = current.is_some_and(|l| l.present);
             let evidence = current.map_or(String::new(), |l| l.evidence.clone());

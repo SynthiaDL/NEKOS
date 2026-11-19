@@ -311,7 +311,7 @@ pub(crate) struct PreparedCall<'a> {
     pub history: Option<&'a [&'a ModelContent]>,
     pub include_fixed: bool,
     pub instructions: String,
-    pub key: String,
+    pub key: Option<String>,
     pub schema: Value,
     pub wire_input: String,
 }
@@ -354,19 +354,21 @@ pub(crate) fn prepare_call<'a>(
         },
         fixed
     );
-    let key = crate::types::configuration_fingerprint(&serde_json::json!([
-        identity,
-        context
-            .authority
-            .as_ref()
-            .map(|a| (&a.session_id, &a.lane, a.context_revision)),
-        context.kind,
-        context.fixed,
-        request.name,
-        instructions,
-        request.schema,
-        effort
-    ]));
+    let key = identity.map(|identity| {
+        crate::types::configuration_fingerprint(&(
+            identity,
+            context
+                .authority
+                .as_ref()
+                .map(|a| (&a.session_id, &a.lane, a.context_revision)),
+            context.kind,
+            &context.fixed,
+            &request.name,
+            &instructions,
+            &request.schema,
+            effort,
+        ))
+    });
     let mut schema = request.schema.clone();
     crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
     Ok(PreparedCall {

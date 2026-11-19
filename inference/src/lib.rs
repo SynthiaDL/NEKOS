@@ -8,7 +8,7 @@ use crate::types::{
     CallInput, ModelContent, ModelOutput, StructuredRequest, configuration_fingerprint,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     borrow::Cow, collections::HashMap, fmt::Write as _, future::Future, pin::Pin, sync::Arc,
 };
@@ -108,9 +108,23 @@ impl LogicalContext {
         self.fixed.iter().chain(&self.history).collect()
     }
     pub fn fingerprint(&self) -> String {
-        configuration_fingerprint(
-            &json!({"protocol":"logical-context-v1","authority":self.authority,"kind":self.kind,"fixed":self.fixed,"history":self.history,"input":self.input}),
-        )
+        #[derive(Serialize)]
+        struct ContextFingerprint<'a> {
+            protocol: &'static str,
+            authority: &'a Option<Authority>,
+            kind: ContextKind,
+            fixed: &'a [ModelContent],
+            history: &'a [ModelContent],
+            input: &'a CallInput,
+        }
+        configuration_fingerprint(&ContextFingerprint {
+            protocol: "logical-context-v1",
+            authority: &self.authority,
+            kind: self.kind,
+            fixed: &self.fixed,
+            history: &self.history,
+            input: &self.input,
+        })
     }
     /// Preserve HTTP message/cache-boundary delivery for snapshot components.
     pub fn http_input(&self) -> Cow<'_, CallInput> {
@@ -337,17 +351,33 @@ pub struct Runtime {
     backend: Arc<dyn Backend>,
     store: Option<Storage>,
     policy: SessionPolicy,
+    identity: String,
     locks: Arc<crate::sessions::ConversationLocks>,
     ephemeral: Arc<Mutex<std::collections::HashMap<String, BackendConversation>>>,
 }
 impl Runtime {
+    fn compute_identity(backend: &dyn Backend, policy: &SessionPolicy) -> String {
+        #[derive(Serialize)]
+        struct RuntimeIdentity<'a> {
+            protocol: &'static str,
+            backend: String,
+            policy: &'a SessionPolicy,
+        }
+        configuration_fingerprint(&RuntimeIdentity {
+            protocol: "inference-runtime-v1",
+            backend: backend.identity(),
+            policy,
+        })
+    }
     pub fn new(backend: Arc<dyn Backend>, store: Option<Storage>) -> Self {
         let policy = backend.policy();
+        let identity = Self::compute_identity(backend.as_ref(), &policy);
         Self {
             owner_id: uuid::Uuid::now_v7().to_string(),
             backend,
             store,
             policy,
+            identity,
             locks: shared_locks(),
             ephemeral: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -369,6 +399,7 @@ impl Runtime {
                 "invalid backend session policy".into(),
             ));
         }
+        self.identity = Self::compute_identity(self.backend.as_ref(), &policy);
         self.policy = policy;
         Ok(self)
     }
@@ -376,9 +407,7 @@ impl Runtime {
         self.backend.configuration_summary()
     }
     pub fn identity(&self) -> String {
-        configuration_fingerprint(
-            &json!({"protocol":"inference-runtime-v1","backend":self.backend.identity(),"policy":self.policy}),
-        )
+        self.identity.clone()
     }
     pub async fn finish_attempt(
         &self,
@@ -469,7 +498,12 @@ impl Runtime {
         } else {
             self.execute_session_call(request, context).await
         };
-        tracing::debug!(backend=self.backend.name(),logical_context=%context.fingerprint(),elapsed_ms=started.elapsed().as_millis(),succeeded=output.is_ok(),"inference execution returned");
+        tracing::debug!(
+            backend = self.backend.name(),
+            elapsed_ms = started.elapsed().as_millis(),
+            succeeded = output.is_ok(),
+            "inference execution returned"
+        );
         output
     }
     async fn execute_session_call(
@@ -579,6 +613,15 @@ impl Runtime {
         request: &types::Invocation<types::OptionsChecked>,
         context: &'a LogicalContext,
     ) -> Result<PreparedSession<'a>> {
+        #[derive(Serialize)]
+        struct SessionFingerprint<'a> {
+            backend: &'a str,
+            kind: ContextKind,
+            instructions: &'a str,
+            schema: &'a Value,
+            options: &'a types::CallOptions,
+            fixed: &'a [ModelContent],
+        }
         let request = request.request();
         let scope = context.authority.clone().unwrap_or_else(|| Authority {
             session_id: uuid::Uuid::now_v7().to_string(),
@@ -589,17 +632,22 @@ impl Runtime {
             request_id: String::new(),
             committed_turn_ids: vec![],
         });
-        let fingerprint = configuration_fingerprint(
-            &json!({"backend":self.identity(),"kind":context.kind,"instructions":request.instructions,"schema":request.schema,"options":request.options,"fixed":context.fixed}),
-        );
-        let key = configuration_fingerprint(&json!([
+        let fingerprint = configuration_fingerprint(&SessionFingerprint {
+            backend: &self.identity,
+            kind: context.kind,
+            instructions: &request.instructions,
+            schema: &request.schema,
+            options: &request.options,
+            fixed: &context.fixed,
+        });
+        let key = serde_json::to_string(&(
             self.backend.name(),
             self.backend.model(),
-            scope.session_id,
-            scope.lane,
+            &scope.session_id,
+            &scope.lane,
             scope.context_revision,
-            fingerprint
-        ]));
+            &fingerprint,
+        ))?;
         let lock = self.locks.get(&scope.session_id, &key).await;
         let reuse = self.backend.supports_sessions()
             && context.authority.is_some()
@@ -695,9 +743,9 @@ impl Runtime {
                     && r.authority.attempt_id != scope.attempt_id)
                 || (context.kind == ContextKind::History
                     && (messages.len() < r.history_count
-                        || configuration_fingerprint(&json!(
-                            &messages[..r.history_count.min(messages.len())]
-                        )) != r.history_digest));
+                        || configuration_fingerprint(
+                            &messages[..r.history_count.min(messages.len())],
+                        ) != r.history_digest));
             let clean_tokens =
                 r.cold_input_tokens.saturating_mul(clean_chars as u64) / r.seed_chars.max(1);
             // A reused snapshot appends the complete current input. In particular,
@@ -788,7 +836,7 @@ impl Runtime {
             expected.push(&user);
             expected.push(response);
             record.history_count = expected.len();
-            record.history_digest = configuration_fingerprint(&json!(expected));
+            record.history_digest = configuration_fingerprint(&expected);
         }
         if reuse {
             self.save(record).await?;

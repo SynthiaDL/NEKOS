@@ -1,9 +1,7 @@
 //! Independent, one-turn relationship interpretations and their prose-based opportunity counters.
 use super::characterization::Candidate;
 use crate::components::error::{Error, Result};
-use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,10 +296,8 @@ impl State {
                 trace.selected_group = Some((*id).to_string());
                 trace.group_roll = Some(roll);
                 let probability = trace.groups[index].probability;
-                let mut rng = StdRng::from_seed(
-                    Sha256::digest(format!("{seed}\nrelationship-trigger-{id}")).into(),
-                );
-                let trigger_roll: f64 = rng.random();
+                let trigger_roll =
+                    super::drama::roll_f64(seed, &format!("relationship-trigger-{id}"));
                 trace.trigger_roll = Some(trigger_roll);
                 if trigger_roll < probability {
                     let (index, candidate_roll) = super::drama::pick(

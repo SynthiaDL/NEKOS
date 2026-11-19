@@ -99,7 +99,7 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
         ),
         api_base: "https://openrouter.example/v1".into(),
         max_attempts: 1,
-        network: nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        network: nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     });
     let openrouter_source = |provider: &str| {
         format!(
@@ -148,7 +148,7 @@ fn independent_factory_checks_programmatic_settings_and_missing_credentials() {
         api_key: ApiCredential::from_environment(BackendKind::OpenAi, "EXPLICIT_FACTORY_KEY", None),
         api_base: "http://unused.example/v1".into(),
         max_attempts: 1,
-        network: nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        network: nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     });
     let mut client = ClientConfig::new(
         BackendSettings::OpenAi {

@@ -137,6 +137,6 @@ CLI 子进程从清空的环境启动，仅注入受管的 `HOME`、`XDG`、`TMP
 
 `allowed_exceptions` 支持 Claude/Codex 的 `managed-settings` 以及仅用于 Linux Antigravity 的 `shared-keyring`（后者仅显式透传 `DBUS_SESSION_BUS_ADDRESS`，缺失时报错且共享凭据下拒绝注销）。检测到 `/etc/claude-code` 或 `/etc/codex` 而未声明机器策略例外时拒绝启动及复用。所有例外在状态中均标示为部分隔离。
 
-四个 HTTP 后端各自必填 `proxy`（`"none"` 表示直连，或显式代理 URL），并统一使用内置根证书、禁用环境代理与主机名校验。代理配置参与配置指纹计算，代理认证信息不出现在 Debug 输出或报错中；CLI 后端通过清空环境不继承外部代理，不单独配置 `proxy` 或 `tls`。
+四个 HTTP 后端各自必填 `proxy`（`"none"` 表示直连，或显式代理 URL），并统一使用内置根证书、禁用环境代理，验证证书链与主机名。代理配置参与配置指纹计算，代理认证信息不出现在 Debug 输出或报错中；CLI 后端通过清空环境不继承外部代理，不单独配置 `proxy` 或 `tls`。
 
 CLI profile 的认证互斥、未完成标记及恢复流程见[模型后端](backends.md)与[命令行](../usage/cli.md#后端专属环境操作)。程序可执行文件更新会使已有客户端标识失效，须重新装配客户端。

@@ -1,11 +1,15 @@
 use std::borrow::Cow;
 
 use super::{
-    BTreeMap, BTreeSet, Candidate, ConfigChecked, DeparturePermission, Digest, Direction,
-    DirectionCore, DramaAdvanceContext, DramaConfig, DramaState, DramaTrace, Facet, Result, Rng,
-    SeedableRng, Selection, Sha256, Status, StdRng, invalid, pick,
+    BTreeMap, BTreeSet, Candidate, ConfigChecked, DeparturePermission, Direction, DirectionCore,
+    DramaAdvanceContext, DramaConfig, DramaState, DramaTrace, Facet, Result, Selection, Status,
+    invalid, pick, roll_f64,
     trace::{CastDraw, CastingTrace},
 };
+
+fn direction_id(seed: &str) -> String {
+    format!("drama-{:016x}", xxhash_rust::xxh3::xxh3_64(seed.as_bytes()))
+}
 
 impl DramaState {
     pub(super) fn draw_pool(
@@ -198,8 +202,7 @@ impl DramaState {
         }
         trace.increment = increment;
         let probability = (self.pressure / *config.probability_divisor()).min(1.0);
-        let mut rng = StdRng::from_seed(Sha256::digest(format!("{seed}\ntrigger")).into());
-        let roll: f64 = rng.random();
+        let roll = roll_f64(seed, "trigger");
         trace.probability = probability;
         trace.roll = Some(roll);
         // Filter active actor/facet pairs without reweighting by other selected facets.
@@ -351,7 +354,7 @@ impl DramaState {
                     }
                     let direction = Direction {
                         core: DirectionCore {
-                            id: format!("drama-{:x}", Sha256::digest(seed)),
+                            id: direction_id(seed),
                             selections,
                             created_turn: turn,
                             created_at: at.into(),
@@ -452,7 +455,7 @@ impl DramaState {
                 stays_in: slot.stays_in.clone(),
             });
         }
-        let direction_id = format!("drama-{:x}", Sha256::digest(&pending.seed));
+        let direction_id = direction_id(&pending.seed);
         let direction = Direction {
             core: DirectionCore {
                 id: direction_id.clone(),

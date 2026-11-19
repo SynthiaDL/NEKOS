@@ -3,7 +3,7 @@ mod gemini;
 mod network;
 mod openai_compatible;
 mod schema;
-pub use network::{HttpPool, NetworkSettings, validate_proxy_and_ca};
+pub use network::{HttpPool, NetworkSettings};
 
 pub use gemini::GeminiClient;
 pub use openai_compatible::OpenAiClient;
@@ -37,7 +37,7 @@ fn http_client_with_timeout(
     bind: Option<IpAddr>,
     timeout: Duration,
 ) -> Result<reqwest::Client> {
-    NetworkSettings::new(proxy, None)?.client(bind, timeout)
+    NetworkSettings::new(proxy)?.client(bind, timeout)
 }
 
 pub(super) async fn decode_api_response<T: DeserializeOwned>(

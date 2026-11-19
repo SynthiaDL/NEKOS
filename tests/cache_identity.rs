@@ -136,7 +136,7 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
             "model".into(),
             1,
             effort.into(),
-            nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+            nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         )
         .unwrap()
     };
@@ -160,7 +160,7 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
             "model".into(),
             1,
             "medium".into(),
-            nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+            nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         )
         .unwrap()
         .with_openrouter_provider(provider.into())
@@ -176,7 +176,7 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
             "http://localhost",
             "model",
             1,
-            nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+            nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
             None,
         )
         .unwrap()

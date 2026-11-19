@@ -88,7 +88,7 @@ async fn provider_assembly_uses_production_audit_contracts() {
                 "model".into(),
                 1,
                 "none".into(),
-                nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
             )
             .unwrap();
             let transport = if openrouter {
@@ -149,7 +149,7 @@ async fn writer_pins_io_net_and_converts_history() {
         "deepseek/deepseek-v4.1-flash".into(),
         1,
         "none".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))
     .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))
@@ -226,7 +226,7 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
         "anthropic/claude-opus-4.6".into(),
         1,
         "none".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )
     .and_then(|client| client.with_openrouter_provider("anthropic".into()))
     .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))
@@ -258,7 +258,7 @@ async fn writer_can_disable_reasoning() {
         "deepseek/deepseek-v4.1-flash".into(),
         1,
         "none".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))
     .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))
@@ -289,7 +289,7 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
         "deepseek-flash".into(),
         1,
         "high".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )
     .unwrap()
     .with_deepseek()

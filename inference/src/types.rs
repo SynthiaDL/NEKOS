@@ -3,7 +3,6 @@ use crate::{Error, Result};
 use nekos_contracts::Usage;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{borrow::Cow, future::Future, pin::Pin};
 #[derive(Debug, Clone)]
 pub struct ModelOutput<T, C = ()> {
@@ -202,16 +201,44 @@ impl StructuredRequest {
         &self,
         client: &C,
     ) -> Result<Option<String>> {
+        #[derive(Serialize)]
+        struct ContextKey<'a> {
+            kind: crate::ContextKind,
+            fixed: &'a [ModelContent],
+            history: &'a [ModelContent],
+        }
+        #[derive(Serialize)]
+        struct PreparationKey<'a> {
+            format: &'static str,
+            logical_context: Option<ContextKey<'a>>,
+            client: &'a str,
+            backend: &'a str,
+            model: &'a str,
+            name: &'a str,
+            instructions: &'a str,
+            schema: &'a Value,
+            options: &'a CallOptions,
+            input: &'a CallInput,
+        }
         let Some(identity) = client.cache_identity() else {
             return Ok(None);
         };
-        Ok(Some(configuration_fingerprint(&serde_json::json!({
-            "format": "nekos-preparation-v3-logical-context",
-            "logical_context":self.logical_context.as_ref().map(|c|serde_json::json!({"kind":c.kind,"fixed":c.fixed,"history":c.history})),
-            "client": identity, "backend": client.backend_name(), "model": client.model_name(),
-            "name": self.name, "instructions": self.instructions,
-            "schema": self.schema, "options": self.options, "input": self.input,
-        }))))
+        Ok(Some(configuration_fingerprint(&PreparationKey {
+            format: "nekos-preparation-v3-logical-context",
+            logical_context: self.logical_context.as_ref().map(|c| ContextKey {
+                kind: c.kind,
+                fixed: &c.fixed,
+                history: &c.history,
+            }),
+            client: &identity,
+            backend: client.backend_name(),
+            model: client.model_name(),
+            name: &self.name,
+            instructions: &self.instructions,
+            schema: &self.schema,
+            options: &self.options,
+            input: &self.input,
+        })))
     }
 
     pub fn check_output(&self, value: Value) -> Result<SchemaValue<SchemaChecked>> {
@@ -285,8 +312,22 @@ impl<State> Serialize for SchemaValue<State> {
         self.value.serialize(serializer)
     }
 }
-pub fn configuration_fingerprint(value: &Value) -> String {
-    format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
+struct Xxh3Writer(xxhash_rust::xxh3::Xxh3);
+
+impl std::io::Write for Xxh3Writer {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub fn configuration_fingerprint<T: Serialize + ?Sized>(value: &T) -> String {
+    let mut writer = Xxh3Writer(xxhash_rust::xxh3::Xxh3::new());
+    serde_json::to_writer(&mut writer, value).expect("serializable fingerprint value");
+    format!("{:032x}", writer.0.digest128())
 }
 
 pub trait StructuredClient: Send + Sync {

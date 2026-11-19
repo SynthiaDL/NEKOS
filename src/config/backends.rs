@@ -263,8 +263,5 @@ impl LlmBackendsFile {
 }
 
 fn resolve_network(proxy: &str) -> Result<NetworkSettings> {
-    Ok(NetworkSettings::new(
-        (proxy != "none").then_some(proxy),
-        None,
-    )?)
+    Ok(NetworkSettings::new((proxy != "none").then_some(proxy))?)
 }

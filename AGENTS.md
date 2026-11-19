@@ -20,7 +20,7 @@ For a change to an architectural rule or a temporary exception, document the con
 
 ## Design boundaries
 
-Follow [runtime architecture](docs/architecture/runtime-architecture.md): workflow owns scheduling and commit policy, components own business contracts, inference and storage remain business-neutral. Represent behavior-affecting semantics explicitly; do not recover them by scanning prompts or diagnostic labels.
+Follow [runtime architecture](docs/architecture/runtime-architecture.md): workflow owns scheduling and commit policy, components own business contracts, inference and storage remain business-neutral. Represent behavior-affecting semantics explicitly; do not recover them by scanning prompts or diagnostic labels. Follow [hashing and digest policy](docs/development.md#哈希与摘要选型): do not hash for in-memory equality, nested intermediate identities, or short keys, and do not use SHA-256 for non-cryptographic local fingerprints, cache keys, or PRNG seeding. Before adding any new SHA-256 usage or reintroducing `sha2` into runtime crates, explicitly ask the user for approval and provide the concrete justification.
 
 ## Explicit configuration
 

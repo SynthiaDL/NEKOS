@@ -218,9 +218,6 @@ impl DramaState {
         reactive_gate: Option<&super::events::ReactiveGateVerdict>,
         trace: &mut DramaTrace,
     ) -> Option<CreativeTarget> {
-        use rand::{Rng, SeedableRng, rngs::StdRng};
-        use sha2::{Digest, Sha256};
-
         let reactive_cfg = &ctx.config.event_designer().reactive_comedy;
         if !reactive_cfg.enabled {
             return None;
@@ -258,9 +255,7 @@ impl DramaState {
             return None;
         }
         let gate = reactive_gate.expect("checked");
-        let mut rng =
-            StdRng::from_seed(Sha256::digest(format!("{}\nreactive-comedy-v1", ctx.seed)).into());
-        let roll: f64 = rng.random();
+        let roll = super::roll_f64(ctx.seed, "reactive-comedy-v1");
         let triggered = roll < reactive_cfg.probability;
         trace.reactive_comedy = Some(super::trace::ReactiveComedyTrace {
             gate: Some(gate.clone()),
@@ -282,9 +277,6 @@ impl DramaState {
         environment_gate: Option<&super::events::EnvironmentGateVerdict>,
         trace: &mut DramaTrace,
     ) -> Option<CreativeTarget> {
-        use rand::{Rng, SeedableRng, rngs::StdRng};
-        use sha2::{Digest, Sha256};
-
         let env_cfg = &ctx.config.event_designer().environment;
         let pressure_before = self.creative.environment_pressure;
         let cooldown_before = self.creative.environment_cooldown_remaining;
@@ -355,8 +347,7 @@ impl DramaState {
             }
         };
 
-        let mut rng = StdRng::from_seed(Sha256::digest(format!("{}\n{label}", ctx.seed)).into());
-        let roll: f64 = rng.random();
+        let roll = super::roll_f64(ctx.seed, label);
         let triggered = roll < probability;
         if !triggered {
             trace.environment = Some(super::trace::EnvironmentDrawTrace {
@@ -376,9 +367,7 @@ impl DramaState {
             return None;
         }
 
-        let mut tier_rng =
-            StdRng::from_seed(Sha256::digest(format!("{}\nenvironment-tier-v1", ctx.seed)).into());
-        let tier_roll: f64 = tier_rng.random();
+        let tier_roll = super::roll_f64(ctx.seed, "environment-tier-v1");
         let departure_tier = if tier_roll < env_cfg.offbeat_probability {
             super::events::EnvironmentTier::Offbeat
         } else {

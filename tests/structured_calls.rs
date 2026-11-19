@@ -80,7 +80,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         "model".into(),
         1,
         "medium".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )?;
     let output = r.decode::<Value, _>(client.complete(r.clone()).await?)?;
     assert_eq!(output.value["greeting"], "hello");
@@ -96,7 +96,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         &url,
         "gemini-2.5-flash",
         1,
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         None,
     )?
     .with_thinking(false);
@@ -118,7 +118,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         "model".into(),
         1,
         "none".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )?
     .with_openrouter_provider("io-net".into())?;
     assert_eq!(
@@ -192,7 +192,7 @@ async fn per_call_openai_options_do_not_mutate_client_defaults() -> Result<()> {
         "model".into(),
         1,
         "medium".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )?;
     let mut r = request();
     r.instructions = "independent call instruction".into();
@@ -236,7 +236,7 @@ async fn per_call_gemini_options_do_not_mutate_client_defaults() -> Result<()> {
         &url,
         "gemini-2.5-flash",
         1,
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         None,
     )?
     .with_thinking(false);
@@ -281,7 +281,7 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
         "model".into(),
         1,
         "medium".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))?;
     let mut r = request();
@@ -341,7 +341,7 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
         "http://127.0.0.1:1",
         "model",
         1,
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         None,
     )?;
     let router = nekos_inference::backends::http::OpenAiClient::new(
@@ -350,7 +350,7 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
         "model".into(),
         1,
         "medium".into(),
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))?;
     for client in [
@@ -484,7 +484,7 @@ async fn gemini_writing_preserves_native_history_and_uses_writer_schema() -> Res
         &url,
         "gemini-2.5-flash",
         1,
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         None,
     )
     .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))?;
@@ -557,7 +557,7 @@ async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
                     &url,
                     "gemini-2.5-flash",
                     1,
-                    nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                    nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
                     None,
                 )?),
                 "openrouter" => Arc::new(
@@ -567,7 +567,7 @@ async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
                         "model".into(),
                         1,
                         "medium".into(),
-                        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
                     )
                     .and_then(|client| client.with_openrouter_provider("provider".into()))?,
                 ),
@@ -577,7 +577,7 @@ async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
                     "model".into(),
                     1,
                     "medium".into(),
-                    nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                    nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
                 )?),
             };
             let client = ConfiguredClient::new(
@@ -629,7 +629,7 @@ async fn logical_http_execution_preserves_fields_and_leaves_schema_repair_to_com
         &url,
         "fixture",
         1,
-        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         None,
     )?;
     let dir = tempfile::tempdir().unwrap();
@@ -683,7 +683,7 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
                     "model".into(),
                     1,
                     "none".into(),
-                    nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                    nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
                 )?),
                 None,
             );
@@ -733,7 +733,7 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
                 "model".into(),
                 1,
                 "none".into(),
-                nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
             )?),
             None,
         );
