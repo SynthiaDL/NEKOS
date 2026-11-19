@@ -10,6 +10,9 @@ mod lifecycle {
         backends::codex_app_server::CodexTransport,
         types::{CallOptions, StructuredClient, StructuredRequest},
     };
+    use nekos_test_fakes::{
+        ControlSpec, FakeBackend, FakeCliFixture, InitControl, TurnControl, sidecar_path,
+    };
     use serde_json::json;
     use std::{
         path::{Path, PathBuf},
@@ -17,27 +20,22 @@ mod lifecycle {
     };
 
     fn fixture(
-        control: &serde_json::Value,
+        control: &ControlSpec,
     ) -> (
-        tempfile::TempDir,
-        PathBuf,
+        FakeCliFixture,
         InferenceClient,
         crate::common::CliEnvironmentFixture,
     ) {
-        let directory = tempfile::tempdir().unwrap();
-        let binary = directory.path().join("test-codex");
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake_codex"), &binary).unwrap();
-        std::fs::write(binary.with_extension("json"), control.to_string()).unwrap();
+        let fake = FakeCliFixture::new(FakeBackend::Codex, control);
         let cli_environment_0 = crate::common::CliEnvironmentFixture::new(
-            binary.to_str().unwrap().into(),
-            "codex-app-server",
+            fake.binary_string(),
+            FakeBackend::Codex.backend_name(),
         );
         let client =
             CodexTransport::new(cli_environment_0.prepared(), "fixture".into(), "low".into())
                 .unwrap();
         (
-            directory,
-            binary,
+            fake,
             InferenceClient::new(std::sync::Arc::new(client), None),
             cli_environment_0,
         )
@@ -66,7 +64,18 @@ mod lifecycle {
 
     #[tokio::test]
     async fn concurrent_first_calls_wait_for_the_complete_handshake() {
-        let (_directory, _, client, _cli_environment) = fixture(&json!({"delay_ms":100}));
+        let control = ControlSpec {
+            init: InitControl {
+                delay_ms: Some(100),
+                ..Default::default()
+            },
+            default_turn: TurnControl {
+                response_override: Some(json!({"greeting": "hello"})),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (_fake, client, _cli_environment) = fixture(&control);
         let request = request();
         let other = client.clone();
         let (first, second) = tokio::join!(
@@ -79,7 +88,18 @@ mod lifecycle {
 
     #[tokio::test]
     async fn failed_initialization_is_discarded_before_the_next_call() {
-        let (_directory, _, client, _cli_environment) = fixture(&json!({"fail_first":true}));
+        let control = ControlSpec {
+            init: InitControl {
+                fail_first: true,
+                ..Default::default()
+            },
+            default_turn: TurnControl {
+                response_override: Some(json!({"greeting": "hello"})),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (_fake, client, _cli_environment) = fixture(&control);
         let request = request();
         assert!(
             client
@@ -97,10 +117,21 @@ mod lifecycle {
 
     #[tokio::test]
     async fn cancelled_initialization_leaves_no_partially_initialized_peer() {
-        let (_directory, binary, client, _cli_environment) = fixture(&json!({"hang_first":true}));
+        let control = ControlSpec {
+            init: InitControl {
+                hang_first: true,
+                ..Default::default()
+            },
+            default_turn: TurnControl {
+                response_override: Some(json!({"greeting": "hello"})),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (fake, client, _cli_environment) = fixture(&control);
         let request = request();
         let mut call = client.complete(request.clone());
-        let marker = binary.with_extension("initialized-once");
+        let marker = sidecar_path(fake.binary_path(), "initialized-once");
         tokio::select! {
             result = &mut call => panic!("initialization should remain pending: {result:?}"),
             () = wait_for_path(&marker, true) => {},
@@ -115,19 +146,25 @@ mod lifecycle {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn releasing_the_last_client_reaps_its_child_without_ending_the_runtime() {
-        let (_directory, binary, client, _cli_environment) = fixture(&json!({}));
+        let pid_dir = tempfile::tempdir().unwrap();
+        let pid_path = pid_dir.path().join("peer.pid");
+        let control = ControlSpec {
+            init: InitControl {
+                pid_file: Some(pid_path.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (_fake, client, _cli_environment) = fixture(&control);
         client.complete(request()).await.unwrap();
-        let pid = std::fs::read_to_string(binary.with_extension("pid")).unwrap();
+        let pid = std::fs::read_to_string(&pid_path).unwrap();
         let process = PathBuf::from(format!("/proc/{pid}"));
         assert!(process.exists());
         let other = client.clone();
         drop(client);
         assert!(process.exists());
         other.complete(request()).await.unwrap();
-        assert_eq!(
-            std::fs::read_to_string(binary.with_extension("pid")).unwrap(),
-            pid
-        );
+        assert_eq!(std::fs::read_to_string(&pid_path).unwrap(), pid);
         drop(other);
         wait_for_path(&process, false).await;
     }
@@ -157,11 +194,23 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::Logical
 
 #[tokio::test]
 async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
-    let cli_environment_1 = crate::common::CliEnvironmentFixture::new(
-        env!("CARGO_BIN_EXE_fake_codex").into(),
-        "codex-app-server",
-    );
+    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, TurnControl};
+
     let temp = tempfile::tempdir().unwrap();
+    let control = ControlSpec {
+        turns: (0..2)
+            .map(|index| TurnControl {
+                evidence_dir: Some(temp.path().join(format!("evidence-{index}"))),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let fake = FakeCliFixture::new(FakeBackend::Codex, &control);
+    let cli_environment_1 = crate::common::CliEnvironmentFixture::new(
+        fake.binary_string(),
+        FakeBackend::Codex.backend_name(),
+    );
     let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
     let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
         .await
@@ -189,7 +238,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         let capture = temp.path().join(format!("evidence-{index}"));
         logical.input = nekos_inference::types::CallInput::Parts(vec![
             nekos_inference::types::InputPart::cached(&shared),
-            nekos_inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
+            nekos_inference::types::InputPart::text("classify"),
         ]);
         recognize(
             &client,

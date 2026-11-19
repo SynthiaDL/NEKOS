@@ -38,6 +38,7 @@ nix = { version = "0.30", features = ["term", "process", "signal"] }
 
 [dev-dependencies]
 nekos-storage-schema = { path = "storage-schema" }
+nekos-test-fakes = { path = "test-fakes" }
 jsonschema = { version = "0.58", default-features = false }
 tokio-rusqlite = { version = "0.7", features = ["bundled"] }
 dotenvy = "0.15"
@@ -66,27 +67,6 @@ struct_field_names = "allow"
 too_many_lines = "allow"
 
 [workspace]
-members = ["contracts", "storage", "inference", "windows-isolation", "tools", "storage-schema", "storage-migrate"]
+members = ["contracts", "storage", "inference", "windows-isolation", "tools", "storage-schema", "storage-migrate", "test-fakes"]
 default-members = ["."]
 resolver = "3"
-
-[[bin]]
-name = "fake_claude"
-path = "tests/support/bin/fake_claude.rs"
-test = false
-bench = false
-doc = false
-
-[[bin]]
-name = "fake_agy"
-path = "tests/support/bin/fake_agy.rs"
-test = false
-bench = false
-doc = false
-
-[[bin]]
-name = "fake_codex"
-path = "tests/support/bin/fake_codex.rs"
-test = false
-bench = false
-doc = false

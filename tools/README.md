@@ -156,8 +156,9 @@ entrypoint's explicit CLI arguments.
 Their source and historical hypotheses remain in Git; there are no forwarding aliases.
 `characterization_probe` was renamed to `persona_probe` to match its actual task.
 
-The three offline CLI peers live in `tests/support/bin/`, registered by the root
-package for `CARGO_BIN_EXE_*`. They are test fixtures, not experiment tools.
+The three offline CLI peers live in the dedicated `test-fakes/` (`nekos-test-fakes`)
+workspace crate and are provisioned via `FakeCliFixture` with typed sidecar
+control files. They are test fixtures, not experiment tools.
 
 Designer probe 的输入在工具文件边界解码为 `tools::designer::DesignerInput`，阶段与 Comedy/Setups/Payoff 任务类型须一致。语义校验直接使用该输入及明确候选数，不再从已渲染请求恢复约束；额外参考字段可以作为不透明 JSON 透传，但不能选择任务、候选数或接受条件。隔离请求封装与结果报告也属于 `tools::designer`，候选约束与接受规则调用生产 `components::planning::designer`，不参与生产输入选择。导出仍产生通用 JSON artifact；实际模型调用继续需要显式 opt-in。
 

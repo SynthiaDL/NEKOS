@@ -865,16 +865,19 @@ fn disabled_expression_task_does_not_require_its_provider_credentials() {
 
 #[test]
 fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepare() {
+    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture};
+    let agy_fixture = FakeCliFixture::new(FakeBackend::Antigravity, &ControlSpec::default());
+    let codex_fixture = FakeCliFixture::new(FakeBackend::Codex, &ControlSpec::default());
     let runtime_fixture = RuntimeFixture::new();
     let mut config =
         crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let antigravity = config.llm_backends.antigravity.as_mut().unwrap();
-    antigravity.bin = env!("CARGO_BIN_EXE_fake_agy").into();
+    antigravity.bin = agy_fixture.binary_string();
     antigravity.environment.profile_dir = directory.path().join("agy-profile");
     antigravity.environment.work_dir = directory.path().join("agy-work");
     let codex = config.llm_backends.codex_app_server.as_mut().unwrap();
-    codex.bin = env!("CARGO_BIN_EXE_fake_codex").into();
+    codex.bin = codex_fixture.binary_string();
     codex.environment.profile_dir = directory.path().join("codex-profile");
     codex.environment.work_dir = directory.path().join("codex-work");
 
@@ -921,6 +924,7 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
 
 #[tokio::test]
 async fn assembled_planning_client_keeps_its_explicit_store_and_native_session() {
+    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, TurnControl};
     let runtime_fixture = RuntimeFixture::new();
 
     use nekos_inference::{
@@ -929,12 +933,21 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
     };
     use nekos_storage::Storage;
     use serde_json::json;
+    let codex_fixture = FakeCliFixture::new(
+        FakeBackend::Codex,
+        &ControlSpec {
+            default_turn: TurnControl {
+                response_override: Some(json!({"greeting": "hello"})),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
     let mut config: crate::common::StartupFixture = runtime_fixture
         .load(Path::new("runtime.toml"))
         .unwrap()
         .into();
-    config.llm_backends.codex_app_server.as_mut().unwrap().bin =
-        env!("CARGO_BIN_EXE_fake_codex").into();
+    config.llm_backends.codex_app_server.as_mut().unwrap().bin = codex_fixture.binary_string();
     let temp = tempfile::tempdir().unwrap();
     let store = Storage::open(temp.path().join("test.sqlite"))
         .await

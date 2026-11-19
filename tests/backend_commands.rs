@@ -1,6 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "windows"))]
+use nekos_test_fakes::{AuthControl, ControlSpec, FakeBackend, FakeCliFixture};
 #[cfg(unix)]
-use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+use std::os::unix::process::CommandExt;
 use std::{path::Path, process::Command};
 #[cfg(unix)]
 #[path = "support/process.rs"]
@@ -16,25 +17,14 @@ fn run(config: &Path, args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
-fn fixture(script: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+fn fixture(control: impl FnOnce(&Path) -> ControlSpec) -> (tempfile::TempDir, std::path::PathBuf) {
     let root = tempfile::tempdir().unwrap();
-    #[cfg(unix)]
-    let binary = {
-        let binary = root.path().join("fake-auth");
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
-        binary
-    };
-    #[cfg(windows)]
-    let binary = {
-        let binary = root.path().join("fake-auth.cmd");
-        std::fs::write(&binary, script).unwrap();
-        binary
-    };
+    let spec = control(root.path());
+    let fake = FakeCliFixture::in_dir(root.path(), "fake-auth", FakeBackend::Codex, &spec);
     let mut config: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     config["llm_backends"]["antigravity"] = toml::toml! { enabled = false }.into();
     let codex = &mut config["llm_backends"]["codex_app_server"];
-    codex["bin"] = binary.to_str().unwrap().into();
+    codex["bin"] = fake.binary_string().into();
     codex["environment"]["profile_dir"] = root.path().join("profile").to_str().unwrap().into();
     codex["environment"]["work_dir"] = root.path().join("work").to_str().unwrap().into();
     let path = root.path().join("runtime.toml");
@@ -57,11 +47,14 @@ fn read_auth_state(root: &Path) -> Option<(String, bool)> {
 
 #[test]
 fn management_uses_isolated_environment_without_business_startup() {
-    #[cfg(unix)]
-    let script = "#!/bin/sh\n[ -z \"$OPENAI_API_KEY\" ] || exit 80\ncase \"$*\" in\n  --version) echo fixture-version;;\n  *status) echo isolated-status;;\n  *logout) echo isolated-logout;;\n  *) exit 81;;\nesac\n";
-    #[cfg(windows)]
-    let script = "@echo off\r\nif defined OPENAI_API_KEY exit /b 80\r\nif \"%~1\"==\"--version\" (\r\n  echo fixture-version\r\n  exit /b 0\r\n)\r\nif \"%~3\"==\"login\" if \"%~4\"==\"status\" (\r\n  echo isolated-status\r\n  exit /b 0\r\n)\r\nif \"%~3\"==\"logout\" (\r\n  echo isolated-logout\r\n  exit /b 0\r\n)\r\nexit /b 81\r\n";
-    let (root, path) = fixture(script);
+    let (root, path) = fixture(|_| ControlSpec {
+        version: Some("fixture-version".into()),
+        auth: AuthControl {
+            stdout: Some("isolated-auth".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let inspect = run(&path, &["inspect", "codex-app-server"]);
     assert!(
         inspect.status.success(),
@@ -74,6 +67,7 @@ fn management_uses_isolated_environment_without_business_startup() {
     assert!(!pending);
     let status = run(&path, &["auth", "codex-app-server", "status"]);
     assert!(status.status.success());
+    assert!(String::from_utf8_lossy(&status.stdout).contains("isolated-auth"));
     assert_eq!(state(), (original.clone(), false));
     let login = run(&path, &["auth", "codex-app-server", "login"]);
     assert!(!login.status.success());
@@ -81,6 +75,7 @@ fn management_uses_isolated_environment_without_business_startup() {
     assert_eq!(state(), (original.clone(), false));
     let logout = run(&path, &["auth", "codex-app-server", "logout"]);
     assert!(logout.status.success());
+    assert!(String::from_utf8_lossy(&logout.stdout).contains("isolated-auth"));
     let (after_logout, pending_after) = state();
     assert_ne!(after_logout, original);
     assert!(!pending_after);
@@ -90,9 +85,14 @@ fn management_uses_isolated_environment_without_business_startup() {
 #[cfg(unix)]
 #[test]
 fn authentication_excludes_other_management_processes() {
-    let (root, path) = fixture(
-        "#!/bin/sh\necho $$ > \"$HOME/worker-pid\"\nwhile [ ! -f \"$HOME/release\" ]; do sleep 0.05; done\n",
-    );
+    let (root, path) = fixture(|root| ControlSpec {
+        auth: AuthControl {
+            pid_file: Some(root.join("profile/home/worker-pid")),
+            wait_for_file: Some(root.join("profile/home/release")),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let child = Command::new(env!("CARGO_BIN_EXE_nekos"))
         .args([
             "--config",
@@ -141,16 +141,14 @@ fn authentication_excludes_other_management_processes() {
         }
     }
 
-    let (root, path) = fixture("");
+    let (root, path) = fixture(|root| ControlSpec {
+        auth: AuthControl {
+            wait_for_file: Some(root.join("profile").join("home").join("release")),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let release = root.path().join("profile").join("home").join("release");
-    std::fs::write(
-        root.path().join("fake-auth.cmd"),
-        format!(
-            "@echo off\r\n:loop\r\nif exist \"{}\" exit /b 0\r\n\"%SystemRoot%\\System32\\ping.exe\" -n 2 127.0.0.1 >nul\r\ngoto loop\r\n",
-            release.display()
-        ),
-    )
-    .unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_nekos"))
         .args([
             "--config",
@@ -189,9 +187,13 @@ fn authentication_excludes_other_management_processes() {
 #[cfg(unix)]
 #[test]
 fn killed_authentication_parent_leaves_recoverable_block() {
-    let (root, path) = fixture(
-        "#!/bin/sh\nif [ ! -f \"$HOME/once\" ]; then touch \"$HOME/once\"; kill -KILL $PPID; fi\n",
-    );
+    let (root, path) = fixture(|root| ControlSpec {
+        auth: AuthControl {
+            kill_parent_once_marker: Some(root.join("profile/home/once")),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     assert!(
         !run(&path, &["auth", "codex-app-server", "logout"])
             .status
@@ -212,9 +214,14 @@ fn killed_authentication_parent_leaves_recoverable_block() {
 #[cfg(unix)]
 #[test]
 fn authentication_process_guard_reaps_peer_during_unwind() {
-    let (root, path) = fixture(
-        "#!/bin/sh\necho $$ > \"$HOME/worker-pid\"\nwhile [ ! -f \"$HOME/release\" ]; do sleep 0.05; done\n",
-    );
+    let (root, path) = fixture(|root| ControlSpec {
+        auth: AuthControl {
+            pid_file: Some(root.join("profile/home/worker-pid")),
+            wait_for_file: Some(root.join("profile/home/release")),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let worker_pid = root.path().join("profile/home/worker-pid");
     let mut observed_pid = None;
     let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

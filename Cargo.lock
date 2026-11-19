@@ -1230,6 +1230,7 @@ dependencies = [
  "nekos-storage",
  "nekos-storage-migrate",
  "nekos-storage-schema",
+ "nekos-test-fakes",
  "nekos-tools",
  "nekos-windows-isolation",
  "nix",
@@ -1316,6 +1317,18 @@ name = "nekos-storage-schema"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+]
+
+[[package]]
+name = "nekos-test-fakes"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "nix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

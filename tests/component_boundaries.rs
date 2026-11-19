@@ -326,14 +326,20 @@ async fn commit_conflicts_and_partial_write_failures_leave_all_component_documen
 
 #[tokio::test]
 async fn non_writer_components_get_native_receipts_and_history_from_each_cli_backend() {
-    let cli_environment_1 = crate::common::CliEnvironmentFixture::new(
-        env!("CARGO_BIN_EXE_fake_agy").into(),
-        "antigravity",
-    );
-    let cli_environment_0 = crate::common::CliEnvironmentFixture::new(
-        env!("CARGO_BIN_EXE_fake_claude").into(),
-        "claude-code",
-    );
+    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, TurnControl};
+    let control = ControlSpec {
+        default_turn: TurnControl {
+            response_override: Some(json!({"greeting": "hello"})),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let agy_fixture = FakeCliFixture::new(FakeBackend::Antigravity, &control);
+    let claude_fixture = FakeCliFixture::new(FakeBackend::Claude, &control);
+    let cli_environment_1 =
+        crate::common::CliEnvironmentFixture::new(agy_fixture.binary_string(), "antigravity");
+    let cli_environment_0 =
+        crate::common::CliEnvironmentFixture::new(claude_fixture.binary_string(), "claude-code");
     #[derive(Deserialize, JsonSchema)]
     struct Greeting {
         greeting: String,

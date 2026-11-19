@@ -138,12 +138,20 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
 }
 #[tokio::test]
 async fn independent_call_uses_isolated_process_backend_sessions() -> Result<()> {
-    let cli_environment_1 = crate::common::CliEnvironmentFixture::new(
-        env!("CARGO_BIN_EXE_fake_agy").into(),
-        "antigravity",
-    );
+    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, TurnControl};
+    let control = ControlSpec {
+        default_turn: TurnControl {
+            response_override: Some(json!({"greeting": "hello"})),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let agy_fixture = FakeCliFixture::new(FakeBackend::Antigravity, &control);
+    let codex_fixture = FakeCliFixture::new(FakeBackend::Codex, &control);
+    let cli_environment_1 =
+        crate::common::CliEnvironmentFixture::new(agy_fixture.binary_string(), "antigravity");
     let cli_environment_0 = crate::common::CliEnvironmentFixture::new(
-        env!("CARGO_BIN_EXE_fake_codex").into(),
+        codex_fixture.binary_string(),
         "codex-app-server",
     );
     let codex = nekos_inference::InferenceClient::new(
@@ -399,12 +407,13 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
 
 #[tokio::test]
 async fn process_call_effort_and_developer_context_are_per_invocation() -> Result<()> {
-    let cli_environment_5 = crate::common::CliEnvironmentFixture::new(
-        env!("CARGO_BIN_EXE_fake_agy").into(),
-        "antigravity",
-    );
+    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture};
+    let agy_fixture = FakeCliFixture::new(FakeBackend::Antigravity, &ControlSpec::default());
+    let codex_fixture = FakeCliFixture::new(FakeBackend::Codex, &ControlSpec::default());
+    let cli_environment_5 =
+        crate::common::CliEnvironmentFixture::new(agy_fixture.binary_string(), "antigravity");
     let cli_environment_4 = crate::common::CliEnvironmentFixture::new(
-        env!("CARGO_BIN_EXE_fake_codex").into(),
+        codex_fixture.binary_string(),
         "codex-app-server",
     );
     let dir = tempfile::tempdir()?;
@@ -428,17 +437,20 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
         ),
         None,
     );
-    for (index, client) in [
-        &codex as &dyn StructuredClient,
-        &agy as &dyn StructuredClient,
+    for (index, (client, fixture)) in [
+        (&codex as &dyn StructuredClient, &codex_fixture),
+        (&agy as &dyn StructuredClient, &agy_fixture),
     ]
     .into_iter()
     .enumerate()
     {
         for (call_index, effort) in [Some("high"), None].into_iter().enumerate() {
             let evidence = dir.path().join(format!("{index}-{call_index}"));
+            fixture.update_control(&ControlSpec {
+                evidence_dir: Some(evidence.clone()),
+                ..Default::default()
+            });
             let mut r = request();
-            r.input = format!("EVIDENCE={}\n", evidence.display()).into();
             r.instructions = "unique call instruction".into();
             r.options.reasoning_effort = effort.map(str::to_owned);
             client.complete(r.clone()).await?;
