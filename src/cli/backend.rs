@@ -45,24 +45,34 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
     }
     .ok_or_else(|| anyhow::anyhow!("后端 {name} 未启用"))?;
     if matches!(action, BackendAction::Inspect { .. }) {
-        println!(
-            "后端：{name}\n程序：{binary}\n隔离状态：{}\n配置目录：{}\n工作目录：{}\n允许例外：{:?}",
-            if environment.allowed_exceptions.is_empty() {
-                "未验证"
+        let isolation_status = if environment.allowed_exceptions.is_empty() {
+            if cfg!(windows) && name == "antigravity" {
+                "未验证（Windows 进程仍可访问当前用户 Credential Manager/DPAPI）"
             } else {
-                "部分隔离"
-            },
+                "未验证"
+            }
+        } else {
+            "部分隔离"
+        };
+        println!(
+            "后端：{name}\n程序：{binary}\n隔离状态：{isolation_status}\n配置目录：{}\n工作目录：{}\n允许例外：{:?}",
             environment.profile_dir.display(),
             environment.work_dir.display(),
             environment.allowed_exceptions
         );
         let prepared = environment.prepare(binary, name)?;
         eprintln!("正在检查 {name} 版本（不发送模型请求）…");
-        let version = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            super::backend_terminal::output(prepared.command()?.arg("--version")),
-        )
-        .await??;
+        let child = prepared.spawn(|command| {
+            command
+                .arg("--version")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            Ok(())
+        })?;
+        let version =
+            tokio::time::timeout(std::time::Duration::from_secs(10), child.wait_with_output())
+                .await??;
         if !version.status.success() {
             anyhow::bail!("后端版本检查失败；无法确认兼容性");
         }

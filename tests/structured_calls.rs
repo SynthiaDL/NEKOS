@@ -312,13 +312,11 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
 #[tokio::test]
 async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let bin = dir.path().join("bin-a");
+    let bin = dir.path().join("bin-a.exe");
     std::fs::write(&bin, "a")?;
     let bin = bin.to_string_lossy().into_owned();
-    let cli_environment_3 =
-        crate::common::CliEnvironmentFixture::new(bin.clone(), "antigravity");
-    let cli_environment_2 =
-        crate::common::CliEnvironmentFixture::new(bin, "codex-app-server");
+    let cli_environment_3 = crate::common::CliEnvironmentFixture::new(bin.clone(), "antigravity");
+    let cli_environment_2 = crate::common::CliEnvironmentFixture::new(bin, "codex-app-server");
     use nekos_inference::backends::{
         antigravity::AntigravityTransport, codex_app_server::CodexTransport,
     };

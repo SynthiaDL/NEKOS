@@ -145,16 +145,19 @@ impl AntigravityTransport {
     pub fn model_name(&self) -> &str {
         &self.model
     }
-    fn prepare_agent(cwd: &Path, instructions: &str) -> std::io::Result<()> {
-        let dir = cwd.join(".agents/agents");
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(
-            dir.join(format!("{AGENT}.md")),
-            format!(
-                "---\nname: {AGENT}\ndescription: NEKOS structured inference\nmainAgent: true\nsubagent: false\ninheritMcp: false\nexcludeDefaultComponents: true\ntools: [finish]\nskills: []\nplugins: []\nmcpServers: []\ncommandExecutionPolicy: \"off\"\n---\n# System Prompt\n{instructions}\n\n{OUTPUT_PROTOCOL}\n"
-            ),
-        )?;
-        Ok(())
+    fn prepare_agent(
+        environment: &PreparedEnvironment,
+        cwd: &Path,
+        instructions: &str,
+    ) -> std::io::Result<()> {
+        let agent_file = cwd
+            .join(".agents")
+            .join("agents")
+            .join(format!("{AGENT}.md"));
+        let content = format!(
+            "---\nname: {AGENT}\ndescription: NEKOS structured inference\nmainAgent: true\nsubagent: false\ninheritMcp: false\nexcludeDefaultComponents: true\ntools: [finish]\nskills: []\nplugins: []\nmcpServers: []\ncommandExecutionPolicy: \"off\"\n---\n# System Prompt\n{instructions}\n\n{OUTPUT_PROTOCOL}\n"
+        );
+        environment.write_managed_file(&agent_file, content.as_bytes())
     }
     async fn generate<T: DeserializeOwned>(
         &self,
@@ -520,8 +523,9 @@ impl AntigravityTransport {
         } = preparation;
         let instructions = instructions.to_owned();
 
+        let environment = self.binary.clone();
         crate::backends::cli::prepare_files(directory.clone(), move |cwd| {
-            Self::prepare_agent(cwd, &instructions)
+            Self::prepare_agent(&environment, cwd, &instructions)
         })
         .await?;
         let encoded_schema = serde_json::to_string(&schema)?;

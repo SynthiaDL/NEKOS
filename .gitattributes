@@ -1,0 +1,2 @@
+# Test fixtures edit tracked TOML by complete lines on every runner.
+*.toml text eol=lf

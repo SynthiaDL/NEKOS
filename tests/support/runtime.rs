@@ -17,11 +17,17 @@ impl RuntimeFixture {
         }
     }
 
-    /// Preserve malformed-source errors before replacing the host-dependent directories.
+    /// Preserve malformed-source errors before replacing host-dependent directories
+    /// and provider CLI search paths so offline tests never depend on host CLIs.
     pub fn parse(&self, source: &str) -> nekos::config::Result<RuntimeConfigFile> {
         RuntimeConfigFile::parse(source)?;
         let mut file: toml::Value = toml::from_str(source)?;
+        let fake_bin_dir = self.directory.path().join("bin");
         for (name, backend) in file["llm_backends"].as_table_mut().unwrap() {
+            let bin_name = backend
+                .get("bin")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned);
             if let Some(environment) = backend.get_mut("environment") {
                 for (field, prefix) in [("profile_dir", "profile"), ("work_dir", "work")] {
                     environment[field] = self
@@ -31,6 +37,46 @@ impl RuntimeFixture {
                         .to_str()
                         .unwrap()
                         .into();
+                }
+                let has_nonempty_execution_path = environment
+                    .get("execution_path")
+                    .and_then(toml::Value::as_array)
+                    .is_some_and(|entries| !entries.is_empty());
+                if has_nonempty_execution_path
+                    && let Some(bin) = bin_name
+                    && !bin.is_empty()
+                    && !Path::new(&bin).is_absolute()
+                    && !bin.contains('/')
+                    && !bin.contains('\\')
+                {
+                    std::fs::create_dir_all(&fake_bin_dir).unwrap();
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let target = fake_bin_dir.join(&bin);
+                        if !target.exists() {
+                            std::fs::write(&target, "#!/bin/sh\nexit 0\n").unwrap();
+                            std::fs::set_permissions(
+                                &target,
+                                std::fs::Permissions::from_mode(0o700),
+                            )
+                            .unwrap();
+                        }
+                    }
+                    #[cfg(windows)]
+                    {
+                        let file_name = if Path::new(&bin).extension().is_some() {
+                            bin.clone()
+                        } else {
+                            format!("{bin}.cmd")
+                        };
+                        let target = fake_bin_dir.join(file_name);
+                        if !target.exists() {
+                            std::fs::write(&target, "@echo off\r\nexit /b 0\r\n").unwrap();
+                        }
+                    }
+                    environment["execution_path"] =
+                        toml::Value::Array(vec![fake_bin_dir.to_str().unwrap().into()]);
                 }
             }
         }

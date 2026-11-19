@@ -45,71 +45,6 @@ impl Drop for Foreground {
     }
 }
 
-/// A subprocess may leave descendants holding pipes or credentials open.
-/// Always clean its entire group before releasing the authentication lock.
-#[cfg(unix)]
-struct ProcessGroup(u32);
-
-#[cfg(windows)]
-struct ProcessGroup(nekos_windows_isolation::JobObject);
-
-impl ProcessGroup {
-    #[cfg_attr(unix, allow(clippy::unnecessary_wraps))]
-    fn attach(pid: u32) -> nekos::Result<Self> {
-        #[cfg(unix)]
-        {
-            Ok(Self(pid))
-        }
-        #[cfg(windows)]
-        {
-            let job = nekos_windows_isolation::JobObject::new()?;
-            job.assign_pid(pid)?;
-            Ok(Self(job))
-        }
-    }
-
-    fn terminate(&self) -> nekos::Result<()> {
-        #[cfg(unix)]
-        {
-            let pid = i32::try_from(self.0)?;
-            match nix::sys::signal::killpg(
-                nix::unistd::Pid::from_raw(pid),
-                nix::sys::signal::Signal::SIGKILL,
-            ) {
-                Ok(()) | Err(nix::errno::Errno::ESRCH) => (),
-                Err(error) => return Err(error.into()),
-            }
-        }
-        #[cfg(windows)]
-        {
-            self.0.terminate(1)?;
-        }
-        Ok(())
-    }
-}
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        if let Err(error) = self.terminate() {
-            tracing::error!(%error, "清理认证进程组失败");
-        }
-    }
-}
-
-pub(super) async fn output(
-    command: &mut tokio::process::Command,
-) -> nekos::Result<std::process::Output> {
-    command
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .stdin(std::process::Stdio::null());
-    let child = command.spawn()?;
-    let pid = child
-        .id()
-        .ok_or_else(|| anyhow::anyhow!("后端进程已退出"))?;
-    let _group = ProcessGroup::attach(pid)?;
-    Ok(child.wait_with_output().await?)
-}
-
 pub(super) async fn authenticate(
     mut command: tokio::process::Command,
     interactive: bool,
@@ -129,17 +64,13 @@ async fn authenticate_with_timeout(
 ) -> nekos::Result<std::process::ExitStatus> {
     #[cfg(unix)]
     use std::io::IsTerminal;
-    #[cfg(windows)]
-    if interactive {
-        command.creation_flags(0);
-    }
-    let mut child = command.spawn()?;
-    let pid = child
-        .id()
-        .ok_or_else(|| anyhow::anyhow!("认证进程已退出"))?;
-    let group = ProcessGroup::attach(pid)?;
+    let mut child =
+        nekos_inference::backends::environment::spawn_backend_command(command, interactive)?;
     #[cfg(unix)]
     let _foreground = if std::io::stdin().is_terminal() {
+        let pid = child
+            .id()
+            .ok_or_else(|| anyhow::anyhow!("认证进程已退出"))?;
         Some(Foreground::acquire(pid)?)
     } else {
         None
@@ -147,11 +78,9 @@ async fn authenticate_with_timeout(
     let result = tokio::select! {
         status = child.wait() => status.map_err(anyhow::Error::from),
         signal = tokio::signal::ctrl_c() => { signal?; Err(anyhow::anyhow!("认证已取消")) },
-        () = tokio::time::sleep(timeout), if !interactive => Err(anyhow::anyhow!("认证状态查询或注销超过 30 秒期限")),
+        () = tokio::time::sleep(timeout), if !interactive => Err(anyhow::anyhow!("认证状态查询或注销超过 {} 秒期限", timeout.as_secs())),
     };
-    group.terminate()?;
-    // Reap the direct child on timeout/cancellation as well as normal exit.
-    child.wait().await?;
+    child.terminate_tree().await?;
     result
 }
 
@@ -188,15 +117,38 @@ mod windows_tests {
 
     #[tokio::test]
     async fn authentication_timeout_kills_descendants() {
-        let mut command = tokio::process::Command::new("cmd");
-        command.args(["/C", "ping -n 60 127.0.0.1 > nul"]);
-        command.creation_flags(
-            nekos_windows_isolation::CREATE_NEW_PROCESS_GROUP
-                | nekos_windows_isolation::CREATE_NO_WINDOW,
+        let root = tempfile::tempdir().unwrap();
+        let pid_file = root.path().join("descendant.pid");
+        let script = root.path().join("slow-auth.cmd");
+        std::fs::write(
+            &script,
+            "@echo off\r\npowershell -NoProfile -Command \"$p = Start-Process -FilePath ping.exe -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru; Set-Content -LiteralPath $env:NEKOS_TEST_PID_FILE -Value $p.Id; Wait-Process -Id $p.Id\"\r\n",
+        )
+        .unwrap();
+        let mut command = tokio::process::Command::new(&script);
+        command.env("NEKOS_TEST_PID_FILE", &pid_file);
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let err = authenticate_with_timeout(&mut command, false, std::time::Duration::from_secs(4))
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("超过 4 秒期限"),
+            "expected timeout error, got: {err}"
         );
-        command.kill_on_drop(true);
-        let result =
-            authenticate_with_timeout(&mut command, false, std::time::Duration::from_secs(1)).await;
-        assert!(result.is_err());
+        let pid_text = std::fs::read_to_string(&pid_file)
+            .expect("descendant must have started and written its PID before timeout");
+        let descendant_pid: u32 = pid_text.trim().parse().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while nekos_windows_isolation::is_process_alive(descendant_pid).unwrap() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "authentication descendant {descendant_pid} survived timeout"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
     }
 }

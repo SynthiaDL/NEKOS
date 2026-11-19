@@ -137,12 +137,54 @@ echo "==> Smoke-testing extracted archive in isolated temp directory..."
 SMOKE_DIR="$(mktemp -d)"
 trap 'rm -rf "$SMOKE_DIR"' EXIT
 tar -xzf "$ARCHIVE_PATH" -C "$SMOKE_DIR"
+SMOKE_BIN="$SMOKE_DIR/fake-bin"
+mkdir -p "$SMOKE_BIN"
+for cli in agy codex; do
+    cat >"$SMOKE_BIN/$cli" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = "--version" ]; then
+    echo "smoke-stub-${cli} 0.0.0"
+    exit 0
+fi
+exit 0
+EOF
+    chmod 0755 "$SMOKE_BIN/$cli"
+done
+SMOKE_CFG="$SMOKE_DIR/$PKG_NAME/smoke-runtime.toml"
+sed -E \
+    -e "s|execution_path = \[[^]]*\]|execution_path = [\"${SMOKE_BIN}\", \"/usr/bin\", \"/bin\"]|g" \
+    -e "s|work_dir = \"/tmp/nekos-isolated-([^\"]+)\"|work_dir = \"${SMOKE_DIR}/work-\\1\"|g" \
+    "$SMOKE_DIR/$PKG_NAME/runtime.toml" >"$SMOKE_CFG"
 (
     cd "$SMOKE_DIR/$PKG_NAME"
     ./run.sh --help >/dev/null
-    ./run.sh backend inspect antigravity >/dev/null
+    inspect_agy="$(./bin/nekos --config "$SMOKE_CFG" backend inspect antigravity)"
+    grep -Fq "smoke-stub-agy 0.0.0" <<<"$inspect_agy" || {
+        echo "error: antigravity inspect smoke test did not return expected stub version" >&2
+        exit 1
+    }
+    inspect_codex="$(./bin/nekos --config "$SMOKE_CFG" backend inspect codex-app-server)"
+    grep -Fq "smoke-stub-codex 0.0.0" <<<"$inspect_codex" || {
+        echo "error: codex inspect smoke test did not return expected stub version" >&2
+        exit 1
+    }
     ./bin/nekos-storage-migrate --help >/dev/null
-    printf ':scene list\n:quit\n' | ./run.sh >/dev/null
+    scene_stderr="$SMOKE_DIR/smoke-scene.stderr"
+    scene_out="$(printf ':scene list\n:quit\n' | ./bin/nekos --config "$SMOKE_CFG" 2>"$scene_stderr")"
+    if grep -Fq "场景扫描警告" "$scene_stderr"; then
+        echo "error: scene scan warning reported during REPL smoke test:" >&2
+        cat "$scene_stderr" >&2
+        exit 1
+    fi
+    for scene in "${la_soleil_scenes[@]}"; do
+        scene_id="$(grep -m1 '^id = ' "$scene" | sed -E 's/^id = "([^"]+)"/\1/')"
+        [ -n "$scene_id" ] || { echo "error: failed to read scene id from $scene" >&2; exit 1; }
+        if ! awk -v expected="$scene_id" '$1 == expected { found = 1 } END { exit !found }' <<<"$scene_out"; then
+            echo "error: expected packaged scene '$scene_id' ($scene) missing from :scene list output" >&2
+            echo "$scene_out" >&2
+            exit 1
+        fi
+    done
 )
 
 echo "==> Done:"

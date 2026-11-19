@@ -142,9 +142,17 @@ impl ClaudeTransport {
 
     async fn authenticate(&self) -> Result<()> {
         self.authenticated.get_or_try_init(|| async {
-            let output = tokio::time::timeout(Duration::from_secs(30),
-                self.binary.command()?.args(["--safe-mode", "--setting-sources", "", "auth", "status"]).output())
-                .await.map_err(|_| Error::RequestTimeout("Claude authentication status".into()))??;
+            let child = self.binary.spawn(|command| {
+                command
+                    .args(["--safe-mode", "--setting-sources", "", "auth", "status"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                Ok(())
+            })?;
+            let output = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
+                .await
+                .map_err(|_| Error::RequestTimeout("Claude authentication status".into()))??;
             let status: Value = serde_json::from_slice(&output.stdout)
                 .map_err(|_| Error::ClaudeCode("unsupported CLI or authentication status; requires Claude Code 2.1.296+".into()))?;
             if !output.status.success() || status["loggedIn"] != true || status["authMethod"] != "claude.ai" {
@@ -459,10 +467,10 @@ impl ClaudeTransport {
         } = preparation;
 
         let system = format!("{instructions}\n\n{OUTPUT_PROTOCOL}");
+        let environment = self.binary.clone();
         let system_file = crate::backends::cli::prepare_files(directory.clone(), move |cwd| {
-            std::fs::create_dir_all(cwd)?;
             let path = cwd.join(format!("system-{}.txt", uuid::Uuid::now_v7()));
-            std::fs::write(&path, system)?;
+            environment.write_managed_file(&path, system.as_bytes())?;
             Ok(path)
         })
         .await?;

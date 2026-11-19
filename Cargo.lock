@@ -1271,6 +1271,7 @@ dependencies = [
  "nekos-contracts",
  "nekos-storage",
  "nekos-windows-isolation",
+ "nix",
  "reqwest",
  "secrecy",
  "serde",

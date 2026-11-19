@@ -825,7 +825,7 @@ mod tests {
     #[test]
     fn app_server_uses_codex_auth_instead_of_openai_backend_key() {
         let directory = tempfile::tempdir().unwrap();
-        let binary = directory.path().join("dummy-codex");
+        let binary = directory.path().join("dummy-codex.exe");
         std::fs::write(&binary, "dummy").unwrap();
         let environment = super::super::environment::CliEnvironment {
             profile_dir: directory.path().join("profile"),
@@ -850,7 +850,7 @@ mod tests {
     #[test]
     fn app_server_disables_bundled_skills_before_initialize() {
         let directory = tempfile::tempdir().unwrap();
-        let binary = directory.path().join("dummy-codex");
+        let binary = directory.path().join("dummy-codex.exe");
         std::fs::write(&binary, "dummy").unwrap();
         let environment = super::super::environment::CliEnvironment {
             profile_dir: directory.path().join("profile"),

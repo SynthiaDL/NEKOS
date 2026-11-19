@@ -32,6 +32,14 @@ impl CliEnvironment {
                     "CLI isolation path must not be empty".into(),
                 ));
             }
+            if path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+            {
+                return Err(Error::InvalidConfiguration(
+                    "CLI isolation paths must not contain ..".into(),
+                ));
+            }
             *path = std::path::absolute(base.join(&*path))?;
             if path
                 .components()
@@ -47,9 +55,7 @@ impl CliEnvironment {
                 "CLI execution_path must be explicit and nonempty".into(),
             ));
         }
-        if self.profile_dir.starts_with(&self.work_dir)
-            || self.work_dir.starts_with(&self.profile_dir)
-        {
+        if paths_overlap(&self.profile_dir, &self.work_dir)? {
             return Err(Error::InvalidConfiguration(
                 "CLI profile_dir and work_dir must not overlap".into(),
             ));
@@ -282,6 +288,9 @@ fn resolve_binary(binary: &str, execution_path: &[PathBuf]) -> Result<PathBuf> {
                     return Ok(with_ext);
                 }
             }
+            return Err(Error::InvalidConfiguration(format!(
+                "CLI binary {binary:?} has no Windows executable (.exe/.com/.cmd/.bat)"
+            )));
         }
         return Ok(candidate.to_path_buf());
     }
@@ -329,11 +338,11 @@ fn resolve_binary(binary: &str, execution_path: &[PathBuf]) -> Result<PathBuf> {
 }
 
 fn binary_revision(binary: &Path) -> Result<String> {
+    let target = std::fs::canonicalize(binary)?;
+    let metadata = std::fs::metadata(&target)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let target = std::fs::canonicalize(binary)?;
-        let metadata = std::fs::metadata(&target)?;
         Ok(crate::types::configuration_fingerprint(
             &serde_json::json!({
                 "target": target, "device": metadata.dev(), "inode": metadata.ino(),
@@ -344,9 +353,11 @@ fn binary_revision(binary: &Path) -> Result<String> {
     }
     #[cfg(windows)]
     {
+        use sha2::{Digest, Sha256};
         use std::os::windows::fs::MetadataExt;
-        let target = std::fs::canonicalize(binary)?;
-        let metadata = std::fs::metadata(&target)?;
+        let mut hash = Sha256::new();
+        std::io::copy(&mut std::fs::File::open(&target)?, &mut hash)?;
+        let content = format!("{:x}", hash.finalize());
         Ok(crate::types::configuration_fingerprint(
             &serde_json::json!({
                 "target": target,
@@ -354,8 +365,112 @@ fn binary_revision(binary: &Path) -> Result<String> {
                 "last_write_time": metadata.last_write_time(),
                 "creation_time": metadata.creation_time(),
                 "attributes": metadata.file_attributes(),
+                "content": content,
             }),
         ))
+    }
+}
+
+/// Spawns `command` in a suspended state, attaches it to a new Job Object before any
+/// user code can execute, and then resumes its primary thread.
+#[cfg(windows)]
+fn spawn_windows_in_job(
+    command: &mut Command,
+    interactive: bool,
+) -> std::io::Result<(tokio::process::Child, nekos_windows_isolation::JobObject)> {
+    let mut flags = nekos_windows_isolation::CREATE_NEW_PROCESS_GROUP
+        | nekos_windows_isolation::CREATE_SUSPENDED
+        | nekos_windows_isolation::DEBUG_ONLY_THIS_PROCESS;
+    if !interactive {
+        flags |= nekos_windows_isolation::CREATE_NO_WINDOW;
+    }
+    command.creation_flags(flags);
+    let job = nekos_windows_isolation::JobObject::new()?;
+    let batch = Path::new(command.as_std().get_program())
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+    let mut child = command.spawn().map_err(|err| {
+        if err.raw_os_error() == Some(206) {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Windows process path or command line exceeds the OS limit: {err}"),
+            )
+        } else {
+            err
+        }
+    })?;
+    let pid = child
+        .id()
+        .ok_or_else(|| std::io::Error::other("spawned child exited before job attachment"))?;
+    // No await between spawn and detach: the creating thread owns the debug connection.
+    // If NEKOS exits before assignment the kernel kills the still-attached debuggee.
+    if let Err(error) = job.assign_pid(pid) {
+        let _ = child.start_kill();
+        let _ = nekos_windows_isolation::detach_debugger(pid);
+        return Err(error);
+    }
+    let setup = nekos_windows_isolation::detach_debugger(pid).and_then(|()| {
+        if batch {
+            nekos_windows_isolation::check_batch_pid(pid)?;
+        }
+        nekos_windows_isolation::resume_process_threads(pid)
+    });
+    if let Err(error) = setup {
+        let _ = job.terminate(1);
+        let _ = child.start_kill();
+        return Err(error);
+    }
+    Ok((child, job))
+}
+
+/// Launch a configured backend command with a guard for its entire process tree.
+pub fn spawn_backend_command(
+    command: &mut Command,
+    interactive: bool,
+) -> std::io::Result<ManagedChild> {
+    #[cfg(windows)]
+    {
+        let (child, job) = spawn_windows_in_job(command, interactive)?;
+        Ok(ManagedChild { child, job })
+    }
+    #[cfg(unix)]
+    {
+        let _ = interactive;
+        command.process_group(0);
+        let child = command.spawn()?;
+        let pid = child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .ok_or_else(|| std::io::Error::other("invalid backend process group"))?;
+        Ok(ManagedChild {
+            child,
+            group: UnixProcessGroup(Some(nix::unistd::Pid::from_raw(pid))),
+        })
+    }
+}
+
+#[cfg(unix)]
+struct UnixProcessGroup(Option<nix::unistd::Pid>);
+
+#[cfg(unix)]
+impl UnixProcessGroup {
+    fn terminate(&mut self) -> std::io::Result<()> {
+        if let Some(pid) = self.0 {
+            match nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL) {
+                Ok(()) | Err(nix::errno::Errno::ESRCH) => self.0 = None,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for UnixProcessGroup {
+    fn drop(&mut self) {
+        if let Err(error) = self.terminate() {
+            tracing::warn!(%error, "backend process group cleanup failed");
+        }
     }
 }
 
@@ -364,7 +479,9 @@ fn binary_revision(binary: &Path) -> Result<String> {
 pub struct ManagedChild {
     child: tokio::process::Child,
     #[cfg(windows)]
-    _job: nekos_windows_isolation::JobObject,
+    job: nekos_windows_isolation::JobObject,
+    #[cfg(unix)]
+    group: UnixProcessGroup,
 }
 
 impl std::ops::Deref for ManagedChild {
@@ -382,30 +499,126 @@ impl std::ops::DerefMut for ManagedChild {
 }
 
 impl ManagedChild {
-    pub async fn wait_with_output(self) -> std::io::Result<std::process::Output> {
+    /// Signal the group, reap the direct child, and on Windows wait for the job
+    /// accounting to reach zero before reporting authentication cleanup complete.
+    pub async fn terminate_tree(&mut self) -> std::io::Result<()> {
+        #[cfg(unix)]
+        self.group.terminate()?;
         #[cfg(windows)]
-        let job = self._job;
-        let output = self.child.wait_with_output().await?;
-        #[cfg(windows)]
-        drop(job);
-        Ok(output)
+        self.job.terminate(1)?;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            self.child.wait().await?;
+            #[cfg(windows)]
+            while self.job.active_process_count()? != 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "backend tree cleanup timed out",
+            )
+        })?
+    }
+
+    pub async fn wait_with_output(mut self) -> std::io::Result<std::process::Output> {
+        use tokio::io::AsyncReadExt;
+        async fn read_pipe<T: tokio::io::AsyncRead + Unpin>(
+            pipe: Option<T>,
+        ) -> std::io::Result<Vec<u8>> {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                pipe.read_to_end(&mut bytes).await?;
+            }
+            Ok(bytes)
+        }
+        drop(self.child.stdin.take());
+        let stdout = self.child.stdout.take();
+        let stderr = self.child.stderr.take();
+        let (status, stdout, stderr) = tokio::try_join!(
+            async {
+                let status = self.child.wait().await?;
+                self.terminate_tree().await?;
+                Ok(status)
+            },
+            read_pipe(stdout),
+            read_pipe(stderr)
+        )?;
+        Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        })
     }
 }
 
 impl PreparedEnvironment {
     pub fn summary(&self) -> String {
+        let status = if self.settings.allowed_exceptions.is_empty() {
+            if cfg!(windows) && self.backend == "antigravity" {
+                "隔离能力待实测（Windows 进程仍可访问当前用户 Credential Manager/DPAPI）"
+            } else {
+                "隔离能力待实测"
+            }
+        } else {
+            "部分隔离"
+        };
         format!(
             "{}：{}；profile={}；工作目录={}；例外={:?}",
             self.backend,
-            if self.settings.allowed_exceptions.is_empty() {
-                "隔离能力待实测"
-            } else {
-                "部分隔离"
-            },
+            status,
             self.settings.profile_dir.display(),
             self.cwd.display(),
             self.settings.allowed_exceptions
         )
+    }
+    /// Keep checked Windows directory objects open through the write or spawn.
+    /// Each parent is pinned before a child component is opened or created.
+    fn ensure_managed_subdir(&self, subdir: &Path) -> Result<Vec<DirectoryGuard>> {
+        let relative = subdir.strip_prefix(&self.cwd).map_err(|_| {
+            Error::InvalidConfiguration(format!(
+                "CLI working directory escapes managed root: {}",
+                subdir.display()
+            ))
+        })?;
+        if !relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(Error::InvalidConfiguration(
+                "invalid managed path component".into(),
+            ));
+        }
+        let mut guards = vec![
+            ensure_private_dir(&self.settings.work_dir)?,
+            ensure_private_dir(&self.cwd)?,
+        ];
+        let mut current = self.cwd.clone();
+        for component in relative.components() {
+            current.push(component);
+            guards.push(ensure_private_dir(&current)?);
+        }
+        reject_project_ancestors(subdir)?;
+        Ok(guards)
+    }
+
+    pub(super) fn write_managed_file(&self, file: &Path, content: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
+        let parent = file
+            .parent()
+            .ok_or_else(|| std::io::Error::other("missing managed directory"))?;
+        let _directories = self
+            .ensure_managed_subdir(parent)
+            .map_err(std::io::Error::other)?;
+        check_no_symlink(file).map_err(std::io::Error::other)?;
+        // Replace the directory entry itself. Never open an existing destination
+        // for writing, including a link swapped in after the metadata check.
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        staged.write_all(content)?;
+        staged.persist(file)?;
+        Ok(())
     }
     /// Credential-changing operations rotate the profile generation before
     /// invoking the upstream CLI, including failed or cancelled login attempts.
@@ -459,7 +672,7 @@ impl PreparedEnvironment {
             ));
         }
         reject_project_ancestors(&self.cwd)?;
-        if managed_settings_exists(&self.backend)
+        if managed_settings_exists(&self.backend)?
             && !self
                 .settings
                 .allowed_exceptions
@@ -501,22 +714,11 @@ impl PreparedEnvironment {
         self.validate_identity_under_authentication_lock(false)?;
         let mut command = self.build_command_inner()?;
         configure(&mut command)?;
-        #[cfg(windows)]
-        let job = nekos_windows_isolation::JobObject::new()?;
-        #[cfg_attr(not(windows), allow(unused_mut))]
-        let mut child = command.spawn()?;
-        #[cfg(windows)]
-        if let Some(pid) = child.id()
-            && let Err(error) = job.assign_pid(pid)
-        {
-            let _ = child.start_kill();
-            return Err(error.into());
-        }
-        Ok(ManagedChild {
-            child,
-            #[cfg(windows)]
-            _job: job,
-        })
+        let cwd = command.as_std().get_current_dir().ok_or_else(|| {
+            Error::InvalidConfiguration("missing backend working directory".into())
+        })?;
+        let _directories = self.ensure_managed_subdir(cwd)?;
+        Ok(spawn_backend_command(&mut command, false)?)
     }
     fn build_command_with_authentication_policy(
         &self,
@@ -585,10 +787,10 @@ impl PreparedEnvironment {
         }
         match self.backend.as_str() {
             "codex-app-server" => {
-                command.env("CODEX_HOME", root.join("home/.codex"));
+                command.env("CODEX_HOME", root.join("home").join(".codex"));
             }
             "claude-code" => {
-                command.env("CLAUDE_CONFIG_DIR", root.join("home/.claude"));
+                command.env("CLAUDE_CONFIG_DIR", root.join("home").join(".claude"));
             }
             "antigravity" => {}
             _ => {
@@ -603,7 +805,41 @@ impl PreparedEnvironment {
     }
 }
 
-fn managed_settings_exists(backend: &str) -> bool {
+#[cfg(any(windows, test))]
+fn claude_windows_file_managed_settings_exists(program_files: &Path) -> std::io::Result<bool> {
+    let dir = program_files.join("ClaudeCode");
+    for name in ["managed-settings.json", "managed-mcp.json"] {
+        match std::fs::metadata(dir.join(name)) {
+            Ok(metadata) if metadata.is_file() => return Ok(true),
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    let entries = match std::fs::read_dir(dir.join("managed-settings.d")) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            && !path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .starts_with('.')
+            && std::fs::metadata(path)?.is_file()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn managed_settings_exists(backend: &str) -> std::io::Result<bool> {
     #[cfg(unix)]
     {
         let managed = match backend {
@@ -611,7 +847,7 @@ fn managed_settings_exists(backend: &str) -> bool {
             "codex-app-server" => Some("/etc/codex"),
             _ => None,
         };
-        managed.is_some_and(|path| Path::new(path).exists())
+        managed.map_or(Ok(false), |path| Path::new(path).try_exists())
     }
     #[cfg(windows)]
     {
@@ -622,17 +858,73 @@ fn managed_settings_exists(backend: &str) -> bool {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
         match backend {
-            "claude-code" => {
-                program_data.join("ClaudeCode").exists()
-                    || program_files.join("ClaudeCode").exists()
-            }
-            "codex-app-server" => {
-                program_data.join("codex").exists()
-                    || program_data.join("OpenAI").join("Codex").exists()
-            }
-            _ => false,
+            "claude-code" => Ok(
+                nekos_windows_isolation::has_claude_registry_managed_settings()?
+                    || claude_windows_file_managed_settings_exists(&program_files)?,
+            ),
+            "codex-app-server" => Ok(program_data.join("codex").try_exists()?
+                || program_data.join("OpenAI").join("Codex").try_exists()?),
+            _ => Ok(false),
         }
     }
+}
+
+fn resolve_physical_path(path: &Path) -> std::io::Result<PathBuf> {
+    let mut existing = path.to_path_buf();
+    let mut suffix = Vec::new();
+    while !existing.try_exists()? {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        suffix.push(name.to_os_string());
+        if !existing.pop() {
+            break;
+        }
+    }
+    let mut resolved = if existing.try_exists()? {
+        std::fs::canonicalize(&existing)?
+    } else {
+        existing
+    };
+    for part in suffix.into_iter().rev() {
+        resolved.push(part);
+    }
+    Ok(resolved)
+}
+
+fn normalized_components(path: &Path) -> Vec<String> {
+    path.components()
+        .map(|component| {
+            let text = component.as_os_str().to_string_lossy();
+            #[cfg(windows)]
+            {
+                text.to_lowercase()
+            }
+            #[cfg(not(windows))]
+            {
+                text.into_owned()
+            }
+        })
+        .collect()
+}
+
+fn components_overlap(a: &[String], b: &[String]) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+/// Returns `true` if `a` and `b` are the same directory or one is an ancestor of the other,
+/// checking both lexical paths and resolved physical paths (resolving symlinks/junctions and
+/// case aliases on Windows).
+pub fn paths_overlap(a: &Path, b: &Path) -> Result<bool> {
+    if a.starts_with(b) || b.starts_with(a) {
+        return Ok(true);
+    }
+    let a_phys = resolve_physical_path(a)?;
+    let b_phys = resolve_physical_path(b)?;
+    Ok(components_overlap(
+        &normalized_components(&a_phys),
+        &normalized_components(&b_phys),
+    ))
 }
 
 fn reject_project_ancestors(path: &Path) -> Result<()> {
@@ -644,79 +936,92 @@ fn reject_project_ancestors(path: &Path) -> Result<()> {
         "AGENTS.md",
         "CLAUDE.md",
     ];
-    for ancestor in path.ancestors() {
-        if let Some(name) = MARKERS.iter().find(|name| ancestor.join(name).exists()) {
-            return Err(Error::InvalidConfiguration(format!(
-                "CLI work directory has project/configuration ancestor {}",
-                ancestor.join(name).display()
-            )));
+    let physical = resolve_physical_path(path)?;
+    for candidate in [path, physical.as_path()] {
+        for ancestor in candidate.ancestors() {
+            for marker in MARKERS {
+                let marker = ancestor.join(marker);
+                if marker.try_exists()? {
+                    return Err(Error::InvalidConfiguration(format!(
+                        "CLI work directory has project/configuration ancestor {}",
+                        marker.display()
+                    )));
+                }
+            }
         }
     }
     Ok(())
 }
 
 fn check_no_symlink(path: &Path) -> Result<()> {
-    if let Ok(metadata) = std::fs::symlink_metadata(path) {
-        let is_symlink = metadata.file_type().is_symlink();
-        #[cfg(windows)]
-        let is_reparse = nekos_windows_isolation::is_reparse_point(&metadata);
-        #[cfg(not(windows))]
-        let is_reparse = false;
-        if is_symlink || is_reparse {
-            return Err(Error::InvalidConfiguration(format!(
-                "CLI directory contains symlink: {}",
-                path.display()
-            )));
-        }
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let is_symlink = metadata.file_type().is_symlink();
+    #[cfg(windows)]
+    let is_reparse = nekos_windows_isolation::is_reparse_point(&metadata);
+    #[cfg(not(windows))]
+    let is_reparse = false;
+    if is_symlink || is_reparse {
+        return Err(Error::InvalidConfiguration(format!(
+            "CLI directory contains symlink: {}",
+            path.display()
+        )));
     }
     Ok(())
 }
 
-fn ensure_private_dir(path: &Path) -> Result<()> {
-    check_no_symlink(path)?;
-    #[cfg(windows)]
-    let existed = path.exists();
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(path)?;
+#[cfg(windows)]
+type DirectoryGuard = nekos_windows_isolation::PrivateDirectory;
+#[cfg(unix)]
+struct DirectoryGuard;
+
+fn ensure_private_dir(path: &Path) -> Result<DirectoryGuard> {
     check_no_symlink(path)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(path)?;
+        check_no_symlink(path)?;
         if std::fs::metadata(path)?.permissions().mode() & 0o077 != 0 {
             return Err(Error::InvalidConfiguration(format!(
                 "CLI directory must have private permissions: {}",
                 path.display()
             )));
         }
+        Ok(DirectoryGuard)
     }
     #[cfg(windows)]
     {
-        if !existed {
-            nekos_windows_isolation::ensure_private_directory_acl(path)?;
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
         }
-        nekos_windows_isolation::verify_private_directory_acl(path).map_err(|error| {
+        let created = nekos_windows_isolation::create_private_directory(path)?;
+        if !created {
+            check_no_symlink(path)?;
+        }
+        nekos_windows_isolation::open_private_directory(path).map_err(|error| {
             Error::InvalidConfiguration(format!(
                 "CLI directory must have private permissions: {}: {error}",
                 path.display()
             ))
-        })?;
+        })
     }
-    Ok(())
 }
 
 fn private_directory_root(root: &Path) -> Result<()> {
-    ensure_private_dir(root)
+    ensure_private_dir(root).map(drop)
 }
 
-fn private_directory_under(root: &Path, relative: &str) -> Result<()> {
+fn private_directory_under(root: &Path, relative: impl AsRef<Path>) -> Result<()> {
     let mut current = root.to_path_buf();
-    for component in Path::new(relative).components() {
+    for component in relative.as_ref().components() {
         current.push(component);
         ensure_private_dir(&current)?;
     }
@@ -730,7 +1035,7 @@ mod tests {
     fn dummy_binary(root: &Path) -> String {
         let bin_dir = root.join("bin");
         std::fs::create_dir_all(&bin_dir).unwrap();
-        let path = bin_dir.join("dummy-cli");
+        let path = bin_dir.join("dummy-cli.exe");
         std::fs::write(&path, "dummy").unwrap();
         path.to_str().unwrap().to_string()
     }
@@ -830,6 +1135,52 @@ mod tests {
         assert_eq!(keys, expected);
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn cancelling_output_collection_kills_descendant_holding_pipe() {
+        let root = tempfile::tempdir().unwrap();
+        let pid_file = root.path().join("pid");
+        let prepared = settings(root.path())
+            .prepare("/bin/sh", "claude-code")
+            .unwrap();
+        let child = prepared
+            .spawn(|command| {
+                command
+                    .args(["-c", "/bin/sleep 60 & echo $! > \"$1\"; wait", "sh"])
+                    .arg(&pid_file)
+                    .stdout(std::process::Stdio::piped());
+                Ok(())
+            })
+            .unwrap();
+        let task = tokio::spawn(child.wait_with_output());
+        let pause = std::time::Duration::from_millis(10);
+        let deadline = std::time::Duration::from_secs(5);
+        let pid = tokio::time::timeout(deadline, async {
+            loop {
+                if let Ok(text) = std::fs::read_to_string(&pid_file)
+                    && let Ok(pid) = text.trim().parse::<u32>()
+                {
+                    break pid;
+                }
+                tokio::time::sleep(pause).await;
+            }
+        })
+        .await
+        .unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        tokio::time::timeout(deadline, async {
+            while let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                if stat.split_whitespace().nth(2) == Some("Z") {
+                    break;
+                }
+                tokio::time::sleep(pause).await;
+            }
+        })
+        .await
+        .expect("backend descendant survived cancellation");
+    }
+
     #[cfg(windows)]
     #[tokio::test]
     async fn windows_child_receives_isolated_profile_and_minimal_system_env() {
@@ -849,7 +1200,18 @@ mod tests {
             prepared.binary.file_name().unwrap(),
             std::ffi::OsStr::new("claude.cmd")
         );
-        let output = prepared.command().unwrap().output().await.unwrap();
+        let output = prepared
+            .spawn(|command| {
+                command
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+                Ok(())
+            })
+            .unwrap()
+            .wait_with_output()
+            .await
+            .unwrap();
         assert!(output.status.success());
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(text.contains(&format!(
@@ -866,8 +1228,204 @@ mod tests {
         )));
         assert!(text.contains(&format!(
             "CLAUDE_CONFIG_DIR={}",
-            root.path().join("profile").join("home\\.claude").display()
+            root.path()
+                .join("profile")
+                .join("home")
+                .join(".claude")
+                .display()
         )));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_absolute_path_rejects_extensionless_posix_shim_without_windows_binary() {
+        let root = tempfile::tempdir().unwrap();
+        let bin_dir = root.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let shim = bin_dir.join("claude");
+        std::fs::write(&shim, "#!/bin/sh\necho posix\n").unwrap();
+        let err = resolve_binary(shim.to_str().unwrap(), &[bin_dir.clone()]).unwrap_err();
+        assert!(err.to_string().contains("Windows executable"), "{err}");
+
+        let cmd = bin_dir.join("claude.cmd");
+        std::fs::write(&cmd, "@echo off\r\n").unwrap();
+        let resolved = resolve_binary(shim.to_str().unwrap(), &[bin_dir]).unwrap();
+        assert_eq!(resolved, cmd);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_managed_child_drop_reaps_descendant_tree() {
+        let root = tempfile::tempdir().unwrap();
+        let bin_dir = root.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let pid_file = root.path().join("descendant.pid");
+        let system32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let mut config = settings(root.path());
+        config
+            .execution_path
+            .extend([system32.join("WindowsPowerShell/v1.0"), system32]);
+        let launcher = bin_dir.join("spawn-tree.cmd");
+        std::fs::write(
+            &launcher,
+            format!(
+                "@echo off\r\npowershell -NoProfile -Command \"$p = Start-Process -FilePath ping.exe -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru; Set-Content -Path '{}' -Value $p.Id; Wait-Process -Id $p.Id\"\r\n",
+                pid_file.display()
+            ),
+        )
+        .unwrap();
+        let prepared = config.prepare("spawn-tree", "claude-code").unwrap();
+        let child = prepared
+            .spawn(|command| {
+                command
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                Ok(())
+            })
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let descendant_pid = loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_file)
+                && let Ok(pid) = text.trim().parse::<u32>()
+            {
+                break pid;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "descendant did not report readiness in time"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        };
+        assert!(nekos_windows_isolation::is_process_alive(descendant_pid).unwrap());
+        drop(child);
+        let exit_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while nekos_windows_isolation::is_process_alive(descendant_pid).unwrap() {
+            assert!(
+                std::time::Instant::now() < exit_deadline,
+                "descendant process {descendant_pid} survived ManagedChild drop"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+
+    #[test]
+    fn rejects_parent_dir_before_absolute_normalization() {
+        let root = tempfile::tempdir().unwrap();
+        let mut config = settings(root.path());
+        config.work_dir = PathBuf::from("../escaped-work");
+        assert!(config.resolve(root.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_aliased_overlap_and_project_ancestors() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let alias = root.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+
+        assert!(paths_overlap(&real.join("profile"), &alias.join("profile")).unwrap());
+
+        std::fs::write(real.join("CLAUDE.md"), "project marker").unwrap();
+        assert!(reject_project_ancestors(&alias.join("work")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn managed_subdir_and_file_target_reject_symlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(root.path());
+        let prepared = settings(root.path())
+            .prepare(&binary, "claude-code")
+            .unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let escaped_dir = prepared.work_dir().join("inference-link");
+        std::os::unix::fs::symlink(outside.path(), &escaped_dir).unwrap();
+        assert!(prepared.ensure_managed_subdir(&escaped_dir).is_err());
+
+        let valid_dir = prepared.work_dir().join("inference-valid");
+        prepared.ensure_managed_subdir(&valid_dir).unwrap();
+        let escaped_file = valid_dir.join("system.txt");
+        std::os::unix::fs::symlink(outside.path().join("target.txt"), &escaped_file).unwrap();
+        assert!(
+            prepared
+                .write_managed_file(&escaped_file, b"must be refused")
+                .is_err()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn same_size_binary_content_replacement_invalidates_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("binary.exe");
+        std::fs::write(&binary, "aaaa").unwrap();
+        let first = binary_revision(&binary).unwrap();
+        std::fs::write(&binary, "bbbb").unwrap();
+        let second = binary_revision(&binary).unwrap();
+        assert_ne!(first, second);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn batch_limit_counts_percent_expansion_before_execution() {
+        let root = tempfile::tempdir().unwrap();
+        let script = root.path().join("length.cmd");
+        std::fs::write(&script, "@exit /b 0").unwrap();
+        let prepared = settings(root.path())
+            .prepare(script.to_str().unwrap(), "claude-code")
+            .unwrap();
+        let launch = |arg: &str| {
+            prepared.spawn(|command| {
+                command.arg(arg);
+                Ok(())
+            })
+        };
+        assert!(
+            launch(&"a".repeat(7000))
+                .unwrap()
+                .wait()
+                .await
+                .unwrap()
+                .success()
+        );
+        let error = launch(&"%".repeat(1200)).err().unwrap();
+        assert!(error.to_string().contains("8191"), "{error}");
+    }
+
+    #[test]
+    fn claude_windows_file_managed_settings_distinguishes_policy_files_from_empty_dirs() {
+        let root = tempfile::tempdir().unwrap();
+        let program_files = root.path().join("Program Files");
+        let claude_dir = program_files.join("ClaudeCode");
+        let drop_in = claude_dir.join("managed-settings.d");
+        std::fs::create_dir_all(&drop_in).unwrap();
+
+        // Empty ClaudeCode and managed-settings.d directories must not trigger.
+        assert!(!claude_windows_file_managed_settings_exists(&program_files).unwrap());
+
+        // Non-json files in managed-settings.d must not trigger.
+        std::fs::write(drop_in.join("README.txt"), "note").unwrap();
+        assert!(!claude_windows_file_managed_settings_exists(&program_files).unwrap());
+
+        // A .json drop-in file must trigger.
+        let drop_in_policy = drop_in.join("10-org.json");
+        std::fs::write(&drop_in_policy, "{}").unwrap();
+        assert!(claude_windows_file_managed_settings_exists(&program_files).unwrap());
+        std::fs::remove_file(&drop_in_policy).unwrap();
+
+        // managed-settings.json must trigger.
+        let main_policy = claude_dir.join("managed-settings.json");
+        std::fs::write(&main_policy, "{}").unwrap();
+        assert!(claude_windows_file_managed_settings_exists(&program_files).unwrap());
+        std::fs::remove_file(&main_policy).unwrap();
+
+        // managed-mcp.json must trigger.
+        let mcp_policy = claude_dir.join("managed-mcp.json");
+        std::fs::write(&mcp_policy, "{}").unwrap();
+        assert!(claude_windows_file_managed_settings_exists(&program_files).unwrap());
     }
 
     #[test]
@@ -965,7 +1523,7 @@ mod tests {
     #[test]
     fn binary_replacement_invalidates_prepared_client() {
         let root = tempfile::tempdir().unwrap();
-        let binary = root.path().join("binary");
+        let binary = root.path().join("binary.exe");
         std::fs::write(&binary, "first").unwrap();
         let config = settings(root.path());
         let first = config

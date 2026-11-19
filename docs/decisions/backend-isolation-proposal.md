@@ -17,7 +17,7 @@ NEKOS 当前按功能独立配置模型，按 backend 独立配置连接，但 C
 | 例外 | 具体需要与影响 | 仍须保证 |
 | --- | --- | --- |
 | `shared-keyring` | CLI 可能依赖系统 keyring（Linux D-Bus Secret Service、Windows Credential Manager / DPAPI），无法证明独立目录内登录使用独立凭据。允许访问该 backend 的系统凭据服务；认证、刷新及注销状态可能与个人 CLI 耦合。 | 不复制个人配置，不继承个人会话；不得将状态标成完全隔离。不能保证独立注销时拒绝 logout。 |
-| `managed-settings` | CLI 可能强制读取机器或组织策略（如 Linux `/etc/...`，Windows `%ProgramData%\ClaudeCode`、`%ProgramFiles%\ClaudeCode`、`%ProgramData%\codex`），无法经启动参数关闭。允许该类外部策略影响有效配置。 | 不允许个人 settings、skills、MCP、hooks 或环境变量因此被一并继承；仍执行 NEKOS 的请求与结果契约检查。 |
+| `managed-settings` | CLI 可能强制读取机器或组织策略（如 Linux `/etc/...`，Windows 注册表 `HKLM/HKCU\SOFTWARE\Policies\ClaudeCode`、`%ProgramFiles%\ClaudeCode` 策略文件及 `%ProgramData%\codex` / `%ProgramData%\OpenAI\Codex`），无法经启动参数关闭。允许该类外部策略影响有效配置。 | 不允许个人 settings、skills、MCP、hooks 或环境变量因此被一并继承；仍执行 NEKOS 的请求与结果契约检查。 |
 
 这两项是具名、显式、长期可选的兼容边界，不是静默回退或临时豁免。各 backend 只接受经其适配器确认适用的变体；不得使用任意字符串或 `allow_all`。推荐配置为 `allowed_exceptions = []`，只有用户在配置中显式选择例外才允许使用。批准本提案不等于为当前运行环境自动启用例外。
 
@@ -39,11 +39,11 @@ inference 层统一构造所有 CLI Command：解析并固定 binary 绝对路�
 
 针对原生 Windows（`x86_64-pc-windows-msvc`），遵循以下平台契约，且真实 Windows CLI 隔离能力在完成实测前保持“待实测”：
 
-- **进程树与 `unsafe` 边界**：通过独立 crate `nekos-windows-isolation` 封装 Win32 调用，使核心 crate 保持 `unsafe_code = "forbid"`。子进程使用 `CREATE_NEW_PROCESS_GROUP`（非交互及推理调用另设 `CREATE_NO_WINDOW`），并绑定启用 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的 Job Object，在超时、取消或退出时通过 `TerminateJobObject` 回收整棵进程树。交互式 `login` 直接继承当前控制台（无 `tcsetpgrp`），但仍绑定 Job Object 以便在超时或 `Ctrl+C` 时清理进程树。
+- **进程树与 `unsafe` 边界**：通过独立 crate `nekos-windows-isolation` 封装 Win32 调用，使核心 crate 保持 `unsafe_code = "forbid"`。子进程以 `CREATE_SUSPENDED` + `CREATE_NEW_PROCESS_GROUP`（非交互及推理调用另设 `CREATE_NO_WINDOW`）启动，在首条用户代码执行前绑定启用 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的 Job Object 再恢复线程；绑定前由启动线程的临时调试连接负责异常退出清理；认证收尾显式终止 Job 并等待活动进程数归零，取消等待时关闭 Job 句柄触发内核回收。交互式 `login` 直接继承当前控制台（无 `tcsetpgrp`），仅清除 `CREATE_NO_WINDOW` 而保留 `CREATE_NEW_PROCESS_GROUP` 与 Job Object 绑定，以便在 `Ctrl+C` 或退出时完整清理进程树。
 - **环境清空与路径重定向**：执行 `env_clear()` 后仅保留最小固定 OS 运行时白名单（`SystemRoot`、`WINDIR`、`COMSPEC`、`PATHEXT`、`NUMBER_OF_PROCESSORS`、`PROCESSOR_ARCHITECTURE`），并将 `USERPROFILE`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`、`HOME` 及 `XDG_*` 重定向至专属 profile 目录。
-- **目录权限与重解析点**：受管目录设置受保护 NTFS DACL（仅授权当前用户、`SYSTEM`、`Administrators`），并检查 `FILE_ATTRIBUTE_REPARSE_POINT` 防止符号链接或目录联接点（junction）逃逸。
-- **可执行文件解析**：按 `.exe`、`.com`、`.cmd`、`.bat` 顺序解析可执行文件，忽略无扩展名的 POSIX sh 垫片脚本。
-- **跨平台例外路径**：`shared-keyring` 在 Windows 对应 Windows Credential Manager / DPAPI（不检查 `DBUS_SESSION_BUS_ADDRESS`）；`managed-settings` 对应 `%ProgramData%\ClaudeCode`、`%ProgramFiles%\ClaudeCode`、`%ProgramData%\codex`。
+- **目录权限与重解析点**：新建受管目录通过 `CreateDirectoryW` 原子携带受保护 NTFS DACL（`SE_DACL_PROTECTED`，仅授权当前用户、`SYSTEM`、`Administrators`）；已有目录经 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄校验非重解析点、合法 owner、`SE_DACL_PROTECTED` 及当前用户完整继承权限。写入 prompt 和启动推理进程期间持有受管工作目录链的目录句柄，禁止同时重命名或转换为重解析点；文件内容先写入同目录的新文件，再原子替换目标目录项；路径重叠与项目祖先检查覆盖物理规范化路径与大小写别名，原始配置中的 `..` 在规范化前即拒绝。
+- **可执行文件解析与批处理限长**：按 `.exe`、`.com`、`.cmd`、`.bat` 顺序解析可执行文件，忽略并拒绝无扩展名的 POSIX sh 垫片脚本（含绝对路径）；Windows 程序修订指纹纳入 SHA-256 文件摘要。经 `.cmd`/`.bat` 批处理启动器传递参数时在恢复挂起进程前读取实际编码后的 UTF-16 命令行并校验 `cmd.exe` 8,191 字符上限并显式报错。
+- **跨平台例外路径**：`shared-keyring` 在 Windows 对应 Windows Credential Manager / DPAPI（不检查 `DBUS_SESSION_BUS_ADDRESS`）；在当前未引入独立 OS 用户的边界下，省略 `shared-keyring` 不会阻止 Windows 进程访问当前用户的 Credential Manager / DPAPI，`inspect` 与运行摘要显式标明该边界，真实独立凭据仍待实测。`managed-settings` 在 Windows 对应 Claude Code 注册表策略（`HKLM/HKCU\SOFTWARE\Policies\ClaudeCode` 的 `Settings` 值）与 `%ProgramFiles%\ClaudeCode` 下的策略文件（`managed-settings.json`、`managed-mcp.json`、`managed-settings.d\*.json`，不把空目录或已废弃的 `%ProgramData%\ClaudeCode` 误判为策略），以及 Codex 的 `%ProgramData%\codex` / `%ProgramData%\OpenAI\Codex`。
 
 - Codex：专属 CODEX_HOME，显式文件凭据存储；app-server 启动 cwd 与 thread cwd 均受管，继续禁用工具、Apps、MCP 和 skills 注入。
 - Claude：专属 CLAUDE_CONFIG_DIR 与 HOME；保留 safe mode、空 settings 来源及严格 MCP。保留 claude.ai 认证契约，不以 bare 模式改为 API key。

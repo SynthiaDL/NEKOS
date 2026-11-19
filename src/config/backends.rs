@@ -207,9 +207,10 @@ impl LlmBackendsFile {
         .collect();
         for (index, environment) in environments.iter().enumerate() {
             for other in &environments[..index] {
-                if environment.profile_dir.starts_with(&other.profile_dir)
-                    || other.profile_dir.starts_with(&environment.profile_dir)
-                {
+                if nekos_inference::backends::environment::paths_overlap(
+                    &environment.profile_dir,
+                    &other.profile_dir,
+                )? {
                     return Err(Error::InvalidConfiguration(
                         "CLI backend profiles overlap".into(),
                     ));

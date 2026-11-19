@@ -106,8 +106,8 @@ Antigravity 的 `CollectionState` 私有同步操作负责 `init` 会话校验�
 
 CLI transport 通过通用的 `SessionEvents::initialized` 回调记录原生会话，并在持久化完成后才发送输入；同一事件接口直接传入协议收集器。
 
-认证入口通过 profile 级的跨进程锁（`authentication/lock`）串行执行 `login`/`logout`，状态查询与推理启动（`PreparedEnvironment::spawn` 在持共享锁期间完成身份校验与 `spawn`）则持共享锁以与凭据变更互斥。认证状态持久化在 `authentication/state.json`（含 `identity` 与 `pending` 标记）：认证开始前原子置位 `pending = true` 并轮换 `identity`；仅当认证子进程正常退出（`status.success()`）时才完成第二次 `identity` 轮换并清除 `pending`，非零退出、异常中断或强杀均保留 `pending = true`，后续准备与生成将拒绝使用该 profile，须重新执行同一 profile 的 `login`/`logout` 成功收尾恢复。认证期间拒绝准备新客户端，已有客户端在调用前和接受模型结果前会校验标识，失效客户端会清理进程并停止准备缓存重放。认证完成后需重启 NEKOS，过程不修改剧情存档。
+认证入口通过 profile 级的跨进程锁（`authentication/lock`）串行执行 `login`/`logout`，状态查询、版本检查（`inspect`）、Claude 认证探测与推理启动（均通过 `PreparedEnvironment::spawn` 在持共享锁期间完成身份校验与受管启动）则持共享锁以与凭据变更互斥。认证状态持久化在 `authentication/state.json`（含 `identity` 与 `pending` 标记）：认证开始前原子置位 `pending = true` 并轮换 `identity`；仅当认证子进程正常退出（`status.success()`）且进程组/Job Object 内全部后代退出后，才完成第二次 `identity` 轮换并清除 `pending`，非零退出、异常中断或强杀均保留 `pending = true`，后续准备与生成将拒绝使用该 profile，须重新执行同一 profile 的 `login`/`logout` 成功收尾恢复。认证期间拒绝准备新客户端，已有客户端在调用前和接受模型结果前会校验标识，失效客户端会清理进程并停止准备缓存重放。认证完成后需重启 NEKOS，过程不修改剧情存档。
 
-CLI 可执行文件标识纳入实际目标路径及文件的设备号、inode、大小与纳秒级 mtime/ctime；同路径替换、原地更新或 symlink 目标变化均会使旧客户端失效，新客户端重新建立标识。该检查不覆盖启动脚本间接加载的依赖文件。
+CLI 可执行文件标识纳入实际目标路径与平台元数据。Unix 使用设备号、inode 和纳秒级变更时间，Windows 另校验文件的 SHA-256 内容摘要；同路径替换、原地更新（含保留大小与时间戳的替换）或 symlink 目标变化均会使旧客户端失效，新客户端重新建立标识。该检查不覆盖启动脚本间接加载的依赖文件。Windows 平台启动 `.cmd`/`.bat` 批处理启动器前会校验 `cmd.exe` 8,191 字符命令行上限，超限时显式报错。
 
-认证进程的状态查询与注销限时 30 秒，人工登录不设超时。正常结束、超时或取消均会清理独立进程组（Unix）或终止 Job Object 进程树（Windows）并回收子进程；清理失败会导致命令失败并保留未完成标记。外部共享 keyring（Linux D-Bus Secret Service / Windows Credential Manager）的账号变更不受本机制监视，token 自动刷新也不等同于账号切换。
+认证进程的状态查询与注销限时 30 秒，人工登录不设超时。Windows 启动线程通过临时调试连接保护挂起的子进程，绑定 Job Object 后解除连接，再恢复线程。父进程在绑定前意外退出时，Windows 会终止仍附着的子进程（交互式登录保留 `CREATE_NEW_PROCESS_GROUP`）。Unix 向整个进程组发送终止信号并回收直接子进程；Windows 认证收尾终止 Job 并等待其活动进程数归零。版本和认证状态探测在直接子进程退出后清理整组，取消等待时由进程组或 Job 守卫回收后代；清理失败会导致命令失败并保留未完成标记。外部共享 keyring（Linux D-Bus Secret Service / Windows Credential Manager）的账号变更不受本机制监视，token 自动刷新也不等同于账号切换。

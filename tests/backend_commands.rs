@@ -42,6 +42,19 @@ fn fixture(script: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     (root, path)
 }
 
+fn read_auth_state(root: &Path) -> Option<(String, bool)> {
+    let raw = std::fs::read_to_string(
+        root.join("profile")
+            .join("authentication")
+            .join("state.json"),
+    )
+    .ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let identity = value.get("identity")?.as_str()?.to_owned();
+    let pending = value.get("pending")?.as_bool()?;
+    Some((identity, pending))
+}
+
 #[test]
 fn management_uses_isolated_environment_without_business_startup() {
     #[cfg(unix)]
@@ -56,25 +69,21 @@ fn management_uses_isolated_environment_without_business_startup() {
         String::from_utf8_lossy(&inspect.stderr)
     );
     assert!(String::from_utf8_lossy(&inspect.stdout).contains("fixture-version"));
-    let identity = || {
-        std::fs::read_dir(root.path().join("profile/identity"))
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .file_name()
-    };
-    let original = identity();
+    let state = || read_auth_state(root.path()).expect("authentication state.json must exist");
+    let (original, pending) = state();
+    assert!(!pending);
     let status = run(&path, &["auth", "codex-app-server", "status"]);
     assert!(status.status.success());
-    assert_eq!(identity(), original);
+    assert_eq!(state(), (original.clone(), false));
     let login = run(&path, &["auth", "codex-app-server", "login"]);
     assert!(!login.status.success());
     assert!(String::from_utf8_lossy(&login.stderr).contains("登录需要交互式终端"));
-    assert_eq!(identity(), original);
+    assert_eq!(state(), (original.clone(), false));
     let logout = run(&path, &["auth", "codex-app-server", "logout"]);
     assert!(logout.status.success());
-    assert_ne!(identity(), original);
+    let (after_logout, pending_after) = state();
+    assert_ne!(after_logout, original);
+    assert!(!pending_after);
     assert!(!root.path().join(".nekos").exists());
 }
 
@@ -100,9 +109,8 @@ fn authentication_excludes_other_management_processes() {
         .spawn()
         .unwrap();
     let mut child = process::ProcessTree::new(child, root.path().join("profile/home/worker-pid"));
-    let marker = root.path().join("profile/authentication/pending");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !marker.exists() {
+    while !read_auth_state(root.path()).is_some_and(|(_, pending)| pending) {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -117,7 +125,7 @@ fn authentication_excludes_other_management_processes() {
     }
     std::fs::write(root.path().join("profile/home/release"), "").unwrap();
     assert!(child.wait().success());
-    assert!(!marker.exists());
+    assert!(read_auth_state(root.path()).is_some_and(|(_, pending)| !pending));
 }
 
 #[cfg(windows)]
@@ -134,7 +142,7 @@ fn authentication_excludes_other_management_processes() {
     }
 
     let (root, path) = fixture("");
-    let release = root.path().join("profile/home/release");
+    let release = root.path().join("profile").join("home").join("release");
     std::fs::write(
         root.path().join("fake-auth.cmd"),
         format!(
@@ -158,9 +166,8 @@ fn authentication_excludes_other_management_processes() {
         .spawn()
         .unwrap();
     let mut guard = ChildGuard(Some(child));
-    let marker = root.path().join("profile/authentication/pending");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !marker.exists() {
+    while !read_auth_state(root.path()).is_some_and(|(_, pending)| pending) {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -176,7 +183,7 @@ fn authentication_excludes_other_management_processes() {
     std::fs::write(&release, "").unwrap();
     let status = guard.0.take().unwrap().wait().unwrap();
     assert!(status.success());
-    assert!(!marker.exists());
+    assert!(read_auth_state(root.path()).is_some_and(|(_, pending)| !pending));
 }
 
 #[cfg(unix)]
@@ -190,8 +197,7 @@ fn killed_authentication_parent_leaves_recoverable_block() {
             .status
             .success()
     );
-    let marker = root.path().join("profile/authentication/pending");
-    assert!(marker.exists());
+    assert!(read_auth_state(root.path()).is_some_and(|(_, pending)| pending));
     let inspect = run(&path, &["inspect", "codex-app-server"]);
     assert!(!inspect.status.success());
     assert!(String::from_utf8_lossy(&inspect.stderr).contains("上次后端认证未完成"));
@@ -200,7 +206,7 @@ fn killed_authentication_parent_leaves_recoverable_block() {
             .status
             .success()
     );
-    assert!(!marker.exists());
+    assert!(read_auth_state(root.path()).is_some_and(|(_, pending)| !pending));
 }
 
 #[cfg(unix)]

@@ -665,19 +665,17 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 #[test]
 fn complete_configuration_is_required_and_credentials_are_not_defaults() {
     let runtime_fixture = RuntimeFixture::new();
-    let source = include_str!("../runtime.toml");
-    assert!(
-        runtime_fixture
-            .parse(&source.replacen("model = \"gemini-4-argon-low\"\n", "", 1))
-            .is_err()
-    );
+    let source = include_str!("../runtime.toml").replace("\r\n", "\n");
+    let without_model = source.replacen("model = \"gemini-4-argon-low\"\n", "", 1);
+    assert_ne!(without_model, source);
+    assert!(runtime_fixture.parse(&without_model).is_err());
     assert!(
         runtime_fixture
             .parse(&format!("{source}\n[writer]\nmodel='old-role'\n"))
             .is_err()
     );
     let c = runtime_fixture
-        .parse(source)
+        .parse(&source)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
@@ -685,7 +683,7 @@ fn complete_configuration_is_required_and_credentials_are_not_defaults() {
         c.draft().backend().kind(),
         nekos::config::BackendKind::Antigravity
     );
-    let mut gemini: toml::Value = toml::from_str(source).unwrap();
+    let mut gemini: toml::Value = toml::from_str(&source).unwrap();
     gemini["llm_backends"]["gemini"] = enabled_gemini();
     let draft = gemini["draft"].as_table_mut().unwrap();
     draft.insert("backend".into(), toml::Value::String("gemini".into()));
@@ -744,8 +742,10 @@ fn function_prompts_are_loaded_without_heading_conventions() {
         "arbitrary headings and entirely independent instructions",
     )
     .unwrap();
-    let source = include_str!("../planning.toml")
-        .replace("prompts/planning/persona.md", file.to_str().unwrap());
+    let base_source = include_str!("../planning.toml").replace("\r\n", "\n");
+    let toml_file_path = toml::Value::String(file.to_str().unwrap().to_owned()).to_string();
+    let source = base_source.replace("\"prompts/planning/persona.md\"", &toml_file_path);
+    assert_ne!(source, base_source);
     let p = crate::common::config_with_source(
         "planning_config",
         &source,
@@ -756,10 +756,12 @@ fn function_prompts_are_loaded_without_heading_conventions() {
     let map = &p.planner.unwrap().instructions;
     assert!(map[&PlanningTask::Persona].contains("entirely independent"));
     assert!(!map[&PlanningTask::Interaction].contains("entirely independent"));
+    let without_history_window = source.replacen("history_window = 8\n", "", 1);
+    assert_ne!(without_history_window, source);
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &source.replacen("history_window = 8\n", "", 1),
+            &without_history_window,
             Path::new("."),
             &runtime_fixture
         )
@@ -770,20 +772,24 @@ fn function_prompts_are_loaded_without_heading_conventions() {
 fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
-    let source = include_str!("../planning.toml");
+    let source = include_str!("../planning.toml").replace("\r\n", "\n");
+    let obsolete_version = source.replacen("version = 9", "version = 7", 1);
+    assert_ne!(obsolete_version, source);
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &source.replacen("version = 9", "version = 7", 1),
+            &obsolete_version,
             Path::new("."),
             &runtime_fixture
         )
         .is_err()
     );
+    let without_seed = source.replacen("sampling_seed = \"branch\"\n", "", 1);
+    assert_ne!(without_seed, source);
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &source.replacen("sampling_seed = \"branch\"\n", "", 1),
+            &without_seed,
             Path::new("."),
             &runtime_fixture
         )
@@ -823,7 +829,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
         assert!(PlanningConfigFile::parse(&source.replacen(current, legacy, 1)).is_err());
     }
     for step in ["comedy_review", "comedy_revision"] {
-        let mut with_dead_count: toml::Value = toml::from_str(source).unwrap();
+        let mut with_dead_count: toml::Value = toml::from_str(&source).unwrap();
         with_dead_count["drama_designer"]["event_designer"][step]
             .as_table_mut()
             .unwrap()

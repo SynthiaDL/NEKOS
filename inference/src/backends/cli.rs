@@ -11,7 +11,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStderr, ChildStdin},
+    process::{ChildStderr, ChildStdin},
     sync::Mutex,
     task::JoinHandle,
 };
@@ -52,15 +52,38 @@ impl Drop for WorkingDirectory {
         let path = std::mem::take(&mut self.path);
         let id = self.id;
         cleanup(move || {
-            let mut entries = directories().blocking_lock();
-            // A new owner may have acquired this path while this job was queued.
-            if entries.get(&path).is_some_and(|(owner, _)| *owner == id) {
-                if let Err(error) = std::fs::remove_dir_all(&path)
-                    && error.kind() != std::io::ErrorKind::NotFound
-                {
-                    tracing::warn!(%error, path=%path.display(), "CLI directory cleanup failed");
+            const MAX_ATTEMPTS: usize = 10;
+            for attempt in 0..MAX_ATTEMPTS {
+                let mut entries = directories().blocking_lock();
+                // A new owner may have acquired this path while this job was queued.
+                if !entries.get(&path).is_some_and(|(owner, _)| *owner == id) {
+                    return;
                 }
-                entries.remove(&path);
+                match std::fs::remove_dir_all(&path) {
+                    Ok(()) => {
+                        entries.remove(&path);
+                        return;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        entries.remove(&path);
+                        return;
+                    }
+                    Err(error) if attempt + 1 < MAX_ATTEMPTS => {
+                        drop(entries);
+                        tracing::debug!(
+                            %error,
+                            attempt = attempt + 1,
+                            path = %path.display(),
+                            "CLI directory cleanup retrying"
+                        );
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, path = %path.display(), "CLI directory cleanup failed");
+                        entries.remove(&path);
+                        return;
+                    }
+                }
             }
         });
     }
@@ -254,8 +277,13 @@ impl StderrDiagnostics {
         Self { task, tail }
     }
 
-    pub(crate) async fn cleanup_and_collect(&mut self, child: &mut Child) -> String {
-        let _ = tokio::time::timeout(CLEANUP_TIMEOUT, child.kill()).await;
+    pub(crate) async fn cleanup_and_collect(
+        &mut self,
+        child: &mut super::environment::ManagedChild,
+    ) -> String {
+        if let Err(error) = child.terminate_tree().await {
+            tracing::warn!(%error, "backend tree cleanup failed");
+        }
         let _ = tokio::time::timeout(CLEANUP_TIMEOUT, &mut self.task).await;
         self.tail.lock().unwrap().clone()
     }

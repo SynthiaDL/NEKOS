@@ -195,14 +195,13 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
         antigravity::AntigravityTransport, codex_app_server::CodexTransport,
     };
     let dir = tempfile::tempdir().unwrap();
-    let bin_a = dir.path().join("bin-a");
-    let bin_b = dir.path().join("bin-b");
+    let bin_a = dir.path().join("bin-a.exe");
+    let bin_b = dir.path().join("bin-b.exe");
     std::fs::write(&bin_a, "a").unwrap();
     std::fs::write(&bin_b, "b").unwrap();
     let bin_a = bin_a.to_string_lossy().into_owned();
     let bin_b = bin_b.to_string_lossy().into_owned();
-    let codex_environment =
-        common::CliEnvironmentFixture::new(bin_a.clone(), "codex-app-server");
+    let codex_environment = common::CliEnvironmentFixture::new(bin_a.clone(), "codex-app-server");
     let codex = |effort: &str| {
         CodexTransport::new(codex_environment.prepared(), "model".into(), effort.into()).unwrap()
     };
@@ -229,8 +228,7 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
     let baseline = agy("medium").identity();
     assert_eq!(baseline, agy("medium").identity());
     assert_ne!(baseline, agy("high").identity());
-    let other_agy_environment =
-        common::CliEnvironmentFixture::new(bin_b, "antigravity");
+    let other_agy_environment = common::CliEnvironmentFixture::new(bin_b, "antigravity");
     assert_ne!(
         baseline,
         AntigravityTransport::new(
