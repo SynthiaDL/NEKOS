@@ -168,6 +168,45 @@ async fn codex_reuses_scopes_and_isolates_session_lane_revision_and_task() {
     assert_ne!(first, rt.execute(changed, &c).await.unwrap().handle);
     assert_eq!(calls.calls.lock().unwrap().len(), 6);
 }
+#[tokio::test(start_paused = true)]
+async fn delayed_memory_cleanup_preserves_the_newer_invocation() {
+    let calls = Arc::new(Calls::default());
+    let rt = Runtime::new(
+        Arc::new(Fake {
+            kind: "codex-app-server",
+            calls: calls.clone(),
+            delay: true,
+        }),
+        None,
+    );
+    let old_context = context("memory-cleanup", "audit", "old");
+    let next_context = context("memory-cleanup", "audit", "next");
+    let first = rt.execute(request(), &old_context);
+    let second = rt.execute(request(), &next_context);
+    let cleanup = rt.finish_attempt("old", AttemptCompletion::Aborted);
+    tokio::pin!(first, second, cleanup);
+    // Pause the first invocation in generate. Queue its successor, then queue
+    // cleanup with the first invocation's snapshot, in FIFO lane-lock order.
+    tokio::select! {
+        result = &mut first => panic!("first invocation returned early: {result:?}"),
+        () = calls.entered.notified() => {}
+    }
+    assert!(futures::poll!(&mut second).is_pending());
+    assert!(futures::poll!(&mut cleanup).is_pending());
+    let old_handle = first.await.unwrap().handle.unwrap();
+    let next_handle = second.await.unwrap().handle.unwrap();
+    cleanup.await.unwrap();
+
+    assert_ne!(old_handle, next_handle);
+    assert_eq!(*calls.closed.lock().unwrap(), vec![old_handle]);
+    let reused = rt.execute(request(), &next_context).await.unwrap();
+    assert_eq!(reused.handle.as_ref(), Some(&next_handle));
+    assert_eq!(
+        calls.calls.lock().unwrap().last().unwrap().1.as_ref(),
+        Some(&next_handle)
+    );
+}
+
 #[tokio::test]
 async fn claude_snapshots_are_fresh_even_when_the_context_is_identical() {
     let (rt, calls) = runtime("claude-code", None);

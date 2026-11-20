@@ -349,14 +349,34 @@ pub enum AttemptCompletion<'a> {
 }
 
 #[derive(Clone)]
+enum ConversationStore {
+    Database(Storage),
+    Memory(Arc<Mutex<HashMap<String, BackendConversation>>>),
+}
+
+impl ConversationStore {
+    fn database(&self) -> Option<&Storage> {
+        match self {
+            Self::Database(db) => Some(db),
+            Self::Memory(_) => None,
+        }
+    }
+
+    async fn get(&self, key: &str) -> Result<Option<BackendConversation>> {
+        match self {
+            Self::Database(db) => Ok(db.backend_conversation(key).await?),
+            Self::Memory(records) => Ok(records.lock().await.get(key).cloned()),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Runtime {
     owner_id: String,
     backend: Arc<dyn Backend>,
-    store: Option<Storage>,
+    store: ConversationStore,
     policy: SessionPolicy,
     identity: String,
-    locks: Arc<crate::sessions::ConversationLocks>,
-    ephemeral: Arc<Mutex<std::collections::HashMap<String, BackendConversation>>>,
 }
 impl Runtime {
     fn compute_identity(backend: &dyn Backend, policy: &SessionPolicy) -> String {
@@ -378,11 +398,12 @@ impl Runtime {
         Self {
             owner_id: uuid::Uuid::now_v7().to_string(),
             backend,
-            store,
+            store: match store {
+                Some(db) => ConversationStore::Database(db),
+                None => ConversationStore::Memory(Arc::default()),
+            },
             policy,
             identity,
-            locks: shared_locks(),
-            ephemeral: Arc::new(Mutex::new(HashMap::new())),
         }
     }
     pub fn backend(&self) -> &dyn Backend {
@@ -420,28 +441,33 @@ impl Runtime {
         attempt: &str,
         completion: AttemptCompletion<'_>,
     ) -> Result<()> {
-        let records = if let Some(s) = &self.store {
-            s.backend_conversations_for_attempt(attempt).await?
-        } else {
-            self.ephemeral
+        let records = match &self.store {
+            ConversationStore::Database(db) => {
+                db.backend_conversations_for_attempt(attempt).await?
+            }
+            ConversationStore::Memory(records) => records
                 .lock()
                 .await
                 .values()
                 .filter(|r| r.authority.attempt_id.as_deref() == Some(attempt))
                 .cloned()
-                .collect()
+                .collect(),
         };
-        for mut r in records {
-            let lock = self.locks.get(&r.authority.session_id, &r.key).await;
-            let _guard = lock.lock().await;
-            if let Some(s) = &self.store
-                && s.backend_conversation(&r.key)
-                    .await?
-                    .is_none_or(|current| current.invocation_id != r.invocation_id)
-            {
+        for snapshot in records {
+            if snapshot.owner_id != self.owner_id || snapshot.backend_identity != self.identity {
                 continue;
             }
-            if r.owner_id != self.owner_id || r.backend_identity != self.identity() {
+            let lock = shared_locks()
+                .get(&snapshot.authority.session_id, &snapshot.key)
+                .await;
+            let _guard = lock.lock().await;
+            // The lane may have advanced or completed while cleanup waited.
+            let Some(mut r) = self.store.get(&snapshot.key).await? else {
+                continue;
+            };
+            if r.invocation_id != snapshot.invocation_id
+                || r.authority.attempt_id.as_deref() != Some(attempt)
+            {
                 continue;
             }
             match completion {
@@ -466,12 +492,13 @@ impl Runtime {
         Ok(())
     }
     async fn save(&self, r: BackendConversation) -> Result<()> {
-        if let Some(s) = &self.store {
-            s.save_backend_conversation(r).await.map_err(Into::into)
-        } else {
-            self.ephemeral.lock().await.insert(r.key.clone(), r);
-            Ok(())
+        match &self.store {
+            ConversationStore::Database(db) => db.save_backend_conversation(r).await?,
+            ConversationStore::Memory(records) => {
+                records.lock().await.insert(r.key.clone(), r);
+            }
         }
+        Ok(())
     }
     pub async fn execute(
         &self,
@@ -526,7 +553,11 @@ impl Runtime {
             guard: _guard,
         } = self.prepare_session(request, context).await?;
         let events = Events {
-            store: if reuse { self.store.clone() } else { None },
+            store: if reuse {
+                self.store.database().cloned()
+            } else {
+                None
+            },
             record: Arc::new(Mutex::new(record.clone())),
         };
         let mut cancellation = CancelGuard {
@@ -537,7 +568,7 @@ impl Runtime {
         };
         tracing::debug!(backend=self.backend.name(),model=self.backend.model(),lane=%record.authority.lane,session=%record.authority.session_id,logical_context=%context.fingerprint(),native_action=reason,"inference context prepared");
         let delivery = crate::cache::prepare(
-            self.store.as_ref(),
+            self.store.database(),
             self.backend.as_ref(),
             request.request(),
             context,
@@ -654,21 +685,22 @@ impl Runtime {
             scope.context_revision,
             &fingerprint,
         ))?;
-        let lock = self.locks.get(&scope.session_id, &key).await;
         let reuse = self.backend.supports_sessions()
             && context.authority.is_some()
             && (context.kind == ContextKind::History || self.policy.reuse_snapshots);
         let guard = if reuse || self.backend.explicit_cache().is_some() {
-            Some(lock.lock_owned().await)
+            Some(
+                shared_locks()
+                    .get(&scope.session_id, &key)
+                    .await
+                    .lock_owned()
+                    .await,
+            )
         } else {
             None
         };
         let existing = if reuse {
-            if let Some(s) = &self.store {
-                s.backend_conversation(&key).await?
-            } else {
-                self.ephemeral.lock().await.get(&key).cloned()
-            }
+            self.store.get(&key).await?
         } else {
             None
         };
@@ -863,12 +895,9 @@ impl Runtime {
     }
 }
 
-fn shared_locks() -> Arc<crate::sessions::ConversationLocks> {
-    static LOCKS: std::sync::OnceLock<Arc<crate::sessions::ConversationLocks>> =
-        std::sync::OnceLock::new();
-    LOCKS
-        .get_or_init(|| Arc::new(sessions::ConversationLocks::default()))
-        .clone()
+fn shared_locks() -> &'static sessions::ConversationLocks {
+    static LOCKS: std::sync::OnceLock<sessions::ConversationLocks> = std::sync::OnceLock::new();
+    LOCKS.get_or_init(sessions::ConversationLocks::default)
 }
 struct CancelGuard {
     backend: Arc<dyn Backend>,

@@ -503,24 +503,22 @@ async fn environment_turn_cancellation_persists_cancelled_attempt_without_commit
     ]));
     designer.barrier = Some(barrier.clone());
 
-    let runtime = Arc::new(
-        fixture_runtime(
-            storage.clone(),
-            FakeWriter::successful(1),
-            FakeReviewClient::passing(1),
-            config,
-        )
-        .unwrap()
-        .with_fixture_recognition(Arc::new(EndpointClient::default()))
-        .fixture_client([PlanningTask::EnvironmentGate], gate)
-        .fixture_client([PlanningTask::EnvironmentDesign], Arc::new(designer)),
-    );
+    let runtime = fixture_runtime(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeReviewClient::passing(1),
+        config,
+    )
+    .unwrap()
+    .with_fixture_recognition(Arc::new(EndpointClient::default()))
+    .fixture_client([PlanningTask::EnvironmentGate], gate)
+    .fixture_client([PlanningTask::EnvironmentDesign], Arc::new(designer));
 
     let (tx, rx) = tokio::sync::oneshot::channel();
     let sid = session.id.clone();
-    let rt = runtime.clone();
     let handle = tokio::spawn(async move {
-        rt.run_turn_cancellable(&sid, "推门", "env-cancel-req", &|_| {}, Some(rx))
+        runtime
+            .run_turn_cancellable(&sid, "推门", "env-cancel-req", &|_| {}, Some(rx))
             .await
     });
     barrier.wait().await;

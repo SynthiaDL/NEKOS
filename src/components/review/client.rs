@@ -188,7 +188,7 @@ mod task_contract_tests {
     };
     use std::sync::{Arc, Mutex};
     struct SchemaProbe {
-        schemas: Arc<Mutex<Vec<Value>>>,
+        schemas: Mutex<Vec<Value>>,
     }
     impl Backend for SchemaProbe {
         fn name(&self) -> &'static str {
@@ -240,13 +240,10 @@ mod task_contract_tests {
     }
     #[tokio::test]
     async fn explicit_tasks_select_schema_despite_conflicting_lane_labels() {
-        let schemas = Arc::new(Mutex::new(Vec::new()));
-        let client = InferenceClient::new(
-            Arc::new(SchemaProbe {
-                schemas: schemas.clone(),
-            }),
-            None,
-        );
+        let probe = Arc::new(SchemaProbe {
+            schemas: Mutex::default(),
+        });
+        let client = InferenceClient::new(probe.clone(), None);
         let mut context = LogicalContext::snapshot(
             "input".into(),
             Some(Authority {
@@ -271,7 +268,7 @@ mod task_contract_tests {
             .await
             .unwrap();
         assert!(labels.value.rules.is_empty());
-        let schemas = schemas.lock().unwrap();
+        let schemas = probe.schemas.lock().unwrap();
         let continuity = &schemas[0]["properties"];
         assert!(continuity.get("elapsed_minutes").is_some());
         assert!(continuity.get("expression_frequency").is_none());

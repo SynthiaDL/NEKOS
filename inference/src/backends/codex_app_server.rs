@@ -208,12 +208,7 @@ impl Rpc {
         self.request_on(&process, method, params).await
     }
 
-    async fn request_on(
-        &self,
-        process: &Arc<Process>,
-        method: &str,
-        params: Value,
-    ) -> Result<Value> {
+    async fn request_on(&self, process: &Process, method: &str, params: Value) -> Result<Value> {
         let limit = if matches!(method, "thread/archive" | "turn/interrupt") {
             CLEANUP_TIMEOUT
         } else {
@@ -248,7 +243,7 @@ impl Rpc {
         .await
     }
 
-    async fn notify_on(&self, process: &Arc<Process>, method: &str, params: Value) -> Result<()> {
+    async fn notify_on(&self, process: &Process, method: &str, params: Value) -> Result<()> {
         write_json(
             &process.stdin,
             &json!({"jsonrpc":"2.0", "method":method, "params":params}),

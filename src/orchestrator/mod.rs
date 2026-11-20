@@ -278,11 +278,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     .filter(|entry| entry.boundary == initial_context.session.boundary())
             };
             let shared_lease = prewarm.as_ref().and_then(|entry| entry.lease.as_ref()?.upgrade());
-            let backend_session_reuse_lease = match shared_lease {
-                Some(lease) => Some(lease),
-                None => nekos_inference::lock_session_reuse(&self.inference_runtimes(), session_id).await.map(std::sync::Arc::new),
+            let backend_session_reuse_lock = match shared_lease {
+                Some(lease) => Some(futures::future::Either::Left(lease)),
+                None => nekos_inference::lock_session_reuse(&self.inference_runtimes(), session_id)
+                    .await
+                    .map(futures::future::Either::Right),
             };
-            let backend_session_reuse_lock = if let Some(guard) = backend_session_reuse_lease {
+            if backend_session_reuse_lock.is_some() {
                 if let Some(existing) =
                     turn_storage::completed_by_request(&self.storage, session_id, request_id)
                         .await?
@@ -292,10 +294,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
                     return Err(StorageError::ConcurrentTurnConflict.into());
                 }
-                Some(guard)
-            } else {
-                None
-            };
+            }
             let context = initial_context;
             context.require_player()?;
             let attempt_id = Uuid::now_v7().to_string();
