@@ -80,7 +80,8 @@ pub struct Orchestrator<W, R, P> {
     revision_writer: CheckedWritingConfig,
     review: CheckedReviewConfig,
     options: CheckedOptionsConfig,
-    prewarm: std::sync::Mutex<Option<prewarm::PrewarmedRecognitions>>,
+    prewarm: std::sync::Mutex<prewarm::PrewarmSlot<prewarm::PrewarmedRecognitions>>,
+    wish_prewarm: std::sync::Mutex<prewarm::PrewarmSlot<prewarm::PrewarmedWish>>,
 }
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
@@ -193,7 +194,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             revision_writer,
             review,
             options,
-            prewarm: std::sync::Mutex::new(None),
+            prewarm: std::sync::Mutex::default(),
+            wish_prewarm: std::sync::Mutex::default(),
         }
     }
     pub fn planner_enabled(&self) -> bool {
@@ -212,6 +214,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
     pub fn discard_prewarm(&self) {
         self.prewarm.lock().expect("prewarm mutex poisoned").take();
+        self.wish_prewarm
+            .lock()
+            .expect("wish prewarm mutex poisoned")
+            .take();
     }
 
     /// Run a caller-identified request; reuse its ID within the session for retries.
@@ -261,6 +267,15 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let prewarm = {
                 let mut cache = self.prewarm.lock().expect("prewarm mutex poisoned");
                 cache.take().filter(|entry| entry.boundary == initial_context.session.boundary())
+            };
+            let wish_prewarm = {
+                let mut cache = self
+                    .wish_prewarm
+                    .lock()
+                    .expect("wish prewarm mutex poisoned");
+                cache
+                    .take()
+                    .filter(|entry| entry.boundary == initial_context.session.boundary())
             };
             let shared_lease = prewarm.as_ref().and_then(|entry| entry.lease.as_ref()?.upgrade());
             let backend_session_reuse_lease = match shared_lease {
@@ -313,12 +328,25 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let root_session_id = self.storage.root_session_id(&context.session.id).await?;
 
             let (prewarmed, lifecycle) = prewarm.map(|entry| (entry.outputs, Some(entry.lifecycle))).unwrap_or_default();
+            let (ready_wish, wish_lifecycle) = match wish_prewarm {
+                Some(mut entry) => {
+                    let ready = entry.ready.try_recv().ok();
+                    if ready.is_some() {
+                        (ready, Some(entry.lifecycle))
+                    } else {
+                        drop(entry.lifecycle);
+                        (None, None)
+                    }
+                }
+                None => (None, None),
+            };
             let model_future = Box::pin(self.generate_turn_models(
                 &context,
                 input,
                 request_id,
                 &root_session_id,
                 prewarmed,
+                ready_wish,
                 progress,
                 &mut trace,
             ));
@@ -353,6 +381,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                         .finish(AttemptCompletion::Aborted)
                         .await;
                     if let Some(lifecycle) = lifecycle { lifecycle.finish(None).await; }
+                    if let Some(lifecycle) = wish_lifecycle {
+                        lifecycle.finish(None).await;
+                    }
                     if let Err(record_error) = self.storage.cancel_attempt(&attempt_id).await {
                         tracing::error!(%attempt_id, error = %record_error, "failed to persist cancelled attempt");
                     }
@@ -396,6 +427,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             }
             if let Some(lifecycle) = lifecycle {
                 lifecycle.finish(result.as_ref().ok().and_then(|(_, turn)| turn.as_deref())).await;
+            }
+            if let Some(lifecycle) = wish_lifecycle {
+                lifecycle
+                    .finish(result.as_ref().ok().and_then(|(_, turn)| turn.as_deref()))
+                    .await;
             }
             drop(backend_session_reuse_lock);
             result.map(|(turn, _)| turn)
@@ -623,6 +659,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         request_id: &str,
         root_session_id: &str,
         prewarmed: prewarm::PrewarmOutputs,
+        prewarmed_wish: Option<prewarm::ReadyWish>,
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         trace: &mut AttemptTrace<'_>,
     ) -> Result<GeneratedTurnArtifacts> {
@@ -638,6 +675,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             root_session_id,
             trace,
             prewarmed,
+            prewarmed_wish,
         ))
         .await?;
         let narrative = TurnNarrativePipeline {
@@ -884,6 +922,31 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     .get(&crate::components::planning::PlanningTask::EnvironmentGate)
                     .copied()
             }),
+            wish: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
+                let wish = &d.event_designer().wish;
+                DebugWishConfig {
+                    enabled: wish.enabled,
+                    target_pool_size: wish.target_pool_size,
+                    max_dormant_wishes: wish.max_dormant_wishes,
+                    max_dormant_turns: wish.max_dormant_turns,
+                    max_unperformed_attempts: wish.max_unperformed_attempts,
+                    generation_cooldown_turns: wish.generation_cooldown_turns,
+                    surface_cooldown_turns: wish.surface_cooldown_turns,
+                    dedup_window: wish.dedup_window,
+                    turn_pressure: wish.turn_pressure,
+                    minute_cap: wish.minute_cap,
+                    minutes_per_pressure: wish.minutes_per_pressure,
+                    probability_divisor: wish.probability_divisor,
+                    eligible_facets: d.facets().iter().filter(|f| f.wish_eligible).count(),
+                    total_facets: d.facets().len(),
+                    partner_selection: wish.partner_selection.clone(),
+                }
+            }),
+            wish_gate_window: self.planner.as_ref().and_then(|p| {
+                p.input_windows
+                    .get(&crate::components::planning::PlanningTask::WishGate)
+                    .copied()
+            }),
             options: DebugOptionsConfig {
                 enabled: self.options.enabled,
                 option_count: self.options.option_count,
@@ -986,6 +1049,25 @@ pub struct DebugEnvironmentConfig {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugWishConfig {
+    pub enabled: bool,
+    pub target_pool_size: usize,
+    pub max_dormant_wishes: usize,
+    pub max_dormant_turns: usize,
+    pub max_unperformed_attempts: usize,
+    pub generation_cooldown_turns: usize,
+    pub surface_cooldown_turns: usize,
+    pub dedup_window: usize,
+    pub turn_pressure: f64,
+    pub minute_cap: f64,
+    pub minutes_per_pressure: f64,
+    pub probability_divisor: f64,
+    pub eligible_facets: usize,
+    pub total_facets: usize,
+    pub partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugConfigInfo {
     pub backend_environments: Vec<String>,
     pub database_path: std::path::PathBuf,
@@ -1009,6 +1091,8 @@ pub struct DebugConfigInfo {
     pub reactive_gate_window: Option<usize>,
     pub environment: Option<DebugEnvironmentConfig>,
     pub environment_gate_window: Option<usize>,
+    pub wish: Option<DebugWishConfig>,
+    pub wish_gate_window: Option<usize>,
     pub options: DebugOptionsConfig,
 }
 

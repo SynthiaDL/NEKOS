@@ -402,6 +402,30 @@ impl DramaState {
                         self.creative.pending_environment_review = None;
                     }
                 }
+                ProposalKind::Wish => {
+                    let wish_id = r.original.owner_id();
+                    if self
+                        .creative
+                        .selected_wish
+                        .as_ref()
+                        .is_some_and(|w| w.wish_id == wish_id)
+                    {
+                        self.creative.selected_wish = None;
+                    }
+                    if let Some(wish) = self.creative.wishes.iter_mut().find(|w| w.id == wish_id) {
+                        wish.surfaced_turn = None;
+                        if r.rejection.scope.is_future() {
+                            wish.status =
+                                crate::components::planning::drama::events::WishStatus::Expired;
+                            wish.closed_reason = Some(r.rejection.faulty_premise.clone());
+                        } else if wish.status
+                            == crate::components::planning::drama::events::WishStatus::Surfaced
+                        {
+                            wish.status =
+                                crate::components::planning::drama::events::WishStatus::Dormant;
+                        }
+                    }
+                }
             }
         }
     }

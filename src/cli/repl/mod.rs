@@ -70,6 +70,16 @@ async fn run_loop<
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "recognition prewarm unavailable"),
             }
+            match runtime
+                .prewarm_wish_generation(&session_id, |attempt_id| {
+                    tracing::info!(%attempt_id, "wish prewarm ready for adoption");
+                })
+                .await
+            {
+                Ok(Some(worker)) => workers.push(worker),
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%error, "wish generation prewarm unavailable"),
+            }
             tokio::task::spawn_blocking(move || {
                 let res = terminal.read_line(Some(&session_id));
                 (terminal, res)

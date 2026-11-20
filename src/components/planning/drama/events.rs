@@ -163,6 +163,75 @@ impl EnvironmentConfig {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct WishConfig {
+    pub enabled: bool,
+    pub target_pool_size: usize,
+    pub max_dormant_wishes: usize,
+    pub max_dormant_turns: usize,
+    pub max_unperformed_attempts: usize,
+    pub generation_cooldown_turns: usize,
+    pub surface_cooldown_turns: usize,
+    pub dedup_window: usize,
+    pub turn_pressure: f64,
+    pub minute_cap: f64,
+    pub minutes_per_pressure: f64,
+    pub probability_divisor: f64,
+    pub recent_events: usize,
+    pub history_window: usize,
+    pub timeout_seconds: u64,
+    pub instructions: String,
+    pub partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
+}
+impl WishConfig {
+    pub fn validate(&self) -> Result<()> {
+        if self.target_pool_size == 0 {
+            return Err(invalid("wish.target_pool_size must be >= 1"));
+        }
+        if self.max_dormant_wishes < self.target_pool_size {
+            return Err(invalid(
+                "wish.max_dormant_wishes must be >= target_pool_size",
+            ));
+        }
+        if self.max_dormant_turns == 0 {
+            return Err(invalid("wish.max_dormant_turns must be >= 1"));
+        }
+        if self.max_unperformed_attempts == 0 {
+            return Err(invalid("wish.max_unperformed_attempts must be >= 1"));
+        }
+        if self.dedup_window == 0 {
+            return Err(invalid("wish.dedup_window must be >= 1"));
+        }
+        if !self.turn_pressure.is_finite() || self.turn_pressure < 0.0 {
+            return Err(invalid("wish.turn_pressure must be finite and >= 0.0"));
+        }
+        if !self.minute_cap.is_finite() || self.minute_cap < 0.0 {
+            return Err(invalid("wish.minute_cap must be finite and >= 0.0"));
+        }
+        if !self.minutes_per_pressure.is_finite() || self.minutes_per_pressure <= 0.0 {
+            return Err(invalid(
+                "wish.minutes_per_pressure must be finite and > 0.0",
+            ));
+        }
+        if !self.probability_divisor.is_finite() || self.probability_divisor <= 0.0 {
+            return Err(invalid("wish.probability_divisor must be finite and > 0.0"));
+        }
+        if self.recent_events == 0 || self.recent_events > 1000 {
+            return Err(invalid("wish.recent_events must be in 1..=1000"));
+        }
+        if self.history_window == 0 || self.history_window > 1000 {
+            return Err(invalid("wish.history_window must be in 1..=1000"));
+        }
+        if self.timeout_seconds == 0 {
+            return Err(invalid("wish.timeout_seconds must be >= 1"));
+        }
+        if self.instructions.trim().is_empty() {
+            return Err(invalid("wish.instructions must not be empty"));
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct CreativePlanningConfig {
     pub comedy_review_enabled: bool,
     pub facet_comedy: FacetComedyConfig,
@@ -174,6 +243,7 @@ pub struct CreativePlanningConfig {
     pub reactive_comedy: ReactiveComedyConfig,
     pub comedy_escalation: ComedyEscalationConfig,
     pub environment: EnvironmentConfig,
+    pub wish: WishConfig,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -292,6 +362,7 @@ pub struct FactReview {
     pub running_gag: Option<RunningGagReview>,
     pub reactive_performed: Option<bool>,
     pub environment_performed: Option<bool>,
+    pub wish_performed: Option<bool>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -669,6 +740,179 @@ pub struct RealizedEnvironment {
     pub condition: String,
 }
 
+#[derive(
+    strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum WishStatus {
+    Dormant,
+    Surfaced,
+    Realized,
+    Expired,
+}
+
+#[derive(
+    strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum WishSurfaceMode {
+    ActNow,
+    MentionAhead,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CharacterWish {
+    pub id: String,
+    pub owner: String,
+    pub facet_id: String,
+    pub preferred_partner: Option<String>,
+    pub wish: String,
+    pub why_now: String,
+    pub origin_turn: usize,
+    pub status: WishStatus,
+    pub surfaced_turn: Option<usize>,
+    pub unperformed_attempts: usize,
+    pub closed_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SelectedWish {
+    pub wish_id: String,
+    pub surface_mode: WishSurfaceMode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EligibleWish {
+    pub id: String,
+    pub surface_mode: WishSurfaceMode,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(try_from = "WishGateWire")]
+#[schemars(with = "WishGateWire")]
+pub struct WishGateVerdict {
+    pub eligible_wishes: Vec<EligibleWish>,
+    pub expired_wish_ids: Vec<String>,
+    pub prohibition_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "WishGateVerdict")]
+struct WishGateWire {
+    eligible_wishes: Vec<EligibleWish>,
+    expired_wish_ids: Vec<String>,
+    prohibition_reason: Option<String>,
+}
+
+impl TryFrom<WishGateWire> for WishGateVerdict {
+    type Error = String;
+    fn try_from(w: WishGateWire) -> std::result::Result<Self, String> {
+        let mut eligible_ids = BTreeSet::new();
+        for item in &w.eligible_wishes {
+            if item.id.trim().is_empty() || item.reason.trim().is_empty() {
+                return Err("wish_gate eligible_wishes entries require non-empty id and reason".into());
+            }
+            if !eligible_ids.insert(item.id.as_str()) {
+                return Err("wish_gate eligible_wishes must have unique ids".into());
+            }
+        }
+        let mut expired_ids = BTreeSet::new();
+        for id in &w.expired_wish_ids {
+            if id.trim().is_empty() {
+                return Err("wish_gate expired_wish_ids must not contain blank ids".into());
+            }
+            if !expired_ids.insert(id.as_str()) {
+                return Err("wish_gate expired_wish_ids must have unique ids".into());
+            }
+            if eligible_ids.contains(id.as_str()) {
+                return Err("wish_gate eligible_wishes and expired_wish_ids must not overlap".into());
+            }
+        }
+        if w.eligible_wishes.is_empty() {
+            if w.prohibition_reason
+                .as_ref()
+                .is_none_or(|s| s.trim().is_empty())
+            {
+                return Err(
+                    "wish_gate without eligible wishes requires non-empty prohibition_reason".into(),
+                );
+            }
+        } else if w.prohibition_reason.is_some() {
+            return Err("wish_gate with eligible wishes must have null prohibition_reason".into());
+        }
+        Ok(Self {
+            eligible_wishes: w.eligible_wishes,
+            expired_wish_ids: w.expired_wish_ids,
+            prohibition_reason: w.prohibition_reason,
+        })
+    }
+}
+
+impl Serialize for WishGateVerdict {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        WishGateWire {
+            eligible_wishes: self.eligible_wishes.clone(),
+            expired_wish_ids: self.expired_wish_ids.clone(),
+            prohibition_reason: self.prohibition_reason.clone(),
+        }
+        .serialize(serializer)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(try_from = "WishGenerationOutputWire")]
+#[schemars(with = "WishGenerationOutputWire")]
+pub struct WishGenerationOutput {
+    pub wish: String,
+    pub why_now: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "WishGenerationOutput")]
+struct WishGenerationOutputWire {
+    wish: String,
+    why_now: String,
+}
+
+impl TryFrom<WishGenerationOutputWire> for WishGenerationOutput {
+    type Error = String;
+    fn try_from(w: WishGenerationOutputWire) -> std::result::Result<Self, String> {
+        let trimmed_wish = w.wish.trim();
+        if trimmed_wish.is_empty() || w.why_now.trim().is_empty() {
+            return Err("wish_generation requires non-empty wish and why_now".into());
+        }
+        if trimmed_wish.chars().count() > 55 {
+            return Err("wish_generation wish must be at most 55 characters".into());
+        }
+        Ok(Self {
+            wish: trimmed_wish.to_owned(),
+            why_now: w.why_now.trim().to_owned(),
+        })
+    }
+}
+
+impl Serialize for WishGenerationOutput {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        WishGenerationOutputWire {
+            wish: self.wish.clone(),
+            why_now: self.why_now.clone(),
+        }
+        .serialize(serializer)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComedyOpenings {
@@ -985,6 +1229,11 @@ pub struct CreativeState {
     pub selected_environment: Option<SelectedEnvironmentProposal>,
     pub pending_environment_review: Option<PendingEnvironmentReview>,
     pub recent_realized_environments: Vec<RealizedEnvironment>,
+    pub wishes: Vec<CharacterWish>,
+    pub selected_wish: Option<SelectedWish>,
+    pub wish_pressure: f64,
+    pub wish_cooldown_remaining: usize,
+    pub last_wish_generation_turn: Option<usize>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1006,6 +1255,11 @@ struct CreativeStateWire {
     selected_environment: Option<SelectedEnvironmentProposal>,
     pending_environment_review: Option<PendingEnvironmentReview>,
     recent_realized_environments: Vec<RealizedEnvironment>,
+    wishes: Vec<CharacterWish>,
+    selected_wish: Option<SelectedWish>,
+    wish_pressure: f64,
+    wish_cooldown_remaining: usize,
+    last_wish_generation_turn: Option<usize>,
 }
 impl TryFrom<CreativeStateWire> for CreativeState {
     type Error = String;
@@ -1066,6 +1320,77 @@ impl TryFrom<CreativeStateWire> for CreativeState {
         }) {
             return Err("invalid recent_realized_environments entry".into());
         }
+        if !w.wish_pressure.is_finite() || w.wish_pressure < 0.0 {
+            return Err("wish_pressure must be finite and non-negative".into());
+        }
+        let mut wish_ids = BTreeSet::new();
+        for wish in &w.wishes {
+            if wish.id.trim().is_empty()
+                || !wish_ids.insert(wish.id.as_str())
+                || wish.owner.trim().is_empty()
+                || wish.facet_id.trim().is_empty()
+                || wish
+                    .preferred_partner
+                    .as_ref()
+                    .is_some_and(|p| p.trim().is_empty())
+                || wish.wish.trim().is_empty()
+                || wish.why_now.trim().is_empty()
+                || wish.origin_turn == 0
+            {
+                return Err("invalid character wish fields".into());
+            }
+            match wish.status {
+                WishStatus::Dormant => {
+                    if wish.surfaced_turn.is_some() || wish.closed_reason.is_some() {
+                        return Err("dormant wish cannot have surfaced_turn or closed_reason".into());
+                    }
+                }
+                WishStatus::Surfaced => {
+                    if wish.surfaced_turn.is_none() || wish.closed_reason.is_some() {
+                        return Err("surfaced wish requires surfaced_turn and null closed_reason".into());
+                    }
+                }
+                WishStatus::Realized => {
+                    if wish.surfaced_turn.is_none() {
+                        return Err("realized wish requires surfaced_turn".into());
+                    }
+                }
+                WishStatus::Expired => {
+                    if wish
+                        .closed_reason
+                        .as_ref()
+                        .is_none_or(|r| r.trim().is_empty())
+                    {
+                        return Err("expired wish requires non-empty closed_reason".into());
+                    }
+                }
+            }
+        }
+        match &w.selected_wish {
+            Some(selected) => {
+                if !w.wishes.iter().any(|wish| {
+                    wish.id == selected.wish_id && wish.status == WishStatus::Surfaced
+                }) {
+                    return Err("selected_wish must reference a surfaced wish".into());
+                }
+                if w.wishes
+                    .iter()
+                    .filter(|wish| wish.status == WishStatus::Surfaced)
+                    .count()
+                    != 1
+                {
+                    return Err("exactly one wish may be surfaced when selected_wish is set".into());
+                }
+            }
+            None => {
+                if w.wishes
+                    .iter()
+                    .any(|wish| wish.status == WishStatus::Surfaced)
+                {
+                    return Err("surfaced wish requires selected_wish".into());
+                }
+            }
+        }
         Ok(Self {
             proposal_rejections: w.proposal_rejections,
             events: w.events,
@@ -1082,11 +1407,26 @@ impl TryFrom<CreativeStateWire> for CreativeState {
             selected_environment: w.selected_environment,
             pending_environment_review: w.pending_environment_review,
             recent_realized_environments: w.recent_realized_environments,
+            wishes: w.wishes,
+            selected_wish: w.selected_wish,
+            wish_pressure: w.wish_pressure,
+            wish_cooldown_remaining: w.wish_cooldown_remaining,
+            last_wish_generation_turn: w.last_wish_generation_turn,
         })
     }
 }
 
 impl CreativeState {
+    pub(crate) fn has_wish_capacity(&self, config: &WishConfig) -> bool {
+        let dormant = self
+            .wishes
+            .iter()
+            .filter(|wish| wish.status == WishStatus::Dormant)
+            .count();
+        let reserved = usize::from(self.selected_wish.is_some());
+        dormant < config.target_pool_size && dormant + reserved < config.max_dormant_wishes
+    }
+
     pub fn reconcile(
         &mut self,
         review: &FactReview,
@@ -1118,6 +1458,8 @@ impl CreativeState {
             hard_max_beats,
             environment_cooldown_turns,
             environment_dedup_window,
+            2,
+            2,
         )?;
         Ok(())
     }
@@ -1132,6 +1474,8 @@ impl CreativeState {
         hard_max_beats: usize,
         environment_cooldown_turns: usize,
         environment_dedup_window: usize,
+        wish_surface_cooldown_turns: usize,
+        wish_max_unperformed_attempts: usize,
     ) -> Result<Self> {
         self.update_event_ledger(review, committed, characters)?;
         self.update_hooks(review, committed, at, turn)?;
@@ -1140,6 +1484,11 @@ impl CreativeState {
             review,
             environment_cooldown_turns,
             environment_dedup_window,
+        )?;
+        self.update_wish_state(
+            review,
+            wish_surface_cooldown_turns,
+            wish_max_unperformed_attempts,
         )?;
         self.clear_turn_selection();
         Ok(self)
@@ -1431,11 +1780,54 @@ impl CreativeState {
         }
         Ok(())
     }
+    fn update_wish_state(
+        &mut self,
+        review: &FactReview,
+        wish_surface_cooldown_turns: usize,
+        wish_max_unperformed_attempts: usize,
+    ) -> Result<()> {
+        match (self.selected_wish.take(), review.wish_performed) {
+            (Some(selected), Some(performed)) => {
+                let wish = self
+                    .wishes
+                    .iter_mut()
+                    .find(|w| w.id == selected.wish_id)
+                    .ok_or_else(|| invalid("selected_wish references unknown wish"))?;
+                if wish.status != WishStatus::Surfaced {
+                    return Err(invalid("selected_wish must have surfaced status"));
+                }
+                if performed {
+                    wish.status = WishStatus::Realized;
+                    wish.closed_reason = None;
+                    self.wish_pressure = 0.0;
+                    self.wish_cooldown_remaining = wish_surface_cooldown_turns;
+                } else {
+                    wish.surfaced_turn = None;
+                    wish.unperformed_attempts += 1;
+                    if wish.unperformed_attempts >= wish_max_unperformed_attempts {
+                        wish.status = WishStatus::Expired;
+                        wish.closed_reason =
+                            Some("多次浮现均未在正文中采纳，自动过期".into());
+                    } else {
+                        wish.status = WishStatus::Dormant;
+                    }
+                }
+            }
+            (None, None) => {}
+            _ => {
+                return Err(invalid(
+                    "wish_performed must be present iff a wish proposal is pending review",
+                ));
+            }
+        }
+        Ok(())
+    }
     fn clear_turn_selection(&mut self) {
         self.selected_payoff = None;
         self.selected_comedy_beat = None;
         self.pending_reactive_review = false;
         self.selected_environment = None;
+        self.selected_wish = None;
     }
     pub fn proposed_setups_at(&self, turn: usize) -> impl Iterator<Item = &Hook> {
         self.hooks.iter().filter(move |h| {
@@ -1574,7 +1966,7 @@ impl Serialize for CreativeState {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("CreativeStateWire", 16)?;
+        let mut state = serializer.serialize_struct("CreativeStateWire", 21)?;
         state.serialize_field("proposal_rejections", &self.proposal_rejections)?;
         state.serialize_field("events", &self.events)?;
         state.serialize_field("hooks", &self.hooks)?;
@@ -1606,6 +1998,11 @@ impl Serialize for CreativeState {
             "recent_realized_environments",
             &self.recent_realized_environments,
         )?;
+        state.serialize_field("wishes", &self.wishes)?;
+        state.serialize_field("selected_wish", &self.selected_wish)?;
+        state.serialize_field("wish_pressure", &self.wish_pressure)?;
+        state.serialize_field("wish_cooldown_remaining", &self.wish_cooldown_remaining)?;
+        state.serialize_field("last_wish_generation_turn", &self.last_wish_generation_turn)?;
         state.end()
     }
 }

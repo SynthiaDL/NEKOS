@@ -44,6 +44,12 @@ pub(super) fn fixture(
     config.event_designer_mut().reactive_comedy.enabled = false;
     config.event_designer_mut().comedy_escalation.enabled = false;
     config.event_designer_mut().environment.enabled = false;
+    config.event_designer_mut().wish.enabled = false;
+    config.event_designer_mut().wish.partner_selection =
+        nekos::components::planning::drama::WishPartnerSelectionConfig::Uniform {
+            include_player: true,
+            allow_solo: true,
+        };
     config.intervention_mut().counterpart_selection =
         nekos::components::planning::drama::CounterpartSelectionConfig::Uniform {};
     config.intervention_mut().activity_coupling.enabled = false;
@@ -61,6 +67,7 @@ pub(super) fn fixture(
         boundary: None,
         impact: Impact::SingleOrMultiBeat,
         comedy_eligible: true,
+        wish_eligible: true,
         profiles: default_profiles()
             .into_iter()
             .filter(|p| p.scale == Scale::SingleBeat)

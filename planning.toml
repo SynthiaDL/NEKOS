@@ -1,4 +1,4 @@
-version = 9
+version = 10
 
 [planner]
 enabled = true
@@ -13,6 +13,7 @@ characterizations = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plann
 relationships = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/relationships.md"]
 reactive_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/reactive-gate.md"]
 environment_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/environment-gate.md"]
+wish_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/wish-gate.md"]
 input_constraints = ["prompts/planning/input-constraints.md"]
 
 [planner.input_windows]
@@ -25,6 +26,7 @@ relationships = 8
 coupling = 8
 reactive_gate = 4
 environment_gate = 8
+wish_gate = 6
 input_constraints = 4
 
 [drama_designer]
@@ -151,6 +153,31 @@ recent_events = 8
 history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/environment-design.md"]
+
+[drama_designer.event_designer.wish]
+enabled = true
+target_pool_size = 3
+max_dormant_wishes = 4
+max_dormant_turns = 20
+max_unperformed_attempts = 2
+generation_cooldown_turns = 2
+surface_cooldown_turns = 2
+dedup_window = 12
+turn_pressure = 1.0
+minute_cap = 30.0
+minutes_per_pressure = 10.0
+probability_divisor = 12.0
+recent_events = 8
+history_window = 8
+timeout_seconds = 180
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/wish-generation.md"]
+
+[drama_designer.event_designer.wish.partner_selection]
+mode = "core_partner_bias"
+partner_pairs = [["巧克力", "香草"], ["红豆", "椰子"], ["枫", "桂"]]
+include_player = true
+core_share = 0.25
+allow_solo = true
 
 [relationship_characterizations]
 enabled = true

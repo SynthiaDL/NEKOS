@@ -77,9 +77,9 @@ struct RawDrama {
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 9 {
+        if file.version != 10 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v9 is supported",
+                "unsupported planning config version {}; only v10 is supported",
                 file.version
             )));
         }
@@ -91,6 +91,15 @@ impl PlanningConfigFile {
                 .check(&file.planner.characters)
                 .map_err(|error| {
                     Error::from(error).at_field("drama_designer.intervention.counterpart_selection")
+                })?;
+            file.drama_designer
+                .event_designer
+                .wish
+                .partner_selection
+                .check(&file.planner.characters)
+                .map_err(|error| {
+                    Error::from(error)
+                        .at_field("drama_designer.event_designer.wish.partner_selection")
                 })?;
         }
         Ok(file)
@@ -199,7 +208,8 @@ fn planner(
                     && *task != PlanningTask::InputConstraints
                     && (*task != PlanningTask::Characterizations || characterizations_enabled)
                     && (*task != PlanningTask::ReactiveGate || designer.reactive_comedy.enabled)
-                    && (*task != PlanningTask::EnvironmentGate || designer.environment.enabled)))
+                    && (*task != PlanningTask::EnvironmentGate || designer.environment.enabled)
+                    && (*task != PlanningTask::WishGate || designer.wish.enabled)))
     }) {
         let files = raw.instructions_files.get(&task).ok_or_else(|| {
             Error::InvalidConfiguration(format!(
@@ -313,6 +323,28 @@ struct RawDesigner {
     reactive_comedy: RawReactiveComedy,
     comedy_escalation: RawComedyEscalation,
     environment: RawEnvironment,
+    wish: RawWish,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWish {
+    enabled: bool,
+    target_pool_size: usize,
+    max_dormant_wishes: usize,
+    max_dormant_turns: usize,
+    max_unperformed_attempts: usize,
+    generation_cooldown_turns: usize,
+    surface_cooldown_turns: usize,
+    dedup_window: usize,
+    turn_pressure: f64,
+    minute_cap: f64,
+    minutes_per_pressure: f64,
+    probability_divisor: f64,
+    recent_events: usize,
+    history_window: usize,
+    timeout_seconds: u64,
+    instructions_files: Vec<PathBuf>,
+    partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
 }
 fn creative(
     base: &Path,
@@ -396,6 +428,32 @@ fn environment(
     config.validate()?;
     Ok(config)
 }
+fn wish(
+    base: &Path,
+    r: &RawWish,
+) -> Result<crate::components::planning::drama::events::WishConfig> {
+    let config = crate::components::planning::drama::events::WishConfig {
+        enabled: r.enabled,
+        target_pool_size: r.target_pool_size,
+        max_dormant_wishes: r.max_dormant_wishes,
+        max_dormant_turns: r.max_dormant_turns,
+        max_unperformed_attempts: r.max_unperformed_attempts,
+        generation_cooldown_turns: r.generation_cooldown_turns,
+        surface_cooldown_turns: r.surface_cooldown_turns,
+        dedup_window: r.dedup_window,
+        turn_pressure: r.turn_pressure,
+        minute_cap: r.minute_cap,
+        minutes_per_pressure: r.minutes_per_pressure,
+        probability_divisor: r.probability_divisor,
+        recent_events: r.recent_events,
+        history_window: r.history_window,
+        timeout_seconds: r.timeout_seconds,
+        instructions: instructions(base, &r.instructions_files)?,
+        partner_selection: r.partner_selection.clone(),
+    };
+    config.validate()?;
+    Ok(config)
+}
 fn designer(
     base: &Path,
     r: &RawDesigner,
@@ -413,6 +471,7 @@ fn designer(
             reactive_comedy: reactive_comedy(base, &r.reactive_comedy)?,
             comedy_escalation: comedy_escalation(base, &r.comedy_escalation)?,
             environment: environment(base, &r.environment)?,
+            wish: wish(base, &r.wish)?,
         },
     )
 }
@@ -500,4 +559,23 @@ pub fn load_drama_config(
     file.resolve(base)
         .map(|(_, drama)| drama)
         .map_err(|error| error.at_file(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_planning_toml_and_prompts_load_cleanly() {
+        let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml"));
+        let file = PlanningConfigFile::load(path).unwrap();
+        let (planner, drama) = file
+            .resolve(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .unwrap();
+        let planner = planner.unwrap();
+        assert_eq!(planner.input_windows[&PlanningTask::WishGate], 6);
+        let drama = drama.unwrap();
+        assert!(drama.event_designer().wish.enabled);
+        assert!(drama.facets().iter().any(|f| f.wish_eligible));
+    }
 }

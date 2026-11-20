@@ -70,6 +70,7 @@ pub enum ProposalKind {
     ReactiveComedy,
     ComedyEscalation,
     Environment,
+    Wish,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProposalContent {
@@ -96,6 +97,10 @@ pub enum ProposalContent {
     Environment {
         id: String,
         proposal: crate::components::planning::drama::events::SelectedEnvironmentProposal,
+    },
+    Wish {
+        wish_id: String,
+        wish: crate::components::planning::drama::events::CharacterWish,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -133,6 +138,7 @@ impl Proposal {
             ProposalContent::ReactiveComedy { .. } => ProposalKind::ReactiveComedy,
             ProposalContent::ComedyEscalation { .. } => ProposalKind::ComedyEscalation,
             ProposalContent::Environment { .. } => ProposalKind::Environment,
+            ProposalContent::Wish { .. } => ProposalKind::Wish,
         }
     }
     pub fn owner_id(&self) -> &str {
@@ -144,6 +150,7 @@ impl Proposal {
             ProposalContent::ReactiveComedy { beat_id, .. } => beat_id,
             ProposalContent::ComedyEscalation { gag_id, .. } => gag_id,
             ProposalContent::Environment { id, .. } => id,
+            ProposalContent::Wish { wish_id, .. } => wish_id,
         }
     }
 }
@@ -161,6 +168,7 @@ enum ProposalContentWire {
     Opening(crate::components::planning::drama::events::Opening),
     Setup(crate::components::planning::drama::events::HookCandidate),
     Environment(crate::components::planning::drama::events::SelectedEnvironmentProposal),
+    Wish(crate::components::planning::drama::events::CharacterWish),
 }
 impl TryFrom<ProposalWire> for Proposal {
     type Error = String;
@@ -202,6 +210,10 @@ impl TryFrom<ProposalWire> for Proposal {
                     proposal,
                 }
             }
+            (ProposalKind::Wish, ProposalContentWire::Wish(wish)) => ProposalContent::Wish {
+                wish_id: w.owner_id,
+                wish,
+            },
             _ => return Err("proposal kind does not match content".into()),
         };
         Ok(Self {
@@ -296,6 +308,17 @@ pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
             content: ProposalContent::Environment {
                 id: env.id.clone(),
                 proposal: env.clone(),
+            },
+        });
+    }
+    if let Some(sel) = &state.creative.selected_wish
+        && let Some(wish) = state.creative.wishes.iter().find(|w| w.id == sel.wish_id)
+    {
+        out.push(Proposal {
+            reference: format!("wish:{}:turn-{turn}", wish.id),
+            content: ProposalContent::Wish {
+                wish_id: wish.id.clone(),
+                wish: wish.clone(),
             },
         });
     }
@@ -570,6 +593,7 @@ impl Serialize for ProposalContent {
             Self::Payoff { opening, .. } => opening.serialize(serializer),
             Self::Setup { candidate, .. } => candidate.serialize(serializer),
             Self::Environment { proposal, .. } => proposal.serialize(serializer),
+            Self::Wish { wish, .. } => wish.serialize(serializer),
         }
     }
 }

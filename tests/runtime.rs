@@ -36,6 +36,8 @@ mod routing;
 mod sessions;
 #[path = "runtime/support/mod.rs"]
 mod support;
+#[path = "runtime/wish.rs"]
+mod wish;
 #[path = "runtime/writer_context.rs"]
 mod writer_context;
 

@@ -54,7 +54,7 @@ Options 是独立的按需辅助组件，由 workflow 调度并记录只读生�
 
 ## 一轮执行
 
-1. `plan_world` 组织背景、人物、互动、事件、门控与输入约束等独立识别任务；不依赖 `current_input` 的纯后验识别任务（`Persona`、`Interaction`、`Events`、`Relationships`）可在交互式 REPL 等待用户输入的阅读间隙按提交边界提前预热。预热以独立 attempt 对每个已返回的模型调用记录输入、用量和指标。同一提交边界的正文 attempt 按任务和请求输入接手已完成或在途响应，复用阶段的用量为零。正文 attempt 接手时若发现缓存边界不匹配，会立即释放旧条目并触发异步清理。采用预热的回合与预热任务共享同一后端会话租约，提交后两者的物理会话均推进到新边界；失败、取消、退出或预热被替换时清理未采用的会话；并发结果保留各自诊断，完成后原子组装至临时状态。人物特质判断在选角后按实际候选收窄；仅在需要时执行 comedy、setups 或 payoff 创作。
+1. `plan_world` 组织背景、人物、互动、事件、门控与输入约束等独立识别任务；不依赖 `current_input` 的纯后验识别任务（`Persona`、`Interaction`、`Events`、`Relationships`）与空闲后台待机愿望蓄水（`prewarm_wish_generation`，仅在池未满且冷却允许时触发）可在交互式 REPL 等待用户输入的阅读间隙按提交边界提前预热。预热以独立 `AttemptKind::Prewarm` 对每个已返回的模型调用记录输入、用量和指标（蓄水结果另记录本地 `drama_wish_seed` 阶段并绑定来源 `Boundary` 暂存内存，仅在下一正式回合于同一边界原子合入 `WorldPlanningSession`，未就绪绝不阻塞回合执行）。愿望预热在首次异步读取前领取槽位令牌，更换预热、回合接手或显式丢弃都会使旧令牌失效。只有持有当前令牌的任务可以登记结果通道；生成完成后通知调用方已发布，回合提交或放弃后再完成审计收尾。同一提交边界的正文 attempt 按任务和请求输入接手已完成或在途响应，复用阶段的用量为零。正文 attempt 接手时若发现缓存边界不匹配，会立即释放旧条目并触发异步清理。采用预热的回合与预热任务共享同一后端会话租约，提交后两者的物理会话均推进到新边界；失败、取消、切换分支/会话或预热被替换时清理未采用的会话且不污染原边界；并发结果保留各自诊断，完成后原子组装至临时状态。人物特质判断在选角后按实际候选收窄；仅在需要时执行 comedy、setups 或 payoff 创作。
 2. `TurnNarrativePipeline::generate` 生成本轮故事正文：先生成初稿，再并发运行已配置的审校、单次重复修正与 ExpressionTasks 识别，并按显式预算执行 Writer 返修。重复修正单次合并逐人物的两种判断，仅提供局部 `SOFT` 调整授权，不在返修后重跑。每次返修后并发执行终验（`verification`）与连续性检查（`continuity`），两者均须通过，其中 `continuity` 提供最终经过时间。
 3. 外层 attempt 生命周期一次性原子提交终稿、规划状态文档、usage 与请求标识。生成、审校或提交失败时不推进 gameplay head，已记录的诊断与准备结果保留。
 
@@ -160,13 +160,13 @@ Planning 的客户端容器、执行器与选项包装器通过泛型按值持�
 
 背景与单项识别分别转换为 `Background<BackgroundChecked>` 与 `Recognition<RecognitionChecked>`。识别的待检查状态为 `RecognitionPending`，校验后在 `CheckedRecognition` 变体中保存结果与派生状态，所属快照与背景标识独立保留（单项识别不推进方向或选角）。聚合消费这些状态，校验缺失、重复、所属快照、背景标识与批次完整性后推进临时规划状态，生成仅包含待应用世界、识别输出、抽样 seed、本轮决定与原边界标识的 `WorldUpdate<UpdateReady>`；`apply` 校验原规划边界有效后原子应用。外部完整 DTO `WorldPlanningUpdate` 通过 `WorldUpdate::new(...).prepare(...)` 进入同一路径。
 
-关闭规划以 `Option<PlannedWorld>` 表示；`PlanReview` 提供提案目录（含 `environment:<id>:turn-<n>`）、反馈操作及 `WritingView`（含可选只读 `environment_proposal`）和 `ReviewView`。`PreparedTurn` 通过 `PlanningCommit` 的公开时间契约校验正文计时，Turns 的持久化函数按值接收准备好的内容与 Planning 文档编码产物。
+关闭规划以 `Option<PlannedWorld>` 表示；`PlanReview` 提供提案目录（含 `environment:<id>:turn-<n>` 与 `wish:<id>:turn-<n>`）、反馈操作及 `WritingView`（含可选只读 `environment_proposal` 与 `wish_proposal`）和 `ReviewView`。`PreparedTurn` 通过 `PlanningCommit` 的公开时间契约校验正文计时，Turns 的持久化函数按值接收准备好的内容与 Planning 文档编码产物。
 
 `PlanningCallExecutor` 的两阶段接口支持并发发起调用，并在背景完成后执行依赖背景的语义校验。识别与创作共用相同的 schema/语义校验、局部协议纠错与竞争结果保存路径；`PreparedOutput` 独立携带来源，重放以 `local/prepared_cache` 记录且用量为零。创作调用的超时由 workflow 统一控制。
 
 模型审校由 `auditing::audit` 执行，单项请求接收 `AuditConfig` 与具名 `AuditInput`；`auditing::verify` 与 `auditing::check_revision_continuity` 分别接收 `VerificationConfig` 与 `SingleReviewConfig`。ExpressionTasks 负责按规则、人物与回合的识别、来源绑定缓存及统计决策，Review 将其结构化决策转换为 `Finding`。
 
-Review 内的[重复修正](../behavior/repetition.md)拥有独立的 `RepetitionConfig`、请求、逐人物结果与接受边界，使用独立客户端调用通用 inference。Planning 的 [`RepetitionView`](../../src/components/planning/output.rs) 仅投影当前写作方向、关系取向、事实与本轮提案引用（`pending_opening_references()` 覆盖 `reactive_comedy:*`、`comedy_escalation:*` 与 `environment:*`）。已检查反馈保留来源与 `EditableScope`，以 `AuthorizedAdjustment` Finding 合并。workflow 仅在初稿后安排这一次调用并记录诊断。
+Review 内的[重复修正](../behavior/repetition.md)拥有独立的 `RepetitionConfig`、请求、逐人物结果与接受边界，使用独立客户端调用通用 inference。Planning 的 [`RepetitionView`](../../src/components/planning/output.rs) 仅投影当前写作方向、关系取向、事实与本轮提案引用（`pending_opening_references()` 覆盖 `reactive_comedy:*`、`comedy_escalation:*`、`environment:*` 与 `wish:*`）。已检查反馈保留来源与 `EditableScope`，以 `AuthorizedAdjustment` Finding 合并。workflow 仅在初稿后安排这一次调用并记录诊断。
 
 各能力在调用边界渲染指令。历史范围保留 `HistorySelection::Full | Recent { turns }`，正文选择与权威边界使用同一规则；ExpressionTasks 为每个目标回合分别选择同期上下文，不以当前正文回填历史标签。Persona 始终仅使用已提交证据。
 

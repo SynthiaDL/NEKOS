@@ -189,6 +189,7 @@ fn actual_events_survive_slot_exit_and_only_committed_text_can_register_them() {
         running_gag: None,
         reactive_performed: None,
         environment_performed: None,
+        wish_performed: None,
     };
     s.reconcile(&r, &committed, &["a".into()], "2026-10-04T10:00:00Z", 2)
         .unwrap();

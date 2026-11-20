@@ -48,6 +48,7 @@ pub fn planning_enabled(
         PlanningTask::EnvironmentGate | PlanningTask::EnvironmentDesign => {
             d.event_designer().environment.enabled
         }
+        PlanningTask::WishGate | PlanningTask::WishGeneration => d.event_designer().wish.enabled,
         PlanningTask::ComedyReview | PlanningTask::ComedyRevision => {
             d.event_designer().comedy_review_enabled
                 && (d.event_designer().facet_comedy.enabled

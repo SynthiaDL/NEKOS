@@ -4,7 +4,7 @@
 
 ## v8 持久化基线与 CLI 审计列
 
-数据库基线 v8（`migrate_v7_to_v8`）为 `generation_stages` 表新增三个可空审计列：`cli_version TEXT`（外部 CLI 版本号）、`instructions_bytes INTEGER`（系统指令字节数）与 `session_reused INTEGER`（物理会话是否复用标记）。`v7 → v8` 迁移为历史阶段行统一保留 `NULL`（不伪造未知历史值）；业务文档格式仍为 Planning v27 与 Narrative v2，升级流程与备份规则与下述基线迁移一致。
+数据库基线 v8（`migrate_v7_to_v8`）为 `generation_stages` 表新增三个可空审计列：`cli_version TEXT`（外部 CLI 版本号）、`instructions_bytes INTEGER`（系统指令字节数）与 `session_reused INTEGER`（物理会话是否复用标记）。`v7 → v8` 迁移为历史阶段行统一保留 `NULL`（不伪造未知历史值）；当前业务文档格式为 Planning v28 与 Narrative v2，升级流程与备份规则与下述基线迁移一致。
 
 ## v7 持久化基线与 v27 规划状态
 
@@ -100,3 +100,10 @@ v25 → v26 将规划状态文档升级至 **v26**（v16–v25 通过 `migrate_v
 2. 对 `drama.creative.selected_comedy_beat`：读取并移除外层布尔 `"closing_beat"`，将内嵌 `opening` 的 `"mode"` 设为 `"closing"`（`closing_beat == true`）或 `"volley"`（`closing_beat == false`），并将 `"sample_line"` 重命名为 `"key_line"`。
 3. 对 `drama.directions[].opening`、`drama.ended[].direction.opening` 以及 `drama.creative.proposal_rejections[].original.content`（当 `kind` 为 `"opening"` | `"reactive_comedy"` | `"comedy_escalation"` 时）：将 `"sample_line"` 重命名为 `"key_line"`，按 `gag_premise` 是否为非 `null` 字符串确定性写入 `"mode": "volley"` 或 `"closing"`（原非空字符串 `"foil_or_ally"` 保留为字符串）；缺失必需字段或类型非法时返回 `IncompatiblePlanningState`。
 4. `v26` 反序列化启用严格 `#[serde(deny_unknown_fields)]`，并在 `TryFrom` 中校验 `mode`、`gag_premise` 及非空白字段的不变量（存量历史含前缀台词经无损迁移后允许保留）。
+
+## v28 待机人物愿望状态
+
+`v27 → v28`（`migrate_v27_to_v28`，链式支持 `v16–v27`，`v15` 及更早版本拒绝；不改变 SQLite 表列，但主程序只读 v28）：
+
+1. 为 `drama.creative` 显式初始化待机人物愿望状态：`wishes = []`、`selected_wish = null`、`wish_pressure = 0.0`、`wish_cooldown_remaining = 0`、`last_wish_generation_turn = null`，同时保留全部既有方向、实际事件、伏笔、`RunningGag`、环境状态、人物特质、关系计数与否决档案。
+2. `v28` 反序列化启用严格 `#[serde(deny_unknown_fields)]`，并校验有限非负 `wish_pressure`、非空白愿望字段、`wish` 不超过 55 字以及 `selected_wish` 与 `wishes` 状态的一致性。

@@ -8,7 +8,7 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [Planning persistence](../../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v27 严格加载 |
+| [Planning persistence](../../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v28 严格加载 |
 | [Writing persistence](../../src/components/writing/persistence.rs) | 正文（仅 v2 读写）与 Writer 原生响应编解码、历史响应读取 |
 | [Options persistence](../../src/components/options/persistence.rs) | 建议选项 `nekos.options`（v1）按边界存取与分叉继承复制 |
 | [ExpressionTasks persistence](../../src/components/expression_tasks/persistence.rs) | 标签缓存命名空间与编解码 |
@@ -43,13 +43,13 @@ Fork 会继承该边界已有的方向、事件、hooks 和拒绝反馈，不继
 
 ## 版本与迁移
 
-所有历史持久数据的转换由独立的 [storage-migrate](../../storage-migrate/README.md) 工具执行，不在主程序正常读取路径中隐式迁移。主程序组件只读取当前格式：Planning v27、Narrative v2、完整 `Usage` 与带显式 `owner_id` 的后端会话记录，遇到旧版本或缺少必需字段时直接拒绝。
+所有历史持久数据的转换由独立的 [storage-migrate](../../storage-migrate/README.md) 工具执行，不在主程序正常读取路径中隐式迁移。主程序组件只读取当前格式：Planning v28、Narrative v2、完整 `Usage` 与带显式 `owner_id` 的后端会话记录，遇到旧版本或缺少必需字段时直接拒绝。
 
 [storage-schema/](../../storage-schema) 维护当前 SQL 布局和数据库持久化基线，当前 `user_version` 为 8，与 Planning 文档版本独立演进。空库由 runtime 初始化；旧库、未知布局及未来版本在启动时拒绝，提示停止所有访问者并运行迁移工具。启动检查保持业务中立，不每次扫描全部历史文档；组件在实际读取时严格校验当前格式。
 
 迁移工具会检查全部 initial/commit 文档及持久统计，而不仅看当前 session head 或 SQLite 版本号。`check` 为只读命令，用于区分布局基线与数据升级需求，报告旧记录与问题位置；`apply` 对已更新版本标记的库仍会检查数据，确认所有数据均已是最新格式后才跳过。工具返回的 `Current` 状态表示数据符合声明的格式检查范围，完整业务语义仍由各组件在读取时校验。
 
-Planning v16–v26 的历史转换逻辑仅保留在迁移工具内，不支持 v15 及更早版本。v16–v18 依赖可见提交边界的关系基线，升级时会先按旧 parent 链解析，并在需要的提交边界物化当前状态以保留稀疏继承和 fork 的原读取结果（这可能增加物理文档行数）；缺失状态与 tombstone 不会被填为新世界。
+Planning v16–v27 的历史转换逻辑仅保留在迁移工具内，不支持 v15 及更早版本。v16–v18 依赖可见提交边界的关系基线，升级时会先按旧 parent 链解析，并在需要的提交边界物化当前状态以保留稀疏继承和 fork 的原读取结果（这可能增加物理文档行数）；缺失状态与 tombstone 不会被填为新世界。
 
 旧活动的 `recheck_required=true` 无法离线核实，默认迁移会拒绝。显式传入 `--reset-unverified-activities` 可清空待复核活动与场景投影（保留已识别游标并报告记录位置），但会丢失连续性与计时依据，后续仅识别新增轮次；原始数据可从备份恢复。v27 已移除该标记及 Interaction 的历史重核协议，已确认活动不受重置影响。
 

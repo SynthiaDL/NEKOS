@@ -88,6 +88,15 @@ struct PendingRunningGagView<'a> {
     source_turn: usize,
 }
 #[derive(Serialize)]
+struct PendingWishView<'a> {
+    id: &'a str,
+    owner: &'a str,
+    preferred_partner: Option<&'a str>,
+    surface_mode: crate::components::planning::drama::events::WishSurfaceMode,
+    wish: &'a str,
+    surfaced_turn: usize,
+}
+#[derive(Serialize)]
 struct EventCreative<'a> {
     events: Vec<&'a ActualEvent>,
     hooks: Vec<crate::components::planning::proposals::HookView<'a>>,
@@ -97,6 +106,8 @@ struct EventCreative<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pending_environment_beat:
         Option<&'a crate::components::planning::drama::events::PendingEnvironmentReview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending_wish_beat: Option<PendingWishView<'a>>,
 }
 #[derive(Serialize)]
 struct InteractionState<'a> {
@@ -230,6 +241,57 @@ struct EnvironmentGateInput<'a> {
     turn_number: usize,
     current_time: &'a str,
     current_input: &'a str,
+}
+#[derive(Serialize)]
+struct DormantWishGateView<'a> {
+    id: &'a str,
+    owner: &'a str,
+    preferred_partner: Option<&'a str>,
+    wish: &'a str,
+}
+#[derive(Serialize)]
+struct WishGateInput<'a> {
+    scene: &'a str,
+    player_character: &'a str,
+    foreground: &'a [String],
+    committed_turns: Vec<CommittedTurn<'a>>,
+    current_time: &'a str,
+    current_input: &'a str,
+    dormant_wishes: Vec<DormantWishGateView<'a>>,
+}
+#[derive(Serialize)]
+struct ActiveHookSummary<'a> {
+    id: &'a str,
+    status: crate::components::planning::drama::events::HookStatus,
+    detail: &'a str,
+}
+#[derive(Serialize)]
+struct RecentWishView<'a> {
+    owner: &'a str,
+    facet_id: &'a str,
+    preferred_partner: Option<&'a str>,
+    wish: &'a str,
+    status: crate::components::planning::drama::events::WishStatus,
+    origin_turn: usize,
+}
+#[derive(Serialize)]
+struct WishGenerationInput<'a> {
+    scene: &'a str,
+    current_time: &'a str,
+    player_character: &'a str,
+    committed_turns: Vec<CommittedTurn<'a>>,
+    recent_events: Vec<&'a ActualEvent>,
+    active_hooks: Vec<ActiveHookSummary<'a>>,
+    recent_wishes: Vec<RecentWishView<'a>>,
+    target: &'a crate::components::planning::drama::wish::WishSeedTarget,
+}
+pub struct WishGenerationPlan {
+    pub request: PlanningRequest,
+    pub target: crate::components::planning::drama::wish::WishSeedTarget,
+    pub seed_trace: crate::components::planning::drama::wish::WishSeedTrace,
+    pub origin_turn: usize,
+    pub timeout_seconds: u64,
+    pub wish_id: String,
 }
 #[derive(Serialize)]
 struct PendingHookView<'a> {
@@ -501,6 +563,166 @@ impl WorldPlanningSession<'_> {
         )?;
         Ok(Some(request))
     }
+    pub fn wish_gate_request(&self) -> Result<Option<StructuredRequest>> {
+        if !self.drama_enabled() {
+            return Ok(None);
+        }
+        let config = self.drama_config()?;
+        if !config.event_designer().wish.enabled {
+            return Ok(None);
+        }
+        let creative = &self
+            .state()
+            .drama
+            .as_ref()
+            .ok_or_else(|| invalid("missing drama state"))?
+            .creative;
+        if creative.running_gag.is_some() || creative.wish_cooldown_remaining > 0 {
+            return Ok(None);
+        }
+        let dormant_wishes: Vec<_> = creative
+            .wishes
+            .iter()
+            .filter(|w| w.status == crate::components::planning::drama::events::WishStatus::Dormant)
+            .map(|w| DormantWishGateView {
+                id: &w.id,
+                owner: &w.owner,
+                preferred_partner: w.preferred_partner.as_deref(),
+                wish: &w.wish,
+            })
+            .collect();
+        if dormant_wishes.is_empty() {
+            return Ok(None);
+        }
+        let request =
+            Self::request_for::<_, crate::components::planning::drama::events::WishGateVerdict>(
+                PlanningTask::WishGate,
+                &self.instructions[&PlanningTask::WishGate],
+                &WishGateInput {
+                    scene: &self.context().scene_context,
+                    player_character: &self.context().session.player_character,
+                    foreground: &self.state().background.foreground,
+                    committed_turns: self
+                        .recent_committed_turns(self.input_window(PlanningTask::WishGate)),
+                    current_time: &self.context().current_time,
+                    current_input: self.input(),
+                    dormant_wishes,
+                },
+            )?;
+        Ok(Some(request))
+    }
+    pub fn wish_generation_plan(&self) -> Result<Option<WishGenerationPlan>> {
+        if !self.drama_enabled() {
+            return Ok(None);
+        }
+        let config = self.drama_config()?;
+        let wish_cfg = &config.event_designer().wish;
+        if !wish_cfg.enabled {
+            return Ok(None);
+        }
+        let drama = self
+            .state()
+            .drama
+            .as_ref()
+            .ok_or_else(|| invalid("missing drama state"))?;
+        if !drama.creative.has_wish_capacity(wish_cfg) {
+            return Ok(None);
+        }
+        let turn = self.context().next_turn_number();
+        if let Some(last) = drama.creative.last_wish_generation_turn
+            && turn.saturating_sub(last) < wish_cfg.generation_cooldown_turns
+        {
+            return Ok(None);
+        }
+        let root = config
+            .intervention()
+            .sampling_seed
+            .as_deref()
+            .unwrap_or(&self.seed_material);
+        let seed = crate::components::planning::drama::projection::sampling_seed(
+            root,
+            self.context().session.last_turn_id.as_deref(),
+            &format!("wish-seed-v1:turn-{turn}:count-{}", drama.creative.wishes.len()),
+        )?;
+        let Some((target, seed_trace)) = crate::components::planning::drama::wish::sample_wish_seed(
+            config,
+            drama,
+            &self.context().session.player_character,
+            &seed,
+            turn,
+        ) else {
+            return Ok(None);
+        };
+        let committed_turns_slice =
+            crate::components::context::recent_slice(&self.context().transcript, wish_cfg.history_window);
+        let turn_numbers: Vec<u64> = committed_turns_slice
+            .iter()
+            .map(|t| t.turn.turn_sequence)
+            .collect();
+        let active_hooks = drama
+            .creative
+            .hooks
+            .iter()
+            .filter(|h| h.status.is_open())
+            .map(|h| ActiveHookSummary {
+                id: &h.id,
+                status: h.status,
+                detail: &h.proposal.detail,
+            })
+            .collect();
+        let recent_wishes = drama
+            .creative
+            .wishes
+            .iter()
+            .rev()
+            .take(wish_cfg.dedup_window)
+            .map(|w| RecentWishView {
+                owner: &w.owner,
+                facet_id: &w.facet_id,
+                preferred_partner: w.preferred_partner.as_deref(),
+                wish: &w.wish,
+                status: w.status,
+                origin_turn: w.origin_turn,
+            })
+            .collect();
+        let instructions = crate::components::prompt::render_player_character(
+            &wish_cfg.instructions,
+            &self.context().session.player_character,
+        );
+        let structured = Self::request_for::<
+            _,
+            crate::components::planning::drama::events::WishGenerationOutput,
+        >(
+            PlanningTask::WishGeneration,
+            &instructions,
+            &WishGenerationInput {
+                scene: &self.context().scene_context,
+                current_time: &self.context().current_time,
+                player_character: &self.context().session.player_character,
+                committed_turns: committed_turns_slice
+                    .iter()
+                    .map(CommittedTurn::from)
+                    .collect(),
+                recent_events: drama.creative.recent(wish_cfg.recent_events),
+                active_hooks,
+                recent_wishes,
+                target: &target,
+            },
+        )?;
+        let wish_id = format!("wish_{turn}_{}", drama.creative.wishes.len() + 1);
+        Ok(Some(WishGenerationPlan {
+            request: PlanningRequest {
+                task: PlanningTask::WishGeneration,
+                committed_turns: turn_numbers,
+                request: structured,
+            },
+            target,
+            seed_trace,
+            origin_turn: turn,
+            timeout_seconds: wish_cfg.timeout_seconds,
+            wish_id,
+        }))
+    }
     pub fn input_constraints_task(&self) -> Result<Option<PlanningRequest>> {
         if !self.drama_enabled() && !self.relationships.enabled {
             return Ok(None);
@@ -760,10 +982,26 @@ impl WorldPlanningSession<'_> {
             .running_gag
             .as_ref()
             .filter(|g| g.pending_beat_review);
+        let pending_wish = state.creative.selected_wish.as_ref().and_then(|sel| {
+            state
+                .creative
+                .wishes
+                .iter()
+                .find(|w| w.id == sel.wish_id)
+                .map(|w| PendingWishView {
+                    id: &w.id,
+                    owner: &w.owner,
+                    preferred_partner: w.preferred_partner.as_deref(),
+                    surface_mode: sel.surface_mode,
+                    wish: &w.wish,
+                    surfaced_turn: w.surfaced_turn.unwrap_or(0),
+                })
+        });
         let schema = EventsResult::schema(
             pending_gag.map(|g| g.id.as_str()),
             state.creative.pending_reactive_review,
             state.creative.pending_environment_review.is_some(),
+            pending_wish.is_some(),
         )?;
         self.recognition_request_with_schema(
             PlanningTask::Events,
@@ -791,6 +1029,7 @@ impl WorldPlanningSession<'_> {
                             .creative
                             .pending_environment_review
                             .as_ref(),
+                        pending_wish_beat: pending_wish,
                     },
                 },
             },

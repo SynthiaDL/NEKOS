@@ -168,6 +168,7 @@ fn capacity_limits_new_batch() {
         boundary: None,
         impact: Impact::SingleOrMultiBeat,
         comedy_eligible: true,
+        wish_eligible: true,
         profiles: vec![Profile {
             scale: Scale::SingleBeat,
             scale_weight: 1,

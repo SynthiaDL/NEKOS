@@ -3,7 +3,10 @@ use crate::components::error::Error;
 use crate::components::error::Result;
 mod candidates;
 mod counterpart_selection;
-pub use counterpart_selection::{CounterpartSelection, CounterpartSelectionConfig};
+pub use counterpart_selection::{
+    CounterpartSelection, CounterpartSelectionConfig, WishPartnerSelection,
+    WishPartnerSelectionConfig,
+};
 pub mod events;
 pub use candidates::Candidate;
 pub mod activity;
@@ -256,6 +259,7 @@ pub mod projection;
 mod schedule;
 mod trace;
 pub mod validate;
+pub(crate) mod wish;
 pub use advance::DramaAdvanceContext;
 use trace::DramaTrace;
 
@@ -269,6 +273,7 @@ pub struct Facet {
     pub boundary: Option<String>,
     pub impact: Impact,
     pub comedy_eligible: bool,
+    pub wish_eligible: bool,
     pub profiles: Vec<crate::components::planning::drama::realization::Profile>,
 }
 
@@ -1248,6 +1253,28 @@ mod tests {
                 timeout_seconds: 180,
                 instructions: "environment fixture".into(),
             },
+            wish: super::events::WishConfig {
+                enabled: false,
+                target_pool_size: 2,
+                max_dormant_wishes: 4,
+                max_dormant_turns: 16,
+                max_unperformed_attempts: 2,
+                generation_cooldown_turns: 2,
+                surface_cooldown_turns: 2,
+                dedup_window: 8,
+                turn_pressure: 1.0,
+                minute_cap: 30.0,
+                minutes_per_pressure: 10.0,
+                probability_divisor: 16.0,
+                recent_events: 8,
+                history_window: 8,
+                timeout_seconds: 180,
+                instructions: "wish fixture".into(),
+                partner_selection: super::WishPartnerSelectionConfig::Uniform {
+                    include_player: true,
+                    allow_solo: true,
+                },
+            },
         }
     }
 
@@ -1286,6 +1313,7 @@ mod tests {
                     boundary: Some("facts first".into()),
                     impact: Impact::SingleOrMultiBeat,
                     comedy_eligible: true,
+                    wish_eligible: true,
                     profiles: crate::components::planning::drama::realization::default_profiles()
                         .into_iter()
                         .take(1)
@@ -1625,6 +1653,7 @@ mod tests {
             boundary: None,
             impact: Impact::SingleOrMultiBeat,
             comedy_eligible: true,
+            wish_eligible: false,
             profiles: vec![Profile {
                 scale: Scale::SingleBeat,
                 scale_weight: 1,
@@ -1697,6 +1726,7 @@ mod tests {
             boundary: None,
             impact: Impact::SingleOrMultiBeat,
             comedy_eligible: true,
+            wish_eligible: false,
             profiles: vec![Profile {
                 scale: Scale::SingleBeat,
                 scale_weight: 1,
@@ -2053,6 +2083,261 @@ mod tests {
         assert_eq!(
             esc_rej_state.creative.ended_running_gags[0].status,
             RunningGagStatus::Dropped
+        );
+    }
+
+    #[test]
+    fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
+        use crate::components::planning::drama::events::{
+            ActualEvent, CharacterWish, EligibleWish, FactReview, WishGateVerdict, WishStatus,
+            WishSurfaceMode,
+        };
+        use crate::components::planning::proposals::{
+            Proposal, ProposalContent, ProposalRejection, RejectionRecord, RejectionScope,
+        };
+
+        const NOW: &str = "2026-10-01T12:00:00Z";
+        let (mut config, mut assessment, actors) = intervention_fixture();
+        config.event_designer_mut().wish.enabled = true;
+        config.event_designer_mut().wish.turn_pressure = 16.0;
+        config.event_designer_mut().wish.probability_divisor = 16.0;
+        config.event_designer_mut().wish.surface_cooldown_turns = 2;
+        config.event_designer_mut().wish.max_unperformed_attempts = 2;
+        config.event_designer_mut().wish.max_dormant_turns = 10;
+        let checked = config.check(&actors).unwrap();
+
+        let make_wish = |id: &str, owner: &str, partner: Option<&str>, turn: usize| CharacterWish {
+            id: id.into(),
+            owner: owner.into(),
+            facet_id: "f0".into(),
+            preferred_partner: partner.map(str::to_owned),
+            wish: format!("wish {id}"),
+            why_now: "because".into(),
+            origin_turn: turn,
+            status: WishStatus::Dormant,
+            surfaced_turn: None,
+            unperformed_attempts: 0,
+            closed_reason: None,
+        };
+
+        let mut state = DramaState {
+            pressure: 3.5,
+            cooldown_remaining: 1,
+            ..Default::default()
+        };
+        state.creative.wishes = vec![
+            make_wish("w_offscreen_partner", "a", Some("c"), 5),
+            make_wish("w_player", "a", Some("player"), 5),
+            make_wish("w_aged", "b", None, 1),
+        ];
+        // Foreground only contains a (b and c are offscreen).
+        let foreground = vec!["a".to_owned()];
+        assessment.eligibility[1].present = false;
+        assessment.eligibility[1].available = false;
+        assessment.eligibility[2].present = false;
+        assessment.eligibility[2].available = false;
+        let candidates: Vec<_> = assessment
+            .eligibility
+            .iter()
+            .map(|e| Candidate::at_boundary(e, foreground.contains(&e.actor)))
+            .collect();
+
+        // w_aged turns >= 10 -> expired by max_dormant_turns;
+        // w_offscreen_partner has ActNow with offscreen 'c' -> filtered out locally by foreground!
+        // w_player has ActNow with 'player' -> valid and surfaces!
+        let gate = WishGateVerdict {
+            eligible_wishes: vec![
+                EligibleWish {
+                    id: "w_offscreen_partner".into(),
+                    surface_mode: WishSurfaceMode::ActNow,
+                    reason: "offscreen partner".into(),
+                },
+                EligibleWish {
+                    id: "w_player".into(),
+                    surface_mode: WishSurfaceMode::ActNow,
+                    reason: "ok with player".into(),
+                },
+            ],
+            expired_wish_ids: vec![],
+            prohibition_reason: None,
+        };
+        let ctx = DramaAdvanceContext {
+            config: &checked,
+            committed_foreground: &foreground,
+            player: "player",
+            seed: "wish-advance-seed",
+            turn: 11,
+            at: NOW,
+            minutes: 5.0,
+        };
+        let decision = state
+            .advance_round_state(
+                &ctx,
+                &assessment,
+                &foreground,
+                &candidates,
+                vec![],
+                advance::AdvanceGates {
+                    reactive: None,
+                    environment: None,
+                    wish: Some(&gate),
+                    wish_seed_trace: None,
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            decision.target,
+            Some(CreativeTarget::WishSurface {
+                ref wish_id,
+                surface_mode: WishSurfaceMode::ActNow
+            }) if wish_id == "w_player"
+        ));
+        // Ordinary pressure & cooldown untouched when WishSurface wins!
+        assert_eq!(state.pressure, 3.5);
+        assert_eq!(state.cooldown_remaining, 1);
+        assert_eq!(
+            state.creative.wishes[0].status,
+            WishStatus::Dormant
+        );
+        assert_eq!(
+            state.creative.wishes[1].status,
+            WishStatus::Surfaced
+        );
+        assert_eq!(
+            state.creative.wishes[2].status,
+            WishStatus::Expired
+        );
+        assert_eq!(
+            state
+                .creative
+                .selected_wish
+                .as_ref()
+                .map(|s| s.wish_id.as_str()),
+            Some("w_player")
+        );
+
+        // CurrentProposal rejection restores Surfaced -> Dormant and clears selected_wish.
+        let surfaced_wish = state.creative.wishes[1].clone();
+        state.reject_proposals(&[RejectionRecord {
+            turn: 11,
+            original: Proposal {
+                reference: "wish:w_player:turn-11".into(),
+                content: ProposalContent::Wish {
+                    wish_id: "w_player".into(),
+                    wish: surfaced_wish.clone(),
+                },
+            },
+            sources: vec![],
+            rejection: ProposalRejection {
+                proposal_ref: "wish:w_player:turn-11".into(),
+                scope: RejectionScope::CurrentProposal,
+                faulty_premise: "wrong moment".into(),
+                basis: "observed".into(),
+            },
+        }]);
+        assert!(state.creative.selected_wish.is_none());
+        assert_eq!(state.creative.wishes[1].status, WishStatus::Dormant);
+        assert_eq!(state.creative.wishes[1].surfaced_turn, None);
+
+        // Re-surface and test T+1 unperformed counter -> Dormant then Expired on 2nd unperformed.
+        for expected_status in [WishStatus::Dormant, WishStatus::Expired] {
+            state.creative.wishes[1].status = WishStatus::Surfaced;
+            state.creative.wishes[1].surfaced_turn = Some(12);
+            state.creative.selected_wish = Some(super::events::SelectedWish {
+                wish_id: "w_player".into(),
+                surface_mode: WishSurfaceMode::MentionAhead,
+            });
+            state.creative = state
+                .creative
+                .reconciled(
+                    &FactReview {
+                        events: Vec::<ActualEvent>::new(),
+                        event_updates: vec![],
+                        hooks: vec![],
+                        running_gag: None,
+                        reactive_performed: None,
+                        environment_performed: None,
+                        wish_performed: Some(false),
+                    },
+                    &[],
+                    &actors,
+                    NOW,
+                    12,
+                    5,
+                    2,
+                    8,
+                    2,
+                    2,
+                )
+                .unwrap();
+            assert_eq!(state.creative.wishes[1].status, expected_status);
+        }
+
+        // Test wish_performed = true sets Realized, resets wish_pressure, sets wish_cooldown_remaining = 2.
+        state.creative.wishes[0].status = WishStatus::Surfaced;
+        state.creative.wishes[0].surfaced_turn = Some(13);
+        state.creative.wish_pressure = 12.0;
+        state.creative.selected_wish = Some(super::events::SelectedWish {
+            wish_id: "w_offscreen_partner".into(),
+            surface_mode: WishSurfaceMode::MentionAhead,
+        });
+        state.creative = state
+            .creative
+            .reconciled(
+                &FactReview {
+                    events: Vec::<ActualEvent>::new(),
+                    event_updates: vec![],
+                    hooks: vec![],
+                    running_gag: None,
+                    reactive_performed: None,
+                    environment_performed: None,
+                    wish_performed: Some(true),
+                },
+                &[],
+                &actors,
+                NOW,
+                14,
+                5,
+                2,
+                8,
+                2,
+                2,
+            )
+            .unwrap();
+        assert_eq!(state.creative.wishes[0].status, WishStatus::Realized);
+        assert_eq!(state.creative.wish_pressure, 0.0);
+        assert_eq!(state.creative.wish_cooldown_remaining, 2);
+
+        // FuturePlan rejection expires a Surfaced wish with closed_reason.
+        state.creative.wishes[0].status = WishStatus::Surfaced;
+        state.creative.selected_wish = Some(super::events::SelectedWish {
+            wish_id: "w_offscreen_partner".into(),
+            surface_mode: WishSurfaceMode::ActNow,
+        });
+        state.reject_proposals(&[RejectionRecord {
+            turn: 15,
+            original: Proposal {
+                reference: "wish:w_offscreen_partner:turn-15".into(),
+                content: ProposalContent::Wish {
+                    wish_id: "w_offscreen_partner".into(),
+                    wish: state.creative.wishes[0].clone(),
+                },
+            },
+            sources: vec![],
+            rejection: ProposalRejection {
+                proposal_ref: "wish:w_offscreen_partner:turn-15".into(),
+                scope: RejectionScope::FuturePlan {
+                    impact: "drop wish".into(),
+                },
+                faulty_premise: "conflict with world".into(),
+                basis: "observed".into(),
+            },
+        }]);
+        assert!(state.creative.selected_wish.is_none());
+        assert_eq!(state.creative.wishes[0].status, WishStatus::Expired);
+        assert_eq!(
+            state.creative.wishes[0].closed_reason.as_deref(),
+            Some("conflict with world")
         );
     }
 }

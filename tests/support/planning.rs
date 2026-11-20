@@ -37,6 +37,23 @@ pub fn advance_with_reactive_gate<T>(
     gate: Option<nekos::components::planning::drama::events::ReactiveGateVerdict>,
     inspect: impl FnOnce(&WorldPlanningSession<'_>) -> T,
 ) -> nekos::Result<(DramaState, T)> {
+    advance_with_gates(state, assessment, ctx, (gate, None, None), inspect)
+}
+
+/// Supply reactive, environment, and wish gates through recognition acceptance.
+#[allow(dead_code)]
+pub fn advance_with_gates<T>(
+    state: &DramaState,
+    assessment: &InterventionAssessment,
+    ctx: Boundary<'_>,
+    gates: (
+        Option<nekos::components::planning::drama::events::ReactiveGateVerdict>,
+        Option<nekos::components::planning::drama::events::EnvironmentGateVerdict>,
+        Option<nekos::components::planning::drama::events::WishGateVerdict>,
+    ),
+    inspect: impl FnOnce(&WorldPlanningSession<'_>) -> T,
+) -> nekos::Result<(DramaState, T)> {
+    let (reactive_gate, environment_gate, wish_gate) = gates;
     let settings = settings(ctx)?;
     let mut planner = session(state, ctx, &settings)?;
     let appearances = planner
@@ -106,8 +123,14 @@ pub fn advance_with_reactive_gate<T>(
             rejected_hook_ids: vec![],
         }),
     ];
-    if let Some(gate) = gate {
+    if let Some(gate) = reactive_gate {
         raw.push(RecognitionResult::ReactiveGate(gate));
+    }
+    if let Some(gate) = environment_gate {
+        raw.push(RecognitionResult::EnvironmentGate(gate));
+    }
+    if let Some(gate) = wish_gate {
+        raw.push(RecognitionResult::WishGate(gate));
     }
     if let Some(coupling) = &state.activity_coupling {
         raw.push(RecognitionResult::Coupling(coupling.clone()));
@@ -154,6 +177,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 PlanningTask::Characterizations,
                 PlanningTask::ReactiveGate,
                 PlanningTask::EnvironmentGate,
+                PlanningTask::WishGate,
                 PlanningTask::InputConstraints,
             ]
             .into_iter()
@@ -169,6 +193,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 (PlanningTask::Coupling, 8),
                 (PlanningTask::ReactiveGate, 4),
                 (PlanningTask::EnvironmentGate, 8),
+                (PlanningTask::WishGate, 6),
                 (PlanningTask::InputConstraints, 4),
             ]
             .into_iter()

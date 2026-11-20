@@ -45,6 +45,7 @@ pub struct DramaConfig<State = nekos_contracts::state::Unchecked> {
 pub struct ConfigChecked {
     characters: Box<[String]>,
     counterpart_selection: super::CounterpartSelection,
+    wish_partner_selection: super::WishPartnerSelection,
 }
 impl<State> Serialize for DramaConfig<State> {
     fn serialize<S: serde::Serializer>(
@@ -119,6 +120,10 @@ impl DramaConfig<ConfigChecked> {
 
     pub fn counterpart_selection(&self) -> &super::CounterpartSelection {
         &self.state.counterpart_selection
+    }
+
+    pub fn wish_partner_selection(&self) -> &super::WishPartnerSelection {
+        &self.state.wish_partner_selection
     }
 
     pub fn characters(&self) -> &[String] {
@@ -207,11 +212,18 @@ impl DramaConfig {
             .intervention
             .counterpart_selection
             .check(characters)?;
+        let wish_partner_selection = self
+            .config
+            .event_designer
+            .wish
+            .partner_selection
+            .check(characters)?;
         Ok(DramaConfig {
             config: self.config,
             state: ConfigChecked {
                 characters: characters.into(),
                 counterpart_selection,
+                wish_partner_selection,
             },
         })
     }
@@ -220,6 +232,7 @@ impl DramaConfigData {
     fn validate(&self, characters: &[String]) -> Result<()> {
         self.characterizations.validate(&self.facets, characters)?;
         self.event_designer.facet_comedy.validate()?;
+        self.event_designer.wish.validate()?;
         let check_step =
             |recent_events: usize, history_window: usize, timeout: u64, instructions: &str| {
                 if recent_events == 0

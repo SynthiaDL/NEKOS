@@ -16,3 +16,5 @@ mod opening;
 mod planning_test_support;
 #[path = "drama/support.rs"]
 mod support;
+#[path = "drama/wish.rs"]
+mod wish;

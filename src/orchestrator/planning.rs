@@ -47,6 +47,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         root_session_id: &str,
         trace: &mut AttemptTrace<'_>,
         prewarmed: PrewarmOutputs,
+        prewarmed_wish: Option<super::prewarm::ReadyWish>,
     ) -> Result<(StoryContext, Option<PlannedWorld>)> {
         let Some(planning_config) = self.config else {
             return Ok((context, None));
@@ -60,6 +61,9 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             input.into(),
             seed_material,
         )?;
+        if let Some(ready) = prewarmed_wish {
+            planner.merge_prewarmed_wish(ready.wish, Some(ready.seed_trace))?;
+        }
         let attempt_id = trace.attempt_id().to_owned();
         let request_id = trace.request_id().to_owned();
         (self.progress)(super::TurnProgress::WorldRecognition);
@@ -139,6 +143,9 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             tasks.push(task);
         }
         if let Some(task) = planner.environment_gate_task()? {
+            tasks.push(task);
+        }
+        if let Some(task) = planner.wish_gate_task()? {
             tasks.push(task);
         }
         if let Some(task) = planner.input_constraints_task()? {

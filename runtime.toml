@@ -228,6 +228,18 @@ model = "gemini-4-argon-low"
 reasoning_effort = "low"
 thinking = "backend"
 
+[planning.wish_generation]
+backend = "antigravity"
+model = "gemini-4-argon-low"
+reasoning_effort = "low"
+thinking = "backend"
+
+[planning.wish_gate]
+backend = "antigravity"
+model = "gemini-4-hydrogen-low"
+reasoning_effort = "low"
+thinking = "enabled"
+
 [planning.input_constraints]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"

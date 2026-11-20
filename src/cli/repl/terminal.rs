@@ -750,6 +750,12 @@ fn print_stage_detail(
         writeln!(out, "[外生环境门控]")?;
     } else if stage.stage == "drama_environment_design" {
         writeln!(out, "[外生环境候选构思]")?;
+    } else if stage.stage == "drama_wish_gate" {
+        writeln!(out, "[人物愿望门控]")?;
+    } else if stage.stage == "drama_wish_generation" {
+        writeln!(out, "[人物愿望构思]")?;
+    } else if stage.stage == "drama_wish_seed" {
+        writeln!(out, "[人物愿望三元组抽签]")?;
     } else if stage.stage.starts_with("expression_task:") && stage.stage.ends_with(":decision") {
         writeln!(out, "[表达任务决策诊断]")?;
     }
@@ -1010,6 +1016,59 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
                 .environment_gate_window
                 .map_or_else(|| "-".into(), |w| w.to_string())
         )?;
+    }
+    if let Some(wish) = &config.wish {
+        writeln!(
+            out,
+            "人物愿望: 启用={}, 目标池={}, 休眠上限={}, 最大留存={}, 未采纳上限={}, 生成冷却={}, 浮现冷却={}, 去重窗口={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 具备愿望资格侧面={}/{}, 门控窗口={}",
+            wish.enabled,
+            wish.target_pool_size,
+            wish.max_dormant_wishes,
+            wish.max_dormant_turns,
+            wish.max_unperformed_attempts,
+            wish.generation_cooldown_turns,
+            wish.surface_cooldown_turns,
+            wish.dedup_window,
+            wish.turn_pressure,
+            wish.minute_cap,
+            wish.minutes_per_pressure,
+            wish.probability_divisor,
+            wish.eligible_facets,
+            wish.total_facets,
+            config
+                .wish_gate_window
+                .map_or_else(|| "-".into(), |w| w.to_string())
+        )?;
+        use nekos::components::planning::drama::WishPartnerSelectionConfig;
+        match &wish.partner_selection {
+            WishPartnerSelectionConfig::Uniform {
+                include_player,
+                allow_solo,
+            } => writeln!(
+                out,
+                "愿望搭档采样: uniform（等权），包含当前玩家={include_player}，允许独自={allow_solo}"
+            )?,
+            WishPartnerSelectionConfig::CorePartnerBias {
+                partner_pairs,
+                include_player,
+                core_share,
+                allow_solo,
+            } => {
+                writeln!(
+                    out,
+                    "愿望搭档采样: core_partner_bias，每个核心对象占命名权重={core_share}，包含当前玩家={include_player}，允许独自={allow_solo}"
+                )?;
+                writeln!(
+                    out,
+                    "愿望搭档配对: {}",
+                    partner_pairs
+                        .iter()
+                        .map(|[a, b]| format!("{a}↔{b}"))
+                        .collect::<Vec<_>>()
+                        .join("、")
+                )?;
+            }
+        }
     }
     let history_window = match config.options.history_window {
         nekos::components::context::HistorySelection::Full => "full".to_owned(),

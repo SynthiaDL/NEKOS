@@ -74,11 +74,11 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
 fn obsolete_configuration_versions_and_fields_are_rejected() {
     let source = std::fs::read_to_string("planning.toml").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 17] {
+    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17] {
         let path = dir.path().join("planning.toml");
         std::fs::write(
             &path,
-            source.replacen("version = 9", &format!("version = {version}"), 1),
+            source.replacen("version = 10", &format!("version = {version}"), 1),
         )
         .unwrap();
         let error = anyhow::Error::new(
@@ -108,7 +108,7 @@ fn parallel_schemas_omit_redundant_evidence_text() {
     assert!(background.schema["properties"].get("drama").is_none());
     for task in planner.recognition_tasks().unwrap() {
         if task.task == nekos::components::planning::PlanningTask::Events {
-            let output = serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null}});
+            let output = serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}});
             jsonschema::validate(&task.request.schema, &output).unwrap();
         }
         let properties = task.request.schema["properties"].as_object().unwrap();

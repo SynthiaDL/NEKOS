@@ -97,7 +97,7 @@ documents must not require a local experiment directory to be understandable.
 
 ## Artifacts and variants
 
-Current business replay fixtures require v27 planning snapshots and current typed response
+Current business replay fixtures require v28 planning snapshots and current typed response
 contracts. Historical persistent data must first be upgraded with `nekos-storage-migrate`;
 gameplay and tool loading accept only the current format. Raw typed tool fixtures must be
 exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do

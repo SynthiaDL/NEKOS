@@ -351,6 +351,11 @@ fn ordinary_allocations_wait_for_post_draw_characterizations() {
     let mut cfg = config();
     cfg.intervention_mut().counterpart_selection =
         nekos::components::planning::drama::CounterpartSelectionConfig::Uniform {};
+    cfg.event_designer_mut().wish.partner_selection =
+        nekos::components::planning::drama::WishPartnerSelectionConfig::Uniform {
+            include_player: true,
+            allow_solo: true,
+        };
     cfg.intervention_mut().activity_coupling.enabled = false;
     cfg.facets_mut().retain(|f| f.id == "azuki_1");
     for f in cfg.facets_mut() {
@@ -669,6 +674,11 @@ fn two_phase_settings(
     // These reduced-roster fixtures exercise characterizations with equal small-pool weights.
     drama.intervention_mut().counterpart_selection =
         nekos::components::planning::drama::CounterpartSelectionConfig::Uniform {};
+    drama.event_designer_mut().wish.partner_selection =
+        nekos::components::planning::drama::WishPartnerSelectionConfig::Uniform {
+            include_player: true,
+            allow_solo: true,
+        };
     planning.relationships.enabled = false;
     planning.relationships.groups.clear();
     planning.relationships.candidates.clear();
@@ -996,6 +1006,11 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
     let mut drama = config();
     drama.intervention_mut().counterpart_selection =
         nekos::components::planning::drama::CounterpartSelectionConfig::Uniform {};
+    drama.event_designer_mut().wish.partner_selection =
+        nekos::components::planning::drama::WishPartnerSelectionConfig::Uniform {
+            include_player: true,
+            allow_solo: true,
+        };
     drama.intervention_mut().activity_coupling.enabled = false;
     drama.facets_mut().retain(|f| f.id == "chocola_1");
     drama.facets_mut()[0].profiles = vec![Profile {

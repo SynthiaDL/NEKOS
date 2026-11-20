@@ -22,6 +22,8 @@ pub enum PlanningTask {
     ComedyEscalation,
     EnvironmentGate,
     EnvironmentDesign,
+    WishGate,
+    WishGeneration,
     InputConstraints,
 }
 
@@ -37,6 +39,7 @@ impl PlanningTask {
             | Self::Relationships
             | Self::ReactiveGate
             | Self::EnvironmentGate
+            | Self::WishGate
             | Self::InputConstraints => true,
             Self::Coupling
             | Self::Setups
@@ -46,7 +49,8 @@ impl PlanningTask {
             | Self::ComedyRevision
             | Self::ReactiveComedy
             | Self::ComedyEscalation
-            | Self::EnvironmentDesign => false,
+            | Self::EnvironmentDesign
+            | Self::WishGeneration => false,
         }
     }
 
@@ -62,6 +66,7 @@ impl PlanningTask {
             | Self::Coupling
             | Self::ReactiveGate
             | Self::EnvironmentGate
+            | Self::WishGate
             | Self::InputConstraints => true,
             Self::Setups
             | Self::Comedy
@@ -70,7 +75,8 @@ impl PlanningTask {
             | Self::ComedyRevision
             | Self::ReactiveComedy
             | Self::ComedyEscalation
-            | Self::EnvironmentDesign => false,
+            | Self::EnvironmentDesign
+            | Self::WishGeneration => false,
         }
     }
 
@@ -94,6 +100,8 @@ impl PlanningTask {
             Self::ComedyEscalation => "drama_comedy_escalation",
             Self::EnvironmentGate => "drama_environment_gate",
             Self::EnvironmentDesign => "drama_environment_design",
+            Self::WishGate => "drama_wish_gate",
+            Self::WishGeneration => "drama_wish_generation",
             Self::InputConstraints => "turn_input_constraints",
         }
     }
@@ -118,6 +126,8 @@ impl PlanningTask {
             Self::ComedyEscalation => "comedy_escalation",
             Self::EnvironmentGate => "environment_gate",
             Self::EnvironmentDesign => "environment_design",
+            Self::WishGate => "wish_gate",
+            Self::WishGeneration => "wish_generation",
             Self::InputConstraints => "input_constraints",
         }
     }

@@ -89,6 +89,7 @@ impl EventsResult {
         pending_gag_id: Option<&str>,
         pending_reactive_beat: bool,
         pending_environment_beat: bool,
+        pending_wish_beat: bool,
     ) -> Result<serde_json::Value> {
         let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
         if let Some(gag_id) = pending_gag_id {
@@ -112,7 +113,17 @@ impl EventsResult {
             } else {
                 serde_json::json!({"type": "null"})
             };
-        for field in ["running_gag", "reactive_performed", "environment_performed"] {
+        schema["$defs"]["FactReview"]["properties"]["wish_performed"] = if pending_wish_beat {
+            serde_json::json!({"type": "boolean"})
+        } else {
+            serde_json::json!({"type": "null"})
+        };
+        for field in [
+            "running_gag",
+            "reactive_performed",
+            "environment_performed",
+            "wish_performed",
+        ] {
             ensure_required(&mut schema["$defs"]["FactReview"], field);
         }
         ensure_required(&mut schema["$defs"]["RunningGagReview"], "beat_summary");
@@ -179,6 +190,7 @@ pub enum RecognitionResult {
     Coupling(crate::components::planning::drama::ActivityCoupling),
     ReactiveGate(crate::components::planning::drama::events::ReactiveGateVerdict),
     EnvironmentGate(crate::components::planning::drama::events::EnvironmentGateVerdict),
+    WishGate(crate::components::planning::drama::events::WishGateVerdict),
     InputConstraints(InputConstraintsResult),
 }
 impl RecognitionResult {
@@ -191,6 +203,7 @@ impl RecognitionResult {
             PlanningTask::Coupling => Self::Coupling(serde_json::from_value(value)?),
             PlanningTask::ReactiveGate => Self::ReactiveGate(serde_json::from_value(value)?),
             PlanningTask::EnvironmentGate => Self::EnvironmentGate(serde_json::from_value(value)?),
+            PlanningTask::WishGate => Self::WishGate(serde_json::from_value(value)?),
             PlanningTask::InputConstraints => {
                 Self::InputConstraints(serde_json::from_value(value)?)
             }
@@ -247,13 +260,14 @@ mod tests {
 
     #[test]
     fn events_schema_requires_nullable_comedy_review_fields() {
-        let schema = EventsResult::schema(Some("gag-1"), true, true).unwrap();
+        let schema = EventsResult::schema(Some("gag-1"), true, true, true).unwrap();
         let fact_required = schema["$defs"]["FactReview"]["required"]
             .as_array()
             .unwrap();
         assert!(fact_required.contains(&json!("running_gag")));
         assert!(fact_required.contains(&json!("reactive_performed")));
         assert!(fact_required.contains(&json!("environment_performed")));
+        assert!(fact_required.contains(&json!("wish_performed")));
         let gag_required = schema["$defs"]["RunningGagReview"]["required"]
             .as_array()
             .unwrap();

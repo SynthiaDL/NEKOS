@@ -49,6 +49,7 @@ pub struct WorldPlanningSession<'cfg> {
     pub(super) relationship_finalized: bool,
     pub(super) decision: super::super::drama::RoundDecision,
     pub(super) drama_start_time: String,
+    pub(super) wish_seed_trace: Option<crate::components::planning::drama::wish::WishSeedTrace>,
     pub(super) output: Option<WorldPlanningUpdate>,
 }
 
@@ -111,8 +112,42 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             relationship_finalized: false,
             decision: super::super::drama::RoundDecision::default(),
             drama_start_time,
+            wish_seed_trace: None,
             output: None,
         })
+    }
+
+    pub fn merge_prewarmed_wish(
+        &mut self,
+        wish: crate::components::planning::drama::events::CharacterWish,
+        seed_trace: Option<crate::components::planning::drama::wish::WishSeedTrace>,
+    ) -> Result<()> {
+        if self.output.is_some() {
+            return Err(invalid("cannot merge prewarmed wish after endpoint acceptance"));
+        }
+        let config = self.drama_config()?;
+        let wish_cfg = &config.event_designer().wish;
+        if !wish_cfg.enabled {
+            return Ok(());
+        }
+        let drama = self
+            .state
+            .drama
+            .as_mut()
+            .ok_or_else(|| invalid("missing drama state"))?;
+        if wish.status != crate::components::planning::drama::events::WishStatus::Dormant {
+            return Err(invalid("prewarmed wish must enter pool as dormant"));
+        }
+        if drama.creative.wishes.iter().any(|w| w.id == wish.id) {
+            return Err(invalid("duplicate prewarmed wish id"));
+        }
+        if !drama.creative.has_wish_capacity(wish_cfg) {
+            return Ok(());
+        }
+        drama.creative.last_wish_generation_turn = Some(wish.origin_turn);
+        drama.creative.wishes.push(wish);
+        self.wish_seed_trace = seed_trace;
+        Ok(())
     }
 
     pub(in crate::components::planning) fn drama_config(

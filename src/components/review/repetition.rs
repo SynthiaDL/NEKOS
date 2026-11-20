@@ -678,6 +678,7 @@ mod tests {
                         drama_directions: None,
                         relationship_characterization: None,
                         environment_proposal: None,
+                        wish_proposal: None,
                     },
                     proposals: proposals.iter().map(Proposal::reference_view).collect(),
                     active_running_gag: None,

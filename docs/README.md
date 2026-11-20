@@ -10,7 +10,7 @@
 | 修改模型、prompt 来源、窗口或功能开关 | [配置与装配](architecture/configuration.md)，具体值以跟踪的 TOML 文件为准 |
 | 理解组件所有权、执行顺序与扩展边界 | [运行时架构](architecture/runtime-architecture.md)、[开发规则](development.md) |
 | 查人物为何被选中、为何触发某种互动 | [规划与选角](behavior/planning-and-casting.md)、[人物特质与关系取向](behavior/relationships.md) |
-| 查喜剧、连续回、事件、伏笔或环境变化 | [创作与提案](behavior/creative.md) |
+| 查喜剧、连续回、事件、伏笔、环境变化或待机人物愿望 | [创作与提案](behavior/creative.md) |
 | 查正文生成、返修、重复与表达控制 | [写作与审校](behavior/writing-and-review.md) |
 | 查建议选项的输入和生成边界 | [按需建议选项](behavior/options.md) |
 | 查分支、事务、存档或升级 | [持久化](architecture/persistence.md)、[存储迁移参考](usage/storage-migrations.md) |

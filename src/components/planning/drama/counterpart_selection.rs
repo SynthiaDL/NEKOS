@@ -106,6 +106,80 @@ impl CounterpartSelection {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WishPartnerSelectionConfig {
+    Uniform {
+        include_player: bool,
+        allow_solo: bool,
+    },
+    CorePartnerBias {
+        partner_pairs: Vec<[String; 2]>,
+        include_player: bool,
+        core_share: f64,
+        allow_solo: bool,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct WishPartnerSelection {
+    inner: CounterpartSelection,
+    include_player: bool,
+    allow_solo: bool,
+}
+
+impl WishPartnerSelectionConfig {
+    pub fn check(&self, characters: &[String]) -> Result<WishPartnerSelection> {
+        let (delegate, include_player, allow_solo) = match self {
+            Self::Uniform {
+                include_player,
+                allow_solo,
+            } => (
+                CounterpartSelectionConfig::Uniform {},
+                *include_player,
+                *allow_solo,
+            ),
+            Self::CorePartnerBias {
+                partner_pairs,
+                include_player,
+                core_share,
+                allow_solo,
+            } => (
+                CounterpartSelectionConfig::CorePartnerBias {
+                    partner_pairs: partner_pairs.clone(),
+                    include_player: *include_player,
+                    core_share: *core_share,
+                },
+                *include_player,
+                *allow_solo,
+            ),
+        };
+        if !include_player && !allow_solo && characters.len() < 2 {
+            return Err(invalid(
+                "wish.partner_selection requires at least one available partner option",
+            ));
+        }
+        let inner = delegate.check(characters)?;
+        Ok(WishPartnerSelection {
+            inner,
+            include_player,
+            allow_solo,
+        })
+    }
+}
+
+impl WishPartnerSelection {
+    pub(crate) fn policy(&self) -> &CounterpartSelection {
+        &self.inner
+    }
+    pub(crate) fn includes_player(&self) -> bool {
+        self.include_player
+    }
+    pub(crate) fn allow_solo(&self) -> bool {
+        self.allow_solo
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

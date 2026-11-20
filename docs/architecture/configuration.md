@@ -19,13 +19,13 @@ CLI 仅接收配置文件路径，不再提供旧的 Writer、Corrector、Planne
 | 契约 | 当前版本 |
 | --- | --- |
 | `runtime.toml` | 12 |
-| `planning.toml` | 9 |
+| `planning.toml` | 10 |
 | `writing.toml` | 3 |
 | `review.toml` | 5 |
 | `options.toml` | 1 |
 | `prompts/review/argon-expression-rules.json` | 2 |
 | `scenes/*.toml` | 2 |
-| planning state | 27 |
+| planning state | 28 |
 | SQLite user_version | 8 |
 
 配置版本与世界版本独立演进。数据库以及 `planning_config`、`writing_config`、`review_config`、`options_config` 路径相对于 runtime 配置文件解析；各业务配置的指令、提醒和目录路径相对于声明它的业务配置文件解析。`workflow.max_revision_rounds` 仅在 runtime 配置中声明。
@@ -40,7 +40,7 @@ CLI 仅接收配置文件路径，不再提供旧的 Writer、Corrector、Planne
 
 `AuditId` 在解析时拒绝空串或纯空白，保留其余文本原值；审校列表拒绝重复 ID，启动装配要求审校 ID 与客户端表键完全匹配。内部客户端映射使用 `BTreeMap<AuditId, …>`，仅在日志、lane 与反馈文本边界转换为字符串。`PlanningTask` 同时唯一标识规划能力及其单份客户端绑定，规划映射按任务枚举索引。
 
-`planning` 下分别配置 `background`、`persona`、`interaction`、`events`、`reactive_gate`、`environment_gate`、`input_constraints`、`characterizations`、`relationships`、`coupling`、`setups`、`comedy`、`payoff`、`comedy_review`、`comedy_revision`、`reactive_comedy`、`comedy_escalation` 和 `environment_design`。各任务相互独立，修改任一绑定不影响其他任务。
+`planning` 下分别配置 `background`、`persona`、`interaction`、`events`、`reactive_gate`、`environment_gate`、`wish_gate`、`input_constraints`、`characterizations`、`relationships`、`coupling`、`setups`、`comedy`、`payoff`、`comedy_review`、`comedy_revision`、`reactive_comedy`、`comedy_escalation`、`environment_design` 和 `wish_generation`。各任务相互独立，修改任一绑定不影响其他任务。
 
 `ClientConfig` 表示未校验的客户端设置，私有持有模型名与 `BackendSettings`，提供只读 getter、显式构造、拆解及修改入口。`PreparedClient` 表示已校验并完成 transport 构造的客户端，仅提供只读访问与通用客户端装配入口；需要修改时通过 `into_config()` 转回 `ClientConfig`，修改后须重新准备。各后端变体携带各自适用的选项：
 
@@ -79,6 +79,7 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 - **独立关系取向**：`[relationship_characterizations]` 显式声明 `enabled`、`base_probability`、`missed_probability_step`、`candidate_catalog_file`、`group_catalog_file`（推荐值见 [planning.toml](../../planning.toml)），并配备独立的 `planner.instructions_files.relationships`、`planner.input_windows.relationships` 与 `[planning.relationships]` 模型绑定。关系候选目录与普通人物特质目录可引用同一数据文件，但各自独立声明与加载；该能力可在普通 Drama 关闭时独立运行。
 - **人物特质偏好概率**：`[drama_designer]` 显式声明 `characterization_preference_probability`（`[0, 1]` 有限浮点数，推荐值 `0.65`），即使相关功能禁用也不可省略。详见[人物特质与关系取向](../behavior/relationships.md#characterization)。
 - **环境多样性**：[runtime.toml](../../runtime.toml) 配置 `[planning.environment_gate]` 与 `[planning.environment_design]` 模型绑定；[planning.toml](../../planning.toml) 配置 `environment_gate` 指令与窗口，并在 `[drama_designer.event_designer]` 下配置 `environment` 表（`enabled`、`entry_probability`、`offbeat_probability`、`turn_pressure`、`minute_cap`、`minutes_per_pressure`、`probability_divisor`、`cooldown_turns`、`dedup_window`、`candidate_count >= 1`、`recent_events`、`history_window`、`timeout_seconds >= 1`、`instructions_files`）。禁用时不装配客户端与凭据，但仍校验配置字段与指令文件存在性。
+- **待机人物愿望**：[runtime.toml](../../runtime.toml) 独立配置 `[planning.wish_generation]` 与 `[planning.wish_gate]` 模型绑定；[planning.toml](../../planning.toml)（v10）在 `[planner.instructions_files]` 与 `[planner.input_windows]` 配置 `wish_gate`，并在 `[drama_designer.event_designer.wish]` 下显式配置 `enabled`、`target_pool_size >= 1`、`max_dormant_wishes >= target_pool_size`、`max_dormant_turns >= 1`、`max_unperformed_attempts >= 1`、`generation_cooldown_turns`、`surface_cooldown_turns`、`dedup_window >= 1`、`turn_pressure`、`minute_cap`、`minutes_per_pressure`、`probability_divisor`、`recent_events`、`history_window`、`timeout_seconds >= 1` 与 `instructions_files`，同时在独立子表 `[drama_designer.event_designer.wish.partner_selection]` 声明搭档选择策略（`uniform` 或 `core_partner_bias`，均独立必填 `include_player` 与 `allow_solo`，不继承 `intervention.counterpart_selection`）。[drama-facets.json](../../prompts/drama-facets.json) 为每条 facet 显式必填 `wish_eligible: bool`。禁用时不装配客户端，但仍校验全部配置字段、配对与指令文件。
 - **普通选角对象偏置**：`[drama_designer.intervention.counterpart_selection]` 显式选择 `mode = "uniform"` 或 `mode = "core_partner_bias"`。`uniform` 仅含 `mode`；`core_partner_bias` 必填 `partner_pairs`（每项为两个名册内人物，不允许自配对、重复配对或一对多，空表表示不指定核心对象）、`include_player` 与 `core_share`（严格位于 `(0, 0.5)` 且最多六位小数，加载时转换为约分整数比例并校验总权重不溢出 `u64`）。启用时 `DramaConfig::check` 会在名册边界建立双向索引；概率公式见[普通选角](../behavior/planning-and-casting.md)。
 - **按需建议选项**：[options.toml](../../options.toml)（`version = 1`）独立声明 `enabled`、`option_count`（`1..=8`）、`history_window`（`"full"` 或 `1..=1000`）、`recent_events`、`thinking_enabled`、`protocol_repair_attempts`（`0..=3`）与 `instructions_files`。`runtime.toml` 配置 `options_config` 与 `[options]` 绑定；即使 `enabled = false`，启动仍校验 `options.toml` 与指令文件，但不准备 `[options]` 客户端。
 

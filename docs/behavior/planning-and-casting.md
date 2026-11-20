@@ -10,7 +10,7 @@ Planning 根据已提交证据准备方向与创作提案，并随可接受终�
 
 规划窗口由 `PlanningConfig.input_windows` 按任务独立持有（配置中位于 `[planner.input_windows]`）。Background 可在显式禁用 Drama 时独立运行（不加载 Drama 目录及创作 prompt）。`WorldPlanningSession` 接收规划配置与可选的已校验 Drama 配置，背景更新与启用的识别结果原子接受。
 
-`Persona`、`Interaction`、`Events`、`Relationships` 与 `Characterizations` 的输入仅包含已提交回合（首轮同样不含 `current_input`），`Characterization` 开关不影响其他任务的输入；在交互式 REPL 等待用户输入期间，系统会提前并发预热上述纯后验识别任务（`Persona`、`Interaction`、`Events`、`Relationships`）并按边界复用结果。`Background`、`Coupling`、`ReactiveGate`、`EnvironmentGate` 与 `InputConstraints` 读取本轮输入，其中 `InputConstraints` 负责本轮必须回应对象（`required_actors`）、事件/关系调度禁止（`events_block_new_reason` / `relationships_block_new_reason`）与被玩家输入明确拒绝的待回收伏笔（`rejected_hook_ids`）。Drama 或关系规划启用时，组装批次必须含有 `InputConstraints`，缺失时拒绝整批结果。
+`Persona`、`Interaction`、`Events`、`Relationships` 与 `Characterizations` 的输入仅包含已提交回合（首轮同样不含 `current_input`），`Characterization` 开关不影响其他任务的输入；在交互式 REPL 等待用户输入期间，系统会提前并发预热上述纯后验识别任务（`Persona`、`Interaction`、`Events`、`Relationships`）并按边界复用结果，同时在满足池容量上限与生成冷却条件时独立发起后台待机愿望蓄水 `prewarm_wish_generation`（绑定当前提交边界，仅在下一正式回合于同边界原子合入 `DramaState`，未就绪绝不阻塞回合推进，取消或切换分支/会话即丢弃）。`Background`、`Coupling`、`ReactiveGate`、`EnvironmentGate`、`WishGate` 与 `InputConstraints` 读取本轮输入，其中 `WishGate` 在 `Dormant` 池非空、无活跃/待核验 `RunningGag` 且愿望浮现冷却归零时并发筛选本轮可浮现或已过期的愿望；`InputConstraints` 负责本轮必须回应对象（`required_actors`）、事件/关系调度禁止（`events_block_new_reason` / `relationships_block_new_reason`）与被玩家输入明确拒绝的待回收伏笔（`rejected_hook_ids`）。Drama 或关系规划启用时，组装批次必须含有 `InputConstraints`，缺失时拒绝整批结果。
 
 规划结果通过 `WorldInputs` 暴露结构化背景与可选计时契约，由 Writer 与连续性审校各自渲染请求文本。任务通过 `PlanningTask` 直接绑定各自独立的客户端，不存在 `Persona → Assessment → Planner` 回退。
 

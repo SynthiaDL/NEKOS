@@ -26,6 +26,10 @@ pub(crate) enum CreativeTarget {
         departure_tier: super::events::EnvironmentTier,
         stage_context: String,
     },
+    WishSurface {
+        wish_id: String,
+        surface_mode: super::events::WishSurfaceMode,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -42,8 +46,17 @@ pub struct DramaAdvanceContext<'a> {
 impl crate::components::planning::planner::PreparedAdvance<'_> {
     /// Consume the checked snapshot; no caller can substitute a different state or context.
     pub(in crate::components::planning) fn advance(self) -> Result<(DramaState, RoundDecision)> {
-        let (assessment, foreground, ctx, mut snapshot, reviews, reactive_gate, environment_gate) =
-            self.into_advance_parts();
+        let (
+            assessment,
+            foreground,
+            ctx,
+            mut snapshot,
+            reviews,
+            reactive_gate,
+            environment_gate,
+            wish_gate,
+            wish_seed_trace,
+        ) = self.into_advance_parts();
         crate::components::turns::time::timestamp(ctx.at)?;
         if ctx.turn == 0 {
             return Err(invalid("turn numbers start at one"));
@@ -63,20 +76,23 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
             AdvanceGates {
                 reactive: reactive_gate.as_ref(),
                 environment: environment_gate.as_ref(),
+                wish: wish_gate.as_ref(),
+                wish_seed_trace,
             },
         )?;
         Ok((snapshot, decision))
     }
 }
 
-#[derive(Clone, Copy)]
-struct AdvanceGates<'a> {
+pub(super) struct AdvanceGates<'a> {
     pub reactive: Option<&'a super::events::ReactiveGateVerdict>,
     pub environment: Option<&'a super::events::EnvironmentGateVerdict>,
+    pub wish: Option<&'a super::events::WishGateVerdict>,
+    pub wish_seed_trace: Option<super::wish::WishSeedTrace>,
 }
 
 impl DramaState {
-    fn advance_round_state(
+    pub(super) fn advance_round_state(
         &mut self,
         ctx: &DramaAdvanceContext<'_>,
         a: &super::InterventionAssessment,
@@ -87,6 +103,8 @@ impl DramaState {
     ) -> Result<RoundDecision> {
         let reactive_gate = gates.reactive;
         let environment_gate = gates.environment;
+        let wish_gate = gates.wish;
+        let wish_seed_trace = gates.wish_seed_trace;
         let DramaAdvanceContext {
             config,
             turn,
@@ -158,11 +176,38 @@ impl DramaState {
         {
             environment_target = self.draw_environment(ctx, environment_gate, &mut trace);
         }
+        let wish_target = if config.event_designer().wish.enabled {
+            let wish_blocked_reason = if !allow_event_design {
+                Some("strong_activity_coupling")
+            } else if payoff.is_some() {
+                Some("ready_payoff_priority")
+            } else if escalation.is_some() {
+                Some("comedy_escalation_priority")
+            } else if environment_target.is_some() {
+                Some("environment_priority")
+            } else if a.block_new_reason.is_some() {
+                Some("explicit_player_block")
+            } else {
+                None
+            };
+            self.draw_wish(
+                ctx,
+                foreground,
+                wish_gate,
+                wish_seed_trace,
+                wish_blocked_reason,
+                &mut trace,
+            )
+        } else {
+            None
+        };
         let mut fast_comedy = None;
         if payoff.is_some() {
             trace.skip = Some("ready payoff takes priority".into());
         } else if environment_target.is_some() {
             trace.skip = Some("environment intervention takes priority".into());
+        } else if wish_target.is_some() {
+            trace.skip = Some("character wish takes priority".into());
         } else if self.cooldown_remaining > 0 {
             self.cooldown_remaining -= 1;
             trace.skip = Some("cooldown".into());
@@ -190,6 +235,8 @@ impl DramaState {
             Some(CreativeTarget::ComedyEscalation { gag_id })
         } else if let Some(environment) = environment_target {
             Some(environment)
+        } else if let Some(wish) = wish_target {
+            Some(wish)
         } else if let Some(facet_comedy) = fast_comedy
             && let Some(direction) = self.directions.iter().find(|d| d.core.created_turn == turn)
         {
@@ -391,6 +438,227 @@ impl DramaState {
             trigger_kind: gate.trigger_kind,
             departure_tier,
             stage_context: gate.stage_context.clone().expect("checked"),
+        })
+    }
+
+    fn draw_wish(
+        &mut self,
+        ctx: &DramaAdvanceContext<'_>,
+        foreground: &[String],
+        wish_gate: Option<&super::events::WishGateVerdict>,
+        seed_trace: Option<super::wish::WishSeedTrace>,
+        blocked_reason: Option<&'static str>,
+        trace: &mut DramaTrace,
+    ) -> Option<CreativeTarget> {
+        use super::events::{SelectedWish, WishStatus, WishSurfaceMode};
+
+        let wish_cfg = &ctx.config.event_designer().wish;
+        let mut aged_expired_ids = Vec::new();
+        for w in &mut self.creative.wishes {
+            if w.status == WishStatus::Dormant
+                && ctx.turn.saturating_sub(w.origin_turn) >= wish_cfg.max_dormant_turns
+            {
+                w.status = WishStatus::Expired;
+                w.closed_reason = Some("长期未找到合适浮现时机，自动过期".into());
+                aged_expired_ids.push(w.id.clone());
+            }
+        }
+        let mut gate_expired_ids = Vec::new();
+        if let Some(gate) = wish_gate {
+            for id in &gate.expired_wish_ids {
+                if let Some(w) = self
+                    .creative
+                    .wishes
+                    .iter_mut()
+                    .find(|w| &w.id == id && w.status == WishStatus::Dormant)
+                {
+                    w.status = WishStatus::Expired;
+                    w.closed_reason = Some("正文已自然涉及或前提不再成立，自动过期".into());
+                    gate_expired_ids.push(id.clone());
+                }
+            }
+        }
+
+        let pressure_before = self.creative.wish_pressure;
+        let cooldown_before = self.creative.wish_cooldown_remaining;
+        let mut record_skip = |reason: &str,
+                               increment: f64,
+                               probability: f64,
+                               roll: Option<f64>,
+                               filtered_out_ids: Vec<String>,
+                               pressure_after: f64,
+                               cooldown_after: usize| {
+            trace.wish = Some(super::trace::WishDrawTrace {
+                seed: seed_trace.clone(),
+                gate: wish_gate.cloned(),
+                aged_expired_ids: aged_expired_ids.clone(),
+                gate_expired_ids: gate_expired_ids.clone(),
+                filtered_out_ids,
+                pressure_before,
+                cooldown_before,
+                increment,
+                probability,
+                roll,
+                triggered: false,
+                pick_roll: None,
+                selected_wish_id: None,
+                surface_mode: None,
+                skip: Some(reason.into()),
+                pressure_after,
+                cooldown_after,
+            });
+        };
+
+        if self.creative.wish_cooldown_remaining > 0 {
+            self.creative.wish_cooldown_remaining -= 1;
+            record_skip(
+                "wish_cooldown",
+                0.0,
+                0.0,
+                None,
+                Vec::new(),
+                pressure_before,
+                self.creative.wish_cooldown_remaining,
+            );
+            return None;
+        }
+        if let Some(reason) = blocked_reason {
+            if seed_trace.is_some()
+                || wish_gate.is_some()
+                || !aged_expired_ids.is_empty()
+                || !gate_expired_ids.is_empty()
+            {
+                record_skip(
+                    reason,
+                    0.0,
+                    0.0,
+                    None,
+                    Vec::new(),
+                    pressure_before,
+                    cooldown_before,
+                );
+            }
+            return None;
+        }
+        let Some(gate) = wish_gate else {
+            if seed_trace.is_some() || !aged_expired_ids.is_empty() || !gate_expired_ids.is_empty()
+            {
+                record_skip(
+                    "gate_not_run",
+                    0.0,
+                    0.0,
+                    None,
+                    Vec::new(),
+                    pressure_before,
+                    cooldown_before,
+                );
+            }
+            return None;
+        };
+
+        let mut eligible = Vec::new();
+        let mut filtered_out_ids = Vec::new();
+        for item in &gate.eligible_wishes {
+            let Some(wish) = self
+                .creative
+                .wishes
+                .iter()
+                .find(|w| w.id == item.id && w.status == WishStatus::Dormant)
+            else {
+                filtered_out_ids.push(item.id.clone());
+                continue;
+            };
+            let owner_ok = foreground.contains(&wish.owner);
+            let partner_ok = match (item.surface_mode, wish.preferred_partner.as_deref()) {
+                (WishSurfaceMode::ActNow, Some(partner)) => {
+                    crate::components::planning::background::pair_in_scene(
+                        foreground,
+                        ctx.player,
+                        &wish.owner,
+                        partner,
+                    )
+                }
+                _ => owner_ok,
+            };
+            if owner_ok && partner_ok {
+                eligible.push(item);
+            } else {
+                filtered_out_ids.push(item.id.clone());
+            }
+        }
+        if eligible.is_empty() {
+            let reason = if gate.eligible_wishes.is_empty() {
+                "gate_rejected"
+            } else {
+                "filtered_out_by_foreground"
+            };
+            record_skip(
+                reason,
+                0.0,
+                0.0,
+                None,
+                filtered_out_ids,
+                pressure_before,
+                cooldown_before,
+            );
+            return None;
+        }
+
+        let increment = wish_cfg.turn_pressure
+            + ctx.minutes.min(wish_cfg.minute_cap) / wish_cfg.minutes_per_pressure;
+        self.creative.wish_pressure += increment;
+        let probability = (self.creative.wish_pressure / wish_cfg.probability_divisor).min(1.0);
+        let roll = super::roll_f64(ctx.seed, "wish-surface-v1");
+        if roll >= probability {
+            record_skip(
+                "probability_roll",
+                increment,
+                probability,
+                Some(roll),
+                filtered_out_ids,
+                self.creative.wish_pressure,
+                cooldown_before,
+            );
+            return None;
+        }
+
+        let weights = vec![1u64; eligible.len()];
+        let (idx, pick_roll) = super::pick(ctx.seed, "wish-surface-pick-v1", &weights);
+        let chosen = eligible[idx];
+        let wish = self
+            .creative
+            .wishes
+            .iter_mut()
+            .find(|w| w.id == chosen.id)
+            .expect("eligible wish checked");
+        wish.status = WishStatus::Surfaced;
+        wish.surfaced_turn = Some(ctx.turn);
+        self.creative.selected_wish = Some(SelectedWish {
+            wish_id: chosen.id.clone(),
+            surface_mode: chosen.surface_mode,
+        });
+        trace.wish = Some(super::trace::WishDrawTrace {
+            seed: seed_trace,
+            gate: Some(gate.clone()),
+            aged_expired_ids,
+            gate_expired_ids,
+            filtered_out_ids,
+            pressure_before,
+            cooldown_before,
+            increment,
+            probability,
+            roll: Some(roll),
+            triggered: true,
+            pick_roll: Some(pick_roll),
+            selected_wish_id: Some(chosen.id.clone()),
+            surface_mode: Some(chosen.surface_mode),
+            skip: None,
+            pressure_after: self.creative.wish_pressure,
+            cooldown_after: cooldown_before,
+        });
+        Some(CreativeTarget::WishSurface {
+            wish_id: chosen.id.clone(),
+            surface_mode: chosen.surface_mode,
         })
     }
 }

@@ -923,6 +923,27 @@ pub(super) fn migrate_v25_to_v26(mut world: Value) -> anyhow::Result<Value> {
     Ok(world)
 }
 
+pub(super) fn migrate_v27_to_v28(mut world: Value) -> anyhow::Result<Value> {
+    if let Some(drama) = world.get_mut("drama")
+        && !drama.is_null()
+    {
+        let drama = drama
+            .as_object_mut()
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
+        let creative = drama
+            .get_mut("creative")
+            .and_then(Value::as_object_mut)
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
+        creative.insert("wishes".into(), json!([]));
+        creative.insert("selected_wish".into(), Value::Null);
+        creative.insert("wish_pressure".into(), json!(0.0));
+        creative.insert("wish_cooldown_remaining".into(), json!(0));
+        creative.insert("last_wish_generation_turn".into(), Value::Null);
+    }
+    world["version"] = json!(28);
+    Ok(world)
+}
+
 fn validate_activity(activity: &Value) -> anyhow::Result<()> {
     let object = activity
         .as_object()
@@ -1007,7 +1028,7 @@ pub(super) fn migrate(
     reset: bool,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=27).contains(&version),
+        (16..=28).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1094,17 +1115,16 @@ pub(super) fn migrate(
             "invalid activity state"
         );
     }
-    value["version"] = json!(27);
-    anyhow::ensure!(
-        value["relationships"].is_object(),
-        "invalid relationship state"
-    );
     if version < 27 {
         let object = value.as_object_mut().unwrap();
         for field in ["through_time", "observed_through_turn_id", "drama"] {
             object.entry(field).or_insert(Value::Null);
         }
     }
+    if version <= 27 {
+        value = migrate_v27_to_v28(value)?;
+    }
+    value["version"] = json!(28);
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -1181,6 +1201,13 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
                 && activities["turns"].is_array()
                 && activities.get("recheck_required").is_none(),
             "invalid current activities"
+        );
+        let creative = &drama["creative"];
+        anyhow::ensure!(
+            creative["wishes"].is_array()
+                && creative["wish_pressure"].as_f64().is_some()
+                && creative["wish_cooldown_remaining"].as_u64().is_some(),
+            "invalid creative wish fields"
         );
         for turn in activities["turns"].as_array().unwrap() {
             anyhow::ensure!(turn["turn"].as_u64().is_some(), "invalid activity turn");

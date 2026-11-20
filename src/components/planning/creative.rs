@@ -518,6 +518,17 @@ fn prepare_opening_plan(
                 foreground,
             }))
         }
+        Some(super::drama::CreativeTarget::WishSurface {
+            wish_id,
+            surface_mode,
+        }) => {
+            state.creative.opening_trace = Some(json!({
+                "phase": "wish_surface",
+                "wish_id": wish_id,
+                "surface_mode": surface_mode,
+            }));
+            Ok(None)
+        }
         None => Ok(None),
     }
 }

@@ -11,11 +11,87 @@ use nekos_inference::types::StructuredClient;
 use std::sync::{Arc, Weak};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
+pub(super) trait HasBoundary {
+    fn boundary(&self) -> &nekos_contracts::persistence::Boundary;
+}
+
 pub(super) struct PrewarmedRecognitions {
     pub(super) boundary: nekos_contracts::persistence::Boundary,
     pub(super) outputs: PrewarmOutputs,
     pub(super) lease: Option<Weak<OwnedMutexGuard<()>>>,
     pub(super) lifecycle: PrewarmLifecycle,
+}
+
+impl HasBoundary for PrewarmedRecognitions {
+    fn boundary(&self) -> &nekos_contracts::persistence::Boundary {
+        &self.boundary
+    }
+}
+
+pub(super) struct ReadyWish {
+    pub(super) wish: crate::components::planning::drama::events::CharacterWish,
+    pub(super) seed_trace: crate::components::planning::drama::wish::WishSeedTrace,
+}
+
+pub(super) struct PrewarmSlot<T> {
+    ticket: Option<uuid::Uuid>,
+    entry: Option<T>,
+}
+
+impl<T> Default for PrewarmSlot<T> {
+    fn default() -> Self {
+        Self {
+            ticket: None,
+            entry: None,
+        }
+    }
+}
+
+impl<T: HasBoundary> PrewarmSlot<T> {
+    fn reserve(&mut self) -> uuid::Uuid {
+        let ticket = uuid::Uuid::now_v7();
+        self.ticket = Some(ticket);
+        ticket
+    }
+
+    fn prepare(
+        &mut self,
+        ticket: uuid::Uuid,
+        boundary: &nekos_contracts::persistence::Boundary,
+    ) -> bool {
+        if self.ticket != Some(ticket)
+            || self.entry.as_ref().is_some_and(|e| e.boundary() == boundary)
+        {
+            return false;
+        }
+        self.entry.take();
+        true
+    }
+
+    fn install(&mut self, ticket: uuid::Uuid, entry: T) -> bool {
+        if self.ticket != Some(ticket) {
+            return false;
+        }
+        self.entry = Some(entry);
+        true
+    }
+
+    pub(super) fn take(&mut self) -> Option<T> {
+        self.ticket = None;
+        self.entry.take()
+    }
+}
+
+pub(super) struct PrewarmedWish {
+    pub(super) boundary: nekos_contracts::persistence::Boundary,
+    pub(super) ready: oneshot::Receiver<ReadyWish>,
+    pub(super) lifecycle: PrewarmLifecycle,
+}
+
+impl HasBoundary for PrewarmedWish {
+    fn boundary(&self) -> &nekos_contracts::persistence::Boundary {
+        &self.boundary
+    }
 }
 
 pub(super) type PrewarmOutputs = std::collections::BTreeMap<PlanningTask, PrewarmReceiver>;
@@ -47,19 +123,14 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let Some(config) = &self.planner else {
             return Ok(None);
         };
+        let slot = || self.prewarm.lock().expect("prewarm mutex poisoned");
+        let ticket = slot().reserve();
         let context =
             crate::components::context::persistence::load_context(&self.storage, session_id)
                 .await?;
         let boundary = context.session.boundary();
-        {
-            let mut cache = self.prewarm.lock().expect("prewarm mutex poisoned");
-            if cache
-                .as_ref()
-                .is_some_and(|entry| entry.boundary == boundary)
-            {
-                return Ok(None);
-            }
-            cache.take();
+        if !slot().prepare(ticket, &boundary) {
+            return Ok(None);
         }
         if context.require_player().is_err() {
             return Ok(None);
@@ -77,7 +148,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         if tasks.is_empty() {
             return Ok(None);
         }
-        let id = uuid::Uuid::now_v7().to_string();
+        let id = ticket.to_string();
         let mut outputs = std::collections::BTreeMap::new();
         let mut jobs = Vec::new();
         for mut task in tasks {
@@ -100,15 +171,9 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         if self.storage.boundary(session_id).await? != boundary {
             return Ok(None);
         }
-        {
-            let mut cache = self.prewarm.lock().expect("prewarm mutex poisoned");
-            if cache
-                .as_ref()
-                .is_some_and(|entry| entry.boundary == boundary)
-            {
-                return Ok(None);
-            }
-            *cache = Some(PrewarmedRecognitions {
+        if !slot().install(
+            ticket,
+            PrewarmedRecognitions {
                 boundary: boundary.clone(),
                 outputs,
                 lease: lease.as_ref().map(Arc::downgrade),
@@ -116,7 +181,9 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                     conclusion,
                     finished: settled,
                 },
-            });
+            },
+        ) {
+            return Ok(None);
         }
         let runtime = self.clone();
         Ok(Some(tokio::spawn(async move {
@@ -219,5 +286,283 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             cancelled |= sender.send(result).is_err();
         }
         (cancelled, failure)
+    }
+
+    /// Generate one background dormant wish into a boundary-bound slot when idle pool needs refill.
+    /// Notify the caller after publication. The worker settles after adoption or cancellation.
+    pub async fn prewarm_wish_generation(
+        self: &Arc<Self>,
+        session_id: &str,
+        on_published: impl FnOnce(&str) + Send + 'static,
+    ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+        let Some(config) = &self.planner else {
+            return Ok(None);
+        };
+        if !config
+            .drama()
+            .is_some_and(|d| d.event_designer().wish.enabled)
+        {
+            return Ok(None);
+        }
+        if !self
+            .clients
+            .planning
+            .contains_key(&PlanningTask::WishGeneration)
+        {
+            return Ok(None);
+        }
+        let slot = || {
+            self.wish_prewarm
+                .lock()
+                .expect("wish prewarm mutex poisoned")
+        };
+        let ticket = slot().reserve();
+        let context =
+            crate::components::context::persistence::load_context(&self.storage, session_id)
+                .await?;
+        let boundary = context.session.boundary();
+        if !slot().prepare(ticket, &boundary) {
+            return Ok(None);
+        }
+        if context.require_player().is_err() {
+            return Ok(None);
+        }
+        let root = self.storage.root_session_id(session_id).await?;
+        let seed = context.session.branch_sampling_key(&root);
+        let planner = WorldPlanningSession::new(
+            planning_storage::planning_state(&self.storage, &boundary).await?,
+            config,
+            context,
+            String::new(),
+            seed,
+        )?;
+        let Some(mut plan) = planner.wish_generation_plan()? else {
+            return Ok(None);
+        };
+        let id = ticket.to_string();
+        plan.request.bind(planner.context(), &id, &id)?;
+        let (conclusion, mut adopted) = oneshot::channel::<Option<String>>();
+        let (finished, settled) = oneshot::channel();
+        if self.storage.boundary(session_id).await? != boundary {
+            return Ok(None);
+        }
+        let (publish, ready) = oneshot::channel();
+        if !slot().install(
+            ticket,
+            PrewarmedWish {
+                boundary: boundary.clone(),
+                ready,
+                lifecycle: PrewarmLifecycle {
+                    conclusion,
+                    finished: settled,
+                },
+            },
+        ) {
+            return Ok(None);
+        }
+        let runtime = self.clone();
+        let completion = tokio::spawn(async move {
+            enum CallOutcome {
+                Aborted,
+                TimedOut,
+                Finished(Result<PreparedOutput>),
+            }
+            runtime
+                .storage
+                .start_attempt(GenerationAttempt {
+                    id: id.clone(),
+                    request_id: id.clone(),
+                    session_id: boundary.session_id,
+                    parent_turn_id: boundary.head,
+                    kind: AttemptKind::Prewarm,
+                    status: AttemptStatus::Running,
+                    linked_turn_id: None,
+                    created_at: 0,
+                    finished_at: None,
+                })
+                .await?;
+            let cleanup = nekos_inference::SessionReuseCleanupGuard::new(
+                runtime.inference_runtimes().into_iter().cloned().collect(),
+                id.clone(),
+            );
+            let mut trace = AttemptTrace::new(&runtime.storage, &id, &id);
+            let storage = runtime.storage.clone();
+            let client = &runtime.clients.planning[&PlanningTask::WishGeneration];
+            let call = PlanningCallExecutor {
+                client,
+                storage: &runtime.storage,
+            };
+            let outcome = tokio::select! {
+                biased;
+                msg = &mut adopted => {
+                    let _ = msg;
+                    CallOutcome::Aborted
+                }
+                res = tokio::time::timeout(
+                    std::time::Duration::from_secs(plan.timeout_seconds),
+                    call.start(&plan.request),
+                ) => match res {
+                    Ok(inner) => CallOutcome::Finished(inner),
+                    Err(_) => CallOutcome::TimedOut,
+                },
+            };
+            let mut failure = None;
+            let mut cancelled = false;
+            match outcome {
+                CallOutcome::Aborted => {
+                    cancelled = true;
+                }
+                CallOutcome::TimedOut => {
+                    failure = Some(format!(
+                        "{} exceeded {}s",
+                        plan.request.request.name, plan.timeout_seconds
+                    ));
+                }
+                CallOutcome::Finished(Err(err)) => {
+                    failure = Some(format!("{err:#}"));
+                }
+                CallOutcome::Finished(Ok(raw)) => {
+                    let stage_res = if matches!(raw.origin, OutputOrigin::Model) {
+                        trace
+                            .record_model_stage(
+                                &plan.request.request.name,
+                                client.backend_name(),
+                                client.model_name(),
+                                &raw.output,
+                            )
+                            .await
+                    } else {
+                        Ok(())
+                    };
+                    if let Err(err) = stage_res {
+                        failure = Some(format!("{err:#}"));
+                    } else {
+                        let generated: Result<
+                            crate::components::planning::drama::events::WishGenerationOutput,
+                        > = serde_json::from_value(raw.output.value).map_err(Into::into);
+                        match generated {
+                            Ok(generated) => {
+                                let seed_res = trace
+                                    .record_stage(
+                                        "drama_wish_seed",
+                                        "local",
+                                        "wish-seed-v1",
+                                        serde_json::to_string(&plan.seed_trace)?,
+                                        nekos_inference::types::ModelMetrics::default(),
+                                    )
+                                    .await;
+                                if let Err(err) = seed_res {
+                                    failure = Some(format!("{err:#}"));
+                                } else {
+                                    let wish = crate::components::planning::drama::events::CharacterWish {
+                                        id: plan.wish_id,
+                                        owner: plan.target.owner,
+                                        facet_id: plan.target.facet.id,
+                                        preferred_partner: plan.target.preferred_partner,
+                                        wish: generated.wish,
+                                        why_now: generated.why_now,
+                                        origin_turn: plan.origin_turn,
+                                        status: crate::components::planning::drama::events::WishStatus::Dormant,
+                                        surfaced_turn: None,
+                                        unperformed_attempts: 0,
+                                        closed_reason: None,
+                                    };
+                                    if publish
+                                        .send(ReadyWish {
+                                            wish,
+                                            seed_trace: plan.seed_trace,
+                                        })
+                                        .is_ok()
+                                    {
+                                        on_published(&id);
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                failure = Some(format!("{err:#}"));
+                            }
+                        }
+                    }
+                }
+            }
+            drop(runtime);
+            let committed = if !cancelled && failure.is_none() {
+                adopted.await.ok().flatten()
+            } else {
+                None
+            };
+            cleanup
+                .finish(committed.as_deref().map_or(
+                    nekos_inference::AttemptCompletion::Aborted,
+                    nekos_inference::AttemptCompletion::TurnCommitted,
+                ))
+                .await;
+            if let Some(error) = failure {
+                storage.fail_attempt(&id, &error).await?;
+            } else if committed.is_none() {
+                storage.cancel_attempt(&id).await?;
+            } else {
+                storage.complete_read_only_attempt(&id).await?;
+            }
+            let _ = finished.send(());
+            Ok(())
+        });
+        Ok(Some(completion))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nekos_contracts::persistence::Boundary;
+
+    fn entry(revision: u64) -> PrewarmedWish {
+        PrewarmedWish {
+            boundary: Boundary {
+                session_id: "test".into(),
+                head: None,
+                context_revision: revision,
+            },
+            ready: oneshot::channel().1,
+            lifecycle: PrewarmLifecycle {
+                conclusion: oneshot::channel().0,
+                finished: oneshot::channel().1,
+            },
+        }
+    }
+
+    #[test]
+    fn stale_prewarm_preparation_cannot_evict_or_replace_a_new_entry() {
+        let mut slot = PrewarmSlot::<PrewarmedWish>::default();
+        let old = slot.reserve();
+        let old_entry = entry(1);
+        assert!(slot.prepare(old, &old_entry.boundary));
+
+        let new = slot.reserve();
+        let new_entry = entry(2);
+        let current_boundary = new_entry.boundary.clone();
+        assert!(slot.prepare(new, &current_boundary));
+        assert!(slot.install(new, new_entry));
+
+        assert!(!slot.prepare(old, &old_entry.boundary));
+        assert!(!slot.install(old, old_entry));
+        let duplicate = slot.reserve();
+        assert!(!slot.prepare(duplicate, &current_boundary));
+        assert_eq!(slot.take().unwrap().boundary, current_boundary);
+    }
+
+    #[test]
+    fn discarding_a_preparation_invalidates_its_ticket_on_the_same_boundary() {
+        let mut slot = PrewarmSlot::<PrewarmedWish>::default();
+        let old = slot.reserve();
+        let prepared = entry(1);
+        assert!(slot.prepare(old, &prepared.boundary));
+        assert!(slot.take().is_none());
+        assert!(!slot.install(old, prepared));
+
+        let retry = slot.reserve();
+        let prepared = entry(1);
+        assert!(slot.prepare(retry, &prepared.boundary));
+        assert!(slot.install(retry, prepared));
     }
 }

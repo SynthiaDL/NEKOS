@@ -67,6 +67,48 @@ pub struct WritingView<'a> {
     pub relationship_characterization: Option<RelationshipView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment_proposal: Option<EnvironmentView<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wish_proposal: Option<WishView<'a>>,
+}
+
+/// One turn's character wish proposal for Writing/Review, stripping internal `id`/`facet_id`/`why_now`.
+#[derive(Serialize)]
+pub struct WishView<'a> {
+    pub owner: &'a str,
+    pub preferred_partner: Option<&'a str>,
+    pub surface_mode: super::drama::events::WishSurfaceMode,
+    pub wish: &'a str,
+    pub contract: &'static str,
+}
+
+impl<'a> WishView<'a> {
+    fn from_wish(
+        wish: &'a super::drama::events::CharacterWish,
+        surface_mode: super::drama::events::WishSurfaceMode,
+    ) -> Self {
+        let contract = match surface_mode {
+            super::drama::events::WishSurfaceMode::ActNow => {
+                "这是角色当下萌生的一件想做的小事/小企划（由 owner 发起，preferred_partner 非空时倾向与之同行或互动）。请自然融入本轮场景行动：不得当作强制指令或突兀念白，不得捏造未发生过的前史或私有物件；若与当前事实、人设或玩家边界存在真实冲突，以事实与玩家边界为准，可顺势延后或放弃。"
+            }
+            super::drama::events::WishSurfaceMode::MentionAhead => {
+                "这是角色心头浮起的一件之后找机会想做的事（本轮适合顺着话题随口提起、试探或预约，不必立刻当场执行）。不得硬塞突兀剧情或捏造前史；若与当前事实、人设或玩家边界存在真实冲突，以事实与玩家边界为准。"
+            }
+        };
+        Self {
+            owner: &wish.owner,
+            preferred_partner: wish.preferred_partner.as_deref(),
+            surface_mode,
+            wish: &wish.wish,
+            contract,
+        }
+    }
+}
+
+fn current_wish_view(drama: Option<&super::drama::DramaState>) -> Option<WishView<'_>> {
+    let creative = &drama?.creative;
+    let sel = creative.selected_wish.as_ref()?;
+    let wish = creative.wishes.iter().find(|w| w.id == sel.wish_id)?;
+    Some(WishView::from_wish(wish, sel.surface_mode))
 }
 
 /// One turn's exogenous environment proposal for Writing, without internal tier/id metadata.
@@ -124,6 +166,7 @@ impl RepetitionView<'_> {
                         | super::proposals::ProposalKind::ReactiveComedy
                         | super::proposals::ProposalKind::ComedyEscalation
                         | super::proposals::ProposalKind::Environment
+                        | super::proposals::ProposalKind::Wish
                 )
             })
             .map(|p| p.reference)
@@ -195,6 +238,8 @@ pub struct ReviewView<'a> {
     relationship_characterization: Option<RelationshipView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     environment_proposal: Option<EnvironmentView<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wish_proposal: Option<WishView<'a>>,
 }
 
 impl WorldInputs {
@@ -203,20 +248,19 @@ impl WorldInputs {
         snapshot: Option<&'a super::state::PlanningState>,
         turn: usize,
     ) -> WritingView<'a> {
+        let drama = snapshot.and_then(|s| s.drama.as_ref());
         WritingView {
             current_time: &self.background.target_time,
             foreground: &self.background.foreground,
             visible_changes: &self.background.visible,
-            drama_directions: snapshot
-                .and_then(|s| s.drama.as_ref())
-                .map(|s| s.writer_projection(turn)),
+            drama_directions: drama.map(|s| s.writer_projection(turn)),
             relationship_characterization: snapshot
                 .and_then(|s| s.relationships.selection_for_turn(turn))
                 .map(RelationshipView::from),
-            environment_proposal: snapshot
-                .and_then(|s| s.drama.as_ref())
+            environment_proposal: drama
                 .and_then(|d| d.creative.selected_environment.as_ref())
                 .map(EnvironmentView::from),
+            wish_proposal: current_wish_view(drama),
         }
     }
 }
@@ -237,6 +281,7 @@ impl super::state::PlanningState {
                 .as_ref()
                 .and_then(|d| d.creative.selected_environment.as_ref())
                 .map(EnvironmentView::from),
+            wish_proposal: current_wish_view(self.drama.as_ref()),
         }
     }
 

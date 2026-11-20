@@ -47,7 +47,7 @@ fn document_payload(
             let migrated = planning::migrate(value, version, turn, true)?;
             value = migrated.0;
             reset = migrated.1;
-            27
+            28
         }
         "nekos.narrative" => {
             ensure!(
@@ -231,7 +231,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             };
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
-                    "nekos.planning" if (16..=27).contains(&version) => 27,
+                    "nekos.planning" if (16..=28).contains(&version) => 28,
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
                     "nekos.response.writer" | "nekos.options" | "nekos.expression-tasks"
                         if version == 1 =>

@@ -1239,6 +1239,30 @@ fn debug_state_and_config_and_planning_render_details() {
             candidate_count: 4,
         }),
         environment_gate_window: Some(8),
+        wish: Some(nekos::orchestrator::DebugWishConfig {
+            enabled: true,
+            target_pool_size: 2,
+            max_dormant_wishes: 4,
+            max_dormant_turns: 16,
+            max_unperformed_attempts: 2,
+            generation_cooldown_turns: 2,
+            surface_cooldown_turns: 2,
+            dedup_window: 8,
+            turn_pressure: 1.0,
+            minute_cap: 30.0,
+            minutes_per_pressure: 10.0,
+            probability_divisor: 16.0,
+            eligible_facets: 18,
+            total_facets: 41,
+            partner_selection:
+                nekos::components::planning::drama::WishPartnerSelectionConfig::CorePartnerBias {
+                    partner_pairs: vec![["甲".into(), "乙".into()]],
+                    include_player: true,
+                    core_share: 0.25,
+                    allow_solo: true,
+                },
+        }),
+        wish_gate_window: Some(6),
         options: nekos::orchestrator::DebugOptionsConfig {
             enabled: true,
             option_count: 3,
@@ -1290,6 +1314,22 @@ fn debug_state_and_config_and_planning_render_details() {
         config_str.contains(
             "环境多样性: 启用=true, 入场概率=0.5, 罕见概率=0.2, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 冷却轮数=2, 去重窗口=8, 候选数=4, 门控窗口=8"
         ),
+        "{config_str}"
+    );
+    assert!(
+        config_str.contains(
+            "人物愿望: 启用=true, 目标池=2, 休眠上限=4, 最大留存=16, 未采纳上限=2, 生成冷却=2, 浮现冷却=2, 去重窗口=8, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 具备愿望资格侧面=18/41, 门控窗口=6"
+        ),
+        "{config_str}"
+    );
+    assert!(
+        config_str.contains(
+            "愿望搭档采样: core_partner_bias，每个核心对象占命名权重=0.25，包含当前玩家=true，允许独自=true"
+        ),
+        "{config_str}"
+    );
+    assert!(
+        config_str.contains("愿望搭档配对: 甲↔乙"),
         "{config_str}"
     );
 

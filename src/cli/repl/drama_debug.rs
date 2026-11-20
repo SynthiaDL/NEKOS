@@ -4,6 +4,7 @@ use nekos::components::planning::drama::Direction;
 use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::drama::events::{
     ComedyBeatMode, EnvironmentTier, EnvironmentTriggerKind, EventStatus, Hook, HookStatus,
+    WishStatus, WishSurfaceMode,
 };
 use serde_json::{Value, json};
 use strum::VariantArray;
@@ -114,8 +115,8 @@ fn label(key: &str) -> &str {
         "casting" => "人物与侧面抽选",
         "draws" => "抽选步骤",
         "cast_size_roll" => "人数骰点",
-        "actor_weights" => "人物权重",
-        "actor_roll" => "人物骰点",
+        "actor_weights" | "owner_weights" => "人物权重",
+        "actor_roll" | "owner_roll" => "人物骰点",
         "facets" => "侧面候选",
         "facet_weights" => "侧面权重",
         "facet_roll" => "侧面骰点",
@@ -143,7 +144,7 @@ fn label(key: &str) -> &str {
         "key_line" => "核心包袱句",
         "beginning" => "开场",
         "new_details" => "新增细节",
-        "selection_actors" => "发起人物",
+        "selection_actors" | "owner" => "发起人物",
         "unresolved" => "待回应事项",
         "facet_comedy" => "侧面喜剧抽签",
         "eligible" => "具备喜剧资格",
@@ -195,6 +196,33 @@ fn label(key: &str) -> &str {
         "pending_environment_review" => "待核验环境",
         "recent_realized_environments" => "近期已落地环境",
         "environment_performed" => "环境是否落地",
+        "wish" => "人物愿望",
+        "wishes" => "愿望池与历史",
+        "selected_wish" => "本轮待展开愿望",
+        "wish_pressure" => "愿望压力",
+        "wish_cooldown_remaining" => "愿望浮现冷却剩余",
+        "last_wish_generation_turn" => "上次愿望生成轮次",
+        "wish_performed" => "愿望是否落地",
+        "eligible_wishes" => "本轮可浮现愿望",
+        "expired_wish_ids" => "判定过期愿望 ID",
+        "surface_mode" => "浮现方式",
+        "preferred_partner" => "倾向搭档",
+        "why_now" => "此时心境缘由",
+        "origin_turn" => "生成轮次",
+        "surfaced_turn" => "浮现轮次",
+        "unperformed_attempts" => "未采纳次数",
+        "closed_reason" => "关闭/过期原因",
+        "aged_expired_ids" => "超时过期愿望",
+        "gate_expired_ids" => "门控过期愿望",
+        "filtered_out_ids" => "在场校验过滤愿望",
+        "selected_wish_id" => "选中愿望 ID",
+        "pick_roll" => "抽中骰点",
+        "seed" => "三元组抽签种子",
+        "owners" => "候选人物",
+        "partners" => "候选搭档（空值为独自）",
+        "partner_weights" => "搭档权重",
+        "partner_roll" => "搭档骰点",
+        "allow_solo" => "允许独自",
         "source_turn" => "来源轮次",
         _ => key,
     }
@@ -221,8 +249,8 @@ fn translated(value: &str) -> &str {
         "mostly_repeating" => "大多重复",
         "mostly_changing" => "大多变化",
         "cooldown" => "冷却中",
-        "ready payoff takes priority" => "可回收伏笔优先",
-        "explicit player rejection/prohibition" => "玩家明确拒绝或禁止",
+        "ready payoff takes priority" | "ready_payoff_priority" => "可回收伏笔优先",
+        "explicit player rejection/prohibition" | "explicit_player_block" => "玩家明确拒绝或禁止",
         "direction capacity full" => "方向容量已满",
         "no cast actor has a legal counterpart in her scene" => "所选人物在所在场景均无合法对象",
         "already in an effective direction" => "已在有效方向中",
@@ -238,7 +266,20 @@ fn translated(value: &str) -> &str {
         "solo" => "独自表现",
         "core_partner_bias" => "核心对象占比",
         "uniform" => "等权",
-        "environment intervention takes priority" => "环境变数优先",
+        "environment intervention takes priority" | "environment_priority" => "环境变数优先",
+        "character wish takes priority" => "人物愿望优先",
+        "dormant" => "休眠",
+        "surfaced" => "已浮现",
+        "realized" => "已兑现",
+        "expired" => "已过期",
+        "act_now" => "立即实行",
+        "mention_ahead" => "顺势提及",
+        "wish_cooldown" => "愿望冷却中",
+        "comedy_escalation_priority" => "连续回加码优先",
+        "strong_activity_coupling" => "活动强耦合",
+        "filtered_out_by_foreground" => "终态在场校验过滤",
+        "gate_not_run" => "门控未运行",
+        "probability_roll" => "概率骰点未命中",
         _ => value,
     }
 }
@@ -261,6 +302,7 @@ fn scalar<'a>(value: &'a Value, key: &str) -> std::borrow::Cow<'a, str> {
                     | "departure_tier"
                     | "weight_sources"
                     | "mode"
+                    | "surface_mode"
             ) =>
         {
             translated(s).into()
@@ -489,6 +531,7 @@ fn summary(s: &DramaState, turn: usize) -> Result<String> {
     }
     write_comedy_summary(&mut out, s);
     write_environment_summary(&mut out, s);
+    write_wish_summary(&mut out, s);
     out.push('\n');
     out.push_str(&draw(s, turn, false));
     Ok(out)
@@ -644,6 +687,124 @@ fn write_environment_summary(out: &mut String, s: &DramaState) {
     }
 }
 
+fn wish_status_label(status: WishStatus) -> &'static str {
+    match status {
+        WishStatus::Dormant => "休眠",
+        WishStatus::Surfaced => "已浮现",
+        WishStatus::Realized => "已兑现",
+        WishStatus::Expired => "已过期",
+    }
+}
+
+fn wish_mode_label(mode: WishSurfaceMode) -> &'static str {
+    match mode {
+        WishSurfaceMode::ActNow => "立即实行",
+        WishSurfaceMode::MentionAhead => "顺势提及",
+    }
+}
+
+fn write_wish_summary(out: &mut String, s: &DramaState) {
+    out.push_str("\n待机人物愿望\n");
+    field(
+        out,
+        "愿望压力",
+        &format!("{:.2}", s.creative.wish_pressure),
+        1,
+    );
+    field(
+        out,
+        "愿望浮现冷却剩余",
+        &format!("{} 轮", s.creative.wish_cooldown_remaining),
+        1,
+    );
+    field(
+        out,
+        "上次愿望生成轮次",
+        &s.creative
+            .last_wish_generation_turn
+            .map_or_else(|| "无".into(), |t| format!("第 {t} 轮")),
+        1,
+    );
+    if let Some(sel) = &s.creative.selected_wish {
+        if let Some(w) = s.creative.wishes.iter().find(|w| w.id == sel.wish_id) {
+            field(
+                out,
+                "本轮待展开愿望",
+                &format!(
+                    "{} ({} · {} -> {})",
+                    w.id,
+                    wish_mode_label(sel.surface_mode),
+                    w.owner,
+                    w.preferred_partner.as_deref().unwrap_or("独自")
+                ),
+                1,
+            );
+            field(out, "愿望内容", &w.wish, 2);
+        } else {
+            field(out, "本轮待展开愿望", &sel.wish_id, 1);
+        }
+    } else {
+        field(out, "本轮待展开愿望", "无", 1);
+    }
+    let active: Vec<_> = s
+        .creative
+        .wishes
+        .iter()
+        .filter(|w| matches!(w.status, WishStatus::Dormant | WishStatus::Surfaced))
+        .collect();
+    if active.is_empty() {
+        field(out, "愿望蓄水池", "无", 1);
+    } else {
+        for w in active {
+            field(
+                out,
+                &w.id,
+                &format!(
+                    "{} · {} (侧面 {}) -> {} · 生成第 {} 轮 · 未采纳 {} 次",
+                    wish_status_label(w.status),
+                    w.owner,
+                    w.facet_id,
+                    w.preferred_partner.as_deref().unwrap_or("独自"),
+                    w.origin_turn,
+                    w.unperformed_attempts
+                ),
+                1,
+            );
+            field(out, "愿望内容", &w.wish, 2);
+            field(out, "心境缘由", &w.why_now, 2);
+        }
+    }
+    let archived: Vec<_> = s
+        .creative
+        .wishes
+        .iter()
+        .rev()
+        .filter(|w| matches!(w.status, WishStatus::Realized | WishStatus::Expired))
+        .take(5)
+        .collect();
+    if archived.is_empty() {
+        field(out, "近期归档愿望", "无", 1);
+    } else {
+        for w in archived {
+            field(
+                out,
+                &w.id,
+                &format!(
+                    "{} · {} -> {} · {}",
+                    wish_status_label(w.status),
+                    w.owner,
+                    w.preferred_partner.as_deref().unwrap_or("独自"),
+                    w.wish
+                ),
+                1,
+            );
+            if let Some(reason) = &w.closed_reason {
+                field(out, "归档原因", reason, 2);
+            }
+        }
+    }
+}
+
 fn draw(s: &DramaState, turn: usize, full: bool) -> String {
     let Some(trace) = &s.last_trace else {
         return "最近一次抽选：暂无抽选记录\n".into();
@@ -760,6 +921,8 @@ fn detail(s: &DramaState, id: &str) -> Result<String> {
         .filter(|p| p.id == id)
     {
         Some(serde_json::to_value(p)?)
+    } else if let Some(w) = s.creative.wishes.iter().find(|w| w.id == id) {
+        Some(serde_json::to_value(w)?)
     } else {
         None
     };
@@ -985,6 +1148,42 @@ mod tests {
         let shown = detail(&s, "e18").unwrap();
         assert!(shown.contains("状态：已失效"));
         assert!(shown.contains("十二点叫醒"));
+    }
+
+    #[test]
+    fn wish_summary_and_detail_render_in_chinese() {
+        use nekos::components::planning::drama::events::{
+            CharacterWish, SelectedWish, WishStatus, WishSurfaceMode,
+        };
+        let mut s = DramaState::default();
+        s.creative.wish_pressure = 4.5;
+        s.creative.wish_cooldown_remaining = 1;
+        s.creative.last_wish_generation_turn = Some(3);
+        s.creative.wishes.push(CharacterWish {
+            id: "wish_3_1".into(),
+            owner: "桂".into(),
+            facet_id: "cinnamon_1".into(),
+            preferred_partner: Some("巧克力".into()),
+            wish: "想拉巧克力玩蒙眼猜味小游戏".into(),
+            why_now: "午后点心刚好出炉".into(),
+            origin_turn: 3,
+            status: WishStatus::Surfaced,
+            surfaced_turn: Some(4),
+            unperformed_attempts: 0,
+            closed_reason: None,
+        });
+        s.creative.selected_wish = Some(SelectedWish {
+            wish_id: "wish_3_1".into(),
+            surface_mode: WishSurfaceMode::ActNow,
+        });
+        let text = format(Some(&s), 4, None).unwrap();
+        assert!(text.contains("待机人物愿望"), "{text}");
+        assert!(text.contains("愿望压力：4.50"), "{text}");
+        assert!(text.contains("立即实行"), "{text}");
+        assert!(text.contains("想拉巧克力玩蒙眼猜味小游戏"), "{text}");
+        let shown = detail(&s, "wish_3_1").unwrap();
+        assert!(shown.contains("发起人物：桂"), "{shown}");
+        assert!(shown.contains("状态：已浮现"), "{shown}");
     }
 }
 

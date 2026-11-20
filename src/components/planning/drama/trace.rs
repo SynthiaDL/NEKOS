@@ -38,6 +38,39 @@ pub(super) struct DramaTrace {
     pub reactive_comedy: Option<ReactiveComedyTrace>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment: Option<EnvironmentDrawTrace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wish: Option<WishDrawTrace>,
+    pub pressure_after: f64,
+    pub cooldown_after: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct WishDrawTrace {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<super::wish::WishSeedTrace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<super::events::WishGateVerdict>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aged_expired_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gate_expired_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub filtered_out_ids: Vec<String>,
+    pub pressure_before: f64,
+    pub cooldown_before: usize,
+    pub increment: f64,
+    pub probability: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roll: Option<f64>,
+    pub triggered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pick_roll: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_wish_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_mode: Option<super::events::WishSurfaceMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip: Option<String>,
     pub pressure_after: f64,
     pub cooldown_after: usize,
 }
@@ -120,6 +153,7 @@ impl DramaTrace {
             realizations: None,
             reactive_comedy: None,
             environment: None,
+            wish: None,
             pressure_after: state.pressure,
             cooldown_after: state.cooldown_remaining,
         }

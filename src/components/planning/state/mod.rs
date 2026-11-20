@@ -29,7 +29,7 @@ impl Default for PlanningState {
     }
 }
 impl PlanningState {
-    pub const VERSION: u32 = 27;
+    pub const VERSION: u32 = 28;
 
     pub fn decode(raw: &str) -> Result<Self> {
         let value: serde_json::Value =
@@ -57,7 +57,7 @@ mod tests {
         let state = PlanningState::default();
         let mut value = serde_json::to_value(&state).unwrap();
         assert_eq!(PlanningState::decode(&value.to_string()).unwrap(), state);
-        for version in [16, 18, 26, 28] {
+        for version in [16, 18, 26, 27, 29] {
             value["version"] = serde_json::json!(version);
             let error = PlanningState::decode(&value.to_string()).unwrap_err();
             assert!(error.to_string().contains("nekos-storage-migrate"));
