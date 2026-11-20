@@ -98,7 +98,7 @@ async fn native_scoped_snapshot_policy_and_isolation() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path().join("db")).await.unwrap();
         let (backend, _fixture, _environment) = backend(kind);
-        let rt = Runtime::new(backend, Some(storage.clone()));
+        let rt = Runtime::new(backend, storage.clone());
         let mut c = context("persona");
         c.fixed = vec![ModelContent::user_text("fixed canon")];
         c.history = vec![ModelContent::user_text("SELECTED HISTORY")];
@@ -130,7 +130,7 @@ async fn native_failures_discard_handle_and_next_request_rebuilds() {
             ..Default::default()
         };
         let (backend, _fixture, _environment) = backend_with_control(kind, &control);
-        let rt = Runtime::new(backend, Some(storage.clone()));
+        let rt = Runtime::new(backend, storage.clone());
         let mut c = context("persona");
         c.input = "first".into();
         assert!(rt.execute(request(), &c).await.is_err(), "{kind}");
@@ -156,10 +156,7 @@ async fn process_writer_reuses_revision_and_rebuilds_after_rollback() {
             ..Default::default()
         };
         let (backend, _fixture, _environment) = backend_with_control(kind, &control);
-        let rt = Runtime::new(
-            backend,
-            Some(Storage::open(dir.path().join("db")).await.unwrap()),
-        );
+        let rt = Runtime::new(backend, Storage::open(dir.path().join("db")).await.unwrap());
         let mut c = context("writer");
         c.kind = nekos_inference::ContextKind::History;
         c.fixed = vec![ModelContent::user_text("CANON")];
@@ -220,7 +217,7 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
             ..Default::default()
         };
         let (backend, _fixture, _environment) = backend_with_control(kind, &control);
-        let rt = Runtime::new(backend, Some(storage.clone()));
+        let rt = Runtime::new(backend, storage.clone());
         let mut c = context("persona");
         let authority = c.authority.as_mut().unwrap();
         authority.session_id = session.id.clone();
@@ -270,7 +267,8 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
 async fn native_unsupported_options_are_errors() {
     for kind in ["codex", "claude", "agy"] {
         let (backend, _fixture, _environment) = backend(kind);
-        let rt = Runtime::new(backend, None);
+        let storage = Storage::open_in_memory().await.unwrap();
+        let rt = Runtime::new(backend, storage);
         for opt in [
             CallOptions {
                 max_output_tokens: Some(20),
@@ -309,7 +307,7 @@ async fn claude_physical_input_is_separate_from_billing_and_used_for_rotation() 
         ..Default::default()
     };
     let (backend, _fixture, _environment) = backend_with_control("claude", &control);
-    let rt = Runtime::new(backend, Some(s.clone()));
+    let rt = Runtime::new(backend, s.clone());
     let mut c = context("writer");
     c.kind = nekos_inference::ContextKind::History;
     c.input = "multi-step".into();
@@ -389,13 +387,13 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
         let (first_backend, _fixture, environment) = backend_with_control(kind, &control);
         let mut c = context("writer");
         c.kind = nekos_inference::ContextKind::History;
-        let rt = Runtime::new(first_backend, Some(s.clone()));
+        let rt = Runtime::new(first_backend, s.clone());
         let first = rt.execute(request(), &c).await.unwrap();
         let handle = first.handle.clone();
         c.history.push(ModelContent::user_text(c.input.text()));
         c.history.push(first.response.unwrap());
         drop(rt);
-        let rt = Runtime::new(backend_in_environment(kind, &environment), Some(s.clone()));
+        let rt = Runtime::new(backend_in_environment(kind, &environment), s.clone());
         c.input = "authoritative revision".into();
         let out = rt.execute(request(), &c).await.unwrap();
         assert_ne!(handle, out.handle);
@@ -414,7 +412,7 @@ async fn codex_scoped_snapshot_survives_manager_restart() {
     let dir = tempfile::tempdir().unwrap();
     let s = Storage::open(dir.path().join("db")).await.unwrap();
     let (transport, _fixture, environment) = backend("codex");
-    let rt = Runtime::new(transport, Some(s.clone()));
+    let rt = Runtime::new(transport, s.clone());
     let mut c = context("persona");
     let handle = rt.execute(request(), &c).await.unwrap().handle;
     rt.finish_attempt(
@@ -424,7 +422,7 @@ async fn codex_scoped_snapshot_survives_manager_restart() {
     .await
     .unwrap();
     drop(rt);
-    let rt = Runtime::new(backend_in_environment("codex", &environment), Some(s));
+    let rt = Runtime::new(backend_in_environment("codex", &environment), s);
     let a = c.authority.as_mut().unwrap();
     a.attempt_id = Some("b".into());
     a.parent_turn_id = Some("turn-one".into());
@@ -441,7 +439,7 @@ async fn moving_client_into_configuration_preserves_its_lifecycle_owner() {
     let dir = tempfile::tempdir().unwrap();
     let store = Storage::open(dir.path().join("db")).await.unwrap();
     let (backend, _fixture, _environment) = backend("codex");
-    let first = InferenceClient::new(backend, Some(store.clone()));
+    let first = InferenceClient::new(backend, store.clone());
     let mut request = request();
     request.logical_context = Some(context("persona"));
     first.complete(request.clone()).await.unwrap();
@@ -486,7 +484,7 @@ async fn cli_backends_populate_audit_metadata_on_cold_and_warm_calls() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path().join("db")).await.unwrap();
         let (backend, _fixture, _environment) = backend(kind);
-        let rt = Runtime::new(backend, Some(storage));
+        let rt = Runtime::new(backend, storage);
         let mut c = context(if kind == "codex" { "persona" } else { "writer" });
         if kind == "codex" {
             c.kind = nekos_inference::ContextKind::Snapshot;

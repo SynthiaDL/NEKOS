@@ -73,8 +73,8 @@ fn valid_client_json(kind: BackendKind) -> serde_json::Value {
     }
 }
 
-#[test]
-fn backend_specific_provider_is_decoded_only_for_openrouter() {
+#[tokio::test]
+async fn backend_specific_provider_is_decoded_only_for_openrouter() {
     let runtime_fixture = RuntimeFixture::new();
     use nekos::config::{BackendSettings, ClientConfig};
     for &kind in BackendKind::VARIANTS {
@@ -116,9 +116,10 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
     assert!(
         matches!(second.backend(), BackendSettings::OpenRouter { provider, .. } if provider == "second-provider")
     );
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
     assert_ne!(
-        first.build_structured(None).unwrap().cache_identity(),
-        second.build_structured(None).unwrap().cache_identity(),
+        first.build_structured(&storage).unwrap().cache_identity(),
+        second.build_structured(&storage).unwrap().cache_identity(),
     );
     for provider in ["", " \t "] {
         let client: ClientConfig = toml::from_str(&openrouter_source(provider)).unwrap();
@@ -959,7 +960,7 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
     .unwrap();
     // Prepared clients own their transport independently of the input configuration.
     drop(config);
-    let client = prepared.clone().build_structured(Some(&store)).unwrap();
+    let client = prepared.clone().build_structured(&store).unwrap();
     let input = "current";
     let context = LogicalContext::snapshot(
         input.into(),
@@ -986,7 +987,7 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
     assert_eq!(first.usage.cached_input_tokens, 0);
     // A second adapter must share the prepared app-server process. The fake peer
     // reports cached tokens only after its first turn, even across adapters.
-    let second_client = prepared.build_structured(Some(&store)).unwrap();
+    let second_client = prepared.build_structured(&store).unwrap();
     let second = second_client.complete(request.clone()).await.unwrap();
     assert_eq!(second.value["greeting"], "hello");
     assert_eq!(second.usage.cached_input_tokens, 80);

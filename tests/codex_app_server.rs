@@ -19,7 +19,7 @@ mod lifecycle {
         time::Duration,
     };
 
-    fn fixture(
+    async fn fixture(
         control: &ControlSpec,
     ) -> (
         FakeCliFixture,
@@ -34,9 +34,10 @@ mod lifecycle {
         let client =
             CodexTransport::new(cli_environment_0.prepared(), "fixture".into(), "low".into())
                 .unwrap();
+        let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
         (
             fake,
-            InferenceClient::new(std::sync::Arc::new(client), None),
+            InferenceClient::new(std::sync::Arc::new(client), storage),
             cli_environment_0,
         )
     }
@@ -75,7 +76,7 @@ mod lifecycle {
             },
             ..Default::default()
         };
-        let (_fake, client, _cli_environment) = fixture(&control);
+        let (_fake, client, _cli_environment) = fixture(&control).await;
         let request = request();
         let other = client.clone();
         let (first, second) = tokio::join!(
@@ -99,7 +100,7 @@ mod lifecycle {
             },
             ..Default::default()
         };
-        let (_fake, client, _cli_environment) = fixture(&control);
+        let (_fake, client, _cli_environment) = fixture(&control).await;
         let request = request();
         assert!(
             client
@@ -128,7 +129,7 @@ mod lifecycle {
             },
             ..Default::default()
         };
-        let (fake, client, _cli_environment) = fixture(&control);
+        let (fake, client, _cli_environment) = fixture(&control).await;
         let request = request();
         let mut call = client.complete(request.clone());
         let marker = sidecar_path(fake.binary_path(), "initialized-once");
@@ -155,7 +156,7 @@ mod lifecycle {
             },
             ..Default::default()
         };
-        let (_fake, client, _cli_environment) = fixture(&control);
+        let (_fake, client, _cli_environment) = fixture(&control).await;
         client.complete(request()).await.unwrap();
         let pid = std::fs::read_to_string(&pid_path).unwrap();
         let process = PathBuf::from(format!("/proc/{pid}"));
@@ -221,7 +222,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         "medium".into(),
     )
     .map(|backend| {
-        nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage))
+        nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage)
     })
     .unwrap();
     let mut logical = context(&session.id, "expression_style", "audit:stable_character");

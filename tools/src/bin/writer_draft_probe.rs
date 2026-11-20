@@ -77,7 +77,7 @@ async fn main() -> nekos::Result<()> {
                 } else {
                     nekos::config::StartupClient::Draft
                 })?
-                .build_structured(Some(&store))?,
+                .build_structured(&store)?,
         )
     };
     let history_file = dir.join(format!("variant-{variant}.history.json"));

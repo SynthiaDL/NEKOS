@@ -106,8 +106,9 @@ async fn experimental_schema_keeps_task_contract_and_configured_options() {
             } else {
                 transport.with_deepseek().unwrap()
             };
+            let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
             let client = ConfiguredClient::new(
-                InferenceClient::new(Arc::new(transport), None),
+                InferenceClient::new(Arc::new(transport), storage),
                 CallOptions {
                     max_output_tokens: Some(321),
                     ..Default::default()

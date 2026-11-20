@@ -25,7 +25,7 @@ fn client(
         "low".into(),
     )
     .map(|backend| {
-        nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage.clone()))
+        nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage.clone())
     })
     .unwrap();
     (client, cli_environment_0, fake_cli)
@@ -342,7 +342,7 @@ async fn configuration_is_explicit() {
         )
         .map(|backend| nekos_inference::InferenceClient::new(
             std::sync::Arc::new(backend),
-            Some(storage.clone())
+            storage.clone()
         ))
         .is_err()
     );
@@ -354,7 +354,7 @@ async fn configuration_is_explicit() {
         )
         .map(|backend| nekos_inference::InferenceClient::new(
             std::sync::Arc::new(backend),
-            Some(storage)
+            storage
         ))
         .is_err()
     );

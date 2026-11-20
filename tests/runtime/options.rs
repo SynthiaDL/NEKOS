@@ -503,7 +503,7 @@ async fn options_persistence_errors_finalize_attempt_and_allow_retry() {
             cfg,
             Some(Box::new(nekos_inference::InferenceClient::new(
                 backend.clone(),
-                Some(storage.clone()),
+                storage.clone(),
             ))),
         );
         let error = engine

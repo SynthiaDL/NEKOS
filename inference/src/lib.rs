@@ -9,9 +9,7 @@ use crate::types::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{
-    borrow::Cow, collections::HashMap, fmt::Write as _, future::Future, pin::Pin, sync::Arc,
-};
+use std::{borrow::Cow, fmt::Write as _, future::Future, pin::Pin, sync::Arc};
 use tokio::sync::Mutex;
 
 pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
@@ -349,32 +347,10 @@ pub enum AttemptCompletion<'a> {
 }
 
 #[derive(Clone)]
-enum ConversationStore {
-    Database(Storage),
-    Memory(Arc<Mutex<HashMap<String, BackendConversation>>>),
-}
-
-impl ConversationStore {
-    fn database(&self) -> Option<&Storage> {
-        match self {
-            Self::Database(db) => Some(db),
-            Self::Memory(_) => None,
-        }
-    }
-
-    async fn get(&self, key: &str) -> Result<Option<BackendConversation>> {
-        match self {
-            Self::Database(db) => Ok(db.backend_conversation(key).await?),
-            Self::Memory(records) => Ok(records.lock().await.get(key).cloned()),
-        }
-    }
-}
-
-#[derive(Clone)]
 pub struct Runtime {
     owner_id: String,
     backend: Arc<dyn Backend>,
-    store: ConversationStore,
+    store: Storage,
     policy: SessionPolicy,
     identity: String,
 }
@@ -392,16 +368,13 @@ impl Runtime {
             policy,
         })
     }
-    pub fn new(backend: Arc<dyn Backend>, store: Option<Storage>) -> Self {
+    pub fn new(backend: Arc<dyn Backend>, store: Storage) -> Self {
         let policy = backend.policy();
         let identity = Self::compute_identity(backend.as_ref(), &policy);
         Self {
             owner_id: uuid::Uuid::now_v7().to_string(),
             backend,
-            store: match store {
-                Some(db) => ConversationStore::Database(db),
-                None => ConversationStore::Memory(Arc::default()),
-            },
+            store,
             policy,
             identity,
         }
@@ -441,18 +414,7 @@ impl Runtime {
         attempt: &str,
         completion: AttemptCompletion<'_>,
     ) -> Result<()> {
-        let records = match &self.store {
-            ConversationStore::Database(db) => {
-                db.backend_conversations_for_attempt(attempt).await?
-            }
-            ConversationStore::Memory(records) => records
-                .lock()
-                .await
-                .values()
-                .filter(|r| r.authority.attempt_id.as_deref() == Some(attempt))
-                .cloned()
-                .collect(),
-        };
+        let records = self.store.backend_conversations_for_attempt(attempt).await?;
         for snapshot in records {
             if snapshot.owner_id != self.owner_id || snapshot.backend_identity != self.identity {
                 continue;
@@ -462,7 +424,7 @@ impl Runtime {
                 .await;
             let _guard = lock.lock().await;
             // The lane may have advanced or completed while cleanup waited.
-            let Some(mut r) = self.store.get(&snapshot.key).await? else {
+            let Some(mut r) = self.store.backend_conversation(&snapshot.key).await? else {
                 continue;
             };
             if r.invocation_id != snapshot.invocation_id
@@ -492,12 +454,7 @@ impl Runtime {
         Ok(())
     }
     async fn save(&self, r: BackendConversation) -> Result<()> {
-        match &self.store {
-            ConversationStore::Database(db) => db.save_backend_conversation(r).await?,
-            ConversationStore::Memory(records) => {
-                records.lock().await.insert(r.key.clone(), r);
-            }
-        }
+        self.store.save_backend_conversation(r).await?;
         Ok(())
     }
     pub async fn execute(
@@ -553,11 +510,7 @@ impl Runtime {
             guard: _guard,
         } = self.prepare_session(request, context).await?;
         let events = Events {
-            store: if reuse {
-                self.store.database().cloned()
-            } else {
-                None
-            },
+            store: reuse.then(|| self.store.clone()),
             record: Arc::new(Mutex::new(record.clone())),
         };
         let mut cancellation = CancelGuard {
@@ -568,7 +521,7 @@ impl Runtime {
         };
         tracing::debug!(backend=self.backend.name(),model=self.backend.model(),lane=%record.authority.lane,session=%record.authority.session_id,logical_context=%context.fingerprint(),native_action=reason,"inference context prepared");
         let delivery = crate::cache::prepare(
-            self.store.database(),
+            &self.store,
             self.backend.as_ref(),
             request.request(),
             context,
@@ -700,7 +653,7 @@ impl Runtime {
             None
         };
         let existing = if reuse {
-            self.store.get(&key).await?
+            self.store.backend_conversation(&key).await?
         } else {
             None
         };
@@ -1026,6 +979,13 @@ fn remove_json_path(value: &mut Value, path: &[String]) -> Option<Value> {
     node.as_object_mut()?.remove(last)
 }
 
+struct NoopSessionEvents;
+impl SessionEvents for NoopSessionEvents {
+    fn initialized<'a>(&'a self, _handle: &'a str) -> BackendFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// Standalone clients can honor a logical request without depending on gameplay storage.
 /// Callers that need persistent scoped reuse construct an `InferenceClient` with storage.
 /// Standalone native execution is equally available to every business component.
@@ -1035,10 +995,39 @@ pub fn complete_unmanaged_native(
 ) -> BackendFuture<'static, crate::types::NativeOutput<Value>> {
     Box::pin(async move {
         let context = request.take_logical_context()?;
-        Ok(Runtime::new(backend, None)
-            .execute(request, &context)
-            .await?
-            .into_native())
+        let request = types::Invocation::new(request).check()?;
+        if let Err(error) = backend.check_configuration() {
+            backend.invalidate_configuration().await?;
+            return Err(error);
+        }
+        let messages = context.messages();
+        let delivery = Delivery::Inline {
+            messages: &messages,
+        };
+        let events = NoopSessionEvents;
+        let run = backend.generate(&request, &context, None, &events, &delivery);
+        let mut result = if let Some(limit) = backend.execution_timeout() {
+            tokio::time::timeout(limit, run).await.map_err(|_| {
+                Error::RequestTimeout(format!(
+                    "{} inference exceeded {}s",
+                    backend.name(),
+                    limit.as_secs()
+                ))
+            })?
+        } else {
+            run.await
+        };
+        if result.is_ok()
+            && let Err(error) = backend.check_configuration()
+        {
+            backend.invalidate_configuration().await?;
+            result = Err(error);
+        }
+        let out = result?;
+        if let Some(handle) = &out.handle {
+            backend.close(handle).await?;
+        }
+        Ok(out.into_native())
     })
 }
 
@@ -1048,7 +1037,7 @@ pub struct InferenceClient {
     runtime: Runtime,
 }
 impl InferenceClient {
-    pub fn new(backend: Arc<dyn Backend>, store: Option<Storage>) -> Self {
+    pub fn new(backend: Arc<dyn Backend>, store: Storage) -> Self {
         Self {
             runtime: Runtime::new(backend, store),
         }

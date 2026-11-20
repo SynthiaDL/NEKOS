@@ -41,7 +41,7 @@ async fn main() -> nekos::Result<()> {
             }
             let client = runtime
                 .prepare_selected_client(nekos::config::StartupClient::Audit(id.clone()))?
-                .build_structured(Some(&store))?;
+                .build_structured(&store)?;
             Ok((id.clone(), client))
         })
         .collect::<nekos::Result<std::collections::BTreeMap<_, _>>>()?;

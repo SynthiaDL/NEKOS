@@ -243,7 +243,8 @@ mod task_contract_tests {
         let probe = Arc::new(SchemaProbe {
             schemas: Mutex::default(),
         });
-        let client = InferenceClient::new(probe.clone(), None);
+        let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
+        let client = InferenceClient::new(probe.clone(), storage);
         let mut context = LogicalContext::snapshot(
             "input".into(),
             Some(Authority {

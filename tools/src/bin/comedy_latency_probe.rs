@@ -90,7 +90,8 @@ async fn main() -> nekos::Result<()> {
         runtime.prepare_selected_client(nekos::config::StartupClient::Planning(task))?
     };
     let model = prepared.model().clone();
-    let client = prepared.build_structured(None)?;
+    let storage = nekos_storage::Storage::open_in_memory().await?;
+    let client = prepared.build_structured(&storage)?;
     let mut jobs = Vec::new();
     for rep in 1..=repeats {
         for (index, case) in cases.iter().enumerate() {

@@ -98,8 +98,9 @@ async fn provider_assembly_uses_production_audit_contracts() {
             } else {
                 transport.with_deepseek().unwrap()
             };
+            let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
             let client =
-                nekos_inference::InferenceClient::new(std::sync::Arc::new(transport), None);
+                nekos_inference::InferenceClient::new(std::sync::Arc::new(transport), storage);
             let result = audit_task(
                 &client,
                 task,
@@ -143,6 +144,7 @@ async fn provider_assembly_uses_production_audit_contracts() {
 #[tokio::test]
 async fn writer_pins_io_net_and_converts_history() {
     let (url, request) = mock_http(response(r#"{"narrative":"巧克力：欢迎回来！"}"#));
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
     let writer = nekos_inference::backends::http::OpenAiClient::new(
         "secret-key".into(),
         &url,
@@ -152,7 +154,7 @@ async fn writer_pins_io_net_and_converts_history() {
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))
-    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))
+    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
     .unwrap();
     let output = nekos::components::writing::client::write_context(
         &writer,
@@ -220,6 +222,7 @@ async fn writer_pins_io_net_and_converts_history() {
 #[tokio::test]
 async fn anthropic_writer_enables_automatic_prompt_caching() {
     let (url, request) = mock_http(response(r#"{"narrative":"时雨：嗯。"}"#));
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
     let writer = nekos_inference::backends::http::OpenAiClient::new(
         "key".into(),
         &url,
@@ -229,7 +232,7 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )
     .and_then(|client| client.with_openrouter_provider("anthropic".into()))
-    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))
+    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
     .unwrap();
 
     let output = nekos::components::writing::client::write_context(
@@ -252,6 +255,7 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
 #[tokio::test]
 async fn writer_can_disable_reasoning() {
     let (url, request) = mock_http(response(r#"{"narrative":"香草：完成。"}"#));
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
     let writer = nekos_inference::backends::http::OpenAiClient::new(
         "key".into(),
         &url,
@@ -261,7 +265,7 @@ async fn writer_can_disable_reasoning() {
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))
-    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))
+    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
     .unwrap();
     nekos::components::writing::client::write_context(
         &writer,
@@ -294,7 +298,8 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
     .unwrap()
     .with_deepseek()
     .unwrap();
-    let client = nekos_inference::InferenceClient::new(std::sync::Arc::new(transport), None);
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
+    let client = nekos_inference::InferenceClient::new(std::sync::Arc::new(transport), storage);
     assert_eq!(client.backend_name(), "deepseek");
     let output = nekos::components::review::client::audit_task(
         &client,

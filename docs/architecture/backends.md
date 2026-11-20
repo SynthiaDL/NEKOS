@@ -16,7 +16,7 @@
 
 lane 锁注册表由整个进程共享，条目仅保留弱引用。准备推理调用时，只有会话复用或显式缓存路径需要取得 lane 锁。活跃调用与等待者共享同一把锁，后续查找会清理已无持有者的键。
 
-会话记录按 Runtime 的存储模式写入数据库或由该 Runtime 的克隆共享的内存表。两种模式下，attempt 收尾均在取得 lane 锁后重新读取当前记录，核对 invocation ID 和 attempt ID 后才关闭句柄或写回状态；等待期间已由其他调用接管的记录会被跳过。
+会话记录统一写入 SQLite `Storage`（离线测试或无盘探测工具可使用 `Storage::open_in_memory()`）。attempt 收尾在取得 lane 锁后重新读取当前记录，核对 invocation ID 和 attempt ID 后才关闭句柄或写回状态；等待期间已由其他调用接管的记录会被跳过。
 
 有效调用选项在配置覆盖解析完成后，通过 `Invocation<Unchecked>::check()` 转换为 `Invocation<OptionsChecked>`。Runtime、session 准备和 backend 共享同一份已校验状态；backend 仅额外检查自身的能力限制，不重复通用选项检查。直接 HTTP/Codex 调用也先经过此转换。业务原始 schema 校验产生 `SchemaValue<SchemaChecked>`，规划执行器将其保留至类型解码阶段；provider 规范化后的 schema 属于不同的协议约束，不能替代原始 schema。详见[已验证状态的传递](runtime-architecture.md#已验证状态的传递)。
 
@@ -26,7 +26,7 @@ OpenAI Responses 的内容项在协议边界按 `type` 解码为 `output_text`�
 
 ## CLI 后端的共享实例
 
-Codex、Claude 与 Antigravity 的共享单位是完成装配的后端资源与（参数相同的）transport 实例：启动装配阶段按启用的后端只准备一次 `PreparedEnvironment`、`CodexRpc`（`app-server` 常驻进程）或 `HttpPool`（HTTP 连接池），相同 `(BackendSettings, model)` 的功能复用同一 `Arc<dyn Backend>`，不同模型的 Codex 功能仍共享同一 `CodexRpc`；调用方通过 `Arc<dyn Backend>` 共享同一份配置与运行状态，再由 `InferenceClient` 提供结构化调用接口；三个具体 CLI transport 不实现 `Clone` 或 `StructuredClient`。独立调用时显式构造 `InferenceClient::new(backend, None)`，需要持久会话时传入存储。克隆已有客户端会保持同一 Runtime 生命周期；独立构造客户端则会建立新的 Runtime 实例，两者不可混用。
+Codex、Claude 与 Antigravity 的共享单位是完成装配的后端资源与（参数相同的）transport 实例：启动装配阶段按启用的后端只准备一次 `PreparedEnvironment`、`CodexRpc`（`app-server` 常驻进程）或 `HttpPool`（HTTP 连接池），相同 `(BackendSettings, model)` 的功能复用同一 `Arc<dyn Backend>`，不同模型的 Codex 功能仍共享同一 `CodexRpc`；调用方通过 `Arc<dyn Backend>` 共享同一份配置与运行状态，再由 `InferenceClient` 提供结构化调用接口；三个具体 CLI transport 不实现 `Clone` 或 `StructuredClient`。构造 `InferenceClient::new(backend, storage)` 始终显式传入 `Storage`（不需要落盘时使用 `Storage::open_in_memory()`）。克隆已有客户端会保持同一 Runtime 生命周期；独立构造客户端则会建立新的 Runtime 实例，两者不可混用。
 
 Codex 直接持有 `Rpc`，Claude 与 Antigravity 直接持有 worker 池的 `Mutex`，Claude 直接持有认证 `OnceCell`。由于这些字段没有独立于 backend 的持有者，transport 值本身无需再套一层 `Arc`。池内的 worker 槽、Codex 进程与 `stdin`、诊断缓冲区、工作目录与文件准备锁仍各自保留同步与持有关系；HTTP 连接池继续由 `reqwest::Client` 管理。
 

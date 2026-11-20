@@ -147,7 +147,7 @@ async fn arbitrary_component_schema_and_receipt_use_the_same_inference_and_commi
         .unwrap();
     let boundary = store.boundary(&session.id).await.unwrap();
     let inference = nekos_inference::types::ConfiguredClient::new(
-        InferenceClient::new(Arc::new(ProbeBackend), Some(store.clone())),
+        InferenceClient::new(Arc::new(ProbeBackend), store.clone()),
         CallOptions {
             reasoning_effort: Some("high".into()),
             ..CallOptions::default()
@@ -363,8 +363,9 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
             .unwrap(),
         ),
     ];
+    let storage = Storage::open_in_memory().await.unwrap();
     for backend in backends {
-        let client = InferenceClient::new(backend, None);
+        let client = InferenceClient::new(backend, storage.clone());
         let mut request = request();
         request.name = "greeting_component".into();
         request.schema = serde_json::to_value(schemars::schema_for!(Greeting)).unwrap();

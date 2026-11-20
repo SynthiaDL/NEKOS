@@ -75,8 +75,9 @@ async fn main() -> Result<()> {
         map.insert("max_output_tokens".into(), value);
     }
     let config: ClientConfig = serde_json::from_value(serde_json::Value::Object(map))?;
-    let client =
-        nekos::config::prepare_client(config, runtime.llm_backends())?.build_structured(None)?;
+    let storage = nekos_storage::Storage::open_in_memory().await?;
+    let client = nekos::config::prepare_client(config, runtime.llm_backends())?
+        .build_structured(&storage)?;
     let result =
         nekos_inference::types::execute_typed::<serde_json::Value>(&client, request).await?;
     let artifact = serde_json::json!({"value":result.value,"usage":result.usage,"metrics":{"duration_ms":result.metrics.duration_ms,"request_attempts":result.metrics.request_attempts,"retry_wait_ms":result.metrics.retry_wait_ms}});

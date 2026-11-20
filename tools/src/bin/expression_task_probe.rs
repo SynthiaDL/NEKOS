@@ -45,9 +45,10 @@ async fn main() -> nekos::Result<()> {
         nekos::components::context::TurnContext::new(&context, &args.input, &attempt, &attempt);
     let request =
         nekos::components::expression_tasks::prepare_current(task, &turn, &narrative, &world)?;
+    let storage = nekos_storage::Storage::open_in_memory().await?;
     let client = runtime
         .prepare_selected_client(nekos::config::StartupClient::ExpressionTask(args.task))?
-        .build_structured(None)?;
+        .build_structured(&storage)?;
     let output = nekos::components::expression_tasks::client::recognize(
         &client,
         &request.instructions,

@@ -44,6 +44,14 @@ impl Storage {
             path: path_buf,
         })
     }
+    pub async fn open_in_memory() -> Result<Self> {
+        let connection = Connection::open_in_memory().await?;
+        connection.call_raw(initialize).await??;
+        Ok(Self {
+            connection,
+            path: std::path::PathBuf::from(":memory:"),
+        })
+    }
     pub fn path(&self) -> &Path {
         &self.path
     }

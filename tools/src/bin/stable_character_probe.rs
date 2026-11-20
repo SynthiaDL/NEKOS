@@ -55,18 +55,14 @@ async fn main() -> nekos::Result<()> {
                 "PROBE_AUDIT selects unknown audit id {audit_id}"
             ))
         })?;
-    let store = if export_only {
-        None
-    } else {
-        Some(nekos_storage::Storage::open(dir.join("probe.sqlite3")).await?)
-    };
     let client = if export_only {
         None
     } else {
+        let store = nekos_storage::Storage::open(dir.join("probe.sqlite3")).await?;
         Some(
             runtime
                 .prepare_selected_client(nekos::config::StartupClient::Audit(audit_id))?
-                .build_structured(store.as_ref())?,
+                .build_structured(&store)?,
         )
     };
     // Variant B: PROBE_APPEND names a file appended to the production instructions.

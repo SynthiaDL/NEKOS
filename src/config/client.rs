@@ -112,7 +112,8 @@ impl BackendSettings {
 /// Transport construction is available only through startup preparation or `prepare_client`.
 /// ```compile_fail
 /// use nekos::config::ClientConfig;
-/// fn build(raw: ClientConfig) { raw.build_structured(None); }
+/// use nekos_storage::Storage;
+/// fn build(raw: ClientConfig, storage: &Storage) { raw.build_structured(storage); }
 /// ```
 #[derive(Clone, Debug, accessory::Accessors)]
 #[access(get)]
@@ -455,7 +456,7 @@ impl PreparedClient {
     }
     pub fn build_structured(
         self,
-        storage: Option<&Storage>,
+        storage: &Storage,
     ) -> Result<ConfiguredClient<InferenceClient>> {
         self.into_binding().1.build_structured(storage)
     }
@@ -469,10 +470,10 @@ pub struct PreparedBinding {
 impl PreparedBinding {
     pub fn build_structured(
         self,
-        storage: Option<&Storage>,
+        storage: &Storage,
     ) -> Result<ConfiguredClient<InferenceClient>> {
         Ok(ConfiguredClient::new(
-            InferenceClient::new(self.transport, storage.cloned()),
+            InferenceClient::new(self.transport, storage.clone()),
             self.options,
         ))
     }

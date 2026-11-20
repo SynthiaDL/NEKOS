@@ -24,7 +24,7 @@ fn client(
         128_000,
     )
     .map(|backend| {
-        nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage.clone()))
+        nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage.clone())
     })
     .unwrap();
     (client, cli_environment_0, fake_cli)
@@ -102,8 +102,9 @@ async fn clients_sharing_a_backend_authenticate_once_and_survive_an_owner_drop()
         )
         .unwrap(),
     );
-    let first = InferenceClient::new(backend.clone(), None);
-    let second = InferenceClient::new(backend, None);
+    let storage = Storage::open_in_memory().await.unwrap();
+    let first = InferenceClient::new(backend.clone(), storage.clone());
+    let second = InferenceClient::new(backend, storage);
     let request = StructuredRequest {
         logical_context: None,
         name: "shared backend".into(),
@@ -180,6 +181,7 @@ async fn structured_components_isolate_processes_and_support_overrides() {
     let cli_environment_2 =
         crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "claude-code");
     let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open_in_memory().await.unwrap();
     let client = nekos_inference::InferenceClient::new(
         std::sync::Arc::new(
             ClaudeTransport::new(
@@ -190,7 +192,7 @@ async fn structured_components_isolate_processes_and_support_overrides() {
             )
             .unwrap(),
         ),
-        None,
+        storage,
     );
     let mut rows = Vec::new();
     for (i, name) in ["planner", "planner", "assessment"].into_iter().enumerate() {
@@ -256,6 +258,7 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
     let fake_cli = FakeCliFixture::new(FakeBackend::Claude, &control);
     let cli_environment_3 =
         crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "claude-code");
+    let storage = Storage::open_in_memory().await.unwrap();
     let client = nekos_inference::InferenceClient::new(
         std::sync::Arc::new(
             ClaudeTransport::new(
@@ -266,7 +269,7 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
             )
             .unwrap(),
         ),
-        None,
+        storage,
     );
     for i in 0..34 {
         let request = StructuredRequest {
@@ -316,6 +319,7 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
     let fake_cli = FakeCliFixture::new(FakeBackend::Claude, &control);
     let cli_environment_4 =
         crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "claude-code");
+    let storage = Storage::open_in_memory().await.unwrap();
     let client = nekos_inference::InferenceClient::new(
         std::sync::Arc::new(
             ClaudeTransport::new(
@@ -326,7 +330,7 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
             )
             .unwrap(),
         ),
-        None,
+        storage,
     );
     let input = "CURRENT USER";
     let mut logical = nekos_inference::LogicalContext::snapshot(input.into(), None);
@@ -368,6 +372,7 @@ async fn unverified_cli_version_via_sidecar_warns_without_failing_inference() {
     std::fs::write(&sidecar, "2.0.0 (Claude Code)\n").unwrap();
     let cli_environment =
         crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "claude-code");
+    let storage = Storage::open_in_memory().await.unwrap();
     let client = InferenceClient::new(
         std::sync::Arc::new(
             ClaudeTransport::new(
@@ -378,7 +383,7 @@ async fn unverified_cli_version_via_sidecar_warns_without_failing_inference() {
             )
             .unwrap(),
         ),
-        None,
+        storage,
     );
     client.check_cli_version().await;
     let summary = client.runtime().configuration_summary().unwrap();

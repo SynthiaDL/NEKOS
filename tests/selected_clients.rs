@@ -6,8 +6,8 @@ use nekos::config::{Error, StartupClient, prepare_client};
 use nekos_inference::types::{CallOptions, StructuredClient};
 use std::path::Path;
 
-#[test]
-fn selected_enabled_bindings_preserve_factory_identity_and_effective_options() {
+#[tokio::test]
+async fn selected_enabled_bindings_preserve_factory_identity_and_effective_options() {
     let runtime_fixture = RuntimeFixture::new();
     let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     let draft = runtime["draft"].as_table_mut().unwrap();
@@ -71,13 +71,14 @@ proxy = "none"
         bindings.push((StartupClient::Options, config.options_client()));
     }
 
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
     for (selected, raw) in bindings {
         let selected = config.prepare_selected_client(selected).unwrap();
         let independent = prepare_client(raw.clone(), config.llm_backends()).unwrap();
         assert_eq!(selected.backend(), independent.backend());
         assert_eq!(selected.model(), independent.model());
-        let selected = selected.build_structured(None).unwrap();
-        let independent = independent.build_structured(None).unwrap();
+        let selected = selected.build_structured(&storage).unwrap();
+        let independent = independent.build_structured(&storage).unwrap();
         assert_eq!(selected.model_name(), independent.model_name());
         assert_eq!(selected.backend_name(), independent.backend_name());
         assert!(selected.cache_identity().is_some());

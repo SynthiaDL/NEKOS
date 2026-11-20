@@ -1131,24 +1131,24 @@ impl
             ..
         } = config.into_parts();
         let clients = Clients {
-            draft: bindings.draft.build_structured(Some(&storage))?,
-            revision: bindings.revision.build_structured(Some(&storage))?,
+            draft: bindings.draft.build_structured(&storage)?,
+            revision: bindings.revision.build_structured(&storage)?,
             audits: bindings
                 .audits
                 .into_iter()
-                .map(|(id, binding)| Ok((id, binding.build_structured(Some(&storage))?)))
+                .map(|(id, binding)| Ok((id, binding.build_structured(&storage)?)))
                 .collect::<Result<_>>()?,
-            verification: bindings.verification.build_structured(Some(&storage))?,
+            verification: bindings.verification.build_structured(&storage)?,
             revision_continuity: bindings
                 .revision_continuity
-                .build_structured(Some(&storage))?,
+                .build_structured(&storage)?,
             expression_tasks: bindings
                 .expression_tasks
                 .into_iter()
                 .map(|(id, binding)| {
                     Ok((
                         id,
-                        Box::new(binding.build_structured(Some(&storage))?)
+                        Box::new(binding.build_structured(&storage)?)
                             as Box<dyn StructuredClient>,
                     ))
                 })
@@ -1157,7 +1157,7 @@ impl
                 .repetition
                 .map(|binding| {
                     binding
-                        .build_structured(Some(&storage))
+                        .build_structured(&storage)
                         .map(|client| Box::new(client) as Box<dyn StructuredClient>)
                 })
                 .transpose()?,
@@ -1165,14 +1165,14 @@ impl
                 .options
                 .map(|binding| {
                     binding
-                        .build_structured(Some(&storage))
+                        .build_structured(&storage)
                         .map(|client| Box::new(client) as Box<dyn StructuredClient>)
                 })
                 .transpose()?,
             planning: bindings
                 .planning
                 .into_iter()
-                .map(|(task, binding)| Ok((task, binding.build_structured(Some(&storage))?)))
+                .map(|(task, binding)| Ok((task, binding.build_structured(&storage)?)))
                 .collect::<Result<_>>()?,
         };
         Ok(Self::assembled(

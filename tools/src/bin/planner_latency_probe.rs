@@ -164,7 +164,7 @@ async fn main() -> nekos::Result<()> {
         nekos_tools::reconfigure_client(client_config, backend, &args.model, Some(&args.effort))?;
     let probe_store = nekos_storage::Storage::open(args.output_dir.join("probe.sqlite3")).await?;
     let client = nekos::config::prepare_client(client_config, runtime.llm_backends())?
-        .build_structured(Some(&probe_store))?;
+        .build_structured(&probe_store)?;
     for index in 1..=args.repeats {
         if args.continuous && index > 1 {
             let last = context.transcript.last().ok_or_else(|| {

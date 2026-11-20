@@ -133,7 +133,7 @@ fn request() -> StructuredRequest {
         options: CallOptions::default(),
     }
 }
-fn runtime(kind: &'static str, store: Option<Storage>) -> (Runtime, Arc<Calls>) {
+fn runtime(kind: &'static str, store: Storage) -> (Runtime, Arc<Calls>) {
     let calls = Arc::new(Calls::default());
     (
         Runtime::new(
@@ -147,9 +147,12 @@ fn runtime(kind: &'static str, store: Option<Storage>) -> (Runtime, Arc<Calls>) 
         calls,
     )
 }
+async fn in_memory_runtime(kind: &'static str) -> (Runtime, Arc<Calls>) {
+    runtime(kind, Storage::open_in_memory().await.unwrap())
+}
 #[tokio::test]
 async fn codex_reuses_scopes_and_isolates_session_lane_revision_and_task() {
-    let (rt, calls) = runtime("codex-app-server", None);
+    let (rt, calls) = in_memory_runtime("codex-app-server").await;
     let mut c = context("one", "persona", "a");
     let r = request();
     let first = rt.execute(r.clone(), &c).await.unwrap().handle;
@@ -169,7 +172,7 @@ async fn codex_reuses_scopes_and_isolates_session_lane_revision_and_task() {
     assert_eq!(calls.calls.lock().unwrap().len(), 6);
 }
 #[tokio::test(start_paused = true)]
-async fn delayed_memory_cleanup_preserves_the_newer_invocation() {
+async fn delayed_cleanup_preserves_the_newer_invocation() {
     let calls = Arc::new(Calls::default());
     let rt = Runtime::new(
         Arc::new(Fake {
@@ -177,10 +180,10 @@ async fn delayed_memory_cleanup_preserves_the_newer_invocation() {
             calls: calls.clone(),
             delay: true,
         }),
-        None,
+        Storage::open_in_memory().await.unwrap(),
     );
-    let old_context = context("memory-cleanup", "audit", "old");
-    let next_context = context("memory-cleanup", "audit", "next");
+    let old_context = context("delayed-cleanup", "audit", "old");
+    let next_context = context("delayed-cleanup", "audit", "next");
     let first = rt.execute(request(), &old_context);
     let second = rt.execute(request(), &next_context);
     let cleanup = rt.finish_attempt("old", AttemptCompletion::Aborted);
@@ -209,7 +212,7 @@ async fn delayed_memory_cleanup_preserves_the_newer_invocation() {
 
 #[tokio::test]
 async fn claude_snapshots_are_fresh_even_when_the_context_is_identical() {
-    let (rt, calls) = runtime("claude-code", None);
+    let (rt, calls) = in_memory_runtime("claude-code").await;
     let c = context("one", "audit", "a");
     let a = rt.execute(request(), &c).await.unwrap();
     let b = rt.execute(request(), &c).await.unwrap();
@@ -219,7 +222,7 @@ async fn claude_snapshots_are_fresh_even_when_the_context_is_identical() {
 }
 #[tokio::test]
 async fn commit_promotes_authority_without_carrying_another_attempts_candidate() {
-    let (rt, calls) = runtime("codex-app-server", None);
+    let (rt, calls) = in_memory_runtime("codex-app-server").await;
     let mut c = context("one", "audit", "a");
     let a = rt.execute(request(), &c).await.unwrap().handle;
     rt.finish_attempt("a", AttemptCompletion::TurnCommitted("turn1"))
@@ -236,7 +239,7 @@ async fn commit_promotes_authority_without_carrying_another_attempts_candidate()
 }
 #[tokio::test]
 async fn parent_conflict_and_unknown_pending_attempt_force_rebuild() {
-    let (rt, _) = runtime("codex-app-server", None);
+    let (rt, _) = in_memory_runtime("codex-app-server").await;
     let mut c = context("one", "audit", "a");
     let a = rt.execute(request(), &c).await.unwrap().handle;
     c.authority.as_mut().unwrap().attempt_id = Some("b".into());
@@ -248,7 +251,7 @@ async fn parent_conflict_and_unknown_pending_attempt_force_rebuild() {
 #[tokio::test]
 async fn writer_reuses_only_exact_history_prefix_and_preserves_native_parts() {
     for kind in ["claude-code", "codex-app-server"] {
-        let (rt, _) = runtime(kind, None);
+        let (rt, _) = in_memory_runtime(kind).await;
         let mut c = context("one", "writer", "a");
         c.kind = ContextKind::History;
         c.fixed = vec![ModelContent::user_text("canon")];
@@ -270,7 +273,7 @@ async fn writer_reuses_only_exact_history_prefix_and_preserves_native_parts() {
 #[tokio::test]
 async fn failed_or_invalid_output_is_not_reused() {
     for text in ["fail", "bad-schema"] {
-        let (rt, calls) = runtime("codex-app-server", None);
+        let (rt, calls) = in_memory_runtime("codex-app-server").await;
         let mut c = context("one", "audit", "a");
         c.input = text.into();
         if text == "bad-schema" {
@@ -292,7 +295,7 @@ async fn failed_or_invalid_output_is_not_reused() {
 async fn cancelled_call_discards_durable_handle_and_rebuilds() {
     let dir = tempfile::tempdir().unwrap();
     let store = Storage::open(dir.path().join("db")).await.unwrap();
-    let (rt, calls) = runtime("codex-app-server", Some(store.clone()));
+    let (rt, calls) = runtime("codex-app-server", store.clone());
     let mut c = context("one", "audit", "a");
     c.input = "cancel".into();
     // Cancel only after the backend has persisted its handle and accepted the call.
@@ -329,7 +332,7 @@ async fn cancelled_call_discards_durable_handle_and_rebuilds() {
 }
 #[tokio::test]
 async fn limit_rotation_rebuilds_using_only_current_selected_context() {
-    let (mut rt, calls) = runtime("codex-app-server", None);
+    let (mut rt, calls) = in_memory_runtime("codex-app-server").await;
     let mut p = rt.policy().clone();
     p.snapshot_input_limit = 100;
     p.cache_read_ratio = None;
@@ -349,7 +352,7 @@ async fn snapshot_rotation_accounts_for_the_next_input_before_growth_is_observed
     for (limit, expanded, should_rotate) in
         [(200, false, true), (201, false, false), (250, true, true)]
     {
-        let (mut rt, calls) = runtime("codex-app-server", None);
+        let (mut rt, calls) = in_memory_runtime("codex-app-server").await;
         let mut policy = rt.policy().clone();
         policy.snapshot_input_limit = limit;
         policy.cache_read_ratio = None;
@@ -381,8 +384,8 @@ async fn same_scope_serializes_and_distinct_lanes_overlap_across_managers() {
         });
         let dir = tempfile::tempdir().unwrap();
         let store = Storage::open(dir.path().join("db")).await.unwrap();
-        let first_runtime = Runtime::new(backend.clone(), Some(store.clone()));
-        let second_runtime = Runtime::new(backend, Some(store));
+        let first_runtime = Runtime::new(backend.clone(), store.clone());
+        let second_runtime = Runtime::new(backend, store);
         let first_context = context("one", "audit", "a");
         let second_context = context("one", if same { "audit" } else { "persona" }, "a");
         let request = request();
@@ -402,8 +405,8 @@ async fn same_scope_serializes_and_distinct_lanes_overlap_across_managers() {
 async fn lifecycle_isolates_different_backends_sharing_storage() {
     let dir = tempfile::tempdir().unwrap();
     let s = Storage::open(dir.path().join("db")).await.unwrap();
-    let (a, _) = runtime("codex-app-server", Some(s.clone()));
-    let (mut b, closed) = runtime("claude-code", Some(s.clone()));
+    let (a, _) = runtime("codex-app-server", s.clone());
+    let (mut b, closed) = runtime("claude-code", s.clone());
     let mut policy = b.policy().clone();
     policy.reuse_snapshots = true;
     b = b.with_policy(policy).unwrap();
@@ -443,8 +446,8 @@ fn http_snapshot_keeps_cache_boundaries_and_selected_window() {
     assert!(parts[..3].iter().all(|p| p.cache_boundary));
     assert!(!parts[3].cache_boundary);
 }
-#[test]
-fn policies_are_provider_and_model_specific_and_invalid_settings_fail() {
+#[tokio::test]
+async fn policies_are_provider_and_model_specific_and_invalid_settings_fail() {
     for model in ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.1-terra"] {
         let p = SessionPolicy::for_backend_model("codex-app-server", model);
         assert_eq!(p.cache_read_ratio, Some(0.1));
@@ -466,7 +469,7 @@ fn policies_are_provider_and_model_specific_and_invalid_settings_fail() {
     assert!(!p.reuse_snapshots);
     assert_eq!(p.history_input_limit, 128_000);
     assert_eq!(p.snapshot_input_limit, 128_000);
-    let (rt, _) = runtime("codex-app-server", None);
+    let (rt, _) = in_memory_runtime("codex-app-server").await;
     let mut p = rt.policy().clone();
     p.cache_read_ratio = Some(1.0);
     assert!(rt.with_policy(p).is_err());
@@ -591,7 +594,7 @@ async fn explicit_cache_and_inline_fallback_deliver_identical_complete_histories
         });
         let rt = Runtime::new(
             backend.clone(),
-            Some(Storage::open(dir.path().join("db")).await.unwrap()),
+            Storage::open(dir.path().join("db")).await.unwrap(),
         );
         let mut c = context("one", "writer", "a");
         c.kind = ContextKind::History;
@@ -626,7 +629,7 @@ async fn explicit_cache_rebuilds_on_incompatible_history_in_the_same_session() {
     let backend = Arc::new(CacheBackend::default());
     let rt = Runtime::new(
         backend.clone(),
-        Some(Storage::open(dir.path().join("db")).await.unwrap()),
+        Storage::open(dir.path().join("db")).await.unwrap(),
     );
     let mut c = context("one", "writer", "a");
     c.kind = ContextKind::History;
@@ -690,7 +693,7 @@ fn snapshot_native_fields_are_preserved_instead_of_flattened_to_text() {
 async fn attempt_cancellation_discards_completed_sibling_lanes() {
     let dir = tempfile::tempdir().unwrap();
     let s = Storage::open(dir.path().join("db")).await.unwrap();
-    let (rt, calls) = runtime("codex-app-server", Some(s.clone()));
+    let (rt, calls) = runtime("codex-app-server", s.clone());
     rt.execute(request(), &context("one", "persona", "a"))
         .await
         .unwrap();
@@ -723,8 +726,8 @@ async fn attempt_cancellation_discards_completed_sibling_lanes() {
 async fn same_backend_executors_close_only_handles_they_own() {
     let dir = tempfile::tempdir().unwrap();
     let s = Storage::open(dir.path().join("db")).await.unwrap();
-    let (a, ac) = runtime("codex-app-server", Some(s.clone()));
-    let (b, bc) = runtime("codex-app-server", Some(s.clone()));
+    let (a, ac) = runtime("codex-app-server", s.clone());
+    let (b, bc) = runtime("codex-app-server", s.clone());
     a.execute(request(), &context("one", "persona", "a"))
         .await
         .unwrap();
@@ -829,7 +832,7 @@ async fn attempt_finish_commits_or_discards_sessions_before_returning() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path().join("db")).await.unwrap();
-        let (runtime, calls) = runtime("codex-app-server", Some(storage.clone()));
+        let (runtime, calls) = runtime("codex-app-server", storage.clone());
         runtime
             .execute(request(), &context("one", "persona", "a"))
             .await
@@ -872,7 +875,7 @@ async fn attempt_finish_commits_or_discards_sessions_before_returning() {
 async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("db")).await.unwrap();
-    let (runtime, calls) = runtime("codex-app-server", Some(storage.clone()));
+    let (runtime, calls) = runtime("codex-app-server", storage.clone());
 
     let mut first_ctx = context("one", "options", "opt-1");
     first_ctx.authority.as_mut().unwrap().parent_turn_id = Some("turn-1".into());
@@ -926,7 +929,7 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
 async fn cancelling_attempt_finish_keeps_cleanup_armed() {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("db")).await.unwrap();
-    let (runtime, calls) = runtime("codex-app-server", Some(storage.clone()));
+    let (runtime, calls) = runtime("codex-app-server", storage.clone());
     runtime
         .execute(request(), &context("one", "persona", "a"))
         .await

@@ -86,8 +86,9 @@ async fn main() -> Result<()> {
         };
         let client_config =
             nekos_tools::reconfigure_client(client_config, backend, &model, effort)?;
+        let storage = nekos_storage::Storage::open_in_memory().await?;
         let client = nekos::config::prepare_client(client_config, runtime.llm_backends())?
-            .build_structured(None)?;
+            .build_structured(&storage)?;
         let schema = request.schema.clone();
         let request_name = request.name.clone();
         let result = tokio::time::timeout(

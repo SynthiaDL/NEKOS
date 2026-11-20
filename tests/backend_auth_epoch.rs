@@ -76,7 +76,8 @@ async fn authentication_change_discards_in_flight_result_and_disables_cache_repl
         calls: AtomicUsize::new(0),
         invalidations: AtomicUsize::new(0),
     });
-    let client = InferenceClient::new(backend.clone(), None);
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
+    let client = InferenceClient::new(backend.clone(), storage);
     let request = StructuredRequest {
         name: "epoch".into(),
         instructions: "test".into(),

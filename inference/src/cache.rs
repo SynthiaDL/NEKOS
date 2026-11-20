@@ -9,7 +9,7 @@ use nekos_storage::Storage;
 use serde::Serialize;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 pub(crate) async fn prepare<'a>(
-    store: Option<&Storage>,
+    store: &Storage,
     backend: &dyn Backend,
     task: &StructuredRequest,
     context: &LogicalContext,
@@ -25,9 +25,7 @@ pub(crate) async fn prepare<'a>(
         instructions: &'a str,
         fixed: &'a [ModelContent],
     }
-    let (Some(cache), Some(store), Some(authority)) =
-        (backend.explicit_cache(), store, &context.authority)
-    else {
+    let (Some(cache), Some(authority)) = (backend.explicit_cache(), &context.authority) else {
         return Ok(inline(messages));
     };
     if context.kind != ContextKind::History {

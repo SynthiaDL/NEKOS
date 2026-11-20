@@ -608,7 +608,7 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
             .unwrap()
             .with_fixture_recognition(Arc::new(nekos_inference::InferenceClient::new(
                 Arc::new(RecognitionBackend(fast.clone())),
-                Some(storage.clone()),
+                storage.clone(),
             )))
             .fixture_client(
                 [PlanningTask::Events, PlanningTask::Background],
