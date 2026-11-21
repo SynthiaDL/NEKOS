@@ -21,7 +21,7 @@ CLI 仅接收配置文件路径，不再提供旧的 Writer、Corrector、Planne
 | `runtime.toml` | 13 |
 | `planning.toml` | 10 |
 | `writing.toml` | 3 |
-| `review.toml` | 6 |
+| `review.toml` | 7 |
 | `options.toml` | 1 |
 | `prompts/review/argon-expression-rules.json` | 2 |
 | `scenes/*.toml` | 2 |
@@ -87,7 +87,7 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 各功能的 `instructions_files` 显式列出输入来源。共同人物指南可作为共享数据源被显式引用；运行时不自动拼接全局指令，也不从合并文件按标题提取片段。提案否决协议分别维护在各项审校、终验与返修连续性检查的指令文件中；识别任务的输出与证据范围说明位于各自的规划指令文件中。规划指令位于 [prompts/planning/](../../prompts/planning)，审校、终验及 ExpressionTasks 指令位于 [prompts/review/](../../prompts/review)。
 
-各项审校、终验及返修连续性检查的 `history_window` 独立配置（`"full"` 表示完整已提交历史，正整数表示最近回合数）；每项 `[[audits]]` 还显式声明 `world`（`"none"` 或 `"review"`），决定是否向该审校附加世界状态与提案目录。`codex-app-server` 的 `developerInstructions` 固定为 `Return only the structured result. No tools.`。ExpressionTasks 每个实例显式声明独立的 `context`、`prompt`、精确匹配初稿模型的 `writer_model` 及规则集，与 runtime 的 `expression_tasks.<id>` 精确对应。个人与组统计窗口属于规则参数，详见[表达控制](../behavior/expression-controls.md)。
+各项审校、终验及返修连续性检查的 `history_window` 独立配置（`"full"` 表示完整已提交历史，正整数表示最近回合数），并显式声明 `task_instructions_files`（附加在共享上下文与待审候选之后的专项任务指令，不需要时写 `[]`）及 `ephemeral_base_scope`（`"none"` 或共享基线作用域名称，如 `"review_full"`，用于支持 `ephemeral fork` 的后端按 `instructions` 与 `schema` 指纹共享已提交历史前缀）；每项 `[[audits]]` 还显式声明 `world`（`"none"` 或 `"review"`），决定是否向该审校附加世界状态与提案目录。`codex-app-server` 的 `developerInstructions` 固定为 `Return only the structured result. No tools.`。ExpressionTasks 每个实例显式声明独立的 `context`、`prompt`、精确匹配初稿模型的 `writer_model` 及规则集，与 runtime 的 `expression_tasks.<id>` 精确对应。个人与组统计窗口属于规则参数，详见[表达控制](../behavior/expression-controls.md)。
 
 重复修正由 review 文件中的 `[repetition]` 显式声明 `enabled`、`actors`（非空、无重复、无空白，启用规划时须属于名册）、`instructions_files`、`recent_window`、`focus_window` 和 `replay_window`（满足 `1 <= focus_window <= recent_window <= replay_window <= 1000`）。禁用时仍校验配置与资源，但不装配客户端。保护条件与 SOFT 返修契约见[正文重复修正](../behavior/repetition.md)。
 

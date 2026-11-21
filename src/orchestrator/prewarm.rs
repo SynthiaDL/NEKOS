@@ -116,7 +116,7 @@ enum WishPoll {
 
 enum WishState {
     Pending(oneshot::Receiver<ReadyWish>),
-    Ready(ReadyWish),
+    Ready(Box<ReadyWish>),
 }
 
 pub(super) struct PrewarmedWish {
@@ -143,7 +143,7 @@ impl PrewarmedWish {
             WishState::Ready(_) => WishPoll::Ready,
             WishState::Pending(rx) => match rx.try_recv() {
                 Ok(ready) => {
-                    self.state = WishState::Ready(ready);
+                    self.state = WishState::Ready(Box::new(ready));
                     WishPoll::Ready
                 }
                 Err(oneshot::error::TryRecvError::Empty) => WishPoll::Pending,
@@ -154,7 +154,7 @@ impl PrewarmedWish {
 
     fn into_ready(self) -> (ReadyWish, PrewarmLifecycle) {
         match self.state {
-            WishState::Ready(ready) => (ready, self.lifecycle),
+            WishState::Ready(ready) => (*ready, self.lifecycle),
             WishState::Pending(_) => unreachable!("into_ready called before Ready"),
         }
     }
@@ -380,7 +380,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                     let result = tokio::select! {
                         biased;
                         value = call.start(&task) => Some(value),
-                        _ = sender.closed() => None,
+                        () = sender.closed() => None,
                     };
                     (task, client, sender, result)
                 }

@@ -1,47 +1,61 @@
-version = 6
+version = 7
 
 [verification]
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/verification.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md"]
+task_instructions_files = ["prompts/review/verification.md"]
 history_window = "full"
+ephemeral_base_scope = "review_full"
 
 [revision_continuity]
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/revision-continuity.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md"]
+task_instructions_files = ["prompts/review/revision-continuity.md"]
 history_window = "full"
+ephemeral_base_scope = "review_full"
 
 [[audits]]
 id = "continuity_reality"
 task = "continuity"
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/continuity_reality.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md"]
+task_instructions_files = ["prompts/review/continuity_reality.md"]
 history_window = "full"
 world = "review"
+ephemeral_base_scope = "review_full"
 
 [[audits]]
 id = "provenance_authority"
 task = "general"
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/provenance_authority.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md"]
+task_instructions_files = ["prompts/review/provenance_authority.md"]
 history_window = "full"
 world = "review"
+ephemeral_base_scope = "review_full"
 
 [[audits]]
 id = "self_reference"
 task = "general"
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/self_reference.md"]
+task_instructions_files = []
 history_window = 5
 world = "none"
+ephemeral_base_scope = "none"
 
 [[audits]]
 id = "stable_character"
 task = "character"
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/stable_character.md"]
+task_instructions_files = []
 history_window = 5
 world = "review"
+ephemeral_base_scope = "none"
 
 [[audits]]
 id = "interaction_continuity"
 task = "general"
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/interaction_continuity.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md"]
+task_instructions_files = ["prompts/review/interaction_continuity.md"]
 history_window = "full"
 world = "review"
+ephemeral_base_scope = "review_full"
 
 [repetition]
 enabled = true

@@ -1193,6 +1193,7 @@ pub struct TurnProfileQuery {
     pub turn: Option<i64>,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TurnStageProfile {
     pub stage_index: i64,
@@ -1426,14 +1427,12 @@ fn inspect_stage_input(
 fn extract_world_json(input: &str) -> Option<&str> {
     let mut lines = input.lines();
     while let Some(line) = lines.next() {
-        if line.starts_with("## 世界状态")
-            || line.starts_with("## 后台已发生的可感知变化")
+        if (line.starts_with("## 世界状态")
+            || line.starts_with("## 后台已发生的可感知变化"))
+            && let Some(next) = lines.next()
+            && next.trim_start().starts_with('{')
         {
-            if let Some(next) = lines.next()
-                && next.trim_start().starts_with('{')
-            {
-                return Some(next.trim());
-            }
+            return Some(next.trim());
         }
     }
     None

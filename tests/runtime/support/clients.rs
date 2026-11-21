@@ -164,7 +164,7 @@ impl StructuredClient for FakeReviewClient {
         request: StructuredRequest,
     ) -> CacheFuture<'_, ModelOutput<serde_json::Value>> {
         Box::pin(async move {
-            let value = if request.schema["properties"].get("passed").is_some() {
+            let value = if request.name == "verification" {
                 serde_json::to_value(
                     self.verification
                         .lock()
@@ -196,16 +196,21 @@ pub(crate) fn inference_failure(error: nekos::Error) -> InferenceError {
     }
 }
 
-/// Match the requested audit contract: only continuity owns `elapsed_minutes`.
+/// Match the requested audit/verification wire contract:
+/// only continuity owns `elapsed_minutes`, and verification shares `AuditWire` (`requires_revision = !passed`).
 pub(crate) fn review_wire(
     request: &StructuredRequest,
     mut value: serde_json::Value,
 ) -> serde_json::Value {
-    if request.schema["properties"]
-        .get("elapsed_minutes")
-        .is_none()
+    let props = &request.schema["properties"];
+    let obj = value.as_object_mut().unwrap();
+    if props.get("elapsed_minutes").is_none() {
+        obj.remove("elapsed_minutes");
+    }
+    if props.get("requires_revision").is_some()
+        && let Some(passed) = obj.remove("passed").and_then(|v| v.as_bool())
     {
-        value.as_object_mut().unwrap().remove("elapsed_minutes");
+        obj.insert("requires_revision".into(), serde_json::Value::Bool(!passed));
     }
     value
 }
@@ -257,6 +262,7 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
             audits: (0..count)
                 .map(|index| AuditConfig {
                     instructions: "critic".into(),
+                    task_instructions: String::new(),
                     id: nekos::components::review::AuditId::new(format!("audit_{index}")).unwrap(),
                     task: if index == 0 {
                         nekos::components::review::client::AuditTask::Continuity
@@ -269,15 +275,23 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
                         nekos::components::context::HistorySelection::Recent { turns: 5 }
                     },
                     world: nekos::components::review::config::AuditWorldMode::Review,
+                    ephemeral_base_scope:
+                        nekos::components::review::config::EphemeralBaseScope::None,
                 })
                 .collect(),
             verification: nekos::components::review::config::VerificationConfig {
                 instructions: "critic".into(),
+                task_instructions: String::new(),
                 history: nekos::components::context::HistorySelection::Full,
+                ephemeral_base_scope:
+                    nekos::components::review::config::EphemeralBaseScope::None,
             },
             revision_continuity: nekos::components::review::config::SingleReviewConfig {
                 instructions: "critic".into(),
+                task_instructions: String::new(),
                 history: nekos::components::context::HistorySelection::Full,
+                ephemeral_base_scope:
+                    nekos::components::review::config::EphemeralBaseScope::None,
             },
         }),
         ..baseline

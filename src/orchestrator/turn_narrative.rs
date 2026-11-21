@@ -158,89 +158,106 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         trace: &mut AttemptTrace<'_>,
     ) -> Result<TurnNarrative> {
         let max_revision_rounds = self.workflow.max_revision_rounds;
-        let (final_result, response) = if let Some(requirements) = audit.report.repair.take() {
-            let mut state = RevisionState::new(requirements);
-            let mut accepted = None;
-            let revision_writing = Writing {
-                client: self.revision_client,
-                config: self.revision_writer,
-                storage: self.storage,
-            };
-            for round in 1..=max_revision_rounds {
-                (self.progress)(crate::orchestrator::TurnProgress::Revision {
-                    round,
-                    max_rounds: max_revision_rounds,
-                });
-                let written = revision_writing
-                    .revise(
-                        &scope.writing(&world_context.writer_world_input),
-                        &RevisionInput {
-                            candidate: state.candidate(&draft.output.value),
-                            repair: &state.repair(),
-                        },
-                        &mut draft.session,
-                    )
-                    .await?;
-                let diagnostic_name = if round == 1 {
-                    "writer_revision".into()
-                } else {
-                    format!("writer_revision_{round}")
+        let (final_result, response, revised, committed_history_prefix) =
+            if let Some(requirements) = audit.report.repair.take() {
+                let mut state = RevisionState::new(requirements);
+                let mut accepted = None;
+                let revision_writing = Writing {
+                    client: self.revision_client,
+                    config: self.revision_writer,
+                    storage: self.storage,
                 };
-                trace
-                    .record_model_stage(
-                        &diagnostic_name,
-                        self.revision_client.backend_name(),
-                        self.revision_client.model_name(),
+                for round in 1..=max_revision_rounds {
+                    (self.progress)(crate::orchestrator::TurnProgress::Revision {
+                        round,
+                        max_rounds: max_revision_rounds,
+                    });
+                    let written = revision_writing
+                        .revise(
+                            &scope.writing(&world_context.writer_world_input),
+                            &RevisionInput {
+                                candidate: state.candidate(&draft.output.value),
+                                repair: &state.repair(),
+                            },
+                            &mut draft.session,
+                        )
+                        .await?;
+                    let diagnostic_name = if round == 1 {
+                        "writer_revision".into()
+                    } else {
+                        format!("writer_revision_{round}")
+                    };
+                    trace
+                        .record_model_stage(
+                            &diagnostic_name,
+                            self.revision_client.backend_name(),
+                            self.revision_client.model_name(),
+                            &written.output,
+                        )
+                        .await?;
+                    log_writer_completion(
+                        "revision",
+                        scope.attempt_id,
+                        Some(round),
                         &written.output,
-                    )
-                    .await?;
-                log_writer_completion("revision", scope.attempt_id, Some(round), &written.output);
+                    );
 
-                let checks = self
-                    .check_revision(
-                        scope,
-                        &world_context,
-                        RevisionCheckInput {
-                            round,
-                            original: &draft.output.value,
-                            candidate: &written.output.value,
-                            state: &state,
-                        },
-                        trace,
-                    )
-                    .await?;
+                    let checks = self
+                        .check_revision(
+                            scope,
+                            &world_context,
+                            RevisionCheckInput {
+                                round,
+                                original: &draft.output.value,
+                                candidate: &written.output.value,
+                                state: &state,
+                            },
+                            trace,
+                        )
+                        .await?;
 
-                match state.assess(
-                    written.output.value,
-                    checks.verification,
-                    checks.continuity,
-                    &mut world_context,
-                )? {
-                    RevisionDecision::Accepted(value) => {
-                        accepted = Some((value, written.response));
-                        break;
-                    }
-                    RevisionDecision::Rejected {
-                        source,
-                        review,
-                        candidate,
-                    } => {
-                        if round == max_revision_rounds {
-                            return Err(ComponentError::InvalidModelOutput(format!(
-                                "{source} failed after {max_revision_rounds} revision rounds: {review}"
-                            )).into());
+                    match state.assess(
+                        written.output.value,
+                        checks.verification,
+                        checks.continuity,
+                        &mut world_context,
+                    )? {
+                        RevisionDecision::Accepted(value) => {
+                            accepted = Some((value, written.response));
+                            break;
                         }
-                        state.retry(candidate, review);
+                        RevisionDecision::Rejected {
+                            source,
+                            review,
+                            candidate,
+                        } => {
+                            if round == max_revision_rounds {
+                                return Err(ComponentError::InvalidModelOutput(format!(
+                                    "{source} failed after {max_revision_rounds} revision rounds: {review}"
+                                ))
+                                .into());
+                            }
+                            state.retry(candidate, review);
+                        }
                     }
                 }
-            }
-            accepted.expect("a passing verification sets the accepted revision")
-        } else {
-            (
-                audit.report.accept_unrevised(draft.output.value),
-                draft.response,
-            )
-        };
+                let (value, response) =
+                    accepted.expect("a passing verification sets the accepted revision");
+                (value, response, true, Vec::new())
+            } else {
+                let pre_turn_len = draft.session.history.len().saturating_sub(2);
+                let mut prefix = Vec::with_capacity(pre_turn_len + 1);
+                prefix.push(ModelContent::user_text(
+                    crate::components::context::context_cache_prefix(scope.context),
+                ));
+                prefix.extend_from_slice(&draft.session.history[..pre_turn_len]);
+                (
+                    audit.report.accept_unrevised(draft.output.value),
+                    draft.response,
+                    false,
+                    prefix,
+                )
+            };
         let writer_model = draft.session.history_model;
         let expression_labels = audit
             .candidate_labels
@@ -252,6 +269,8 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             writer_model,
             draft: final_result,
             response,
+            revised,
+            committed_history_prefix,
             expression_labels,
             proposal_rejections,
             plan,
@@ -326,6 +345,8 @@ pub(super) struct TurnNarrative {
     pub(super) proposal_rejections: Vec<crate::components::planning::RejectionRecord>,
     pub(super) draft: CheckedTurnDraft,
     pub(super) response: ModelContent,
+    pub(super) revised: bool,
+    pub(super) committed_history_prefix: Vec<ModelContent>,
     pub(super) expression_labels: Vec<crate::components::expression_tasks::CandidateCache>,
 }
 

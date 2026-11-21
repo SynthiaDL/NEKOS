@@ -19,16 +19,22 @@ pub(crate) async fn load_committed_history<W: StructuredClient>(
     Ok(committed_writer_history(selected, responses))
 }
 
+pub fn committed_user_message(user_input: &str, end_time: &str) -> ModelContent {
+    ModelContent::user_text(format!(
+        "## 已提交回合\n\n### 用户输入\n\n{user_input}\n\n### 回合结束时间\n\n{end_time}"
+    ))
+}
+
 pub fn committed_writer_history(
     selected: &[crate::components::context::TranscriptTurn],
     mut responses: std::collections::BTreeMap<String, ModelContent>,
 ) -> Vec<ModelContent> {
     let mut history = Vec::with_capacity(selected.len() * 2);
     for entry in selected {
-        history.push(ModelContent::user_text(format!(
-            "## 已提交回合\n\n### 用户输入\n\n{}\n\n### 回合结束时间\n\n{}",
-            entry.turn.user_input, entry.turn.end_time
-        )));
+        history.push(committed_user_message(
+            &entry.turn.user_input,
+            &entry.turn.end_time,
+        ));
         let response = responses
             .remove(&entry.turn.id)
             .unwrap_or_else(|| ModelContent::model_text(entry.narrative.clone()));

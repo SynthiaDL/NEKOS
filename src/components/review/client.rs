@@ -64,12 +64,14 @@ pub async fn audit_task(
     out.try_map(|value| decode_audit(task_kind, value))
 }
 /// Execute verification independently of audit configuration.
+/// Shares `AuditWire` on the wire (`passed = !requires_revision`) so verification
+/// can reuse the same output-schema prefix cache as `AuditWire` audits.
 pub async fn verify_context(
     client: &(impl StructuredClient + ?Sized),
     instructions: &str,
     context: &LogicalContext,
 ) -> Result<ReviewOutput<VerificationResult>> {
-    let schema = serde_json::to_value(schema_for!(super::wire::VerificationWire))?;
+    let schema = serde_json::to_value(schema_for!(super::wire::AuditWire))?;
     let task = StructuredRequest {
         logical_context: Some(context.clone()),
         name: "verification".into(),
@@ -81,7 +83,7 @@ pub async fn verify_context(
     let out = nekos_inference::types::execute_typed::<Value>(client, task)
         .await?
         .into_completion();
-    out.try_map(|value| Ok(serde_json::from_value::<super::wire::VerificationWire>(value)?.into()))
+    out.try_map(|value| Ok(serde_json::from_value::<super::wire::AuditWire>(value)?.into()))
 }
 
 #[cfg(test)]

@@ -915,9 +915,10 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     for audit in &config.audit_bindings {
         writeln!(
             out,
-            "  - {} (world={}): {}:{}",
+            "  - {} (world={}, base={}): {}:{}",
             audit.id,
             audit.world.as_str(),
+            audit.ephemeral_base_scope,
             audit.binding.backend,
             audit.binding.model
         )?;

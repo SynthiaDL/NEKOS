@@ -41,4 +41,4 @@ pub fn append_turn_reminder(input: &mut String, config: &CheckedWritingConfig) {
     }
 }
 
-pub use super::native_history::committed_writer_history;
+pub use super::native_history::{committed_user_message, committed_writer_history};

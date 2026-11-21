@@ -36,6 +36,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::Logical
     LogicalContext {
         input_binding: InputBinding::Whole,
         kind: ContextKind::Snapshot,
+        base_scope: None,
         authority: Some(Authority {
             session_id: session.into(),
             attempt_id: Some(attempt.into()),

@@ -1,7 +1,7 @@
 //! Independent audit request construction, also used by explicit component replay.
 use super::{
     client::AuditTask,
-    config::{AuditConfig, AuditWorldMode, SingleReviewConfig},
+    config::{AuditConfig, AuditWorldMode, EphemeralBaseScope, SingleReviewConfig},
     inputs::{review_candidate_input, review_shared_input},
 };
 use crate::components::context::HistorySelection;
@@ -57,7 +57,7 @@ pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest
         AuditWorldMode::Review => input.world_context_text,
         AuditWorldMode::None => "",
     };
-    let shared = if audit.history == HistorySelection::Full {
+    let mut shared = if audit.history == HistorySelection::Full {
         review_shared_input(
             input.context,
             input.context.transcript.len(),
@@ -68,10 +68,16 @@ pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest
     } else {
         candidate_input(&turn, world, input.draft)
     };
+    append_task_instructions(
+        &mut shared,
+        &audit.task_instructions,
+        &turn.context.session.player_character,
+    );
     request_with_shared(
         audit.task,
         &audit.instructions,
         audit.history,
+        &audit.ephemeral_base_scope,
         &turn,
         &format!("audit:{}", audit.id),
         shared,
@@ -82,38 +88,52 @@ pub(crate) fn continuity_request(
     input: AuditInput<'_>,
 ) -> AuditRequest {
     let turn = input.turn();
-    let shared = review_shared_input(
+    let mut shared = review_shared_input(
         input.context,
         input.context.transcript.len(),
         input.user_input,
         input.draft,
         input.world_context_text,
     );
+    append_task_instructions(
+        &mut shared,
+        &config.task_instructions,
+        &turn.context.session.player_character,
+    );
     request_with_shared(
         AuditTask::Continuity,
         &config.instructions,
         config.history,
+        &config.ephemeral_base_scope,
         &turn,
         "revision_continuity",
         shared,
     )
 }
+fn append_task_instructions(shared: &mut String, task_instructions: &str, player: &str) {
+    if !task_instructions.trim().is_empty() {
+        shared.push_str("\n\n");
+        shared.push_str(&render_player_character(task_instructions, player));
+    }
+}
 fn request_with_shared(
     task: AuditTask,
     instructions: &str,
     history: HistorySelection,
+    base_scope: &EphemeralBaseScope,
     turn: &TurnContext<'_>,
     lane: &str,
     shared: String,
 ) -> AuditRequest {
+    let input = CallInput::Parts(vec![InputPart::cached(shared)]);
+    let context = match base_scope.as_option() {
+        Some(scope) => turn.snapshot_with_base_scope(lane, history, scope, input),
+        None => turn.snapshot(lane, history, input),
+    };
     AuditRequest {
         task,
         instructions: render_player_character(instructions, &turn.context.session.player_character),
-        context: turn.snapshot(
-            lane,
-            history,
-            CallInput::Parts(vec![InputPart::cached(shared)]),
-        ),
+        context,
     }
 }
 fn candidate_input(turn: &TurnContext<'_>, world: &str, draft: &CheckedTurnDraft) -> String {
@@ -168,8 +188,10 @@ mod tests {
             id: AuditId::new("arbitrary-name").unwrap(),
             task: AuditTask::Continuity,
             instructions: "for {{PLAYER_CHARACTER}}".into(),
+            task_instructions: String::new(),
             history: HistorySelection::Recent { turns: 1 },
             world: AuditWorldMode::Review,
+            ephemeral_base_scope: EphemeralBaseScope::None,
         };
         let request = audit_request(
             &config,
@@ -225,7 +247,9 @@ mod tests {
             .unwrap();
         let config = SingleReviewConfig {
             instructions: "check".into(),
+            task_instructions: String::new(),
             history: HistorySelection::Recent { turns: 1 },
+            ephemeral_base_scope: EphemeralBaseScope::None,
         };
         let request = continuity_request(
             &config,

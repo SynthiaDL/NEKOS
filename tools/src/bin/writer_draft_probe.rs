@@ -214,6 +214,7 @@ async fn main() -> nekos::Result<()> {
             let logical = LogicalContext {
                 input_binding: InputBinding::Whole,
                 kind: ContextKind::History,
+                base_scope: None,
                 authority: Some(Authority {
                     session_id: context.session.id.clone(),
                     lane: format!("writer:{variant}{name}{run}"),

@@ -124,19 +124,27 @@ pub(crate) async fn verify<R: StructuredClient>(
         turn.input,
         &world_context.review_world_input,
     );
-    let context = turn.snapshot(
-        "verification",
-        config.history,
-        CallInput::Parts(vec![
-            InputPart::cached(shared),
-            InputPart::text(verification_input(
-                &state.verification(),
-                original,
-                state.candidate(original),
-                revised,
-            )),
-        ]),
+    let mut verification_tail = verification_input(
+        &state.verification(),
+        original,
+        state.candidate(original),
+        revised,
     );
+    if !config.task_instructions.trim().is_empty() {
+        verification_tail.push_str("\n\n");
+        verification_tail.push_str(&crate::components::prompt::render_player_character(
+            &config.task_instructions,
+            &turn.context.session.player_character,
+        ));
+    }
+    let input = CallInput::Parts(vec![
+        InputPart::cached(shared),
+        InputPart::text(verification_tail),
+    ]);
+    let context = match config.ephemeral_base_scope.as_option() {
+        Some(scope) => turn.snapshot_with_base_scope("verification", config.history, scope, input),
+        None => turn.snapshot("verification", config.history, input),
+    };
     checked_verification(
         client,
         world_context.proposals(),

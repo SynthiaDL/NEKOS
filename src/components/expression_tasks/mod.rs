@@ -112,11 +112,6 @@ fn request(
     expected: BTreeMap<String, BTreeSet<String>>,
     target: RequestTarget,
 ) -> Result<Request> {
-    let speech = policy::speech(
-        &task.ruleset,
-        narrative,
-        &scope.context.session.player_character,
-    );
     #[derive(serde::Serialize)]
     struct RuleDefinition<'a> {
         id: &'a str,
@@ -148,6 +143,11 @@ fn request(
         data: &'a TaskData<'a>,
         classify: &'a BTreeMap<String, BTreeSet<String>>,
     }
+    let speech = policy::speech(
+        &task.ruleset,
+        narrative,
+        &scope.context.session.player_character,
+    );
     let definitions: Vec<_> = task
         .ruleset
         .rules
@@ -215,6 +215,7 @@ fn request(
             ids,
         )),
         kind: ContextKind::Snapshot,
+        base_scope: None,
         input_binding: InputBinding::Whole,
         fixed: vec![],
         history: Vec::<ModelContent>::new(),

@@ -10,7 +10,7 @@
 
 当配置、上下文或原生历史不兼容时，必须重建会话；调用失败或取消后的残缺输出不可继续复用。会话状态在运行时使用 `ConversationState` 枚举，在存储边界保留 `clean`/`pending`/`in_flight`/`stale` 编码，遇到未知状态直接拒绝。仅当明确确认会话不存在且尚未发送本次输入时才允许重建一次；模型已接收输入后的不确定失败不自动重放。不同 lane 相互独立，单个 lane 的失败清理不影响其他活跃 lane。
 
-整轮 attempt 由 `SessionReuseCleanupGuard` 提供取消时的清理保护。Workflow 显式通知提交结果：本轮提交成功时传入 turn ID，失败或复用已有结果时传入 `None`。通过 `guard.finish(...).await` 消费守卫并等待各 Runtime 收尾后解除清理保护；通知失败仅记录警告，未完成的 `pending` 上下文会在下次调用时重建。若未调用 `finish` 或在等待收尾期间被取消，`Drop` 会在运行时仍可用时启动后台失效清理。
+整轮 attempt 由 `SessionReuseCleanupGuard` 提供取消时的清理保护。Workflow 显式通知提交结果：本轮提交成功时传入 turn ID，失败或复用已有结果时传入 `None`。对于 `ContextKind::History` lane，Workflow 可在提交收尾时通过 `HistoryLaneOutcome` 显式声明后续复用策略：未触发修订的常规回合通过 `Reconcile` 将持久会话的期望历史摘要对齐到精简后的已提交历史（下轮由 CLI 后端按增量协议同步，不触发全量 spill）；触发修订的回合通过 `Invalidate` 立即将物理会话标为 `stale` 并关闭句柄，确保被审稿打回的初稿不残留在后续物理会话中。通过 `guard.finish(...).await`（或 `finish_with_history(...).await`）消费守卫并等待各 Runtime 收尾后解除清理保护；通知失败仅记录警告，未完成的 `pending` 上下文会在下次调用时重建。若未调用 `finish` 或在等待收尾期间被取消，`Drop` 会在运行时仍可用时启动后台失效清理。
 
 可复用 `Snapshot` 的输入阈值在发送前检查，计算方式为：上次物理输入量加上本次完整快照的预计追加量。追加量取“历史增长估计”与“当前冷请求估计”的较大值（后者按首轮实测输入 tokens 与字符数的比例估算当前请求，包含固定指令，因此较为保守）。这样在首轮之后增长样本仍为零、或当前快照突然增大时，不会仅因上次输入低于阈值而继续复用。`History` 仍按已有增长估计判断；基于缓存成本的会话轮换公式在首轮 `Snapshot` 尚无观测增长时按本次载荷（不含固定指令）字符占比估算单轮增量，当最优复用方案相比每次重建的净省幅低于 `10%` 时返回周期 `1`（直接重建，避免长历史快照为极微弱省幅把上下文翻倍）。该估算不做精确分词，也不截断权威输入。离线回归测试覆盖第二次快照达到阈值、低于阈值继续复用以及快照增大后重建三种场景。
 
@@ -49,6 +49,16 @@ Claude 与 Antigravity 的工作目录通过共享所有权管理，直到最后
 Codex 专用推理进程在启动参数和 thread 配置中均显式设置 `skills.bundled.enabled=false`，同时在 thread 中禁止 skill 指令注入。启动参数必须在 `initialize` 之前生效，以防多个功能进程及其他 Codex 版本并发刷新共享的 `CODEX_HOME/skills/.system` 缓存。该策略应用于专属 `CODEX_HOME` 内的推理进程，与个人 Codex 状态隔离，各功能仍使用独立的模型与推理设置。
 
 Codex app-server 在 `initialize` 响应和 `initialized` 通知完成后才向并发调用公开进程。初始化失败或取消会释放尚未公开的进程，后续调用可重新初始化。最后一个进程持有者释放时终止 reader 与子进程；若运行时仍可执行任务，则等待并回收子进程。
+
+### Codex `ephemeral fork` 共享基线线程与设计取舍
+
+对于长历史 `Snapshot` 审校（在 `review.toml` 中显式配置 `ephemeral_base_scope` 与 `task_instructions_files`），`codex-app-server` 支持按 `(session_id, base_scope, instructions 指纹, schema 指纹)` 维护共享 `base thread`，并在每次调用时通过 `thread/fork`（`ephemeral: true`、`excludeTurns: true`、`config: zero_tool_config()`）派生用完即弃的短命会话，仅发送本轮动态输入与专项规则：
+
+- **为何使用轻量 `turn/start` ACK 同步 `base thread`，而非 `thread/inject_items`**：在 `codex-cli 0.171.0` (`gpt-6.1-sol`) 133k+ 真实长历史实测中，`thread/inject_items` 注入的历史在 fork 尾部换用不同专项规则时服务端历史缓存命中率为 `0%`（仅命中 `baseInstructions`）；而通过常规 `turn/start` 轻量 ACK（`effort = "low"`）增量同步 `base thread` 后，同轮不同专项 fork 与跨轮 `+1 turn` 增量同步均稳定达到 **97%–99.8%** 历史缓存命中，且不向 `base thread` 污染任何审校结论或旧初稿。
+- **为何按 `outputSchema` 分组维护独立 `base thread`，而非合并 `AuditWire` 与 `ContinuityAuditWire`**：上游服务端在切换 `outputSchema` 时会打断前缀缓存，但 `AuditWire`（3 字段，不含 `elapsed_minutes`）与 `ContinuityAuditWire`（4 字段，必填 `elapsed_minutes`）各自表达了明确的任务输出契约。通过在 `inference` 层将 `schema` 指纹纳入 `base thread` 作用域键，既守住了“非连续性审校不暴露 `elapsed_minutes`”的业务边界，又让同 schema 审校（`provenance_authority` + `interaction_continuity` + `verification` 共享 `AuditWire`，其中 `verification` 在解码边界将 `requires_revision` 映射为 `passed = !requires_revision`；`continuity_reality` + `revision_continuity` 共享 `ContinuityAuditWire`）各自自动共享热基线线程。
+- 同一基线从读取持久记录、同步历史到收到 `thread/fork` 返回的子线程 ID，全程持有独占锁。子线程开始推理前释放锁，因此下一项审校可以推进基线。文件数据库在数据库旁为每个基线键保留一个空的 `.base-<指纹>.lock` 文件，各进程对同一文件取得操作系统锁。进程退出时系统释放锁，运行期间须保留锁文件。内存数据库只需进程内互斥。
+- 同步进行中取消或超时时，同步任务持锁收尾。若 `thread/start` 已发出，任务先接收返回的句柄，再归档并将记录标为 `Stale`。清理完成后其他调用才能使用该基线键。若进程被强制终止，后续调用按当前历史重建遗留的 `InFlight` 记录。
+- 失败、取消或分支切换时：单次 fork 取消不影响已提交的 `base thread`（`attempt_id = None`）；若 `context_revision` 或历史前缀指纹变化，或重启后 `resume` 丢失会话，自动按当前权威历史冷重建一次 `base thread`。其他不支持 `ephemeral fork` 的后端自动忽略 `base_scope`，退回常规快照路径。
 
 ### Claude Code
 

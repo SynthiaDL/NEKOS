@@ -55,19 +55,67 @@ impl AuditWorldMode {
         }
     }
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EphemeralBaseScope {
+    None,
+    Shared(String),
+}
+impl EphemeralBaseScope {
+    pub fn as_option(&self) -> Option<&str> {
+        match self {
+            Self::None => None,
+            Self::Shared(scope) => Some(scope.as_str()),
+        }
+    }
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::None => "none",
+            Self::Shared(scope) => scope.as_str(),
+        }
+    }
+}
+impl serde::Serialize for EphemeralBaseScope {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+impl<'de> serde::Deserialize<'de> for EphemeralBaseScope {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        if raw == "none" {
+            return Ok(Self::None);
+        }
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed != raw {
+            return Err(serde::de::Error::custom(
+                "ephemeral_base_scope must be \"none\" or a non-empty trimmed scope name",
+            ));
+        }
+        Ok(Self::Shared(raw))
+    }
+}
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuditConfig {
     pub id: AuditId,
     pub task: AuditTask,
     pub instructions: String,
+    pub task_instructions: String,
     pub history: HistorySelection,
     pub world: AuditWorldMode,
+    pub ephemeral_base_scope: EphemeralBaseScope,
 }
 #[derive(Debug, Clone)]
 pub struct SingleReviewConfig {
     pub instructions: String,
+    pub task_instructions: String,
     pub history: HistorySelection,
+    pub ephemeral_base_scope: EphemeralBaseScope,
 }
 pub type VerificationConfig = SingleReviewConfig;
 impl ReviewConfig {

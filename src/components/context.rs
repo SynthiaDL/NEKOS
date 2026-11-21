@@ -46,8 +46,32 @@ impl<'a> TurnContext<'a> {
                 history,
             )),
             kind: ContextKind::Snapshot,
+            base_scope: None,
             fixed: vec![ModelContent::user_text(context_cache_prefix(self.context))],
             history: vec![ModelContent::user_text(history.render(self.context))],
+            input,
+        }
+    }
+    pub fn snapshot_with_base_scope(
+        &self,
+        lane: &str,
+        history: HistorySelection,
+        base_scope: &str,
+        input: CallInput,
+    ) -> LogicalContext {
+        LogicalContext {
+            input_binding: nekos_inference::InputBinding::Whole,
+            authority: Some(logical_authority(
+                self.context,
+                self.attempt_id,
+                self.request_id,
+                lane,
+                history,
+            )),
+            kind: ContextKind::Snapshot,
+            base_scope: Some(base_scope.to_owned()),
+            fixed: vec![ModelContent::user_text(context_cache_prefix(self.context))],
+            history: history.render_items(self.context),
             input,
         }
     }
@@ -246,6 +270,33 @@ impl HistorySelection {
             Self::Recent { turns } => {
                 crate::components::context::recent_transcript_input(context, turns)
             }
+        }
+    }
+    pub fn render_items(
+        self,
+        context: &crate::components::context::StoryContext,
+    ) -> Vec<ModelContent> {
+        match self {
+            Self::Full => {
+                if context.transcript.is_empty() {
+                    return vec![ModelContent::user_text("## 对话记录\n\n（无）\n")];
+                }
+                context
+                    .transcript
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, entry)| {
+                        let header = if idx == 0 { "## 对话记录\n" } else { "" };
+                        ModelContent::user_text(format!(
+                            "{header}\n### 时间：{}\n\n用户：\n{}\n\n场景：\n{}\n",
+                            entry.turn.end_time, entry.turn.user_input, entry.narrative
+                        ))
+                    })
+                    .collect()
+            }
+            Self::Recent { turns } => vec![ModelContent::user_text(
+                crate::components::context::recent_transcript_input(context, turns),
+            )],
         }
     }
 }

@@ -470,6 +470,35 @@ impl CodexTransport {
             .await
             .map(|_| ())
     }
+    pub(crate) async fn fork_ephemeral_conversation(
+        &self,
+        base_id: &str,
+        instructions: &str,
+        developer: &str,
+        cwd: &std::path::Path,
+    ) -> Result<String> {
+        let result = self
+            .rpc
+            .request(
+                "thread/fork",
+                json!({
+                    "threadId": base_id,
+                    "ephemeral": true,
+                    "excludeTurns": true,
+                    "model": self.model,
+                    "cwd": cwd,
+                    "approvalPolicy": "never",
+                    "sandbox": "danger-full-access",
+                    "baseInstructions": instructions,
+                    "developerInstructions": developer,
+                    "config": zero_tool_config()
+                }),
+            )
+            .await?;
+        find_string(&result, &["thread", "id"])
+            .or_else(|| find_string(&result, &["threadId"]))
+            .ok_or_else(|| Error::AppServer("thread/fork returned no thread id".into()))
+    }
 
     pub(crate) async fn run_turn<T: DeserializeOwned>(
         &self,
@@ -500,14 +529,8 @@ impl CodexTransport {
             turn_id: turn_id.clone(),
             active: true,
         };
-        let result = Self::read_turn(
-            events,
-            thread_id,
-            &turn_id,
-            self.turn_timeout,
-            USAGE_GRACE,
-        )
-        .await;
+        let result =
+            Self::read_turn(events, thread_id, &turn_id, self.turn_timeout, USAGE_GRACE).await;
         if result.is_ok() {
             interrupt_guard.active = false;
         }
@@ -765,6 +788,111 @@ impl crate::Backend for CodexTransport {
     fn close<'a>(&'a self, handle: &'a str) -> crate::BackendFuture<'a, ()> {
         Box::pin(self.archive_conversation(handle))
     }
+    fn supports_ephemeral_fork(&self) -> bool {
+        true
+    }
+    fn sync_base_thread<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        handle: Option<&'a str>,
+        delta_text: &'a str,
+        events: &'a dyn crate::SessionEvents,
+    ) -> crate::BackendFuture<'a, String> {
+        let request = request.request();
+        Box::pin(async move {
+            self.rpc.binary.check_identity()?;
+            crate::backends::cli::validate_options(&request.options, "codex-app-server")?;
+            let _ = self.ensure_version_probed().await;
+            let thread = if let Some(h) = handle {
+                self.resume_conversation(h).await?;
+                h.to_owned()
+            } else {
+                let h = self
+                    .start_conversation(
+                        &request.instructions,
+                        "Return only the structured result. No tools.",
+                        &self.cwd,
+                    )
+                    .await?;
+                events.initialized(&h).await?;
+                h
+            };
+            let mut schema = request.schema.clone();
+            crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
+            let _ = bounded(
+                "base thread sync",
+                self.call_timeout(),
+                self.run_turn::<Value>(&thread, delta_text, schema, "low"),
+            )
+            .await?;
+            Ok(thread)
+        })
+    }
+    fn create_ephemeral_fork<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        base_handle: &'a str,
+    ) -> crate::BackendFuture<'a, String> {
+        Box::pin(async move {
+            self.rpc.binary.check_identity()?;
+            crate::backends::cli::validate_options(&request.request().options, "codex-app-server")?;
+            self.fork_ephemeral_conversation(
+                base_handle,
+                &request.request().instructions,
+                "Return only the structured result. No tools.",
+                &self.cwd,
+            )
+            .await
+        })
+    }
+    fn generate_ephemeral_fork<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        fork_id: &'a str,
+        tail_input: &'a str,
+    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
+        let request = request.request();
+        Box::pin(async move {
+            let cli_version = self.ensure_version_probed().await.version_string();
+            let started = Instant::now();
+            let mut schema = request.schema.clone();
+            crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
+            let (value, usage, _) = bounded(
+                "ephemeral fork inference",
+                self.call_timeout(),
+                self.run_turn::<Value>(
+                    fork_id,
+                    tail_input,
+                    schema,
+                    request
+                        .options
+                        .reasoning_effort
+                        .as_deref()
+                        .unwrap_or(&self.effort),
+                ),
+            )
+            .await?;
+            Ok(crate::BackendResponse {
+                physical_input_tokens: None,
+                output: ModelOutput {
+                    value,
+                    usage,
+                    metrics: ModelMetrics {
+                        duration_ms: super::elapsed_ms(started),
+                        request_attempts: 1,
+                        retry_wait_ms: 0,
+                        cli_version,
+                        instructions_bytes: Some(request.instructions.len() as u64),
+                        session_reused: Some(true),
+                    },
+                    input: None,
+                    context: (),
+                },
+                response: None,
+                handle: None,
+            })
+        })
+    }
 }
 
 fn event_matches_turn(params: &Value, turn_id: &str) -> bool {
@@ -950,7 +1078,10 @@ mod tests {
         }))
         .unwrap();
         tx.send(json!({"method":"item/completed","params":{"turnId":"t","item":{"type":"agentMessage","text":"{\"ok\":true}"}}})).unwrap();
-        tx.send(json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}})).unwrap();
+        tx.send(
+            json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}}),
+        )
+        .unwrap();
         tx.send(json!({"method":"thread/tokenUsage/updated","params":{"turnId":"t","tokenUsage":{"last":{"inputTokens":10,"outputTokens":3}}}})).unwrap();
         let (value, _, id) = CodexTransport::read_turn::<Value>(
             rx,

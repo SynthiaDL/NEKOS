@@ -26,7 +26,7 @@ Planning 向本功能提供只读业务投影，明确区分当前选中方向�
 
 最终反馈通过 `editable_scope` 区分本轮演法、未发生 opening 与已提交活动的本轮续写：`rewrite_realization`、`revise_uncommitted_opening` 和 `continue_committed_event_only`。反馈仅指出重复结构与修改权限，不提供替代台词、道具或事件。
 
-[Revision Writer](../../prompts/nekopara-revision-writer.md) 可更换演法或直接省略冗余片段并清理仅依赖被删起因的后续回应（替换道具而重演同一套辩解结构不构成有效改写）。改写仍遵守 `realization` 的规模、对象和场合约束：`single_beat` 当拍收束，`strong_coupling` 仅在当前共同步骤内表达，不新增未来交换、支线、待办或承诺，不虚构已完成的前情或转移人物行动归属。
+[Revision Writer](../../prompts/nekopara-revision-turn-reminder.md) 可更换演法或直接省略冗余片段并清理仅依赖被删起因的后续回应（替换道具而重演同一套辩解结构不构成有效改写）。改写仍遵守 `realization` 的规模、对象和场合约束：`single_beat` 当拍收束，`strong_coupling` 仅在当前共同步骤内表达，不新增未来交换、支线、待办或承诺，不虚构已完成的前情或转移人物行动归属。
 
 Review 将反馈作为 `AuthorizedAdjustment` 合并进返修流程，是否返修由本轮全部 Finding 合并决定（无其他修复且重复反馈为空时保留初稿）；不增加原有 Writer 业务返修预算。返修后不再重跑重复修正器，由既有 `verification` 与 `continuity` 检查后决定是否接受修订稿。
 

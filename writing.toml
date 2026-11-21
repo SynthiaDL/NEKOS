@@ -10,4 +10,4 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/neko
 turn_reminder_file = "prompts/nekopara-revision-turn-reminder.md"
 thinking_enabled = true
 retain_attempt_thought_signatures = true
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-revision-writer.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-background-writer.md"]

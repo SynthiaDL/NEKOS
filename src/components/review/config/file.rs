@@ -1,5 +1,8 @@
 //! Review, verification, repetition and expression-task configuration loading.
-use super::{AuditConfig, AuditWorldMode, CheckedReviewConfig, ReviewConfig, SingleReviewConfig};
+use super::{
+    AuditConfig, AuditWorldMode, CheckedReviewConfig, EphemeralBaseScope, ReviewConfig,
+    SingleReviewConfig,
+};
 use crate::components::{
     context::HistorySelection,
     expression_tasks::config::RawTask,
@@ -19,15 +22,19 @@ struct RawAudit {
     id: AuditId,
     task: AuditTask,
     instructions_files: Vec<PathBuf>,
+    task_instructions_files: Vec<PathBuf>,
     history_window: HistorySelection,
     world: AuditWorldMode,
+    ephemeral_base_scope: EphemeralBaseScope,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawSingleReview {
     instructions_files: Vec<PathBuf>,
+    task_instructions_files: Vec<PathBuf>,
     history_window: HistorySelection,
+    ephemeral_base_scope: EphemeralBaseScope,
 }
 
 #[derive(Clone, Deserialize)]
@@ -41,29 +48,40 @@ pub struct ReviewConfigFile {
     revision_continuity: RawSingleReview,
 }
 
+fn optional_instructions(base: &Path, files: &[PathBuf]) -> Result<String> {
+    if files.is_empty() {
+        return Ok(String::new());
+    }
+    instructions(base, files)
+}
+
 fn audit(base: &Path, r: RawAudit) -> Result<AuditConfig> {
     Ok(AuditConfig {
         id: r.id,
         task: r.task,
         instructions: instructions(base, &r.instructions_files)?,
+        task_instructions: optional_instructions(base, &r.task_instructions_files)?,
         history: r.history_window,
         world: r.world,
+        ephemeral_base_scope: r.ephemeral_base_scope,
     })
 }
 
 fn single_review(base: &Path, r: &RawSingleReview) -> Result<SingleReviewConfig> {
     Ok(SingleReviewConfig {
         instructions: instructions(base, &r.instructions_files)?,
+        task_instructions: optional_instructions(base, &r.task_instructions_files)?,
         history: r.history_window,
+        ephemeral_base_scope: r.ephemeral_base_scope.clone(),
     })
 }
 
 impl ReviewConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 6 {
+        if file.version != 7 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported review config version {}; only v6 is supported",
+                "unsupported review config version {}; only v7 is supported",
                 file.version
             )));
         }

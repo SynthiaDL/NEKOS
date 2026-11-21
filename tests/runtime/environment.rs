@@ -146,12 +146,15 @@ impl StructuredClient for EnvRejectReviewClient {
     ) -> Pin<Box<dyn Future<Output = nekos_inference::Result<ModelOutput<Value>>> + Send + '_>>
     {
         Box::pin(async move {
-            if request.schema["properties"].get("passed").is_some() {
-                return Ok(output(serde_json::to_value(VerificationResult {
-                    passed: true,
-                    review: "ok".into(),
-                    proposal_rejections: vec![],
-                })?));
+            if request.name == "verification" {
+                return Ok(output(super::support::review_wire(
+                    &request,
+                    serde_json::to_value(VerificationResult {
+                        passed: true,
+                        review: "ok".into(),
+                        proposal_rejections: vec![],
+                    })?,
+                )));
             }
             let mut count = self.audit_calls.lock().unwrap();
             *count += 1;

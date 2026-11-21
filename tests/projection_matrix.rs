@@ -23,7 +23,7 @@ use nekos::components::{
     review::{
         AuditId,
         client::AuditTask,
-        config::{AuditConfig, AuditWorldMode},
+        config::{AuditConfig, AuditWorldMode, EphemeralBaseScope},
         inputs::{proposal_feedback_input, render_world_input as render_review_world_input},
         requests::{AuditInput, audit_request},
     },
@@ -293,8 +293,10 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             id: AuditId::new("continuity_reality").unwrap(),
             task: AuditTask::Continuity,
             instructions: "check".into(),
+            task_instructions: String::new(),
             history: HistorySelection::Full,
             world: AuditWorldMode::Review,
+            ephemeral_base_scope: EphemeralBaseScope::Shared("review_full".into()),
         },
         AuditInput {
             context: &story,
@@ -315,8 +317,10 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             id: AuditId::new("self_reference").unwrap(),
             task: AuditTask::General,
             instructions: "check".into(),
+            task_instructions: String::new(),
             history: HistorySelection::Recent { turns: 5 },
             world: AuditWorldMode::None,
+            ephemeral_base_scope: EphemeralBaseScope::None,
         },
         AuditInput {
             context: &story,

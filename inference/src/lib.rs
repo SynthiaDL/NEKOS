@@ -24,6 +24,7 @@ pub struct LogicalContext {
     pub input_binding: InputBinding,
     pub authority: Option<Authority>,
     pub kind: ContextKind,
+    pub base_scope: Option<String>,
     pub fixed: Vec<ModelContent>,
     pub history: Vec<ModelContent>,
     pub input: CallInput,
@@ -34,10 +35,16 @@ impl LogicalContext {
             input_binding: InputBinding::Whole,
             authority,
             kind: ContextKind::Snapshot,
+            base_scope: None,
             fixed: vec![],
             history: vec![],
             input,
         }
+    }
+    #[must_use]
+    pub fn with_base_scope(mut self, scope: impl Into<String>) -> Self {
+        self.base_scope = Some(scope.into());
+        self
     }
     /// Components choose these paths; infrastructure only renders the selected pieces.
     pub fn json_snapshot(
@@ -74,6 +81,7 @@ impl LogicalContext {
             input_binding: InputBinding::JsonProjection(bindings),
             authority,
             kind: ContextKind::Snapshot,
+            base_scope: None,
             fixed: render("FIXED REQUEST FIELDS", fixed)?,
             history: render("SELECTED COMMITTED HISTORY", history)?,
             input: serde_json::to_string(&dynamic)?.into(),
@@ -111,6 +119,7 @@ impl LogicalContext {
             protocol: &'static str,
             authority: &'a Option<Authority>,
             kind: ContextKind,
+            base_scope: &'a Option<String>,
             fixed: &'a [ModelContent],
             history: &'a [ModelContent],
             input: &'a CallInput,
@@ -119,6 +128,7 @@ impl LogicalContext {
             protocol: "logical-context-v1",
             authority: &self.authority,
             kind: self.kind,
+            base_scope: &self.base_scope,
             fixed: &self.fixed,
             history: &self.history,
             input: &self.input,
@@ -291,6 +301,48 @@ pub trait Backend: Send + Sync {
     fn supports_sessions(&self) -> bool {
         true
     }
+    fn supports_ephemeral_fork(&self) -> bool {
+        false
+    }
+    fn sync_base_thread<'a>(
+        &'a self,
+        _request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        _handle: Option<&'a str>,
+        _delta_text: &'a str,
+        _events: &'a dyn SessionEvents,
+    ) -> BackendFuture<'a, String> {
+        Box::pin(async {
+            Err(Error::UnsupportedCallOption {
+                backend: self.name().into(),
+                option: "ephemeral base thread".into(),
+            })
+        })
+    }
+    fn create_ephemeral_fork<'a>(
+        &'a self,
+        _request: &'a types::Invocation<types::OptionsChecked>,
+        _base_handle: &'a str,
+    ) -> BackendFuture<'a, String> {
+        Box::pin(async {
+            Err(Error::UnsupportedCallOption {
+                backend: self.name().into(),
+                option: "ephemeral fork".into(),
+            })
+        })
+    }
+    fn generate_ephemeral_fork<'a>(
+        &'a self,
+        _request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        _fork_handle: &'a str,
+        _tail_input: &'a str,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async {
+            Err(Error::UnsupportedCallOption {
+                backend: self.name().into(),
+                option: "ephemeral fork".into(),
+            })
+        })
+    }
     fn explicit_cache(&self) -> Option<&dyn crate::types::ExplicitCache> {
         None
     }
@@ -329,6 +381,24 @@ impl SessionEvents for Events {
     }
 }
 
+struct BaseSyncEvents {
+    inner: Events,
+    initialized: tokio::sync::Notify,
+    interest: tokio::sync::watch::Receiver<()>,
+}
+impl SessionEvents for BaseSyncEvents {
+    fn initialized<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
+        Box::pin(async move {
+            self.inner.initialized(handle).await?;
+            self.initialized.notify_one();
+            if self.interest.has_changed().is_err() {
+                return Err(Error::Incomplete("base synchronization cancelled".into()));
+            }
+            Ok(())
+        })
+    }
+}
+
 struct PreparedSession<'a> {
     record: BackendConversation,
     messages: Vec<&'a ModelContent>,
@@ -346,6 +416,30 @@ pub enum AttemptCompletion<'a> {
     Aborted,
 }
 
+/// Explicit post-commit reconciliation for `ContextKind::History` lanes whose
+/// committed history differs from the transient turn input, or whose attempt
+/// went through revision and must not be reused.
+#[derive(Debug, Clone, Copy)]
+pub enum HistoryLaneOutcome<'a> {
+    /// The committed history for `lane` matches an unrevised turn; update the
+    /// expected history digest to `committed_messages` when `history_count`
+    /// matches, otherwise invalidate the conversation.
+    Reconcile {
+        lane: &'a str,
+        committed_messages: &'a [ModelContent],
+    },
+    /// The attempt's history lane must not be reused (e.g. a draft was
+    /// revised); mark any conversation on `lane` stale and close its handle.
+    Invalidate { lane: &'a str },
+}
+impl HistoryLaneOutcome<'_> {
+    fn lane(&self) -> &str {
+        match self {
+            Self::Reconcile { lane, .. } | Self::Invalidate { lane } => lane,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Runtime {
     owner_id: String,
@@ -354,6 +448,15 @@ pub struct Runtime {
     policy: SessionPolicy,
     identity: String,
 }
+fn render_plain_prefix_messages(messages: &[&ModelContent]) -> String {
+    messages
+        .iter()
+        .flat_map(|m| m.parts.iter())
+        .filter_map(|p| p.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 impl Runtime {
     fn compute_identity(backend: &dyn Backend, policy: &SessionPolicy) -> String {
         #[derive(Serialize)]
@@ -414,7 +517,19 @@ impl Runtime {
         attempt: &str,
         completion: AttemptCompletion<'_>,
     ) -> Result<()> {
-        let records = self.store.backend_conversations_for_attempt(attempt).await?;
+        self.finish_attempt_with_history(attempt, completion, &[])
+            .await
+    }
+    pub async fn finish_attempt_with_history(
+        &self,
+        attempt: &str,
+        completion: AttemptCompletion<'_>,
+        history_outcomes: &[HistoryLaneOutcome<'_>],
+    ) -> Result<()> {
+        let records = self
+            .store
+            .backend_conversations_for_attempt(attempt)
+            .await?;
         for snapshot in records {
             if snapshot.owner_id != self.owner_id || snapshot.backend_identity != self.identity {
                 continue;
@@ -434,9 +549,37 @@ impl Runtime {
             }
             match completion {
                 AttemptCompletion::TurnCommitted(turn) => {
-                    r.state = ConversationState::Clean;
-                    r.authority.parent_turn_id = Some(turn.into());
-                    r.authority.attempt_id = None;
+                    match history_outcomes
+                        .iter()
+                        .find(|outcome| outcome.lane() == r.authority.lane)
+                    {
+                        Some(HistoryLaneOutcome::Invalidate { .. }) => {
+                            r.state = ConversationState::Stale;
+                            if let Some(h) = &r.handle {
+                                let _ = self.backend.close(h).await;
+                            }
+                        }
+                        Some(HistoryLaneOutcome::Reconcile {
+                            committed_messages, ..
+                        }) => {
+                            if r.history_count == committed_messages.len() {
+                                r.history_digest = configuration_fingerprint(committed_messages);
+                                r.state = ConversationState::Clean;
+                                r.authority.parent_turn_id = Some(turn.into());
+                                r.authority.attempt_id = None;
+                            } else {
+                                r.state = ConversationState::Stale;
+                                if let Some(h) = &r.handle {
+                                    let _ = self.backend.close(h).await;
+                                }
+                            }
+                        }
+                        None => {
+                            r.state = ConversationState::Clean;
+                            r.authority.parent_turn_id = Some(turn.into());
+                            r.authority.attempt_id = None;
+                        }
+                    }
                 }
                 AttemptCompletion::ReadOnlyCompleted => {
                     r.state = ConversationState::Clean;
@@ -501,6 +644,16 @@ impl Runtime {
         request: &types::Invocation<types::OptionsChecked>,
         context: &LogicalContext,
     ) -> Result<BackendResponse> {
+        if self.backend.supports_ephemeral_fork()
+            && context.kind == ContextKind::Snapshot
+            && let Some(base_scope) = context.base_scope.as_deref()
+            && context.authority.is_some()
+            && (!context.fixed.is_empty() || !context.history.is_empty())
+        {
+            return self
+                .execute_ephemeral_fork(request, context, base_scope)
+                .await;
+        }
         let PreparedSession {
             mut record,
             messages,
@@ -598,6 +751,201 @@ impl Runtime {
             }
         }
     }
+
+    async fn execute_ephemeral_fork(
+        &self,
+        request: &types::Invocation<types::OptionsChecked>,
+        context: &LogicalContext,
+        base_scope: &str,
+    ) -> Result<BackendResponse> {
+        let scope = context
+            .authority
+            .as_ref()
+            .expect("ephemeral fork requires authority");
+        let req = request.request();
+        let instr_hash = configuration_fingerprint(&req.instructions);
+        let schema_hash = configuration_fingerprint(&req.schema);
+        let base_lane = format!(
+            "base:{base_scope}:{}:{}",
+            &instr_hash[..12.min(instr_hash.len())],
+            &schema_hash[..12.min(schema_hash.len())]
+        );
+        let fingerprint =
+            configuration_fingerprint(&(&req.instructions, &req.schema, self.identity()));
+        let key = serde_json::to_string(&(
+            self.backend.name(),
+            self.backend.model(),
+            &scope.session_id,
+            &base_lane,
+            scope.context_revision,
+            &fingerprint,
+        ))?;
+        let lease = sessions::BaseLease::acquire(&self.store, &scope.session_id, &key).await?;
+        let mut authority = scope.clone();
+        authority.lane = base_lane;
+        authority.attempt_id = None;
+        let messages = context.messages();
+        let mut existing = self.store.backend_conversation(&key).await?;
+        let mut rebuilt = false;
+        let fork = loop {
+            let reusable = existing.as_ref().filter(|r| {
+                r.state == ConversationState::Clean
+                    && r.fingerprint == fingerprint
+                    && r.backend_identity == self.identity
+                    && r.handle.is_some()
+                    && messages
+                        .get(..r.history_count)
+                        .is_some_and(|prefix| configuration_fingerprint(prefix) == r.history_digest)
+            });
+            let base = if let Some(r) = reusable
+                && r.history_count == messages.len()
+            {
+                Ok(r.handle.clone().expect("reusable base has a handle"))
+            } else {
+                if reusable.is_none()
+                    && let Some(old) = &existing
+                    && let Some(handle) = &old.handle
+                {
+                    // Cancellation during archive must never leave a clean pointer
+                    // to a thread the provider may already have retired.
+                    let mut retiring = old.clone();
+                    retiring.state = ConversationState::Stale;
+                    self.save(retiring).await?;
+                    let _ = self.backend.close(handle).await;
+                }
+                let count = reusable.map_or(0, |r| r.history_count);
+                let delta = format!(
+                    "{}\n\n请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要进行实质评审或展开分析。",
+                    render_plain_prefix_messages(&messages[count..])
+                );
+                let record = BackendConversation {
+                    owner_id: self.owner_id.clone(),
+                    invocation_id: uuid::Uuid::now_v7().to_string(),
+                    key: key.clone(),
+                    backend: self.backend.name().into(),
+                    model: self.backend.model().into(),
+                    authority: authority.clone(),
+                    fingerprint: fingerprint.clone(),
+                    backend_identity: self.identity(),
+                    handle: reusable.and_then(|r| r.handle.clone()),
+                    state: ConversationState::InFlight,
+                    history_count: count,
+                    history_digest: reusable.map_or_else(String::new, |r| r.history_digest.clone()),
+                    calls: reusable.map_or(0, |r| r.calls),
+                    seed_chars: reusable
+                        .map_or_else(|| delta.chars().count() as u64, |r| r.seed_chars),
+                    cold_input_tokens: 0,
+                    last_input_tokens: 0,
+                    growth_tokens: 0,
+                };
+                self.sync_ephemeral_base(request, record, delta, &messages, &lease)
+                    .await
+            };
+            let may_rebuild = reusable.is_some() || base.is_ok();
+            let result = match base {
+                Ok(handle) => {
+                    // A sent fork RPC may still snapshot the base after its caller
+                    // is cancelled. Keep the lease until the bounded RPC returns.
+                    let lease = lease.clone();
+                    let backend = self.backend.clone();
+                    let request = request.clone();
+                    tokio::spawn(async move {
+                        let _lease = lease;
+                        backend.create_ephemeral_fork(&request, &handle).await
+                    })
+                    .await?
+                }
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(fork) => break fork,
+                Err(error) if !rebuilt && may_rebuild && self.backend.missing_session(&error) => {
+                    existing = self.store.backend_conversation(&key).await?;
+                    if let Some(r) = &mut existing {
+                        r.state = ConversationState::Stale;
+                    }
+                    rebuilt = true;
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        drop(lease);
+        let mut result = self
+            .backend
+            .generate_ephemeral_fork(request, &fork, &context.input.text())
+            .await?;
+        result.output.metrics.request_attempts += u32::from(rebuilt);
+        if let Err(error) = self.backend.check_configuration() {
+            self.backend.invalidate_configuration().await?;
+            return Err(error);
+        }
+        Ok(result)
+    }
+
+    async fn sync_ephemeral_base(
+        &self,
+        request: &types::Invocation<types::OptionsChecked>,
+        mut record: BackendConversation,
+        delta: String,
+        messages: &[&ModelContent],
+        lease: &Arc<sessions::BaseLease>,
+    ) -> Result<String> {
+        let backend = self.backend.clone();
+        let store = self.store.clone();
+        let lease = lease.clone();
+        let request = request.clone();
+        let count = messages.len();
+        let digest = configuration_fingerprint(messages);
+        let (interest, mut cancelled) = tokio::sync::watch::channel(());
+        // The worker owns both the lease and cleanup. If the caller disappears
+        // during thread/start, first collect the handle from the bounded RPC.
+        let worker = tokio::spawn(async move {
+            let _lease = lease;
+            if cancelled.has_changed().is_err() {
+                return Err(Error::Incomplete("base synchronization cancelled".into()));
+            }
+            store.save_backend_conversation(record.clone()).await?;
+            let events = BaseSyncEvents {
+                inner: Events {
+                    store: Some(store.clone()),
+                    record: Arc::new(Mutex::new(record.clone())),
+                },
+                initialized: tokio::sync::Notify::new(),
+                interest: cancelled.clone(),
+            };
+            let result = tokio::select! {
+                biased;
+                () = async {
+                    if record.handle.is_none() {
+                        events.initialized.notified().await;
+                    }
+                    let _ = cancelled.changed().await;
+                } => Err(Error::Incomplete("base synchronization cancelled".into())),
+                result = backend.sync_base_thread(&request, record.handle.as_deref(), &delta, &events) => result,
+            };
+            if let Ok(handle) = &result {
+                record.handle = Some(handle.clone());
+                record.state = ConversationState::Clean;
+                record.history_count = count;
+                record.history_digest = digest;
+                record.calls = record.calls.saturating_add(1);
+            } else {
+                record = events.inner.record.lock().await.clone();
+                record.state = ConversationState::Stale;
+                if let Some(h) = &record.handle
+                    && backend.close(h).await.is_ok()
+                {
+                    record.handle = None;
+                }
+            }
+            store.save_backend_conversation(record).await?;
+            result
+        });
+        let result = worker.await?;
+        drop(interest);
+        result
+    }
+
     async fn prepare_session<'a>(
         &self,
         request: &types::Invocation<types::OptionsChecked>,
@@ -925,9 +1273,19 @@ impl SessionReuseCleanupGuard {
     /// Finish backend lifecycle notifications before disabling cancellation cleanup.
     /// Notification failures are logged; pending context rebuilds on the next call.
     /// Cancellation while awaiting notifications keeps the drop fallback armed.
-    pub async fn finish(mut self, completion: AttemptCompletion<'_>) {
+    pub async fn finish(self, completion: AttemptCompletion<'_>) {
+        self.finish_with_history(completion, &[]).await;
+    }
+    pub async fn finish_with_history(
+        mut self,
+        completion: AttemptCompletion<'_>,
+        history_outcomes: &[HistoryLaneOutcome<'_>],
+    ) {
         for runtime in &self.runtimes {
-            if let Err(error) = runtime.finish_attempt(&self.attempt, completion).await {
+            if let Err(error) = runtime
+                .finish_attempt_with_history(&self.attempt, completion, history_outcomes)
+                .await
+            {
                 tracing::warn!(error = %format_args!("{error:#}"), attempt = %self.attempt,
                     "backend lifecycle notification failed; next call rebuilds pending context");
             }

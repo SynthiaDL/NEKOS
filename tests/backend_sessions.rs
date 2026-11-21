@@ -574,6 +574,147 @@ async fn codex_marginal_snapshot_rotates_immediately_instead_of_doubling_context
     assert_eq!(second.output.metrics.session_reused, Some(false));
 }
 
+#[tokio::test]
+async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revised() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("workers");
+    let control = ControlSpec {
+        evidence_dir: Some(capture.clone()),
+        ..Default::default()
+    };
+    let storage = Storage::open(dir.path().join("db")).await.unwrap();
+    let (backend, _fixture, _environment) = backend_with_control("agy", &control);
+    let rt = Runtime::new(backend, storage.clone());
+
+    // Exceed Antigravity's 128 KB inline history limit so Turn 1 spills into the agent file.
+    let long_history = "已提交的长对话历史。".repeat(12_000);
+    let fixed = ModelContent::user_text("CANON");
+    let initial_history = vec![ModelContent::model_text(&long_history)];
+
+    let mut turn1 = context("writer");
+    turn1.kind = nekos_inference::ContextKind::History;
+    turn1.authority.as_mut().unwrap().attempt_id = Some("attempt-1".into());
+    turn1.fixed = vec![fixed.clone()];
+    turn1.history = initial_history.clone();
+    turn1.input = "## 当前时间\n2026-09-05\n## 本轮用户输入\n你好\n## 后台\n{transient}".into();
+
+    let first = rt.execute(request(), &turn1).await.unwrap();
+    assert_eq!(first.output.metrics.session_reused, Some(false));
+    let first_response = first.response.clone().unwrap();
+
+    // Unrevised turn commits a compacted user entry; Reconcile aligns the digest.
+    let mut committed_after_t1 = vec![fixed.clone()];
+    committed_after_t1.extend(initial_history.clone());
+    committed_after_t1.push(ModelContent::user_text("## 已提交回合\n\n### 用户输入\n\n你好"));
+    committed_after_t1.push(first_response.clone());
+    rt.finish_attempt_with_history(
+        "attempt-1",
+        nekos_inference::AttemptCompletion::TurnCommitted("turn-1"),
+        &[nekos_inference::HistoryLaneOutcome::Reconcile {
+            lane: "writer",
+            committed_messages: &committed_after_t1,
+        }],
+    )
+    .await
+    .unwrap();
+
+    // Turn 2 must reuse the live worker & conversation via incremental sync without spilling again.
+    let mut turn2 = context("writer");
+    turn2.kind = nekos_inference::ContextKind::History;
+    {
+        let auth = turn2.authority.as_mut().unwrap();
+        auth.parent_turn_id = Some("turn-1".into());
+        auth.attempt_id = Some("attempt-2".into());
+        auth.request_id = "request-2".into();
+    }
+    turn2.fixed = vec![fixed.clone()];
+    turn2.history = committed_after_t1[1..].to_vec();
+    turn2.input = "## 当前时间\n2026-09-05\n## 本轮用户输入\n继续".into();
+
+    let second = rt.execute(request(), &turn2).await.unwrap();
+    assert_eq!(
+        first.handle, second.handle,
+        "unrevised writer turn must reuse the same Antigravity conversation"
+    );
+    assert_eq!(second.output.metrics.session_reused, Some(true));
+
+    // Turn 2 triggers revision: Invalidate marks the writer handle stale and closes the worker.
+    rt.finish_attempt_with_history(
+        "attempt-2",
+        nekos_inference::AttemptCompletion::TurnCommitted("turn-2"),
+        &[nekos_inference::HistoryLaneOutcome::Invalidate { lane: "writer" }],
+    )
+    .await
+    .unwrap();
+    let rows = storage
+        .backend_conversations_for_session("business-one")
+        .await
+        .unwrap();
+    assert!(
+        rows.iter()
+            .all(|r| r.state == nekos_inference::ConversationState::Stale),
+        "revised writer turn must invalidate the physical conversation"
+    );
+
+    // Turn 3 must cold-rebuild a fresh worker & conversation with no rejected draft retained.
+    let mut turn3 = context("writer");
+    turn3.kind = nekos_inference::ContextKind::History;
+    {
+        let auth = turn3.authority.as_mut().unwrap();
+        auth.parent_turn_id = Some("turn-2".into());
+        auth.attempt_id = Some("attempt-3".into());
+        auth.request_id = "request-3".into();
+    }
+    turn3.fixed = vec![fixed];
+    turn3.history = committed_after_t1[1..].to_vec();
+    turn3.history.push(ModelContent::user_text("## 已提交回合\n\n### 用户输入\n\n继续"));
+    turn3.history.push(ModelContent::model_text("{\"greeting\":\"revised\"}"));
+    turn3.input = "## 当前时间\n2026-09-05\n## 本轮用户输入\n第三轮".into();
+
+    let third = rt.execute(request(), &turn3).await.unwrap();
+    assert_ne!(
+        second.handle, third.handle,
+        "turn after revision must start a fresh Antigravity conversation"
+    );
+    assert_eq!(third.output.metrics.session_reused, Some(false));
+
+    let mut calls: Vec<serde_json::Value> = std::fs::read_dir(&capture)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            (
+                path.file_name().unwrap().to_os_string(),
+                serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&path).unwrap())
+                    .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(calls.len(), 3);
+    calls.sort_by_key(|v| {
+        let input = v["input"].as_str().unwrap();
+        u8::from(input.contains("第三轮")) * 2 + u8::from(input.contains("继续"))
+    });
+    assert_eq!(
+        calls[0]["pid"], calls[1]["pid"],
+        "unrevised Turn 2 must reuse Turn 1's live Antigravity worker process"
+    );
+    assert!(
+        calls[1]["input"]
+            .as_str()
+            .unwrap()
+            .contains("retain_messages=2 discard_messages=2 append_messages=2"),
+        "Turn 2 must send incremental sync replacing only the compacted turn: {}",
+        calls[1]["input"]
+    );
+    assert_ne!(
+        calls[1]["pid"], calls[2]["pid"],
+        "Turn 3 after revision invalidation must spawn a fresh worker process"
+    );
+}
+
 fn insert_old_thread(path: &std::path::Path, session: &str, handle: &str) {
     let db = tokio_rusqlite::rusqlite::Connection::open(path).unwrap();
     db.execute("INSERT INTO corrector_threads(session_id,lane,thread_id,fingerprint,full_context) VALUES(?1,'audit',?2,'old',1)", [session,handle]).unwrap();

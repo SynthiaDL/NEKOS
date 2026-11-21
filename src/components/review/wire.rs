@@ -16,13 +16,6 @@ pub(crate) struct ContinuityAuditWire {
     pub review: String,
     pub elapsed_minutes: u32,
 }
-#[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-pub(crate) struct VerificationWire {
-    #[serde(default)]
-    pub proposal_rejections: Vec<crate::components::planning::proposals::ProposalRejection>,
-    pub passed: bool,
-    pub review: String,
-}
 impl From<AuditWire> for crate::components::review::types::AuditResult {
     fn from(value: AuditWire) -> Self {
         Self {
@@ -43,11 +36,11 @@ impl From<ContinuityAuditWire> for crate::components::review::types::AuditResult
         }
     }
 }
-impl From<VerificationWire> for crate::components::review::types::VerificationResult {
-    fn from(value: VerificationWire) -> Self {
+impl From<AuditWire> for crate::components::review::types::VerificationResult {
+    fn from(value: AuditWire) -> Self {
         Self {
             proposal_rejections: value.proposal_rejections,
-            passed: value.passed,
+            passed: !value.requires_revision,
             review: value.review,
         }
     }
@@ -61,9 +54,10 @@ mod proposal_tests {
         let audit: super::AuditWire = serde_json::from_value(serde_json::json!({"requires_revision":true,"review":"repair", "proposal_rejections":[rejection]})).unwrap();
         let audit: crate::components::review::types::AuditResult = audit.into();
         assert_eq!(audit.proposal_rejections.len(), 1);
-        let verification: super::VerificationWire = serde_json::from_value(serde_json::json!({"passed":false,"review":"repair", "proposal_rejections":[rejection]})).unwrap();
+        let verification: super::AuditWire = serde_json::from_value(serde_json::json!({"requires_revision":true,"review":"repair", "proposal_rejections":[rejection]})).unwrap();
         let verification: crate::components::review::types::VerificationResult =
             verification.into();
+        assert!(!verification.passed);
         assert_eq!(audit.proposal_rejections, verification.proposal_rejections);
     }
 }

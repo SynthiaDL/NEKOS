@@ -56,7 +56,7 @@ impl Drop for WorkingDirectory {
             for attempt in 0..MAX_ATTEMPTS {
                 let mut entries = directories().blocking_lock();
                 // A new owner may have acquired this path while this job was queued.
-                if !entries.get(&path).is_some_and(|(owner, _)| *owner == id) {
+                if entries.get(&path).is_none_or(|(owner, _)| *owner != id) {
                     return;
                 }
                 match std::fs::remove_dir_all(&path) {
@@ -427,6 +427,7 @@ mod tests {
             input_binding: InputBinding::Whole,
             authority: None,
             kind: ContextKind::Snapshot,
+            base_scope: None,
             fixed: vec![ModelContent::model_text("native fixed reference")],
             history: vec![ModelContent::user_text("committed history")],
             input: "current input".into(),

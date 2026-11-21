@@ -142,7 +142,7 @@ Options 是独立的按需辅助组件，由 workflow 调度并记录只读生�
 
 `ModelOutput` 区分值、usage、metrics 与附加上下文，原生模型响应通过可选 `ModelContent` 保留，供需要签名或原生消息历史的组件使用。Writer 选择完整的已提交逻辑历史，`native_history` 处理原生字段与跨 attempt 签名，通用 inference 管理物理会话。
 
-`StructuredClient` 的结构化调用与 `Runtime` 执行入口按值接收请求；选项包装器修改自身持有的请求，执行边界构造不可变的 `Invocation`，transport 借用该 `Invocation`。通用 `execute_typed` 在客户端返回后检查输出并解码。Writer、Review、ExpressionTasks 各自拥有请求构造与解码入口，直接接收通用 `StructuredClient`。Review 由显式 `AuditTask` 选择对应 wire schema 与结果解码：普通与人物审校使用 `AuditWire`，连续性审校使用 `ContinuityAuditWire`（额外要求非空 `u32` 分钟数，缺失、`null`、负数及超范围均拒绝），终验使用 `VerificationWire`（以 `passed` 表达结论）。`tools` 中的 claim ledger 扩展复用生产 `audit_schema(task)` 与 `decode_audit(task, value)`。
+`StructuredClient` 的结构化调用与 `Runtime` 执行入口按值接收请求；选项包装器修改自身持有的请求，执行边界构造不可变的 `Invocation`，transport 借用该 `Invocation`。通用 `execute_typed` 在客户端返回后检查输出并解码。Writer、Review、ExpressionTasks 各自拥有请求构造与解码入口，直接接收通用 `StructuredClient`。Review 由显式 `AuditTask` 选择对应 wire schema 与结果解码：普通与人物审校使用 `AuditWire`，连续性审校使用 `ContinuityAuditWire`（额外要求非空 `u32` 分钟数，缺失、`null`、负数及超范围均拒绝），终验复用 `AuditWire` 并在解码边界将 `requires_revision` 映射为 `VerificationResult.passed`（`!requires_revision`），从而与同构审校共享输出 schema 前缀缓存。`tools` 中的 claim ledger 扩展复用生产 `audit_schema(task)` 与 `decode_audit(task, value)`。
 
 Provider 缓存机制由 inference 维护。各任务按业务契约选择输出 schema；schema、指令或 lane 变化均可能影响缓存命中。
 

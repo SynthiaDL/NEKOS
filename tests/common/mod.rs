@@ -298,7 +298,7 @@ impl nekos_inference::types::StructuredClient for UnconstrainedInput {
             Ok(nekos_inference::types::ModelOutput {
                 value: serde_json::json!({"required_actors":[], "rejected_hook_ids":[], "events_block_new_reason":null, "relationships_block_new_reason":null}),
                 usage: nekos_contracts::Usage::ZERO,
-                metrics: Default::default(),
+                metrics: nekos_inference::types::ModelMetrics::default(),
                 input: None,
                 context: (),
             })
@@ -349,7 +349,7 @@ pub struct CliEnvironmentFixture {
 }
 #[allow(dead_code)]
 impl CliEnvironmentFixture {
-    pub fn new(binary: String, backend: &str) -> Self {
+    pub fn new(binary: impl AsRef<str>, backend: &str) -> Self {
         use nekos_inference::backends::environment::CliEnvironment;
         let root = tempfile::tempdir().unwrap();
         let prepared = CliEnvironment {
@@ -358,7 +358,7 @@ impl CliEnvironmentFixture {
             execution_path: vec!["/usr/bin".into(), "/bin".into()],
             allowed_exceptions: vec![],
         }
-        .prepare(&binary, backend)
+        .prepare(binary.as_ref(), backend)
         .unwrap();
         Self {
             _root: root,

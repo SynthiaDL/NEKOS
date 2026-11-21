@@ -20,9 +20,11 @@
 
 两个固定表达入口已替换为可配置任务实例（旧 `runtime v4` / `review v2` 无法加载）：runtime 删除 `expression_frequency` 与 `expression_style`，新增独立的 `expression_tasks.<id>` 模型绑定；review 删除旧频率/风格及 recognition 段，新增 `[[expression_tasks]]`。字段、回合统计、组规则、缓存与初始参数见[表达控制](../behavior/expression-controls.md)。禁用状态下仍校验规则资源与 Writer 模型匹配，但不准备模型客户端。
 
-## 审校世界状态开关：review v5 → v6
+## 审校世界状态开关与共享基线作用域：review v5 → v6 → v7
 
-`review v5 → v6`：为每项 `[[audits]]` 新增必填字段 `world`（`"none"` 或 `"review"`），用于显式控制该审校是否接收世界状态与提案目录（旧 `review v5` 会直接报错）。
+`review v5 → v6`：为每项 `[[audits]]` 新增必填字段 `world`（`"none"` 或 `"review"`），用于显式控制该审校是否接收世界状态与提案目录。
+
+`review v6 → v7`：为 `[verification]`、`[revision_continuity]` 与每项 `[[audits]]` 新增必填字段 `task_instructions_files`（列表，无独立尾部任务指令时写 `[]`）与 `ephemeral_base_scope`（`"none"` 或共享基线作用域名，如 `"review_full"`），用于在支持 `ephemeral fork` 的后端上共享长历史前缀并保持各任务配置独立（旧 `review v6` 会直接报错）。
 
 ## 后续功能演进
 

@@ -247,7 +247,7 @@ impl AttemptKind {
             ))),
         }
     }
-    fn validate(&self, status: &AttemptStatus, linked_turn_id: Option<&str>) -> Result<()> {
+    fn validate(self, status: &AttemptStatus, linked_turn_id: Option<&str>) -> Result<()> {
         match (self, status, linked_turn_id) {
             (
                 Self::Turn,

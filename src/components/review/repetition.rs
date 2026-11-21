@@ -83,16 +83,6 @@ pub fn prepare(
     config: &RepetitionConfig,
     input: &RepetitionInput<'_>,
 ) -> Result<RepetitionRequest> {
-    let player = input.context.session.player_character.trim();
-    let actors: Vec<String> = config
-        .actors
-        .iter()
-        .filter(|actor| actor.as_str() != player)
-        .cloned()
-        .collect();
-    let history = &input.context.transcript;
-    let recent = crate::components::context::recent_slice(history, config.recent_window);
-    let replay = crate::components::context::recent_slice(history, config.replay_window);
     #[derive(Serialize)]
     struct PolicyView {
         recent_window: usize,
@@ -135,6 +125,16 @@ pub fn prepare(
             })
             .collect()
     }
+    let player = input.context.session.player_character.trim();
+    let actors: Vec<String> = config
+        .actors
+        .iter()
+        .filter(|actor| actor.as_str() != player)
+        .cloned()
+        .collect();
+    let history = &input.context.transcript;
+    let recent = crate::components::context::recent_slice(history, config.recent_window);
+    let replay = crate::components::context::recent_slice(history, config.replay_window);
     let planner_refs = input
         .planner_context
         .as_ref()
@@ -182,6 +182,7 @@ pub fn prepare(
                 replay.iter().map(|t| t.turn.id.clone()).collect(),
             )),
             kind: ContextKind::Snapshot,
+            base_scope: None,
             fixed: vec![ModelContent::user_text(context_cache_prefix(input.context))],
             history: vec![],
             input: CallInput::Text(serde_json::to_string_pretty(&payload)?),

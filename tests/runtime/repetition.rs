@@ -47,7 +47,7 @@ impl StructuredClient for Audits {
         "fixture"
     }
     fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
-        if request.schema["properties"].get("passed").is_some() {
+        if request.name == "verification" {
             self.verifications
                 .lock()
                 .unwrap()

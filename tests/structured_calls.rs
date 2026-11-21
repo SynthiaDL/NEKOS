@@ -739,7 +739,8 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
                 assert!(jsonschema::validate(schema, &payload).is_err());
             }
         }
-        let payload = json!({"passed":conclusion,"review":"verified","proposal_rejections":[]});
+        let payload =
+            json!({"requires_revision":!conclusion,"review":"verified","proposal_rejections":[]});
         let (url, captured) = mock_http(
             json!({"status":"completed","output":[{"content":[{"type":"output_text","text":payload.to_string()}]}]}),
         );
@@ -765,7 +766,8 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
         let request = captured.join().unwrap();
         let schema = &request["text"]["format"]["schema"];
         jsonschema::validate(schema, &payload).unwrap();
-        assert_eq!(schema["properties"]["passed"]["type"], "boolean");
+        assert_eq!(schema["properties"]["requires_revision"]["type"], "boolean");
+        assert!(schema["properties"].get("passed").is_none());
         assert!(schema["properties"].get("elapsed_minutes").is_none());
         assert!(schema["properties"].get("outcome").is_none());
     }

@@ -333,14 +333,32 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             };
 
             match &result {
-                Ok((turn, committed)) => {
-                    let completion = committed
+                Ok(outcome) => {
+                    let completion = outcome
+                        .committed_turn_id
                         .as_deref()
                         .map_or(AttemptCompletion::Aborted, AttemptCompletion::TurnCommitted);
-                    backend_session_cleanup.finish(completion).await;
+                    let history_outcomes = match (
+                        outcome.committed_turn_id.is_some(),
+                        outcome.writer_committed_history.as_deref(),
+                    ) {
+                        (true, Some(committed_messages)) => {
+                            vec![nekos_inference::HistoryLaneOutcome::Reconcile {
+                                lane: "writer",
+                                committed_messages,
+                            }]
+                        }
+                        (true, None) => {
+                            vec![nekos_inference::HistoryLaneOutcome::Invalidate { lane: "writer" }]
+                        }
+                        (false, _) => Vec::new(),
+                    };
+                    backend_session_cleanup
+                        .finish_with_history(completion, &history_outcomes)
+                        .await;
                     tracing::info!(
                         attempt_id = %attempt_id,
-                        turn_id = %turn.turn_id,
+                        turn_id = %outcome.turn.turn_id,
                         elapsed_ms = started_at.elapsed().as_millis(),
                         "turn committed"
                     );
@@ -365,15 +383,27 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 }
             }
             if let Some(lifecycle) = lifecycle {
-                lifecycle.finish(result.as_ref().ok().and_then(|(_, turn)| turn.as_deref())).await;
+                lifecycle
+                    .finish(
+                        result
+                            .as_ref()
+                            .ok()
+                            .and_then(|outcome| outcome.committed_turn_id.as_deref()),
+                    )
+                    .await;
             }
             if let Some(lifecycle) = wish_lifecycle {
                 lifecycle
-                    .finish(result.as_ref().ok().and_then(|(_, turn)| turn.as_deref()))
+                    .finish(
+                        result
+                            .as_ref()
+                            .ok()
+                            .and_then(|outcome| outcome.committed_turn_id.as_deref()),
+                    )
                     .await;
             }
             drop(backend_session_reuse_lock);
-            result.map(|(turn, _)| turn)
+            result.map(|outcome| outcome.turn)
         })
         .await
     }
@@ -623,6 +653,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             writer_model,
             draft: final_result,
             response: final_writer_response,
+            revised,
+            committed_history_prefix,
             expression_labels,
             proposal_rejections,
         } = Box::pin(narrative.generate(&context, input, request_id, root_session_id, plan, trace))
@@ -643,6 +675,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             writer_model,
             draft: final_result,
             response: final_writer_response,
+            revised,
+            committed_history_prefix,
             expression_labels,
         })
     }
@@ -655,11 +689,12 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         attempt_id: &str,
         trace: AttemptTrace<'_>,
         artifacts: GeneratedTurnArtifacts,
-    ) -> Result<(CompletedTurn, Option<String>)> {
+    ) -> Result<CommittedTurnOutcome> {
         let pending_turn_id = Uuid::now_v7().to_string();
         let turn_sequence = context.next_turn_sequence();
         let prepared =
             crate::components::turns::PreparedTurn::new(&context, artifacts.draft, artifacts.plan)?;
+        let committed_writer_response = artifacts.response.without_thought_signatures();
         let completed = turn_storage::commit_turn(
             &self.storage,
             PendingTurn {
@@ -672,7 +707,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 usage: trace.into_usage(),
                 attempt_id: attempt_id.to_owned(),
                 writer_model: artifacts.writer_model,
-                writer_response: artifacts.response.without_thought_signatures(),
+                writer_response: committed_writer_response.clone(),
             },
         )
         .await?;
@@ -690,8 +725,27 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 }
             }
         }
-        let committed = (completed.turn_id == pending_turn_id).then_some(pending_turn_id);
-        Ok((completed, committed))
+        let committed_turn_id = (completed.turn_id == pending_turn_id).then_some(pending_turn_id);
+        let writer_committed_history = (committed_turn_id.is_some() && !artifacts.revised).then(
+            || {
+                let mut messages =
+                    Vec::with_capacity(artifacts.committed_history_prefix.len() + 2);
+                messages.extend(artifacts.committed_history_prefix);
+                messages.push(
+                    crate::components::writing::requests::committed_user_message(
+                        input,
+                        &completed.end_time,
+                    ),
+                );
+                messages.push(committed_writer_response);
+                messages
+            },
+        );
+        Ok(CommittedTurnOutcome {
+            turn: completed,
+            committed_turn_id,
+            writer_committed_history,
+        })
     }
 
     fn inference_runtimes(&self) -> Vec<&nekos_inference::Runtime> {
@@ -745,16 +799,20 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .clients
                 .audits
                 .iter()
-                .map(|(id, client)| DebugAuditBinding {
-                    id: id.as_str().into(),
-                    world: self
-                        .review
-                        .audits
-                        .iter()
-                        .find(|a| &a.id == id)
-                        .map(|a| a.world)
-                        .unwrap_or(crate::components::review::config::AuditWorldMode::Review),
-                    binding: DebugModelBinding::from_client(client),
+                .map(|(id, client)| {
+                    let cfg = self.review.audits.iter().find(|a| &a.id == id);
+                    DebugAuditBinding {
+                        id: id.as_str().into(),
+                        world: cfg.map_or(
+                            crate::components::review::config::AuditWorldMode::Review,
+                            |a| a.world,
+                        ),
+                        ephemeral_base_scope: cfg.map_or_else(
+                            || "none".into(),
+                            |a| a.ephemeral_base_scope.as_str().to_owned(),
+                        ),
+                        binding: DebugModelBinding::from_client(client),
+                    }
                 })
                 .collect(),
             repetition: DebugRepetitionConfig {
@@ -916,6 +974,7 @@ impl DebugModelBinding {
 pub struct DebugAuditBinding {
     pub id: String,
     pub world: crate::components::review::config::AuditWorldMode,
+    pub ephemeral_base_scope: String,
     pub binding: DebugModelBinding,
 }
 
@@ -1039,7 +1098,15 @@ struct GeneratedTurnArtifacts {
     writer_model: String,
     draft: crate::components::writing::CheckedTurnDraft,
     response: nekos_inference::types::ModelContent,
+    revised: bool,
+    committed_history_prefix: Vec<nekos_inference::types::ModelContent>,
     expression_labels: Vec<crate::components::expression_tasks::CandidateCache>,
+}
+
+struct CommittedTurnOutcome {
+    turn: CompletedTurn,
+    committed_turn_id: Option<String>,
+    writer_committed_history: Option<Vec<nekos_inference::types::ModelContent>>,
 }
 
 impl

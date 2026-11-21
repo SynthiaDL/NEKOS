@@ -211,6 +211,7 @@ fn writer_logical_context(
             HistorySelection::Full,
         )),
         kind: ContextKind::History,
+        base_scope: None,
         fixed: vec![ModelContent::user_text(context_cache_prefix(scope.context))],
         history: history.to_vec(),
         input: input.into(),

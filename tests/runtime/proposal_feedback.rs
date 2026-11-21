@@ -131,7 +131,7 @@ impl StructuredClient for ProposalCorrector {
     ) -> CacheFuture<'_, nekos_inference::types::ModelOutput<serde_json::Value>> {
         Box::pin(async move {
             let context = request.logical_context.as_ref().unwrap();
-            let value = if request.schema["properties"].get("passed").is_some() {
+            let value = if request.name == "verification" {
                 self.verify_context(context)
                     .await?
                     .map(|v| serde_json::to_value(v).unwrap())
