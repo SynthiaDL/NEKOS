@@ -127,7 +127,7 @@ fn request() -> StructuredRequest {
     StructuredRequest {
         logical_context: None,
         name: "component".into(),
-        instructions: "fixed task".into(),
+        instructions: "fixed task. ".repeat(12),
         input: "current".into(),
         schema: json!({"type":"object","properties":{"answer":{"type":"string"},"messages":{"type":"array"}},"required":["answer","messages"],"additionalProperties":false}),
         options: CallOptions::default(),

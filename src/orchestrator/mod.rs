@@ -84,7 +84,7 @@ pub struct Orchestrator<W, R, P> {
     review: CheckedReviewConfig,
     options: CheckedOptionsConfig,
     prewarm: std::sync::Mutex<prewarm::PrewarmSlot<prewarm::PrewarmedRecognitions>>,
-    wish_prewarm: std::sync::Mutex<prewarm::PrewarmSlot<prewarm::PrewarmedWish>>,
+    wish_prewarm: std::sync::Mutex<prewarm::WishPrewarmSlot>,
 }
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
@@ -223,15 +223,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 let mut cache = self.prewarm.lock().expect("prewarm mutex poisoned");
                 cache.take().filter(|entry| entry.boundary == initial_context.session.boundary())
             };
-            let wish_prewarm = {
-                let mut cache = self
-                    .wish_prewarm
-                    .lock()
-                    .expect("wish prewarm mutex poisoned");
-                cache
-                    .take()
-                    .filter(|entry| entry.boundary == initial_context.session.boundary())
-            };
             let shared_lease = prewarm.as_ref().and_then(|entry| entry.lease.as_ref()?.upgrade());
             let backend_session_reuse_lock = match shared_lease {
                 Some(lease) => Some(futures::future::Either::Left(lease)),
@@ -278,17 +269,15 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let root_session_id = self.storage.root_session_id(&context.session.id).await?;
 
             let (prewarmed, lifecycle) = prewarm.map(|entry| (entry.outputs, Some(entry.lifecycle))).unwrap_or_default();
-            let (ready_wish, wish_lifecycle) = match wish_prewarm {
-                Some(mut entry) => {
-                    let ready = entry.ready.try_recv().ok();
-                    if ready.is_some() {
-                        (ready, Some(entry.lifecycle))
-                    } else {
-                        drop(entry.lifecycle);
-                        (None, None)
-                    }
+            let (ready_wish, wish_lifecycle) = {
+                let mut cache = self
+                    .wish_prewarm
+                    .lock()
+                    .expect("wish prewarm mutex poisoned");
+                match cache.take_ready_or_keep_pending(&context, &root_session_id) {
+                    Some((ready, lifecycle)) => (Some(ready), Some(lifecycle)),
+                    None => (None, None),
                 }
-                None => (None, None),
             };
             let model_future = Box::pin(self.generate_turn_models(
                 &context,
@@ -426,16 +415,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         } else {
             None
         };
-        let backend_session_reuse_lease =
-            nekos_inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
-        let backend_session_reuse_lock = if let Some(guard) = backend_session_reuse_lease {
-            if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
-                return Err(StorageError::ConcurrentTurnConflict.into());
-            }
-            Some(guard)
-        } else {
-            None
-        };
         if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
             return Err(StorageError::ConcurrentTurnConflict.into());
         }
@@ -457,8 +436,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             turn_sequence = initial_context.next_turn_number(),
             "options generation started"
         );
+        // Options runs on its own read-only snapshot lane; do not serialize it
+        // behind the whole-session attempt-boundary lease held by background prewarm.
         let backend_session_cleanup = nekos_inference::SessionReuseCleanupGuard::new(
-            self.inference_runtimes().into_iter().cloned().collect(),
+            client.runtime().into_iter().cloned().collect(),
             attempt_id.clone(),
         );
         let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
@@ -499,7 +480,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 if let Err(record_error) = self.storage.cancel_attempt(&attempt_id).await {
                     tracing::error!(%attempt_id, error = %record_error, "failed to persist cancelled options attempt");
                 }
-                drop(backend_session_reuse_lock);
                 return Err(crate::Error::from(TurnCancelled));
             }
             OptionsOutcome::Completed(res) => res,
@@ -568,7 +548,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 }
             }
         }
-        drop(backend_session_reuse_lock);
         final_result
     }
 

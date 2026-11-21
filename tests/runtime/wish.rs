@@ -9,7 +9,7 @@ use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::proposals::{ProposalRejection, RejectionScope};
 use nekos::components::review::types::{AuditResult, VerificationResult};
 use nekos::components::sessions::{create_session, fork_at_validating_planning};
-use nekos_contracts::persistence::{AttemptKind, AttemptStatus};
+use nekos_contracts::persistence::AttemptStatus;
 use nekos_inference::types::{ModelOutput, StructuredClient, StructuredRequest};
 use serde_json::{Value, json};
 use std::future::Future;
@@ -42,7 +42,7 @@ struct WishGenClient {
     wish: &'static str,
     why_now: &'static str,
     calls: Arc<Mutex<Vec<Value>>>,
-    block_after_entering: Option<Arc<Barrier>>,
+    gate: Option<(Arc<Barrier>, Arc<Barrier>)>,
 }
 
 impl WishGenClient {
@@ -51,7 +51,7 @@ impl WishGenClient {
             wish,
             why_now,
             calls: Arc::new(Mutex::new(Vec::new())),
-            block_after_entering: None,
+            gate: None,
         }
     }
 }
@@ -74,9 +74,9 @@ impl StructuredClient for WishGenClient {
         Box::pin(async move {
             let input: Value = serde_json::from_str(&request.input.text())?;
             self.calls.lock().unwrap().push(input);
-            if let Some(entered) = &self.block_after_entering {
+            if let Some((entered, release)) = &self.gate {
                 entered.wait().await;
-                std::future::pending::<()>().await;
+                release.wait().await;
             }
             Ok(output(json!({
                 "wish": self.wish,
@@ -353,7 +353,7 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
 }
 
 #[tokio::test]
-async fn prewarm_wish_generation_never_blocks_fast_turn_and_isolates_forked_boundaries() {
+async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_and_forks() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -361,24 +361,25 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_and_isolates_forked_boun
         .unwrap();
     let session = warmup_drama(&runtime_fixture, &storage, &session).await;
 
-    // 1. Unready prewarm blocked on barrier never blocks fast turn.
+    // 1. Unready prewarm never blocks a fast turn, stays alive, and is adopted by the next turn.
     let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
     let slow_gen = Arc::new(WishGenClient {
-        wish: "不该阻塞也不该合入的愿望",
-        why_now: "未完成",
+        wish: "跨回合后合入的待机愿望",
+        why_now: "上一轮未生成完，下一轮顺手接手",
         calls: Arc::new(Mutex::new(Vec::new())),
-        block_after_entering: Some(entered.clone()),
+        gate: Some((entered.clone(), release.clone())),
     });
     let runtime = Arc::new(
         fixture_runtime(
             storage.clone(),
-            FakeWriter::successful(2),
-            FakeReviewClient::passing(2),
+            FakeWriter::successful(3),
+            FakeReviewClient::passing(3),
             wish_prompts(&runtime_fixture),
         )
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
-        .fixture_client([PlanningTask::WishGeneration], slow_gen)
+        .fixture_client([PlanningTask::WishGeneration], slow_gen.clone())
         .fixture_client([PlanningTask::WishGate], Arc::new(WishGateClient::new("act_now"))),
     );
 
@@ -399,41 +400,64 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_and_isolates_forked_boun
     .expect("fast turn must not block on unready wish prewarm")
     .unwrap();
 
-    tokio::time::timeout(std::time::Duration::from_secs(2), worker)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-
-    assert!(published.await.is_err());
     let after_fast = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
         .unwrap();
     assert!(after_fast.creative.wishes.is_empty());
-    let prewarm_attempts: Vec<_> = storage
-        .attempts(&session.id)
+
+    // Calling prewarm again while a compatible wish is still in flight must not start a duplicate.
+    assert!(
+        runtime
+            .prewarm_wish_generation(&session.id, |_| {})
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(slow_gen.calls.lock().unwrap().len(), 1);
+
+    // Release the background wish generation, then adopt it on the next turn.
+    tokio::time::timeout(std::time::Duration::from_secs(5), release.wait())
+        .await
+        .expect("wish generation did not release");
+    published_attempt(published).await;
+    runtime
+        .run_turn(&session.id, "下一轮接手愿望", "adopt-after-fast-turn")
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), worker)
         .await
         .unwrap()
-        .into_iter()
-        .filter(|a| a.kind == AttemptKind::Prewarm)
-        .collect();
-    assert_eq!(prewarm_attempts[0].status, AttemptStatus::Cancelled);
+        .unwrap()
+        .unwrap();
 
-    // 2. Completed prewarm on original boundary does not pollute a forked session.
-    let forked = fork_at_validating_planning(&storage, &session.id, None)
+    let after_adopt = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
+        .await
+        .unwrap()
+        .drama
+        .unwrap();
+    assert_eq!(after_adopt.creative.wishes.len(), 1);
+    assert_eq!(after_adopt.creative.wishes[0].wish, "跨回合后合入的待机愿望");
+
+    // 2. Completed prewarm on a shared ancestor is reusable by a forked descendant branch,
+    //    but rejected on a branch forked before origin_head or an unrelated story session.
+    let current_head = storage.boundary(&session.id).await.unwrap().head;
+    let forked = fork_at_validating_planning(&storage, &session.id, current_head.as_deref())
+        .await
+        .unwrap();
+    let earlier_fork = fork_at_validating_planning(&storage, &session.id, None)
         .await
         .unwrap();
     let fast_gen = Arc::new(WishGenClient::immediate(
-        "只属于原分支的待机愿望",
-        "仅在原边界生成",
+        "祖先历史一致的分叉分支可继承愿望",
+        "在同一历史前缀上生成",
     ));
     let runtime_fork = Arc::new(
         fixture_runtime(
             storage.clone(),
-            FakeWriter::successful(1),
-            FakeReviewClient::passing(1),
+            FakeWriter::successful(2),
+            FakeReviewClient::passing(2),
             wish_prompts(&runtime_fixture),
         )
         .unwrap()
@@ -442,17 +466,17 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_and_isolates_forked_boun
         .fixture_client([PlanningTask::WishGate], Arc::new(WishGateClient::new("act_now"))),
     );
     let (on_published, published) = publication_signal();
-    let worker_orig = runtime_fork
+    let worker_fork = runtime_fork
         .prewarm_wish_generation(&session.id, on_published)
         .await
         .unwrap()
         .unwrap();
     published_attempt(published).await;
     runtime_fork
-        .run_turn(&forked.id, "切到分叉分支", "fork-turn")
+        .run_turn(&forked.id, "在分叉分支继续", "fork-turn")
         .await
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(5), worker_orig)
+    tokio::time::timeout(std::time::Duration::from_secs(5), worker_fork)
         .await
         .unwrap()
         .unwrap()
@@ -462,13 +486,37 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_and_isolates_forked_boun
         .unwrap()
         .drama
         .unwrap();
-    assert!(fork_state.creative.wishes.is_empty());
-    let orig_state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
+    assert!(
+        fork_state
+            .creative
+            .wishes
+            .iter()
+            .any(|w| w.wish == "祖先历史一致的分叉分支可继承愿望")
+    );
+
+    // A branch forked earlier than origin_head must NOT adopt a wish generated after the fork point.
+    let (on_published_2, published_2) = publication_signal();
+    let worker_earlier = runtime_fork
+        .prewarm_wish_generation(&session.id, on_published_2)
+        .await
+        .unwrap()
+        .unwrap();
+    published_attempt(published_2).await;
+    runtime_fork
+        .run_turn(&earlier_fork.id, "回退到更早分叉点", "earlier-fork-turn")
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), worker_earlier)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let earlier_state = planning_state(&storage, &storage.boundary(&earlier_fork.id).await.unwrap())
         .await
         .unwrap()
         .drama
         .unwrap();
-    assert!(orig_state.creative.wishes.is_empty());
+    assert!(earlier_state.creative.wishes.is_empty());
 }
 
 #[tokio::test]

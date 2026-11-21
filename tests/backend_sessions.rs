@@ -86,7 +86,10 @@ fn request() -> StructuredRequest {
     StructuredRequest {
         logical_context: None,
         name: "fixture".into(),
-        instructions: "Fixed background. No tools.".into(),
+        instructions: format!(
+            "Fixed background. No tools. {}",
+            "Shared canon guide context. ".repeat(12)
+        ),
         input: "input".into(),
         schema: json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
         options: CallOptions::default(),
@@ -547,6 +550,28 @@ async fn cli_backends_populate_audit_metadata_on_cold_and_warm_calls() {
             "{kind} warm session_reused"
         );
     }
+}
+
+#[tokio::test]
+async fn codex_marginal_snapshot_rotates_immediately_instead_of_doubling_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path().join("db")).await.unwrap();
+    let (backend, _fixture, _environment) = backend("codex");
+    let rt = Runtime::new(backend, storage);
+
+    let mut req = request();
+    req.instructions = "Short instructions.".into();
+    let mut c = context("audit:continuity_reality");
+    c.history = vec![ModelContent::user_text("长对话历史记录。".repeat(200))];
+    c.input = "candidate".into();
+
+    let first = rt.execute(req.clone(), &c).await.unwrap();
+    let second = rt.execute(req, &c).await.unwrap();
+    assert_ne!(
+        first.handle, second.handle,
+        "marginal full-history snapshot (<10% reuse savings) must rotate instead of reusing"
+    );
+    assert_eq!(second.output.metrics.session_reused, Some(false));
 }
 
 fn insert_old_thread(path: &std::path::Path, session: &str, handle: &str) {

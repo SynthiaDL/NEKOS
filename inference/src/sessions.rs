@@ -28,7 +28,14 @@ impl ConversationLocks {
     }
 }
 
+/// Minimum relative net token savings required to justify reusing a session
+/// instead of starting fresh (`n = 1`). Below this threshold, reuse adds context
+/// length and tail latency without meaningful cost reduction.
+const MIN_REUSE_SAVINGS_RATIO: f64 = 0.10;
+
 /// Backend-configured economic period. No provider prices are inferred here.
+/// Returns `Some(1)` when even optimal reuse saves less than `MIN_REUSE_SAVINGS_RATIO`
+/// compared to starting fresh every call.
 #[allow(
     clippy::cast_precision_loss,
     reason = "the economic cost model is a floating-point estimate of token counts and periods"
@@ -38,6 +45,9 @@ pub(crate) fn economic_period_for(clean: u64, growth: u64, read_ratio: f64) -> O
         return None;
     }
     let a = (1.0 - read_ratio) * clean.saturating_sub(growth) as f64;
+    if a < MIN_REUSE_SAVINGS_RATIO * clean as f64 {
+        return Some(1);
+    }
     let b = read_ratio * growth as f64 / 2.0;
     let optimum = (a / b).sqrt().floor().max(2.0);
     // u64::MAX rounds up to 2^64 in f64. An unrepresentable period
@@ -53,7 +63,12 @@ pub(crate) fn economic_period_for(clean: u64, growth: u64, read_ratio: f64) -> O
     let low = optimum as u64;
     let high = low.checked_add(1)?;
     let cost = |n: u64| a / n as f64 + b * (n - 1) as f64;
-    Some(if cost(high) < cost(low) { high } else { low })
+    let best = if cost(high) < cost(low) { high } else { low };
+    let savings_ratio = (a - cost(best)) / clean as f64;
+    if savings_ratio < MIN_REUSE_SAVINGS_RATIO {
+        return Some(1);
+    }
+    Some(best)
 }
 
 #[cfg(test)]
@@ -87,7 +102,9 @@ mod tests {
     fn economic_periods_outside_the_counter_range_do_not_overflow() {
         assert_eq!(economic_period_for(100, 10, 1e-300), None);
         assert_eq!(economic_period_for(u64::MAX, 1, f64::from_bits(1)), None);
-        assert_eq!(economic_period_for(10, 100, 0.1), Some(2));
+        assert_eq!(economic_period_for(10, 100, 0.1), Some(1));
+        // Full-history snapshot where reuse only saves ~3.4% (< 10%) rotates immediately (`n = 1`).
+        assert_eq!(economic_period_for(155_000, 129_000, 0.1), Some(1));
         assert!(economic_period_for(100, 10, 1e-30).is_some_and(|period| period > 1_000_000));
     }
     #[test]

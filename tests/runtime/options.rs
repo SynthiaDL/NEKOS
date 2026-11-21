@@ -622,3 +622,36 @@ impl nekos_inference::Backend for OptionsBackend {
         })
     }
 }
+
+#[tokio::test]
+async fn run_options_does_not_block_on_session_attempt_boundary_lease() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    let storage = Storage::open_in_memory().await.unwrap();
+    let session = create_session(&storage, "2026-09-04T06:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let cfg = fixture_with_options(&runtime_fixture, true, 1, 0);
+    let backend = Arc::new(OptionsBackend {
+        client: ScriptedOptionsClient::new(vec![json!({
+            "options": [{"input": "嘉祥：先看看茶具吧。", "note": null}]
+        })]),
+        closed: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let inference_client = nekos_inference::InferenceClient::new(backend, storage.clone());
+    let runtime = inference_client.runtime().clone();
+    let engine = build_orchestrator(storage.clone(), cfg, Some(Box::new(inference_client)));
+
+    // Simulate background recognition prewarm holding the whole-session attempt-boundary lease.
+    let _held_lease = nekos_inference::lock_session_reuse(&[&runtime], &session.id)
+        .await
+        .expect("reusable snapshot backend acquires session lease");
+
+    let stored = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        engine.run_options(&session.id, None, "req-concurrent-with-prewarm"),
+    )
+    .await
+    .expect("options must not block behind attempt-boundary lease")
+    .unwrap();
+    assert_eq!(stored.options.len(), 1);
+}

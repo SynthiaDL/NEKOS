@@ -658,11 +658,18 @@ impl Runtime {
             None
         };
         let messages = context.messages();
-        let clean_chars = request.instructions.chars().count()
-            + context.wire_input().chars().count()
+        let payload_chars = context.wire_input().chars().count()
             + serde_json::to_string(&messages)?.chars().count();
+        let clean_chars = request.instructions.chars().count() + payload_chars;
         let (existing, selected_reason) = self
-            .select_conversation(existing, context, &scope, &messages, clean_chars)
+            .select_conversation(
+                existing,
+                context,
+                &scope,
+                &messages,
+                clean_chars,
+                payload_chars,
+            )
             .await?;
         let reason = if !self.backend.supports_sessions() {
             "none"
@@ -719,6 +726,7 @@ impl Runtime {
         scope: &Authority,
         messages: &[&ModelContent],
         clean_chars: usize,
+        payload_chars: usize,
     ) -> Result<(Option<BackendConversation>, &'static str)> {
         let limit = if context.kind == ContextKind::History {
             self.policy.history_input_limit
@@ -739,18 +747,24 @@ impl Runtime {
                         ) != r.history_digest));
             let clean_tokens =
                 r.cold_input_tokens.saturating_mul(clean_chars as u64) / r.seed_chars.max(1);
-            // A reused snapshot appends the complete current input. In particular,
-            // after the first call there is no observed growth yet. Use the cold
-            // request's measured token density as a conservative estimate (including
-            // fixed instructions), and retain larger observed growth when available.
+            // A reused snapshot appends the complete current payload (excluding fixed
+            // instructions). After the first call there is no observed growth yet:
+            // - For the hard input limit, use conservative `clean_tokens`.
+            // - For economic period evaluation, estimate snapshot payload growth from
+            //   `payload_chars` so marginal reuse (<10% net savings) rotates before call 2.
             let next_growth = if context.kind == ContextKind::Snapshot {
                 r.growth_tokens.max(clean_tokens)
             } else {
                 r.growth_tokens
             };
+            let economic_growth = if context.kind == ContextKind::Snapshot && r.growth_tokens == 0 {
+                r.cold_input_tokens.saturating_mul(payload_chars as u64) / r.seed_chars.max(1)
+            } else {
+                r.growth_tokens
+            };
             let rotate = r.last_input_tokens.saturating_add(next_growth) >= limit
                 || self.policy.cache_read_ratio.is_some_and(|ratio| {
-                    crate::sessions::economic_period_for(clean_tokens, r.growth_tokens, ratio)
+                    crate::sessions::economic_period_for(clean_tokens, economic_growth, ratio)
                         .is_some_and(|n| r.calls >= n)
                 });
             if incompatible || rotate {

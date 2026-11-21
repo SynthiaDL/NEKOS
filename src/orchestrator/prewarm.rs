@@ -82,15 +82,148 @@ impl<T: HasBoundary> PrewarmSlot<T> {
     }
 }
 
-pub(super) struct PrewarmedWish {
-    pub(super) boundary: nekos_contracts::persistence::Boundary,
-    pub(super) ready: oneshot::Receiver<ReadyWish>,
-    pub(super) lifecycle: PrewarmLifecycle,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WishOrigin {
+    pub(super) root_session_id: String,
+    pub(super) origin_head: Option<String>,
+    pub(super) player_character: String,
 }
 
-impl HasBoundary for PrewarmedWish {
-    fn boundary(&self) -> &nekos_contracts::persistence::Boundary {
-        &self.boundary
+impl WishOrigin {
+    pub(super) fn is_compatible(
+        &self,
+        context: &crate::components::context::StoryContext,
+        root_session_id: &str,
+    ) -> bool {
+        if self.root_session_id != root_session_id
+            || self.player_character != context.session.player_character
+        {
+            return false;
+        }
+        match self.origin_head.as_deref() {
+            Some(head) => context.transcript.iter().any(|turn| turn.turn.id == head),
+            None => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WishPoll {
+    Pending,
+    Ready,
+    Closed,
+}
+
+enum WishState {
+    Pending(oneshot::Receiver<ReadyWish>),
+    Ready(ReadyWish),
+}
+
+pub(super) struct PrewarmedWish {
+    origin: WishOrigin,
+    state: WishState,
+    lifecycle: PrewarmLifecycle,
+}
+
+impl PrewarmedWish {
+    fn new(
+        origin: WishOrigin,
+        ready: oneshot::Receiver<ReadyWish>,
+        lifecycle: PrewarmLifecycle,
+    ) -> Self {
+        Self {
+            origin,
+            state: WishState::Pending(ready),
+            lifecycle,
+        }
+    }
+
+    fn poll_state(&mut self) -> WishPoll {
+        match &mut self.state {
+            WishState::Ready(_) => WishPoll::Ready,
+            WishState::Pending(rx) => match rx.try_recv() {
+                Ok(ready) => {
+                    self.state = WishState::Ready(ready);
+                    WishPoll::Ready
+                }
+                Err(oneshot::error::TryRecvError::Empty) => WishPoll::Pending,
+                Err(oneshot::error::TryRecvError::Closed) => WishPoll::Closed,
+            },
+        }
+    }
+
+    fn into_ready(self) -> (ReadyWish, PrewarmLifecycle) {
+        match self.state {
+            WishState::Ready(ready) => (ready, self.lifecycle),
+            WishState::Pending(_) => unreachable!("into_ready called before Ready"),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct WishPrewarmSlot {
+    ticket: Option<uuid::Uuid>,
+    entry: Option<PrewarmedWish>,
+}
+
+impl WishPrewarmSlot {
+    fn reserve_if_needed(
+        &mut self,
+        context: &crate::components::context::StoryContext,
+        root_session_id: &str,
+    ) -> Option<uuid::Uuid> {
+        if let Some(entry) = self.entry.as_mut() {
+            if entry.origin.is_compatible(context, root_session_id)
+                && entry.poll_state() != WishPoll::Closed
+            {
+                return None;
+            }
+            self.entry.take();
+        }
+        let ticket = uuid::Uuid::now_v7();
+        self.ticket = Some(ticket);
+        Some(ticket)
+    }
+
+    fn install(&mut self, ticket: uuid::Uuid, entry: PrewarmedWish) -> bool {
+        if self.ticket != Some(ticket) {
+            return false;
+        }
+        self.entry = Some(entry);
+        true
+    }
+
+    pub(super) fn take_ready_or_keep_pending(
+        &mut self,
+        context: &crate::components::context::StoryContext,
+        root_session_id: &str,
+    ) -> Option<(ReadyWish, PrewarmLifecycle)> {
+        let state = {
+            let entry = self.entry.as_mut()?;
+            if !entry.origin.is_compatible(context, root_session_id) {
+                self.ticket = None;
+                self.entry.take();
+                return None;
+            }
+            entry.poll_state()
+        };
+        match state {
+            WishPoll::Ready => {
+                self.ticket = None;
+                self.entry.take().map(PrewarmedWish::into_ready)
+            }
+            WishPoll::Pending => None,
+            WishPoll::Closed => {
+                self.ticket = None;
+                self.entry.take();
+                None
+            }
+        }
+    }
+
+    pub(super) fn take(&mut self) -> Option<PrewarmedWish> {
+        self.ticket = None;
+        self.entry.take()
     }
 }
 
@@ -202,8 +335,8 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 id.clone(),
             );
             let (cancelled, failure) = runtime.run_prewarm_calls(jobs, &id).await;
-            // An adopter can share this lease while recognition is in flight. An idle
-            // REPL must also allow independent options requests after prewarm finishes.
+            // An adopter can share this lease while recognition is in flight.
+            // Release it as soon as recognition finishes.
             let storage = runtime.storage.clone();
             drop(runtime);
             drop(lease);
@@ -307,24 +440,28 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         {
             return Ok(None);
         }
+        let context =
+            crate::components::context::persistence::load_context(&self.storage, session_id)
+                .await?;
+        let boundary = context.session.boundary();
+        if context.require_player().is_err() {
+            return Ok(None);
+        }
+        let root = self.storage.root_session_id(session_id).await?;
         let slot = || {
             self.wish_prewarm
                 .lock()
                 .expect("wish prewarm mutex poisoned")
         };
-        let ticket = slot().reserve();
-        let context =
-            crate::components::context::persistence::load_context(&self.storage, session_id)
-                .await?;
-        let boundary = context.session.boundary();
-        if !slot().prepare(ticket, &boundary) {
+        let Some(ticket) = slot().reserve_if_needed(&context, &root) else {
             return Ok(None);
-        }
-        if context.require_player().is_err() {
-            return Ok(None);
-        }
-        let root = self.storage.root_session_id(session_id).await?;
+        };
         let seed = context.session.branch_sampling_key(&root);
+        let origin = WishOrigin {
+            root_session_id: root,
+            origin_head: boundary.head.clone(),
+            player_character: context.session.player_character.clone(),
+        };
         let planner = WorldPlanningSession::new(
             planning_storage::planning_state(&self.storage, &boundary).await?,
             config,
@@ -345,14 +482,14 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let (publish, ready) = oneshot::channel();
         if !slot().install(
             ticket,
-            PrewarmedWish {
-                boundary: boundary.clone(),
+            PrewarmedWish::new(
+                origin,
                 ready,
-                lifecycle: PrewarmLifecycle {
+                PrewarmLifecycle {
                     conclusion,
                     finished: settled,
                 },
-            },
+            ),
         ) {
             return Ok(None);
         }
@@ -373,13 +510,13 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                     AttemptKind::Prewarm,
                 ))
                 .await?;
+            let client = &runtime.clients.planning[&PlanningTask::WishGeneration];
             let cleanup = nekos_inference::SessionReuseCleanupGuard::new(
-                runtime.inference_runtimes().into_iter().cloned().collect(),
+                client.runtime().into_iter().cloned().collect(),
                 id.clone(),
             );
             let mut trace = AttemptTrace::new(&runtime.storage, &id, &id);
             let storage = runtime.storage.clone();
-            let client = &runtime.clients.planning[&PlanningTask::WishGeneration];
             let call = PlanningCallExecutor {
                 client,
                 storage: &runtime.storage,
@@ -508,14 +645,15 @@ mod tests {
     use super::*;
     use nekos_contracts::persistence::Boundary;
 
-    fn entry(revision: u64) -> PrewarmedWish {
-        PrewarmedWish {
+    fn recognition_entry(revision: u64) -> PrewarmedRecognitions {
+        PrewarmedRecognitions {
             boundary: Boundary {
                 session_id: "test".into(),
                 head: None,
                 context_revision: revision,
             },
-            ready: oneshot::channel().1,
+            outputs: PrewarmOutputs::new(),
+            lease: None,
             lifecycle: PrewarmLifecycle {
                 conclusion: oneshot::channel().0,
                 finished: oneshot::channel().1,
@@ -525,13 +663,13 @@ mod tests {
 
     #[test]
     fn stale_prewarm_preparation_cannot_evict_or_replace_a_new_entry() {
-        let mut slot = PrewarmSlot::<PrewarmedWish>::default();
+        let mut slot = PrewarmSlot::<PrewarmedRecognitions>::default();
         let old = slot.reserve();
-        let old_entry = entry(1);
+        let old_entry = recognition_entry(1);
         assert!(slot.prepare(old, &old_entry.boundary));
 
         let new = slot.reserve();
-        let new_entry = entry(2);
+        let new_entry = recognition_entry(2);
         let current_boundary = new_entry.boundary.clone();
         assert!(slot.prepare(new, &current_boundary));
         assert!(slot.install(new, new_entry));
@@ -545,15 +683,15 @@ mod tests {
 
     #[test]
     fn discarding_a_preparation_invalidates_its_ticket_on_the_same_boundary() {
-        let mut slot = PrewarmSlot::<PrewarmedWish>::default();
+        let mut slot = PrewarmSlot::<PrewarmedRecognitions>::default();
         let old = slot.reserve();
-        let prepared = entry(1);
+        let prepared = recognition_entry(1);
         assert!(slot.prepare(old, &prepared.boundary));
         assert!(slot.take().is_none());
         assert!(!slot.install(old, prepared));
 
         let retry = slot.reserve();
-        let prepared = entry(1);
+        let prepared = recognition_entry(1);
         assert!(slot.prepare(retry, &prepared.boundary));
         assert!(slot.install(retry, prepared));
     }
