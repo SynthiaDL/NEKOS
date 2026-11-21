@@ -559,6 +559,7 @@ mod options_world_view_tests {
             status: HookStatus::Ready,
             evidence: vec![],
             ready_since: Some(2),
+            payoff_backoff_until_turn: None,
             created_turn: 1,
             reason: "SECRET_HOOK_REASON".into(),
         });

@@ -19,6 +19,42 @@ pub struct CreativeTaskConfig {
     pub timeout_seconds: u64,
     pub instructions: String,
 }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PayoffConfig {
+    pub candidate_count: usize,
+    pub recent_events: usize,
+    pub history_window: usize,
+    pub timeout_seconds: u64,
+    pub empty_backoff_turns: usize,
+    pub ordinary_priority_pressure: f64,
+    pub instructions: String,
+}
+impl PayoffConfig {
+    pub(crate) fn validate(&self) -> Result<()> {
+        if self.candidate_count == 0 || self.candidate_count > 20 {
+            return Err(invalid("payoff.candidate_count must be in 1..=20"));
+        }
+        if self.recent_events == 0 || self.recent_events > 1000 {
+            return Err(invalid("payoff.recent_events must be in 1..=1000"));
+        }
+        if self.history_window == 0 || self.history_window > 1000 {
+            return Err(invalid("payoff.history_window must be in 1..=1000"));
+        }
+        if self.timeout_seconds == 0 {
+            return Err(invalid("payoff.timeout_seconds must be >= 1"));
+        }
+        if !self.ordinary_priority_pressure.is_finite() || self.ordinary_priority_pressure <= 0.0 {
+            return Err(invalid(
+                "payoff.ordinary_priority_pressure must be finite and > 0",
+            ));
+        }
+        if self.instructions.trim().is_empty() {
+            return Err(invalid("payoff.instructions must not be empty"));
+        }
+        Ok(())
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ComedyStepConfig {
@@ -237,7 +273,7 @@ pub struct CreativePlanningConfig {
     pub facet_comedy: FacetComedyConfig,
     pub comedy: CreativeTaskConfig,
     pub setups: CreativeTaskConfig,
-    pub payoff: CreativeTaskConfig,
+    pub payoff: PayoffConfig,
     pub comedy_review: ComedyStepConfig,
     pub comedy_revision: ComedyStepConfig,
     pub reactive_comedy: ReactiveComedyConfig,
@@ -1012,6 +1048,7 @@ pub struct Hook {
     pub status: HookStatus,
     pub evidence: Vec<Citation>,
     pub ready_since: Option<usize>,
+    pub payoff_backoff_until_turn: Option<usize>,
     pub created_turn: usize,
     pub reason: String,
 }
@@ -1828,11 +1865,24 @@ impl CreativeState {
                 && !self.hook_plan_blocked(&h.id)
         })
     }
-    pub fn ready_hook(&self) -> Option<&Hook> {
+    pub fn ready_hook(&self, turn: usize) -> Option<&Hook> {
         self.hooks
             .iter()
-            .filter(|h| h.status == HookStatus::Ready && !self.hook_plan_blocked(&h.id))
+            .filter(|h| {
+                h.status == HookStatus::Ready
+                    && !self.hook_plan_blocked(&h.id)
+                    && h.payoff_backoff_until_turn
+                        .is_none_or(|until| turn >= until)
+            })
             .min_by_key(|h| (h.ready_since, h.created_turn, &h.id))
+    }
+    pub fn record_empty_payoff(&mut self, hook_id: &str, turn: usize, backoff_turns: usize) {
+        if backoff_turns == 0 {
+            return;
+        }
+        if let Some(hook) = self.hooks.iter_mut().find(|h| h.id == hook_id) {
+            hook.payoff_backoff_until_turn = Some(turn.saturating_add(backoff_turns));
+        }
     }
     pub fn closed_unattempted(&self) -> Vec<&ActualEvent> {
         self.events
@@ -1929,6 +1979,7 @@ impl CreativeState {
                     evidence,
                     proposal,
                     ready_since: None,
+                    payoff_backoff_until_turn: None,
                     created_turn: turn,
                     reason: "optional authored setup, not future fact".into(),
                 });

@@ -774,7 +774,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
     let source = include_str!("../planning.toml").replace("\r\n", "\n");
-    let obsolete_version = source.replacen("version = 10", "version = 7", 1);
+    let obsolete_version = source.replacen("version = 11", "version = 7", 1);
     assert_ne!(obsolete_version, source);
     assert!(
         crate::common::config_with_source(
@@ -1873,7 +1873,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 10", "version = 7", 1);
+    let obsolete_planning = planning_source.replacen("version = 11", "version = 7", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -1991,7 +1991,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 10", "version = 7", 1);
+    let obsolete_planning = planning_source.replacen("version = 11", "version = 7", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -2114,9 +2114,9 @@ fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs
         PlanningConfigFile::parse(source).and_then(|file| file.resolve_checked(Path::new(".")))
     };
     assert!(resolve(source).is_ok());
-    for version in [0, 7, 8, 9] {
+    for version in [0, 7, 8, 9, 10] {
         assert!(
-            resolve(&source.replacen("version = 10", &format!("version = {version}"), 1)).is_err()
+            resolve(&source.replacen("version = 11", &format!("version = {version}"), 1)).is_err()
         );
     }
     for (from, to) in [

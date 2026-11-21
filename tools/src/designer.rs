@@ -24,15 +24,30 @@ pub enum DesignerPhase {
     Setups,
     Payoff,
 }
+pub struct DesignerTaskSettings<'a> {
+    pub candidate_count: usize,
+    pub timeout_seconds: u64,
+    pub instructions: &'a str,
+}
+
 impl DesignerPhase {
-    pub fn settings(
-        self,
-        config: &CreativePlanningConfig,
-    ) -> &nekos::components::planning::drama::events::CreativeTaskConfig {
+    pub fn settings<'a>(self, config: &'a CreativePlanningConfig) -> DesignerTaskSettings<'a> {
         match self {
-            Self::Comedy => &config.comedy,
-            Self::Setups => &config.setups,
-            Self::Payoff => &config.payoff,
+            Self::Comedy => DesignerTaskSettings {
+                candidate_count: config.comedy.candidate_count,
+                timeout_seconds: config.comedy.timeout_seconds,
+                instructions: &config.comedy.instructions,
+            },
+            Self::Setups => DesignerTaskSettings {
+                candidate_count: config.setups.candidate_count,
+                timeout_seconds: config.setups.timeout_seconds,
+                instructions: &config.setups.instructions,
+            },
+            Self::Payoff => DesignerTaskSettings {
+                candidate_count: config.payoff.candidate_count,
+                timeout_seconds: config.payoff.timeout_seconds,
+                instructions: &config.payoff.instructions,
+            },
         }
     }
     pub fn label(self) -> &'static str {

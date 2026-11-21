@@ -100,7 +100,7 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
     );
 
     // Obsolete planning version is rejected.
-    let obsolete_planning = planning_source.replacen("version = 10", "version = 9", 1);
+    let obsolete_planning = planning_source.replacen("version = 11", "version = 10", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -764,8 +764,9 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         minutes: 5.0,
     };
 
-    // 1. Payoff > WishSurface
+    // 1. Payoff > WishSurface (when ordinary draw is not in high-pressure preemption)
     let mut s_payoff = DramaState::default();
+    s_payoff.cooldown_remaining = 1;
     s_payoff
         .creative
         .wishes
@@ -784,6 +785,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         status: HookStatus::Ready,
         evidence: vec![],
         ready_since: Some(1),
+        payoff_backoff_until_turn: None,
         created_turn: 1,
         reason: "ready".into(),
     });
@@ -862,16 +864,16 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         "environment_priority"
     );
 
-    // 4. WishSurface > Ordinary Direction & ReactiveComedy (skips draw_ordinary, preserves ordinary pressure/cooldown)
-    let mut s_wish = DramaState::default();
-    s_wish.pressure = 3.5;
-    s_wish.cooldown_remaining = 1;
-    s_wish
+    // 4a. ReactiveComedy > WishSurface
+    let mut s_react = DramaState::default();
+    s_react.pressure = 3.5;
+    s_react.cooldown_remaining = 1;
+    s_react
         .creative
         .wishes
         .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
-    let (after_wish, ()) = crate::planning_test_support::advance_with_gates(
-        &s_wish,
+    let (after_react, ()) = crate::planning_test_support::advance_with_gates(
+        &s_react,
         &assessment,
         boundary,
         (
@@ -884,6 +886,32 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
             None,
             wish_gate.clone(),
         ),
+        |_| (),
+    )
+    .unwrap();
+    assert!(after_react.creative.selected_wish.is_none());
+    assert_eq!(
+        after_react.last_trace.as_ref().unwrap()["wish"]["skip"],
+        "reactive_comedy_priority"
+    );
+    assert_eq!(
+        after_react.last_trace.as_ref().unwrap()["skip"],
+        "reactive comedy takes priority"
+    );
+
+    // 4b. WishSurface > Ordinary Direction (skips draw_ordinary, preserves ordinary pressure/cooldown)
+    let mut s_wish = DramaState::default();
+    s_wish.pressure = 3.5;
+    s_wish.cooldown_remaining = 1;
+    s_wish
+        .creative
+        .wishes
+        .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
+    let (after_wish, ()) = crate::planning_test_support::advance_with_gates(
+        &s_wish,
+        &assessment,
+        boundary,
+        (None, None, wish_gate.clone()),
         |_| (),
     )
     .unwrap();
@@ -900,9 +928,6 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
     assert_eq!(
         after_wish.last_trace.as_ref().unwrap()["skip"],
         "character wish takes priority"
-    );
-    assert!(
-        after_wish.last_trace.as_ref().unwrap()["reactive_comedy"].is_null()
     );
 
     // 5. Cooldown decrements without adding pressure; failed probability roll adds pressure.

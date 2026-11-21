@@ -1,4 +1,4 @@
-version = 10
+version = 11
 
 [planner]
 enabled = true
@@ -106,6 +106,8 @@ candidate_count = 5
 recent_events = 8
 history_window = 8
 timeout_seconds = 180
+empty_backoff_turns = 3
+ordinary_priority_pressure = 6.0
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/payoff.md"]
 
 [drama_designer.event_designer.comedy_review]

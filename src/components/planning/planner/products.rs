@@ -233,6 +233,7 @@ mod tests {
             status: HookStatus::Ready,
             evidence: vec![Citation { turn: 2 }],
             ready_since: Some(3),
+            payoff_backoff_until_turn: None,
             created_turn: 2,
             reason: "ready".into(),
         });

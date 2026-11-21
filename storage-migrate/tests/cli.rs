@@ -145,7 +145,7 @@ fn migration_keeps_consistent_original_backup_and_is_idempotent() {
                 |row| row.get(0)
             )
             .unwrap(),
-        28
+        29
     );
     drop(current);
     apply(&path).unwrap();
@@ -409,10 +409,10 @@ fn version_two_renames_planning_documents_preserving_payloads_and_tombstones() {
                 .exists([])
                 .unwrap()
         );
-        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=28"),[],|r|r.get(0)).unwrap();
+        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=29"),[],|r|r.get(0)).unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&payload).unwrap()["version"],
-            28
+            29
         );
     }
     assert!(db.prepare("SELECT 1 FROM initial_documents WHERE session_id='fork' AND kind='nekos.planning' AND payload_json IS NULL")
@@ -693,7 +693,7 @@ fn current_layout_old_payload_is_audited_then_explicitly_migrated() {
             |r| r.get(0)
         )
         .unwrap(),
-        28
+        29
     );
     assert_eq!(
         db.query_row::<i64, _, _>("SELECT count(*) FROM prepared_results", [], |r| r.get(0))
@@ -1046,7 +1046,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
             |r| r.get(0)
         )
         .unwrap(),
-        28
+        29
     );
     let payload: String = db
         .query_row("SELECT payload_json FROM initial_documents", [], |r| {
@@ -1054,7 +1054,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 28);
+    assert_eq!(value["version"], 29);
     assert_eq!(value["drama"]["creative"]["wishes"], serde_json::json!([]));
     assert_eq!(
         value["drama"]["creative"]["selected_wish"],
@@ -1064,6 +1064,52 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
     assert_eq!(value["drama"]["creative"]["wish_cooldown_remaining"], 0);
     assert_eq!(
         value["drama"]["creative"]["last_wish_generation_turn"],
+        serde_json::Value::Null
+    );
+}
+
+#[test]
+fn migrates_planning_v28_to_v29_initializes_hook_backoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v28.sqlite3");
+    let db = seed_current(&path);
+    let mut v28: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/planning/v28.json")).unwrap();
+    v28["drama"]["creative"]["hooks"] = serde_json::json!([{
+        "id": "hook-1",
+        "event_id": "ev-1",
+        "proposal": {
+            "detail": "d",
+            "existing_evidence": null,
+            "future_direction": "f",
+            "earliest_time": null,
+            "required_conditions": [],
+            "invalidating_conditions": []
+        },
+        "status": "ready",
+        "evidence": [],
+        "ready_since": 1,
+        "created_turn": 1,
+        "reason": "r"
+    }]);
+    db.execute(
+        "INSERT INTO initial_documents VALUES('s','nekos.planning',28,?1)",
+        [serde_json::to_string(&v28).unwrap()],
+    )
+    .unwrap();
+    drop(db);
+
+    apply(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    let payload: String = db
+        .query_row("SELECT payload_json FROM initial_documents", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(value["version"], 29);
+    assert_eq!(
+        value["drama"]["creative"]["hooks"][0]["payoff_backoff_until_turn"],
         serde_json::Value::Null
     );
 }

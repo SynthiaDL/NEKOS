@@ -1232,6 +1232,11 @@ fn debug_state_and_config_and_planning_render_details() {
             soft_beats: 3,
             hard_max_beats: 5,
         }),
+        payoff: Some(nekos::orchestrator::DebugPayoffConfig {
+            candidate_count: 5,
+            empty_backoff_turns: 3,
+            ordinary_priority_pressure: 6.0,
+        }),
         reactive_gate_window: Some(4),
         environment: Some(nekos::orchestrator::DebugEnvironmentConfig {
             enabled: true,

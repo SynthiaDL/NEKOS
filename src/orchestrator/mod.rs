@@ -899,6 +899,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     hard_max_beats: ce.hard_max_beats,
                 }
             }),
+            payoff: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
+                let po = &d.event_designer().payoff;
+                DebugPayoffConfig {
+                    candidate_count: po.candidate_count,
+                    empty_backoff_turns: po.empty_backoff_turns,
+                    ordinary_priority_pressure: po.ordinary_priority_pressure,
+                }
+            }),
             reactive_gate_window: self.planner.as_ref().and_then(|p| {
                 p.input_windows
                     .get(&crate::components::planning::PlanningTask::ReactiveGate)
@@ -1039,6 +1047,13 @@ pub struct DebugComedyEscalationConfig {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugPayoffConfig {
+    pub candidate_count: usize,
+    pub empty_backoff_turns: usize,
+    pub ordinary_priority_pressure: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugEnvironmentConfig {
     pub enabled: bool,
     pub entry_probability: f64,
@@ -1092,6 +1107,7 @@ pub struct DebugConfigInfo {
     pub facet_comedy: Option<DebugFacetComedyConfig>,
     pub reactive_comedy: Option<DebugReactiveComedyConfig>,
     pub comedy_escalation: Option<DebugComedyEscalationConfig>,
+    pub payoff: Option<DebugPayoffConfig>,
     pub reactive_gate_window: Option<usize>,
     pub environment: Option<DebugEnvironmentConfig>,
     pub environment_gate_window: Option<usize>,

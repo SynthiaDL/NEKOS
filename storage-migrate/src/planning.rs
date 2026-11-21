@@ -944,6 +944,31 @@ pub(super) fn migrate_v27_to_v28(mut world: Value) -> anyhow::Result<Value> {
     Ok(world)
 }
 
+pub(super) fn migrate_v28_to_v29(mut world: Value) -> anyhow::Result<Value> {
+    if let Some(drama) = world.get_mut("drama")
+        && !drama.is_null()
+    {
+        let drama = drama
+            .as_object_mut()
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
+        let creative = drama
+            .get_mut("creative")
+            .and_then(Value::as_object_mut)
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
+        if let Some(hooks) = creative.get_mut("hooks").and_then(Value::as_array_mut) {
+            for hook in hooks {
+                let obj = hook
+                    .as_object_mut()
+                    .ok_or(anyhow::anyhow!("invalid historical Planning hook"))?;
+                obj.entry("payoff_backoff_until_turn".to_owned())
+                    .or_insert(Value::Null);
+            }
+        }
+    }
+    world["version"] = json!(29);
+    Ok(world)
+}
+
 fn validate_activity(activity: &Value) -> anyhow::Result<()> {
     let object = activity
         .as_object()
@@ -1028,7 +1053,7 @@ pub(super) fn migrate(
     reset: bool,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=28).contains(&version),
+        (16..=29).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1124,7 +1149,10 @@ pub(super) fn migrate(
     if version <= 27 {
         value = migrate_v27_to_v28(value)?;
     }
-    value["version"] = json!(28);
+    if version <= 28 {
+        value = migrate_v28_to_v29(value)?;
+    }
+    value["version"] = json!(29);
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -1209,6 +1237,15 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
                 && creative["wish_cooldown_remaining"].as_u64().is_some(),
             "invalid creative wish fields"
         );
+        if let Some(hooks) = creative.get("hooks").and_then(Value::as_array) {
+            for hook in hooks {
+                anyhow::ensure!(
+                    hook.get("payoff_backoff_until_turn")
+                        .is_some_and(|v| v.is_null() || v.as_u64().is_some()),
+                    "invalid hook payoff_backoff_until_turn"
+                );
+            }
+        }
         for turn in activities["turns"].as_array().unwrap() {
             anyhow::ensure!(turn["turn"].as_u64().is_some(), "invalid activity turn");
             for field in ["activities", "scenes"] {

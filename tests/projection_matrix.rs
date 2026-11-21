@@ -125,6 +125,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         status: HookStatus::Ready,
         evidence: vec![Citation { turn: 2 }],
         ready_since: Some(3),
+        payoff_backoff_until_turn: None,
         created_turn: 2,
         reason: "ready".into(),
     });
@@ -142,6 +143,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         status: HookStatus::Recovered,
         evidence: vec![Citation { turn: 1 }],
         ready_since: Some(2),
+        payoff_backoff_until_turn: None,
         created_turn: 1,
         reason: "recovered".into(),
     });

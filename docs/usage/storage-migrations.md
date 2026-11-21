@@ -107,3 +107,10 @@ v25 → v26 将规划状态文档升级至 **v26**（v16–v25 通过 `migrate_v
 
 1. 为 `drama.creative` 显式初始化待机人物愿望状态：`wishes = []`、`selected_wish = null`、`wish_pressure = 0.0`、`wish_cooldown_remaining = 0`、`last_wish_generation_turn = null`，同时保留全部既有方向、实际事件、伏笔、`RunningGag`、环境状态、人物特质、关系计数与否决档案。
 2. `v28` 反序列化启用严格 `#[serde(deny_unknown_fields)]`，并校验有限非负 `wish_pressure`、非空白愿望字段、`wish` 不超过 55 字以及 `selected_wish` 与 `wishes` 状态的一致性。
+
+## v29 伏笔空候选退避状态
+
+`nekos.planning` 文档从 `v28` 迁移至 `v29`：
+
+1. 为 `drama.creative.hooks` 中每条已有伏笔补齐 `payoff_backoff_until_turn: null`（空候选退避截止回合号）；
+2. `v29` 校验每条 hook 的 `payoff_backoff_until_turn` 为 `null` 或非负整数，避免返回空候选的 ready hook 在后续回合连续独占调度槽位。

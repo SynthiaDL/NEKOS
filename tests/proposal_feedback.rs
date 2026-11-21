@@ -59,6 +59,7 @@ fn fixture() -> DramaState {
         status: HookStatus::Ready,
         evidence: vec![Citation { turn: 2 }],
         ready_since: Some(3),
+        payoff_backoff_until_turn: None,
         created_turn: 2,
         reason: "记录已见".into(),
     });
@@ -99,7 +100,7 @@ fn rejected_payoff_preserves_real_facts_and_another_recovery_opportunity() {
     apply(&mut s, &records);
     assert!(s.creative.selected_payoff.is_none());
     assert!(s.creative.selected_payoff.is_none());
-    assert_eq!(s.creative.ready_hook().unwrap().id, "approval");
+    assert_eq!(s.creative.ready_hook(4).unwrap().id, "approval");
     assert_eq!(s.creative.events, before.creative.events);
     assert_eq!(s.creative.hooks, before.creative.hooks);
     apply(&mut s, &records);
@@ -121,7 +122,7 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     )
     .unwrap();
     apply(&mut s, &records);
-    assert!(s.creative.ready_hook().is_none());
+    assert!(s.creative.ready_hook(4).is_none());
     assert_eq!(s.creative.hooks, before.creative.hooks);
     assert_eq!(s.creative.events, before.creative.events);
     let world = PlanningState {

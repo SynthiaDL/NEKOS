@@ -77,9 +77,9 @@ struct RawDrama {
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 10 {
+        if file.version != 11 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v10 is supported",
+                "unsupported planning config version {}; only v11 is supported",
                 file.version
             )));
         }
@@ -313,12 +313,23 @@ struct RawEnvironment {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawPayoff {
+    candidate_count: usize,
+    recent_events: usize,
+    history_window: usize,
+    timeout_seconds: u64,
+    empty_backoff_turns: usize,
+    ordinary_priority_pressure: f64,
+    instructions_files: Vec<PathBuf>,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawDesigner {
     comedy_review_enabled: bool,
     facet_comedy: crate::components::planning::drama::events::FacetComedyConfig,
     comedy: RawCreative,
     setups: RawCreative,
-    payoff: RawCreative,
+    payoff: RawPayoff,
     comedy_review: RawComedyStep,
     comedy_revision: RawComedyStep,
     reactive_comedy: RawReactiveComedy,
@@ -453,6 +464,20 @@ fn wish(
         partner_selection: r.partner_selection.clone(),
     })
 }
+fn payoff(
+    base: &Path,
+    r: &RawPayoff,
+) -> Result<crate::components::planning::drama::events::PayoffConfig> {
+    Ok(crate::components::planning::drama::events::PayoffConfig {
+        candidate_count: r.candidate_count,
+        recent_events: r.recent_events,
+        history_window: r.history_window,
+        timeout_seconds: r.timeout_seconds,
+        empty_backoff_turns: r.empty_backoff_turns,
+        ordinary_priority_pressure: r.ordinary_priority_pressure,
+        instructions: instructions(base, &r.instructions_files)?,
+    })
+}
 fn designer(
     base: &Path,
     r: &RawDesigner,
@@ -463,7 +488,7 @@ fn designer(
             facet_comedy: r.facet_comedy.clone(),
             comedy: creative(base, &r.comedy)?,
             setups: creative(base, &r.setups)?,
-            payoff: creative(base, &r.payoff)?,
+            payoff: payoff(base, &r.payoff)?,
             comedy_review: comedy_step(base, &r.comedy_review)?,
             comedy_revision: comedy_step(base, &r.comedy_revision)?,
             reactive_comedy: reactive_comedy(base, &r.reactive_comedy)?,

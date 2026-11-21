@@ -236,6 +236,7 @@ impl DramaConfigData {
         self.event_designer.comedy_escalation.validate()?;
         self.event_designer.environment.validate()?;
         self.event_designer.wish.validate()?;
+        self.event_designer.payoff.validate()?;
         let check_step =
             |recent_events: usize, history_window: usize, timeout: u64, instructions: &str| {
                 if recent_events == 0
@@ -250,11 +251,7 @@ impl DramaConfigData {
                     Ok(())
                 }
             };
-        for c in [
-            &self.event_designer.comedy,
-            &self.event_designer.setups,
-            &self.event_designer.payoff,
-        ] {
+        for c in [&self.event_designer.comedy, &self.event_designer.setups] {
             if c.candidate_count == 0 || c.candidate_count > 20 {
                 return Err(invalid("invalid event designer function configuration"));
             }

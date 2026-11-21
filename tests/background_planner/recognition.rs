@@ -206,6 +206,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
                 status,
                 evidence: vec![],
                 ready_since: None,
+                payoff_backoff_until_turn: None,
                 created_turn: 1,
                 reason: "状态".into(),
             });

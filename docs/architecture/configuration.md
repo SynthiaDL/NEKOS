@@ -93,7 +93,7 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 `planner.input_windows` 分别定义各规划功能的近期上下文窗口（`0` 表示不额外添加近期正文）。未处理事件与互动记录属于必要输入，不会因窗口限制被截断；事件任务的 `event_turns` 始终只标记尚未识别的事实。Persona 证据始终仅来自已提交历史，不受 Characterization 开关影响；侧面降重仅使用实际正文出现次数（由 `intervention.diversity.appearance_window` 控制窗口）。
 
-Comedy、Setups、Payoff 各自独立配置指令、候选数、近期事件数、历史窗口与超时时间。Payoff 允许返回 `0..=candidate_count` 条候选，Comedy 允许返回 `0..=candidate_count` 条 `ComedyOpening` 候选（推荐值见 [planning.toml](../../planning.toml)）。`opening_review`（`comedy_review`）与 `opening_revision`（`comedy_revision`）处理单条选定的 `ComedyOpening`，不配置 `candidate_count`。Workflow 的 Writer 返修预算由 `workflow.max_revision_rounds` 声明，范围为 `1..=10`。
+Comedy、Setups、Payoff 各自独立配置指令、候选数、近期事件数、历史窗口与超时时间。Payoff（[planning.toml](../../planning.toml) v11）另显式配置 `empty_backoff_turns`（返回空候选 `[]` 后的单 hook 退避轮数，推荐 `3`）与 `ordinary_priority_pressure`（大于 `0` 的有限浮点数，普通抽签压力达到该阈值时优先于 Payoff，推荐 `6.0`），允许返回 `0..=candidate_count` 条候选；Comedy 允许返回 `0..=candidate_count` 条 `ComedyOpening` 候选（推荐值见 [planning.toml](../../planning.toml)）。`opening_review`（`comedy_review`）与 `opening_revision`（`comedy_revision`）处理单条选定的 `ComedyOpening`，不配置 `candidate_count`。Workflow 的 Writer 返修预算由 `workflow.max_revision_rounds` 声明，范围为 `1..=10`。
 
 Relationships 的近期机会、正文实现待办与当前玩家约束各有明确用途：当前输入仅检查本轮独立关系取向的禁止条件，新提交正文批次独立于近期窗口完整处理。
 

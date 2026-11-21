@@ -1220,10 +1220,17 @@ impl<'a> CreativePlanning<'a> {
                     self.state.accept_comedy_opening(&owner_id, None)?;
                 }
                 OpeningOutcome::Empty {
-                    mode:
-                        OpeningMode::Payoff
-                        | OpeningMode::ReactiveComedy
-                        | OpeningMode::EnvironmentDesign,
+                    mode: OpeningMode::Payoff,
+                    owner_id,
+                } => {
+                    self.state.creative.record_empty_payoff(
+                        &owner_id,
+                        self.turn,
+                        self.config.event_designer().payoff.empty_backoff_turns,
+                    );
+                }
+                OpeningOutcome::Empty {
+                    mode: OpeningMode::ReactiveComedy | OpeningMode::EnvironmentDesign,
                     ..
                 } => {}
                 OpeningOutcome::EscalationDrop { gag_id, reason } => {
@@ -1711,6 +1718,7 @@ mod tests {
             status: HookStatus::Ready,
             evidence: vec![],
             ready_since: Some(1),
+            payoff_backoff_until_turn: None,
             created_turn: 1,
             reason: String::new(),
         }

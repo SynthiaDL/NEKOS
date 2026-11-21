@@ -1193,7 +1193,7 @@ mod tests {
     -> crate::components::planning::drama::events::CreativePlanningConfig {
         use crate::components::planning::drama::events::{
             ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
-            EnvironmentConfig, FacetComedyConfig, ReactiveComedyConfig,
+            EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig,
         };
         let step = ComedyStepConfig {
             recent_events: 8,
@@ -1215,8 +1215,16 @@ mod tests {
                 probability: 0.25,
             },
             comedy: task.clone(),
-            setups: task.clone(),
-            payoff: task,
+            setups: task,
+            payoff: PayoffConfig {
+                candidate_count: 5,
+                recent_events: 8,
+                history_window: 8,
+                timeout_seconds: 180,
+                empty_backoff_turns: 3,
+                ordinary_priority_pressure: 6.0,
+                instructions: "fixture creative instructions".into(),
+            },
             comedy_review: step.clone(),
             comedy_revision: step,
             reactive_comedy: ReactiveComedyConfig {

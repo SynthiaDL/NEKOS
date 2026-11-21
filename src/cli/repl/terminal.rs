@@ -1002,6 +1002,13 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             ce.enabled, ce.soft_beats, ce.hard_max_beats
         )?;
     }
+    if let Some(po) = &config.payoff {
+        writeln!(
+            out,
+            "伏笔回收: 候选数={}, 空候选退避轮数={}, 高压普通优先阈值={}",
+            po.candidate_count, po.empty_backoff_turns, po.ordinary_priority_pressure
+        )?;
+    }
     if let Some(env) = &config.environment {
         writeln!(
             out,

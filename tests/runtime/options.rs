@@ -338,6 +338,7 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         status: HookStatus::Established,
         evidence: vec![],
         ready_since: None,
+        payoff_backoff_until_turn: None,
         created_turn: 0,
         reason: String::new(),
     });
