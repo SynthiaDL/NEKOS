@@ -82,6 +82,43 @@ impl<T: HasBoundary> PrewarmSlot<T> {
     }
 }
 
+pub(super) struct NativePrewarm {
+    boundary: nekos_contracts::persistence::Boundary,
+    ticket: uuid::Uuid,
+    _interest: tokio::sync::watch::Sender<()>,
+}
+
+impl HasBoundary for NativePrewarm {
+    fn boundary(&self) -> &nekos_contracts::persistence::Boundary {
+        &self.boundary
+    }
+}
+
+impl PrewarmSlot<NativePrewarm> {
+    fn start(
+        &mut self,
+        ticket: uuid::Uuid,
+        boundary: nekos_contracts::persistence::Boundary,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
+        let (interest, cancelled) = tokio::sync::watch::channel(());
+        self.install(
+            ticket,
+            NativePrewarm {
+                boundary,
+                ticket,
+                _interest: interest,
+            },
+        )
+        .then_some(cancelled)
+    }
+
+    fn failed(&mut self, ticket: uuid::Uuid) {
+        if self.entry.as_ref().is_some_and(|entry| entry.ticket == ticket) {
+            self.entry.take();
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct WishOrigin {
     pub(super) root_session_id: String,
@@ -417,6 +454,170 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         (cancelled, failure)
     }
 
+    /// Speculatively advance shared ephemeral review base threads for the current committed boundary
+    /// so the next turn's audits can fork immediately after `writer_draft` without waiting on base sync.
+    pub async fn prewarm_review_bases(
+        self: &Arc<Self>,
+        session_id: &str,
+    ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+        use crate::components::review::requests::{
+            ReviewBaseClientRef, review_base_prewarm_targets,
+        };
+        let slot = || {
+            self.review_base_prewarm
+                .lock()
+                .expect("native prewarm mutex poisoned")
+        };
+        let ticket = slot().reserve();
+        let context =
+            crate::components::context::persistence::load_context(&self.storage, session_id)
+                .await?;
+        if context.require_player().is_err() {
+            return Ok(None);
+        }
+        let boundary = context.session.boundary();
+        if !slot().prepare(ticket, &boundary) {
+            return Ok(None);
+        }
+        let id = uuid::Uuid::now_v7().to_string();
+        let targets = review_base_prewarm_targets(&self.review, &context, &id)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut jobs = Vec::new();
+        for target in targets {
+            let client = match &target.client {
+                ReviewBaseClientRef::Audit(audit_id) => self.clients.audits.get(audit_id),
+                ReviewBaseClientRef::Verification => Some(&self.clients.verification),
+                ReviewBaseClientRef::RevisionContinuity => Some(&self.clients.revision_continuity),
+            };
+            let Some(rt) = client.and_then(StructuredClient::runtime) else {
+                continue;
+            };
+            if !rt.backend().supports_ephemeral_fork() {
+                continue;
+            }
+            let dedup_key = (
+                rt.backend().name(),
+                rt.backend().model().to_owned(),
+                rt.identity(),
+                target.base_scope.clone(),
+                nekos_inference::types::configuration_fingerprint(&(
+                    &target.request.instructions,
+                    &target.request.schema,
+                )),
+            );
+            if seen.insert(dedup_key) {
+                jobs.push((rt.clone(), target));
+            }
+        }
+        if jobs.is_empty() {
+            return Ok(None);
+        }
+        let Some(cancelled) = slot().start(ticket, boundary) else {
+            return Ok(None);
+        };
+        let runtime = self.clone();
+        Ok(Some(tokio::spawn(async move {
+            let mut pending: FuturesUnordered<_> = jobs
+                .into_iter()
+                .map(|(rt, target)| {
+                    let cancelled = cancelled.clone();
+                    async move {
+                        let name = target.request.name.clone();
+                        let scope = target.base_scope;
+                        let res = rt
+                            .prewarm_ephemeral_base(target.request, &target.context, cancelled)
+                            .await;
+                        (name, scope, res)
+                    }
+                })
+                .collect();
+            let mut any_failed = false;
+            while let Some((name, scope, res)) = pending.next().await {
+                match res {
+                    Ok(true) => {
+                        tracing::debug!(lane = %name, base_scope = %scope, "prewarmed ephemeral base thread")
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        any_failed = true;
+                        tracing::warn!(lane = %name, base_scope = %scope, %error, "ephemeral base prewarm failed");
+                    }
+                }
+            }
+            if any_failed {
+                runtime
+                    .review_base_prewarm
+                    .lock()
+                    .expect("native prewarm mutex poisoned")
+                    .failed(ticket);
+            }
+            Ok(())
+        })))
+    }
+
+    /// Speculatively cold-seed the `writer_draft` native history session for the current committed
+    /// boundary when no compatible warm session exists (e.g. after a revision invalidated the prior
+    /// draft session). No-op when the backend does not support history prewarm or the session is
+    /// already warm.
+    pub async fn prewarm_writer_draft(
+        self: &Arc<Self>,
+        session_id: &str,
+    ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+        let Some(rt) = self.clients.draft.runtime() else {
+            return Ok(None);
+        };
+        if !rt.backend().supports_history_prewarm() {
+            return Ok(None);
+        }
+        let slot = || {
+            self.writer_prewarm
+                .lock()
+                .expect("native prewarm mutex poisoned")
+        };
+        let ticket = slot().reserve();
+        let context =
+            crate::components::context::persistence::load_context(&self.storage, session_id)
+                .await?;
+        if context.require_player().is_err() {
+            return Ok(None);
+        }
+        let boundary = context.session.boundary();
+        if !slot().prepare(ticket, &boundary) {
+            return Ok(None);
+        }
+        let id = uuid::Uuid::now_v7().to_string();
+        let turn = crate::components::context::TurnContext::new(&context, "", &id, &id);
+        let writing = crate::components::writing::Writing {
+            client: &self.clients.draft,
+            storage: &self.storage,
+            config: &self.writer,
+        };
+        let (request, logical_context) = writing.prewarm_draft_request(&turn).await?;
+        let Some(cancelled) = slot().start(ticket, boundary) else {
+            return Ok(None);
+        };
+        let rt = rt.clone();
+        let runtime = self.clone();
+        Ok(Some(tokio::spawn(async move {
+            match rt
+                .prewarm_history(request, &logical_context, cancelled)
+                .await
+            {
+                Ok(true) => tracing::debug!("prewarmed writer draft history session"),
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "writer draft history prewarm failed");
+                    runtime
+                        .writer_prewarm
+                        .lock()
+                        .expect("native prewarm mutex poisoned")
+                        .failed(ticket);
+                }
+            }
+            Ok(())
+        })))
+    }
+
     /// Generate one background dormant wish into a boundary-bound slot when idle pool needs refill.
     /// Notify the caller after publication. The worker settles after adoption or cancellation.
     pub async fn prewarm_wish_generation(
@@ -679,6 +880,23 @@ mod tests {
         let duplicate = slot.reserve();
         assert!(!slot.prepare(duplicate, &current_boundary));
         assert_eq!(slot.take().unwrap().boundary, current_boundary);
+    }
+
+    #[test]
+    fn replacing_or_discarding_native_prewarm_cancels_only_its_worker() {
+        let mut slot = PrewarmSlot::<NativePrewarm>::default();
+        let first = slot.reserve();
+        let old = slot.start(first, recognition_entry(1).boundary).unwrap();
+
+        let next = slot.reserve();
+        let boundary = recognition_entry(2).boundary;
+        assert!(slot.prepare(next, &boundary));
+        assert!(old.has_changed().is_err());
+        let current = slot.start(next, boundary).unwrap();
+        slot.failed(first);
+        assert!(matches!(current.has_changed(), Ok(false)));
+        drop(slot.take());
+        assert!(current.has_changed().is_err());
     }
 
     #[test]

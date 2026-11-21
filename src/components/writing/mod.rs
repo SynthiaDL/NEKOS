@@ -85,6 +85,30 @@ impl<W: StructuredClient> Writing<'_, W> {
         )
         .await
     }
+    /// Build a `(StructuredRequest, LogicalContext)` pair for background `writer_draft` prewarm,
+    /// sharing the exact committed history, instructions, schema and options used by `draft()`.
+    pub(crate) async fn prewarm_draft_request(
+        &self,
+        scope: &TurnContext<'_>,
+    ) -> Result<(nekos_inference::types::StructuredRequest, LogicalContext)> {
+        let history =
+            native_history::load_committed_history(self.storage, self.client, scope.context)
+                .await?;
+        let context = writer_logical_context(scope, &history, "");
+        let instructions = crate::components::prompt::render_player_character(
+            &self.config.instructions,
+            &scope.context.session.player_character,
+        );
+        let request = client::writer_request(
+            self.client,
+            &instructions,
+            &context,
+            crate::components::writing::client::WriterOptions {
+                thinking_enabled: self.config.thinking_enabled,
+            },
+        )?;
+        Ok((request, context))
+    }
     pub(crate) fn accept_draft(
         &self,
         scope: &TurnContext<'_>,

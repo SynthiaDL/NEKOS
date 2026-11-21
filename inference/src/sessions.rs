@@ -28,58 +28,60 @@ impl ConversationLocks {
     }
 }
 
-/// Held from the durable base lookup through the provider's fork acknowledgement.
-/// Cancellation cleanup retains the same lease until the base is retired.
-pub(crate) struct BaseLease {
+/// All readers and writers of a reusable physical conversation share this lease.
+pub(crate) struct ConversationLease {
     _local: tokio::sync::OwnedMutexGuard<()>,
     _file: Option<std::fs::File>,
+    pub(crate) release_notice: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
-impl BaseLease {
+impl ConversationLease {
     pub(crate) async fn acquire(
-        store: &nekos_storage::Storage,
+        store: Option<&nekos_storage::Storage>,
         session: &str,
         key: &str,
-    ) -> crate::Result<Arc<Self>> {
+    ) -> crate::Result<Self> {
         let local = crate::shared_locks()
             .get(session, key)
             .await
             .lock_owned()
             .await;
-        let file = if store.path() == std::path::Path::new(":memory:") {
-            None
-        } else {
-            let database = store.path().to_owned();
-            let suffix = format!(
-                ".base-{:032x}.lock",
-                xxhash_rust::xxh3::xxh3_128(key.as_bytes())
-            );
-            let file = tokio::task::spawn_blocking(move || {
-                let mut path = database.canonicalize()?.into_os_string();
-                path.push(suffix);
-                std::fs::File::options()
-                    .read(true)
-                    .write(true)
-                    .create(true)
-                    .truncate(false)
-                    .open(path)
-            })
-            .await??;
-            loop {
-                match file.try_lock() {
-                    Ok(()) => break,
-                    Err(std::fs::TryLockError::WouldBlock) => {
-                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let file =
+            if let Some(store) = store.filter(|s| s.path() != std::path::Path::new(":memory:")) {
+                let database = store.path().to_owned();
+                let suffix = format!(
+                    ".base-{:032x}.lock",
+                    xxhash_rust::xxh3::xxh3_128(key.as_bytes())
+                );
+                let file = tokio::task::spawn_blocking(move || {
+                    let mut path = database.canonicalize()?.into_os_string();
+                    path.push(suffix);
+                    std::fs::File::options()
+                        .read(true)
+                        .write(true)
+                        .create(true)
+                        .truncate(false)
+                        .open(path)
+                })
+                .await??;
+                loop {
+                    match file.try_lock() {
+                        Ok(()) => break,
+                        Err(std::fs::TryLockError::WouldBlock) => {
+                            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                        }
+                        Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
                     }
-                    Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
                 }
-            }
-            Some(file)
-        };
-        Ok(Arc::new(Self {
+                Some(file)
+            } else {
+                None
+            };
+        Ok(Self {
             _local: local,
             _file: file,
-        }))
+            release_notice: None,
+        })
     }
 }
 

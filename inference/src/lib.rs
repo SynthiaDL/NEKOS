@@ -9,8 +9,10 @@ use crate::types::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sessions::ConversationLease;
 use std::{borrow::Cow, fmt::Write as _, future::Future, pin::Pin, sync::Arc};
 use tokio::sync::Mutex;
+use tokio::sync::{oneshot, watch};
 
 pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -343,6 +345,23 @@ pub trait Backend: Send + Sync {
             })
         })
     }
+    fn supports_history_prewarm(&self) -> bool {
+        false
+    }
+    fn prewarm_history<'a>(
+        &'a self,
+        _request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        _context: &'a LogicalContext,
+        _events: &'a dyn SessionEvents,
+        _delivery: &'a Delivery<'a>,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async {
+            Err(Error::UnsupportedCallOption {
+                backend: self.name().into(),
+                option: "history prewarm".into(),
+            })
+        })
+    }
     fn explicit_cache(&self) -> Option<&dyn crate::types::ExplicitCache> {
         None
     }
@@ -406,7 +425,7 @@ struct PreparedSession<'a> {
     reuse: bool,
     reason: &'static str,
     // The invocation owns this guard through generation and final publication.
-    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    guard: Option<Arc<ConversationLease>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -534,10 +553,12 @@ impl Runtime {
             if snapshot.owner_id != self.owner_id || snapshot.backend_identity != self.identity {
                 continue;
             }
-            let lock = shared_locks()
-                .get(&snapshot.authority.session_id, &snapshot.key)
-                .await;
-            let _guard = lock.lock().await;
+            let _guard = ConversationLease::acquire(
+                Some(&self.store),
+                &snapshot.authority.session_id,
+                &snapshot.key,
+            )
+            .await?;
             // The lane may have advanced or completed while cleanup waited.
             let Some(mut r) = self.store.backend_conversation(&snapshot.key).await? else {
                 continue;
@@ -608,15 +629,129 @@ impl Runtime {
         let request = types::Invocation::new(request).check()?;
         self.execute_checked(&request, context).await
     }
+    /// Advance or create the shared ephemeral base thread for `(instructions, schema, base_scope)`
+    /// without running a forked turn. Returns `Ok(true)` when the backend supports ephemeral fork
+    /// and the base thread is synced to `context.messages()`, or `Ok(false)` when not applicable.
+    pub async fn prewarm_ephemeral_base(
+        &self,
+        request: StructuredRequest,
+        context: &LogicalContext,
+        cancelled: watch::Receiver<()>,
+    ) -> Result<bool> {
+        if !self.backend.supports_ephemeral_fork() || context.kind != ContextKind::Snapshot {
+            return Ok(false);
+        }
+        let (Some(scope), Some(base_scope)) =
+            (context.authority.as_ref(), context.base_scope.as_deref())
+        else {
+            return Ok(false);
+        };
+        let request = types::Invocation::new(request).check()?;
+        let (key, fingerprint, authority) =
+            self.ephemeral_base_target(&request, scope, base_scope)?;
+        self.run_prewarm(scope, &key, cancelled, |lease| {
+            self.prewarm_ephemeral_base_inner(
+                &request,
+                context,
+                &authority,
+                &key,
+                &fingerprint,
+                lease,
+            )
+        })
+        .await
+    }
+
+    /// Cold-seed a reusable `ContextKind::History` session when no compatible warm session exists
+    /// (for example after a revision invalidated the prior draft session). Returns `Ok(true)` if a
+    /// new warm session was seeded, or `Ok(false)` when unsupported or an existing session is
+    /// already warm and reusable.
+    pub async fn prewarm_history(
+        &self,
+        request: StructuredRequest,
+        context: &LogicalContext,
+        cancelled: watch::Receiver<()>,
+    ) -> Result<bool> {
+        if !self.backend.supports_history_prewarm()
+            || !self.backend.supports_sessions()
+            || context.kind != ContextKind::History
+            || context.authority.is_none()
+        {
+            return Ok(false);
+        }
+        let request = types::Invocation::new(request).check()?;
+        let mut scope = context
+            .authority
+            .clone()
+            .expect("history prewarm requires authority");
+        scope.attempt_id = None;
+        let (fingerprint, key) = self.session_fingerprint_and_key(&request, context, &scope)?;
+        self.run_prewarm(&scope, &key, cancelled, |lease| {
+            self.prewarm_history_inner(
+                &request,
+                context,
+                scope.clone(),
+                key.clone(),
+                fingerprint,
+                lease,
+            )
+        })
+        .await
+    }
+
+    async fn run_prewarm<F: Future<Output = Result<bool>>>(
+        &self,
+        scope: &Authority,
+        key: &str,
+        mut cancelled: watch::Receiver<()>,
+        run: impl FnOnce(Arc<ConversationLease>) -> F,
+    ) -> Result<bool> {
+        let mut cleanup = None;
+        let result = {
+            let work = async {
+                let mut lease =
+                    ConversationLease::acquire(Some(&self.store), &scope.session_id, key).await?;
+                if self.store.boundary(&scope.session_id).await? != scope.boundary() {
+                    return Ok(false);
+                }
+                check_backend_configuration(self.backend.as_ref()).await?;
+                let (released, wait) = oneshot::channel();
+                lease.release_notice = Some(released);
+                cleanup = Some(wait);
+                run(Arc::new(lease)).await
+            };
+            let bounded = async {
+                if let Some(limit) = self.backend.execution_timeout() {
+                    tokio::time::timeout(limit, work).await.map_err(|_| {
+                        Error::RequestTimeout(format!(
+                            "{} prewarm exceeded {}s including lock wait",
+                            self.backend.name(),
+                            limit.as_secs()
+                        ))
+                    })?
+                } else {
+                    work.await
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = cancelled.changed() => Ok(false),
+                result = bounded => result,
+            }
+        };
+        // Cancellation can hand the lease to a provider cleanup task. Join that
+        // particular lease's retirement without queuing behind a new caller.
+        if let Some(wait) = cleanup {
+            let _ = wait.await;
+        }
+        result
+    }
     async fn execute_checked(
         &self,
         request: &types::Invocation<types::OptionsChecked>,
         context: &LogicalContext,
     ) -> Result<BackendResponse> {
-        if let Err(error) = self.backend.check_configuration() {
-            self.backend.invalidate_configuration().await?;
-            return Err(error);
-        }
+        check_backend_configuration(self.backend.as_ref()).await?;
         let started = std::time::Instant::now();
         let output = if let Some(limit) = self.backend.execution_timeout() {
             tokio::time::timeout(limit, self.execute_session_call(request, context))
@@ -660,13 +795,14 @@ impl Runtime {
             clean_chars,
             reuse,
             reason,
-            guard: _guard,
+            guard,
         } = self.prepare_session(request, context).await?;
         let events = Events {
             store: reuse.then(|| self.store.clone()),
             record: Arc::new(Mutex::new(record.clone())),
         };
         let mut cancellation = CancelGuard {
+            lease: guard,
             backend: self.backend.clone(),
             store: events.store.clone(),
             record: events.record.clone(),
@@ -721,9 +857,8 @@ impl Runtime {
                 });
         }
         if result.is_ok()
-            && let Err(error) = self.backend.check_configuration()
+            && let Err(error) = check_backend_configuration(self.backend.as_ref()).await
         {
-            self.backend.invalidate_configuration().await?;
             result = Err(error);
         }
         match result {
@@ -752,16 +887,12 @@ impl Runtime {
         }
     }
 
-    async fn execute_ephemeral_fork(
+    fn ephemeral_base_target(
         &self,
         request: &types::Invocation<types::OptionsChecked>,
-        context: &LogicalContext,
+        scope: &Authority,
         base_scope: &str,
-    ) -> Result<BackendResponse> {
-        let scope = context
-            .authority
-            .as_ref()
-            .expect("ephemeral fork requires authority");
+    ) -> Result<(String, String, Authority)> {
         let req = request.request();
         let instr_hash = configuration_fingerprint(&req.instructions);
         let schema_hash = configuration_fingerprint(&req.schema);
@@ -780,68 +911,157 @@ impl Runtime {
             scope.context_revision,
             &fingerprint,
         ))?;
-        let lease = sessions::BaseLease::acquire(&self.store, &scope.session_id, &key).await?;
         let mut authority = scope.clone();
         authority.lane = base_lane;
         authority.attempt_id = None;
+        Ok((key, fingerprint, authority))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn ensure_ephemeral_base_synced(
+        &self,
+        request: &types::Invocation<types::OptionsChecked>,
+        messages: &[&ModelContent],
+        key: &str,
+        fingerprint: &str,
+        authority: &Authority,
+        lease: &Arc<ConversationLease>,
+        existing: Option<&BackendConversation>,
+    ) -> (Result<String>, bool) {
+        let reusable = existing.filter(|r| {
+            r.state == ConversationState::Clean
+                && r.fingerprint == fingerprint
+                && r.backend_identity == self.identity
+                && r.handle.is_some()
+                && messages
+                    .get(..r.history_count)
+                    .is_some_and(|prefix| configuration_fingerprint(prefix) == r.history_digest)
+        });
+        let base = if let Some(r) = reusable
+            && r.history_count == messages.len()
+        {
+            Ok(r.handle.clone().expect("reusable base has a handle"))
+        } else {
+            if reusable.is_none()
+                && let Some(old) = existing
+                && let Some(handle) = &old.handle
+            {
+                // Cancellation during archive must never leave a clean pointer
+                // to a thread the provider may already have retired.
+                let mut retiring = old.clone();
+                retiring.state = ConversationState::Stale;
+                if let Err(err) = self.save(retiring).await {
+                    return (Err(err), false);
+                }
+                let _ = self.backend.close(handle).await;
+            }
+            let count = reusable.map_or(0, |r| r.history_count);
+            let delta = format!(
+                "{}\n\n请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要进行实质评审或展开分析。",
+                render_plain_prefix_messages(&messages[count..])
+            );
+            let record = BackendConversation {
+                owner_id: self.owner_id.clone(),
+                invocation_id: uuid::Uuid::now_v7().to_string(),
+                key: key.to_owned(),
+                backend: self.backend.name().into(),
+                model: self.backend.model().into(),
+                authority: authority.clone(),
+                fingerprint: fingerprint.to_owned(),
+                backend_identity: self.identity(),
+                handle: reusable.and_then(|r| r.handle.clone()),
+                state: ConversationState::InFlight,
+                history_count: count,
+                history_digest: reusable.map_or_else(String::new, |r| r.history_digest.clone()),
+                calls: reusable.map_or(0, |r| r.calls),
+                seed_chars: reusable.map_or_else(|| delta.chars().count() as u64, |r| r.seed_chars),
+                cold_input_tokens: 0,
+                last_input_tokens: 0,
+                growth_tokens: 0,
+            };
+            self.sync_ephemeral_base(request, record, delta, messages, lease)
+                .await
+        };
+        let may_rebuild = reusable.is_some() || base.is_ok();
+        (base, may_rebuild)
+    }
+
+    async fn prewarm_ephemeral_base_inner(
+        &self,
+        request: &types::Invocation<types::OptionsChecked>,
+        context: &LogicalContext,
+        authority: &Authority,
+        key: &str,
+        fingerprint: &str,
+        lease: Arc<ConversationLease>,
+    ) -> Result<bool> {
+        let messages = context.messages();
+        let existing = self.store.backend_conversation(key).await?;
+        let (first, may_rebuild) = self
+            .ensure_ephemeral_base_synced(
+                request,
+                &messages,
+                key,
+                fingerprint,
+                authority,
+                &lease,
+                existing.as_ref(),
+            )
+            .await;
+        match first {
+            Ok(_) => Ok(true),
+            Err(err) if may_rebuild && self.backend.missing_session(&err) => {
+                tracing::warn!(
+                    backend = self.backend.name(),
+                    lane = %authority.lane,
+                    "ephemeral base thread unavailable during prewarm; rebuilding once"
+                );
+                let (rebuilt, _) = self
+                    .ensure_ephemeral_base_synced(
+                        request,
+                        &messages,
+                        key,
+                        fingerprint,
+                        authority,
+                        &lease,
+                        None,
+                    )
+                    .await;
+                rebuilt.map(|_| true)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn execute_ephemeral_fork(
+        &self,
+        request: &types::Invocation<types::OptionsChecked>,
+        context: &LogicalContext,
+        base_scope: &str,
+    ) -> Result<BackendResponse> {
+        let scope = context
+            .authority
+            .as_ref()
+            .expect("ephemeral fork requires authority");
+        let (key, fingerprint, authority) =
+            self.ephemeral_base_target(request, scope, base_scope)?;
+        let lease =
+            Arc::new(ConversationLease::acquire(Some(&self.store), &scope.session_id, &key).await?);
         let messages = context.messages();
         let mut existing = self.store.backend_conversation(&key).await?;
         let mut rebuilt = false;
         let fork = loop {
-            let reusable = existing.as_ref().filter(|r| {
-                r.state == ConversationState::Clean
-                    && r.fingerprint == fingerprint
-                    && r.backend_identity == self.identity
-                    && r.handle.is_some()
-                    && messages
-                        .get(..r.history_count)
-                        .is_some_and(|prefix| configuration_fingerprint(prefix) == r.history_digest)
-            });
-            let base = if let Some(r) = reusable
-                && r.history_count == messages.len()
-            {
-                Ok(r.handle.clone().expect("reusable base has a handle"))
-            } else {
-                if reusable.is_none()
-                    && let Some(old) = &existing
-                    && let Some(handle) = &old.handle
-                {
-                    // Cancellation during archive must never leave a clean pointer
-                    // to a thread the provider may already have retired.
-                    let mut retiring = old.clone();
-                    retiring.state = ConversationState::Stale;
-                    self.save(retiring).await?;
-                    let _ = self.backend.close(handle).await;
-                }
-                let count = reusable.map_or(0, |r| r.history_count);
-                let delta = format!(
-                    "{}\n\n请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要进行实质评审或展开分析。",
-                    render_plain_prefix_messages(&messages[count..])
-                );
-                let record = BackendConversation {
-                    owner_id: self.owner_id.clone(),
-                    invocation_id: uuid::Uuid::now_v7().to_string(),
-                    key: key.clone(),
-                    backend: self.backend.name().into(),
-                    model: self.backend.model().into(),
-                    authority: authority.clone(),
-                    fingerprint: fingerprint.clone(),
-                    backend_identity: self.identity(),
-                    handle: reusable.and_then(|r| r.handle.clone()),
-                    state: ConversationState::InFlight,
-                    history_count: count,
-                    history_digest: reusable.map_or_else(String::new, |r| r.history_digest.clone()),
-                    calls: reusable.map_or(0, |r| r.calls),
-                    seed_chars: reusable
-                        .map_or_else(|| delta.chars().count() as u64, |r| r.seed_chars),
-                    cold_input_tokens: 0,
-                    last_input_tokens: 0,
-                    growth_tokens: 0,
-                };
-                self.sync_ephemeral_base(request, record, delta, &messages, &lease)
-                    .await
-            };
-            let may_rebuild = reusable.is_some() || base.is_ok();
+            let (base, may_rebuild) = self
+                .ensure_ephemeral_base_synced(
+                    request,
+                    &messages,
+                    &key,
+                    &fingerprint,
+                    &authority,
+                    &lease,
+                    existing.as_ref(),
+                )
+                .await;
             let result = match base {
                 Ok(handle) => {
                     // A sent fork RPC may still snapshot the base after its caller
@@ -875,10 +1095,7 @@ impl Runtime {
             .generate_ephemeral_fork(request, &fork, &context.input.text())
             .await?;
         result.output.metrics.request_attempts += u32::from(rebuilt);
-        if let Err(error) = self.backend.check_configuration() {
-            self.backend.invalidate_configuration().await?;
-            return Err(error);
-        }
+        check_backend_configuration(self.backend.as_ref()).await?;
         Ok(result)
     }
 
@@ -888,7 +1105,7 @@ impl Runtime {
         mut record: BackendConversation,
         delta: String,
         messages: &[&ModelContent],
-        lease: &Arc<sessions::BaseLease>,
+        lease: &Arc<ConversationLease>,
     ) -> Result<String> {
         let backend = self.backend.clone();
         let store = self.store.clone();
@@ -923,6 +1140,12 @@ impl Runtime {
                 } => Err(Error::Incomplete("base synchronization cancelled".into())),
                 result = backend.sync_base_thread(&request, record.handle.as_deref(), &delta, &events) => result,
             };
+            let result = match result {
+                Ok(handle) => check_backend_configuration(backend.as_ref())
+                    .await
+                    .map(|()| handle),
+                Err(error) => Err(error),
+            };
             if let Ok(handle) = &result {
                 record.handle = Some(handle.clone());
                 record.state = ConversationState::Clean;
@@ -946,11 +1169,12 @@ impl Runtime {
         result
     }
 
-    async fn prepare_session<'a>(
+    fn session_fingerprint_and_key(
         &self,
         request: &types::Invocation<types::OptionsChecked>,
-        context: &'a LogicalContext,
-    ) -> Result<PreparedSession<'a>> {
+        context: &LogicalContext,
+        scope: &Authority,
+    ) -> Result<(String, String)> {
         #[derive(Serialize)]
         struct SessionFingerprint<'a> {
             backend: &'a str,
@@ -961,15 +1185,6 @@ impl Runtime {
             fixed: &'a [ModelContent],
         }
         let request = request.request();
-        let scope = context.authority.clone().unwrap_or_else(|| Authority {
-            session_id: uuid::Uuid::now_v7().to_string(),
-            lane: request.name.clone(),
-            context_revision: 0,
-            parent_turn_id: None,
-            attempt_id: None,
-            request_id: String::new(),
-            committed_turn_ids: vec![],
-        });
         let fingerprint = configuration_fingerprint(&SessionFingerprint {
             backend: &self.identity,
             kind: context.kind,
@@ -986,17 +1201,145 @@ impl Runtime {
             scope.context_revision,
             &fingerprint,
         ))?;
+        Ok((fingerprint, key))
+    }
+
+    async fn prewarm_history_inner(
+        &self,
+        request: &types::Invocation<types::OptionsChecked>,
+        context: &LogicalContext,
+        scope: Authority,
+        key: String,
+        fingerprint: String,
+        lease: Arc<ConversationLease>,
+    ) -> Result<bool> {
+        const HISTORY_PREWARM_ACK_PROMPT: &str = "请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要创作剧情或展开分析。";
+        let existing = self.store.backend_conversation(&key).await?;
+        if existing
+            .as_ref()
+            .is_some_and(|r| r.state == ConversationState::Pending)
+        {
+            return Ok(false);
+        }
+        let messages = context.messages();
+        let payload_chars = serde_json::to_string(&messages)?.chars().count();
+        let clean_chars = request.request().instructions.chars().count() + payload_chars;
+        let (existing, _) = self
+            .select_conversation(
+                existing,
+                context,
+                &scope,
+                &messages,
+                clean_chars,
+                payload_chars,
+            )
+            .await?;
+        if existing.is_some() {
+            return Ok(false);
+        }
+        let mut prewarm_context = context.clone();
+        prewarm_context.authority = Some(scope.clone());
+        prewarm_context.input = types::CallInput::Text(HISTORY_PREWARM_ACK_PROMPT.to_owned());
+        let mut record = BackendConversation {
+            owner_id: self.owner_id.clone(),
+            invocation_id: uuid::Uuid::now_v7().to_string(),
+            key,
+            backend: self.backend.name().into(),
+            model: self.backend.model().into(),
+            authority: scope,
+            fingerprint,
+            backend_identity: self.identity(),
+            handle: None,
+            state: ConversationState::InFlight,
+            history_count: 0,
+            history_digest: String::new(),
+            calls: 0,
+            seed_chars: clean_chars as u64,
+            cold_input_tokens: 0,
+            last_input_tokens: 0,
+            growth_tokens: 0,
+        };
+        let events = Events {
+            store: Some(self.store.clone()),
+            record: Arc::new(Mutex::new(record.clone())),
+        };
+        let mut cancellation = CancelGuard {
+            lease: Some(lease),
+            store: events.store.clone(),
+            backend: self.backend.clone(),
+            record: Arc::clone(&events.record),
+            armed: true,
+        };
+        self.save(record.clone()).await?;
+        let delivery = Delivery::Inline {
+            messages: &messages,
+        };
+        let result = self
+            .backend
+            .prewarm_history(request, &prewarm_context, &events, &delivery)
+            .await;
+        let result = match result {
+            Ok(out) => check_backend_configuration(self.backend.as_ref())
+                .await
+                .map(|()| out),
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(out) => {
+                record.handle = match &out.handle {
+                    Some(handle) => Some(handle.clone()),
+                    None => events.record.lock().await.handle.clone(),
+                };
+                let tokens = out
+                    .physical_input_tokens
+                    .unwrap_or(out.output.usage.input_tokens);
+                record.state = ConversationState::Clean;
+                record.calls = 1;
+                record.cold_input_tokens = tokens;
+                record.last_input_tokens = tokens;
+                record.history_count = messages.len();
+                record.history_digest = configuration_fingerprint(&messages);
+                self.save(record).await?;
+                cancellation.armed = false;
+                Ok(true)
+            }
+            Err(err) => {
+                record = events.record.lock().await.clone();
+                record.state = ConversationState::Stale;
+                self.save(record.clone()).await?;
+                if let Some(h) = &record.handle {
+                    let _ = self.backend.close(h).await;
+                }
+                cancellation.armed = false;
+                Err(err)
+            }
+        }
+    }
+
+    async fn prepare_session<'a>(
+        &self,
+        invocation: &types::Invocation<types::OptionsChecked>,
+        context: &'a LogicalContext,
+    ) -> Result<PreparedSession<'a>> {
+        let request = invocation.request();
+        let scope = context.authority.clone().unwrap_or_else(|| Authority {
+            session_id: uuid::Uuid::now_v7().to_string(),
+            lane: request.name.clone(),
+            context_revision: 0,
+            parent_turn_id: None,
+            attempt_id: None,
+            request_id: String::new(),
+            committed_turn_ids: vec![],
+        });
+        let (fingerprint, key) = self.session_fingerprint_and_key(invocation, context, &scope)?;
         let reuse = self.backend.supports_sessions()
             && context.authority.is_some()
             && (context.kind == ContextKind::History || self.policy.reuse_snapshots);
         let guard = if reuse || self.backend.explicit_cache().is_some() {
-            Some(
-                shared_locks()
-                    .get(&scope.session_id, &key)
-                    .await
-                    .lock_owned()
-                    .await,
-            )
+            Some(Arc::new(
+                ConversationLease::acquire(reuse.then_some(&self.store), &scope.session_id, &key)
+                    .await?,
+            ))
         } else {
             None
         };
@@ -1214,7 +1557,16 @@ fn shared_locks() -> &'static sessions::ConversationLocks {
     static LOCKS: std::sync::OnceLock<sessions::ConversationLocks> = std::sync::OnceLock::new();
     LOCKS.get_or_init(sessions::ConversationLocks::default)
 }
+async fn check_backend_configuration(backend: &dyn Backend) -> Result<()> {
+    if let Err(error) = backend.check_configuration() {
+        backend.invalidate_configuration().await?;
+        return Err(error);
+    }
+    Ok(())
+}
+
 struct CancelGuard {
+    lease: Option<Arc<ConversationLease>>,
     backend: Arc<dyn Backend>,
     store: Option<Storage>,
     record: Arc<Mutex<BackendConversation>>,
@@ -1228,11 +1580,11 @@ impl Drop for CancelGuard {
         let backend = self.backend.clone();
         let store = self.store.clone();
         let record = self.record.clone();
+        let lease = self.lease.take();
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
                 let mut r = record.lock().await.clone();
-                let lock = shared_locks().get(&r.authority.session_id, &r.key).await;
-                let _guard = lock.lock().await;
+                let _lease = lease;
                 r.state = ConversationState::Stale;
                 if let Some(s) = store
                     && s.backend_conversation(&r.key)

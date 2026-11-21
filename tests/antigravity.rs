@@ -190,7 +190,7 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
 
 #[tokio::test]
 async fn oversized_current_writer_request_fails_before_cli_truncation() {
-    let (_, storage, _) = fixture().await;
+    let (_database_dir, storage, _) = fixture().await;
     let (c, _cli_environment, _fake_cli) = client(&storage, "writer", &ControlSpec::default());
     let error = write_context(
         &c,
@@ -207,7 +207,7 @@ async fn oversized_current_writer_request_fails_before_cli_truncation() {
 
 #[tokio::test]
 async fn finish_metadata_is_removed_but_unknown_fields_still_fail() {
-    let (_, storage, _) = fixture().await;
+    let (_database_dir, storage, _) = fixture().await;
     let (c, _cli_environment, fake_cli) = client(&storage, "writer", &ControlSpec::default());
     for extra in [false, true] {
         fake_cli.update_control(&ControlSpec {
@@ -237,7 +237,7 @@ async fn finish_metadata_is_removed_but_unknown_fields_still_fail() {
 
 #[tokio::test]
 async fn turn_without_finish_rejects_stale_structured_output() {
-    let (_, storage, _) = fixture().await;
+    let (_database_dir, storage, _) = fixture().await;
     let control = ControlSpec {
         default_turn: TurnControl {
             omit_finish: true,
@@ -334,7 +334,7 @@ async fn configuration_is_explicit() {
     let fake_cli_1 = FakeCliFixture::new(FakeBackend::Antigravity, &ControlSpec::default());
     let cli_environment_1 =
         crate::common::CliEnvironmentFixture::new(fake_cli_1.binary_string(), "antigravity");
-    let (_, storage, _) = fixture().await;
+    let (_database_dir, storage, _) = fixture().await;
     assert!(
         nekos_inference::backends::antigravity::AntigravityTransport::new(
             cli_environment_1.prepared(),
@@ -371,7 +371,7 @@ async fn init_timeout_fails_fast_before_turn_timeout() {
     let fake_cli = FakeCliFixture::new(FakeBackend::Antigravity, &control);
     let cli_env =
         crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
-    let (_, storage, session) = fixture().await;
+    let (_database_dir, storage, session) = fixture().await;
     let backend = nekos_inference::backends::antigravity::AntigravityTransport::new(
         cli_env.prepared(),
         "gemini-3.8-flash-low".into(),
@@ -546,7 +546,7 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
 #[tokio::test]
 async fn oversized_snapshot_current_input_fails_before_cli_truncation() {
     use nekos_inference::types::{StructuredClient, StructuredRequest};
-    let (_, storage, session) = fixture().await;
+    let (_database_dir, storage, session) = fixture().await;
     let (c, _cli_environment, _fake_cli) = client(&storage, "options", &ControlSpec::default());
     let mut logical = context(&session, "options-oversized", "options");
     logical.fixed.clear();

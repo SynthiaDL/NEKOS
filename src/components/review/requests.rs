@@ -1,17 +1,20 @@
 //! Independent audit request construction, also used by explicit component replay.
 use super::{
-    client::AuditTask,
-    config::{AuditConfig, AuditWorldMode, EphemeralBaseScope, SingleReviewConfig},
+    AuditId,
+    client::{AuditTask, audit_schema},
+    config::{
+        AuditConfig, AuditWorldMode, CheckedReviewConfig, EphemeralBaseScope, SingleReviewConfig,
+    },
     inputs::{review_candidate_input, review_shared_input},
 };
+use crate::Result;
 use crate::components::context::HistorySelection;
 use crate::components::context::StoryContext;
 use crate::components::context::TurnContext;
 use crate::components::prompt::render_player_character;
 use crate::components::writing::CheckedTurnDraft;
 use nekos_inference::LogicalContext;
-use nekos_inference::types::CallInput;
-use nekos_inference::types::InputPart;
+use nekos_inference::types::{CallInput, CallOptions, InputPart, StructuredRequest};
 #[derive(Clone, Copy)]
 pub struct AuditInput<'a> {
     pub context: &'a StoryContext,
@@ -141,6 +144,88 @@ fn candidate_input(turn: &TurnContext<'_>, world: &str, draft: &CheckedTurnDraft
         "{world}{}",
         review_candidate_input(turn.context, turn.input, draft)
     )
+}
+
+pub(crate) enum ReviewBaseClientRef {
+    Audit(AuditId),
+    Verification,
+    RevisionContinuity,
+}
+
+pub(crate) struct ReviewBasePrewarmTarget {
+    pub(crate) client: ReviewBaseClientRef,
+    pub(crate) base_scope: String,
+    pub(crate) request: StructuredRequest,
+    pub(crate) context: LogicalContext,
+}
+
+/// Build prewarm targets for every review stage configured with an `ephemeral_base_scope`,
+/// sharing the exact `TurnContext::snapshot_with_base_scope`, instructions, and schema
+/// construction used by live review calls.
+pub(crate) fn review_base_prewarm_targets(
+    review: &CheckedReviewConfig,
+    context: &StoryContext,
+    request_id: &str,
+) -> Result<Vec<ReviewBasePrewarmTarget>> {
+    let turn = TurnContext::new(context, "", request_id, request_id);
+    let mut targets = Vec::new();
+    let mut push = |client: ReviewBaseClientRef,
+                    lane: &str,
+                    task: AuditTask,
+                    instructions: &str,
+                    history: HistorySelection,
+                    base_scope: &EphemeralBaseScope|
+     -> Result<()> {
+        let Some(scope) = base_scope.as_option() else {
+            return Ok(());
+        };
+        let rendered_instructions =
+            render_player_character(instructions, &context.session.player_character);
+        let logical =
+            turn.snapshot_with_base_scope(lane, history, scope, CallInput::Text(String::new()));
+        let request = StructuredRequest {
+            logical_context: Some(logical.clone()),
+            name: lane.into(),
+            instructions: rendered_instructions,
+            input: CallInput::Text(String::new()),
+            schema: audit_schema(task)?,
+            options: CallOptions::default(),
+        };
+        targets.push(ReviewBasePrewarmTarget {
+            client,
+            base_scope: scope.to_owned(),
+            request,
+            context: logical,
+        });
+        Ok(())
+    };
+    for audit in &review.audits {
+        push(
+            ReviewBaseClientRef::Audit(audit.id.clone()),
+            &format!("audit:{}", audit.id),
+            audit.task,
+            &audit.instructions,
+            audit.history,
+            &audit.ephemeral_base_scope,
+        )?;
+    }
+    push(
+        ReviewBaseClientRef::Verification,
+        "verification",
+        AuditTask::General,
+        &review.verification.instructions,
+        review.verification.history,
+        &review.verification.ephemeral_base_scope,
+    )?;
+    push(
+        ReviewBaseClientRef::RevisionContinuity,
+        "revision_continuity",
+        AuditTask::Continuity,
+        &review.revision_continuity.instructions,
+        review.revision_continuity.history,
+        &review.revision_continuity.ephemeral_base_scope,
+    )?;
+    Ok(targets)
 }
 
 #[cfg(test)]

@@ -85,6 +85,8 @@ pub struct Orchestrator<W, R, P> {
     options: CheckedOptionsConfig,
     prewarm: std::sync::Mutex<prewarm::PrewarmSlot<prewarm::PrewarmedRecognitions>>,
     wish_prewarm: std::sync::Mutex<prewarm::WishPrewarmSlot>,
+    review_base_prewarm: std::sync::Mutex<prewarm::PrewarmSlot<prewarm::NativePrewarm>>,
+    writer_prewarm: std::sync::Mutex<prewarm::PrewarmSlot<prewarm::NativePrewarm>>,
 }
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
@@ -151,6 +153,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             options,
             prewarm: std::sync::Mutex::default(),
             wish_prewarm: std::sync::Mutex::default(),
+            review_base_prewarm: std::sync::Mutex::default(),
+            writer_prewarm: std::sync::Mutex::default(),
         }
     }
     pub fn planner_enabled(&self) -> bool {
@@ -172,6 +176,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         self.wish_prewarm
             .lock()
             .expect("wish prewarm mutex poisoned")
+            .take();
+        self.review_base_prewarm
+            .lock()
+            .expect("review base prewarm mutex poisoned")
+            .take();
+        self.writer_prewarm
+            .lock()
+            .expect("writer prewarm mutex poisoned")
             .take();
     }
 

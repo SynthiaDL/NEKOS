@@ -964,6 +964,7 @@ async fn cancelling_attempt_finish_keeps_cleanup_armed() {
 
 #[derive(Default)]
 struct ForkBackend {
+    invalid: AtomicBool,
     block_fork: AtomicBool,
     fork_entered: tokio::sync::Notify,
     release_fork: tokio::sync::Notify,
@@ -993,6 +994,12 @@ impl Backend for ForkBackend {
     }
     fn supports_ephemeral_fork(&self) -> bool {
         true
+    }
+    fn check_configuration(&self) -> nekos_inference::Result<()> {
+        if self.invalid.load(Ordering::SeqCst) {
+            return Err(InferenceError::InvalidConfiguration("rotated".into()));
+        }
+        Ok(())
     }
     fn generate<'a>(
         &'a self,
@@ -1155,6 +1162,427 @@ async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_
     assert_eq!(forks[4], ("base-1".into(), "TAIL_INTR_T2".into()));
 }
 
+#[tokio::test]
+async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks() {
+    struct PrewarmForkBackend {
+        syncs: Mutex<Vec<(Option<String>, String)>>,
+        forks: Mutex<Vec<(String, String)>>,
+        next_base: AtomicUsize,
+    }
+    impl Backend for PrewarmForkBackend {
+        fn name(&self) -> &'static str {
+            "codex-app-server"
+        }
+        fn model(&self) -> &str {
+            "gpt-6.1-sol"
+        }
+        fn identity(&self) -> String {
+            "prewarm-fork-fixture".into()
+        }
+        fn supports_ephemeral_fork(&self) -> bool {
+            true
+        }
+        fn generate<'a>(
+            &'a self,
+            _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+            _: &'a LogicalContext,
+            _: Option<&'a str>,
+            _: &'a dyn SessionEvents,
+            _: &'a nekos_inference::Delivery<'a>,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async { unreachable!("ephemeral fork path should bypass generate") })
+        }
+        fn sync_base_thread<'a>(
+            &'a self,
+            _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+            handle: Option<&'a str>,
+            delta_text: &'a str,
+            events: &'a dyn SessionEvents,
+        ) -> BackendFuture<'a, String> {
+            Box::pin(async move {
+                let id = match handle {
+                    Some(existing) => existing.to_owned(),
+                    None => {
+                        let n = self.next_base.fetch_add(1, Ordering::SeqCst) + 1;
+                        let id = format!("base-{n}");
+                        events.initialized(&id).await?;
+                        id
+                    }
+                };
+                self.syncs
+                    .lock()
+                    .unwrap()
+                    .push((handle.map(str::to_owned), delta_text.to_owned()));
+                Ok(id)
+            })
+        }
+        fn create_ephemeral_fork<'a>(
+            &'a self,
+            _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+            base_handle: &'a str,
+        ) -> BackendFuture<'a, String> {
+            Box::pin(async move { Ok(base_handle.to_owned()) })
+        }
+        fn generate_ephemeral_fork<'a>(
+            &'a self,
+            _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+            base_handle: &'a str,
+            tail_input: &'a str,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async move {
+                self.forks
+                    .lock()
+                    .unwrap()
+                    .push((base_handle.to_owned(), tail_input.to_owned()));
+                Ok(BackendResponse {
+                    physical_input_tokens: None,
+                    output: ModelOutput {
+                        value: json!({"answer": "ok", "messages": []}),
+                        usage: Usage::ZERO,
+                        metrics: ModelMetrics {
+                            session_reused: Some(true),
+                            ..ModelMetrics::default()
+                        },
+                        input: None,
+                        context: (),
+                    },
+                    response: None,
+                    handle: None,
+                })
+            })
+        }
+    }
+
+    let backend = Arc::new(PrewarmForkBackend {
+        syncs: Mutex::default(),
+        forks: Mutex::default(),
+        next_base: AtomicUsize::new(0),
+    });
+    let storage = Storage::open_in_memory().await.unwrap();
+    let session = storage
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+        .await
+        .unwrap();
+    let (_interest, cancelled) = tokio::sync::watch::channel(());
+    let rt_prewarm = Runtime::new(backend.clone(), storage.clone());
+    let rt_audit = Runtime::new(backend.clone(), storage);
+
+    let mut base_ctx = context(&session.id, "audit:provenance_authority", "prewarm-1")
+        .with_base_scope("review_full");
+    base_ctx.fixed = vec![ModelContent::user_text("SCENE_PREFIX")];
+    base_ctx.history = vec![ModelContent::user_text("TURN_1")];
+    base_ctx.input = "".into();
+
+    // 1. Prewarm creates base-1 with ZERO forks.
+    assert!(
+        rt_prewarm
+            .prewarm_ephemeral_base(request(), &base_ctx, cancelled.clone())
+            .await
+            .unwrap()
+    );
+    assert_eq!(backend.syncs.lock().unwrap().len(), 1);
+    assert!(backend.forks.lock().unwrap().is_empty());
+
+    // 2. Subsequent audit on a distinct Runtime forks directly off base-1 with ZERO extra sync.
+    let mut audit_ctx = base_ctx.clone();
+    audit_ctx.input = "TAIL_T1".into();
+    rt_audit.execute(request(), &audit_ctx).await.unwrap();
+    assert_eq!(backend.syncs.lock().unwrap().len(), 1);
+    assert_eq!(backend.forks.lock().unwrap().len(), 1);
+
+    // 3. After advancing history, prewarm incrementally syncs ONLY TURN_2 onto base-1,
+    //    and the next audit again runs with ZERO extra sync.
+    base_ctx.history.push(ModelContent::user_text("TURN_2"));
+    assert!(
+        rt_prewarm
+            .prewarm_ephemeral_base(request(), &base_ctx, cancelled.clone())
+            .await
+            .unwrap()
+    );
+    {
+        let syncs = backend.syncs.lock().unwrap();
+        assert_eq!(syncs.len(), 2);
+        assert_eq!(syncs[1].0.as_deref(), Some("base-1"));
+        assert!(syncs[1].1.contains("TURN_2"));
+        assert!(!syncs[1].1.contains("TURN_1"));
+    }
+    let mut audit_ctx2 = base_ctx;
+    audit_ctx2.input = "TAIL_T2".into();
+    rt_audit.execute(request(), &audit_ctx2).await.unwrap();
+    assert_eq!(backend.syncs.lock().unwrap().len(), 2);
+    assert_eq!(backend.forks.lock().unwrap().len(), 2);
+}
+
+#[derive(Default)]
+struct HistoryPrewarmBackend {
+    pause_ack: AtomicBool,
+    ack_started: tokio::sync::Notify,
+    release_ack: tokio::sync::Notify,
+    invalid: AtomicBool,
+    deadline: Option<std::time::Duration>,
+    closed: Mutex<Vec<String>>,
+    prewarms: Mutex<Vec<usize>>,
+    generates: Mutex<Vec<(Option<String>, String)>>,
+    next_handle: AtomicUsize,
+}
+impl Backend for HistoryPrewarmBackend {
+    fn name(&self) -> &'static str {
+        "antigravity"
+    }
+    fn model(&self) -> &str {
+        "gemini-4-argon-low"
+    }
+    fn identity(&self) -> String {
+        "history-prewarm-fixture".into()
+    }
+    fn execution_timeout(&self) -> Option<std::time::Duration> {
+        self.deadline
+    }
+    fn check_configuration(&self) -> nekos_inference::Result<()> {
+        if self.invalid.load(Ordering::SeqCst) {
+            return Err(InferenceError::InvalidConfiguration("rotated".into()));
+        }
+        Ok(())
+    }
+    fn close<'a>(&'a self, id: &'a str) -> BackendFuture<'a, ()> {
+        Box::pin(async move {
+            self.closed.lock().unwrap().push(id.into());
+            Ok(())
+        })
+    }
+    fn supports_history_prewarm(&self) -> bool {
+        true
+    }
+    fn prewarm_history<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _: &'a LogicalContext,
+        events: &'a dyn SessionEvents,
+        delivery: &'a nekos_inference::Delivery<'a>,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async move {
+            let messages = delivery.inline_messages()?;
+            let n = self.next_handle.fetch_add(1, Ordering::SeqCst) + 1;
+            let handle = format!("warm-{n}");
+            events.initialized(&handle).await?;
+            self.prewarms.lock().unwrap().push(messages.len());
+            if self.pause_ack.load(Ordering::SeqCst) {
+                self.ack_started.notify_one();
+                self.release_ack.notified().await;
+            }
+            Ok(BackendResponse {
+                physical_input_tokens: Some(150_000),
+                output: ModelOutput {
+                    value: json!({"narrative": "[已同步]"}),
+                    usage: Usage::ZERO,
+                    metrics: ModelMetrics::default(),
+                    input: None,
+                    context: (),
+                },
+                response: None,
+                handle: Some(handle),
+            })
+        })
+    }
+    fn generate<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        context: &'a LogicalContext,
+        handle: Option<&'a str>,
+        _: &'a dyn SessionEvents,
+        _: &'a nekos_inference::Delivery<'a>,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async move {
+            self.generates
+                .lock()
+                .unwrap()
+                .push((handle.map(str::to_owned), context.input.text().into_owned()));
+            Ok(BackendResponse {
+                physical_input_tokens: Some(155_000),
+                output: ModelOutput {
+                    value: json!({"narrative": "draft body"}),
+                    usage: Usage::ZERO,
+                    metrics: ModelMetrics {
+                        session_reused: Some(handle.is_some()),
+                        ..ModelMetrics::default()
+                    },
+                    input: None,
+                    context: (),
+                },
+                response: Some(ModelContent::model_text("{\"narrative\":\"draft body\"}")),
+                handle: handle.map(str::to_owned),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn prewarm_history_seeds_cold_session_and_skips_already_warm_session() {
+    let backend = Arc::new(HistoryPrewarmBackend::default());
+    let storage = Storage::open_in_memory().await.unwrap();
+    let session = storage
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+        .await
+        .unwrap();
+    let (_interest, cancelled) = tokio::sync::watch::channel(());
+    let rt = Runtime::new(backend.clone(), storage.clone());
+
+    let mut ctx = context(&session.id, "writer", "att-prewarm");
+    ctx.kind = ContextKind::History;
+    ctx.fixed = vec![ModelContent::user_text("SCENE")];
+    ctx.history = vec![
+        ModelContent::user_text("U1"),
+        ModelContent::model_text("M1"),
+    ];
+    ctx.input = "".into();
+
+    // 1. Cold state -> prewarm seeds warm-1 aligned to the 3 prefix messages.
+    assert!(
+        rt.prewarm_history(request(), &ctx, cancelled.clone())
+            .await
+            .unwrap()
+    );
+    assert_eq!(*backend.prewarms.lock().unwrap(), vec![3]);
+
+    // 2. Calling prewarm again on the same boundary is a zero-cost no-op.
+    assert!(
+        !rt.prewarm_history(request(), &ctx, cancelled.clone())
+            .await
+            .unwrap()
+    );
+    assert_eq!(*backend.prewarms.lock().unwrap(), vec![3]);
+
+    // 3. Subsequent live draft reuses warm-1 directly!
+    let mut live_ctx = ctx.clone();
+    live_ctx.authority.as_mut().unwrap().attempt_id = Some("att-live".into());
+    live_ctx.input = "REAL_USER_TURN".into();
+    let out = rt.execute(request(), &live_ctx).await.unwrap();
+    assert_eq!(out.output.metrics.session_reused, Some(true));
+    assert_eq!(
+        *backend.generates.lock().unwrap(),
+        vec![(Some("warm-1".into()), "REAL_USER_TURN".into())]
+    );
+    // The live RPC released its lane, but its attempt still owns the pending draft.
+    assert!(
+        !rt.prewarm_history(request(), &ctx, cancelled)
+            .await
+            .unwrap()
+    );
+    let pending = storage
+        .backend_conversations_for_attempt("att-live")
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].handle.as_deref(), Some("warm-1"));
+    assert!(backend.closed.lock().unwrap().is_empty());
+    rt.finish_attempt("att-live", AttemptCompletion::TurnCommitted("t1"))
+        .await
+        .unwrap();
+    let committed = storage
+        .backend_conversation(&pending[0].key)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(committed.state, nekos_inference::ConversationState::Clean);
+    assert_eq!(committed.authority.parent_turn_id.as_deref(), Some("t1"));
+}
+
+#[tokio::test]
+async fn history_prewarm_cleanup_finishes_on_discard_or_identity_change() {
+    for discard in [true, false] {
+        let storage = Storage::open_in_memory().await.unwrap();
+        let session = storage
+            .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+            .await
+            .unwrap();
+        let backend = Arc::new(HistoryPrewarmBackend::default());
+        backend.pause_ack.store(true, Ordering::SeqCst);
+        let rt = Runtime::new(backend.clone(), storage.clone());
+        let mut ctx = context(&session.id, "writer", "a");
+        ctx.kind = ContextKind::History;
+        let (interest, cancelled) = tokio::sync::watch::channel(());
+        let worker =
+            tokio::spawn(async move { rt.prewarm_history(request(), &ctx, cancelled).await });
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            backend.ack_started.notified().await;
+            if discard {
+                drop(interest);
+                assert!(!worker.await.unwrap().unwrap());
+            } else {
+                backend.invalid.store(true, Ordering::SeqCst);
+                backend.release_ack.notify_one();
+                assert!(matches!(
+                    worker.await.unwrap(),
+                    Err(InferenceError::InvalidConfiguration(_))
+                ));
+            }
+            assert_eq!(*backend.closed.lock().unwrap(), vec!["warm-1"]);
+            let rows = storage
+                .backend_conversations_for_session(&session.id)
+                .await
+                .unwrap();
+            assert_eq!(rows[0].state, nekos_inference::ConversationState::Stale);
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn history_prewarm_excludes_live_writer_in_another_process() {
+    const DB: &str = "NEKOS_TEST_HISTORY_DATABASE";
+    const SESSION: &str = "NEKOS_TEST_HISTORY_SESSION";
+    if let Some(path) = std::env::var_os(DB) {
+        let storage = Storage::open(path).await.unwrap();
+        let backend = Arc::new(HistoryPrewarmBackend {
+            deadline: Some(std::time::Duration::from_millis(250)),
+            ..Default::default()
+        });
+        let rt = Runtime::new(backend.clone(), storage);
+        let mut ctx = context(&std::env::var(SESSION).unwrap(), "writer", "live");
+        ctx.kind = ContextKind::History;
+        assert!(matches!(
+            rt.execute(request(), &ctx).await,
+            Err(InferenceError::RequestTimeout(_))
+        ));
+        assert!(backend.generates.lock().unwrap().is_empty());
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("story.db");
+    let storage = Storage::open(&path).await.unwrap();
+    let session = storage
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+        .await
+        .unwrap();
+    let backend = Arc::new(HistoryPrewarmBackend::default());
+    backend.pause_ack.store(true, Ordering::SeqCst);
+    let rt = Runtime::new(backend.clone(), storage);
+    let mut ctx = context(&session.id, "writer", "prewarm");
+    ctx.kind = ContextKind::History;
+    let (_interest, cancelled) = tokio::sync::watch::channel(());
+    let worker = tokio::spawn(async move { rt.prewarm_history(request(), &ctx, cancelled).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        backend.ack_started.notified().await;
+        let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "history_prewarm_excludes_live_writer_in_another_process",
+            ])
+            .env(DB, path)
+            .env(SESSION, session.id)
+            .kill_on_drop(true)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+        backend.release_ack.notify_one();
+        assert!(worker.await.unwrap().unwrap());
+    })
+    .await
+    .unwrap();
+}
+
 fn fork_context(session: &str) -> LogicalContext {
     let mut c = context(session, "audit", "attempt").with_base_scope("full");
     c.fixed = vec![ModelContent::user_text("prefix")];
@@ -1286,4 +1714,92 @@ async fn cancelled_base_sync_retires_handle_before_next_owner() {
         .await
         .unwrap();
     }
+}
+
+#[tokio::test]
+async fn base_prewarm_settles_cold_start_on_discard_or_identity_change() {
+    for discard in [true, false] {
+        let storage = Storage::open_in_memory().await.unwrap();
+        let session = storage
+            .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+            .await
+            .unwrap();
+        let backend = Arc::new(ForkBackend::default());
+        backend.before_init.store(true, Ordering::SeqCst);
+        let rt = Runtime::new(backend.clone(), storage.clone());
+        let ctx = fork_context(&session.id);
+        let (interest, cancelled) = tokio::sync::watch::channel(());
+        let mut worker = Box::pin(rt.prewarm_ephemeral_base(request(), &ctx, cancelled));
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::select! {
+                res = &mut worker => panic!("unexpected {res:?}"),
+                () = backend.starting.notified() => {}
+            }
+            if discard {
+                drop(interest);
+                assert!(futures::poll!(&mut worker).is_pending());
+                backend.allow_init.notify_one();
+                assert!(!worker.await.unwrap());
+            } else {
+                backend.invalid.store(true, Ordering::SeqCst);
+                backend.allow_init.notify_one();
+                assert!(matches!(
+                    worker.await,
+                    Err(InferenceError::InvalidConfiguration(_))
+                ));
+            }
+            assert_eq!(*backend.closed.lock().unwrap(), vec!["base-1"]);
+            let rows = storage
+                .backend_conversations_for_session(&session.id)
+                .await
+                .unwrap();
+            assert_eq!(rows[0].state, nekos_inference::ConversationState::Stale);
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn queued_base_prewarm_rechecks_head_after_fork_releases_lease() {
+    let storage = Storage::open_in_memory().await.unwrap();
+    let session = storage
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+        .await
+        .unwrap();
+    let backend = Arc::new(ForkBackend::default());
+    let rt = Runtime::new(backend.clone(), storage.clone());
+    let ctx = fork_context(&session.id);
+    let (_interest, cancelled) = tokio::sync::watch::channel(());
+    backend.block_fork.store(true, Ordering::SeqCst);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut live = Box::pin(rt.execute(request(), &ctx));
+        tokio::select! {
+            res = &mut live => panic!("unexpected {res:?}"),
+            () = backend.fork_entered.notified() => {}
+        }
+        let mut prewarm = Box::pin(rt.prewarm_ephemeral_base(request(), &ctx, cancelled));
+        assert!(futures::poll!(&mut prewarm).is_pending());
+        storage
+            .commit_batch(nekos_contracts::persistence::CommitBatch {
+                expected: session.boundary(),
+                turn_id: "new-head".into(),
+                request_id: "request".into(),
+                turn_sequence: 1,
+                user_input: "advance".into(),
+                end_time: "2026-01-01T00:01:00Z".into(),
+                usage: vec![],
+                attempt_id: "attempt".into(),
+                documents: vec![],
+            })
+            .await
+            .unwrap();
+        backend.release_fork.notify_one();
+        live.await.unwrap();
+        assert!(!prewarm.await.unwrap());
+        assert!(backend.closed.lock().unwrap().is_empty());
+        assert_eq!(backend.syncs.lock().unwrap().len(), 1);
+    })
+    .await
+    .unwrap();
 }

@@ -16,14 +16,14 @@ pub struct WriterOptions {
     pub thinking_enabled: bool,
 }
 
-/// Execute Writing's selected output contract and retain the native continuation receipt.
-pub async fn write_context(
+/// Construct the `StructuredRequest` for a Writer call, shared by live turns and draft prewarm.
+pub(crate) fn writer_request(
     client: &(impl StructuredClient + ?Sized),
     instructions: &str,
     context: &LogicalContext,
     options: WriterOptions,
-) -> Result<WriterOutput<TurnDraft>> {
-    let task = StructuredRequest {
+) -> Result<StructuredRequest> {
+    Ok(StructuredRequest {
         logical_context: Some(context.clone()),
         name: "writer_result".into(),
         instructions: instructions.into(),
@@ -36,7 +36,17 @@ pub async fn write_context(
                 .or(Some(options.thinking_enabled)),
             ..Default::default()
         },
-    };
+    })
+}
+
+/// Execute Writing's selected output contract and retain the native continuation receipt.
+pub async fn write_context(
+    client: &(impl StructuredClient + ?Sized),
+    instructions: &str,
+    context: &LogicalContext,
+    options: WriterOptions,
+) -> Result<WriterOutput<TurnDraft>> {
+    let task = writer_request(client, instructions, context, options)?;
     let decoded = nekos_inference::types::execute_typed::<WriterResult>(client, task).await?;
     let response = decoded.context;
     let draft: TurnDraft = decoded.value.into();

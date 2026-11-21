@@ -80,6 +80,16 @@ async fn run_loop<
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "wish generation prewarm unavailable"),
             }
+            match runtime.prewarm_review_bases(&session_id).await {
+                Ok(Some(worker)) => workers.push(worker),
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%error, "review base prewarm unavailable"),
+            }
+            match runtime.prewarm_writer_draft(&session_id).await {
+                Ok(Some(worker)) => workers.push(worker),
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%error, "writer draft prewarm unavailable"),
+            }
             tokio::task::spawn_blocking(move || {
                 let res = terminal.read_line(Some(&session_id));
                 (terminal, res)

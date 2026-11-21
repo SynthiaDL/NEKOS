@@ -207,6 +207,7 @@ impl AntigravityTransport {
             reference_history,
             context,
             include_fixed,
+            append_turn_to_history,
         } = request;
         let cli_version = self.ensure_version_probed().await.version_string();
         let slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
@@ -358,12 +359,14 @@ impl AntigravityTransport {
         if let Some(history) = reference_history {
             let mut expected: Vec<ModelContent> =
                 history.iter().map(|message| (*message).clone()).collect();
-            expected.push(ModelContent::user_text(input));
-            expected.push(
-                state
-                    .reference_response
-                    .expect("validated structured response"),
-            );
+            if append_turn_to_history {
+                expected.push(ModelContent::user_text(input));
+                expected.push(
+                    state
+                        .reference_response
+                        .expect("validated structured response"),
+                );
+            }
             worker.reference_history = Some(expected);
         }
         *slot = Some(worker);
@@ -439,6 +442,18 @@ impl crate::Backend for AntigravityTransport {
         p.reuse_snapshots = true;
         p
     }
+    fn supports_history_prewarm(&self) -> bool {
+        true
+    }
+    fn prewarm_history<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        context: &'a crate::LogicalContext,
+        events: &'a dyn crate::SessionEvents,
+        delivery: &'a crate::Delivery<'a>,
+    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
+        self.execute_generation(request, context, None, events, delivery, false)
+    }
     fn generate<'a>(
         &'a self,
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
@@ -447,10 +462,33 @@ impl crate::Backend for AntigravityTransport {
         events: &'a dyn crate::SessionEvents,
         delivery: &'a crate::Delivery<'a>,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
+        self.execute_generation(request, context, handle, events, delivery, true)
+    }
+    fn close<'a>(&'a self, handle: &'a str) -> crate::BackendFuture<'a, ()> {
+        Box::pin(async move {
+            crate::backends::cli::close_conversation(&self.workers, handle).await;
+            Ok(())
+        })
+    }
+}
+
+impl AntigravityTransport {
+    fn execute_generation<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        context: &'a crate::LogicalContext,
+        handle: Option<&'a str>,
+        events: &'a dyn crate::SessionEvents,
+        delivery: &'a crate::Delivery<'a>,
+        append_turn_to_history: bool,
+    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         Box::pin(async move {
             self.binary.check_identity()?;
             let messages = delivery.inline_messages()?;
-            let identity = context.authority.is_some().then(|| self.identity());
+            let identity = context
+                .authority
+                .is_some()
+                .then(|| crate::Backend::identity(self));
             let crate::backends::cli::PreparedCall {
                 effort,
                 history,
@@ -499,6 +537,7 @@ impl crate::Backend for AntigravityTransport {
                     reference_history: history,
                     context,
                     include_fixed,
+                    append_turn_to_history,
                 }),
             )
             .await
@@ -510,12 +549,6 @@ impl crate::Backend for AntigravityTransport {
                 response: Some(response),
                 handle: Some(result.conversation_id),
             })
-        })
-    }
-    fn close<'a>(&'a self, handle: &'a str) -> crate::BackendFuture<'a, ()> {
-        Box::pin(async move {
-            crate::backends::cli::close_conversation(&self.workers, handle).await;
-            Ok(())
         })
     }
 }
@@ -547,6 +580,7 @@ struct GenerationRequest<'a> {
     reference_history: Option<&'a [&'a ModelContent]>,
     context: &'a crate::LogicalContext,
     include_fixed: bool,
+    append_turn_to_history: bool,
 }
 struct WorkerPreparation<'a> {
     cwd: &'a Path,
