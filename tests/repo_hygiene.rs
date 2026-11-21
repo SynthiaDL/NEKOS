@@ -11,7 +11,7 @@ use std::{
 
 use nekos::{
     components::{
-        planning::{characterization::Candidate, relationship::Group, state::PlanningState},
+        planning::{characterization::Candidate, relationship::Group},
         scenes::SceneFile,
     },
     config::files as config_files,
@@ -43,19 +43,6 @@ fn collect_files_with_extension(directory: &Path, extension: &str, out: &mut Vec
             out.push(path);
         }
     }
-}
-
-fn read_toml_version(path: &Path) -> u32 {
-    let raw = std::fs::read_to_string(path)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
-    let table: toml::Table = toml::from_str(&raw)
-        .unwrap_or_else(|error| panic!("failed to parse TOML {}: {error}", path.display()));
-    let integer = table
-        .get("version")
-        .and_then(toml::Value::as_integer)
-        .unwrap_or_else(|| panic!("missing integer version in {}", path.display()));
-    u32::try_from(integer)
-        .unwrap_or_else(|_| panic!("out-of-range version {integer} in {}", path.display()))
 }
 
 fn is_canonical_candidate_id(id: &str) -> bool {
@@ -677,69 +664,6 @@ fn maintained_markdown_relative_links_resolve() {
     }
 }
 
-#[test]
-fn maintained_version_table_matches_artifacts() {
-    let root = repo_root();
-    let mut versions = std::collections::BTreeMap::new();
-    for file in [
-        "runtime.toml",
-        "planning.toml",
-        "writing.toml",
-        "review.toml",
-        "options.toml",
-    ] {
-        versions.insert(file, read_toml_version(&root.join(file)));
-    }
-    let ruleset: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(root.join("prompts/review/argon-expression-rules.json")).unwrap(),
-    )
-    .unwrap();
-    versions.insert(
-        "prompts/review/argon-expression-rules.json",
-        u32::try_from(ruleset["version"].as_u64().unwrap()).unwrap(),
-    );
-    let scene_versions: BTreeSet<_> = sorted_files_with_extension(&root.join("scenes"), "toml")
-        .iter()
-        .map(|path| read_toml_version(path))
-        .collect();
-    assert_eq!(
-        scene_versions.len(),
-        1,
-        "tracked scenes must share one version"
-    );
-    versions.insert("scenes/*.toml", *scene_versions.iter().next().unwrap());
-    versions.insert("planning state", PlanningState::VERSION);
-    versions.insert(
-        "SQLite user_version",
-        u32::try_from(nekos_storage_schema::VERSION).unwrap(),
-    );
-
-    // Only the controlled table carries an exact machine-readable documentation contract.
-    // Artifact validity is covered by tracked_configs_and_scenes_load_and_validate.
-    let document =
-        std::fs::read_to_string(root.join("docs/architecture/configuration.md")).unwrap();
-    let mut declarations = std::collections::BTreeMap::new();
-    for line in document.lines() {
-        let columns: Vec<_> = line.split('|').map(str::trim).collect();
-        if let ["", key, value, ""] = columns.as_slice() {
-            let key = key.trim_matches('`');
-            if versions.contains_key(key) {
-                let value: u32 = value
-                    .parse()
-                    .expect("version table must use integer versions");
-                assert!(
-                    declarations.insert(key, value).is_none(),
-                    "duplicate version row: {key}"
-                );
-            }
-        }
-    }
-    assert_eq!(
-        declarations, versions,
-        "maintained version table is out of sync"
-    );
-}
-
 #[cfg(test)]
 mod helper_tests {
     use super::{
@@ -766,7 +690,7 @@ mod helper_tests {
         let md = "\
 ```triple-backtick inline code``` at line start does NOT open an unclosed fence!
 See [`tools/`](../tools/README.md) and `[ignored](missing.md)`.
-Also check [titled](docs/architecture/configuration.md \"Config (v6\") and [angle](<scenes/README.md#top>).
+Also check [titled](docs/architecture/runtime.md \"Runtime (v6\") and [angle](<scenes/README.md#top>).
 
 ```markdown
 [also_ignored](does_not_exist.md)
@@ -788,7 +712,7 @@ link](docs/README.md#top) and [anchor](#section) and [web](https://example.com).
             resolved,
             vec![
                 "../tools/README.md",
-                "docs/architecture/configuration.md",
+                "docs/architecture/runtime.md",
                 "scenes/README.md",
                 "docs/README.md",
                 "storage-migrate/README.md",

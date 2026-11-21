@@ -50,7 +50,7 @@ Final request options remain subject to inference and backend call validation.
 
 | Binary | Arguments | Purpose |
 | --- | --- | --- |
-| `structured_probe` | `--backend … --model … --thinking backend\|enabled\|disabled [--effort …] [--provider …] [--max-output-tokens N\|unlimited] --instructions FILE --input FILE --schema FILE --output FILE` | Execute an explicit frozen request; backend-specific options follow `runtime v7`, optional `--developer-instructions FILE`. |
+| `structured_probe` | `--backend … --model … --thinking backend\|enabled\|disabled [--effort …] [--provider …] [--max-output-tokens N\|unlimited] --instructions FILE --input FILE --schema FILE --output FILE` | Execute an explicit frozen request; backend-specific options follow current runtime config rules, optional `--developer-instructions FILE`. |
 | `planner_latency_probe` | `--fixture FILE --output-dir DIR --component drama_events --backend codex --model … --effort … --repeats 3` | Current typed recognition tasks and semantic validation. `--request-file FILE` replays archived instructions/input/schema; `--continuous` appends controlled history. |
 | `persona_probe` | `--fixture FILE --output-dir DIR --config FILE [--result FILE]` | Export the current **Persona** task. Optional structured-probe result is validated offline. No model call. |
 | `drama_probe` | `--phase comedy\|setups\|payoff --input FILE --output FILE --config FILE` | Export an isolated creative request using production prompts, schemas and candidate validation. `--call` invokes a model and adds output validation. |
@@ -73,7 +73,7 @@ Final request options remain subject to inference and backend call validation.
 - `evidence list [--character 角色 | --query 关键词]`: list matching candidate, facet, guide, and source IDs with 1-line summaries and line ranges in the evidence JSON file.
 - `evidence show <id>... [--with-sources]`: inspect specified entries and optionally expand referenced source excerpts.
 - `evidence upsert-source --id <id> --file <tsv> --lines <range/list> --topic <text>`: auto-detect TSV columns (including Vol.3 without `Voice`), extract lines, compute file SHA-256, and format into the evidence catalog.
-- `evidence check`: run one structural, source-reference, production-catalog and citation check for all documents registered in `EVIDENCE_MARKDOWN_PATHS`, plus line-by-line TSV speaker/text/sha256 alignment when `raw_transcripts/` exists. Repeat `--markdown-path FILE` to replace the complete citation input list; explicitly selected missing files fail. It does not prove semantic support or per-sentence prompt coverage. Daily edits follow [the character-policy workflow](../docs/authoring/characters.md#日常编辑流程); current interpretations live only in the evidence JSON.
+- `evidence check`: run one structural, source-reference, production-catalog and citation check for all documents registered in `EVIDENCE_MARKDOWN_PATHS`, plus line-by-line TSV speaker/text/sha256 alignment when `raw_transcripts/` exists. Repeat `--markdown-path FILE` to replace the complete citation input list; explicitly selected missing files fail. It does not prove semantic support or per-sentence prompt coverage. Daily edits follow [the character-policy workflow](../docs/authoring/characters.md#原作证据查询与日常编辑流程); current interpretations live only in the evidence JSON.
 
 
 `planner_latency_probe --component drama_characterizations` 显式构造隔离的完整 offered-pool 请求，复用生产快照渲染和候选 ID 校验；它不运行选角或应用角色化结果。生产 workflow 只在实际选角收窄后渲染和接受该功能。
@@ -97,7 +97,7 @@ documents must not require a local experiment directory to be understandable.
 
 ## Artifacts and variants
 
-Current business replay fixtures require v28 planning snapshots and current typed response
+Current business replay fixtures require current planning snapshots and typed response
 contracts. Historical persistent data must first be upgraded with `nekos-storage-migrate`;
 gameplay and tool loading accept only the current format. Raw typed tool fixtures must be
 exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do

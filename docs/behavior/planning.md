@@ -1,0 +1,39 @@
+# 规划、选角与创作
+
+Planning 依据已提交历史与本轮输入，维护世界事实、活动许可、人物关系与待演出提案，并随可接受终稿原子提交。实现位于 [src/components/planning/](../../src/components/planning)，编排入口位于 [src/orchestrator/planning.rs](../../src/orchestrator/planning.rs)，完整配置与 prompt 位于 [planning.toml](../../planning.toml) 与 [prompts/planning/](../../prompts/planning)。
+
+## 识别与事实边界
+
+- **后验识别 vs 本轮门控**：`Persona`、`Interaction`、`Events`、`Relationships` 与 `Characterizations` 严格只看已提交历史，未提交的玩家本轮输入不作为已发生事件的证据（前四项可在交互式空闲期提前预热）。`Background`、`Coupling`、`ReactiveGate`、`EnvironmentGate`、`WishGate` 与 `InputConstraints` 读取本轮输入，处理在场变化、必须回应对象（`required_actors`）、新介入禁止理由与被玩家明确拒绝的待回收伏笔。
+- **方向是提案，事件是事实**：`Direction` 是给 Writer 的待演出提案，`ActualEvent` 是依据已提交正文确认的事实。方向演出后转入历史记账不再持续施压；单个 NPC 至多属于一个 live direction（含作为必要 counterpart 的占位），总活跃发起人数受 `max_direction_actors` 限制。
+- **正交且不可逆的事件关闭**：已关闭事件区分 `completed`（兑现/自然收束）、`interrupted`（被拒绝/打断）与 `invalidated`（前提随时间或场景转移过期）；事件关闭后不可重开、改写，也不再挂 `player_dependency`。
+
+## 活动许可、普通选角与降重
+
+- **直接互动 vs 一般场合**：`Interaction` 将至少两名角色实际相互参与的直接互动记为 `activities`，把同处一室、各自做事或仅提出邀请但尚未开始的情形归为 `scenes` 或事件请求。仅当直接互动包含玩家时适用玩家活动保护；方向与活跃 facet 不再产生整个人物硬保护。
+- **活动释放曲线**：直接互动通过最小/最大合理时长上的对数均匀曲线按独立速率（普通活动 vs 玩家活动分开配置）计算条件释放概率与被接近权重；场合计时与离场抽签使用基准曲线。活动与场合通过显式索引沿上一提交边界延续，参与者与事件变化时开启新计时。
+- **候选视图不改写事实**：识别得到的原始在场与资格事实原样保留；活动许可与场景范围（`stays_in`）只收窄选角候选视图（不可主动发起但在场者仍可被接近）。
+- **普通抽签压力与对象偏置**：仅实际进入普通抽签时累加回合与剧情时间压力并计算触发概率，被冷却、禁止或高优目标挡住时不加压也不补发；成功安装普通方向后重置压力与冷却。角色抽签等权，侧面按近期正文**实际出现次数**降权（选中未写出不计入）。命名对象权重支持等权（`uniform`）或核心搭档偏置（`core_partner_bias`，按配置配对与玩家开关在合法对象数 >4 时赋予核心对象固定目标占比，仅作采样权重、不代表故事关系）。
+- **确定性随机流**：本地抽签种子只绑定显式种子/分支根、上一提交回合与本轮输入，与 prompt 文本、请求渲染和诊断结构完全解耦。
+
+## 人物特质与独立关系取向
+
+- **人物特质（Characterization）**：位于普通选角与方向安装之间的 `actor-local` 表现层（目录见 [drama-characterizations.json](../../prompts/drama-characterizations.json)）。选角确定 `(actor, facet, 合法对象集)` 后，若存在适用目录候选则延迟结算：由模型按已提交证据判定哪些候选成立，再按显式偏好概率在适用对象与全量合法对象间落定最终对象并一次性安装方向，避免提前释放旧占用。
+- **独立关系取向（Relationships）**：无需先抽中人物或普通 facet，针对[关系动机组目录](../../prompts/relationship-groups.json)跟踪“存在可感知刺激但正文尚未自然写出某段关系动机”的累计机会数。每轮先消费新提交正文中的实际实现证据清零（自然写出同样清零），再在排除本轮普通人物特质已覆盖的组后按累计机会概率抽取至多一条本轮一次性取向。它不创建 `Direction`、不占方向容量、不跨轮延续；同类多维关系（如香草对巧克力的一般相伴、欣赏可爱与恋爱亲昵）分组独立累计，避免互清。
+
+## 创作提案与七级调度优先级
+
+在非强耦合且未被本轮输入禁止新介入时，单轮至多选择一个主创作目标，按以下**唯一权威顺序**互斥调度：
+
+`ComedyEscalation` > `ReactiveComedy` > `高压普通抽签（含 FacetComedy）` > `Payoff` > `Environment` > `WishSurface` > `普通抽签（含 FacetComedy）`
+
+- **Setups 与 Payoff**：`Setups` 仅针对新关闭的 `Completed | Interrupted` 事件（不含 `Invalidated`）生成伏笔，可与当轮主创作目标基于同一设计前快照并发运行，但新生成的 hook 不能在同轮立即回收。`Payoff` 回收就绪 hook 时允许返回空候选；若返回空候选，对应 hook 进入退避期，防止单个难以落地的 hook 连续空转阻塞调度。当普通抽签压力达到高压阈值时，普通抽签优先于 `Payoff`（且普通 `Payoff` 触发时仍照常累加普通压力），防止 ready hook 长期存在导致普通选角饿死。
+- **Facet 喜剧**：目录中标记 `comedy_eligible = true` 的新选中侧面参与独立喜剧抽签；命中且属于泛化对象池且无人物特质的槽位自动解锁为 `Solo`，避免盲抽旁观者顶掉其原有方向。多命中合并生成一批候选并等权抽一条；默认关闭前置喜剧审校，由初稿后审校/终验把关。
+- **反应式吐槽与连续笑点（`RunningGag`）**：无活跃连续笑点时由 `ReactiveGate` 门控并按概率触发单轮反应式吐槽（不建 `Direction`、不占方向容量）。带 `volley` 敞口且具笑点前提的反应式吐槽或 `multi_beat` 喜剧可立项 `RunningGag`（`single_beat` 强制 `closing` 当拍收束），独立于方向生命周期跨轮阶梯加码；`T+1` 由 `Events` 核验是否实际演出，达到弹性软上限后非玩家主动续接不再加码，达到硬上限仅允许收束或放弃。
+- **环境多样性（Environment）**：`EnvironmentGate` 区分场景初入（`Entry`，不受冷却与压力约束）与场中变化（`MidScene`，走压力与冷却曲线），命中后抽定日常/奇趣偏离档位并生成极简现场状况与感官锚点；命中环境变化时跳过本轮普通选角，不修改普通压力，并在 `T+1` 核验后才记入防重滑窗与冷却。
+- **待机人物愿望（Character Wish）**：将“空闲期低频蓄水”与“线上动态浮现”解耦（设计取舍见[愿望决策记录](../decisions/character-wish-proposal.md)）。空闲期当待机池未满且冷却允许时，本地先确定性抽定 `(owner, facet, preferred_partner)` 再由后台生成一条具体小企划并暂存内存，待兼容回合原子入池；线上由 `WishGate` 区分现场起手（`ActNow`，要求发起者与搭档均在场）与顺口预约（`MentionAhead`，仅要求发起者在场）并清理已过期愿望；压力抽中后直接投影给 Writer（零 Batch-2 创意延迟），`T+1` 核验落地后即转为 `Realized` 交棒给常规 `ActualEvent → Setup → Payoff` 闭环，未落地则退回待机池直至达到未采纳上限过期。
+
+## 拒绝反馈与信息隔离
+
+- **提案否决**：审校与终验可引用本轮提案（含喜剧、环境与愿望）提出 `CurrentProposal`（仅放弃本轮表现）或 `FuturePlan`（记录未来约束或永久使对应愿望/连续笑点退出）否决。返修时移除被拒提案并注入必修前提，绝不重抽或重调创意模型；拒绝表现不删除真实事件或合法 hook。
+- **元信息隔离**：内部规划字段、侧面标签、抽签权重、喜剧机制、偏离档位与愿望后台理由严禁投影为正文或台词动机；审校、Writer、重复修正与 Options 各自只见其业务所需的最小投影，具体可见性矩阵以 [tests/projection_matrix.rs](../../tests/projection_matrix.rs) 为准。

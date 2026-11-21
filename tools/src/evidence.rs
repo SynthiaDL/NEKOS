@@ -1249,10 +1249,7 @@ fn check_catalog_alignment(
 }
 
 /// Maintained citation inputs checked by the repository and the CLI together.
-pub const EVIDENCE_MARKDOWN_PATHS: &[&str] = &[
-    "docs/authoring/characters.md",
-    "docs/authoring/character-evidence.md",
-];
+pub const EVIDENCE_MARKDOWN_PATHS: &[&str] = &["docs/authoring/characters.md"];
 
 /// Comprehensive verification of characterization evidence structure, citations, optional local TSV alignment, and optional production catalogs.
 pub fn check_evidence_with_catalogs(

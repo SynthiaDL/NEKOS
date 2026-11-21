@@ -1,0 +1,75 @@
+# 运行时与配置架构
+
+NEKOS 将业务演进集中在 workflow、业务组件与 CLI；模型调用（`inference`）与持久化（`storage`）保持业务中立，使新增业务能力通常无需修改各 backend 或 SQLite 布局。本文描述高层次边界与装配契约，修改约束见[开发规则](../development.md)。
+
+## 职责与 Cargo 包边界
+
+| 层级 | 代码入口 | 职责 |
+| --- | --- | --- |
+| Workflow 编排 | [src/orchestrator/](../../src/orchestrator) | 阶段依赖、并发、超时、业务返修预算、诊断收集与原子提交 |
+| 业务组件 | [src/components/](../../src/components) | 领域模型、输入/历史选择、prompt/schema、语义校验、局部协议纠错与业务持久化编解码 |
+| 配置装配 | [src/config/](../../src/config) | 启动配置解析、凭据来源绑定、跨组件一致性校验与客户端准备 |
+| 命令行交互 | [src/cli/](../../src/cli) | 启动入口、REPL、命令解析与终端渲染 |
+| 通用推理 | [inference/](../../inference/src) | 结构化请求、provider 协议、原生消息、物理会话与前缀缓存 |
+| 中立存储 | [storage/](../../storage/src) | 原子提交、分支链、版本化不透明文档、诊断、准备结果与后端状态 |
+| 共享契约与布局 | [contracts/](../../contracts/src)、[storage-schema/](../../storage-schema) | 跨包中立契约与当前 SQLite 布局 |
+| 离线迁移与隔离 | [storage-migrate/](../../storage-migrate/README.md)、[windows-isolation/](../../windows-isolation) | 显式历史库升级；Windows Job Object / DACL 隔离（隔离 `unsafe`，核心 crate `unsafe_code = "forbid"`） |
+| 实验工具 | [tools/](../../tools/README.md) | 离线/对照探测工具，复用生产请求构造、schema 与校验 |
+
+编译期单向依赖：`nekos-contracts` ← `nekos-storage`（依赖 `storage-schema`）← `nekos-inference` ← 主包 `nekos`。底层三包均不依赖任何业务类型；`Storage` 不附带业务方法，各组件通过显式接收 `&Storage` 的自由函数完成业务文档读写。
+
+## 组件所有权与控制流分层
+
+各业务组件完整拥有自身的模型、状态转换、配置与校验边界：事件/选角/方向/创作归 [Planning](../../src/components/planning)；正文与风格归 [Writing](../../src/components/writing)；审校/终验/重复修正归 [Review](../../src/components/review)；表达识别与频率统计归 [ExpressionTasks](../../src/components/expression_tasks)；按需建议选项归 [Options](../../src/components/options)；场景导入归 [Scenes](../../src/components/scenes)；回合完成与时间合法性归 [Turns](../../src/components/turns)。共用的上下文与错误类型放在 `components/context.rs` 与 `components/error.rs`。
+
+控制流严格分为两层：
+
+- **Workflow** 决定能力调用顺序、并发组合、超时、业务返修预算与最终提交时机，但不访问组件内部状态布局，也不自行执行提案否决、状态机推进或时间校验。
+- **业务组件** 决定单项能力的输入投影、输出解码、语义验收与局部协议纠错（例如无效提案引用在组件内纠错，不重抽选角、不建新 attempt、也不消耗 Writer 业务返修预算）。传输重试归 `inference`。
+
+## 每个 Session 由一个前台进程持有
+
+同一文件数据库内，选中某个 session 的前台进程在数据库旁以 `.session-<session-id>.lock` 获取操作系统独占文件锁（新建与分叉在发布目标 ID 前获锁），持续持有至切换会话或退出（包含等待玩家输入的空闲期）。锁文件留在原位，进程异常退出由 OS 自动释放。不同 session（含各自独立 ID 的分支）可并发运行；只读列表或离线审计不占用前台锁。
+
+**为何采用按 session 的 OS 文件锁**：仅打警告无法阻止双前台互相覆盖待结算草稿；仅锁单次模型调用覆盖不到草稿完成至结算的间隔；全库独占会阻碍不同 session 并行。
+
+当另一进程尝试选中已占用 session 时立即失败并在 `stderr` 打印一次中文警告，不启动预热、不创建 attempt、不调用模型：启动自动选中失败时停在未选择状态，显式切换失败时保留原会话与重试上下文。后台预热与收尾任务共享前台租约，切换或正常退出前先取消并收尾再释放锁。
+
+## 一轮执行与交互预热
+
+一轮正式正文回合分为三个主阶段，并配合空闲期预热：
+
+1. **交互空闲预热（可选，不阻塞回合）**：在 REPL 等待输入间隙，以独立 `AttemptKind::Prewarm` 提前执行不依赖 `current_input` 的纯后验识别任务（`Persona`、`Interaction`、`Events`、`Relationships`）、共享后端基线/草稿会话预热，以及后台待机愿望蓄水。
+   - 正文回合在同一提交边界命中后验识别预热时直接复用（阶段用量为零），共享同一物理会话租约并在提交后推进边界；失败、取消、切换或边界失配时清理旧预热而不污染原边界。
+   - 待机愿望蓄水暂存内存，只要其来源祖先仍在当前已提交历史链上且主控角色未变，就不会因玩家快速推进而被中止，而是等待后续任一兼容回合或分支原子合入，绝不阻塞回合执行。
+2. **世界规划（`plan_world`）**：并发运行识别、门控与输入约束；接受校验后在临时规划状态上原子推进，按需执行选角后人物特质、独立关系取向与创作任务（setups / 喜剧 / payoff / 环境 / 愿望浮现）。
+3. **正文生成与审校（`TurnNarrativePipeline`）**：生成初稿 → 并发执行各项审校、单次重复修正与 ExpressionTasks → 若需返修则按预算修订，每次修订后并发执行终验与连续性检查（均须通过，由唯一连续性审校提供最终经过时间）。并发诊断按确定性顺序落盘，传播错误前先保留已完成并行任务的诊断。
+4. **原子提交**：一次性提交终稿、规划状态文档、用量与请求标识。此前任一步失败均不推进 gameplay head，已记录的诊断与准备缓存保留。
+
+[Options](../../src/components/options) 独立于正文管线，由用户按需触发，记录只读 `AttemptKind::Options` 尝试，不推进世界状态。
+
+## 显式语义、状态传递与错误边界
+
+- **显式语义**：程序分支由强类型枚举或字段驱动（如 `PlanningTask`、`AuditTask`、`AuditId`、互斥结果变体），禁止从 lane 名、展示标签或 prompt 文本反推。面向模型的世界投影与否决反馈严格剥离内部调度字段与已拒绝旧文案，各组件可见性由 [tests/projection_matrix.rs](../../tests/projection_matrix.rs) 守卫。
+- **已验证状态传递**：所有外部输入、配置、模型输出、持久化文档与跨组件装配统一遵守[校验边界与泛型 typestate](../development.md#校验边界与状态类型)（`T<Unchecked> → T<Checked>`）。状态标签只证明校验种类，不单独代表运行时边界仍有效——规划状态与审校反馈还额外绑定不可克隆的边界/目录标识，防止过期或跨分支产物误用。
+- **错误边界**：`inference`、`storage`、`config`、`components::error`、`components::persistence` 各自维护强类型错误枚举。需要决定恢复、重建或拒绝行为的调用方必须匹配强类型错误，不扫描错误文本；仅做传播、诊断记录或终端展示的顶层路径使用 `anyhow` 保留完整原因链。
+
+## 显式配置与装配
+
+配置按组件所有权拆分为五个显式跟踪的 TOML 文件，具体字段、取值范围与当前契约版本以跟踪文件与各组件配置加载器为准：
+
+| 文件 | 归属内容 |
+| --- | --- |
+| [runtime.toml](../../runtime.toml) | 启动路径、日志过滤、基础设施后端（`llm_backends.*`）、各功能独立模型绑定与 `[workflow]` 调度策略 |
+| [planning.toml](../../planning.toml) | 规划指令、输入窗口、Drama 选角/活动/关系/创作策略 |
+| [writing.toml](../../writing.toml) | 初稿与返修指令、回合提醒与写作策略 |
+| [review.toml](../../review.toml) | 各项审校（含唯一 `continuity` 与 `world` 可见性）、终验、重复修正与 ExpressionTasks |
+| [options.toml](../../options.toml) | 按需建议选项的开关、数量、窗口、纠错预算与指令 |
+
+关键装配约束：
+
+1. **启动入口与零隐式覆盖**：CLI 仅接受 `--config` 或 `NEKOS_CONFIG`；不自动读取 `.env`（需外部显式导出，参照 [.env.example](../../.env.example)）。相对路径统一相对于声明它的配置文件解析。
+2. **启动期快速失败**：配置文件解析、跨组件名册一致性、后端启用状态、模型选项合法性（各后端按标签严格 `deny_unknown_fields` 解码）与所有已启用客户端的 transport 准备，全部在**打开数据库之前**完成；已禁用功能或后端不准备客户端、不要求凭据，但仍校验业务配置文件与资源合法性。
+3. **凭据隔离**：HTTP 凭据通过各后端的 `api_key_env` 显式引用环境变量；真实凭据值绝不进入 Git、`:debug config` 或错误诊断，缺失时在需要该后端处报告具体变量名。
+4. **独立客户端与缓存身份**：每个功能拥有独立 `backend:model` 与选项绑定，互不继承；支持同一后端复用共享底层连接池/常驻进程而不耦合业务配置。内置客户端的 `cache_identity` 包含不含凭据的配置、环境与网络指纹，确保切换模型、代理、profile 或可执行文件版本后旧会话与准备缓存自动失效。
+5. **后端环境与网络隔离**：启用的 CLI 后端须显式配置互不重叠的 `profile_dir`、`work_dir`（祖先目录不得含 Git 仓库或个人/项目 CLI 配置）、`execution_path` 与 `allowed_exceptions`；启用的 HTTP 后端各自显式声明直连或代理（禁用环境代理与系统 CA 继承，统一使用内置根证书并校验主机名与证书链）。隔离边界与例外审批见[模型后端](backends.md)与[后端隔离决策](../decisions/backend-isolation-proposal.md)。
