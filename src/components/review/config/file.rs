@@ -1,5 +1,5 @@
 //! Review, verification, repetition and expression-task configuration loading.
-use super::{AuditConfig, CheckedReviewConfig, ReviewConfig, SingleReviewConfig};
+use super::{AuditConfig, AuditWorldMode, CheckedReviewConfig, ReviewConfig, SingleReviewConfig};
 use crate::components::{
     context::HistorySelection,
     expression_tasks::config::RawTask,
@@ -20,6 +20,7 @@ struct RawAudit {
     task: AuditTask,
     instructions_files: Vec<PathBuf>,
     history_window: HistorySelection,
+    world: AuditWorldMode,
 }
 
 #[derive(Clone, Deserialize)]
@@ -46,6 +47,7 @@ fn audit(base: &Path, r: RawAudit) -> Result<AuditConfig> {
         task: r.task,
         instructions: instructions(base, &r.instructions_files)?,
         history: r.history_window,
+        world: r.world,
     })
 }
 
@@ -59,9 +61,9 @@ fn single_review(base: &Path, r: &RawSingleReview) -> Result<SingleReviewConfig>
 impl ReviewConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 5 {
+        if file.version != 6 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported review config version {}; only v5 is supported",
+                "unsupported review config version {}; only v6 is supported",
                 file.version
             )));
         }

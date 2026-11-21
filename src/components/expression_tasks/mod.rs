@@ -394,7 +394,7 @@ impl Prepared {
                     &historical.session.boundary(),
                 )
                 .await?;
-                serde_json::to_string(&state.review_view(i + 1))?
+                serde_json::to_string(&state.review_view(i + 1, &[]))?
             } else {
                 String::new()
             };

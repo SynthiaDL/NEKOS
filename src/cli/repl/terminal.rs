@@ -915,8 +915,11 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     for audit in &config.audit_bindings {
         writeln!(
             out,
-            "  - {}: {}:{}",
-            audit.id, audit.binding.backend, audit.binding.model
+            "  - {} (world={}): {}:{}",
+            audit.id,
+            audit.world.as_str(),
+            audit.binding.backend,
+            audit.binding.model
         )?;
     }
     writeln!(out, "表现任务绑定:")?;

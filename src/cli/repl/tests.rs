@@ -1169,6 +1169,7 @@ fn debug_state_and_config_and_planning_render_details() {
         },
         audit_bindings: vec![DebugAuditBinding {
             id: "continuity".into(),
+            world: nekos::components::review::config::AuditWorldMode::Review,
             binding: DebugModelBinding {
                 backend: "audit_backend".into(),
                 model: "audit_model".into(),
@@ -1286,7 +1287,7 @@ fn debug_state_and_config_and_planning_render_details() {
         "终验模型: backend_v:model_v",
         "连续性检查模型: backend_c:model_c",
         "重复检查: 启用=true, 回放窗口=5, 绑定=rep_backend:rep_model",
-        "  - continuity: audit_backend:audit_model",
+        "  - continuity (world=review): audit_backend:audit_model",
         "  - expression (启用=true): expression_backend:expression_model",
         "  - background (启用=false): planning_backend:planning_model",
     ] {

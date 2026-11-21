@@ -16,6 +16,20 @@ pub struct ReviewConfig {
     pub verification: VerificationConfig,
     pub revision_continuity: SingleReviewConfig,
 }
+#[derive(Debug, Clone, Copy, serde::Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditWorldMode {
+    None,
+    Review,
+}
+impl AuditWorldMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Review => "review",
+        }
+    }
+}
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuditConfig {
@@ -23,6 +37,7 @@ pub struct AuditConfig {
     pub task: AuditTask,
     pub instructions: String,
     pub history: HistorySelection,
+    pub world: AuditWorldMode,
 }
 #[derive(Debug, Clone)]
 pub struct SingleReviewConfig {

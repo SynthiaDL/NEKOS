@@ -233,6 +233,7 @@ pub struct ReviewView<'a> {
     through_time: &'a Option<String>,
     observed_through_turn_id: &'a Option<String>,
     background: &'a super::background::BackgroundState,
+    visible_changes: &'a [super::background::Perceptible],
     drama: Option<super::drama::projection::StateView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     relationship_characterization: Option<RelationshipView<'a>>,
@@ -265,12 +266,17 @@ impl WorldInputs {
     }
 }
 impl super::state::PlanningState {
-    pub fn review_view(&self, turn: usize) -> ReviewView<'_> {
+    pub fn review_view<'a>(
+        &'a self,
+        turn: usize,
+        visible_changes: &'a [super::background::Perceptible],
+    ) -> ReviewView<'a> {
         ReviewView {
             version: self.version,
             through_time: &self.through_time,
             observed_through_turn_id: &self.observed_through_turn_id,
             background: &self.background,
+            visible_changes,
             drama: self.drama.as_ref().map(|s| s.review_model_view()),
             relationship_characterization: self
                 .relationships
@@ -344,7 +350,7 @@ mod tests {
         });
         for view in [
             serde_json::to_value(inputs.writing_view(Some(&state), 4)).unwrap(),
-            serde_json::to_value(state.review_view(4)).unwrap(),
+            serde_json::to_value(state.review_view(4, &inputs.background().visible)).unwrap(),
         ] {
             let intent = &view["relationship_characterization"];
             assert_eq!(intent["actor"], "香草");
@@ -361,7 +367,7 @@ mod tests {
                     .is_none()
             );
             assert!(
-                serde_json::to_value(state.review_view(turn))
+                serde_json::to_value(state.review_view(turn, &[]))
                     .unwrap()
                     .get("relationship_characterization")
                     .is_none()

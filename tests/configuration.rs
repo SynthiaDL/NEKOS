@@ -199,17 +199,17 @@ fn audit_ids_are_checked_at_both_configuration_boundaries() {
 }
 
 #[test]
-fn review_requires_v5_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
+fn review_requires_v6_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
     let source = include_str!("../review.toml");
-    for stale in [3, 4] {
+    for stale in [3, 4, 5] {
         let error = ReviewConfigFile::parse(&source.replacen(
-            "version = 5",
+            "version = 6",
             &format!("version = {stale}"),
             1,
         ))
         .err()
         .unwrap();
-        assert!(error.to_string().contains("only v5 is supported"));
+        assert!(error.to_string().contains("only v6 is supported"));
     }
     // v4 split every function into instructions and a separate question file.
     for table in ["verification", "revision_continuity", "repetition"] {

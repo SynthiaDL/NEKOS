@@ -75,7 +75,7 @@ pub struct StateView<'a> {
 }
 impl DramaState {
     pub fn review_model_view(&self) -> StateView<'_> {
-        let creative = CreativeView::new(self, false);
+        let creative = CreativeView::new(self, true);
         let referenced: std::collections::BTreeSet<_> = creative
             .events
             .iter()
@@ -190,6 +190,18 @@ mod tests {
             changes: vec!["persistent result".into()],
             unresolved: vec!["promise".into()],
             player_dependency: None,
+            status: events::EventStatus::Active,
+            evidence: vec![],
+        });
+        state.creative.events.push(events::ActualEvent {
+            id: "closed-event".into(),
+            source_direction: Some("unreferenced".into()),
+            actors: vec!["香草".into()],
+            cause: "old cause".into(),
+            matter: "old matter".into(),
+            changes: vec![],
+            unresolved: vec![],
+            player_dependency: None,
             status: events::EventStatus::Completed,
             evidence: vec![],
         });
@@ -199,7 +211,10 @@ mod tests {
             .push("event".into());
         let archived = serde_json::to_value(&state).unwrap();
         let review = serde_json::to_value(state.review_model_view()).unwrap();
-        assert_eq!(review["creative"]["events"], archived["creative"]["events"]);
+        assert_eq!(
+            review["creative"]["events"],
+            serde_json::json!([archived["creative"]["events"][0].clone()])
+        );
         assert_eq!(review["directions"], archived["directions"]);
         assert_eq!(
             review["retired_direction_references"],

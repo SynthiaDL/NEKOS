@@ -821,6 +821,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .iter()
                 .map(|(id, client)| DebugAuditBinding {
                     id: id.as_str().into(),
+                    world: self
+                        .review
+                        .audits
+                        .iter()
+                        .find(|a| &a.id == id)
+                        .map(|a| a.world)
+                        .unwrap_or(crate::components::review::config::AuditWorldMode::Review),
                     binding: DebugModelBinding::from_client(client),
                 })
                 .collect(),
@@ -982,6 +989,7 @@ impl DebugModelBinding {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugAuditBinding {
     pub id: String,
+    pub world: crate::components::review::config::AuditWorldMode,
     pub binding: DebugModelBinding,
 }
 

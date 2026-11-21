@@ -960,7 +960,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
     assert!(w_prop.get("facet_id").is_none());
     assert!(w_prop.get("why_now").is_none());
 
-    let review_json = serde_json::to_value(world.review_view(3)).unwrap();
+    let review_json = serde_json::to_value(world.review_view(3, &[])).unwrap();
     let r_prop = &review_json["wish_proposal"];
     assert_eq!(r_prop["owner"], "巧克力");
     assert!(r_prop.get("id").is_none());

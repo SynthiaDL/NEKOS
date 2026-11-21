@@ -1,7 +1,7 @@
 //! Independent audit request construction, also used by explicit component replay.
 use super::{
     client::AuditTask,
-    config::{AuditConfig, SingleReviewConfig},
+    config::{AuditConfig, AuditWorldMode, SingleReviewConfig},
     inputs::{review_candidate_input, review_shared_input},
 };
 use crate::components::context::HistorySelection;
@@ -53,16 +53,20 @@ pub struct AuditRequest {
 }
 pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest {
     let turn = input.turn();
+    let world = match audit.world {
+        AuditWorldMode::Review => input.world_context_text,
+        AuditWorldMode::None => "",
+    };
     let shared = if audit.history == HistorySelection::Full {
         review_shared_input(
             input.context,
             input.context.transcript.len(),
             input.user_input,
             input.draft,
-            input.world_context_text,
+            world,
         )
     } else {
-        candidate_input(&turn, input.world_context_text, input.draft)
+        candidate_input(&turn, world, input.draft)
     };
     request_with_shared(
         audit.task,
@@ -166,6 +170,7 @@ mod tests {
             task: AuditTask::Continuity,
             instructions: "for {{PLAYER_CHARACTER}}".into(),
             history: HistorySelection::Recent { turns: 1 },
+            world: AuditWorldMode::Review,
         };
         let request = audit_request(
             &config,
@@ -193,6 +198,25 @@ mod tests {
         assert!(input.contains("candidate"));
         assert!(input.contains("world"));
         assert!(!input.contains("elapsed_minutes"));
+
+        let no_world = AuditConfig {
+            world: AuditWorldMode::None,
+            ..config
+        };
+        let stripped = audit_request(
+            &no_world,
+            AuditInput {
+                context: &context,
+                user_input: "new-input",
+                draft: &draft,
+                world_context_text: "world-only-payload",
+                attempt_id: "a",
+                request_id: "r",
+            },
+        );
+        let stripped_input = stripped.context.input.text();
+        assert!(stripped_input.contains("candidate"));
+        assert!(!stripped_input.contains("world-only-payload"));
     }
     #[test]
     fn revision_continuity_keeps_boundary_prefix_even_with_recent_history() {

@@ -266,6 +266,7 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
                     } else {
                         nekos::components::context::HistorySelection::Recent { turns: 5 }
                     },
+                    world: nekos::components::review::config::AuditWorldMode::Review,
                 })
                 .collect(),
             verification: nekos::components::review::config::VerificationConfig {

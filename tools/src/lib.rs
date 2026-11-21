@@ -77,7 +77,10 @@ pub fn world_inputs(
         narrative_start: timing.narrative_start(),
     });
     let writer = writer_world_input(inputs.writing_view(Some(state), turn), timing)?;
-    let review = review_world_input(Some(&inputs), Some(&state.review_view(turn)))?;
+    let review = review_world_input(
+        Some(&inputs),
+        Some(&state.review_view(turn, &inputs.background().visible)),
+    )?;
     let feedback = proposal_feedback_input(&proposals, records);
     Ok((writer, review + &feedback))
 }

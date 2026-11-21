@@ -148,7 +148,7 @@ impl PlanReview {
     pub fn review_view(&self) -> Option<ReviewView<'_>> {
         self.plan
             .as_ref()
-            .map(|p| p.snapshot.review_view(self.turn))
+            .map(|p| p.snapshot.review_view(self.turn, &p.inputs.background().visible))
     }
 }
 
