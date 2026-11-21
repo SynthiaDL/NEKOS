@@ -202,12 +202,17 @@ impl PreparedBackends {
                         .claude_code
                         .insert(backend.environment.prepare(&backend.bin, "claude-code")?),
                 };
-                Arc::new(ClaudeTransport::new(
-                    env.clone(),
-                    config.model.clone(),
-                    options.reasoning_effort.clone(),
-                    backend.rotation_input_limit,
-                )?)
+                Arc::new(
+                    ClaudeTransport::new(
+                        env.clone(),
+                        config.model.clone(),
+                        options.reasoning_effort.clone(),
+                        backend.rotation_input_limit,
+                    )?
+                    .with_turn_timeout(std::time::Duration::from_secs(
+                        backend.turn_timeout_seconds,
+                    ))?,
+                )
             }
             BackendSettings::Antigravity(options) => {
                 let backend = backends.antigravity.as_ref().expect("validated backend");
@@ -217,11 +222,19 @@ impl PreparedBackends {
                         .antigravity
                         .insert(backend.environment.prepare(&backend.bin, "antigravity")?),
                 };
-                Arc::new(AntigravityTransport::new(
-                    env.clone(),
-                    config.model.clone(),
-                    options.reasoning_effort.clone(),
-                )?)
+                Arc::new(
+                    AntigravityTransport::new(
+                        env.clone(),
+                        config.model.clone(),
+                        options.reasoning_effort.clone(),
+                    )?
+                    .with_init_timeout(std::time::Duration::from_secs(
+                        backend.init_timeout_seconds,
+                    ))?
+                    .with_turn_timeout(std::time::Duration::from_secs(
+                        backend.turn_timeout_seconds,
+                    ))?,
+                )
             }
             BackendSettings::CodexAppServer(options) => {
                 let backend = backends
@@ -242,7 +255,10 @@ impl PreparedBackends {
                         config.model.clone(),
                         options.reasoning_effort.clone(),
                     )?
-                    .with_cache_read_ratio(backend.cache_read_ratio)?,
+                    .with_cache_read_ratio(backend.cache_read_ratio)?
+                    .with_turn_timeout(std::time::Duration::from_secs(
+                        backend.turn_timeout_seconds,
+                    ))?,
                 )
             }
             BackendSettings::Gemini(_) => {

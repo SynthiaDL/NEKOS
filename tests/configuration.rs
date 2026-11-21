@@ -646,7 +646,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 
     assert!(
         runtime_fixture
-            .parse(&source.replacen("version = 12", "version = 11", 1))
+            .parse(&source.replacen("version = 13", "version = 12", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
@@ -1660,6 +1660,7 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
             table.insert("bin".into(), blank.into());
             if cli == "claude_code" {
                 table.insert("rotation_input_limit".into(), 100_000.into());
+                table.insert("turn_timeout_seconds".into(), 120.into());
                 let mut environment = base["llm_backends"]["antigravity"]["environment"].clone();
                 environment["profile_dir"] = ".nekos/backends/claude_code".into();
                 environment["work_dir"] = "/tmp/nekos-isolated-claude-code".into();
@@ -1696,6 +1697,37 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
                 .resolve(Path::new("runtime.toml"), |_| None)
                 .is_err(),
             "codex_app_server must reject cache_read_ratio={ratio}"
+        );
+    }
+
+    for (backend, field) in [
+        ("antigravity", "init_timeout_seconds"),
+        ("antigravity", "turn_timeout_seconds"),
+        ("codex_app_server", "turn_timeout_seconds"),
+    ] {
+        let mut zero = base.clone();
+        zero["llm_backends"][backend][field] = 0.into();
+        let failure = runtime_fixture
+            .parse(&toml::to_string(&zero).unwrap())
+            .unwrap()
+            .resolve(Path::new("runtime.toml"), |_| None)
+            .err()
+            .expect("zero CLI timeout must be rejected");
+        let diagnostic = format!("{:#}", anyhow::Error::new(failure));
+        assert!(
+            diagnostic.contains(&format!("llm_backends.{backend}.{field}")),
+            "{diagnostic}"
+        );
+        let mut missing = base.clone();
+        missing["llm_backends"][backend]
+            .as_table_mut()
+            .unwrap()
+            .remove(field);
+        assert!(
+            runtime_fixture
+                .parse(&toml::to_string(&missing).unwrap())
+                .is_err(),
+            "{backend}.{field} must be required"
         );
     }
 
@@ -1834,7 +1866,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 12", "version = 11", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 13", "version = 12", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
@@ -1952,7 +1984,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .contains_key(&PlanningTask::EnvironmentDesign)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 12", "version = 11", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 13", "version = 12", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)

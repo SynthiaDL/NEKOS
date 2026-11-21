@@ -59,6 +59,10 @@ fn main() {
         std::process::exit(1);
     }
 
+    let control = load_control(&invoked);
+    if let Some(delay_ms) = control.init.delay_ms {
+        std::thread::sleep(Duration::from_millis(delay_ms));
+    }
     let id = arg("--conversation").map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
     emit(&json!({
         "event": "init",

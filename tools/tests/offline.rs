@@ -68,9 +68,15 @@ fn command(binary: &str, temp: &Path) -> Command {
                 match name.as_str() {
                     "claude_code" => {
                         controlled.insert("rotation_input_limit".into(), 128000.into());
+                        controlled.insert("turn_timeout_seconds".into(), 120.into());
+                    }
+                    "antigravity" => {
+                        controlled.insert("init_timeout_seconds".into(), 20.into());
+                        controlled.insert("turn_timeout_seconds".into(), 90.into());
                     }
                     "codex_app_server" => {
                         controlled.insert("cache_read_ratio".into(), 0.1.into());
+                        controlled.insert("turn_timeout_seconds".into(), 60.into());
                     }
                     _ => {}
                 }

@@ -376,7 +376,7 @@
     "characters": [
       "香草"
     ],
-    "description": "与巧克力亲密相伴，欣赏她的可爱，共享体验和感受，表现自然默契，也会表达恋爱式的喜欢与亲昵。",
+    "description": "与巧克力亲密相伴，共享体验和感受，表现自然默契，也会表达恋爱式的喜欢与亲昵。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -2076,7 +2076,7 @@
     "characters": [
       "巧克力"
     ],
-    "description": "被香草此刻的可爱模样触动心意，想主动贴近她、流露恋人般的亲昵与喜爱。",
+    "description": "与香草亲密相伴，热切地和她分享眼前的好玩发现与喜悦，在自然容许亲昵的氛围中也会流露恋人般的亲近与喜爱。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -2120,7 +2120,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "boundary": "不要求香草先亲近、害羞或出错，不预定她的回应；不把普通相伴都解释成亲热，也不以抗议作为继续的理由。",
+    "boundary": "不要求香草先亲近、害羞或出错，不预定她的回应；仅在氛围自然容许亲昵时转向恋人亲热，不把普通日常举动都解读成可爱或亲热，也不以抗议作为继续的理由。",
     "comedy_eligible": false,
     "wish_eligible": false
   },
@@ -2175,6 +2175,58 @@
     "impact": "single_or_multi_beat",
     "boundary": "围绕现场实际话题或表现，不为逗弄制造红豆害羞、出错或身材受嘲的情境，不预定她回嘴或接受；不把普通否认当作隐藏心意的证明。",
     "comedy_eligible": true,
+    "wish_eligible": false
+  },
+  {
+    "id": "vanilla_5",
+    "characters": [
+      "香草"
+    ],
+    "description": "觉得巧克力眼前的模样、热情或一点傻气格外可爱，心里满是对她的偏爱与欢喜。",
+    "profiles": [
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "巧克力"
+        }
+      },
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "巧克力"
+        }
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "巧克力"
+        }
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "巧克力"
+        }
+      }
+    ],
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false,
     "wish_eligible": false
   }
 ]

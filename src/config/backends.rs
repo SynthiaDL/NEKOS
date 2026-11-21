@@ -21,6 +21,7 @@ pub struct ClaudeCodeConfig {
     pub environment: nekos_inference::backends::environment::CliEnvironment,
     pub bin: String,
     pub rotation_input_limit: u64,
+    pub turn_timeout_seconds: u64,
 }
 
 #[derive(Clone, Deserialize)]
@@ -28,6 +29,8 @@ pub struct ClaudeCodeConfig {
 pub struct AntigravityConfig {
     pub environment: nekos_inference::backends::environment::CliEnvironment,
     pub bin: String,
+    pub init_timeout_seconds: u64,
+    pub turn_timeout_seconds: u64,
 }
 
 #[derive(Clone, Deserialize)]
@@ -36,6 +39,7 @@ pub struct CodexAppServerConfig {
     pub environment: nekos_inference::backends::environment::CliEnvironment,
     pub bin: String,
     pub cache_read_ratio: f64,
+    pub turn_timeout_seconds: u64,
 }
 
 /// Credentials are excluded from Debug and serialized diagnostics.
@@ -124,6 +128,14 @@ pub(super) fn require_backend<'a, T>(config: Option<&'a T>, name: &str) -> Resul
 fn check_non_blank(field: &str, value: &str) -> Result<()> {
     if value.trim().is_empty() {
         Err(Error::InvalidConfiguration("value must not be blank".into()).at_field(field))
+    } else {
+        Ok(())
+    }
+}
+
+fn check_positive_seconds(field: &str, value: u64) -> Result<()> {
+    if value == 0 {
+        Err(Error::InvalidConfiguration("timeout must be at least 1 second".into()).at_field(field))
     } else {
         Ok(())
     }
@@ -219,12 +231,28 @@ impl LlmBackendsFile {
         }
         if let Some(config) = &self.claude_code.0 {
             check_non_blank("llm_backends.claude_code.bin", &config.bin)?;
+            check_positive_seconds(
+                "llm_backends.claude_code.turn_timeout_seconds",
+                config.turn_timeout_seconds,
+            )?;
         }
         if let Some(config) = &self.antigravity.0 {
             check_non_blank("llm_backends.antigravity.bin", &config.bin)?;
+            check_positive_seconds(
+                "llm_backends.antigravity.init_timeout_seconds",
+                config.init_timeout_seconds,
+            )?;
+            check_positive_seconds(
+                "llm_backends.antigravity.turn_timeout_seconds",
+                config.turn_timeout_seconds,
+            )?;
         }
         if let Some(config) = &self.codex_app_server.0 {
             check_non_blank("llm_backends.codex_app_server.bin", &config.bin)?;
+            check_positive_seconds(
+                "llm_backends.codex_app_server.turn_timeout_seconds",
+                config.turn_timeout_seconds,
+            )?;
             if !config.cache_read_ratio.is_finite()
                 || !(0.0..=1.0).contains(&config.cache_read_ratio)
             {

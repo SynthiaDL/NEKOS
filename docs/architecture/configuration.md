@@ -18,7 +18,7 @@ CLI 仅接收配置文件路径，不再提供旧的 Writer、Corrector、Planne
 
 | 契约 | 当前版本 |
 | --- | --- |
-| `runtime.toml` | 12 |
+| `runtime.toml` | 13 |
 | `planning.toml` | 10 |
 | `writing.toml` | 3 |
 | `review.toml` | 6 |
@@ -66,7 +66,7 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 每个后端表均须显式提供布尔值 `enabled`：
 
 - `enabled = false`：禁止填写连接设置，也不读取该后端的凭据环境变量，解析后表示为 `None`。若某启用功能绑定了已禁用后端，启动校验直接报错。
-- `enabled = true`：须填写完整连接设置，解析后表示为 `Some`。CLI 后端要求非空白 `bin`，`codex_app_server.cache_read_ratio` 须为 `[0, 1]` 内的有限浮点数；HTTP 后端要求非空白 `api_base` 与 `max_attempts >= 1`，Gemini 的 `proxy` 须为 `"none"` 或有效代理 URL。已启用但未使用的 HTTP 后端仍会解析其设置与凭据来源，实际凭据可为空。
+- `enabled = true`：须填写完整连接设置，解析后表示为 `Some`。CLI 后端要求非空白 `bin` 及正整数 `turn_timeout_seconds`（Antigravity 另须显式填写正整数 `init_timeout_seconds`；`codex_app_server.cache_read_ratio` 须为 `[0, 1]` 内的有限浮点数）；HTTP 后端要求非空白 `api_base` 与 `max_attempts >= 1`，Gemini 的 `proxy` 须为 `"none"` 或有效代理 URL。已启用但未使用的 HTTP 后端仍会解析其设置与凭据来源，实际凭据可为空。
 
 [runtime.toml](../../runtime.toml) 提供各后端的推荐配置（默认启用当前功能使用的 Antigravity 和 Codex）。禁用某后端时，功能模型绑定中仍保留其 `backend` 字段。
 

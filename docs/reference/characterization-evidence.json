@@ -558,7 +558,7 @@
         "vanilla_chocola:V04_07"
       ],
       "source_assessment_scope": "原作支持巧克力被香草此刻反应或相处勾起心动并主动亲吻、撒娇或逗弄她（如 Vol1 主动亲吻逗弄香草、Vol4 请求续吻），不证明频率或生成效果。",
-      "portability": "候选措辞已压平为被香草此刻的模样或相处勾起心动、想亲热贴近流露爱意，去掉“贴近、亲吻、撒娇或逗弄”的四选一动作菜单；只按当前 prerequisite 采用，不预定对方回应。"
+      "portability": "候选措辞收紧为亲近相处氛围中被香草此刻的反应勾起心动、想亲热贴近流露爱意，去掉“贴近、亲吻、撒娇或逗弄”的四选一动作菜单，并限定不把普通日常举动或公共事务泛化为可爱/亲热触发；只按当前 prerequisite 采用，不预定对方回应。"
     },
     {
       "id": "vanilla_chocola:initiate_affection",
@@ -963,7 +963,6 @@
   "facet_interpretations": [
     {
       "facet_id": "vanilla_3",
-      "candidate": "vanilla_chocola:fond_amusement",
       "source_refs": [
         "vanilla_chocola:V00_01",
         "vanilla_chocola:V00_05",
@@ -979,7 +978,7 @@
         "vanilla_chocola:V04_14",
         "vanilla_chocola:V04_07"
       ],
-      "reason": "原作复核与先前facet+characterization实验支持此一般语义；不要求对象配合。拆分后单人新措辞仍待生产评估。 Vol4 复核后明确容纳恋爱式喜欢与亲昵：双方在安抚之后仍主动要求继续亲吻，不能仅用普通家人相伴概括；不固定每次亲吻，也不补造正式关系确认事件。"
+      "reason": "原作复核与先前facet+characterization实验支持香草与巧克力亲密相伴、共享体验与默契互动；Vol4 复核后明确容纳恋爱式喜欢与亲昵（不固定每次亲吻，也不补造正式关系确认事件）。日常欣赏巧克力可爱的取向已拆入独立 facet vanilla_5，避免被普通相伴稀释与连坐降权。"
     },
     {
       "facet_id": "azuki_2",
@@ -1233,13 +1232,17 @@
     {
       "facet_id": "chocola_5",
       "source_refs": [
+        "next_five:H2",
+        "next_five:H3",
+        "next_five:H4",
+        "vanilla:V0P021_marine_interest",
         "chocola:V1P042_active_affection",
         "vanilla_chocola:V04_07"
       ],
-      "reason": "巧克力对香草的主动亲昵独立于分享兴趣；Vol1 支持主动发起，Vol4 支持主动续吻，生产描述已压平为被可爱触动心意并亲热贴近，去掉表面动作菜单。",
+      "reason": "保留 chocola_5 标识并扩展为与 vanilla_3 对称的巧克力对香草双子相伴与亲昵侧面：纳入 chocola_vanilla:share_own_interest 与 chocola_vanilla:notice_family_interest 承接日常分享与相伴，chocola_vanilla:affection 仅在放松、私下或自然容许恋人亲昵的氛围中承接 Vol1/Vol4 支持的主动亲昵，避免普通场景抽中 chocola_5 时被迫落成恋人亲热或把日常举动泛化为“可爱”；chocola_2 保持面向全家的分享。",
       "limits": [
         "不预定对象回应，不制造触发条件。",
-        "新增目录项及关系候选会改变抽样机会，原作不提供应有频率；生成效果待重放验证。"
+        "归并候选与收紧前提属于调度平衡选择，原作不提供应有频率；生成效果待重放验证。"
       ]
     },
     {
@@ -1280,6 +1283,29 @@
         "仅采用原始对白与旁白，不采用附加标注。",
         "保留枫自尊矜持的底色，靠近前可能略带难为情或借照料顺势贴近，不写成毫无羞涩的黏腻，也不退回 Vol3 告白前否认恋慕或暗自嫉妒的旧阶段。",
         "沿用面向 player 的 4 条显式 required profiles，不新增独立关系组，不预定嘉祥回应；生成效果待重放验证。"
+      ]
+    },
+    {
+      "facet_id": "vanilla_5",
+      "candidate": "vanilla_chocola:fond_amusement",
+      "source_refs": [
+        "vanilla_chocola:V00_01",
+        "vanilla_chocola:V00_05",
+        "vanilla_chocola:V00_07",
+        "vanilla_chocola:V01_04",
+        "vanilla_chocola:V01_12",
+        "vanilla_chocola:V02_03",
+        "vanilla_chocola:V03_01",
+        "vanilla_chocola:V04_01",
+        "vanilla_chocola:V04_04",
+        "vanilla_chocola:V04_06",
+        "vanilla_chocola:V04_09",
+        "vanilla_chocola:V04_14"
+      ],
+      "reason": "原作 Vol0–Vol4 贯穿香草在日常中觉得巧克力模样、热情或傻气可爱的偏爱与欢喜；将 vanilla_chocola:fond_amusement 从 7 合 1 的 vanilla_3 拆出为独立 facet vanilla_5，并同步拆出独立关系组 vanilla_chocola_fond_amusement，解除普通相伴的稀释与 appearance_penalty 连坐降权。",
+      "limits": [
+        "不为此制造新的错误或预定巧克力回应。",
+        "拆分 facet 与独立关系组属于调度平衡选择，原作不提供应有频率；生成效果待重放验证。"
       ]
     }
   ],

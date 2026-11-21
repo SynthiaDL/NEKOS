@@ -19,8 +19,8 @@ use tokio::{
 
 const BACKEND: &str = "claude-code";
 const OUTPUT_PROTOCOL: &str = "Return the schema fields through StructuredOutput. Instructions to avoid tools exclude this required structured return channel. Never use workspace or external tools.";
-const TURN_TIMEOUT: Duration = Duration::from_secs(120);
-const CALL_TIMEOUT: Duration = Duration::from_secs(180);
+const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(120);
+const CALL_TIMEOUT_OVERHEAD: Duration = Duration::from_secs(60);
 const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation protocol\n\
     This is an in-context reference-data protocol, not a workspace task. \
     Do not create files, run commands, or call tools to maintain this history. \
@@ -41,6 +41,7 @@ pub struct ClaudeTransport {
     root: PathBuf,
     workers: crate::backends::cli::Workers<Worker>,
     rotation_input_limit: u64,
+    turn_timeout: Duration,
     authenticated: tokio::sync::OnceCell<()>,
     version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
 }
@@ -156,10 +157,25 @@ impl ClaudeTransport {
             model,
             effort,
             rotation_input_limit,
+            turn_timeout: DEFAULT_TURN_TIMEOUT,
             workers: Mutex::new(HashMap::new()),
             authenticated: tokio::sync::OnceCell::new(),
             version: tokio::sync::OnceCell::new(),
         })
+    }
+
+    pub fn with_turn_timeout(mut self, timeout: Duration) -> Result<Self> {
+        if timeout.is_zero() {
+            return Err(Error::InvalidConfiguration(
+                "Claude turn timeout must be positive".into(),
+            ));
+        }
+        self.turn_timeout = timeout;
+        Ok(self)
+    }
+
+    fn call_timeout(&self) -> Duration {
+        self.turn_timeout.saturating_add(CALL_TIMEOUT_OVERHEAD)
     }
 
     pub fn model_name(&self) -> &str {
@@ -280,12 +296,13 @@ impl ClaudeTransport {
             conversation,
             hooks,
         });
-        let mut outcome = tokio::time::timeout(TURN_TIMEOUT, read)
+        let mut outcome = tokio::time::timeout(self.turn_timeout, read)
             .await
             .unwrap_or_else(|_| {
-                Err(Error::RequestTimeout(
-                    "Claude Code turn after 120 seconds".into(),
-                ))
+                Err(Error::RequestTimeout(format!(
+                    "Claude Code turn after {} seconds",
+                    self.turn_timeout.as_secs()
+                )))
             });
         if outcome.is_err() {
             let detail = worker
@@ -348,7 +365,7 @@ impl crate::Backend for ClaudeTransport {
         matches!(error, Error::ClaudeConversationMissing(_))
     }
     fn execution_timeout(&self) -> Option<std::time::Duration> {
-        Some(CALL_TIMEOUT)
+        Some(self.call_timeout())
     }
     fn name(&self) -> &'static str {
         BACKEND
@@ -373,9 +390,10 @@ impl crate::Backend for ClaudeTransport {
     }
     fn configuration_summary(&self) -> Option<String> {
         Some(format!(
-            "{}；{}",
+            "{}；{}；超时 {}s",
             self.binary.summary(),
-            super::version::configuration_version_summary(BACKEND, self.version.get())
+            super::version::configuration_version_summary(BACKEND, self.version.get()),
+            self.turn_timeout.as_secs()
         ))
     }
     fn identity(&self) -> String {
@@ -440,7 +458,7 @@ impl crate::Backend for ClaudeTransport {
                 cwd
             };
             let result = tokio::time::timeout(
-                CALL_TIMEOUT,
+                self.call_timeout(),
                 self.generate::<Value>(GenerationRequest {
                     cwd: &cwd,
                     instructions: &instructions,

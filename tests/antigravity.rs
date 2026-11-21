@@ -361,6 +361,56 @@ async fn configuration_is_explicit() {
 }
 
 #[tokio::test]
+async fn init_timeout_fails_fast_before_turn_timeout() {
+    use nekos_inference::types::{StructuredClient, StructuredRequest};
+    use std::time::Duration;
+
+    let mut control = ControlSpec::default();
+    control.init.delay_ms = Some(600);
+    let fake_cli = FakeCliFixture::new(FakeBackend::Antigravity, &control);
+    let cli_env =
+        crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
+    let (_, storage, session) = fixture().await;
+    let backend = nekos_inference::backends::antigravity::AntigravityTransport::new(
+        cli_env.prepared(),
+        "gemini-3.8-flash-low".into(),
+        "low".into(),
+    )
+    .unwrap()
+    .with_init_timeout(Duration::from_millis(120))
+    .unwrap()
+    .with_turn_timeout(Duration::from_secs(5))
+    .unwrap();
+    let client = nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage);
+    let logical = context(&session, "attempt-init-timeout", "test:init");
+    let started = std::time::Instant::now();
+    let err = client
+        .complete(StructuredRequest {
+            logical_context: Some(logical),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "init_timeout".into(),
+            instructions: "Return JSON.".into(),
+            input: "hello".into(),
+            schema: json!({
+                "type": "object",
+                "properties": {"ok": {"type": "boolean"}},
+                "required": ["ok"],
+                "additionalProperties": false
+            }),
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("Antigravity init"),
+        "expected init timeout error, got: {err}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "init timeout should fail well before turn timeout"
+    );
+}
+
+#[tokio::test]
 async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_truncation() {
     use nekos_inference::types::{StructuredClient, StructuredRequest};
     let (dir, storage, session) = fixture().await;

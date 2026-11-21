@@ -23,8 +23,8 @@ use tokio::{
 use crate::types::{ModelMetrics, ModelOutput};
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
-const TURN_TIMEOUT: Duration = Duration::from_secs(120);
-const CALL_TIMEOUT: Duration = Duration::from_secs(180);
+const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(120);
+const CALL_TIMEOUT_OVERHEAD: Duration = Duration::from_secs(60);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const USAGE_GRACE: Duration = Duration::from_secs(2);
 
@@ -328,6 +328,34 @@ pub struct CodexTransport {
     effort: String,
     cwd: PathBuf,
     cache_read_ratio: f64,
+    turn_timeout: Duration,
+}
+
+fn turn_error_code(error: &Value) -> Option<String> {
+    let info = error.get("codexErrorInfo")?;
+    if let Some(code) = info.as_str() {
+        return Some(code.to_owned());
+    }
+    info.as_object()
+        .and_then(|object| object.keys().next())
+        .cloned()
+}
+
+fn is_fail_fast_retry_error(code: Option<&str>) -> bool {
+    matches!(
+        code,
+        Some(
+            "serverOverloaded"
+                | "policyCapacityUnavailable"
+                | "rateLimitExceeded"
+                | "usageLimitExceeded"
+                | "sessionBudgetExceeded"
+                | "unauthorized"
+                | "modelNotFound"
+                | "badRequest"
+                | "contextWindowExceeded"
+        )
+    )
 }
 
 fn turn_failure_detail(params: &Value) -> String {
@@ -380,6 +408,7 @@ impl CodexTransport {
             effort,
             cwd,
             cache_read_ratio: 0.1,
+            turn_timeout: DEFAULT_TURN_TIMEOUT,
         })
     }
     pub fn new(binary: PreparedEnvironment, model: String, effort: String) -> Result<Self> {
@@ -393,6 +422,18 @@ impl CodexTransport {
         }
         self.cache_read_ratio = ratio;
         Ok(self)
+    }
+    pub fn with_turn_timeout(mut self, timeout: Duration) -> Result<Self> {
+        if timeout.is_zero() {
+            return Err(Error::InvalidConfiguration(
+                "Codex turn timeout must be positive".into(),
+            ));
+        }
+        self.turn_timeout = timeout;
+        Ok(self)
+    }
+    fn call_timeout(&self) -> Duration {
+        self.turn_timeout.saturating_add(CALL_TIMEOUT_OVERHEAD)
     }
     pub fn model_name(&self) -> &str {
         &self.model
@@ -459,7 +500,14 @@ impl CodexTransport {
             turn_id: turn_id.clone(),
             active: true,
         };
-        let result = Self::read_turn(events, thread_id, &turn_id, TURN_TIMEOUT, USAGE_GRACE).await;
+        let result = Self::read_turn(
+            events,
+            thread_id,
+            &turn_id,
+            self.turn_timeout,
+            USAGE_GRACE,
+        )
+        .await;
         if result.is_ok() {
             interrupt_guard.active = false;
         }
@@ -556,6 +604,32 @@ impl CodexTransport {
                     completion_deadline = Some((tokio::time::Instant::now() + grace).min(deadline));
                     tracing::debug!(%thread_id,%turn_id,usage_seen,message_seen=message.is_some(),"Codex turn completed notification");
                 }
+                "error" => {
+                    let will_retry = params
+                        .get("willRetry")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let error = params.get("error").unwrap_or(&Value::Null);
+                    let code = turn_error_code(error);
+                    let message = error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown Codex error");
+                    tracing::warn!(
+                        %thread_id,
+                        %turn_id,
+                        will_retry,
+                        code = code.as_deref().unwrap_or("none"),
+                        %message,
+                        "Codex turn error notification"
+                    );
+                    if !will_retry || is_fail_fast_retry_error(code.as_deref()) {
+                        let label = code.as_deref().unwrap_or("error");
+                        return Err(Error::AppServer(format!(
+                            "Codex turn {turn_id} failed ({label}): {message}"
+                        )));
+                    }
+                }
                 _ => {}
             }
             if completed
@@ -570,7 +644,7 @@ impl CodexTransport {
 
 impl crate::Backend for CodexTransport {
     fn execution_timeout(&self) -> Option<std::time::Duration> {
-        Some(CALL_TIMEOUT)
+        Some(self.call_timeout())
     }
     fn policy(&self) -> crate::SessionPolicy {
         let mut p = crate::SessionPolicy::for_backend_model("codex-app-server", &self.model);
@@ -600,12 +674,13 @@ impl crate::Backend for CodexTransport {
     }
     fn configuration_summary(&self) -> Option<String> {
         Some(format!(
-            "{}；{}",
+            "{}；{}；超时 {}s",
             self.rpc.binary.summary(),
             super::version::configuration_version_summary(
                 "codex-app-server",
                 self.rpc.version.get()
-            )
+            ),
+            self.turn_timeout.as_secs()
         ))
     }
     fn identity(&self) -> String {
@@ -653,7 +728,7 @@ impl crate::Backend for CodexTransport {
             crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
             let (value, usage, _) = bounded(
                 "scoped inference",
-                CALL_TIMEOUT,
+                self.call_timeout(),
                 self.run_turn::<Value>(
                     &thread,
                     &context.wire_input(),
@@ -798,6 +873,96 @@ mod tests {
             .await,
             Err(crate::Error::Incomplete(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn non_retryable_error_notification_fails_fast() {
+        let (tx, rx) = event_channel(false, false, false);
+        tx.send(json!({
+            "method": "error",
+            "params": {
+                "threadId": "thread",
+                "turnId": "t",
+                "willRetry": false,
+                "error": {
+                    "message": "bad request",
+                    "codexErrorInfo": "badRequest"
+                }
+            }
+        }))
+        .unwrap();
+        let err = CodexTransport::read_turn::<Value>(
+            rx,
+            "thread",
+            "t",
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::AppServer(_)));
+        assert!(err.to_string().contains("badRequest"));
+    }
+
+    #[tokio::test]
+    async fn capacity_overload_retry_notification_fails_fast() {
+        let (tx, rx) = event_channel(false, false, false);
+        tx.send(json!({
+            "method": "error",
+            "params": {
+                "threadId": "thread",
+                "turnId": "t",
+                "willRetry": true,
+                "error": {
+                    "message": "Selected model is at capacity.",
+                    "codexErrorInfo": "serverOverloaded"
+                }
+            }
+        }))
+        .unwrap();
+        let err = CodexTransport::read_turn::<Value>(
+            rx,
+            "thread",
+            "t",
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::AppServer(_)));
+        assert!(err.to_string().contains("serverOverloaded"));
+    }
+
+    #[tokio::test]
+    async fn transient_retryable_error_notification_allows_completion() {
+        let (tx, rx) = broadcast::channel(16);
+        tx.send(json!({
+            "method": "error",
+            "params": {
+                "threadId": "thread",
+                "turnId": "t",
+                "willRetry": true,
+                "error": {
+                    "message": "temporary socket reset",
+                    "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": null}}
+                }
+            }
+        }))
+        .unwrap();
+        tx.send(json!({"method":"item/completed","params":{"turnId":"t","item":{"type":"agentMessage","text":"{\"ok\":true}"}}})).unwrap();
+        tx.send(json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}})).unwrap();
+        tx.send(json!({"method":"thread/tokenUsage/updated","params":{"turnId":"t","tokenUsage":{"last":{"inputTokens":10,"outputTokens":3}}}})).unwrap();
+        let (value, _, id) = CodexTransport::read_turn::<Value>(
+            rx,
+            "thread",
+            "t",
+            Duration::from_millis(200),
+            Duration::from_millis(5),
+        )
+        .await
+        .unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(id, "t");
     }
     use super::{app_server_command, turn_failure_detail, zero_tool_config};
 

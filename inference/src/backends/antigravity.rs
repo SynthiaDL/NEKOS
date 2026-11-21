@@ -28,8 +28,9 @@ const OUTPUT_PROTOCOL: &str = "## Antigravity output protocol\n\
     Do not emit an empty function call or return the business payload only as plain text. \
     Any instruction above to avoid tools means no workspace, external, or other tools; finish is the required structured response channel and is the sole exception. \
     Follow the finish tool's declared parameter schema; do not invent a wrapper around the requested fields.";
-const TURN_TIMEOUT: Duration = Duration::from_secs(120);
-const CALL_TIMEOUT: Duration = Duration::from_secs(180);
+const DEFAULT_INIT_TIMEOUT: Duration = Duration::from_secs(20);
+const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(120);
+const CALL_TIMEOUT_OVERHEAD: Duration = Duration::from_secs(60);
 // DeparturePermission headroom below the CLI's observed ~192 KB user-text truncation.
 const MAX_INLINE_HISTORY_BYTES: usize = 128_000;
 const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation protocol\n\
@@ -53,6 +54,8 @@ pub struct AntigravityTransport {
     root: PathBuf,
     workers: crate::backends::cli::Workers<Worker>,
     version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
+    init_timeout: Duration,
+    turn_timeout: Duration,
 }
 // A worker is removed from its slot while a turn is running. Cancellation
 // drops it (kill_on_drop), so a partially consumed stream is never reused.
@@ -142,7 +145,32 @@ impl AntigravityTransport {
             root,
             workers: Mutex::new(HashMap::new()),
             version: tokio::sync::OnceCell::new(),
+            init_timeout: DEFAULT_INIT_TIMEOUT,
+            turn_timeout: DEFAULT_TURN_TIMEOUT,
         })
+    }
+    pub fn with_init_timeout(mut self, timeout: Duration) -> Result<Self> {
+        if timeout.is_zero() {
+            return Err(Error::InvalidConfiguration(
+                "Antigravity init timeout must be positive".into(),
+            ));
+        }
+        self.init_timeout = timeout;
+        Ok(self)
+    }
+    pub fn with_turn_timeout(mut self, timeout: Duration) -> Result<Self> {
+        if timeout.is_zero() {
+            return Err(Error::InvalidConfiguration(
+                "Antigravity turn timeout must be positive".into(),
+            ));
+        }
+        self.turn_timeout = timeout;
+        Ok(self)
+    }
+    fn call_timeout(&self) -> Duration {
+        self.init_timeout
+            .saturating_add(self.turn_timeout)
+            .saturating_add(CALL_TIMEOUT_OVERHEAD)
     }
     pub fn model_name(&self) -> &str {
         &self.model
@@ -295,23 +323,18 @@ impl AntigravityTransport {
             step_usage: HashMap::new(),
             finished: false,
         };
-        let read = self.collect_events::<T>(EventCollection {
-            worker: &mut worker,
-            state: &mut state,
-            sent_input: input_to_send,
-            schema: &schema,
-            conversation,
-            hooks,
-            started,
-            retain_reference_response: reference_history.is_some(),
-        });
-        let outcome = tokio::time::timeout(TURN_TIMEOUT, read)
-            .await
-            .unwrap_or_else(|_| {
-                Err(Error::RequestTimeout(
-                    "Antigravity turn after 120 seconds".into(),
-                ))
-            });
+        let outcome = self
+            .collect_events::<T>(EventCollection {
+                worker: &mut worker,
+                state: &mut state,
+                sent_input: input_to_send,
+                schema: &schema,
+                conversation,
+                hooks,
+                started,
+                retain_reference_response: reference_history.is_some(),
+            })
+            .await;
         let diagnostic_tail = if outcome.is_err() {
             worker
                 .diagnostics
@@ -374,7 +397,7 @@ impl crate::Backend for AntigravityTransport {
         matches!(error, Error::AntigravityConversationMissing(_))
     }
     fn execution_timeout(&self) -> Option<std::time::Duration> {
-        Some(CALL_TIMEOUT)
+        Some(self.call_timeout())
     }
     fn name(&self) -> &'static str {
         BACKEND
@@ -399,9 +422,11 @@ impl crate::Backend for AntigravityTransport {
     }
     fn configuration_summary(&self) -> Option<String> {
         Some(format!(
-            "{}；{}",
+            "{}；{}；启动超时 {}s / 生成超时 {}s",
             self.binary.summary(),
-            super::version::configuration_version_summary(BACKEND, self.version.get())
+            super::version::configuration_version_summary(BACKEND, self.version.get()),
+            self.init_timeout.as_secs(),
+            self.turn_timeout.as_secs()
         ))
     }
     fn identity(&self) -> String {
@@ -462,7 +487,7 @@ impl crate::Backend for AntigravityTransport {
                 cwd
             };
             let result = tokio::time::timeout(
-                CALL_TIMEOUT,
+                self.call_timeout(),
                 self.generate::<Value>(GenerationRequest {
                     cwd: &cwd,
                     instructions: &instructions,
@@ -793,20 +818,72 @@ impl AntigravityTransport {
                 hooks.initialized(&state.conversation_id).await?;
             }
             send_input(&mut worker.stdin, sent_input).await?;
+        } else {
+            let init_deadline = tokio::time::Instant::now() + self.init_timeout;
+            loop {
+                let line = tokio::time::timeout_at(init_deadline, worker.lines.next_line())
+                    .await
+                    .map_err(|_| {
+                        Error::RequestTimeout(format!(
+                            "Antigravity init after {} seconds",
+                            self.init_timeout.as_secs()
+                        ))
+                    })??;
+                let Some(line) = line else {
+                    return Err(Error::Antigravity(
+                        "CLI stdout closed before init event".into(),
+                    ));
+                };
+                let event: Value = serde_json::from_str(&line)
+                    .map_err(|e| Error::Antigravity(format!("malformed NDJSON: {e}")))?;
+                match event.get("event").and_then(Value::as_str) {
+                    Some("init") => {
+                        state.validate_init(&event, &self.model, conversation)?;
+                        if let Some(hooks) = hooks {
+                            hooks.initialized(&state.conversation_id).await?;
+                        }
+                        // Only a completed persistence hook permits sending the input.
+                        state.initialized = true;
+                        worker.conversation_id.clone_from(&state.conversation_id);
+                        send_input(&mut worker.stdin, sent_input).await?;
+                        break;
+                    }
+                    Some("step_update") => {
+                        state.update_step(&event, &self.model, started)?;
+                    }
+                    Some("result") => {
+                        let result = event
+                            .get("result")
+                            .ok_or_else(|| Error::Antigravity("missing result payload".into()))?;
+                        let value =
+                            state.accept_result(result, schema, retain_reference_response)?;
+                        let usage = state.result_usage(result, resumed);
+                        return Ok((value, usage));
+                    }
+                    _ => {
+                        tracing::debug!(%event, "ignored unknown agy event");
+                    }
+                }
+            }
         }
-        while let Some(line) = worker.lines.next_line().await? {
+        let turn_deadline = tokio::time::Instant::now() + self.turn_timeout;
+        loop {
+            let line = tokio::time::timeout_at(turn_deadline, worker.lines.next_line())
+                .await
+                .map_err(|_| {
+                    Error::RequestTimeout(format!(
+                        "Antigravity turn after {} seconds",
+                        self.turn_timeout.as_secs()
+                    ))
+                })??;
+            let Some(line) = line else {
+                break;
+            };
             let event: Value = serde_json::from_str(&line)
                 .map_err(|e| Error::Antigravity(format!("malformed NDJSON: {e}")))?;
             match event.get("event").and_then(Value::as_str) {
                 Some("init") => {
                     state.validate_init(&event, &self.model, conversation)?;
-                    if let Some(hooks) = hooks {
-                        hooks.initialized(&state.conversation_id).await?;
-                    }
-                    // Only a completed persistence hook permits sending the input.
-                    state.initialized = true;
-                    worker.conversation_id.clone_from(&state.conversation_id);
-                    send_input(&mut worker.stdin, sent_input).await?;
                 }
                 Some("step_update") => {
                     state.update_step(&event, &self.model, started)?;

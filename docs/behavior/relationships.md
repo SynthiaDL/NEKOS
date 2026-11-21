@@ -33,6 +33,6 @@
 
 普通选角及其人物特质先完成；独立入口排除本轮普通人物特质已安排的组，在剩余合法组间等权选择一组，按该组概率判定触发后再按候选原权重选择取向（每轮最多一个，随机流使用独立标签，旧 `active` 方向不永久封锁该组）。
 
-香草对巧克力的一般相伴与恋爱亲昵分别由 `vanilla_chocola_closeness` 与 `vanilla_chocola_affection` 累计（主动亲昵与回应亲昵候选归入后者，其余七项归入前者，具体见关系组目录），避免普通相伴清掉恋爱亲昵的累计机会。已有存档沿用原组状态，新增组从零累计。
+香草对巧克力的一般相伴、欣赏可爱与恋爱亲昵分别由 `vanilla_chocola_closeness`、`vanilla_chocola_fond_amusement` 与 `vanilla_chocola_affection` 累计（`vanilla_chocola:fond_amusement` 独立成组，主动亲昵与回应亲昵候选归入后者，其余六项归入前者，具体见关系组目录），避免普通相伴清掉欣赏可爱或恋爱亲昵的累计机会。已有存档沿用原组状态，新增组从零累计。
 
 独立选择不创建 `Drama Direction`、不占方向容量、不重抽人物或侧面，仅向 Writer 和审校提供本轮的一次性 `actor` 取向（不得要求换人、换活动或对方配合）。正文未演出时继续累计，下一轮不自动沿用旧选择。识别接受、累计与选择均在 Planning 临时状态中完成，随终稿原子提交；持久化规则见[持久化](../architecture/persistence.md)。

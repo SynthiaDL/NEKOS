@@ -20,7 +20,7 @@
   {
     "id": "vanilla_chocola:fond_amusement",
     "actor": "香草",
-    "facet_id": "vanilla_3",
+    "facet_id": "vanilla_5",
     "counterpart": "巧克力",
     "characterization": "香草觉得巧克力眼前的模样或一点傻气格外可爱，心里满是对她的偏爱与欢喜。",
     "prerequisite": "巧克力已有香草此刻能感知的具体言行或模样，可成为欣赏的由头；不为此制造新的错误。",
@@ -416,7 +416,7 @@
   {
     "id": "chocola_vanilla:share_own_interest",
     "actor": "巧克力",
-    "facet_id": "chocola_2",
+    "facet_id": "chocola_5",
     "counterpart": "香草",
     "characterization": "巧克力被眼前好玩或好吃的东西勾起兴致，热切地想拉香草一起来体验。",
     "prerequisite": "眼前有巧克力实际可探索、玩耍或尝食的具体东西，不与她已明确的偏好或意图冲突；可邀请香草，不要求她加入。",
@@ -425,7 +425,7 @@
   {
     "id": "chocola_vanilla:notice_family_interest",
     "actor": "巧克力",
-    "facet_id": "chocola_2",
+    "facet_id": "chocola_5",
     "counterpart": "香草",
     "characterization": "巧克力一眼注意到眼前有香草会喜欢的东西，兴冲冲地想招呼香草来看。",
     "prerequisite": "眼前实际有香草喜欢的东西，偏好已有依据；不能臆造对方喜好。",
@@ -454,8 +454,8 @@
     "actor": "巧克力",
     "facet_id": "chocola_5",
     "counterpart": "香草",
-    "characterization": "巧克力被香草此刻的模样或相处勾起喜欢与心动，想亲热地贴向香草流露这份爱意。",
-    "prerequisite": "香草有巧克力此刻可感知的具体模样或相处举动，现场允许靠近或表达亲昵；不要求香草先亲近、害羞或出错，不预定她回应。",
+    "characterization": "巧克力在亲近相处的氛围中被香草此刻的反应勾起心动，想亲热地贴向香草流露恋人般的爱意。",
+    "prerequisite": "双方正处于放松、私下或自然容许恋人亲昵的相处氛围中，且香草已有巧克力此刻可感知的具体反应或亲近举动；仅普通日常动作、赶路或公共事务时不选，不要求香草先亲近、害羞或出错，不预定她回应。",
     "weight": 1
   },
   {
@@ -464,7 +464,7 @@
     "facet_id": "vanilla_3",
     "counterpart": "巧克力",
     "characterization": "香草看着眼前的巧克力心生欢喜，想主动亲近她、与她温存一番。",
-    "prerequisite": "巧克力有香草此刻能感知的具体言行、模样或共同相处，现场允许表达亲昵；不要求巧克力先亲近，不预定她回应。",
+    "prerequisite": "双方正处于放松、私下或自然容许恋人亲昵的相处氛围中，且巧克力已有香草此刻能感知的具体言行、模样或共同相处；仅普通赶路或公共事务时不选，不要求巧克力先亲近，不预定她回应。",
     "weight": 1
   },
   {

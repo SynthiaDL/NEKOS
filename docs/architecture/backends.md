@@ -82,7 +82,9 @@ CLI 后端在启动或首次使用时，在同一受管环境内通过异步单�
 
 ### 超时与计量
 
-CLI 单轮生成超时为 120 秒，完整调用超时为 180 秒，清理最多等待 5 秒；Codex RPC 超时为 30 秒，收到成功正文后最多额外等待 `usage` 2 秒。收到其他事件不会无限延长超时；缺失计量明细时保留缺失状态。
+CLI 单轮生成超时由各后端配置显式声明（`llm_backends.<backend>.turn_timeout_seconds >= 1`；Antigravity 另通过 `init_timeout_seconds >= 1` 单独约束冷启动等待 `init` 事件的时限，避免卡在 OAuth 或初始化阶段耗尽整轮等待），完整调用超时在单轮/启动超时基础上额外预留 60 秒开销，清理最多等待 5 秒；Codex RPC 超时为 30 秒，收到成功正文后最多额外等待 `usage` 2 秒。收到其他事件不会无限延长超时；缺失计量明细时保留缺失状态。
+
+Codex app-server 在 `read_turn` 期间监听匹配当前 `turnId` 的 `"error"` 通知并记录 `tracing::warn!`：当 `willRetry == false`，或 `willRetry == true` 且 `codexErrorInfo` 属于 `serverOverloaded`、`policyCapacityUnavailable`、`rateLimitExceeded`、`usageLimitExceeded`、`sessionBudgetExceeded`、`unauthorized`、`modelNotFound`、`badRequest`、`contextWindowExceeded` 等已知不可恢复/长退避错误时立即失败返回，并由 `TurnInterruptGuard` 触发 `turn/interrupt` 中断上游重试等待。
 
 Claude 仅计入当次 `result.usage`，不重复计入跨会话累计 `modelUsage`；物理上下文轮换计数与单次计费量分开统计。Antigravity 按 step 去重计量，恢复时不把旧累计值再次落库。
 
