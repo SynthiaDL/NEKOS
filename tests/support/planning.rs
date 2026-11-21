@@ -160,7 +160,7 @@ pub fn advance_with_gates<T>(
 fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
     let characters = ctx.config.characters().to_vec();
     Ok(CheckedPlanningConfig::new(
-        PlanningConfig {
+        PlanningConfig::from_data(nekos::components::planning::config::PlanningConfigData {
             characters,
             relationships: nekos::components::planning::relationship::Config {
                 enabled: false,
@@ -198,7 +198,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
             ]
             .into_iter()
             .collect(),
-        },
+        }),
         Some(ctx.config.clone()),
     )?)
 }

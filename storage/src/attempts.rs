@@ -2,16 +2,15 @@
 use super::Storage;
 use crate::Result;
 use nekos_contracts::persistence::{
-    AttemptKind, AttemptStatus, DocumentError, GenerationAttempt, GenerationStage,
+    AttemptKind, AttemptStatus, CheckedGenerationAttempt, DocumentError, GenerationAttempt,
+    GenerationAttemptData, GenerationStage,
 };
 use std::fmt::Write as _;
 use tokio_rusqlite::rusqlite;
 
 impl Storage {
-    pub async fn start_attempt(&self, attempt: GenerationAttempt) -> Result<()> {
-        attempt
-            .kind
-            .validate(&attempt.status, attempt.linked_turn_id.as_deref())?;
+    pub async fn start_attempt(&self, attempt: CheckedGenerationAttempt) -> Result<()> {
+        let attempt = attempt.into_parts();
         self.connection
             .call(move |db| {
                 db.execute(
@@ -124,7 +123,7 @@ impl Storage {
         Ok(())
     }
 
-    pub async fn attempts(&self, session_id: &str) -> Result<Vec<GenerationAttempt>> {
+    pub async fn attempts(&self, session_id: &str) -> Result<Vec<CheckedGenerationAttempt>> {
         let session_id = session_id.to_owned();
         Ok(self
             .connection
@@ -143,7 +142,7 @@ impl Storage {
             .await?)
     }
 
-    pub async fn get_attempt(&self, attempt_id: &str) -> Result<Option<GenerationAttempt>> {
+    pub async fn get_attempt(&self, attempt_id: &str) -> Result<Option<CheckedGenerationAttempt>> {
         let attempt_id = attempt_id.to_owned();
         Ok(self
             .connection
@@ -169,7 +168,7 @@ impl Storage {
         kind: Option<AttemptKind>,
         status: Option<&str>,
         limit: Option<usize>,
-    ) -> Result<Vec<GenerationAttempt>> {
+    ) -> Result<Vec<CheckedGenerationAttempt>> {
         let session_id = session_id.to_owned();
         let status = status.map(str::to_owned);
         Ok(self
@@ -208,7 +207,7 @@ impl Storage {
     pub async fn completed_attempt_for_turn(
         &self,
         turn_id: &str,
-    ) -> Result<Option<GenerationAttempt>> {
+    ) -> Result<Option<CheckedGenerationAttempt>> {
         let turn_id = turn_id.to_owned();
         Ok(self
             .connection
@@ -324,7 +323,7 @@ impl StageRow {
     }
 }
 
-fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GenerationAttempt> {
+fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CheckedGenerationAttempt> {
     let kind = AttemptKind::decode(&row.get::<_, String>(4)?).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
     })?;
@@ -332,11 +331,7 @@ fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GenerationAttem
         rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
     })?;
     let linked_turn_id: Option<String> = row.get(7)?;
-    kind.validate(&status, linked_turn_id.as_deref())
-        .map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
-        })?;
-    Ok(GenerationAttempt {
+    GenerationAttempt::new(GenerationAttemptData {
         id: row.get(0)?,
         session_id: row.get(1)?,
         request_id: row.get(2)?,
@@ -346,6 +341,10 @@ fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GenerationAttem
         linked_turn_id,
         created_at: row.get(8)?,
         finished_at: row.get(9)?,
+    })
+    .check()
+    .map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
     })
 }
 
@@ -361,17 +360,13 @@ mod tests {
             .await
             .unwrap();
         storage
-            .start_attempt(GenerationAttempt {
-                id: "attempt".into(),
-                session_id: session.id.clone(),
-                request_id: "request".into(),
-                parent_turn_id: None,
-                kind: AttemptKind::Turn,
-                status: AttemptStatus::Running,
-                linked_turn_id: None,
-                created_at: 0,
-                finished_at: None,
-            })
+            .start_attempt(CheckedGenerationAttempt::running(
+                "attempt".into(),
+                session.id.clone(),
+                "request".into(),
+                None,
+                AttemptKind::Turn,
+            ))
             .await
             .unwrap();
         assert_eq!(
@@ -432,20 +427,19 @@ mod tests {
         assert_eq!(after_cancel[0].status, AttemptStatus::Completed);
 
         assert!(
-            storage
-                .start_attempt(GenerationAttempt {
-                    id: "unlinked-completed".into(),
-                    session_id: session.id.clone(),
-                    request_id: "request-2".into(),
-                    parent_turn_id: None,
-                    kind: AttemptKind::Turn,
-                    status: AttemptStatus::Completed,
-                    linked_turn_id: None,
-                    created_at: 0,
-                    finished_at: None,
-                })
-                .await
-                .is_err()
+            GenerationAttempt::new(GenerationAttemptData {
+                id: "unlinked-completed".into(),
+                session_id: session.id.clone(),
+                request_id: "request-2".into(),
+                parent_turn_id: None,
+                kind: AttemptKind::Turn,
+                status: AttemptStatus::Completed,
+                linked_turn_id: None,
+                created_at: 0,
+                finished_at: None,
+            })
+            .check()
+            .is_err()
         );
 
         storage
@@ -480,17 +474,13 @@ mod tests {
             .await
             .unwrap();
         storage
-            .start_attempt(GenerationAttempt {
-                id: "turn-attempt".into(),
-                session_id: session.id.clone(),
-                request_id: "req-turn".into(),
-                parent_turn_id: None,
-                kind: AttemptKind::Turn,
-                status: AttemptStatus::Running,
-                linked_turn_id: None,
-                created_at: 0,
-                finished_at: None,
-            })
+            .start_attempt(CheckedGenerationAttempt::running(
+                "turn-attempt".into(),
+                session.id.clone(),
+                "req-turn".into(),
+                None,
+                AttemptKind::Turn,
+            ))
             .await
             .unwrap();
         storage
@@ -509,17 +499,13 @@ mod tests {
             .unwrap();
 
         storage
-            .start_attempt(GenerationAttempt {
-                id: "opt-1".into(),
-                session_id: session.id.clone(),
-                request_id: "req-opt-1".into(),
-                parent_turn_id: Some("turn-1".into()),
-                kind: AttemptKind::Options,
-                status: AttemptStatus::Running,
-                linked_turn_id: None,
-                created_at: 0,
-                finished_at: None,
-            })
+            .start_attempt(CheckedGenerationAttempt::running(
+                "opt-1".into(),
+                session.id.clone(),
+                "req-opt-1".into(),
+                Some("turn-1".into()),
+                AttemptKind::Options,
+            ))
             .await
             .unwrap();
         storage.complete_read_only_attempt("opt-1").await.unwrap();
@@ -531,17 +517,13 @@ mod tests {
 
         // complete_read_only_attempt must not affect turn attempts.
         storage
-            .start_attempt(GenerationAttempt {
-                id: "turn-running".into(),
-                session_id: session.id.clone(),
-                request_id: "req-turn-2".into(),
-                parent_turn_id: Some("turn-1".into()),
-                kind: AttemptKind::Turn,
-                status: AttemptStatus::Running,
-                linked_turn_id: None,
-                created_at: 0,
-                finished_at: None,
-            })
+            .start_attempt(CheckedGenerationAttempt::running(
+                "turn-running".into(),
+                session.id.clone(),
+                "req-turn-2".into(),
+                Some("turn-1".into()),
+                AttemptKind::Turn,
+            ))
             .await
             .unwrap();
         storage
@@ -604,17 +586,13 @@ mod tests {
             .await
             .unwrap();
         storage
-            .start_attempt(GenerationAttempt {
-                id: "attempt".into(),
-                session_id: session.id,
-                request_id: "req".into(),
-                parent_turn_id: None,
-                kind: AttemptKind::Turn,
-                status: AttemptStatus::Running,
-                linked_turn_id: None,
-                created_at: 0,
-                finished_at: None,
-            })
+            .start_attempt(CheckedGenerationAttempt::running(
+                "attempt".into(),
+                session.id,
+                "req".into(),
+                None,
+                AttemptKind::Turn,
+            ))
             .await
             .unwrap();
 

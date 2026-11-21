@@ -1,6 +1,6 @@
 //! Corrupt persisted integers must fail at the storage decoding boundary.
 use super::Storage;
-use nekos_contracts::persistence::{GenerationAttempt, GenerationStage};
+use nekos_contracts::persistence::{CheckedGenerationAttempt, GenerationStage};
 use tokio_rusqlite::rusqlite;
 
 #[tokio::test]
@@ -11,17 +11,13 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
         .await
         .unwrap();
     storage
-        .start_attempt(GenerationAttempt {
-            id: "attempt".into(),
-            session_id: session.id,
-            request_id: "request".into(),
-            parent_turn_id: None,
-            kind: nekos_contracts::persistence::AttemptKind::Turn,
-            status: nekos_contracts::persistence::AttemptStatus::Running,
-            linked_turn_id: None,
-            created_at: 0,
-            finished_at: None,
-        })
+        .start_attempt(CheckedGenerationAttempt::running(
+            "attempt".into(),
+            session.id,
+            "request".into(),
+            None,
+            nekos_contracts::persistence::AttemptKind::Turn,
+        ))
         .await
         .unwrap();
     let stage = GenerationStage {

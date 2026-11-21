@@ -225,24 +225,26 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
         crate::common::load_config(std::path::Path::new("runtime.toml"), runtime_fixture).unwrap();
     baseline.options.enabled = false;
     StartupFixture {
-        workflow: nekos::orchestrator::config::WorkflowConfig {
-            max_revision_rounds: 3,
-        },
+        workflow: nekos::orchestrator::config::WorkflowConfig::new(
+            nekos::orchestrator::config::WorkflowConfigData {
+                max_revision_rounds: 3,
+            },
+        ),
         drama_designer: None,
         planner: None,
-        writer: WritingConfig {
+        writer: WritingConfig::new(nekos::components::writing::config::WritingConfigData {
             instructions: "writer style".into(),
             thinking_enabled: true,
             retain_attempt_thought_signatures: true,
             turn_reminder: None,
-        },
-        revision_writer: WritingConfig {
+        }),
+        revision_writer: WritingConfig::new(nekos::components::writing::config::WritingConfigData {
             instructions: "writer style".into(),
             thinking_enabled: true,
             retain_attempt_thought_signatures: true,
             turn_reminder: None,
-        },
-        review: ReviewConfig {
+        }),
+        review: ReviewConfig::new(nekos::components::review::config::ReviewConfigData {
             repetition: nekos::components::review::repetition::RepetitionConfig {
                 enabled: false,
                 actors: vec!["巧克力".into(), "香草".into()],
@@ -277,16 +279,13 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
                 instructions: "critic".into(),
                 history: nekos::components::context::HistorySelection::Full,
             },
-        },
+        }),
         ..baseline
     }
 }
 
 pub(crate) fn draft(narrative: &str) -> TurnDraft {
-    TurnDraft {
-        elapsed_minutes: 0,
-        narrative: narrative.into(),
-    }
+    TurnDraft::new(0, narrative.into())
 }
 
 pub(crate) fn output<T, C: Default>(value: T) -> ModelOutput<T, C> {

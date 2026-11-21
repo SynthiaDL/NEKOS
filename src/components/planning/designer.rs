@@ -120,7 +120,7 @@ pub fn allowed_escalation_decisions(
     }
 }
 
-pub fn valid_key_line(key_line: &str, known_names: &[String], player: &str) -> bool {
+pub(crate) fn valid_key_line(key_line: &str, known_names: &[String], player: &str) -> bool {
     let trimmed = key_line.trim();
     if trimmed.is_empty() || trimmed.contains('*') {
         return false;
@@ -174,7 +174,7 @@ pub fn valid_key_line(key_line: &str, known_names: &[String], player: &str) -> b
     true
 }
 
-pub fn valid_comedy_initiation_mode(opening: &ComedyOpening, allow_gag_premise: bool) -> bool {
+pub(crate) fn valid_comedy_initiation_mode(opening: &ComedyOpening, allow_gag_premise: bool) -> bool {
     match (opening.mode, opening.gag_premise.as_ref()) {
         (ComedyBeatMode::Closing, None) => true,
         (ComedyBeatMode::Volley, Some(premise)) => allow_gag_premise && !premise.trim().is_empty(),
@@ -182,7 +182,44 @@ pub fn valid_comedy_initiation_mode(opening: &ComedyOpening, allow_gag_premise: 
     }
 }
 
-pub fn validate_escalation_output(
+pub(crate) fn valid_comedy_opening(
+    candidate: &ComedyOpening,
+    constraints: &OpeningConstraints,
+    allow_gag_premise: bool,
+    player: &str,
+) -> bool {
+    candidate.validate(&constraints.foreground, &constraints.required)
+        && valid_comedy_initiation_mode(candidate, allow_gag_premise)
+        && valid_key_line(&candidate.key_line, &constraints.foreground, player)
+        && constraints
+            .counterparts
+            .iter()
+            .all(|a| candidate.actors.contains(a))
+}
+
+pub(crate) fn valid_reactive_comedy_opening(
+    candidate: &ComedyOpening,
+    foreground: &[String],
+    player: &str,
+) -> bool {
+    candidate.validate_standalone(foreground, player)
+        && valid_comedy_initiation_mode(candidate, true)
+        && valid_key_line(&candidate.key_line, foreground, player)
+}
+
+pub(crate) fn valid_escalation_opening(
+    candidate: &ComedyOpening,
+    expected_mode: ComedyBeatMode,
+    foreground: &[String],
+    player: &str,
+) -> bool {
+    candidate.gag_premise.is_none()
+        && candidate.mode == expected_mode
+        && candidate.validate_standalone(foreground, player)
+        && valid_key_line(&candidate.key_line, foreground, player)
+}
+
+pub(crate) fn validate_escalation_output(
     output: &ComedyEscalationOutput,
     allowed: &[EscalationDecision],
     foreground: &[String],
@@ -212,11 +249,7 @@ pub fn validate_escalation_output(
                 EscalationDecision::Resolve => ComedyBeatMode::Closing,
                 EscalationDecision::Drop => unreachable!(),
             };
-            if opening.gag_premise.is_some()
-                || opening.mode != expected_mode
-                || !opening.validate_standalone(foreground, player)
-                || !valid_key_line(&opening.key_line, foreground, player)
-            {
+            if !valid_escalation_opening(opening, expected_mode, foreground, player) {
                 return Err(ComponentError::InvalidModelOutput(
                     "escalation opening must match decision mode, omit gag_premise, and satisfy standalone constraints"
                         .into(),
@@ -246,6 +279,7 @@ pub fn valid_comedy_opening_indices(
     constraints: &OpeningConstraints,
     max_candidate_count: usize,
     allow_gag_premise: bool,
+    player: &str,
 ) -> Result<Vec<usize>> {
     if result.candidates.len() > max_candidate_count {
         return Err(ComponentError::InvalidModelOutput(
@@ -271,19 +305,13 @@ pub fn valid_comedy_opening_indices(
         .enumerate()
         .filter(|(_, p)| {
             setups.insert(p.setup.trim())
-                && p.validate(&constraints.foreground, &constraints.required)
-                && valid_comedy_initiation_mode(p, allow_gag_premise)
-                && valid_key_line(&p.key_line, &constraints.foreground, "")
-                && constraints
-                    .counterparts
-                    .iter()
-                    .all(|a| p.actors.contains(a))
+                && valid_comedy_opening(p, constraints, allow_gag_premise, player)
         })
         .map(|(i, _)| i)
         .collect())
 }
 
-pub fn valid_reactive_comedy_indices(
+pub(crate) fn valid_reactive_comedy_indices(
     result: &ComedyOpenings,
     foreground: &[String],
     player: &str,
@@ -301,10 +329,7 @@ pub fn valid_reactive_comedy_indices(
         .iter()
         .enumerate()
         .filter(|(_, p)| {
-            setups.insert(p.setup.trim())
-                && p.validate_standalone(foreground, player)
-                && valid_comedy_initiation_mode(p, true)
-                && valid_key_line(&p.key_line, foreground, player)
+            setups.insert(p.setup.trim()) && valid_reactive_comedy_opening(p, foreground, player)
         })
         .map(|(i, _)| i)
         .collect())
@@ -453,7 +478,7 @@ mod tests {
         };
         let empty = ComedyOpenings { candidates: vec![] };
         assert_eq!(
-            valid_comedy_opening_indices(&empty, &constraints, 3, true).unwrap(),
+            valid_comedy_opening_indices(&empty, &constraints, 3, true, "").unwrap(),
             Vec::<usize>::new()
         );
         let two_of_three = ComedyOpenings {
@@ -464,7 +489,7 @@ mod tests {
             ],
         };
         assert_eq!(
-            valid_comedy_opening_indices(&two_of_three, &constraints, 3, true).unwrap(),
+            valid_comedy_opening_indices(&two_of_three, &constraints, 3, true, "").unwrap(),
             vec![0, 2]
         );
         let too_many = ComedyOpenings {
@@ -475,7 +500,7 @@ mod tests {
                 sample_opening("d"),
             ],
         };
-        assert!(valid_comedy_opening_indices(&too_many, &constraints, 3, true).is_err());
+        assert!(valid_comedy_opening_indices(&too_many, &constraints, 3, true, "").is_err());
 
         let mut blank = sample_opening("  ");
         assert!(!blank.validate(&constraints.foreground, &constraints.required));
@@ -528,7 +553,7 @@ mod tests {
             candidates: vec![volley_without_premise, closing_with_premise, valid_volley],
         };
         assert_eq!(
-            valid_comedy_opening_indices(&mixed, &constraints, 3, true).unwrap(),
+            valid_comedy_opening_indices(&mixed, &constraints, 3, true, "").unwrap(),
             vec![2]
         );
 

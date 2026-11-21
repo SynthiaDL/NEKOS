@@ -97,7 +97,7 @@ async fn main() -> nekos::Result<()> {
             nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
         let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
         let current_input = fixture.current_input;
-        let draft = fixture.draft;
+        let draft = fixture.draft.check(&context.session.player_character)?;
 
         for run in 1..=repeat {
             let out = dir.join(format!("run-{variant}-{name}-{run}.json"));

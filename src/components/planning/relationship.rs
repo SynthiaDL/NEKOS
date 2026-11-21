@@ -27,7 +27,7 @@ pub struct Group {
 }
 
 impl Config {
-    pub fn validate(&self, catalog: &[Candidate]) -> Result<()> {
+    pub(crate) fn validate(&self, catalog: &[Candidate]) -> Result<()> {
         if !self.base_probability.is_finite() || !(0.0..=1.0).contains(&self.base_probability) {
             return Err(configuration(
                 "base_probability must be finite and between zero and one",

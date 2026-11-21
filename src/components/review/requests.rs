@@ -8,7 +8,7 @@ use crate::components::context::HistorySelection;
 use crate::components::context::StoryContext;
 use crate::components::context::TurnContext;
 use crate::components::prompt::render_player_character;
-use crate::components::writing::TurnDraft;
+use crate::components::writing::CheckedTurnDraft;
 use nekos_inference::LogicalContext;
 use nekos_inference::types::CallInput;
 use nekos_inference::types::InputPart;
@@ -16,7 +16,7 @@ use nekos_inference::types::InputPart;
 pub struct AuditInput<'a> {
     pub context: &'a StoryContext,
     pub user_input: &'a str,
-    pub draft: &'a TurnDraft,
+    pub draft: &'a CheckedTurnDraft,
     pub world_context_text: &'a str,
     pub attempt_id: &'a str,
     pub request_id: &'a str,
@@ -24,7 +24,7 @@ pub struct AuditInput<'a> {
 impl<'a> AuditInput<'a> {
     pub fn from_turn(
         turn: &TurnContext<'a>,
-        draft: &'a TurnDraft,
+        draft: &'a CheckedTurnDraft,
         world_context_text: &'a str,
     ) -> Self {
         Self {
@@ -116,7 +116,7 @@ fn request_with_shared(
         ),
     }
 }
-fn candidate_input(turn: &TurnContext<'_>, world: &str, draft: &TurnDraft) -> String {
+fn candidate_input(turn: &TurnContext<'_>, world: &str, draft: &CheckedTurnDraft) -> String {
     format!(
         "{world}{}",
         review_candidate_input(turn.context, turn.input, draft)
@@ -161,10 +161,9 @@ mod tests {
     #[test]
     fn isolated_audit_selects_its_own_history_without_other_capability_configuration() {
         let context = context();
-        let draft = TurnDraft {
-            elapsed_minutes: 77,
-            narrative: "candidate".into(),
-        };
+        let draft = crate::components::writing::TurnDraft::new(77, "candidate".into())
+            .check("player")
+            .unwrap();
         let config = AuditConfig {
             id: AuditId::new("arbitrary-name").unwrap(),
             task: AuditTask::Continuity,
@@ -221,10 +220,9 @@ mod tests {
     #[test]
     fn revision_continuity_keeps_boundary_prefix_even_with_recent_history() {
         let context = context();
-        let draft = TurnDraft {
-            elapsed_minutes: 77,
-            narrative: "candidate".into(),
-        };
+        let draft = crate::components::writing::TurnDraft::new(77, "candidate".into())
+            .check("player")
+            .unwrap();
         let config = SingleReviewConfig {
             instructions: "check".into(),
             history: HistorySelection::Recent { turns: 1 },

@@ -3,7 +3,10 @@ use crate::components::context::persistence as context_storage;
 use crate::components::expression_tasks::persistence as expression_storage;
 use crate::components::planning::persistence as planning_storage;
 use crate::components::turns::persistence as turn_storage;
+mod assembly;
 pub mod config;
+pub use assembly::{AssemblyChecked, OrchestratorAssembly};
+pub(crate) use assembly::{ExpressionClientPolicy, check_component_bindings};
 use crate::config::Error as ConfigError;
 use nekos_storage::Error as StorageError;
 mod clients;
@@ -19,15 +22,15 @@ use turn_narrative::TurnNarrativePipeline;
 use crate::Result;
 use crate::components::context::StoryContext;
 use crate::components::options::{
-    CheckedOptionsConfig, GenerateOptionsError, GeneratedOptions, OptionSet, StoredOptions,
-    generate_options, persistence as options_storage,
+    CheckedOptionSet, CheckedOptionsConfig, CheckedStoredOptions, GenerateOptionsError,
+    GeneratedOptions, generate_options, persistence as options_storage,
 };
 use crate::components::planning::config::CheckedPlanningConfig;
 use crate::components::review::config::CheckedReviewConfig;
 use crate::components::turns::CompletedTurn;
 use crate::components::turns::PendingTurn;
 use crate::components::writing::config::CheckedWritingConfig;
-use nekos_contracts::persistence::{AttemptKind, GenerationAttempt};
+use nekos_contracts::persistence::{AttemptKind, CheckedGenerationAttempt};
 use nekos_inference::AttemptCompletion;
 use nekos_inference::types::StructuredClient;
 use nekos_storage::Storage;
@@ -96,73 +99,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         review: CheckedReviewConfig,
         options: CheckedOptionsConfig,
     ) -> Result<Self> {
-        use strum::VariantArray;
-        if let Some(planner) = &planner {
-            review.repetition.validate_actors(&planner.characters)?;
-            for &task in crate::components::planning::PlanningTask::VARIANTS {
-                if planner.enabled(task) && !clients.planning.contains_key(&task) {
-                    return Err(ConfigError::InvalidConfiguration(format!(
-                        "missing client for planning.{}",
-                        task.configuration_key()
-                    ))
-                    .into());
-                }
-            }
-        }
-        for id in clients.audits.keys() {
-            if !review.audits.iter().any(|audit| &audit.id == id) {
-                return Err(ConfigError::InvalidConfiguration(format!(
-                    "unknown audit client audits.{id}"
-                ))
-                .into());
-            }
-        }
-
-        for audit in &review.audits {
-            if !clients.audits.contains_key(&audit.id) {
-                return Err(ConfigError::InvalidConfiguration(format!(
-                    "missing client for audit {}",
-                    audit.id
-                ))
-                .into());
-            }
-        }
-        for task in &review.expression_tasks {
-            task.validate_writer(clients.draft.model_name())?;
-            if let Some(planner) = &planner {
-                task.validate_actors(&planner.characters)?;
-            }
-            if task.enabled != clients.expression_tasks.contains_key(&task.id) {
-                return Err(ConfigError::InvalidConfiguration(format!(
-                    "expression task {} client must match enabled state",
-                    task.id
-                ))
-                .into());
-            }
-        }
-        if clients
-            .expression_tasks
-            .keys()
-            .any(|id| !review.expression_tasks.iter().any(|t| &t.id == id))
-        {
-            return Err(
-                ConfigError::InvalidConfiguration("unknown expression task client".into()).into(),
-            );
-        }
-        if review.repetition.enabled && clients.repetition.is_none() {
-            return Err(ConfigError::InvalidConfiguration(
-                "enabled repetition requires its own client".into(),
-            )
-            .into());
-        }
-        if options.enabled && clients.options.is_none() {
-            return Err(ConfigError::InvalidConfiguration(
-                "enabled options requires its own client".into(),
-            )
-            .into());
-        }
-        Ok(Self::assembled(
-            storage,
+        let checked = OrchestratorAssembly::new(
             clients,
             workflow,
             planner,
@@ -170,7 +107,25 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             revision_writer,
             review,
             options,
-        ))
+        )
+        .check()?;
+        Ok(Self::from_assembly(storage, checked))
+    }
+
+    pub fn from_assembly(
+        storage: Storage,
+        assembly: OrchestratorAssembly<W, R, P, AssemblyChecked>,
+    ) -> Self {
+        Self::assembled(
+            storage,
+            assembly.clients,
+            assembly.workflow,
+            assembly.planner,
+            assembly.writer,
+            assembly.revision_writer,
+            assembly.review,
+            assembly.options,
+        )
     }
 
     // Only constructors that retain the complete configuration/binding proof enter here.
@@ -300,17 +255,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let attempt_id = Uuid::now_v7().to_string();
             let started_at = Instant::now();
             self.storage
-                .start_attempt(GenerationAttempt {
-                    id: attempt_id.clone(),
-                    session_id: session_id.to_owned(),
-                    request_id: request_id.to_owned(),
-                    parent_turn_id: context.session.last_turn_id.clone(),
-                    kind: AttemptKind::Turn,
-                    status: nekos_contracts::persistence::AttemptStatus::Running,
-                    linked_turn_id: None,
-                    created_at: 0,
-                    finished_at: None,
-                })
+                .start_attempt(CheckedGenerationAttempt::running(
+                    attempt_id.clone(),
+                    session_id.to_owned(),
+                    request_id.to_owned(),
+                    context.session.last_turn_id.clone(),
+                    AttemptKind::Turn,
+                ))
                 .await?;
             tracing::info!(
                 attempt_id = %attempt_id,
@@ -443,7 +394,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         session_id: &str,
         player_hint: Option<&str>,
         request_id: &str,
-    ) -> Result<StoredOptions> {
+    ) -> Result<CheckedStoredOptions> {
         self.run_options_cancellable(session_id, player_hint, request_id, &|_| {}, None)
             .await
     }
@@ -455,7 +406,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         request_id: &str,
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
-    ) -> Result<StoredOptions> {
+    ) -> Result<CheckedStoredOptions> {
         if !self.options.enabled {
             anyhow::bail!("建议选项功能已禁用（可在 options.toml 中启用）");
         }
@@ -492,17 +443,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let attempt_id = Uuid::now_v7().to_string();
         let started_at = Instant::now();
         self.storage
-            .start_attempt(GenerationAttempt {
-                id: attempt_id.clone(),
-                session_id: session_id.to_owned(),
-                request_id: request_id.to_owned(),
-                parent_turn_id: initial_context.session.last_turn_id.clone(),
-                kind: AttemptKind::Options,
-                status: nekos_contracts::persistence::AttemptStatus::Running,
-                linked_turn_id: None,
-                created_at: 0,
-                finished_at: None,
-            })
+            .start_attempt(CheckedGenerationAttempt::running(
+                attempt_id.clone(),
+                session_id.to_owned(),
+                request_id.to_owned(),
+                initial_context.session.last_turn_id.clone(),
+                AttemptKind::Options,
+            ))
             .await?;
         tracing::info!(
             attempt_id = %attempt_id,
@@ -630,21 +577,21 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         context: &StoryContext,
         player_hint: Option<&str>,
         attempt_id: &str,
-        option_set: OptionSet,
-    ) -> Result<StoredOptions> {
+        option_set: CheckedOptionSet,
+    ) -> Result<CheckedStoredOptions> {
         let boundary = context.session.boundary();
         if self.storage.boundary(&context.session.id).await? != boundary {
             return Err(StorageError::ConcurrentTurnConflict.into());
         }
-        let stored = StoredOptions {
-            player_character: context.session.player_character.trim().to_owned(),
-            player_hint: player_hint
+        let stored = CheckedStoredOptions::from_checked(
+            context.session.player_character.trim().to_owned(),
+            player_hint
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned),
-            attempt_id: attempt_id.to_owned(),
-            options: option_set.options,
-        };
+            attempt_id.to_owned(),
+            option_set,
+        )?;
         options_storage::save_options(&self.storage, &boundary, &stored).await?;
         self.storage.complete_read_only_attempt(attempt_id).await?;
         Ok(stored)
@@ -1111,7 +1058,7 @@ enum OptionsOutcome {
 struct GeneratedTurnArtifacts {
     plan: Option<PlannedWorld>,
     writer_model: String,
-    draft: crate::components::writing::TurnDraft,
+    draft: crate::components::writing::CheckedTurnDraft,
     response: nekos_inference::types::ModelContent,
     expression_labels: Vec<crate::components::expression_tasks::CandidateCache>,
 }

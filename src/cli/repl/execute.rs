@@ -692,7 +692,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 .storage()
                 .completed_attempt_for_turn(&entry.turn.id)
                 .await?
-                .map(|a| a.id);
+                .map(|a| a.into_parts().id);
             attempts.push(attempt);
         }
         Ok(Event::History { entries, attempts })

@@ -851,7 +851,9 @@ fn disabled_expression_task_does_not_require_its_provider_credentials() {
         thinking_enabled: None,
         max_output_tokens: None,
     });
-    data.review.expression_tasks[0].enabled = false;
+    let mut task = data.review.expression_tasks.remove(0).into_unchecked();
+    task.enabled = false;
+    data.review.expression_tasks.insert(0, task.check().unwrap());
     let config = data
         .into_unchecked()
         .and_then(nekos::config::StartupConfig::check)
@@ -884,9 +886,14 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
 
     config.drama_designer = None;
     config.planner.as_mut().unwrap().relationships.enabled = false;
-    for task in &mut config.review.expression_tasks {
-        task.enabled = false;
-    }
+    config.review.expression_tasks = std::mem::take(&mut config.review.expression_tasks)
+        .into_iter()
+        .map(|task| {
+            let mut task = task.into_unchecked();
+            task.enabled = false;
+            task.check().unwrap()
+        })
+        .collect();
     for client in config.expression_tasks.values_mut() {
         client.model_mut().clear();
     }
@@ -1213,8 +1220,10 @@ fn expression_controls_require_exact_explicit_writer_bindings_even_when_disabled
     for enabled in [true, false] {
         let mut config =
             crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
-        config.review.expression_tasks[0].writer_model = "different-writer".into();
-        config.review.expression_tasks[0].enabled = enabled;
+        let mut task = config.review.expression_tasks.remove(0).into_unchecked();
+        task.writer_model = "different-writer".into();
+        task.enabled = enabled;
+        config.review.expression_tasks.insert(0, task.check().unwrap());
         let error = config.into_unchecked().unwrap().check().err().unwrap();
         assert!(error.to_string().contains("does not match draft model"));
     }
@@ -1758,15 +1767,32 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
 
     let rules_source = include_str!("../prompts/review/argon-expression-rules.json");
     let ruleset: RuleSet = serde_json::from_str(rules_source).unwrap();
-    ruleset.validate().unwrap();
-    assert!(ruleset.speakers.contains(&"水无月时雨".to_owned()));
-    assert_eq!(ruleset.canonical("时雨"), Some("水无月时雨"));
-    assert_eq!(ruleset.canonical("水无月时雨"), Some("水无月时雨"));
+    let wrap_ruleset = |ruleset| {
+        nekos::components::expression_tasks::config::TaskConfig::new(
+            nekos::components::expression_tasks::config::TaskConfigData {
+                id: "test-ruleset".into(),
+                enabled: true,
+                writer_model: "writer".into(),
+                instructions: "classify".into(),
+                context: nekos::components::expression_tasks::config::ContextConfig {
+                    scene: false,
+                    recent_turns: 1,
+                    include_target_narrative: true,
+                    world: nekos::components::expression_tasks::config::WorldMode::None,
+                },
+                ruleset,
+            },
+        )
+    };
+    let checked_task = wrap_ruleset(ruleset).check().unwrap();
+    assert!(checked_task.ruleset.speakers.contains(&"水无月时雨".to_owned()));
+    assert_eq!(checked_task.ruleset.canonical("时雨"), Some("水无月时雨"));
+    assert_eq!(checked_task.ruleset.canonical("水无月时雨"), Some("水无月时雨"));
 
     let mut v1: serde_json::Value = serde_json::from_str(rules_source).unwrap();
     v1["version"] = serde_json::json!(1);
     let parsed_v1: RuleSet = serde_json::from_value(v1).unwrap();
-    assert!(parsed_v1.validate().is_err());
+    assert!(wrap_ruleset(parsed_v1).check().is_err());
 
     for (current, legacy) in [
         ("\"speaking_turn_window\"", "\"window\""),

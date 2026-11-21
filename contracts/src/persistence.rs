@@ -132,9 +132,8 @@ impl ArchivedTurn {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "AttemptWire")]
-pub struct GenerationAttempt {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenerationAttemptData {
     pub id: String,
     pub session_id: String,
     pub request_id: String,
@@ -144,6 +143,83 @@ pub struct GenerationAttempt {
     pub linked_turn_id: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttemptChecked {
+    _private: (),
+}
+
+/// Persisted generation attempt with typestate tracking kind/status/link invariant validation.
+///
+/// ```compile_fail
+/// use nekos_contracts::persistence::CheckedGenerationAttempt;
+/// fn mutate_checked(attempt: &mut CheckedGenerationAttempt) {
+///     attempt.id.clear();
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenerationAttempt<State = crate::state::Unchecked> {
+    data: GenerationAttemptData,
+    _state: State,
+}
+
+pub type CheckedGenerationAttempt = GenerationAttempt<AttemptChecked>;
+
+impl GenerationAttempt {
+    pub fn new(data: GenerationAttemptData) -> Self {
+        Self {
+            data,
+            _state: crate::state::Unchecked,
+        }
+    }
+
+    pub fn check(self) -> Result<CheckedGenerationAttempt> {
+        self.data
+            .kind
+            .validate(&self.data.status, self.data.linked_turn_id.as_deref())?;
+        Ok(GenerationAttempt {
+            data: self.data,
+            _state: AttemptChecked { _private: () },
+        })
+    }
+}
+
+impl GenerationAttempt<AttemptChecked> {
+    /// Construct a valid running attempt without a linked turn.
+    pub fn running(
+        id: String,
+        session_id: String,
+        request_id: String,
+        parent_turn_id: Option<String>,
+        kind: AttemptKind,
+    ) -> Self {
+        Self {
+            data: GenerationAttemptData {
+                id,
+                session_id,
+                request_id,
+                parent_turn_id,
+                kind,
+                status: AttemptStatus::Running,
+                linked_turn_id: None,
+                created_at: 0,
+                finished_at: None,
+            },
+            _state: AttemptChecked { _private: () },
+        }
+    }
+
+    pub fn into_parts(self) -> GenerationAttemptData {
+        self.data
+    }
+}
+
+impl std::ops::Deref for GenerationAttempt<AttemptChecked> {
+    type Target = GenerationAttemptData;
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -171,7 +247,7 @@ impl AttemptKind {
             ))),
         }
     }
-    pub fn validate(&self, status: &AttemptStatus, linked_turn_id: Option<&str>) -> Result<()> {
+    fn validate(&self, status: &AttemptStatus, linked_turn_id: Option<&str>) -> Result<()> {
         match (self, status, linked_turn_id) {
             (
                 Self::Turn,
@@ -293,13 +369,15 @@ struct AttemptWire {
     created_at: i64,
     finished_at: Option<i64>,
 }
-impl TryFrom<AttemptWire> for GenerationAttempt {
-    type Error = DocumentError;
-    fn try_from(w: AttemptWire) -> Result<Self> {
-        let kind = AttemptKind::decode(&w.kind)?;
-        let status = AttemptStatus::decode(&w.status, w.error)?;
-        kind.validate(&status, w.linked_turn_id.as_deref())?;
-        Ok(Self {
+impl<'de> Deserialize<'de> for GenerationAttempt<crate::state::Unchecked> {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let w = AttemptWire::deserialize(deserializer)?;
+        let kind = AttemptKind::decode(&w.kind).map_err(serde::de::Error::custom)?;
+        let status = AttemptStatus::decode(&w.status, w.error).map_err(serde::de::Error::custom)?;
+        Ok(Self::new(GenerationAttemptData {
             id: w.id,
             session_id: w.session_id,
             request_id: w.request_id,
@@ -309,25 +387,25 @@ impl TryFrom<AttemptWire> for GenerationAttempt {
             linked_turn_id: w.linked_turn_id,
             created_at: w.created_at,
             finished_at: w.finished_at,
-        })
+        }))
     }
 }
-impl Serialize for GenerationAttempt {
+impl Serialize for GenerationAttempt<AttemptChecked> {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         let mut state = serializer.serialize_struct("AttemptWire", 10)?;
-        state.serialize_field("id", &self.id)?;
-        state.serialize_field("session_id", &self.session_id)?;
-        state.serialize_field("request_id", &self.request_id)?;
-        state.serialize_field("parent_turn_id", &self.parent_turn_id)?;
-        state.serialize_field("kind", self.kind.as_str())?;
-        state.serialize_field("status", self.status.as_str())?;
-        state.serialize_field("error", &self.status.error())?;
-        state.serialize_field("linked_turn_id", &self.linked_turn_id)?;
-        state.serialize_field("created_at", &self.created_at)?;
-        state.serialize_field("finished_at", &self.finished_at)?;
+        state.serialize_field("id", &self.data.id)?;
+        state.serialize_field("session_id", &self.data.session_id)?;
+        state.serialize_field("request_id", &self.data.request_id)?;
+        state.serialize_field("parent_turn_id", &self.data.parent_turn_id)?;
+        state.serialize_field("kind", self.data.kind.as_str())?;
+        state.serialize_field("status", self.data.status.as_str())?;
+        state.serialize_field("error", &self.data.status.error())?;
+        state.serialize_field("linked_turn_id", &self.data.linked_turn_id)?;
+        state.serialize_field("created_at", &self.data.created_at)?;
+        state.serialize_field("finished_at", &self.data.finished_at)?;
         state.end()
     }
 }
@@ -535,7 +613,10 @@ mod choice_tests {
             "created_at": 100,
             "finished_at": 200
         });
-        let attempt: GenerationAttempt = serde_json::from_value(wire.clone()).unwrap();
+        let attempt = serde_json::from_value::<GenerationAttempt>(wire.clone())
+            .unwrap()
+            .check()
+            .unwrap();
         assert_eq!(attempt.kind, AttemptKind::Turn);
         assert_eq!(
             attempt.status,
@@ -558,7 +639,10 @@ mod choice_tests {
             "created_at": 100,
             "finished_at": 200
         });
-        let decoded: GenerationAttempt = serde_json::from_value(completed.clone()).unwrap();
+        let decoded = serde_json::from_value::<GenerationAttempt>(completed.clone())
+            .unwrap()
+            .check()
+            .unwrap();
         assert_eq!(decoded.kind, AttemptKind::Turn);
         assert_eq!(decoded.linked_turn_id.as_deref(), Some("t1"));
         assert_eq!(serde_json::to_value(decoded).unwrap(), completed);
@@ -575,7 +659,10 @@ mod choice_tests {
             "created_at": 100,
             "finished_at": 200
         });
-        let decoded_dup: GenerationAttempt = serde_json::from_value(duplicate.clone()).unwrap();
+        let decoded_dup = serde_json::from_value::<GenerationAttempt>(duplicate.clone())
+            .unwrap()
+            .check()
+            .unwrap();
         assert_eq!(decoded_dup.kind, AttemptKind::Turn);
         assert_eq!(decoded_dup.status, AttemptStatus::Duplicate);
         assert_eq!(decoded_dup.linked_turn_id.as_deref(), Some("t1"));
@@ -593,8 +680,10 @@ mod choice_tests {
             "created_at": 100,
             "finished_at": 150
         });
-        let decoded_cancelled: GenerationAttempt =
-            serde_json::from_value(cancelled.clone()).unwrap();
+        let decoded_cancelled = serde_json::from_value::<GenerationAttempt>(cancelled.clone())
+            .unwrap()
+            .check()
+            .unwrap();
         assert_eq!(decoded_cancelled.kind, AttemptKind::Turn);
         assert_eq!(decoded_cancelled.status, AttemptStatus::Cancelled);
         assert_eq!(decoded_cancelled.linked_turn_id, None);
@@ -618,8 +707,10 @@ mod choice_tests {
                 "created_at": 100,
                 "finished_at": null
             });
-            let decoded_options: GenerationAttempt =
-                serde_json::from_value(options_wire.clone()).unwrap();
+            let decoded_options = serde_json::from_value::<GenerationAttempt>(options_wire.clone())
+                .unwrap()
+                .check()
+                .unwrap();
             assert_eq!(decoded_options.kind, AttemptKind::Options);
             assert_eq!(decoded_options.linked_turn_id, None);
             assert_eq!(serde_json::to_value(decoded_options).unwrap(), options_wire);
@@ -657,7 +748,10 @@ mod choice_tests {
             invalid["error"] = error;
             invalid["linked_turn_id"] = linked_turn_id.clone();
             assert!(
-                serde_json::from_value::<GenerationAttempt>(invalid).is_err(),
+                serde_json::from_value::<GenerationAttempt>(invalid)
+                    .ok()
+                    .and_then(|a| a.check().ok())
+                    .is_none(),
                 "expected ({kind}, {status}, {linked_turn_id:?}) to fail"
             );
         }

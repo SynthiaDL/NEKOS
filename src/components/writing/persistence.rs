@@ -1,6 +1,6 @@
 //! Writing owns committed narratives and model-specific native response receipts.
 use crate::components::persistence::{Error, Result};
-use crate::components::writing::TurnDraft;
+use crate::components::writing::{CheckedTurnDraft, TurnDraftData};
 use nekos_contracts::persistence::Document;
 use nekos_inference::types::ModelContent;
 use nekos_storage::Storage;
@@ -17,7 +17,7 @@ struct NativeReceipt {
     message: ModelContent,
 }
 
-fn decode_narrative_document(doc: &Document) -> Result<TurnDraft> {
+fn decode_narrative_document(doc: &Document) -> Result<TurnDraftData> {
     if *doc.version() != NARRATIVE_VERSION {
         return Err(Error::InvalidStoredDocument(format!(
             "{NARRATIVE}：不支持版本 {}；请先运行 nekos-storage-migrate check/apply",
@@ -31,7 +31,7 @@ fn decode_narrative_document(doc: &Document) -> Result<TurnDraft> {
     })
 }
 
-pub(crate) fn narrative_document(draft: &TurnDraft) -> Result<Document> {
+pub(crate) fn narrative_document(draft: &CheckedTurnDraft) -> Result<Document> {
     Ok(Document::encode(NARRATIVE, NARRATIVE_VERSION, draft)?)
 }
 
@@ -46,7 +46,7 @@ pub(crate) fn writer_response_document(model: String, message: ModelContent) -> 
 pub(crate) async fn narratives(
     storage: &Storage,
     ids: &[String],
-) -> Result<BTreeMap<String, TurnDraft>> {
+) -> Result<BTreeMap<String, TurnDraftData>> {
     storage
         .documents_at_turns(ids, NARRATIVE)
         .await?
@@ -91,17 +91,16 @@ mod tests {
 
     #[test]
     fn narrative_document_writes_v2_without_options_and_v2_rejects_unknown_fields() {
-        let draft = TurnDraft {
-            elapsed_minutes: 3,
-            narrative: "巧克力：欢迎回来！".into(),
-        };
+        let draft = crate::components::writing::TurnDraft::new(3, "巧克力：欢迎回来！".into())
+            .check("嘉祥")
+            .unwrap();
         let doc = narrative_document(&draft).unwrap();
         assert_eq!(*doc.version(), 2);
         let payload = doc.payload().as_ref().unwrap();
         assert!(payload.get("options").is_none());
         assert_eq!(payload["elapsed_minutes"], 3);
         assert_eq!(payload["narrative"], "巧克力：欢迎回来！");
-        assert_eq!(decode_narrative_document(&doc).unwrap(), draft);
+        assert_eq!(decode_narrative_document(&doc).unwrap(), *draft);
 
         let v2_with_options = Document::<Unchecked>::new(
             NARRATIVE.into(),
@@ -148,12 +147,11 @@ mod tests {
                 .check()
                 .unwrap();
         assert!(decode_narrative_document(&missing).is_err());
-        let draft = TurnDraft {
-            elapsed_minutes: 0,
-            narrative: "正文".into(),
-        };
+        let draft = crate::components::writing::TurnDraft::new(0, "正文".into())
+            .check("嘉祥")
+            .unwrap();
         let doc = narrative_document(&draft).unwrap();
         assert_eq!(doc.payload().as_ref().unwrap()["elapsed_minutes"], 0);
-        assert_eq!(decode_narrative_document(&doc).unwrap(), draft);
+        assert_eq!(decode_narrative_document(&doc).unwrap(), *draft);
     }
 }

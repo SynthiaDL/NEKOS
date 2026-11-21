@@ -59,7 +59,7 @@ impl Config {
     pub fn is_disabled(&self) -> bool {
         !self.enabled
     }
-    pub fn validate(&self, facets: &[Facet], characters: &[String]) -> Result<()> {
+    pub(crate) fn validate(&self, facets: &[Facet], characters: &[String]) -> Result<()> {
         if !self.characterization_preference_probability.is_finite()
             || !(0.0..=1.0).contains(&self.characterization_preference_probability)
         {

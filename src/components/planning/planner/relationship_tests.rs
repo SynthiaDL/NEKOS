@@ -61,7 +61,7 @@ fn config() -> CheckedPlanningConfig {
         })
         .collect(),
     };
-    let config = PlanningConfig {
+    let config = PlanningConfig::from_data(crate::components::planning::config::PlanningConfigData {
         characters: vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()],
         instructions: PlanningTask::VARIANTS
             .iter()
@@ -76,7 +76,7 @@ fn config() -> CheckedPlanningConfig {
             .map(|task| (task, 1))
             .collect(),
         relationships,
-    };
+    });
     CheckedPlanningConfig::new(config, None).unwrap()
 }
 

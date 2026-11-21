@@ -6,7 +6,7 @@ use crate::components::planning::{
     PlanningRequest, PlanningTask, WorldPlanningSession, persistence as planning_storage,
 };
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos_contracts::persistence::{AttemptKind, AttemptStatus, GenerationAttempt};
+use nekos_contracts::persistence::{AttemptKind, CheckedGenerationAttempt};
 use nekos_inference::types::StructuredClient;
 use std::sync::{Arc, Weak};
 use tokio::sync::{OwnedMutexGuard, oneshot};
@@ -189,17 +189,13 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         Ok(Some(tokio::spawn(async move {
             runtime
                 .storage
-                .start_attempt(GenerationAttempt {
-                    id: id.clone(),
-                    request_id: id.clone(),
-                    session_id: boundary.session_id,
-                    parent_turn_id: boundary.head,
-                    kind: AttemptKind::Prewarm,
-                    status: AttemptStatus::Running,
-                    linked_turn_id: None,
-                    created_at: 0,
-                    finished_at: None,
-                })
+                .start_attempt(CheckedGenerationAttempt::running(
+                    id.clone(),
+                    boundary.session_id,
+                    id.clone(),
+                    boundary.head,
+                    AttemptKind::Prewarm,
+                ))
                 .await?;
             let cleanup = nekos_inference::SessionReuseCleanupGuard::new(
                 runtime.inference_runtimes().into_iter().cloned().collect(),
@@ -369,17 +365,13 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             }
             runtime
                 .storage
-                .start_attempt(GenerationAttempt {
-                    id: id.clone(),
-                    request_id: id.clone(),
-                    session_id: boundary.session_id,
-                    parent_turn_id: boundary.head,
-                    kind: AttemptKind::Prewarm,
-                    status: AttemptStatus::Running,
-                    linked_turn_id: None,
-                    created_at: 0,
-                    finished_at: None,
-                })
+                .start_attempt(CheckedGenerationAttempt::running(
+                    id.clone(),
+                    boundary.session_id,
+                    id.clone(),
+                    boundary.head,
+                    AttemptKind::Prewarm,
+                ))
                 .await?;
             let cleanup = nekos_inference::SessionReuseCleanupGuard::new(
                 runtime.inference_runtimes().into_iter().cloned().collect(),

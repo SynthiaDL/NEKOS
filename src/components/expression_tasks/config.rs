@@ -24,14 +24,100 @@ pub enum WorldMode {
     None,
     Review,
 }
+/// Marker for an expression task configuration whose fields and ruleset have been checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskChecked;
+
 #[derive(Debug, Clone)]
-pub struct TaskConfig {
+pub struct TaskConfigData {
     pub id: String,
     pub enabled: bool,
     pub writer_model: String,
     pub instructions: String,
     pub context: ContextConfig,
     pub ruleset: RuleSet,
+}
+
+/// Expression task configuration with typestate tracking static validation.
+///
+/// ```compile_fail
+/// use nekos::components::expression_tasks::config::{TaskChecked, TaskConfig};
+/// fn mutate_checked(task: &mut TaskConfig<TaskChecked>) {
+///     task.id.clear();
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct TaskConfig<State = nekos_contracts::state::Unchecked> {
+    data: TaskConfigData,
+    _state: State,
+}
+
+impl TaskConfig {
+    pub fn new(data: TaskConfigData) -> Self {
+        Self {
+            data,
+            _state: nekos_contracts::state::Unchecked,
+        }
+    }
+    pub fn check(self) -> Result<TaskConfig<TaskChecked>> {
+        self.check_fields()?;
+        self.data
+            .ruleset
+            .validate()
+            .map_err(|e| e.at_field(format!("expression_tasks.{}", self.data.id)))?;
+        Ok(TaskConfig {
+            data: self.data,
+            _state: TaskChecked,
+        })
+    }
+    fn check_fields(&self) -> Result<()> {
+        if self.data.id.trim().is_empty()
+            || self.data.writer_model.trim().is_empty()
+            || self.data.instructions.trim().is_empty()
+            || self.data.context.recent_turns > 1000
+        {
+            return Err(invalid(
+                "expression task requires ID, writer model, instructions and context window <=1000",
+            ));
+        }
+        Ok(())
+    }
+    fn check_with_validated_ruleset(self) -> Result<TaskConfig<TaskChecked>> {
+        self.check_fields()?;
+        Ok(TaskConfig {
+            data: self.data,
+            _state: TaskChecked,
+        })
+    }
+}
+
+impl std::ops::Deref for TaskConfig {
+    type Target = TaskConfigData;
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+impl std::ops::DerefMut for TaskConfig {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.data
+    }
+}
+
+impl TaskConfig<TaskChecked> {
+    pub fn into_unchecked(self) -> TaskConfig {
+        TaskConfig {
+            data: self.data,
+            _state: nekos_contracts::state::Unchecked,
+        }
+    }
+}
+
+impl std::ops::Deref for TaskConfig<TaskChecked> {
+    type Target = TaskConfigData;
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,45 +269,6 @@ pub enum Eligibility {
 fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidConfiguration(message.into())
 }
-impl TaskConfig {
-    pub fn validate(&self) -> Result<()> {
-        if self.id.trim().is_empty()
-            || self.writer_model.trim().is_empty()
-            || self.instructions.trim().is_empty()
-            || self.context.recent_turns > 1000
-        {
-            return Err(invalid(
-                "expression task requires ID, writer model, instructions and context window <=1000",
-            ));
-        }
-        self.ruleset
-            .validate()
-            .map_err(|e| e.at_field(format!("expression_tasks.{}", self.id)))
-    }
-    pub fn validate_writer(&self, model: &str) -> Result<()> {
-        if self.writer_model != model {
-            return Err(invalid(format!(
-                "expression_tasks.{}.writer_model {:?} does not match draft model {model:?}",
-                self.id, self.writer_model
-            )));
-        }
-        Ok(())
-    }
-    pub fn validate_actors(&self, actors: &[String]) -> Result<()> {
-        if self
-            .ruleset
-            .speakers
-            .iter()
-            .any(|speaker| !actors.contains(speaker))
-        {
-            return Err(invalid(format!(
-                "expression_tasks.{} has unknown actors",
-                self.id
-            )));
-        }
-        Ok(())
-    }
-}
 impl RuleSet {
     pub fn canonical<'a>(&'a self, name: &'a str) -> Option<&'a str> {
         self.speakers
@@ -230,7 +277,7 @@ impl RuleSet {
             .map(String::as_str)
             .or_else(|| self.aliases.get(name).map(String::as_str))
     }
-    pub fn validate(&self) -> Result<()> {
+    fn validate(&self) -> Result<()> {
         if self.version != 2
             || !crate::components::has_unique_trimmed_names(&self.speakers)
             || self.rules.is_empty()
@@ -320,21 +367,20 @@ pub struct RawTask {
     ruleset_file: PathBuf,
 }
 impl RawTask {
-    pub fn resolve(self, base: &Path) -> Result<TaskConfig> {
+    pub fn resolve(self, base: &Path) -> Result<TaskConfig<TaskChecked>> {
         let path = base.join(self.ruleset_file);
         let text = crate::config::files::read_path(&path)?;
         let ruleset: RuleSet =
             serde_json::from_str(&text).map_err(|e| invalid(e.to_string()).at_file(&path))?;
         ruleset.validate().map_err(|e| e.at_file(&path))?;
-        let task = TaskConfig {
+        TaskConfig::new(TaskConfigData {
             id: self.id,
             enabled: self.enabled,
             writer_model: self.writer_model,
             instructions: crate::components::prompt::instructions(base, &self.instructions_files)?,
             context: self.context,
             ruleset,
-        };
-        task.validate()?;
-        Ok(task)
+        })
+        .check_with_validated_ruleset()
     }
 }

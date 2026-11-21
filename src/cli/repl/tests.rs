@@ -508,10 +508,15 @@ async fn offline_runtime(
     let storage = nekos_storage::Storage::open(path).await.unwrap();
     let prompts = repl_component_config();
     let mut review = prompts.review.clone().into_unchecked();
-    for task in &mut review.expression_tasks {
-        task.enabled = false;
-        task.writer_model = "offline".into();
-    }
+    review.expression_tasks = std::mem::take(&mut review.expression_tasks)
+        .into_iter()
+        .map(|task| {
+            let mut task = task.into_unchecked();
+            task.enabled = false;
+            task.writer_model = "offline".into();
+            task.check().unwrap()
+        })
+        .collect();
     review.repetition.enabled = false;
     let mut options = prompts.options.clone().into_unchecked();
     options.enabled = false;
@@ -1522,17 +1527,21 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
     .unwrap();
     assert!(shown.contains("触发时机：入场定调"), "{shown}");
 
-    let attempt = nekos_contracts::persistence::GenerationAttempt {
-        id: "att-env-1".into(),
-        session_id: "sess-1".into(),
-        request_id: "req-1".into(),
-        parent_turn_id: None,
-        kind: nekos_contracts::persistence::AttemptKind::Turn,
-        status: nekos_contracts::persistence::AttemptStatus::Completed,
-        linked_turn_id: Some("turn-3".into()),
-        created_at: 1000,
-        finished_at: Some(1005),
-    };
+    let attempt = nekos_contracts::persistence::GenerationAttempt::new(
+        nekos_contracts::persistence::GenerationAttemptData {
+            id: "att-env-1".into(),
+            session_id: "sess-1".into(),
+            request_id: "req-1".into(),
+            parent_turn_id: None,
+            kind: nekos_contracts::persistence::AttemptKind::Turn,
+            status: nekos_contracts::persistence::AttemptStatus::Completed,
+            linked_turn_id: Some("turn-3".into()),
+            created_at: 1000,
+            finished_at: Some(1005),
+        },
+    )
+    .check()
+    .unwrap();
     let stages = vec![
         nekos_contracts::persistence::GenerationStage {
             attempt_id: "att-env-1".into(),

@@ -5,10 +5,10 @@ pub mod types;
 
 pub use config::{CheckedOptionsConfig, OptionsConfig};
 pub use persistence::{
-    OPTIONS_DOCUMENT_KIND, OPTIONS_DOCUMENT_VERSION, OPTIONS_NAMESPACE, StoredOptions,
-    copy_options_for_fork, load_options, save_options,
+    CheckedStoredOptions, OPTIONS_DOCUMENT_KIND, OPTIONS_DOCUMENT_VERSION, OPTIONS_NAMESPACE,
+    StoredOptions, StoredOptionsData, copy_options_for_fork, load_options, save_options,
 };
-pub use types::{OptionSet, SuggestedOption};
+pub use types::{CheckedOptionSet, OptionSet, SuggestedOption};
 
 use crate::components::{
     context::TurnContext, error::Error as ComponentError, planning::OptionsWorldView,
@@ -22,7 +22,7 @@ use serde_json::Value;
 
 #[derive(Debug, Clone)]
 pub struct GeneratedOptions {
-    pub option_set: OptionSet,
+    pub option_set: CheckedOptionSet,
     pub stages: Vec<(String, ModelOutput<Value>)>,
 }
 
@@ -71,15 +71,10 @@ fn parse_and_validate_options(
     schema: &Value,
     option_count: usize,
     player_character: &str,
-) -> crate::Result<OptionSet> {
+) -> crate::Result<CheckedOptionSet> {
     let checked = SchemaValue::new(value).check(schema, "options")?;
-    let mut option_set: OptionSet = checked.decode()?;
-    option_set.validate(option_count, player_character)?;
-    for option in &mut option_set.options {
-        option.input = option.input.trim().to_owned();
-        option.note = option.note.take().map(|n| n.trim().to_owned());
-    }
-    Ok(option_set)
+    let option_set: OptionSet = checked.decode()?;
+    Ok(option_set.check(option_count, player_character)?)
 }
 
 pub async fn generate_options(
@@ -288,7 +283,7 @@ mod tests {
         protocol_repair_attempts: usize,
         thinking_enabled: bool,
     ) -> CheckedOptionsConfig {
-        OptionsConfig {
+        OptionsConfig::new(config::OptionsConfigData {
             enabled: true,
             option_count: 3,
             history_window: HistorySelection::Recent { turns: 2 },
@@ -296,7 +291,7 @@ mod tests {
             thinking_enabled,
             protocol_repair_attempts,
             instructions: "扮演 {{PLAYER_CHARACTER}} 的参谋。".into(),
-        }
+        })
         .check()
         .unwrap()
     }

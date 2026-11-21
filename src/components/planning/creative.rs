@@ -855,6 +855,7 @@ impl<'a> CreativePlanning<'a> {
                     constraints,
                     self.config.event_designer().comedy.candidate_count,
                     *allow_gag_premise,
+                    &self.context.session.player_character,
                 )?;
                 self.pick_comedy_outcome(
                     mode,
@@ -1330,28 +1331,22 @@ impl SelectedOpening {
                 allow_gag_premise,
                 constraints,
                 ..
-            } => {
-                candidate.validate(&constraints.foreground, &constraints.required)
-                    && super::designer::valid_comedy_initiation_mode(&candidate, *allow_gag_premise)
-                    && super::designer::valid_key_line(
-                        &candidate.key_line,
-                        &constraints.foreground,
-                        player,
-                    )
-                    && constraints
-                        .counterparts
-                        .iter()
-                        .all(|a| candidate.actors.contains(a))
-            }
+            } => super::designer::valid_comedy_opening(
+                &candidate,
+                constraints,
+                *allow_gag_premise,
+                player,
+            ),
             SelectedContent::ReactiveComedy { foreground, .. } => {
-                candidate.validate_standalone(foreground, player)
-                    && super::designer::valid_comedy_initiation_mode(&candidate, true)
-                    && super::designer::valid_key_line(&candidate.key_line, foreground, player)
+                super::designer::valid_reactive_comedy_opening(&candidate, foreground, player)
             }
             SelectedContent::Escalation { foreground, .. } => {
-                candidate.validate_standalone(foreground, player)
-                    && candidate.gag_premise.is_none()
-                    && super::designer::valid_key_line(&candidate.key_line, foreground, player)
+                super::designer::valid_escalation_opening(
+                    &candidate,
+                    original.mode,
+                    foreground,
+                    player,
+                )
             }
             SelectedContent::Payoff { .. } | SelectedContent::Environment { .. } => false,
         };
@@ -2002,7 +1997,9 @@ mod tests {
         )
         .unwrap();
         let second_planning = crate::components::planning::config::CheckedPlanningConfig::new(
-            planning.planner().clone(),
+            crate::components::planning::config::PlanningConfig::from_data(
+                planning.planner().clone(),
+            ),
             Some(second.clone()),
         )
         .unwrap();
@@ -2098,9 +2095,9 @@ mod tests {
                 gag_premise: Some("ongoing bit".into()),
             }],
         };
-        assert!(valid_comedy_opening_indices(&with_premise, &constraints, 3, false).is_err());
+        assert!(valid_comedy_opening_indices(&with_premise, &constraints, 3, false, "player").is_err());
         assert_eq!(
-            valid_comedy_opening_indices(&with_premise, &constraints, 3, true).unwrap(),
+            valid_comedy_opening_indices(&with_premise, &constraints, 3, true, "player").unwrap(),
             vec![0]
         );
 

@@ -4,7 +4,7 @@ use super::*;
 use crate::components::context::HistorySelection;
 
 fn task() -> TaskConfig {
-    TaskConfig {
+    TaskConfig::new(TaskConfigData {
         id: "arbitrary-task".into(),
         enabled: true,
         writer_model: "writer".into(),
@@ -42,7 +42,7 @@ fn task() -> TaskConfig {
                 },
             }],
         },
-    }
+    })
 }
 fn label(actor: &str, present: bool) -> Label {
     Label {
@@ -92,15 +92,17 @@ fn all_groups_skip_silence_and_take_recent_speaking_turns() {
         .iter()
         .map(|s| speech(&t.ruleset, s, "嘉祥"))
         .collect();
-    let selected = history_selection(&t, &turns);
+    let checked = t.clone().check().unwrap();
+    let selected = history_selection(&checked, &turns);
     assert!(selected.contains_key(&0));
     assert!(selected.contains_key(&2));
     assert!(!selected.contains_key(&3));
     t.ruleset.rules[0].decision = DecisionConfig::Frequency {
         groups: vec![group("pair", 0.25)],
     };
+    let checked = t.check().unwrap();
     assert_eq!(
-        history_selection(&t, &turns)
+        history_selection(&checked, &turns)
             .keys()
             .copied()
             .collect::<Vec<_>>(),
@@ -113,12 +115,13 @@ fn group_counts_one_hit_per_turn_and_overlaps_use_max_not_sum() {
     t.ruleset.rules[0].decision = DecisionConfig::Frequency {
         groups: vec![group("one", 0.25), group("two", 0.4)],
     };
+    let checked = t.check().unwrap();
     let history = vec![vec![label("红豆", true), label("香草", true)]];
     let candidate = vec![label("红豆", true), label("香草", false)];
-    let result = decide(&t, &history, &candidate, "boundary", "嘉祥");
+    let result = decide(&checked, &history, &candidate, "boundary", "嘉祥");
     assert!((result.gates[0].probability - 0.4).abs() < f64::EPSILON);
     assert!(!result.gates[1].requires_revision);
-    let again = decide(&t, &history, &candidate, "boundary", "嘉祥");
+    let again = decide(&checked, &history, &candidate, "boundary", "嘉祥");
     assert_eq!(
         result.gates[0].roll.to_bits(),
         again.gates[0].roll.to_bits()
@@ -133,13 +136,19 @@ fn eligibility_and_minimum_samples_are_scope_local() {
         groups: vec![g.clone()],
     };
     let history = vec![vec![label("红豆", true), label("香草", false)]];
-    let d = decide(&t, &history, &[label("香草", true)], "b", "嘉祥");
+    let d = decide(
+        &t.clone().check().unwrap(),
+        &history,
+        &[label("香草", true)],
+        "b",
+        "嘉祥",
+    );
     assert!(d.gates[1].probability.abs() < f64::EPSILON);
     g.eligibility = Eligibility::CurrentMember;
     g.minimum_samples = 2;
     t.ruleset.rules[0].decision = DecisionConfig::Frequency { groups: vec![g] };
     assert!(
-        decide(&t, &history, &[], "b", "嘉祥").gates[0]
+        decide(&t.check().unwrap(), &history, &[], "b", "嘉祥").gates[0]
             .probability
             .abs()
             < f64::EPSILON
@@ -149,9 +158,10 @@ fn eligibility_and_minimum_samples_are_scope_local() {
 fn always_needs_no_history_and_preserves_gate_without_current_hit() {
     let mut t = task();
     t.ruleset.rules[0].decision = DecisionConfig::Always;
-    assert!(history_selection(&t, &[BTreeMap::new()]).is_empty());
+    let checked = t.check().unwrap();
+    assert!(history_selection(&checked, &[BTreeMap::new()]).is_empty());
     let d = decide(
-        &t,
+        &checked,
         &[],
         &[label("红豆", true), label("香草", false)],
         "b",
@@ -163,7 +173,7 @@ fn always_needs_no_history_and_preserves_gate_without_current_hit() {
 }
 #[test]
 fn recognition_requires_exact_coverage_and_verbatim_actor_evidence() {
-    let t = task();
+    let t = task().check().unwrap();
     let story = config_scope();
     let scope = TurnContext::new(&story, "input", "request", "attempt");
     let request = prepare_current(&t, &scope, "红豆：台词\n香草：你好", "").unwrap();
@@ -206,33 +216,19 @@ fn recognition_requires_exact_coverage_and_verbatim_actor_evidence() {
 #[test]
 fn configuration_rejects_unknown_members_duplicate_rules_and_missing_modes() {
     let t = task();
-    t.validate().unwrap();
+    t.clone().check().unwrap();
     let mut v1 = t.clone();
     v1.ruleset.version = 1;
-    assert!(v1.validate().is_err());
+    assert!(v1.check().is_err());
     let mut bad = t.clone();
-    bad.ruleset.rules.push(bad.ruleset.rules[0].clone());
-    assert!(bad.validate().is_err());
+    let duplicate = bad.ruleset.rules[0].clone();
+    bad.ruleset.rules.push(duplicate);
+    assert!(bad.check().is_err());
     let mut bad = t.clone();
     let mut g = group("pair", 0.25);
     g.actors.push("不存在".into());
     bad.ruleset.rules[0].decision = DecisionConfig::Frequency { groups: vec![g] };
-    assert!(bad.validate().is_err());
-    let mut alias_only_roster = t.clone();
-    alias_only_roster
-        .ruleset
-        .aliases
-        .insert("小豆".into(), "红豆".into());
-    assert!(
-        alias_only_roster
-            .validate_actors(&["小豆".into(), "香草".into()])
-            .is_err()
-    );
-    assert!(
-        alias_only_roster
-            .validate_actors(&["红豆".into(), "香草".into()])
-            .is_ok()
-    );
+    assert!(bad.check().is_err());
     assert!(
         serde_json::from_value::<Rule>(json!({
             "id":"rule", "enabled":true, "actors":["红豆"],
@@ -242,17 +238,13 @@ fn configuration_rejects_unknown_members_duplicate_rules_and_missing_modes() {
     );
     let mut padded_speaker = t.clone();
     padded_speaker.ruleset.speakers.push(" 时雨 ".into());
-    assert!(padded_speaker.validate().is_err());
-    let mut padded_alias = t.clone();
+    assert!(padded_speaker.check().is_err());
+    let mut padded_alias = t;
     padded_alias
         .ruleset
         .aliases
         .insert(" 小豆 ".into(), "红豆".into());
-    assert!(padded_alias.validate().is_err());
-    let mut disabled = t;
-    disabled.enabled = false;
-    disabled.writer_model = "wrong".into();
-    assert!(disabled.validate_writer("writer").is_err());
+    assert!(padded_alias.check().is_err());
 }
 #[test]
 fn cached_candidate_does_not_survive_revision() {
@@ -282,15 +274,15 @@ fn load_expands_personal_without_colliding_with_named_groups() {
                 "eligibility":"current_member"}]}
     });
     t.ruleset.rules[0] = serde_json::from_value(raw.clone()).unwrap();
-    t.validate().unwrap();
-    let DecisionConfig::Frequency { groups } = &t.ruleset.rules[0].decision else {
+    let checked = t.clone().check().unwrap();
+    let DecisionConfig::Frequency { groups } = &checked.ruleset.rules[0].decision else {
         panic!()
     };
     assert_eq!(groups.len(), 3);
     assert_ne!(groups[0].id, groups[1].id);
-    let turns = ["红豆：旧", "香草：a", "红豆：b", ""].map(|s| speech(&t.ruleset, s, "嘉祥"));
+    let turns = ["红豆：旧", "香草：a", "红豆：b", ""].map(|s| speech(&checked.ruleset, s, "嘉祥"));
     assert_eq!(
-        history_selection(&t, &turns)
+        history_selection(&checked, &turns)
             .keys()
             .copied()
             .collect::<Vec<_>>(),
@@ -303,7 +295,7 @@ fn load_expands_personal_without_colliding_with_named_groups() {
         vec![],
     ];
     assert!(
-        decide(&t, &history, &[], "b", "嘉祥").gates[0]
+        decide(&checked, &history, &[], "b", "嘉祥").gates[0]
             .probability
             .abs()
             < f64::EPSILON
@@ -320,7 +312,7 @@ fn load_expands_personal_without_colliding_with_named_groups() {
     let mut invalid = raw;
     invalid["decision"]["groups"][0]["minimum_samples"] = json!(3);
     t.ruleset.rules[0] = serde_json::from_value(invalid).unwrap();
-    assert!(t.validate().is_err());
+    assert!(t.check().is_err());
 }
 #[test]
 fn non_hits_age_out_group_hits_and_eligibility_uses_selected_turns() {
@@ -328,16 +320,17 @@ fn non_hits_age_out_group_hits_and_eligibility_uses_selected_turns() {
     let mut g = group("pair", 0.5);
     g.eligibility = Eligibility::HistoricalOccurrence;
     t.ruleset.rules[0].decision = DecisionConfig::Frequency { groups: vec![g] };
+    let checked = t.check().unwrap();
     let mut history = vec![vec![label("红豆", true)], vec![], vec![label("香草", true)]];
-    let d = decide(&t, &history, &[], "b", "嘉祥");
+    let d = decide(&checked, &history, &[], "b", "嘉祥");
     assert!((d.gates[0].probability - 1.0).abs() < f64::EPSILON);
     history.push(vec![label("红豆", false), label("香草", false)]);
-    let d = decide(&t, &history, &[], "b", "嘉祥");
+    let d = decide(&checked, &history, &[], "b", "嘉祥");
     assert!(d.gates[0].probability.abs() < f64::EPSILON);
     assert!((d.gates[1].probability - 0.5).abs() < f64::EPSILON);
     history.push(vec![label("香草", false)]);
     assert!(
-        decide(&t, &history, &[], "b", "嘉祥")
+        decide(&checked, &history, &[], "b", "嘉祥")
             .gates
             .iter()
             .all(|g| g.probability.abs() < f64::EPSILON)
@@ -347,8 +340,9 @@ fn non_hits_age_out_group_hits_and_eligibility_uses_selected_turns() {
 fn runtime_player_character_is_excluded_from_expression_gates_and_preservation() {
     let mut t = task();
     t.ruleset.rules[0].decision = DecisionConfig::Always;
+    let checked = t.check().unwrap();
     let decision = decide(
-        &t,
+        &checked,
         &[],
         &[label("红豆", true), label("香草", false)],
         "b",

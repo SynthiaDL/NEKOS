@@ -93,7 +93,7 @@ pub struct PendingRequest {
     pub turn: usize,
 }
 impl PendingRequest {
-    pub fn validate(&self, npcs: &[String], latest: usize) -> Result<()> {
+    pub(crate) fn validate(&self, npcs: &[String], latest: usize) -> Result<()> {
         if self.from == self.to
             || !npcs.contains(&self.from)
             || !npcs.contains(&self.to)

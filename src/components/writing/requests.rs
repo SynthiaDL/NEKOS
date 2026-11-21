@@ -1,13 +1,13 @@
 //! Writer request construction for workflows and explicit component replay.
 use crate::components::context::StoryContext;
-use crate::components::writing::TurnDraft;
-use crate::components::writing::config::WritingConfig;
+use crate::components::writing::CheckedTurnDraft;
+use crate::components::writing::config::CheckedWritingConfig;
 
 pub fn writer_draft_input(
     context: &StoryContext,
     user_input: &str,
     world: &str,
-    config: &WritingConfig,
+    config: &CheckedWritingConfig,
 ) -> String {
     let mut text =
         crate::components::writing::inputs::render_writer_turn_input(context, user_input);
@@ -19,10 +19,10 @@ pub fn writer_draft_input(
 pub fn writer_revision_turn_input(
     context: &StoryContext,
     user_input: &str,
-    candidate: &TurnDraft,
+    candidate: &CheckedTurnDraft,
     repair: &str,
     world: &str,
-    config: &WritingConfig,
+    config: &CheckedWritingConfig,
 ) -> String {
     let mut text =
         crate::components::writing::inputs::render_writer_turn_input(context, user_input);
@@ -34,7 +34,7 @@ pub fn writer_revision_turn_input(
     text
 }
 
-pub fn append_turn_reminder(input: &mut String, config: &WritingConfig) {
+pub fn append_turn_reminder(input: &mut String, config: &CheckedWritingConfig) {
     if let Some(reminder) = &config.turn_reminder {
         input.push_str("\n\n");
         input.push_str(reminder.trim_end());

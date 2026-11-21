@@ -28,14 +28,14 @@ use nekos::components::{
         requests::{AuditInput, audit_request},
     },
     writing::{
-        TurnDraft,
+        CheckedTurnDraft, TurnDraft,
         inputs::{TurnTiming, render_world_input as render_writer_world_input},
     },
 };
 use nekos_contracts::persistence::{ArchivedTurn, Session};
 use std::collections::BTreeMap;
 
-fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, TurnDraft) {
+fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft) {
     let facets: Vec<nekos::components::planning::drama::Facet> =
         serde_json::from_str(include_str!("../prompts/drama-facets.json")).unwrap();
     let facet = &facets[0];
@@ -261,10 +261,9 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, TurnDraft) {
             narrative: "红豆：晚安。".into(),
         }],
     };
-    let draft = TurnDraft {
-        elapsed_minutes: 2,
-        narrative: "红豆：CANDIDATE_NARRATIVE".into(),
-    };
+    let draft = TurnDraft::new(2, "红豆：CANDIDATE_NARRATIVE".into())
+        .check("嘉祥")
+        .unwrap();
 
     (state, inputs, story, draft)
 }

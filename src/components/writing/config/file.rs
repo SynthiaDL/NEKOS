@@ -40,12 +40,12 @@ impl RawStageWritingConfig {
         } else {
             Some(read(base, Path::new(&self.turn_reminder_file))?)
         };
-        Ok(WritingConfig {
+        Ok(WritingConfig::new(super::WritingConfigData {
             instructions: instructions(base, &self.instructions_files)?,
             thinking_enabled: self.thinking_enabled,
             retain_attempt_thought_signatures: self.retain_attempt_thought_signatures,
             turn_reminder,
-        })
+        }))
     }
 }
 

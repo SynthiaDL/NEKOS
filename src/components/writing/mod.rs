@@ -2,7 +2,7 @@
 mod draft;
 pub mod persistence;
 
-pub use draft::TurnDraft;
+pub use draft::{CheckedTurnDraft, DraftChecked, TurnDraft, TurnDraftData};
 
 pub mod client;
 pub mod config;
@@ -30,7 +30,7 @@ pub(crate) struct WritingInput<'a> {
 }
 /// Candidate and explicit repair instructions supplied by the workflow.
 pub(crate) struct RevisionInput<'a> {
-    pub(crate) candidate: &'a TurnDraft,
+    pub(crate) candidate: &'a CheckedTurnDraft,
     pub(crate) repair: &'a str,
 }
 pub(crate) struct Writing<'a, W> {
@@ -45,7 +45,7 @@ pub(crate) struct WritingSession {
     pub(crate) draft_input: String,
 }
 pub(crate) struct Written {
-    pub(crate) output: WriterOutput<TurnDraft>,
+    pub(crate) output: WriterOutput<CheckedTurnDraft>,
     pub(crate) response: ModelContent,
 }
 impl<W: StructuredClient> Writing<'_, W> {
@@ -105,9 +105,15 @@ impl<W: StructuredClient> Writing<'_, W> {
         input: &mut String,
         output: WriterOutput<TurnDraft>,
     ) -> Result<Written> {
-        output
-            .value
-            .validate(&scope.context.session.player_character)?;
+        let output = WriterOutput {
+            value: output
+                .value
+                .check(&scope.context.session.player_character)?,
+            usage: output.usage,
+            metrics: output.metrics,
+            input: output.input,
+            context: output.context,
+        };
         let (output, response) =
             extract_native_response(output, self.config.retain_attempt_thought_signatures)?;
         history.push(ModelContent::user_text(std::mem::take(input)));

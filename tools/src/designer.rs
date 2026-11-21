@@ -319,7 +319,7 @@ pub fn validate_designer_output(
         PhaseChecked::Comedy { constraints, .. } => {
             let result: ComedyOpenings = raw.decode()?;
             Ok(
-                serde_json::json!({"valid_indices": valid_comedy_opening_indices(&result, constraints, candidate_count, true)?}),
+                serde_json::json!({"valid_indices": valid_comedy_opening_indices(&result, constraints, candidate_count, true, &input.player_character)?}),
             )
         }
         PhaseChecked::Payoff { constraints, .. } => {

@@ -1,7 +1,10 @@
 //! Boundary-pinned persistence and fork inheritance for advisory options.
-use super::types::{OptionSet, SuggestedOption};
+use super::types::{CheckedOptionSet, OptionSet, SuggestedOption};
 use crate::components::persistence::{Error, Result};
-use nekos_contracts::persistence::{Boundary, Document, Session};
+use nekos_contracts::{
+    persistence::{Boundary, Document, Session},
+    state::Unchecked,
+};
 use nekos_storage::Storage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -12,11 +15,130 @@ pub const OPTIONS_DOCUMENT_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct StoredOptions {
+pub struct StoredOptionsData {
     pub player_character: String,
     pub player_hint: Option<String>,
     pub attempt_id: String,
     pub options: Vec<SuggestedOption>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredChecked {
+    _private: (),
+}
+
+/// Stored advisory options with typestate tracking boundary validation.
+///
+/// ```compile_fail
+/// use nekos::components::options::persistence::CheckedStoredOptions;
+/// fn mutate_checked(stored: &mut CheckedStoredOptions) {
+///     stored.options.clear();
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredOptions<State = Unchecked> {
+    data: StoredOptionsData,
+    _state: State,
+}
+
+pub type CheckedStoredOptions = StoredOptions<StoredChecked>;
+
+impl<'de> Deserialize<'de> for StoredOptions<Unchecked> {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Ok(Self::new(StoredOptionsData::deserialize(deserializer)?))
+    }
+}
+
+impl Serialize for StoredOptions<StoredChecked> {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.data.serialize(serializer)
+    }
+}
+
+impl StoredOptions {
+    pub fn new(data: StoredOptionsData) -> Self {
+        Self {
+            data,
+            _state: Unchecked,
+        }
+    }
+
+    pub fn check(self) -> Result<CheckedStoredOptions> {
+        check_stored_metadata(
+            &self.data.player_character,
+            &self.data.attempt_id,
+            self.data.options.len(),
+        )?;
+        let option_count = self.data.options.len();
+        let option_set =
+            OptionSet::new(self.data.options).check(option_count, &self.data.player_character)?;
+        Ok(StoredOptions {
+            data: StoredOptionsData {
+                player_character: self.data.player_character,
+                player_hint: self.data.player_hint,
+                attempt_id: self.data.attempt_id,
+                options: option_set.into_options(),
+            },
+            _state: StoredChecked { _private: () },
+        })
+    }
+}
+
+impl StoredOptions<StoredChecked> {
+    pub fn from_checked(
+        player_character: String,
+        player_hint: Option<String>,
+        attempt_id: String,
+        option_set: CheckedOptionSet,
+    ) -> Result<Self> {
+        let options = option_set.into_options();
+        check_stored_metadata(&player_character, &attempt_id, options.len())?;
+        Ok(Self {
+            data: StoredOptionsData {
+                player_character,
+                player_hint,
+                attempt_id,
+                options,
+            },
+            _state: StoredChecked { _private: () },
+        })
+    }
+}
+
+impl std::ops::Deref for StoredOptions<StoredChecked> {
+    type Target = StoredOptionsData;
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+fn check_stored_metadata(
+    player_character: &str,
+    attempt_id: &str,
+    option_count: usize,
+) -> Result<()> {
+    if player_character.trim().is_empty() {
+        return Err(Error::InvalidStoredDocument(
+            "stored options player_character must not be empty".into(),
+        ));
+    }
+    if attempt_id.trim().is_empty() {
+        return Err(Error::InvalidStoredDocument(
+            "stored options attempt_id must not be empty".into(),
+        ));
+    }
+    if option_count == 0 {
+        return Err(Error::InvalidStoredDocument(
+            "stored options must contain at least one option".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn boundary_key(boundary: &Boundary) -> String {
@@ -34,7 +156,7 @@ fn fork_key(session_id: &str, head: Option<&str>, player_character: &str) -> Str
         .expect("options fork key is serializable")
 }
 
-fn decode_stored_options(doc: &Document) -> Result<StoredOptions> {
+fn decode_stored_options(doc: &Document) -> Result<CheckedStoredOptions> {
     if doc.kind() != OPTIONS_DOCUMENT_KIND {
         return Err(Error::InvalidStoredDocument(format!(
             "unexpected options document kind {:?}",
@@ -42,40 +164,15 @@ fn decode_stored_options(doc: &Document) -> Result<StoredOptions> {
         )));
     }
     let stored: StoredOptions = doc.decode(OPTIONS_DOCUMENT_VERSION)?;
-    validate_stored_options(&stored)?;
-    Ok(stored)
-}
-
-fn validate_stored_options(stored: &StoredOptions) -> Result<()> {
-    if stored.player_character.trim().is_empty() {
-        return Err(Error::InvalidStoredDocument(
-            "stored options player_character must not be empty".into(),
-        ));
-    }
-    if stored.attempt_id.trim().is_empty() {
-        return Err(Error::InvalidStoredDocument(
-            "stored options attempt_id must not be empty".into(),
-        ));
-    }
-    if stored.options.is_empty() {
-        return Err(Error::InvalidStoredDocument(
-            "stored options must contain at least one option".into(),
-        ));
-    }
-    OptionSet {
-        options: stored.options.clone(),
-    }
-    .validate(stored.options.len(), &stored.player_character)?;
-    Ok(())
+    stored.check()
 }
 
 /// Persist generated options for the exact session boundary and its fork-point lookup key.
 pub async fn save_options(
     storage: &Storage,
     boundary: &Boundary,
-    stored: &StoredOptions,
+    stored: &CheckedStoredOptions,
 ) -> Result<()> {
-    validate_stored_options(stored)?;
     let doc = Document::encode(OPTIONS_DOCUMENT_KIND, OPTIONS_DOCUMENT_VERSION, stored)?;
     let mut entries = BTreeMap::new();
     entries.insert(boundary_key(boundary), doc.clone());
@@ -96,7 +193,7 @@ pub async fn load_options(
     storage: &Storage,
     boundary: &Boundary,
     current_player: &str,
-) -> Result<Option<StoredOptions>> {
+) -> Result<Option<CheckedStoredOptions>> {
     let key = boundary_key(boundary);
     let Some(doc) = storage
         .cached_documents(OPTIONS_NAMESPACE, &[key])
@@ -148,8 +245,13 @@ mod tests {
     };
     use nekos_contracts::{Usage, persistence::CommitBatch};
 
-    fn sample_stored(player: &str, hint: Option<&str>, attempt: &str, line: &str) -> StoredOptions {
-        StoredOptions {
+    fn sample_stored(
+        player: &str,
+        hint: Option<&str>,
+        attempt: &str,
+        line: &str,
+    ) -> CheckedStoredOptions {
+        StoredOptions::new(StoredOptionsData {
             player_character: player.into(),
             player_hint: hint.map(str::to_owned),
             attempt_id: attempt.into(),
@@ -163,7 +265,9 @@ mod tests {
                     note: None,
                 },
             ],
-        }
+        })
+        .check()
+        .unwrap()
     }
 
     async fn commit_turn(

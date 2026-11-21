@@ -16,7 +16,7 @@ pub(super) fn check_boundary(state: &DramaState, ctx: &DramaAdvanceContext<'_>) 
 }
 
 impl DramaState {
-    pub fn validate_appearances(
+    pub(crate) fn validate_appearances(
         &self,
         config: &DramaConfig<ConfigChecked>,
         batches: &[AppearanceBatch],
@@ -104,7 +104,7 @@ fn validate_eligibility(
     Ok(())
 }
 
-pub fn validate_persona(
+pub(crate) fn validate_persona(
     config: &super::DramaConfig<super::ConfigChecked>,
     eligibility: &[super::Eligibility],
     player: &str,
@@ -135,7 +135,7 @@ pub fn validate_persona(
     Ok(())
 }
 
-pub fn validate_required_actors(
+pub(crate) fn validate_required_actors(
     entries: &[super::activity::RequiredActor],
     characters: &[String],
     player: &str,

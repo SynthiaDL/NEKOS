@@ -3,7 +3,6 @@ use super::{
 };
 use crate::components::{planning::PlanningTask, review::AuditId};
 use std::{collections::BTreeMap, path::PathBuf};
-use strum::VariantArray;
 
 use nekos_contracts::state::Unchecked;
 /// Startup settings become readable only after complete validation.
@@ -82,27 +81,31 @@ impl<State> StartupConfig<State> {
             .is_some_and(|planner| planner.enabled(task))
     }
     fn validate_components(&self) -> Result<()> {
-        for task in &self.review.expression_tasks {
-            task.validate_writer(self.draft.model())?;
-        }
-        if let Some(planner) = &self.planner {
-            if planner.relationships.groups.iter().any(|group| {
+        if let Some(planner) = &self.planner
+            && planner.relationships.groups.iter().any(|group| {
                 !planner.characters.contains(&group.counterpart)
                     && group.counterpart != self.player_character
-            }) {
-                return Err(Error::InvalidConfiguration(
-                    "relationship counterpart must be a configured NPC or the player".into(),
-                )
-                .at_field("relationship_characterizations.group_catalog_file"));
-            }
-            for task in &self.review.expression_tasks {
-                task.validate_actors(&planner.characters)?;
-            }
-            self.review
-                .repetition
-                .validate_actors(&planner.characters)?;
+            })
+        {
+            return Err(Error::InvalidConfiguration(
+                "relationship counterpart must be a configured NPC or the player".into(),
+            )
+            .at_field("relationship_characterizations.group_catalog_file"));
         }
-        Ok(())
+        crate::orchestrator::check_component_bindings(
+            self.planner.as_ref(),
+            &self.review,
+            &self.options,
+            self.draft.model(),
+            |task| self.planning.contains_key(&task),
+            self.audits.keys(),
+            |id| self.audits.contains_key(id),
+            self.expression_tasks.keys(),
+            |id| self.expression_tasks.contains_key(id),
+            crate::orchestrator::ExpressionClientPolicy::AllDeclared,
+            true,
+            true,
+        )
     }
 }
 impl<State: StartupValidatedState> StartupConfig<State> {
@@ -193,30 +196,6 @@ impl StartupConfig<Unchecked> {
     }
     pub fn check(self) -> Result<StartupConfig<StartupChecked>> {
         self.validate_components()?;
-        let p = &self;
-        for &task in PlanningTask::VARIANTS {
-            if p.planning_enabled(task) && !self.planning.contains_key(&task) {
-                return Err(Error::InvalidConfiguration(format!(
-                    "missing explicit client for planning.{}",
-                    task.configuration_key()
-                )));
-            }
-        }
-        for a in &p.review.audits {
-            if !self.audits.contains_key(&a.id) {
-                return Err(Error::InvalidConfiguration(format!(
-                    "missing client for audits.{}",
-                    a.id
-                )));
-            }
-        }
-        for id in self.audits.keys() {
-            if !p.review.audits.iter().any(|a| &a.id == id) {
-                return Err(Error::InvalidConfiguration(format!(
-                    "unknown audit client audits.{id}"
-                )));
-            }
-        }
         let check = |field: String, c: &ClientConfig| {
             c.validate(&self.llm_backends)
                 .map_err(|e| e.at_field(field))
@@ -234,18 +213,11 @@ impl StartupConfig<Unchecked> {
         check("verification".into(), &self.verification)?;
         check("revision_continuity".into(), &self.revision_continuity)?;
         for task in &self.review.expression_tasks {
-            let client = self.expression_tasks.get(&task.id).ok_or_else(|| {
-                Error::InvalidConfiguration(format!("missing expression_tasks.{} client", task.id))
-            })?;
             if task.enabled {
-                check(format!("expression_tasks.{}", task.id), client)?;
-            }
-        }
-        for id in self.expression_tasks.keys() {
-            if !self.review.expression_tasks.iter().any(|t| &t.id == id) {
-                return Err(Error::InvalidConfiguration(format!(
-                    "unknown expression_tasks.{id} client"
-                )));
+                check(
+                    format!("expression_tasks.{}", task.id),
+                    &self.expression_tasks[&task.id],
+                )?;
             }
         }
         if self.review.repetition.enabled {

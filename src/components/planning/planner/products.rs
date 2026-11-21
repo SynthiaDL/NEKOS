@@ -296,10 +296,9 @@ mod tests {
             scene_context: String::new(),
             transcript: vec![],
         };
-        let draft = TurnDraft {
-            elapsed_minutes: 2,
-            narrative: "a: hello".into(),
-        };
+        let draft = TurnDraft::new(2, "a: hello".into())
+            .check("player")
+            .unwrap();
         for at in ["2026-10-20T11:59:00Z", "invalid"] {
             assert!(PreparedTurn::new(&context, draft.clone(), Some(plan(at))).is_err());
         }

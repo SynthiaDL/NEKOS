@@ -333,7 +333,7 @@ fn configured_catalog_validates_even_when_disabled_and_rejects_unknown_facet_or_
     let runtime_fixture = crate::common::RuntimeFixture::new();
     let cfg =
         crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let chars = cfg.planner.unwrap().characters;
+    let chars = cfg.planner.unwrap().characters.clone();
     let mut c: nekos::components::planning::drama::DramaConfig =
         cfg.drama_designer.unwrap().into_unchecked();
     assert!(c.clone().check(&chars).is_ok());

@@ -456,7 +456,9 @@ mod history_cases;
 
 #[tokio::test]
 async fn business_migration_preserves_real_options_and_their_fork_visibility() {
-    use nekos::components::options::persistence::{StoredOptions, load_options, save_options};
+    use nekos::components::options::persistence::{
+        StoredOptions, StoredOptionsData, load_options, save_options,
+    };
     use nekos::components::options::types::SuggestedOption;
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("options.db");
@@ -465,7 +467,7 @@ async fn business_migration_preserves_real_options_and_their_fork_visibility() {
         nekos::components::sessions::create_session(&storage, "2026-10-01T12:00:00Z", "嘉祥")
             .await
             .unwrap();
-    let options = StoredOptions {
+    let options = StoredOptions::new(StoredOptionsData {
         player_character: "嘉祥".into(),
         player_hint: Some("厨房".into()),
         attempt_id: "options-attempt".into(),
@@ -473,7 +475,9 @@ async fn business_migration_preserves_real_options_and_their_fork_visibility() {
             input: "嘉祥：早安。".into(),
             note: None,
         }],
-    };
+    })
+    .check()
+    .unwrap();
     save_options(&storage, &session.boundary(), &options)
         .await
         .unwrap();

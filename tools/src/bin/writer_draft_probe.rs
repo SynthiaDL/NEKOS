@@ -162,8 +162,11 @@ async fn main() -> nekos::Result<()> {
                 if record["ok"] != true {
                     continue;
                 }
-                let draft: nekos::components::writing::TurnDraft =
-                    serde::Deserialize::deserialize(&record["value"])?;
+                let draft = serde::Deserialize::deserialize(&record["value"])
+                    .map_err(nekos::Error::from)
+                    .and_then(|d: nekos::components::writing::TurnDraft| {
+                        Ok(d.check(&context.session.player_character)?)
+                    })?;
                 let draft_input =
                     std::fs::read_to_string(dir.join(format!("input-{draft_variant}-{name}.txt")))?;
                 let mut history = history.clone();
@@ -259,9 +262,10 @@ nekos::components::writing::client::WriterOptions { thinking_enabled: thinking }
                 .await;
                 let record = match result {
                     Ok(Ok(o)) => {
-                        let validation = o.value.validate(player);
+                        let raw_value = o.value.clone();
+                        let validation = o.value.check(player);
                         serde_json::json!({"ok":validation.is_ok(),"error":validation.err().map(|e|e.to_string()),
-                            "value":o.value,"usage":o.usage,"duration_ms":o.metrics.duration_ms,
+                            "value":raw_value,"usage":o.usage,"duration_ms":o.metrics.duration_ms,
                             "context":o.context,"model":writer.model_name(),"backend":writer.backend_name()})
                     },
                     Ok(Err(e)) => serde_json::json!({"ok":false,"error":e.to_string()}),

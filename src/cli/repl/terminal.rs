@@ -6,14 +6,14 @@ use super::{
 };
 use nekos::Result;
 use nekos::components::context::TranscriptTurn;
-use nekos::components::options::{OptionSet, StoredOptions, SuggestedOption};
+use nekos::components::options::{CheckedStoredOptions, OptionSet, SuggestedOption};
 use nekos::components::review::types::AuditResult;
 use nekos::components::review::types::VerificationResult;
 use nekos::components::writing::TurnDraft;
 use nekos::orchestrator::DebugConfigInfo;
 use nekos_contracts::Usage;
 use nekos_contracts::backend::BackendConversation;
-use nekos_contracts::persistence::GenerationAttempt;
+use nekos_contracts::persistence::CheckedGenerationAttempt;
 use nekos_contracts::persistence::GenerationStage;
 use rustyline::{
     Editor, Helper,
@@ -556,7 +556,7 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
 
 fn render_debug_options(
     out: &mut impl Write,
-    options: Option<&StoredOptions>,
+    options: Option<&CheckedStoredOptions>,
     json: bool,
 ) -> Result<()> {
     if json {
@@ -586,7 +586,7 @@ fn render_debug_options(
 
 fn render_attempt_row(
     out: &mut impl Write,
-    attempt: &GenerationAttempt,
+    attempt: &CheckedGenerationAttempt,
     stages: &[GenerationStage],
 ) -> Result<()> {
     let usage = stages.iter().map(|s| &s.usage).sum::<Usage>();
@@ -1227,7 +1227,7 @@ pub(super) fn render_planning(
 
 pub(super) fn render_attempt(
     out: &mut impl Write,
-    attempt: &GenerationAttempt,
+    attempt: &CheckedGenerationAttempt,
     stages: &[GenerationStage],
     show_input: bool,
 ) -> Result<()> {

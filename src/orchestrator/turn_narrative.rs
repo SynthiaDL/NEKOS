@@ -11,7 +11,9 @@ use crate::components::review::requirements::{RevisionDecision, RevisionState};
 use crate::components::review::types::VerificationResult;
 use crate::components::writing::client::WriterOutput;
 use crate::components::writing::config::CheckedWritingConfig;
-use crate::components::writing::{RevisionInput, TurnDraft, Writing, WritingInput, WritingSession};
+use crate::components::writing::{
+    CheckedTurnDraft, RevisionInput, Writing, WritingInput, WritingSession,
+};
 use nekos_inference::types::{ModelContent, ModelMetrics, StructuredClient};
 use nekos_storage::Storage;
 
@@ -70,15 +72,15 @@ mod audit;
 use audit::Audited;
 
 struct Drafted {
-    output: WriterOutput<TurnDraft>,
+    output: WriterOutput<CheckedTurnDraft>,
     response: ModelContent,
     session: WritingSession,
 }
 
 struct RevisionCheckInput<'a> {
     round: usize,
-    original: &'a TurnDraft,
-    candidate: &'a TurnDraft,
+    original: &'a CheckedTurnDraft,
+    candidate: &'a CheckedTurnDraft,
     state: &'a RevisionState,
 }
 
@@ -322,7 +324,7 @@ pub(super) struct TurnNarrative {
     pub(super) plan: Option<PlannedWorld>,
     pub(super) writer_model: String,
     pub(super) proposal_rejections: Vec<crate::components::planning::RejectionRecord>,
-    pub(super) draft: crate::components::writing::TurnDraft,
+    pub(super) draft: CheckedTurnDraft,
     pub(super) response: ModelContent,
     pub(super) expression_labels: Vec<crate::components::expression_tasks::CandidateCache>,
 }
@@ -331,7 +333,7 @@ fn log_writer_completion(
     stage: &str,
     attempt_id: &str,
     revision_round: Option<usize>,
-    output: &WriterOutput<crate::components::writing::TurnDraft>,
+    output: &WriterOutput<CheckedTurnDraft>,
 ) {
     tracing::info!(
         attempt_id,

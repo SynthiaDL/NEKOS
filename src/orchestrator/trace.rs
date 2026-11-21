@@ -156,7 +156,7 @@ mod tests {
     use super::AttemptTrace;
     use crate::components::sessions;
 
-    use nekos_contracts::{Usage, persistence::GenerationAttempt};
+    use nekos_contracts::{Usage, persistence::CheckedGenerationAttempt};
     use nekos_inference::types::{ModelMetrics, ModelOutput};
     use nekos_storage::Storage;
 
@@ -165,17 +165,13 @@ mod tests {
             .await
             .unwrap();
         storage
-            .start_attempt(GenerationAttempt {
-                id: id.into(),
-                session_id: session.id,
-                request_id: "request".into(),
-                parent_turn_id: None,
-                kind: nekos_contracts::persistence::AttemptKind::Turn,
-                status: nekos_contracts::persistence::AttemptStatus::Running,
-                linked_turn_id: None,
-                created_at: 0,
-                finished_at: None,
-            })
+            .start_attempt(CheckedGenerationAttempt::running(
+                id.into(),
+                session.id,
+                "request".into(),
+                None,
+                nekos_contracts::persistence::AttemptKind::Turn,
+            ))
             .await
             .unwrap();
     }

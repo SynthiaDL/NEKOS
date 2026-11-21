@@ -1,6 +1,6 @@
 //! Writer draft and revision input rendering.
 use crate::components::context::StoryContext;
-use crate::components::writing::TurnDraft;
+use crate::components::writing::CheckedTurnDraft;
 use std::fmt::Write as _;
 pub fn render_writer_turn_input(context: &StoryContext, user_input: &str) -> String {
     format!(
@@ -11,7 +11,7 @@ pub fn render_writer_turn_input(context: &StoryContext, user_input: &str) -> Str
 
 pub fn append_writer_revision_section(
     output: &mut String,
-    draft: &TurnDraft,
+    draft: &CheckedTurnDraft,
     instructions: &str,
 ) {
     let draft = draft.to_prompt_json();
@@ -24,7 +24,7 @@ pub fn append_writer_revision_section(
 pub fn writer_revision_input(
     context: &StoryContext,
     user_input: &str,
-    draft: &TurnDraft,
+    draft: &CheckedTurnDraft,
     instructions: &str,
 ) -> String {
     let mut output = render_writer_turn_input(context, user_input);
@@ -104,10 +104,9 @@ mod tests {
 
     #[test]
     fn revision_contract_preserves_candidate_and_repair_without_clock_ownership() {
-        let draft = TurnDraft {
-            elapsed_minutes: 9,
-            narrative: "时雨：合照很好看！".into(),
-        };
+        let draft = crate::components::writing::TurnDraft::new(9, "时雨：合照很好看！".into())
+            .check("嘉祥")
+            .unwrap();
         let request = writer_revision_input(
             &context(),
             "嘉祥：看看照片。",

@@ -2,7 +2,7 @@
 use super::command::{DramaAction, PlanningAction};
 use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
-use nekos::components::options::StoredOptions;
+use nekos::components::options::CheckedStoredOptions;
 use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::scenes::SceneFile;
@@ -10,7 +10,7 @@ use nekos::components::turns::CompletedTurn;
 use nekos::orchestrator::DebugConfigInfo;
 use nekos_contracts::backend::BackendConversation;
 use nekos_contracts::persistence::{
-    ForkOrigin, GenerationAttempt, GenerationStage, Scene, Session,
+    CheckedGenerationAttempt, ForkOrigin, GenerationStage, Scene, Session,
 };
 use std::path::PathBuf;
 
@@ -35,7 +35,7 @@ pub(super) struct SessionEcho {
     pub fork_origin: Option<ForkOrigin>,
     pub scene_title: Option<String>,
     pub latest_turn: Option<Box<LatestTurnEcho>>,
-    pub options: Option<StoredOptions>,
+    pub options: Option<CheckedStoredOptions>,
 }
 
 #[derive(Debug, Clone)]
@@ -92,7 +92,7 @@ pub(super) enum Event {
     Config(Box<DebugConfigInfo>),
     Lanes(Vec<BackendConversation>),
     DebugOptions {
-        options: Option<StoredOptions>,
+        options: Option<CheckedStoredOptions>,
         json: bool,
     },
     Planning {
@@ -113,14 +113,14 @@ pub(super) enum Event {
     },
     Attempts {
         total: usize,
-        rows: Vec<(GenerationAttempt, Vec<GenerationStage>)>,
+        rows: Vec<(CheckedGenerationAttempt, Vec<GenerationStage>)>,
     },
     Attempt {
-        attempt: GenerationAttempt,
+        attempt: CheckedGenerationAttempt,
         stages: Vec<GenerationStage>,
         show_input: bool,
     },
-    Options(StoredOptions),
+    Options(CheckedStoredOptions),
     OptionChosen {
         index: usize,
         input: String,

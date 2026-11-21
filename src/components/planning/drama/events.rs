@@ -34,7 +34,7 @@ pub struct FacetComedyConfig {
     pub probability: f64,
 }
 impl FacetComedyConfig {
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if !self.probability.is_finite() || !(0.0..=1.0).contains(&self.probability) {
             return Err(invalid(
                 "facet_comedy.probability must be finite and in [0, 1]",
@@ -55,7 +55,7 @@ pub struct ReactiveComedyConfig {
     pub instructions: String,
 }
 impl ReactiveComedyConfig {
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if !self.probability.is_finite() || !(0.0..=1.0).contains(&self.probability) {
             return Err(invalid(
                 "reactive_comedy.probability must be finite and in [0, 1]",
@@ -82,7 +82,7 @@ pub struct ComedyEscalationConfig {
     pub instructions: String,
 }
 impl ComedyEscalationConfig {
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.soft_beats < 2 {
             return Err(invalid("comedy_escalation.soft_beats must be >= 2"));
         }
@@ -116,7 +116,7 @@ pub struct EnvironmentConfig {
     pub instructions: String,
 }
 impl EnvironmentConfig {
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if !self.entry_probability.is_finite() || !(0.0..=1.0).contains(&self.entry_probability) {
             return Err(invalid(
                 "environment.entry_probability must be finite and in [0, 1]",
@@ -183,7 +183,7 @@ pub struct WishConfig {
     pub partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
 }
 impl WishConfig {
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.target_pool_size == 0 {
             return Err(invalid("wish.target_pool_size must be >= 1"));
         }
@@ -374,16 +374,8 @@ pub struct Opening {
     pub unresolved: String,
 }
 impl Opening {
-    pub fn validate(&self, foreground: &[String], required: &[String]) -> bool {
-        self.validate_payoff(foreground)
-            && self.selection_actors.iter().all(|a| required.contains(a))
-            && required
-                .iter()
-                .all(|a| self.selection_actors.contains(a) && self.actors.contains(a))
-    }
-
     /// A payoff has no newly drawn facets; selection actors identify its initiators.
-    pub fn validate_payoff(&self, foreground: &[String]) -> bool {
+    pub(crate) fn validate_payoff(&self, foreground: &[String]) -> bool {
         !self.beginning.trim().is_empty()
             && !self.unresolved.trim().is_empty()
             && !self.actors.is_empty()
@@ -497,7 +489,7 @@ impl ComedyOpening {
             && crate::components::has_unique_elements(&self.actors)
     }
 
-    pub fn validate(&self, foreground: &[String], required: &[String]) -> bool {
+    pub(crate) fn validate(&self, foreground: &[String], required: &[String]) -> bool {
         self.validate_core(foreground)
             && self
                 .selection_actors
@@ -509,7 +501,7 @@ impl ComedyOpening {
             && crate::components::has_unique_elements(&self.selection_actors)
     }
 
-    pub fn validate_standalone(&self, foreground: &[String], player: &str) -> bool {
+    pub(crate) fn validate_standalone(&self, foreground: &[String], player: &str) -> bool {
         self.validate_core(foreground)
             && self.selection_actors.is_empty()
             && self.actors.iter().any(|a| a != player)
@@ -964,7 +956,7 @@ impl ComedyReview {
     pub fn requires_revision(&self) -> bool {
         !self.issues.is_empty()
     }
-    pub fn validate(&self) -> Result<()> {
+    fn validate(&self) -> Result<()> {
         if self.issues.iter().any(|i| {
             i.actor.trim().is_empty()
                 || i.issue.trim().is_empty()
@@ -2403,5 +2395,29 @@ mod wire_tests {
 
         let raw = serde_json::to_string(&ps).unwrap();
         assert_eq!(PlanningState::decode(&raw).unwrap(), ps);
+    }
+
+    #[test]
+    fn payoff_accepts_tea_care_initiator_without_a_facet_draw_and_checks_participants() {
+        let foreground = vec!["红豆".into(), "嘉祥".into()];
+        let mut opening = Opening {
+            beginning: "红豆拿起煎茶壶，询问嘉祥要不要续杯。".into(),
+            new_details: vec![],
+            actors: foreground.clone(),
+            selection_actors: vec!["红豆".into()],
+            unresolved: "嘉祥是否需要续茶".into(),
+        };
+        assert!(opening.validate_payoff(&foreground));
+        opening.selection_actors.push("红豆".into());
+        assert!(!opening.validate_payoff(&foreground));
+        opening.selection_actors = vec!["时雨".into()];
+        assert!(!opening.validate_payoff(&foreground));
+        opening.actors.push("时雨".into());
+        assert!(!opening.validate_payoff(&foreground));
+        opening.actors = foreground.clone();
+        opening.selection_actors.clear();
+        assert!(opening.validate_payoff(&foreground));
+        opening.unresolved.clear();
+        assert!(!opening.validate_payoff(&foreground));
     }
 }

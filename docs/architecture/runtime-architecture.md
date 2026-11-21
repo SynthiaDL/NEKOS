@@ -99,15 +99,17 @@ Options 是独立的按需辅助组件，由 workflow 调度并记录只读生�
 
 | 边界 | 状态转换与保留内容 |
 | --- | --- |
-| Drama 与 Planning 配置 | `DramaConfig<Unchecked> → DramaConfig<ConfigChecked>` 固定已检查名册；`CheckedPlanningConfig` 同时固定规划名册、窗口、指令及可选 Drama 配对 |
-| Writing、Review 与 workflow 配置 | 各自原始配置转为不可变 `Checked*Config`，Review 保留由显式任务确定的唯一 Continuity 绑定 |
+| Drama 与 Planning 配置 | `DramaConfig<Unchecked> → DramaConfig<ConfigChecked>` 固定已检查名册；`PlanningConfig<Unchecked> → PlanningConfig<ConfigChecked>`（别名 `CheckedPlanningConfig`）同时固定规划名册、窗口、指令及可选 Drama 配对 |
+| Writing、Review、Options 与 workflow 配置 | `WritingConfig`、`ReviewConfig`、`OptionsConfig`、`WorkflowConfig` 统一经 `<Unchecked> → <ConfigChecked>` 转为不可变已检查状态（别名 `Checked*Config`），Review 保留由显式任务确定的唯一 Continuity 绑定，表达任务经 `TaskConfig<Unchecked> → TaskConfig<TaskChecked>` 一次性校验后进入 Review 与运行期 |
 | 规划识别 | `Background`、`Recognition` 的已检查状态保留背景预览、appearance/activity/creative 更新、必需角色集合与规范化方向 review |
 | 世界推进 | `WorldUpdate<UpdatePending> → WorldUpdate<UpdateReady> → apply`；单项识别的已检查结果在聚合内构造私有 `PreparedAdvance`，绑定快照与推进上下文 |
 | 选角后人物特质 | `DrawVerdicts<Unchecked> → DrawVerdicts<DrawChecked>`，保留实际候选检查与规划边界标识 |
 | 审校反馈 | `ReviewResult<T, Unchecked> → ReviewResult<T, FeedbackChecked>`，携带 `Rejections<RejectionsChecked>`；proposal 引用在目录边界解析一次 |
-| 配置装配 | `StartupConfig<Unchecked> → StartupConfig<StartupChecked> → StartupConfig<StartupReady>`；完整不可变配置保存绑定状态，`PreparedBinding` 不重复完整配置；独立客户端通过 `prepare_client` 一次完成检查与准备 |
+| 正文草稿与审校 | `TurnDraft<Unchecked> → TurnDraft<DraftChecked>`（别名 `CheckedTurnDraft`）在 Writer 接受边界一次性校验非空与玩家越界；审校、终验、`PreparedTurn` 与持久化写入仅接收已检查草稿 |
+| 建议选项与存储 | `OptionSet<Unchecked> → OptionSet<OptionsChecked>` 在生成边界一次性校验并归一化；`StoredOptions<Unchecked> → StoredOptions<StoredChecked>` 区分读库边界校验与写入信任，写库接口仅接收已检查值 |
+| 配置装配 | `StartupConfig<Unchecked> → StartupConfig<StartupChecked> → StartupConfig<StartupReady>`、`OrchestratorAssembly<..., Unchecked> → OrchestratorAssembly<..., AssemblyChecked>` 共用跨组件名册与客户端绑定校验；完整不可变配置保存绑定状态，`PreparedBinding` 不重复完整配置；独立客户端通过 `prepare_client` 一次完成检查与准备 |
 | 通用调用与输出 | `Invocation<Unchecked> → Invocation<OptionsChecked>` 固定有效选项；`SchemaValue<Unchecked> → SchemaValue<SchemaChecked>` 保留所检查 schema，解码不重验 |
-| 持久化与场景 | `Document<Unchecked> → Document<DocumentChecked>`、`SceneFile<Unchecked> → SceneFile<SceneChecked>`，存储写入与 Scenes 导入仅接收已检查值 |
+| 持久化与场景 | `Document<Unchecked> → Document<DocumentChecked>`、`SceneFile<Unchecked> → SceneFile<SceneChecked>`、`GenerationAttempt<Unchecked> → GenerationAttempt<AttemptChecked>`，存储写入与 Scenes 导入仅接收已检查值 |
 
 启动配置、客户端设置与准备结果、场景、文档及隔离 Designer 输入均直接持有私有字段，需要批量 getter 的边界使用 `accessory::Accessors` 配合封闭状态约束控制访问。`ClientConfig` 允许读写，读取不代表校验通过；`PreparedClient` 不可原地修改，不持有或借用整份后端配置。
 

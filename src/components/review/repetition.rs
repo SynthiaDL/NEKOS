@@ -6,7 +6,7 @@ use crate::{
         error::Error as ComponentError,
         planning::RepetitionView,
         prompt::render_player_character,
-        writing::TurnDraft,
+        writing::CheckedTurnDraft,
     },
 };
 use nekos_inference::{
@@ -53,17 +53,6 @@ impl RepetitionConfig {
         }
         Ok(())
     }
-    pub fn validate_actors(&self, characters: &[String]) -> crate::config::Result<()> {
-        let roster: BTreeSet<&str> = characters.iter().map(String::as_str).collect();
-        for actor in &self.actors {
-            if !roster.contains(actor.as_str()) {
-                return Err(crate::config::Error::InvalidConfiguration(format!(
-                    "repetition.actors contains unknown character {actor}"
-                )));
-            }
-        }
-        Ok(())
-    }
     pub(crate) fn is_active_for(&self, player_character: &str) -> bool {
         let player = player_character.trim();
         self.enabled && self.actors.iter().any(|actor| actor.as_str() != player)
@@ -73,7 +62,7 @@ impl RepetitionConfig {
 pub struct RepetitionInput<'a> {
     pub context: &'a StoryContext,
     pub user_input: &'a str,
-    pub draft: &'a TurnDraft,
+    pub draft: &'a CheckedTurnDraft,
     pub planner_context: Option<RepetitionView<'a>>,
     pub attempt_id: &'a str,
     pub request_id: &'a str,
@@ -391,7 +380,7 @@ impl RepetitionCheck {
         config: &RepetitionConfig,
         turn: &TurnContext<'_>,
         world_context: &super::feedback::ReviewWorldContext,
-        draft: &TurnDraft,
+        draft: &CheckedTurnDraft,
     ) -> Result<Option<Self>> {
         if !config.is_active_for(&turn.context.session.player_character) {
             return Ok(None);
@@ -466,10 +455,12 @@ mod tests {
             &RepetitionInput {
                 context,
                 user_input: "current input",
-                draft: &TurnDraft {
-                    elapsed_minutes: 99,
-                    narrative: "npc repeats the extra comment".into(),
-                },
+                draft: &crate::components::writing::TurnDraft::new(
+                    99,
+                    "npc repeats the extra comment".into(),
+                )
+                .check("player")
+                .unwrap(),
                 planner_context: None,
                 attempt_id: "attempt",
                 request_id: "request",
@@ -666,10 +657,12 @@ mod tests {
             &RepetitionInput {
                 context: &context,
                 user_input: "current input",
-                draft: &TurnDraft {
-                    elapsed_minutes: 99,
-                    narrative: "npc repeats the extra comment".into(),
-                },
+                draft: &crate::components::writing::TurnDraft::new(
+                    99,
+                    "npc repeats the extra comment".into(),
+                )
+                .check("player")
+                .unwrap(),
                 planner_context: Some(RepetitionView {
                     writing: WritingView {
                         current_time: &context.current_time,
@@ -719,14 +712,9 @@ mod tests {
         );
     }
     #[test]
-    fn runtime_player_character_is_excluded_from_repetition_actors_and_roster_is_validated() {
+    fn runtime_player_character_is_excluded_from_repetition_actors() {
         let mut cfg = config();
         cfg.actors = vec!["npc".into(), "player".into()];
-        assert!(
-            cfg.validate_actors(&["npc".into(), "player".into()])
-                .is_ok()
-        );
-        assert!(cfg.validate_actors(&["npc".into()]).is_err());
 
         let context = context();
         let request = prepare(
@@ -734,10 +722,12 @@ mod tests {
             &RepetitionInput {
                 context: &context,
                 user_input: "current input",
-                draft: &TurnDraft {
-                    elapsed_minutes: 99,
-                    narrative: "player and npc repeat the extra comment".into(),
-                },
+                draft: &crate::components::writing::TurnDraft::new(
+                    99,
+                    "player and npc repeat the extra comment".into(),
+                )
+                .check("player")
+                .unwrap(),
                 planner_context: None,
                 attempt_id: "attempt",
                 request_id: "request",

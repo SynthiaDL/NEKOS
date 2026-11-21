@@ -3,19 +3,44 @@ pub mod file;
 pub use super::repetition::RepetitionConfig;
 use super::{AuditId, client::AuditTask};
 use crate::{
-    components::{context::HistorySelection, expression_tasks::config::TaskConfig},
+    components::{
+        context::HistorySelection,
+        expression_tasks::config::{TaskChecked, TaskConfig},
+    },
     config::{Error, Result},
 };
 
+use nekos_contracts::state::Unchecked;
 use serde::Deserialize;
 #[derive(Debug, Clone)]
-pub struct ReviewConfig {
+pub struct ReviewConfigData {
     pub repetition: super::repetition::RepetitionConfig,
-    pub expression_tasks: Vec<TaskConfig>,
+    pub expression_tasks: Vec<TaskConfig<TaskChecked>>,
     pub audits: Vec<AuditConfig>,
     pub verification: VerificationConfig,
     pub revision_continuity: SingleReviewConfig,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfigChecked {
+    continuity_index: usize,
+}
+
+/// Review policy with typestate tracking validation and unique continuity task binding.
+///
+/// ```compile_fail
+/// use nekos::components::review::config::CheckedReviewConfig;
+/// fn change_checked(config: &mut CheckedReviewConfig) {
+///     config.audits.clear();
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct ReviewConfig<State = Unchecked> {
+    data: ReviewConfigData,
+    state: State,
+}
+
+pub type CheckedReviewConfig = ReviewConfig<ConfigChecked>;
 #[derive(Debug, Clone, Copy, serde::Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditWorldMode {
@@ -46,8 +71,16 @@ pub struct SingleReviewConfig {
 }
 pub type VerificationConfig = SingleReviewConfig;
 impl ReviewConfig {
+    pub fn new(data: ReviewConfigData) -> Self {
+        Self {
+            data,
+            state: Unchecked,
+        }
+    }
+
     fn validate(&self) -> Result<usize> {
         let mut continuity = self
+            .data
             .audits
             .iter()
             .enumerate()
@@ -61,7 +94,7 @@ impl ReviewConfig {
             ));
         }
         let mut ids = std::collections::BTreeSet::new();
-        for a in &self.audits {
+        for a in &self.data.audits {
             if a.instructions.trim().is_empty() || !a.history.is_valid() {
                 return Err(Error::InvalidConfiguration(
                     "audit requires instructions and positive history_window".into(),
@@ -80,10 +113,9 @@ impl ReviewConfig {
                 )));
             }
         }
-        self.repetition.validate()?;
+        self.data.repetition.validate()?;
         let mut task_ids = std::collections::BTreeSet::new();
-        for task in &self.expression_tasks {
-            task.validate()?;
+        for task in &self.data.expression_tasks {
             if !task_ids.insert(&task.id) {
                 return Err(Error::InvalidConfiguration(format!(
                     "duplicate expression task {}",
@@ -91,7 +123,7 @@ impl ReviewConfig {
                 )));
             }
         }
-        for stage in [&self.verification, &self.revision_continuity] {
+        for stage in [&self.data.verification, &self.data.revision_continuity] {
             if stage.instructions.trim().is_empty() || !stage.history.is_valid() {
                 return Err(Error::InvalidConfiguration(
                     "review functions require instructions and positive windows".into(),
@@ -100,45 +132,48 @@ impl ReviewConfig {
         }
         Ok(continuity_index)
     }
-}
 
-/// Review policy with a unique continuity task bound during validation.
-///
-/// ```compile_fail
-/// use nekos::components::review::config::CheckedReviewConfig;
-/// fn change_checked(config: &mut CheckedReviewConfig) {
-///     config.audits.clear();
-/// }
-/// ```
-#[derive(Debug, Clone)]
-pub struct CheckedReviewConfig {
-    config: ReviewConfig,
-    continuity_index: usize,
-}
-impl ReviewConfig {
     pub fn check(self) -> Result<CheckedReviewConfig> {
         let continuity_index = self.validate()?;
-        Ok(CheckedReviewConfig {
-            config: self,
-            continuity_index,
+        Ok(ReviewConfig {
+            data: self.data,
+            state: ConfigChecked { continuity_index },
         })
     }
 }
-impl std::ops::Deref for CheckedReviewConfig {
-    type Target = ReviewConfig;
+
+impl std::ops::Deref for ReviewConfig {
+    type Target = ReviewConfigData;
     fn deref(&self) -> &Self::Target {
-        &self.config
+        &self.data
     }
 }
-impl CheckedReviewConfig {
+
+impl std::ops::DerefMut for ReviewConfig {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.data
+    }
+}
+
+impl std::ops::Deref for ReviewConfig<ConfigChecked> {
+    type Target = ReviewConfigData;
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+impl ReviewConfig<ConfigChecked> {
     pub fn continuity(&self) -> &AuditConfig {
-        &self.config.audits[self.continuity_index]
+        &self.data.audits[self.state.continuity_index]
     }
     pub fn continuity_index(&self) -> usize {
-        self.continuity_index
+        self.state.continuity_index
     }
     pub fn into_unchecked(self) -> ReviewConfig {
-        self.config
+        ReviewConfig {
+            data: self.data,
+            state: Unchecked,
+        }
     }
 }
 

@@ -36,7 +36,7 @@ struct RecordedExpressions {
 impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     async fn expression_task(
         &self,
-        task: &expression_tasks::config::TaskConfig,
+        task: &expression_tasks::config::TaskConfig<expression_tasks::config::TaskChecked>,
         scope: &NarrativeTurn<'_>,
         world_context: &ReviewWorldContext,
         draft: &Drafted,
@@ -178,7 +178,10 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     }
     async fn record_expression_results(
         &self,
-        expressions: Vec<(&expression_tasks::config::TaskConfig, TaskRun)>,
+        expressions: Vec<(
+            &expression_tasks::config::TaskConfig<expression_tasks::config::TaskChecked>,
+            TaskRun,
+        )>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<RecordedExpressions> {
         let mut candidate_labels = vec![];

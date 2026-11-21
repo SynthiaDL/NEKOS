@@ -9,7 +9,7 @@ use serde_json::json;
 use std::fmt::Write as _;
 
 use crate::components::context::StoryContext;
-use crate::components::writing::TurnDraft;
+use crate::components::writing::CheckedTurnDraft;
 
 pub fn review_context_input(
     context: &StoryContext,
@@ -32,7 +32,7 @@ pub fn review_shared_input(
     context: &StoryContext,
     after: usize,
     user_input: &str,
-    draft: &TurnDraft,
+    draft: &CheckedTurnDraft,
     world: &str,
 ) -> String {
     let mut output = String::from("## 缓存锚点后的对话记录\n");
@@ -45,7 +45,7 @@ pub fn review_shared_input(
 pub fn review_candidate_input(
     context: &StoryContext,
     user_input: &str,
-    draft: &TurnDraft,
+    draft: &CheckedTurnDraft,
 ) -> String {
     let mut output = String::new();
     let draft = draft.to_prompt_json();
@@ -66,9 +66,9 @@ pub fn verification_repair_instructions(original: &str, review: &str) -> String 
 
 pub fn verification_input(
     repair_instructions: &str,
-    original: &TurnDraft,
-    previous: &TurnDraft,
-    revised: &TurnDraft,
+    original: &CheckedTurnDraft,
+    previous: &CheckedTurnDraft,
+    revised: &CheckedTurnDraft,
 ) -> String {
     let original = original.to_prompt_json();
     let previous = previous.to_prompt_json();
@@ -168,18 +168,21 @@ mod tests {
 
     #[test]
     fn verification_compares_original_previous_and_revised_drafts() {
-        let original = TurnDraft {
-            elapsed_minutes: 1,
-            narrative: "时雨：时雨和哥哥的单人合照也像画一样呢！".into(),
-        };
-        let previous = TurnDraft {
-            elapsed_minutes: 2,
-            narrative: "时雨去玄关拿回手机。时雨：时雨和哥哥的单人合照也像画一样呢！".into(),
-        };
-        let revised = TurnDraft {
-            elapsed_minutes: 2,
-            narrative: "时雨去玄关拿回手机。时雨：大家都拍得特别可爱呢！".into(),
-        };
+        let original = TurnDraft::new(1, "时雨：时雨和哥哥的单人合照也像画一样呢！".into())
+            .check("嘉祥")
+            .unwrap();
+        let previous = TurnDraft::new(
+            2,
+            "时雨去玄关拿回手机。时雨：时雨和哥哥的单人合照也像画一样呢！".into(),
+        )
+        .check("嘉祥")
+        .unwrap();
+        let revised = TurnDraft::new(
+            2,
+            "时雨去玄关拿回手机。时雨：大家都拍得特别可爱呢！".into(),
+        )
+        .check("嘉祥")
+        .unwrap();
 
         let input = verification_input("只修复手机位置。", &original, &previous, &revised);
 
@@ -195,10 +198,9 @@ mod tests {
     #[test]
     fn repair_contract_is_present_once_in_initial_and_followup_requests() {
         let context = context();
-        let draft = TurnDraft {
-            elapsed_minutes: 1,
-            narrative: "时雨：合照很好看！".into(),
-        };
+        let draft = TurnDraft::new(1, "时雨：合照很好看！".into())
+            .check("嘉祥")
+            .unwrap();
         let audit = AuditResult {
             proposal_rejections: Vec::new(),
 
@@ -251,10 +253,9 @@ mod tests {
             &context,
             1,
             "嘉祥：午饭吃什么？",
-            &TurnDraft {
-                elapsed_minutes: 1,
-                narrative: "巧克力：蛋糕！".into(),
-            },
+            &TurnDraft::new(1, "巧克力：蛋糕！".into())
+                .check("嘉祥")
+                .unwrap(),
             "\n\n## 世界状态\n{}",
         );
         assert!(prefix.contains("嘉祥：我回来了。"));
@@ -276,10 +277,9 @@ mod tests {
         let candidate = review_candidate_input(
             &context,
             "嘉祥：午饭吃什么？",
-            &TurnDraft {
-                elapsed_minutes: 1,
-                narrative: "巧克力：蛋糕！".into(),
-            },
+            &TurnDraft::new(1, "巧克力：蛋糕！".into())
+                .check("嘉祥")
+                .unwrap(),
         );
 
         assert!(!recent.contains("更早的记录"));

@@ -219,12 +219,12 @@ fn planner(
         })?;
         loaded.insert(task, instructions(base, files)?);
     }
-    let config = PlanningConfig {
+    let config = PlanningConfig::from_data(super::PlanningConfigData {
         instructions: loaded,
         characters: raw.characters,
         input_windows: raw.input_windows,
         relationships,
-    };
+    });
     Ok(Some(config))
 }
 fn checked_drama(
@@ -238,14 +238,15 @@ fn checked_drama(
         >,
     >,
 > {
-    if !raw.characterization_preference_probability.is_finite()
-        || !(0.0..=1.0).contains(&raw.characterization_preference_probability)
-    {
-        return Err(Error::InvalidConfiguration(
-            "characterization_preference_probability must be finite and within [0.0, 1.0]".into(),
-        ));
-    }
     if !raw.enabled {
+        if !raw.characterization_preference_probability.is_finite()
+            || !(0.0..=1.0).contains(&raw.characterization_preference_probability)
+        {
+            return Err(Error::InvalidConfiguration(
+                "characterization_preference_probability must be finite and within [0.0, 1.0]"
+                    .into(),
+            ));
+        }
         return Ok(None);
     }
     let planner = planner
@@ -377,62 +378,62 @@ fn reactive_comedy(
     base: &Path,
     r: &RawReactiveComedy,
 ) -> Result<crate::components::planning::drama::events::ReactiveComedyConfig> {
-    let config = crate::components::planning::drama::events::ReactiveComedyConfig {
-        enabled: r.enabled,
-        probability: r.probability,
-        candidate_count: r.candidate_count,
-        recent_events: r.recent_events,
-        history_window: r.history_window,
-        timeout_seconds: r.timeout_seconds,
-        instructions: instructions(base, &r.instructions_files)?,
-    };
-    config.validate()?;
-    Ok(config)
+    Ok(
+        crate::components::planning::drama::events::ReactiveComedyConfig {
+            enabled: r.enabled,
+            probability: r.probability,
+            candidate_count: r.candidate_count,
+            recent_events: r.recent_events,
+            history_window: r.history_window,
+            timeout_seconds: r.timeout_seconds,
+            instructions: instructions(base, &r.instructions_files)?,
+        },
+    )
 }
 fn comedy_escalation(
     base: &Path,
     r: &RawComedyEscalation,
 ) -> Result<crate::components::planning::drama::events::ComedyEscalationConfig> {
-    let config = crate::components::planning::drama::events::ComedyEscalationConfig {
-        enabled: r.enabled,
-        soft_beats: r.soft_beats,
-        hard_max_beats: r.hard_max_beats,
-        recent_events: r.recent_events,
-        history_window: r.history_window,
-        timeout_seconds: r.timeout_seconds,
-        instructions: instructions(base, &r.instructions_files)?,
-    };
-    config.validate()?;
-    Ok(config)
+    Ok(
+        crate::components::planning::drama::events::ComedyEscalationConfig {
+            enabled: r.enabled,
+            soft_beats: r.soft_beats,
+            hard_max_beats: r.hard_max_beats,
+            recent_events: r.recent_events,
+            history_window: r.history_window,
+            timeout_seconds: r.timeout_seconds,
+            instructions: instructions(base, &r.instructions_files)?,
+        },
+    )
 }
 fn environment(
     base: &Path,
     r: &RawEnvironment,
 ) -> Result<crate::components::planning::drama::events::EnvironmentConfig> {
-    let config = crate::components::planning::drama::events::EnvironmentConfig {
-        enabled: r.enabled,
-        entry_probability: r.entry_probability,
-        offbeat_probability: r.offbeat_probability,
-        turn_pressure: r.turn_pressure,
-        minute_cap: r.minute_cap,
-        minutes_per_pressure: r.minutes_per_pressure,
-        probability_divisor: r.probability_divisor,
-        cooldown_turns: r.cooldown_turns,
-        dedup_window: r.dedup_window,
-        candidate_count: r.candidate_count,
-        recent_events: r.recent_events,
-        history_window: r.history_window,
-        timeout_seconds: r.timeout_seconds,
-        instructions: instructions(base, &r.instructions_files)?,
-    };
-    config.validate()?;
-    Ok(config)
+    Ok(
+        crate::components::planning::drama::events::EnvironmentConfig {
+            enabled: r.enabled,
+            entry_probability: r.entry_probability,
+            offbeat_probability: r.offbeat_probability,
+            turn_pressure: r.turn_pressure,
+            minute_cap: r.minute_cap,
+            minutes_per_pressure: r.minutes_per_pressure,
+            probability_divisor: r.probability_divisor,
+            cooldown_turns: r.cooldown_turns,
+            dedup_window: r.dedup_window,
+            candidate_count: r.candidate_count,
+            recent_events: r.recent_events,
+            history_window: r.history_window,
+            timeout_seconds: r.timeout_seconds,
+            instructions: instructions(base, &r.instructions_files)?,
+        },
+    )
 }
 fn wish(
     base: &Path,
     r: &RawWish,
 ) -> Result<crate::components::planning::drama::events::WishConfig> {
-    let config = crate::components::planning::drama::events::WishConfig {
+    Ok(crate::components::planning::drama::events::WishConfig {
         enabled: r.enabled,
         target_pool_size: r.target_pool_size,
         max_dormant_wishes: r.max_dormant_wishes,
@@ -450,15 +451,12 @@ fn wish(
         timeout_seconds: r.timeout_seconds,
         instructions: instructions(base, &r.instructions_files)?,
         partner_selection: r.partner_selection.clone(),
-    };
-    config.validate()?;
-    Ok(config)
+    })
 }
 fn designer(
     base: &Path,
     r: &RawDesigner,
 ) -> Result<crate::components::planning::drama::events::CreativePlanningConfig> {
-    r.facet_comedy.validate()?;
     Ok(
         crate::components::planning::drama::events::CreativePlanningConfig {
             comedy_review_enabled: r.comedy_review_enabled,

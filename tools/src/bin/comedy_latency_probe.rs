@@ -128,7 +128,7 @@ async fn main() -> nekos::Result<()> {
                     Ok(result) => {
                         let constraints = case.input.opening_constraints()?;
                         let validation = nekos::components::planning::designer::valid_comedy_opening_indices(
-                            &result.value, constraints, count, true);
+                            &result.value, constraints, count, true, case.input.player_character());
                         artifact["ok"] = true.into();
                         artifact["count_matches"] = (result.value.candidates.len() <= count).into();
                         artifact["valid_indices"] = match validation {

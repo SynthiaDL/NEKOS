@@ -1,33 +1,23 @@
 //! Writer prompt and generation policies.
 pub mod file;
 use crate::config::{Error, Result};
+use nekos_contracts::state::Unchecked;
+
 #[derive(Debug, Clone)]
-pub struct WritingConfig {
+pub struct WritingConfigData {
     pub instructions: String,
     pub thinking_enabled: bool,
     pub retain_attempt_thought_signatures: bool,
     pub turn_reminder: Option<String>,
 }
-impl WritingConfig {
-    fn validate(&self) -> Result<()> {
-        if self.instructions.trim().is_empty() {
-            return Err(Error::InvalidConfiguration(
-                "writer instructions must not be empty".into(),
-            ));
-        }
-        if let Some(reminder) = &self.turn_reminder
-            && reminder.trim().is_empty()
-        {
-            return Err(Error::InvalidConfiguration(
-                "writer turn reminder must not be empty".into(),
-            ));
-        }
-        Ok(())
-    }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfigChecked {
+    _private: (),
 }
 
-/// Writer settings whose component-owned invariants have been checked.
-/// The inner settings are readable, but cannot be changed without checking again.
+/// Writer settings with typestate tracking component-owned invariant validation.
+/// The inner settings are readable once checked, and cannot be changed without checking again.
 ///
 /// ```compile_fail
 /// use nekos::components::writing::config::CheckedWritingConfig;
@@ -36,23 +26,72 @@ impl WritingConfig {
 /// }
 /// ```
 #[derive(Debug, Clone)]
-pub struct CheckedWritingConfig(WritingConfig);
+pub struct WritingConfig<State = Unchecked> {
+    data: WritingConfigData,
+    _state: State,
+}
+
+pub type CheckedWritingConfig = WritingConfig<ConfigChecked>;
 
 impl WritingConfig {
+    pub fn new(data: WritingConfigData) -> Self {
+        Self {
+            data,
+            _state: Unchecked,
+        }
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.data.instructions.trim().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "writer instructions must not be empty".into(),
+            ));
+        }
+        if let Some(reminder) = &self.data.turn_reminder
+            && reminder.trim().is_empty()
+        {
+            return Err(Error::InvalidConfiguration(
+                "writer turn reminder must not be empty".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn check(self) -> Result<CheckedWritingConfig> {
         self.validate()?;
-        Ok(CheckedWritingConfig(self))
+        Ok(WritingConfig {
+            data: self.data,
+            _state: ConfigChecked { _private: () },
+        })
     }
 }
-impl std::ops::Deref for CheckedWritingConfig {
-    type Target = WritingConfig;
+
+impl std::ops::Deref for WritingConfig {
+    type Target = WritingConfigData;
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.data
     }
 }
-impl CheckedWritingConfig {
+
+impl std::ops::DerefMut for WritingConfig {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.data
+    }
+}
+
+impl std::ops::Deref for WritingConfig<ConfigChecked> {
+    type Target = WritingConfigData;
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+impl WritingConfig<ConfigChecked> {
     pub fn into_unchecked(self) -> WritingConfig {
-        self.0
+        WritingConfig {
+            data: self.data,
+            _state: Unchecked,
+        }
     }
 }
 

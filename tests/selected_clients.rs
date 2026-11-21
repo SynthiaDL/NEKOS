@@ -116,9 +116,14 @@ fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present
         let mut fixture = common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
         fixture.drama_designer = None;
         fixture.planner.as_mut().unwrap().relationships.enabled = false;
-        for task in &mut fixture.review.expression_tasks {
-            task.enabled = false;
-        }
+        fixture.review.expression_tasks = std::mem::take(&mut fixture.review.expression_tasks)
+            .into_iter()
+            .map(|task| {
+                let mut task = task.into_unchecked();
+                task.enabled = false;
+                task.check().unwrap()
+            })
+            .collect();
         fixture.review.repetition.enabled = false;
         fixture.options.enabled = false;
         for client in fixture.expression_tasks.values_mut() {

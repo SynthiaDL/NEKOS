@@ -100,10 +100,15 @@ fn fixture_with_options(
     repair_attempts: usize,
 ) -> StartupFixture {
     let mut cfg = load_config(Path::new("runtime.toml"), runtime_fixture).unwrap();
-    for task in &mut cfg.review.expression_tasks {
-        task.enabled = false;
-        task.writer_model = "unused-turn".into();
-    }
+    cfg.review.expression_tasks = std::mem::take(&mut cfg.review.expression_tasks)
+        .into_iter()
+        .map(|task| {
+            let mut task = task.into_unchecked();
+            task.enabled = false;
+            task.writer_model = "unused-turn".into();
+            task.check().unwrap()
+        })
+        .collect();
     cfg.review.repetition.enabled = false;
     cfg.options.enabled = enabled;
     cfg.options.option_count = option_count;

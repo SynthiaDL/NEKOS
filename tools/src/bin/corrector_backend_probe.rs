@@ -3,7 +3,7 @@
 //! Sessions run concurrently; attempts within a session run in order, lanes in parallel.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::components::review::client::audit_task;
-use nekos::components::review::config::ReviewConfig;
+use nekos::components::review::config::CheckedReviewConfig;
 use nekos::components::review::requests::AuditRequest;
 use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
@@ -69,7 +69,7 @@ struct Fixture {
 
 async fn run_attempt(
     client: &ReplayClient,
-    prompts: &ReviewConfig,
+    prompts: &CheckedReviewConfig,
     name: &str,
     fixture: Fixture,
     out: &Path,
@@ -83,6 +83,7 @@ async fn run_attempt(
     let state: nekos::components::planning::state::PlanningState =
         nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
     let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
+    let draft = fixture.draft.check(&context.session.player_character)?;
     let attempt_id = format!("probe-{}", fixture.attempt.id);
     let wall = Instant::now();
     let mut pending: FuturesUnordered<_> = prompts
@@ -95,7 +96,7 @@ async fn run_attempt(
                 nekos::components::review::requests::AuditInput {
                     context: &context,
                     user_input: &fixture.current_input,
-                    draft: &fixture.draft,
+                    draft: &draft,
                     world_context_text: &world,
                     attempt_id: &attempt_id,
                     request_id: &attempt_id,
@@ -144,7 +145,7 @@ async fn run_attempt(
 
 async fn run_all(
     client: &ReplayClient,
-    prompts: &ReviewConfig,
+    prompts: &CheckedReviewConfig,
     dir: &Path,
     out: &Path,
     parallel: usize,

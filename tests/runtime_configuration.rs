@@ -107,9 +107,14 @@ async fn every_enabled_planning_client_is_required_at_custom_assembly() {
     let runtime_fixture = common::RuntimeFixture::new();
     let (_directory, storage) = storage().await;
     let mut config = settings(&runtime_fixture);
-    for task in &mut config.review.expression_tasks {
-        task.enabled = false;
-    }
+    config.review.expression_tasks = std::mem::take(&mut config.review.expression_tasks)
+        .into_iter()
+        .map(|task| {
+            let mut task = task.into_unchecked();
+            task.enabled = false;
+            task.check().unwrap()
+        })
+        .collect();
     let complete = clients(&config);
     for task in [
         PlanningTask::Background,
@@ -155,7 +160,7 @@ async fn custom_assembly_requires_exact_audit_bindings() {
     assert!(
         error
             .to_string()
-            .contains(&format!("missing client for audit {audit_id}"))
+            .contains(&format!("missing client for audits.{audit_id}"))
     );
 
     let unknown_id = AuditId::new("unconfigured-audit").unwrap();
@@ -196,9 +201,14 @@ async fn background_only_custom_assembly_requires_only_its_own_planning_client()
     let mut config = settings(&runtime_fixture);
     config.drama_designer = None;
     config.planner.as_mut().unwrap().relationships.enabled = false;
-    for task in &mut config.review.expression_tasks {
-        task.enabled = false;
-    }
+    config.review.expression_tasks = std::mem::take(&mut config.review.expression_tasks)
+        .into_iter()
+        .map(|task| {
+            let mut task = task.into_unchecked();
+            task.enabled = false;
+            task.check().unwrap()
+        })
+        .collect();
     let bindings = clients(&config);
     assert_eq!(
         bindings.planning.keys().copied().collect::<Vec<_>>(),

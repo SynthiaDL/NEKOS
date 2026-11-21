@@ -10,8 +10,6 @@ mod environment;
 mod events;
 #[path = "drama/hooks.rs"]
 mod hooks;
-#[path = "drama/opening.rs"]
-mod opening;
 #[path = "support/planning.rs"]
 mod planning_test_support;
 #[path = "drama/support.rs"]

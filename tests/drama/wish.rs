@@ -1150,7 +1150,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
         crate::common::load_config(Path::new("runtime.toml"), &RuntimeFixture::new()).unwrap();
     let mut dcfg = cfg.drama_designer.take().unwrap().into_unchecked();
     dcfg.event_designer_mut().wish.max_dormant_turns = 5;
-    let chars = cfg.planner.take().unwrap().characters;
+    let chars = cfg.planner.take().unwrap().characters.clone();
     let checked = dcfg.check(&chars).unwrap();
     let mut aged_state = DramaState::default();
     aged_state

@@ -10,7 +10,7 @@ use crate::{
         error::Error,
     },
 };
-use config::{TaskConfig, WorldMode};
+use config::{TaskChecked, TaskConfig, WorldMode};
 use nekos_inference::{
     ContextKind, InputBinding, LogicalContext,
     types::{CallInput, ModelContent, configuration_fingerprint},
@@ -105,7 +105,7 @@ impl CandidateCache {
     }
 }
 fn request(
-    task: &TaskConfig,
+    task: &TaskConfig<TaskChecked>,
     scope: &TurnContext<'_>,
     narrative: &str,
     world: &str,
@@ -234,7 +234,7 @@ fn request(
     })
 }
 fn applicable(
-    task: &TaskConfig,
+    task: &TaskConfig<TaskChecked>,
     speech: &BTreeMap<String, String>,
 ) -> BTreeMap<String, BTreeSet<String>> {
     task.ruleset
@@ -253,7 +253,7 @@ fn applicable(
         .collect()
 }
 fn task_namespace(
-    task: &TaskConfig,
+    task: &TaskConfig<TaskChecked>,
     client: &dyn nekos_inference::types::StructuredClient,
 ) -> String {
     let definitions: Vec<_> = task
@@ -337,7 +337,7 @@ impl Prepared {
     }
     pub fn finish(
         self,
-        task: &TaskConfig,
+        task: &TaskConfig<TaskChecked>,
         boundary: &str,
         player: &str,
     ) -> (policy::Decision, Option<CandidateCache>) {
@@ -347,7 +347,7 @@ impl Prepared {
         )
     }
     pub async fn new(
-        task: &TaskConfig,
+        task: &TaskConfig<TaskChecked>,
         client: &dyn nekos_inference::types::StructuredClient,
         storage: &Storage,
         scope: &TurnContext<'_>,
@@ -432,12 +432,11 @@ impl Prepared {
 
 /// Offline tools use the same request builder and acceptance boundary as production.
 pub fn prepare_current(
-    task: &TaskConfig,
+    task: &TaskConfig<TaskChecked>,
     scope: &TurnContext<'_>,
     narrative: &str,
     world: &str,
 ) -> Result<Request> {
-    task.validate()?;
     if task.context.world == WorldMode::Review && world.trim().is_empty() {
         return Err(Error::InvalidConfiguration(
             "expression task requires explicit review world input".into(),

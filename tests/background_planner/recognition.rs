@@ -250,7 +250,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
     use serde_json::json;
     let config =
         crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let characters = config.planner.unwrap().characters;
+    let characters = config.planner.unwrap().characters.clone();
     let background = BackgroundUpdate {
         target_time: "2026-01-01T00:00:00Z".into(),
         foreground: characters.clone(),
@@ -431,7 +431,8 @@ fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
         .unwrap()
         .planner
         .unwrap()
-        .characters,
+        .characters
+        .clone(),
         updates: vec![],
         visible: vec![],
     };
@@ -482,7 +483,8 @@ fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
                 .unwrap()
                 .planner
                 .unwrap()
-                .characters,
+                .characters
+                .clone(),
                 updates: vec![],
                 visible: vec![],
             },

@@ -277,12 +277,7 @@ pub fn checked_planning(
         nekos::components::planning::DramaConfig<nekos::components::planning::ConfigChecked>,
     >,
 ) -> nekos::config::Result<Option<nekos::components::planning::config::CheckedPlanningConfig>> {
-    if let Some(planner) = planner {
-        nekos::components::planning::config::CheckedPlanningConfig::new(planner, drama).map(Some)
-    } else {
-        nekos::components::planning::config::validate_planning_pair(None, drama.as_ref())?;
-        Ok(None)
-    }
+    nekos::components::planning::config::CheckedPlanningConfig::check_optional(planner, drama)
 }
 
 struct UnconstrainedInput;

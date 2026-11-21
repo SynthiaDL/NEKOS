@@ -7,7 +7,7 @@ use crate::components::planning::proposals::Rejections;
 use crate::components::planning::proposals::RejectionsChecked;
 use crate::components::review::types::AuditResult;
 use crate::components::review::types::VerificationResult;
-use crate::components::writing::TurnDraft;
+use crate::components::writing::CheckedTurnDraft;
 use std::fmt::Write as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,14 +136,14 @@ fn rejection_requirements(records: &[RejectionRecord]) -> String {
 pub(crate) struct RevisionState {
     requirements: RepairRequirements,
     review: Option<String>,
-    candidate: Option<TurnDraft>,
+    candidate: Option<CheckedTurnDraft>,
 }
 pub(crate) enum RevisionDecision {
-    Accepted(TurnDraft),
+    Accepted(CheckedTurnDraft),
     Rejected {
         source: &'static str,
         review: String,
-        candidate: TurnDraft,
+        candidate: CheckedTurnDraft,
     },
 }
 impl RevisionState {
@@ -154,7 +154,10 @@ impl RevisionState {
             candidate: None,
         }
     }
-    pub(crate) fn candidate<'a>(&'a self, original: &'a TurnDraft) -> &'a TurnDraft {
+    pub(crate) fn candidate<'a>(
+        &'a self,
+        original: &'a CheckedTurnDraft,
+    ) -> &'a CheckedTurnDraft {
         self.candidate.as_ref().unwrap_or(original)
     }
     pub(crate) fn repair(&self) -> String {
@@ -171,13 +174,13 @@ impl RevisionState {
             None => original,
         }
     }
-    pub(crate) fn retry(&mut self, candidate: TurnDraft, review: String) {
+    pub(crate) fn retry(&mut self, candidate: CheckedTurnDraft, review: String) {
         self.candidate = Some(candidate);
         self.review = Some(review);
     }
     pub(crate) fn assess(
         &mut self,
-        mut revised: TurnDraft,
+        revised: CheckedTurnDraft,
         verification: ReviewResult<VerificationResult, FeedbackChecked>,
         continuity: super::auditing::Assessment,
         world_context: &mut ReviewWorldContext,
@@ -193,7 +196,7 @@ impl RevisionState {
             .rejections
             .extend_from_slice(&world_context.rejections()[old_count..]);
         if verification.passed && !continuity.finding.requires_revision {
-            revised.elapsed_minutes = continuity.elapsed_minutes()?;
+            let revised = revised.with_elapsed_minutes(continuity.elapsed_minutes()?);
             return Ok(RevisionDecision::Accepted(revised));
         }
         let (source, review) = match (!verification.passed, continuity.finding.requires_revision) {
@@ -284,20 +287,18 @@ mod tests {
             &[],
         )
         .unwrap();
-        let candidate = TurnDraft {
-            elapsed_minutes: 99,
-            narrative: "candidate".into(),
-        };
+        let candidate = crate::components::writing::TurnDraft::new(99, "candidate".into())
+            .check("player")
+            .unwrap();
         let mut state = RevisionState::new(requirements);
         state.retry(candidate, "first failure".into());
         assert!(state.repair().contains("original fact"));
         assert!(state.repair().contains("do not redraw"));
         assert!(state.repair().contains("first failure"));
         assert!(state.verification().contains("已授权的软调整"));
-        let next = TurnDraft {
-            elapsed_minutes: 100,
-            narrative: "next".into(),
-        };
+        let next = crate::components::writing::TurnDraft::new(100, "next".into())
+            .check("player")
+            .unwrap();
         state.retry(next, "latest failure".into());
         assert!(state.repair().contains("original fact"));
         assert!(state.repair().contains("latest failure"));
@@ -306,10 +307,9 @@ mod tests {
     #[test]
     fn domain_acceptance_requires_both_checks_and_uses_continuity_time() {
         for (verified, continuous) in [(true, true), (false, true), (true, false), (false, false)] {
-            let candidate = TurnDraft {
-                elapsed_minutes: 99,
-                narrative: "candidate".into(),
-            };
+            let candidate = crate::components::writing::TurnDraft::new(99, "candidate".into())
+                .check("player")
+                .unwrap();
             let requirements = RepairRequirements::new(
                 vec![finding("audit", RequirementScope::Required, "repair")],
                 vec![],

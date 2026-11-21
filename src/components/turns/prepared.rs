@@ -1,17 +1,17 @@
 use super::time;
-use crate::components::writing::TurnDraft;
+use crate::components::writing::CheckedTurnDraft;
 
 /// Completed business content, checked before workflow chooses to commit it.
 #[derive(Debug, Clone)]
 pub struct PreparedTurn {
     world_snapshot: Option<crate::components::planning::PlanningCommit>,
     end_time: String,
-    result: TurnDraft,
+    result: CheckedTurnDraft,
 }
 impl PreparedTurn {
     pub fn new(
         context: &crate::components::context::StoryContext,
-        result: TurnDraft,
+        result: CheckedTurnDraft,
         plan: Option<crate::components::planning::PlannedWorld>,
     ) -> crate::components::error::Result<Self> {
         use crate::components::error::Error;
@@ -55,5 +55,5 @@ impl PreparedTurn {
 pub(crate) struct PreparedTurnParts {
     pub(crate) world_snapshot: Option<crate::components::planning::PlanningCommit>,
     pub(crate) end_time: String,
-    pub(crate) result: TurnDraft,
+    pub(crate) result: CheckedTurnDraft,
 }

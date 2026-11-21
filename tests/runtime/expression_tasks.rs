@@ -49,7 +49,7 @@ impl StructuredClient for Classifier {
     }
 }
 fn task(id: &str) -> TaskConfig {
-    TaskConfig {
+    TaskConfig::new(TaskConfigData {
         id: id.into(),
         enabled: true,
         writer_model: "fake-writer".into(),
@@ -73,7 +73,7 @@ fn task(id: &str) -> TaskConfig {
                 decision: DecisionConfig::Always,
             }],
         },
-    }
+    })
 }
 fn runtime(
     runtime_fixture: &crate::common::RuntimeFixture,
@@ -85,7 +85,7 @@ fn runtime(
 ) -> Orchestrator<FakeWriter, FakeReviewClient, TestPlanningClient> {
     let mut p = isolated_turn_prompts(runtime_fixture);
     p.options.enabled = false;
-    p.review.expression_tasks = tasks;
+    p.review.expression_tasks = tasks.into_iter().map(|t| t.check().unwrap()).collect();
     let bindings = Clients {
         draft: writer.clone(),
         revision: writer,
@@ -255,7 +255,7 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
     }
     let mut p = background_prompts(&runtime_fixture);
     p.options.enabled = false;
-    p.review.expression_tasks = vec![t];
+    p.review.expression_tasks = vec![t.check().unwrap()];
     let bindings = Clients {
         draft: writer.clone(),
         revision: writer,

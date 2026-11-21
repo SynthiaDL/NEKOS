@@ -1,19 +1,42 @@
 //! Runtime settings owned by planning capabilities.
 pub mod file;
 use super::PlanningTask;
+use nekos_contracts::state::Unchecked;
 use std::collections::BTreeMap;
 pub type PlanningInstructions = BTreeMap<PlanningTask, String>;
+
 #[derive(Debug, Clone)]
-pub struct PlanningConfig {
+pub struct PlanningConfigData {
     pub instructions: PlanningInstructions,
     pub characters: Vec<String>,
     pub input_windows: BTreeMap<PlanningTask, usize>,
     pub relationships: super::relationship::Config,
 }
 
+#[derive(Debug, Clone)]
+pub struct ConfigChecked {
+    drama: Option<super::drama::DramaConfig<super::drama::ConfigChecked>>,
+}
+
+/// Planning settings with typestate tracking static contract validation and optional drama pairing.
+///
+/// ```compile_fail
+/// use nekos::components::planning::config::CheckedPlanningConfig;
+/// fn change_checked(config: &mut CheckedPlanningConfig) {
+///     config.characters.clear();
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct PlanningConfig<State = Unchecked> {
+    data: PlanningConfigData,
+    state: State,
+}
+
+pub type CheckedPlanningConfig = PlanningConfig<ConfigChecked>;
+
 /// Resolve task enablement from the explicitly declared planning and drama settings.
-pub fn planning_enabled(
-    planner: Option<&PlanningConfig>,
+pub fn planning_enabled<State>(
+    planner: Option<&PlanningConfig<State>>,
     drama: Option<
         &crate::components::planning::drama::DramaConfig<
             crate::components::planning::drama::ConfigChecked,
@@ -28,10 +51,10 @@ pub fn planning_enabled(
         return true;
     }
     if task == PlanningTask::Relationships {
-        return planner.is_some_and(|p| p.relationships.enabled);
+        return planner.is_some_and(|p| p.data.relationships.enabled);
     }
     if task == PlanningTask::InputConstraints {
-        return planner.is_some_and(|p| p.relationships.enabled)
+        return planner.is_some_and(|p| p.data.relationships.enabled)
             || drama.is_some_and(|d| *d.enabled());
     }
     let Some(d) = drama.filter(|d| *d.enabled()) else {
@@ -60,22 +83,30 @@ pub fn planning_enabled(
 }
 
 impl PlanningConfig {
+    pub fn from_data(data: PlanningConfigData) -> Self {
+        Self {
+            data,
+            state: Unchecked,
+        }
+    }
+
     pub fn relationships(&self) -> &super::relationship::Config {
-        &self.relationships
+        &self.data.relationships
     }
 
     fn validate(&self) -> crate::config::Result<()> {
         use strum::VariantArray;
-        if !crate::components::has_unique_trimmed_names(&self.characters) {
+        if !crate::components::has_unique_trimmed_names(&self.data.characters) {
             return Err(crate::config::Error::InvalidConfiguration(
                 "planner.characters requires unique nonempty names".into(),
             ));
         }
-        self.relationships
-            .validate(&self.relationships.candidates)
+        self.data
+            .relationships
+            .validate(&self.data.relationships.candidates)
             .map_err(|error| crate::config::Error::InvalidConfiguration(error.to_string()))?;
-        if self.relationships.groups.iter().any(|group| {
-            !self.characters.contains(&group.actor) || group.actor == group.counterpart
+        if self.data.relationships.groups.iter().any(|group| {
+            !self.data.characters.contains(&group.actor) || group.actor == group.counterpart
         }) {
             return Err(crate::config::Error::InvalidConfiguration(
                 "relationship group actor must belong to planner.characters and differ from counterpart"
@@ -87,7 +118,7 @@ impl PlanningConfig {
             .copied()
             .filter(|t| t.uses_input_window())
         {
-            if self.input_windows.get(&task).is_none_or(|w| *w > 1000) {
+            if self.data.input_windows.get(&task).is_none_or(|w| *w > 1000) {
                 return Err(crate::config::Error::InvalidConfiguration(format!(
                     "missing or invalid planner.input_windows.{}",
                     task.configuration_key()
@@ -96,10 +127,30 @@ impl PlanningConfig {
         }
         Ok(())
     }
+
+    pub fn check(
+        self,
+        drama: Option<super::drama::DramaConfig<super::drama::ConfigChecked>>,
+    ) -> crate::config::Result<CheckedPlanningConfig> {
+        CheckedPlanningConfig::new(self, drama)
+    }
+}
+
+impl std::ops::Deref for PlanningConfig {
+    type Target = PlanningConfigData;
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+impl std::ops::DerefMut for PlanningConfig {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.data
+    }
 }
 
 /// Validate the relationship between independently owned planning and drama settings.
-pub fn validate_planning_pair(
+fn validate_planning_pair(
     planner: Option<&PlanningConfig>,
     drama: Option<
         &crate::components::planning::drama::DramaConfig<
@@ -130,21 +181,7 @@ pub fn validate_planning_pair(
     Ok(())
 }
 
-/// Immutable planning settings whose static contracts have been checked together.
-///
-/// ```compile_fail
-/// use nekos::components::planning::config::CheckedPlanningConfig;
-/// fn change_checked(config: &mut CheckedPlanningConfig) {
-///     config.characters.clear();
-/// }
-/// ```
-#[derive(Debug, Clone)]
-pub struct CheckedPlanningConfig {
-    planning: PlanningConfig,
-    drama: Option<super::drama::DramaConfig<super::drama::ConfigChecked>>,
-}
-
-impl CheckedPlanningConfig {
+impl PlanningConfig<ConfigChecked> {
     pub fn new(
         planning: PlanningConfig,
         drama: Option<super::drama::DramaConfig<super::drama::ConfigChecked>>,
@@ -162,7 +199,22 @@ impl CheckedPlanningConfig {
                 )));
             }
         }
-        Ok(Self { planning, drama })
+        Ok(Self {
+            data: planning.data,
+            state: ConfigChecked { drama },
+        })
+    }
+
+    pub fn check_optional(
+        planning: Option<PlanningConfig>,
+        drama: Option<super::drama::DramaConfig<super::drama::ConfigChecked>>,
+    ) -> crate::config::Result<Option<Self>> {
+        if let Some(planning) = planning {
+            Self::new(planning, drama).map(Some)
+        } else {
+            validate_planning_pair(None, drama.as_ref())?;
+            Ok(None)
+        }
     }
 
     /// Return editable settings; callers must check them again before execution.
@@ -172,27 +224,31 @@ impl CheckedPlanningConfig {
         PlanningConfig,
         Option<super::drama::DramaConfig<super::drama::ConfigChecked>>,
     ) {
-        (self.planning, self.drama)
+        (PlanningConfig::from_data(self.data), self.state.drama)
     }
 
-    pub fn planner(&self) -> &PlanningConfig {
-        &self.planning
+    pub fn planner(&self) -> &PlanningConfigData {
+        &self.data
+    }
+
+    pub fn relationships(&self) -> &super::relationship::Config {
+        &self.data.relationships
     }
 
     pub fn drama(&self) -> Option<&super::drama::DramaConfig<super::drama::ConfigChecked>> {
-        self.drama.as_ref()
+        self.state.drama.as_ref()
     }
 
     pub fn enabled(&self, task: PlanningTask) -> bool {
-        planning_enabled(Some(&self.planning), self.drama.as_ref(), task)
+        planning_enabled(Some(self), self.state.drama.as_ref(), task)
     }
 }
 
-impl std::ops::Deref for CheckedPlanningConfig {
-    type Target = PlanningConfig;
+impl std::ops::Deref for PlanningConfig<ConfigChecked> {
+    type Target = PlanningConfigData;
 
     fn deref(&self) -> &Self::Target {
-        &self.planning
+        &self.data
     }
 }
 

@@ -12,7 +12,7 @@ use super::{
 use crate::Result;
 use crate::components::context::TurnContext;
 use crate::components::error::Error as ComponentError;
-use crate::components::writing::TurnDraft;
+use crate::components::writing::CheckedTurnDraft;
 use nekos_inference::types::{CallInput, InputPart, StructuredClient};
 
 pub(crate) enum Evidence {
@@ -79,9 +79,8 @@ pub(crate) struct ReviewReport {
     pub(crate) repair: Option<RepairRequirements>,
 }
 impl ReviewReport {
-    pub(crate) fn accept_unrevised(&self, mut draft: TurnDraft) -> TurnDraft {
-        draft.elapsed_minutes = self.elapsed_minutes;
-        draft
+    pub(crate) fn accept_unrevised(&self, draft: CheckedTurnDraft) -> CheckedTurnDraft {
+        draft.with_elapsed_minutes(self.elapsed_minutes)
     }
 }
 pub(crate) async fn audit<R: StructuredClient>(
@@ -89,7 +88,7 @@ pub(crate) async fn audit<R: StructuredClient>(
     config: &AuditConfig,
     turn: &TurnContext<'_>,
     world_context: &ReviewWorldContext,
-    draft: &TurnDraft,
+    draft: &CheckedTurnDraft,
 ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
     let request = audit_request(
         config,
@@ -102,7 +101,7 @@ pub(crate) async fn check_revision_continuity<R: StructuredClient>(
     config: &SingleReviewConfig,
     turn: &TurnContext<'_>,
     world_context: &ReviewWorldContext,
-    draft: &TurnDraft,
+    draft: &CheckedTurnDraft,
 ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
     let request = continuity_request(
         config,
@@ -115,8 +114,8 @@ pub(crate) async fn verify<R: StructuredClient>(
     config: &VerificationConfig,
     turn: &TurnContext<'_>,
     world_context: &ReviewWorldContext,
-    original: &TurnDraft,
-    revised: &TurnDraft,
+    original: &CheckedTurnDraft,
+    revised: &CheckedTurnDraft,
     state: &RevisionState,
 ) -> Result<ReviewOutput<ReviewResult<VerificationResult, FeedbackChecked>>> {
     let shared = review_context_input(

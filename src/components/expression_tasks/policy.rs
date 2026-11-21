@@ -1,5 +1,5 @@
 //! Turn-based labels and deterministic, independently configured suppression scopes.
-use super::config::{DecisionConfig, Eligibility, Rule, RuleSet, TaskConfig};
+use super::config::{DecisionConfig, Eligibility, Rule, RuleSet, TaskChecked, TaskConfig};
 use rand::{Rng, SeedableRng};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -72,7 +72,10 @@ pub fn speech(rules: &RuleSet, narrative: &str, player: &str) -> BTreeMap<String
 }
 pub type Selection = BTreeMap<usize, BTreeMap<String, BTreeSet<String>>>;
 /// Select only samples consumed by an enabled policy. No rule-name dispatch.
-pub fn history_selection(task: &TaskConfig, turns: &[BTreeMap<String, String>]) -> Selection {
+pub fn history_selection(
+    task: &TaskConfig<TaskChecked>,
+    turns: &[BTreeMap<String, String>],
+) -> Selection {
     let mut selected = Selection::new();
     let mut add = |i: usize, r: &Rule, a: &str| {
         selected
@@ -134,7 +137,7 @@ fn probability(count: usize, samples: usize, minimum: usize, allowance: usize, s
     }
 }
 pub fn decide(
-    task: &TaskConfig,
+    task: &TaskConfig<TaskChecked>,
     history: &[Vec<Label>],
     candidate: &[Label],
     boundary: &str,

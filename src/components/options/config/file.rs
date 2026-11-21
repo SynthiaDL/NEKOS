@@ -40,7 +40,7 @@ impl OptionsConfigFile {
 
     pub fn resolve(self, base: &Path) -> Result<CheckedOptionsConfig> {
         let instructions = instructions(base, &self.instructions_files)?;
-        OptionsConfig {
+        OptionsConfig::new(super::OptionsConfigData {
             enabled: self.enabled,
             option_count: self.option_count,
             history_window: self.history_window,
@@ -48,7 +48,7 @@ impl OptionsConfigFile {
             thinking_enabled: self.thinking_enabled,
             protocol_repair_attempts: self.protocol_repair_attempts,
             instructions,
-        }
+        })
         .check()
     }
 

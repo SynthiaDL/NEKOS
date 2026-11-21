@@ -89,7 +89,7 @@ pub struct ActivityCoupling {
     pub strong_coupling: bool,
 }
 impl ActivityCoupling {
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.current_step.trim().is_empty() {
             return Err(invalid("activity coupling requires a current step"));
         }

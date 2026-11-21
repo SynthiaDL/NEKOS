@@ -157,10 +157,15 @@ impl Harness {
             .unwrap();
         let prompts = super::repl_component_config();
         let mut review = prompts.review.clone().into_unchecked();
-        for task in &mut review.expression_tasks {
-            task.enabled = false;
-            task.writer_model = "scripted-turn".into();
-        }
+        review.expression_tasks = std::mem::take(&mut review.expression_tasks)
+            .into_iter()
+            .map(|task| {
+                let mut task = task.into_unchecked();
+                task.enabled = false;
+                task.writer_model = "scripted-turn".into();
+                task.check().unwrap()
+            })
+            .collect();
         review.repetition.enabled = false;
         let mut options_cfg = prompts.options.clone().into_unchecked();
         options_cfg.enabled = true;

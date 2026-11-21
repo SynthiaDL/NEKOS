@@ -232,6 +232,9 @@ impl DramaConfigData {
     fn validate(&self, characters: &[String]) -> Result<()> {
         self.characterizations.validate(&self.facets, characters)?;
         self.event_designer.facet_comedy.validate()?;
+        self.event_designer.reactive_comedy.validate()?;
+        self.event_designer.comedy_escalation.validate()?;
+        self.event_designer.environment.validate()?;
         self.event_designer.wish.validate()?;
         let check_step =
             |recent_events: usize, history_window: usize, timeout: u64, instructions: &str| {

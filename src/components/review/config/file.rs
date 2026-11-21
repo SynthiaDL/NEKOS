@@ -75,7 +75,7 @@ impl ReviewConfigFile {
     }
     pub fn resolve(self, base: &Path) -> Result<CheckedReviewConfig> {
         let c = self;
-        let config = ReviewConfig {
+        let config = ReviewConfig::new(super::ReviewConfigData {
             repetition: c.repetition.resolve(base)?,
             expression_tasks: c
                 .expression_tasks
@@ -89,7 +89,7 @@ impl ReviewConfigFile {
                 .collect::<Result<_>>()?,
             verification: single_review(base, &c.verification)?,
             revision_continuity: single_review(base, &c.revision_continuity)?,
-        };
+        });
         config.check()
     }
 }
