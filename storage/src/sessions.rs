@@ -3,8 +3,9 @@ use super::{
     Storage,
     documents::{DocumentOwner, validate_documents, write_documents},
 };
-use crate::{Error, Result};
+use crate::{Error, Result, SessionOwner};
 use nekos_contracts::persistence::{Document, ForkOrigin, Scene, SceneRecord, Session};
+use std::sync::Arc;
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 use uuid::Uuid;
 
@@ -15,9 +16,22 @@ impl Storage {
         player_character: &str,
         initial_documents: Vec<Document>,
     ) -> Result<Session> {
+        Ok(self
+            .create_owned_session_with_documents(initial_time, player_character, initial_documents)
+            .await?
+            .0)
+    }
+
+    pub async fn create_owned_session_with_documents(
+        &self,
+        initial_time: &str,
+        player_character: &str,
+        initial_documents: Vec<Document>,
+    ) -> Result<(Session, Arc<SessionOwner>)> {
         validate_player_character(player_character)?;
         validate_documents(&initial_documents)?;
         let id = Uuid::now_v7().to_string();
+        let owner = self.own_session(&id)?;
         let values = (
             id,
             player_character.trim().to_owned(),
@@ -44,7 +58,7 @@ impl Storage {
                 Ok(values.0)
             })
             .await?;
-        self.get_session(&id).await
+        Ok((self.get_session(&id).await?, owner))
     }
 
     pub async fn import_scene_record(&self, scene: SceneRecord) -> Result<Scene> {
@@ -81,15 +95,16 @@ impl Storage {
             .await?)
     }
 
-    pub async fn create_session_from_scene_with_documents(
+    pub async fn create_owned_session_from_scene_with_documents(
         &self,
         scene_id: &str,
         player_character: &str,
         initial_documents: Vec<Document>,
-    ) -> Result<Session> {
+    ) -> Result<(Session, Arc<SessionOwner>)> {
         validate_player_character(player_character)?;
         validate_documents(&initial_documents)?;
         let id = Uuid::now_v7().to_string();
+        let owner = self.own_session(&id)?;
         let values = (id, scene_id.to_owned(), player_character.trim().to_owned());
         let id = self
             .connection
@@ -124,7 +139,7 @@ impl Storage {
             })
             .await?;
         let id = id.ok_or_else(|| Error::SceneNotFound(scene_id.to_owned()))?;
-        self.get_session(&id).await
+        Ok((self.get_session(&id).await?, owner))
     }
 
     pub async fn get_session(&self, id: &str) -> Result<Session> {
@@ -182,6 +197,14 @@ impl Storage {
     }
 
     pub async fn fork_at(&self, session_id: &str, head_turn_id: Option<&str>) -> Result<Session> {
+        Ok(self.fork_owned_at(session_id, head_turn_id).await?.0)
+    }
+
+    pub async fn fork_owned_at(
+        &self,
+        session_id: &str,
+        head_turn_id: Option<&str>,
+    ) -> Result<(Session, Arc<SessionOwner>)> {
         let source = self.get_session(session_id).await?;
         let (initial_time, head) = match head_turn_id {
             Some(head_id) => {
@@ -199,6 +222,7 @@ impl Storage {
             head,
         };
         let id = Uuid::now_v7().to_string();
+        let owner = self.own_session(&id)?;
         let values = (
             id,
             source.player_character,
@@ -238,7 +262,7 @@ impl Storage {
                 Ok(values.0)
             })
             .await?;
-        self.get_session(&id).await
+        Ok((self.get_session(&id).await?, owner))
     }
 
     pub async fn fork_before(&self, session_id: &str, target_turn_id: &str) -> Result<Session> {

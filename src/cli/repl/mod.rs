@@ -53,7 +53,7 @@ async fn run_loop<
         .await?
         .with_interactive(terminal.is_interactive());
     let initial_echo = executor.initial_echo().await;
-    terminal::Terminal::banner(initial_echo.as_ref())?;
+    terminal::Terminal::banner(initial_echo.as_ref(), executor.initial_warning.take().as_deref())?;
     loop {
         while let Some(Some(result)) = workers.next().now_or_never() {
             report_worker(result);
@@ -123,6 +123,7 @@ async fn run_loop<
                 | command::Command::Options(_)
                 | command::Command::Choose { edit: false, .. }
         );
+        let prior_session = executor.current_session_id().map(str::to_owned);
         let execution = if is_turn_generating {
             let show_progress = std::io::stderr().is_terminal();
             let progress = move |p: nekos::orchestrator::TurnProgress| {
@@ -148,6 +149,11 @@ async fn run_loop<
         } else {
             executor.execute(command).await
         };
+        if executor.current_session_id() != prior_session.as_deref() {
+            while let Some(result) = workers.next().await {
+                report_worker(result);
+            }
+        }
         terminal::Terminal::render(&execution)?;
         for event in &execution.events {
             if let result::Event::OptionPrefill { input, .. } = event {

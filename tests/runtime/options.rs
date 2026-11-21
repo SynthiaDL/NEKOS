@@ -625,7 +625,7 @@ impl nekos_inference::Backend for OptionsBackend {
 }
 
 #[tokio::test]
-async fn run_options_does_not_block_on_session_attempt_boundary_lease() {
+async fn session_attempt_lease_allows_options_and_cancellable_turn_waits() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
     let storage = Storage::open_in_memory().await.unwrap();
     let session = create_session(&storage, "2026-09-04T06:00:00+09:00", "嘉祥")
@@ -646,6 +646,25 @@ async fn run_options_does_not_block_on_session_attempt_boundary_lease() {
     let _held_lease = nekos_inference::lock_session_reuse(&[&runtime], &session.id)
         .await
         .expect("reusable snapshot backend acquires session lease");
+
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let mut turn = Box::pin(engine.run_turn_cancellable(
+        &session.id,
+        "input",
+        "queued-turn",
+        &|_| {},
+        Some(cancelled),
+    ));
+    assert!(futures::poll!(&mut turn).is_pending());
+    cancel.send(()).unwrap();
+    let error = tokio::time::timeout(std::time::Duration::from_secs(2), turn)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(error.is::<nekos::orchestrator::TurnCancelled>());
+    let attempts = storage.attempts(&session.id).await.unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].status, AttemptStatus::Cancelled);
 
     let stored = tokio::time::timeout(
         std::time::Duration::from_secs(2),

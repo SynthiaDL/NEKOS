@@ -4,15 +4,28 @@ use crate::components::persistence::Result;
 use crate::components::planning::persistence::{planning_document, planning_state};
 use crate::components::planning::state::PlanningState;
 use nekos_contracts::persistence::{Boundary, Session};
-use nekos_storage::Storage;
+use nekos_storage::{SessionOwner, Storage};
+use std::sync::Arc;
 
 pub async fn create_session(
     storage: &Storage,
     initial_time: &str,
     player_character: &str,
 ) -> Result<Session> {
+    Ok(
+        create_owned_session(storage, initial_time, player_character)
+            .await?
+            .0,
+    )
+}
+
+pub async fn create_owned_session(
+    storage: &Storage,
+    initial_time: &str,
+    player_character: &str,
+) -> Result<(Session, Arc<SessionOwner>)> {
     storage
-        .create_session_with_documents(
+        .create_owned_session_with_documents(
             initial_time,
             player_character,
             vec![planning_document(&PlanningState::default())?],
@@ -26,8 +39,20 @@ pub async fn create_session_from_scene(
     scene_id: &str,
     player_character: &str,
 ) -> Result<Session> {
+    Ok(
+        create_owned_session_from_scene(storage, scene_id, player_character)
+            .await?
+            .0,
+    )
+}
+
+pub async fn create_owned_session_from_scene(
+    storage: &Storage,
+    scene_id: &str,
+    player_character: &str,
+) -> Result<(Session, Arc<SessionOwner>)> {
     storage
-        .create_session_from_scene_with_documents(
+        .create_owned_session_from_scene_with_documents(
             scene_id,
             player_character,
             vec![planning_document(&PlanningState::default())?],
@@ -41,16 +66,27 @@ pub async fn fork_at_validating_planning(
     session_id: &str,
     head_turn_id: Option<&str>,
 ) -> Result<Session> {
-    let session = storage.get_session(session_id).await?;
-    let boundary = Boundary {
-        session_id: session_id.to_owned(),
-        head: head_turn_id.map(str::to_owned),
-        context_revision: session.context_revision,
-    };
-    planning_state(storage, &boundary).await?;
-    let child = storage.fork_at(session_id, head_turn_id).await?;
+    Ok(fork_owned(storage, session_id, head_turn_id, true).await?.0)
+}
+
+pub async fn fork_owned(
+    storage: &Storage,
+    session_id: &str,
+    head_turn_id: Option<&str>,
+    planning_enabled: bool,
+) -> Result<(Session, Arc<SessionOwner>)> {
+    if planning_enabled {
+        let session = storage.get_session(session_id).await?;
+        let boundary = Boundary {
+            session_id: session_id.to_owned(),
+            head: head_turn_id.map(str::to_owned),
+            context_revision: session.context_revision,
+        };
+        planning_state(storage, &boundary).await?;
+    }
+    let (child, owner) = storage.fork_owned_at(session_id, head_turn_id).await?;
     copy_options_for_fork(storage, session_id, head_turn_id, &child).await?;
-    Ok(child)
+    Ok((child, owner))
 }
 
 pub async fn fork_before_validating_planning(

@@ -8,6 +8,8 @@ cargo run -- --config runtime.toml
 
 模型调用及基础设施设置在 [runtime.toml](../../runtime.toml)，prompt 与领域策略在 [planning.toml](../../planning.toml)、[writing.toml](../../writing.toml)、[review.toml](../../review.toml)、[options.toml](../../options.toml)。各功能独立配置，程序不自动读取 `.env`。字段语义、禁用条件及来源见[配置与装配](../architecture/configuration.md)。
 
+选中会话后，本进程持有该 session 的前台所有权，等待输入时同样有效。其他进程选中它会立即在 stderr 收到中文占用警告；启动自动选中失败时可以继续选择，显式切换失败会保留当前会话和重试上下文。不同 session 可并行。升级到此版本前应先退出仍访问同一数据库的旧版前台。详见[会话所有权](../architecture/runtime-architecture.md#每个-session-由一个前台进程持有)。
+
 ## 数据库升级
 
 主程序启动仅初始化空库或打开当前 SQLite 布局；遇到旧持久化基线会报错并提示运行迁移工具。升级前需停止所有访问目标数据库的 runtime，并使用显式文件路径执行检查与迁移：

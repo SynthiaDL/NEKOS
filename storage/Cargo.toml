@@ -8,6 +8,7 @@ license = "Apache-2.0"
 description = "Business-neutral SQLite persistence for NEKOS"
 
 [dependencies]
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 nekos-contracts = { path = "../contracts" }
 nekos-storage-schema = { path = "../storage-schema" }
 serde_json = "1"

@@ -52,7 +52,7 @@ pub struct AntigravityTransport {
     model: String,
     effort: String,
     root: PathBuf,
-    workers: crate::backends::cli::Workers<Worker>,
+    workers: Mutex<crate::backends::cli::Workers<Worker>>,
     version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
     init_timeout: Duration,
     turn_timeout: Duration,
@@ -143,7 +143,7 @@ impl AntigravityTransport {
             model,
             effort,
             root,
-            workers: Mutex::new(HashMap::new()),
+            workers: Mutex::default(),
             version: tokio::sync::OnceCell::new(),
             init_timeout: DEFAULT_INIT_TIMEOUT,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
@@ -210,8 +210,8 @@ impl AntigravityTransport {
             append_turn_to_history,
         } = request;
         let cli_version = self.ensure_version_probed().await.version_string();
-        let slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
-        let mut slot = slot.lock().await;
+        let worker_slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
+        let mut slot = worker_slot.lock().await;
         let directory = crate::backends::cli::WorkingDirectory::acquire(cwd).await;
         let base_signature = serde_json::to_string(&(instructions, &schema, effort))?;
         let mut cached = slot.take();
@@ -369,7 +369,8 @@ impl AntigravityTransport {
             }
             worker.reference_history = Some(expected);
         }
-        *slot = Some(worker);
+        crate::backends::cli::publish_worker(&self.workers, cwd, &worker_slot, &mut slot, worker)
+            .await;
         Ok(Generated {
             output: ModelOutput {
                 value,
@@ -410,7 +411,7 @@ impl crate::Backend for AntigravityTransport {
     }
     fn invalidate_configuration(&self) -> crate::BackendFuture<'_, ()> {
         Box::pin(async move {
-            self.workers.lock().await.clear();
+            *self.workers.lock().await = Default::default();
             Ok(())
         })
     }
@@ -510,12 +511,7 @@ impl AntigravityTransport {
                     fixed_reference: crate::backends::cli::FixedReference::Input,
                 },
             )?;
-            let cwd = if let Some(key) = key {
-                self.root.join(format!("inference-{key}"))
-            } else {
-                self.root
-                    .join(format!("inference-{}", uuid::Uuid::now_v7()))
-            };
+            let cwd = crate::backends::cli::worker_directory(&self.root, key);
             // Locate an existing live worker by its native handle, independent of context contents.
             let cwd = if let Some(id) = handle {
                 crate::backends::cli::conversation_path(&self.workers, id)

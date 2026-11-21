@@ -38,7 +38,8 @@ enum RetryableAction {
 pub(super) struct Executor<'a, W, C, P> {
     runtime: &'a Orchestrator<W, C, P>,
     player_character: &'a str,
-    current_session_id: Option<String>,
+    foreground: Option<std::sync::Arc<nekos_storage::SessionOwner>>,
+    pub(super) initial_warning: Option<String>,
     scenes_dir: PathBuf,
     interactive: bool,
     last_retryable: Option<RetryableAction>,
@@ -59,10 +60,26 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             .into_iter()
             .next()
             .map(|s| s.id);
+        let (foreground, initial_warning) = match current_session_id {
+            Some(id) => match runtime.own_session(&id) {
+                Ok(owner) => (Some(owner), None),
+                Err(error)
+                    if matches!(
+                        error.downcast_ref::<StorageError>(),
+                        Some(StorageError::SessionBusy(_))
+                    ) =>
+                {
+                    (None, Some(error.to_string()))
+                }
+                Err(error) => return Err(error),
+            },
+            None => (None, None),
+        };
         Ok(Self {
             runtime,
             player_character,
-            current_session_id,
+            foreground,
+            initial_warning,
             scenes_dir,
             interactive: false,
             last_retryable: None,
@@ -75,7 +92,16 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     }
 
     pub fn current_session_id(&self) -> Option<&str> {
-        self.current_session_id.as_deref()
+        self.foreground.as_ref().map(|owner| owner.session_id())
+    }
+
+    fn select_session(&mut self, owner: std::sync::Arc<nekos_storage::SessionOwner>) {
+        let id = owner.session_id();
+        if self.current_session_id() != Some(id) {
+            self.runtime.discard_prewarm();
+        }
+        self.foreground = Some(owner);
+        self.last_retryable = None;
     }
 
     pub async fn initial_echo(&self) -> Option<SessionEcho> {
@@ -553,11 +579,11 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     async fn load_session(&mut self, selector: String) -> Result<Event> {
         let sessions = self.runtime.storage().list_sessions().await?;
         let session = selector::resolve_identifier(&sessions, &selector, |s| &s.id)?;
+        let owner = self.runtime.own_session(&session.id)?;
         if self.runtime.planner_enabled() {
             planning_storage::planning_state(self.runtime.storage(), &session.boundary()).await?;
         }
-        self.last_retryable = None;
-        self.current_session_id = Some(session.id.clone());
+        self.select_session(owner);
         let echo = self.session_echo(&session.id).await.ok();
         Ok(Event::SessionLoaded {
             id: session.id.clone(),
@@ -568,93 +594,38 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     async fn fork(&mut self, turn: Option<String>, before: Option<String>) -> Result<Event> {
         let session_id = self.session_id()?.to_owned();
         let history = self.runtime.storage().history(&session_id).await?;
-        let (new_session, desc) = if let Some(before_sel) = before {
+        let (head, desc) = if let Some(before_sel) = before {
             match selector::resolve_turn(&history, &before_sel, |t| &t.id)? {
-                selector::TurnSelection::Empty => {
-                    anyhow::bail!("无法在第 0 轮之前分叉");
-                }
-                selector::TurnSelection::Turn(target) => {
-                    let s = if self.runtime.planner_enabled() {
-                        sessions::fork_before_validating_planning(
-                            self.runtime.storage(),
-                            &session_id,
-                            &target.id,
-                        )
-                        .await?
-                    } else {
-                        self.runtime
-                            .storage()
-                            .fork_before(&session_id, &target.id)
-                            .await?
-                    };
-                    (s, format!("回合 #{} 之前", target.turn_sequence))
-                }
+                selector::TurnSelection::Empty => anyhow::bail!("无法在第 0 轮之前分叉"),
+                selector::TurnSelection::Turn(target) => (
+                    target.parent_turn_id.clone(),
+                    format!("回合 #{} 之前", target.turn_sequence),
+                ),
             }
         } else if let Some(turn_sel) = turn {
             match selector::resolve_turn(&history, &turn_sel, |t| &t.id)? {
                 selector::TurnSelection::Empty => {
-                    let s = if self.runtime.planner_enabled() {
-                        sessions::fork_at_validating_planning(
-                            self.runtime.storage(),
-                            &session_id,
-                            None,
-                        )
-                        .await?
-                    } else {
-                        self.runtime.storage().fork_at(&session_id, None).await?
-                    };
-                    (s, "第 0 轮（首轮之前的空白分支）".to_string())
+                    (None, "第 0 轮（首轮之前的空白分支）".to_string())
                 }
-                selector::TurnSelection::Turn(target) => {
-                    let s = if self.runtime.planner_enabled() {
-                        sessions::fork_at_validating_planning(
-                            self.runtime.storage(),
-                            &session_id,
-                            Some(&target.id),
-                        )
-                        .await?
-                    } else {
-                        self.runtime
-                            .storage()
-                            .fork_at(&session_id, Some(&target.id))
-                            .await?
-                    };
-                    (s, format!("回合 #{}（含）", target.turn_sequence))
-                }
+                selector::TurnSelection::Turn(target) => (
+                    Some(target.id.clone()),
+                    format!("回合 #{}（含）", target.turn_sequence),
+                ),
             }
         } else {
-            let head = self
-                .runtime
-                .storage()
-                .get_session(&session_id)
-                .await?
-                .last_turn_id;
-            let s = if self.runtime.planner_enabled() {
-                sessions::fork_at_validating_planning(
-                    self.runtime.storage(),
-                    &session_id,
-                    head.as_deref(),
-                )
-                .await?
-            } else {
-                self.runtime
-                    .storage()
-                    .fork_at(&session_id, head.as_deref())
-                    .await?
-            };
-            (s, format!("当前 HEAD（保留全部 {} 轮）", history.len()))
-        };
-        if !self.runtime.planner_enabled() {
-            options_storage::copy_options_for_fork(
-                self.runtime.storage(),
-                &session_id,
-                new_session.last_turn_id.as_deref(),
-                &new_session,
+            (
+                history.last().map(|turn| turn.id.clone()),
+                format!("当前 HEAD（保留全部 {} 轮）", history.len()),
             )
-            .await?;
-        }
-        self.last_retryable = None;
-        self.current_session_id = Some(new_session.id.clone());
+        };
+        let (new_session, owner) = sessions::fork_owned(
+            self.runtime.storage(),
+            &session_id,
+            head.as_deref(),
+            self.runtime.planner_enabled(),
+        )
+        .await?;
+        self.select_session(owner);
         let echo = self.session_echo(&new_session.id).await.ok();
         Ok(Event::Forked {
             session: new_session,
@@ -810,8 +781,8 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             events.push(Event::PlayerRequired);
             return Ok(());
         }
-        let (session, time) = if let Some(scene_id) = scene {
-            let session = match sessions::create_session_from_scene(
+        let (session, owner, time) = if let Some(scene_id) = scene {
+            let (session, owner) = match sessions::create_owned_session_from_scene(
                 self.runtime.storage(),
                 scene_id,
                 self.player_character,
@@ -834,7 +805,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                         id: imported.id,
                         path,
                     });
-                    sessions::create_session_from_scene(
+                    sessions::create_owned_session_from_scene(
                         self.runtime.storage(),
                         scene_id,
                         self.player_character,
@@ -846,20 +817,22 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             let time = context_storage::load_context(self.runtime.storage(), &session.id)
                 .await?
                 .current_time;
-            (session, time)
+            (session, owner, time)
         } else {
             let time = OffsetDateTime::now_utc()
                 .format(&Rfc3339)
                 .map_err(|error| {
                     nekos::components::error::Error::InvalidWorldTime(error.to_string())
                 })?;
-            let session =
-                sessions::create_session(self.runtime.storage(), &time, self.player_character)
-                    .await?;
-            (session, time)
+            let (session, owner) = sessions::create_owned_session(
+                self.runtime.storage(),
+                &time,
+                self.player_character,
+            )
+            .await?;
+            (session, owner, time)
         };
-        self.last_retryable = None;
-        self.current_session_id = Some(session.id.clone());
+        self.select_session(owner);
         let echo = self.session_echo(&session.id).await.ok();
         events.push(Event::SessionCreated {
             session,

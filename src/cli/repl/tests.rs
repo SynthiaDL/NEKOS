@@ -1714,3 +1714,110 @@ fn command_parser_and_completions_cover_options_commands() {
 }
 
 mod options;
+
+#[tokio::test]
+async fn foreground_selection_across_processes() {
+    use super::execute::Executor;
+    use std::io::Write;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    const DATABASE: &str = "NEKOS_TEST_FOREGROUND_DATABASE";
+    if let Some(path) = std::env::var_os(DATABASE) {
+        let runtime = offline_runtime(Path::new(&path)).await;
+        let executor = Executor::new(&runtime, "嘉祥", PathBuf::new())
+            .await
+            .unwrap();
+        println!("selected {}", executor.current_session_id().unwrap());
+        std::io::stdout().flush().unwrap();
+        std::io::stdin().read_line(&mut String::new()).unwrap();
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("game.sqlite");
+    let runtime = offline_runtime(&path).await;
+    let first = sessions::create_session(runtime.storage(), "2026-01-01T00:00:00Z", "嘉祥")
+        .await
+        .unwrap();
+    let second = sessions::create_session(runtime.storage(), "2026-01-01T00:00:00Z", "嘉祥")
+        .await
+        .unwrap();
+    for crash in [false, true] {
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["foreground_selection_across_processes", "--nocapture"])
+            .env(DATABASE, &path)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+            let busy = loop {
+                let line = lines
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .expect("child must select session");
+                if let Some((_, id)) = line.split_once("selected ") {
+                    break id.to_owned();
+                }
+            };
+            let other = if busy == first.id {
+                &second.id
+            } else {
+                &first.id
+            };
+            let mut executor = Executor::new(&runtime, "嘉祥", dir.path().into())
+                .await
+                .unwrap();
+            assert!(executor.initial_warning.as_ref().unwrap().contains(&busy));
+            assert_eq!(executor.current_session_id(), None);
+            let conflict = runtime
+                .run_turn(&busy, "hello", "conflicting-request")
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                conflict.downcast_ref::<nekos_storage::Error>(),
+                Some(nekos_storage::Error::SessionBusy(_))
+            ));
+            assert!(runtime.storage().attempts(&busy).await.unwrap().is_empty());
+            assert!(
+                executor
+                    .execute(Command::SessionLoad(other.clone()))
+                    .await
+                    .failure
+                    .is_none()
+            );
+            let failed = executor.execute(Command::SessionLoad(busy.clone())).await;
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            super::terminal::render(&failed, &mut out, &mut err).unwrap();
+            assert!(out.is_empty());
+            assert_eq!(String::from_utf8(err).unwrap().lines().count(), 1);
+            assert_eq!(executor.current_session_id(), Some(other.as_str()));
+            if crash {
+                child.kill().await.unwrap();
+            } else {
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(b"quit\n")
+                    .await
+                    .unwrap();
+                assert!(child.wait().await.unwrap().success());
+            }
+            assert!(
+                executor
+                    .execute(Command::SessionLoad(busy.clone()))
+                    .await
+                    .failure
+                    .is_none()
+            );
+            assert_eq!(executor.current_session_id(), Some(busy.as_str()));
+        })
+        .await
+        .unwrap();
+    }
+}

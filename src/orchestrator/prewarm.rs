@@ -290,6 +290,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+        let owner = self.own_session(session_id)?;
         let Some(config) = &self.planner else {
             return Ok(None);
         };
@@ -357,6 +358,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         }
         let runtime = self.clone();
         Ok(Some(tokio::spawn(async move {
+            let worker_owner = owner;
             runtime
                 .storage
                 .start_attempt(CheckedGenerationAttempt::running(
@@ -370,6 +372,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             let cleanup = nekos_inference::SessionReuseCleanupGuard::new(
                 runtime.inference_runtimes().into_iter().cloned().collect(),
                 id.clone(),
+                worker_owner.clone(),
             );
             let (cancelled, failure) = runtime.run_prewarm_calls(jobs, &id).await;
             // An adopter can share this lease while recognition is in flight.
@@ -460,6 +463,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+        let owner = self.own_session(session_id)?;
         use crate::components::review::requests::{
             ReviewBaseClientRef, review_base_prewarm_targets,
         };
@@ -517,6 +521,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         };
         let runtime = self.clone();
         Ok(Some(tokio::spawn(async move {
+            let _owner = owner;
             let mut pending: FuturesUnordered<_> = jobs
                 .into_iter()
                 .map(|(rt, target)| {
@@ -563,6 +568,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+        let owner = self.own_session(session_id)?;
         let Some(rt) = self.clients.draft.runtime() else {
             return Ok(None);
         };
@@ -599,6 +605,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let rt = rt.clone();
         let runtime = self.clone();
         Ok(Some(tokio::spawn(async move {
+            let _owner = owner;
             match rt
                 .prewarm_history(request, &logical_context, cancelled)
                 .await
@@ -625,6 +632,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         session_id: &str,
         on_published: impl FnOnce(&str) + Send + 'static,
     ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+        let owner = self.own_session(session_id)?;
         let Some(config) = &self.planner else {
             return Ok(None);
         };
@@ -696,6 +704,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         }
         let runtime = self.clone();
         let completion = tokio::spawn(async move {
+            let worker_owner = owner;
             enum CallOutcome {
                 Aborted,
                 TimedOut,
@@ -715,6 +724,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             let cleanup = nekos_inference::SessionReuseCleanupGuard::new(
                 client.runtime().into_iter().cloned().collect(),
                 id.clone(),
+                worker_owner.clone(),
             );
             let mut trace = AttemptTrace::new(&runtime.storage, &id, &id);
             let storage = runtime.storage.clone();

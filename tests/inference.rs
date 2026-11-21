@@ -477,6 +477,9 @@ async fn policies_are_provider_and_model_specific_and_invalid_settings_fail() {
 
 #[derive(Default)]
 struct CacheBackend {
+    pause_first: bool,
+    creating: tokio::sync::Notify,
+    release: tokio::sync::Notify,
     prefixes: Mutex<std::collections::HashMap<String, Vec<ModelContent>>>,
     created: AtomicUsize,
     fail: bool,
@@ -498,6 +501,10 @@ impl nekos_inference::types::ExplicitCache for CacheBackend {
                 });
             }
             let n = self.created.fetch_add(1, Ordering::SeqCst);
+            if self.pause_first && n == 0 {
+                self.creating.notify_one();
+                self.release.notified().await;
+            }
             let name = format!("prefix-{n}");
             self.prefixes.lock().unwrap().insert(
                 name.clone(),
@@ -624,6 +631,40 @@ async fn explicit_cache_and_inline_fallback_deliver_identical_complete_histories
     }
 }
 #[tokio::test]
+async fn concurrent_schemas_share_one_remote_prefix_creation() {
+    let backend = Arc::new(CacheBackend {
+        pause_first: true,
+        ..Default::default()
+    });
+    let rt = Runtime::new(backend.clone(), Storage::open_in_memory().await.unwrap());
+    let mut ctx = context("cache-race", "writer", "a");
+    ctx.kind = ContextKind::History;
+    ctx.fixed.push(ModelContent::user_text("fixed"));
+    let mut other = request();
+    other.schema["description"] = json!("another output contract");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut first = Box::pin(rt.execute(request(), &ctx));
+        tokio::select! {
+            result = &mut first => panic!("unexpected {result:?}"),
+            () = backend.creating.notified() => {}
+        }
+        let mut second = Box::pin(rt.execute(other, &ctx));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), &mut second)
+                .await
+                .is_err()
+        );
+        backend.release.notify_one();
+        let (a, b) = tokio::join!(first, second);
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(backend.created.load(Ordering::SeqCst), 1);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn explicit_cache_rebuilds_on_incompatible_history_in_the_same_session() {
     let dir = tempfile::tempdir().unwrap();
     let backend = Arc::new(CacheBackend::default());
@@ -703,6 +744,7 @@ async fn attempt_cancellation_discards_completed_sibling_lanes() {
     drop(nekos_inference::SessionReuseCleanupGuard::new(
         vec![rt],
         "a".into(),
+        s.own_session("one").unwrap(),
     ));
     tokio::time::timeout(std::time::Duration::from_secs(1), async {
         loop {
@@ -837,9 +879,13 @@ async fn attempt_finish_commits_or_discards_sessions_before_returning() {
             .execute(request(), &context("one", "persona", "a"))
             .await
             .unwrap();
-        nekos_inference::SessionReuseCleanupGuard::new(vec![runtime], "a".into())
-            .finish(completion)
-            .await;
+        nekos_inference::SessionReuseCleanupGuard::new(
+            vec![runtime],
+            "a".into(),
+            storage.own_session("one").unwrap(),
+        )
+        .finish(completion)
+        .await;
         let records = storage
             .backend_conversations_for_session("one")
             .await
@@ -880,9 +926,13 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
     let mut first_ctx = context("one", "options", "opt-1");
     first_ctx.authority.as_mut().unwrap().parent_turn_id = Some("turn-1".into());
     let first_handle = runtime.execute(request(), &first_ctx).await.unwrap().handle;
-    nekos_inference::SessionReuseCleanupGuard::new(vec![runtime.clone()], "opt-1".into())
-        .finish(AttemptCompletion::ReadOnlyCompleted)
-        .await;
+    nekos_inference::SessionReuseCleanupGuard::new(
+        vec![runtime.clone()],
+        "opt-1".into(),
+        storage.own_session("one").unwrap(),
+    )
+    .finish(AttemptCompletion::ReadOnlyCompleted)
+    .await;
 
     let records = storage
         .backend_conversations_for_session("one")
@@ -906,9 +956,13 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
         .handle;
     assert_eq!(first_handle, second_handle);
 
-    nekos_inference::SessionReuseCleanupGuard::new(vec![runtime.clone()], "opt-2".into())
-        .finish(AttemptCompletion::Aborted)
-        .await;
+    nekos_inference::SessionReuseCleanupGuard::new(
+        vec![runtime.clone()],
+        "opt-2".into(),
+        storage.own_session("one").unwrap(),
+    )
+    .finish(AttemptCompletion::Aborted)
+    .await;
     let after_abort = storage
         .backend_conversations_for_session("one")
         .await
@@ -935,7 +989,11 @@ async fn cancelling_attempt_finish_keeps_cleanup_armed() {
         .await
         .unwrap();
     calls.block_next_close.store(true, Ordering::SeqCst);
-    let guard = nekos_inference::SessionReuseCleanupGuard::new(vec![runtime], "a".into());
+    let guard = nekos_inference::SessionReuseCleanupGuard::new(
+        vec![runtime],
+        "a".into(),
+        storage.own_session("one").unwrap(),
+    );
     let task = tokio::spawn(guard.finish(AttemptCompletion::Aborted));
     tokio::time::timeout(
         std::time::Duration::from_secs(1),
@@ -1543,7 +1601,9 @@ async fn history_prewarm_excludes_live_writer_in_another_process() {
         ctx.kind = ContextKind::History;
         assert!(matches!(
             rt.execute(request(), &ctx).await,
-            Err(InferenceError::RequestTimeout(_))
+            Err(InferenceError::Storage(nekos_storage::Error::SessionBusy(
+                _
+            )))
         ));
         assert!(backend.generates.lock().unwrap().is_empty());
         return;
@@ -1591,79 +1651,27 @@ fn fork_context(session: &str) -> LogicalContext {
 
 #[tokio::test]
 async fn base_advance_waits_for_fork_ack_but_overlaps_child_generation() {
-    const CHILD_DB: &str = "NEKOS_TEST_FORK_DATABASE";
-    const PHASE: &str = "NEKOS_TEST_FORK_PHASE";
     let backend = Arc::new(ForkBackend::default());
     let context = fork_context("fork-order");
     let mut advanced = context.clone();
     advanced.history.push(ModelContent::user_text("next"));
-    if let Some(path) = std::env::var_os(CHILD_DB) {
-        let path = std::path::Path::new(&path);
-        let lock_path = std::fs::read_dir(path.parent().unwrap())
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .find(|p| p.extension().is_some_and(|ext| ext == "lock"))
-            .expect("disk-backed base has a lock file");
-        let probe = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .open(lock_path)
-            .unwrap();
-        if std::env::var(PHASE).unwrap() == "fork" {
-            assert!(matches!(
-                probe.try_lock(),
-                Err(std::fs::TryLockError::WouldBlock)
-            ));
-        } else {
-            probe.try_lock().expect("child generation released base");
-            drop(probe);
-            let rt = Runtime::new(backend.clone(), Storage::open(path).await.unwrap());
-            tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                rt.execute(request(), &advanced),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-            let syncs = backend.syncs.lock().unwrap();
-            assert_eq!(syncs.len(), 1);
-            assert_eq!(syncs[0].0.as_deref(), Some("base-1"));
-        }
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let database = dir.path().join("story.db");
-    let rt = Runtime::new(backend.clone(), Storage::open(&database).await.unwrap());
-    let check_child = |phase| {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "base_advance_waits_for_fork_ack_but_overlaps_child_generation",
-                "--nocapture",
-            ])
-            .env(CHILD_DB, &database)
-            .env(PHASE, phase)
-            .status()
-            .unwrap();
-        assert!(status.success());
-    };
+    let rt = Runtime::new(backend.clone(), Storage::open_in_memory().await.unwrap());
     backend.block_fork.store(true, Ordering::SeqCst);
     backend.block_generate.store(true, Ordering::SeqCst);
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let a = rt.clone();
         let first = tokio::spawn(async move { a.execute(request(), &context).await });
         backend.fork_entered.notified().await;
-        check_child("fork");
+
         let second = rt.execute(request(), &advanced);
         tokio::pin!(second);
         // Poll B through acquisition while A is stopped inside fork creation.
         assert!(futures::poll!(&mut second).is_pending());
         backend.release_fork.notify_one();
         backend.generating.notified().await;
-        check_child("generate");
+
         second.await.unwrap();
-        // The child already appended the turn; the parent reuses it.
-        assert_eq!(backend.syncs.lock().unwrap().len(), 1);
+        assert_eq!(backend.syncs.lock().unwrap().len(), 2);
         assert!(!first.is_finished());
         backend.release_generate.notify_one();
         first.await.unwrap().unwrap();

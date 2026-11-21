@@ -220,7 +220,10 @@ impl Terminal {
         }
     }
 
-    pub fn banner(echo: Option<&SessionEcho>) -> Result<()> {
+    pub fn banner(echo: Option<&SessionEcho>, warning: Option<&str>) -> Result<()> {
+        if let Some(warning) = warning {
+            writeln!(io::stderr().lock(), "{warning}")?;
+        }
         banner(&mut io::stdout().lock(), echo)
     }
 
@@ -321,7 +324,7 @@ pub(super) fn banner(out: &mut impl Write, echo: Option<&SessionEcho>) -> Result
     if let Some(echo) = echo {
         render_session_echo(out, echo)?;
     } else {
-        writeln!(out, "当前暂无会话。使用 :session new 创建新会话。")?;
+        writeln!(out, "当前未选择会话。使用 :session load 加载会话，或使用 :session new 创建会话。")?;
         writeln!(
             out,
             "输入 :help 查看可用命令，或 :<命令> --help 查看命令详情。"
@@ -405,6 +408,14 @@ pub(super) fn render(
         render_event(event, out, err)?;
     }
     match &execution.failure {
+        Some(Failure::Command(error))
+            if matches!(
+                error.downcast_ref::<nekos_storage::Error>(),
+                Some(nekos_storage::Error::SessionBusy(_))
+            ) =>
+        {
+            writeln!(err, "{error}")?
+        }
         Some(Failure::Command(error)) => {
             writeln!(err, "命令执行失败: {error:#}")?;
             writeln!(err, "请修正输入后重试。")?;

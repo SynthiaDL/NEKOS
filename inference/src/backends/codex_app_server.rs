@@ -16,8 +16,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{ChildStdin, Command},
-    sync::{Mutex, broadcast},
+    process::Command,
+    sync::{Mutex, broadcast, mpsc, oneshot},
 };
 
 use crate::types::{ModelMetrics, ModelOutput};
@@ -76,7 +76,7 @@ fn zero_tool_config() -> Value {
 }
 
 struct Process {
-    stdin: Arc<Mutex<ChildStdin>>,
+    stdin: mpsc::Sender<RpcFrame>,
     events: broadcast::Sender<Value>,
     child: Mutex<Option<super::environment::ManagedChild>>,
     reader: tokio::task::JoinHandle<()>,
@@ -84,6 +84,9 @@ struct Process {
 
 impl Process {
     async fn is_running(&self) -> Result<bool> {
+        if self.stdin.is_closed() {
+            return Ok(false);
+        }
         let mut child = self.child.lock().await;
         match child.as_mut() {
             Some(child) => Ok(child.try_wait()?.is_none()),
@@ -155,8 +158,8 @@ impl Rpc {
             .take()
             .ok_or_else(|| Error::AppServer("missing stdout".into()))?;
         let (events, _) = broadcast::channel(2048);
-        let stdin = Arc::new(Mutex::new(stdin));
-        let approval_stdin = Arc::clone(&stdin);
+        let stdin = frame_writer(stdin);
+        let approval_stdin = stdin.clone();
         let reader_events = events.clone();
         let reader = tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
@@ -282,15 +285,49 @@ fn app_server_command(binary: &PreparedEnvironment) -> Result<Command> {
     Ok(command)
 }
 
-async fn write_json(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()> {
+struct RpcFrame {
+    bytes: Vec<u8>,
+    written: oneshot::Sender<Result<()>>,
+}
+
+fn frame_writer(
+    mut stdin: impl tokio::io::AsyncWrite + Unpin + Send + 'static,
+) -> mpsc::Sender<RpcFrame> {
+    let (send, mut frames) = mpsc::channel::<RpcFrame>(32);
+    tokio::spawn(async move {
+        while let Some(frame) = frames.recv().await {
+            if frame.written.is_closed() {
+                continue;
+            }
+            // Once the first byte may be on the wire, finish the frame even
+            // if its caller disappears. A failed write retires the entire pipe.
+            let result = bounded("stdio frame", RPC_TIMEOUT, async {
+                stdin.write_all(&frame.bytes).await?;
+                stdin.flush().await?;
+                Ok(())
+            })
+            .await;
+            let failed = result.is_err();
+            let _ = frame.written.send(result);
+            if failed {
+                break;
+            }
+        }
+    });
+    send
+}
+
+async fn write_json(stdin: &mpsc::Sender<RpcFrame>, value: &Value) -> Result<()> {
+    let mut bytes = serde_json::to_vec(value)?;
+    bytes.push(b'\n');
     bounded("stdio write", RPC_TIMEOUT, async {
-        let mut stdin = stdin.lock().await;
+        let (written, wait) = oneshot::channel();
         stdin
-            .write_all(serde_json::to_string(value)?.as_bytes())
-            .await?;
-        stdin.write_all(b"\n").await?;
-        stdin.flush().await?;
-        Ok(())
+            .send(RpcFrame { bytes, written })
+            .await
+            .map_err(|_| Error::AppServer("app-server stdin closed".into()))?;
+        wait.await
+            .map_err(|_| Error::AppServer("app-server stdin closed".into()))?
     })
     .await
 }
@@ -906,6 +943,37 @@ mod tests {
     use serde_json::{Value, json};
     use std::time::Duration;
     use tokio::sync::broadcast;
+
+    #[tokio::test]
+    async fn cancelling_a_partial_frame_preserves_the_next_rpc() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+        let (pipe, mut peer) = tokio::io::duplex(8);
+        let writer = super::frame_writer(pipe);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let first = json!({"id": 1, "payload": "a".repeat(128)});
+            let mut byte = [0];
+            tokio::select! {
+                result = super::write_json(&writer, &first) => panic!("unexpected {result:?}"),
+                result = peer.read_exact(&mut byte) => { result.unwrap(); }
+            }
+            let second = json!({"id": 2});
+            let read = async {
+                let mut lines = tokio::io::BufReader::new(peer).lines();
+                let tail = lines.next_line().await.unwrap().unwrap();
+                let line = format!("{}{tail}", char::from(byte[0]));
+                assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), first);
+                assert_eq!(
+                    serde_json::from_str::<Value>(&lines.next_line().await.unwrap().unwrap())
+                        .unwrap(),
+                    second
+                );
+            };
+            let (sent, ()) = tokio::join!(super::write_json(&writer, &second), read);
+            sent.unwrap();
+        })
+        .await
+        .unwrap();
+    }
 
     #[tokio::test]
     async fn pending_rpc_has_a_deadline() {

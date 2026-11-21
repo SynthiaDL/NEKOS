@@ -6,7 +6,6 @@ use crate::types::{ModelContent, ModelMetrics, ModelOutput};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
@@ -39,7 +38,7 @@ pub struct ClaudeTransport {
     model: String,
     effort: String,
     root: PathBuf,
-    workers: crate::backends::cli::Workers<Worker>,
+    workers: Mutex<crate::backends::cli::Workers<Worker>>,
     rotation_input_limit: u64,
     turn_timeout: Duration,
     authenticated: tokio::sync::OnceCell<()>,
@@ -158,7 +157,7 @@ impl ClaudeTransport {
             effort,
             rotation_input_limit,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
-            workers: Mutex::new(HashMap::new()),
+            workers: Mutex::default(),
             authenticated: tokio::sync::OnceCell::new(),
             version: tokio::sync::OnceCell::new(),
         })
@@ -225,8 +224,8 @@ impl ClaudeTransport {
         } = request;
         self.authenticate().await?;
         let cli_version = self.ensure_version_probed().await.version_string();
-        let slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
-        let mut slot = slot.lock().await;
+        let worker_slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
+        let mut slot = worker_slot.lock().await;
         let directory = crate::backends::cli::WorkingDirectory::acquire(cwd).await;
         // Owning the worker outside the pool makes cancellation kill_on_drop.
         let mut cached = slot.take();
@@ -330,9 +329,8 @@ impl ClaudeTransport {
         tracing::debug!(backend = BACKEND, model = %self.model, session_id = %id,
             process_id = worker.child.id(), input_bytes = sent_input.len(),
             elapsed_ms = started.elapsed().as_millis(), "Claude structured result received");
-        *slot = Some(worker);
-        // Concurrent activity may temporarily grow the pool beyond its idle cap.
-        crate::backends::cli::trim_idle_workers(&self.workers).await;
+        crate::backends::cli::publish_worker(&self.workers, cwd, &worker_slot, &mut slot, worker)
+            .await;
         Ok(Generated {
             output: ModelOutput {
                 value,
@@ -375,7 +373,7 @@ impl crate::Backend for ClaudeTransport {
     }
     fn invalidate_configuration(&self) -> crate::BackendFuture<'_, ()> {
         Box::pin(async move {
-            self.workers.lock().await.clear();
+            *self.workers.lock().await = Default::default();
             Ok(())
         })
     }
@@ -443,12 +441,7 @@ impl crate::Backend for ClaudeTransport {
                     fixed_reference: crate::backends::cli::FixedReference::System,
                 },
             )?;
-            let cwd = if let Some(key) = key {
-                self.root.join(format!("inference-{key}"))
-            } else {
-                self.root
-                    .join(format!("inference-{}", uuid::Uuid::now_v7()))
-            };
+            let cwd = crate::backends::cli::worker_directory(&self.root, key);
             // Locate an existing live worker by its native handle, independent of context contents.
             let cwd = if let Some(id) = handle {
                 crate::backends::cli::conversation_path(&self.workers, id)

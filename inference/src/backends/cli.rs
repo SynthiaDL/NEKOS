@@ -16,8 +16,44 @@ use tokio::{
     task::JoinHandle,
 };
 
-// The shared backend owns the pool; calls independently retain individual slots.
-pub(crate) type Workers<W> = Mutex<HashMap<PathBuf, Arc<Mutex<Option<W>>>>>;
+type WorkerSlot<W> = Arc<Mutex<Option<W>>>;
+pub(crate) struct Workers<W> {
+    slots: HashMap<PathBuf, WorkerSlot<W>>,
+    handles: HashMap<String, PathBuf>,
+}
+
+impl<W> Default for Workers<W> {
+    fn default() -> Self {
+        Self {
+            slots: HashMap::new(),
+            handles: HashMap::new(),
+        }
+    }
+}
+
+impl<W> Workers<W> {
+    fn trim(&mut self, limit: usize) {
+        while self.slots.len() > limit {
+            let Some(path) = self
+                .slots
+                .iter()
+                .find(|(_, slot)| Arc::strong_count(slot) == 1)
+                .map(|(path, _)| path.clone())
+            else {
+                break;
+            };
+            self.slots.remove(&path);
+            self.handles.retain(|_, registered| registered != &path);
+        }
+    }
+}
+
+pub(crate) fn worker_directory(root: &Path, key: Option<String>) -> PathBuf {
+    static PROCESS: OnceLock<uuid::Uuid> = OnceLock::new();
+    let process = PROCESS.get_or_init(uuid::Uuid::now_v7);
+    let key = key.unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+    root.join(format!("inference-{process}-{key}"))
+}
 
 type Directories = HashMap<PathBuf, (uuid::Uuid, Weak<WorkingDirectory>)>;
 fn directories() -> &'static Mutex<Directories> {
@@ -128,33 +164,50 @@ pub(crate) trait ConversationWorker {
     fn conversation_id(&self) -> &str;
 }
 
-/// Snapshot the pool before awaiting slots: never hold its lock while waiting for a worker.
 pub(crate) async fn conversation_path<W: ConversationWorker>(
-    workers: &Workers<W>,
+    workers: &Mutex<Workers<W>>,
     handle: &str,
 ) -> Option<PathBuf> {
-    let slots: Vec<_> = workers
-        .lock()
-        .await
-        .iter()
-        .map(|(p, s)| (p.clone(), s.clone()))
-        .collect();
-    for (path, slot) in slots {
-        if slot
-            .lock()
-            .await
+    let (path, slot) = {
+        let pool = workers.lock().await;
+        let path = pool.handles.get(handle)?;
+        (path.clone(), pool.slots.get(path)?.clone())
+    };
+    let worker = slot.lock().await;
+    worker
+        .as_ref()
+        .filter(|w| w.conversation_id() == handle)
+        .map(|_| path)
+}
+
+pub(crate) async fn close_conversation<W: ConversationWorker>(
+    workers: &Mutex<Workers<W>>,
+    handle: &str,
+) {
+    let slot = {
+        let pool = workers.lock().await;
+        pool.handles
+            .get(handle)
+            .and_then(|path| pool.slots.get(path))
+            .cloned()
+    };
+    if let Some(slot) = slot {
+        let mut worker = slot.lock().await;
+        if worker
             .as_ref()
             .is_some_and(|w| w.conversation_id() == handle)
         {
-            return Some(path);
+            let mut pool = workers.lock().await;
+            if pool
+                .handles
+                .get(handle)
+                .and_then(|p| pool.slots.get(p))
+                .is_some_and(|registered| Arc::ptr_eq(registered, &slot))
+            {
+                pool.handles.remove(handle);
+            }
+            worker.take();
         }
-    }
-    None
-}
-
-pub(crate) async fn close_conversation<W: ConversationWorker>(workers: &Workers<W>, handle: &str) {
-    if let Some(path) = conversation_path(workers, handle).await {
-        workers.lock().await.remove(&path);
     }
 }
 
@@ -383,40 +436,107 @@ pub(crate) fn prepare_call<'a>(
 }
 
 /// Acquire the shared worker slot; callers take the worker out before awaiting protocol I/O.
-pub(crate) async fn worker_slot<W>(workers: &Workers<W>, cwd: &Path) -> Arc<Mutex<Option<W>>> {
+pub(crate) async fn worker_slot<W>(workers: &Mutex<Workers<W>>, cwd: &Path) -> WorkerSlot<W> {
     let mut pool = workers.lock().await;
-    while pool.len() >= 32 && !pool.contains_key(cwd) {
-        let idle = pool
-            .iter()
-            .find(|(_, slot)| Arc::strong_count(slot) == 1)
-            .map(|(key, _)| key.clone());
-        if let Some(key) = idle {
-            pool.remove(&key);
-        } else {
-            break;
-        }
+    if !pool.slots.contains_key(cwd) {
+        pool.trim(31);
     }
-    pool.entry(cwd.to_path_buf())
-        .or_insert_with(|| Arc::new(Mutex::new(None)))
-        .clone()
+    pool.slots.entry(cwd.to_owned()).or_default().clone()
 }
-pub(crate) async fn trim_idle_workers<W>(workers: &Workers<W>) {
+
+pub(crate) async fn publish_worker<W: ConversationWorker>(
+    workers: &Mutex<Workers<W>>,
+    cwd: &Path,
+    slot: &WorkerSlot<W>,
+    guard: &mut Option<W>,
+    worker: W,
+) {
     let mut pool = workers.lock().await;
-    while pool.len() > 32 {
-        let idle = pool
-            .iter()
-            .find(|(_, slot)| Arc::strong_count(slot) == 1)
-            .map(|(key, _)| key.clone());
-        if let Some(key) = idle {
-            pool.remove(&key);
-        } else {
-            break;
-        }
+    if pool
+        .slots
+        .get(cwd)
+        .is_some_and(|current| Arc::ptr_eq(current, slot))
+    {
+        pool.handles.retain(|_, path| path != cwd);
+        pool.handles
+            .insert(worker.conversation_id().to_owned(), cwd.to_owned());
+        *guard = Some(worker);
+        pool.trim(32);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn worker_directories_survive_other_process_cleanup() {
+        const ROOT: &str = "NEKOS_TEST_WORKER_DIRECTORY";
+        if let Some(root) = std::env::var_os(ROOT) {
+            let path =
+                super::worker_directory(std::path::Path::new(&root), Some("same-key".into()));
+            std::fs::create_dir(&path).expect("child must have its own directory");
+            let _owner = WorkingDirectory::acquire(&path).await;
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let path = super::worker_directory(root.path(), Some("same-key".into()));
+        std::fs::create_dir(&path).unwrap();
+        let _owner = WorkingDirectory::acquire(&path).await;
+        let status = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "backends::cli::tests::worker_directories_survive_other_process_cleanup",
+                ])
+                .env(ROOT, root.path())
+                .kill_on_drop(true)
+                .status(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(status.success());
+        assert!(path.is_dir());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn closing_an_old_handle_keeps_the_replacement_and_ignores_busy_lanes() {
+        struct Worker(&'static str);
+        impl super::ConversationWorker for Worker {
+            fn conversation_id(&self) -> &str {
+                self.0
+            }
+        }
+        let pool = tokio::sync::Mutex::new(super::Workers::default());
+        let key = std::path::Path::new("target");
+        let slot = super::worker_slot(&pool, key).await;
+        let mut current = slot.lock().await;
+        super::publish_worker(&pool, key, &slot, &mut current, Worker("old")).await;
+        let mut close = Box::pin(super::close_conversation(&pool, "old"));
+        tokio::select! {
+            biased;
+            () = &mut close => panic!("close must wait for its own slot"),
+            () = std::future::ready(()) => {}
+        }
+        super::publish_worker(&pool, key, &slot, &mut current, Worker("new")).await;
+        drop(current);
+        close.await;
+        let other = super::worker_slot(&pool, std::path::Path::new("other")).await;
+        let _busy = other.lock().await;
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            assert_eq!(
+                super::conversation_path(&pool, "new").await.as_deref(),
+                Some(key)
+            );
+            assert_eq!(slot.lock().await.as_ref().unwrap().0, "new");
+            super::close_conversation(&pool, "new").await;
+            assert!(slot.lock().await.is_none());
+        })
+        .await
+        .unwrap();
+    }
+
     use super::{WorkingDirectory, prepare_files};
     use std::{sync::Arc, time::Duration};
 

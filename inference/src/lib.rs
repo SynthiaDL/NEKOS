@@ -554,7 +554,7 @@ impl Runtime {
                 continue;
             }
             let _guard = ConversationLease::acquire(
-                Some(&self.store),
+                &self.store,
                 &snapshot.authority.session_id,
                 &snapshot.key,
             )
@@ -710,7 +710,7 @@ impl Runtime {
         let result = {
             let work = async {
                 let mut lease =
-                    ConversationLease::acquire(Some(&self.store), &scope.session_id, key).await?;
+                    ConversationLease::acquire(&self.store, &scope.session_id, key).await?;
                 if self.store.boundary(&scope.session_id).await? != scope.boundary() {
                     return Ok(false);
                 }
@@ -751,6 +751,11 @@ impl Runtime {
         request: &types::Invocation<types::OptionsChecked>,
         context: &LogicalContext,
     ) -> Result<BackendResponse> {
+        let _owner = context
+            .authority
+            .as_ref()
+            .map(|scope| self.store.own_session(&scope.session_id))
+            .transpose()?;
         check_backend_configuration(self.backend.as_ref()).await?;
         let started = std::time::Instant::now();
         let output = if let Some(limit) = self.backend.execution_timeout() {
@@ -1046,7 +1051,7 @@ impl Runtime {
         let (key, fingerprint, authority) =
             self.ephemeral_base_target(request, scope, base_scope)?;
         let lease =
-            Arc::new(ConversationLease::acquire(Some(&self.store), &scope.session_id, &key).await?);
+            Arc::new(ConversationLease::acquire(&self.store, &scope.session_id, &key).await?);
         let messages = context.messages();
         let mut existing = self.store.backend_conversation(&key).await?;
         let mut rebuilt = false;
@@ -1335,10 +1340,9 @@ impl Runtime {
         let reuse = self.backend.supports_sessions()
             && context.authority.is_some()
             && (context.kind == ContextKind::History || self.policy.reuse_snapshots);
-        let guard = if reuse || self.backend.explicit_cache().is_some() {
+        let guard = if reuse {
             Some(Arc::new(
-                ConversationLease::acquire(reuse.then_some(&self.store), &scope.session_id, &key)
-                    .await?,
+                ConversationLease::acquire(&self.store, &scope.session_id, &key).await?,
             ))
         } else {
             None
@@ -1610,14 +1614,20 @@ impl Drop for CancelGuard {
 
 /// Business attempt cancellation invalidates all physical lanes touched by that attempt.
 pub struct SessionReuseCleanupGuard {
+    owner: Arc<nekos_storage::SessionOwner>,
     runtimes: Vec<Runtime>,
     attempt: String,
     armed: bool,
 }
 impl SessionReuseCleanupGuard {
-    pub fn new(runtimes: Vec<Runtime>, attempt: String) -> Self {
+    pub fn new(
+        runtimes: Vec<Runtime>,
+        attempt: String,
+        owner: Arc<nekos_storage::SessionOwner>,
+    ) -> Self {
         Self {
             runtimes,
+            owner,
             attempt,
             armed: true,
         }
@@ -1650,10 +1660,12 @@ impl Drop for SessionReuseCleanupGuard {
         if !self.armed {
             return;
         }
+        let owner = self.owner.clone();
         let runtimes = std::mem::take(&mut self.runtimes);
         let attempt = std::mem::take(&mut self.attempt);
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
+                let _owner = owner;
                 for r in runtimes {
                     if let Err(e) = r.finish_attempt(&attempt, AttemptCompletion::Aborted).await {
                         tracing::warn!(

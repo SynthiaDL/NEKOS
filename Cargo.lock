@@ -1297,6 +1297,7 @@ dependencies = [
  "tokio",
  "tokio-rusqlite",
  "uuid",
+ "xxhash-rust",
 ]
 
 [[package]]

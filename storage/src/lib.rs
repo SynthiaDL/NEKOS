@@ -11,7 +11,9 @@ mod commit;
 mod derived;
 mod documents;
 mod history;
+mod session_owner;
 mod sessions;
+pub use session_owner::SessionOwner;
 
 #[derive(Clone)]
 pub struct Storage {
@@ -22,7 +24,6 @@ pub struct Storage {
 impl Storage {
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let path_buf = path.to_path_buf();
         if path.exists() {
             // A writable SQLite open/close can recover journals or checkpoint WAL.
             // Refuse incompatible files through a read-only connection first.
@@ -41,7 +42,11 @@ impl Storage {
         connection.call_raw(initialize).await??;
         Ok(Self {
             connection,
-            path: path_buf,
+            path: if path == Path::new(":memory:") {
+                path.into()
+            } else {
+                path.canonicalize()?
+            },
         })
     }
     pub async fn open_in_memory() -> Result<Self> {

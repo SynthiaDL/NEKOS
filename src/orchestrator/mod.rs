@@ -171,6 +171,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         self
     }
 
+    pub fn own_session(&self, id: &str) -> Result<std::sync::Arc<nekos_storage::SessionOwner>> {
+        Ok(self.storage.own_session(id)?)
+    }
+
     pub fn discard_prewarm(&self) {
         self.prewarm.lock().expect("prewarm mutex poisoned").take();
         self.wish_prewarm
@@ -218,6 +222,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<CompletedTurn> {
         Box::pin(async move {
+            let owner = self.own_session(session_id)?;
+            let mut cancel = cancel;
             if let Some(existing) =
                 turn_storage::completed_by_request(&self.storage, session_id, request_id).await?
             {
@@ -231,6 +237,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 )
                 .await?;
             }
+            let attempt_id = Uuid::now_v7().to_string();
+            let start_attempt = || self.storage.start_attempt(CheckedGenerationAttempt::running(
+                attempt_id.clone(), session_id.to_owned(), request_id.to_owned(),
+                initial_context.session.last_turn_id.clone(), AttemptKind::Turn,
+            ));
             let prewarm = {
                 let mut cache = self.prewarm.lock().expect("prewarm mutex poisoned");
                 cache.take().filter(|entry| entry.boundary == initial_context.session.boundary())
@@ -238,9 +249,22 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let shared_lease = prewarm.as_ref().and_then(|entry| entry.lease.as_ref()?.upgrade());
             let backend_session_reuse_lock = match shared_lease {
                 Some(lease) => Some(futures::future::Either::Left(lease)),
-                None => nekos_inference::lock_session_reuse(&self.inference_runtimes(), session_id)
-                    .await
-                    .map(futures::future::Either::Right),
+                None => {
+                    let runtimes = self.inference_runtimes();
+                    let acquire = nekos_inference::lock_session_reuse(&runtimes, session_id);
+                    let lease = if let Some(rx) = cancel.as_mut() {
+                        tokio::select! {
+                            biased;
+                            _ = rx => {
+                                start_attempt().await?;
+                                self.storage.cancel_attempt(&attempt_id).await?;
+                                return Err(TurnCancelled.into());
+                            }
+                            lease = acquire => lease,
+                        }
+                    } else { acquire.await };
+                    lease.map(futures::future::Either::Right)
+                }
             };
             if backend_session_reuse_lock.is_some() {
                 if let Some(existing) =
@@ -253,19 +277,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     return Err(StorageError::ConcurrentTurnConflict.into());
                 }
             }
-            let context = initial_context;
-            context.require_player()?;
-            let attempt_id = Uuid::now_v7().to_string();
+            initial_context.require_player()?;
             let started_at = Instant::now();
-            self.storage
-                .start_attempt(CheckedGenerationAttempt::running(
-                    attempt_id.clone(),
-                    session_id.to_owned(),
-                    request_id.to_owned(),
-                    context.session.last_turn_id.clone(),
-                    AttemptKind::Turn,
-                ))
-                .await?;
+            start_attempt().await?;
+            let context = initial_context;
             tracing::info!(
                 attempt_id = %attempt_id,
                 session_id = %session_id,
@@ -275,6 +290,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let backend_session_cleanup = nekos_inference::SessionReuseCleanupGuard::new(
                 self.inference_runtimes().into_iter().cloned().collect(),
                 attempt_id.clone(),
+                owner.clone(),
             );
 
             let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
@@ -438,6 +454,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<CheckedStoredOptions> {
+        let owner = self.own_session(session_id)?;
         if !self.options.enabled {
             anyhow::bail!("建议选项功能已禁用（可在 options.toml 中启用）");
         }
@@ -483,6 +500,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let backend_session_cleanup = nekos_inference::SessionReuseCleanupGuard::new(
             client.runtime().into_iter().cloned().collect(),
             attempt_id.clone(),
+            owner.clone(),
         );
         let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
 
