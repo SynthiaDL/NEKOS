@@ -928,3 +928,87 @@ fn guarantees_strict_read_only_access_and_never_creates_missing_db() {
     assert!(missing_out.stdout.is_empty());
     assert!(!missing_out.stderr.is_empty());
 }
+
+#[test]
+fn turn_inputs_profile_flags_bloat_and_visible_changes_asymmetry() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("turn_inputs.sqlite");
+    let conn = create_v8_db(&db_path);
+    insert_attempt(&conn, "att-vis", "sess-vis", 1_700_000_000);
+    conn.execute(
+        "INSERT INTO turns (id, session_id, request_id, turn_sequence, user_input, end_time, usage_json, created_at)
+         VALUES ('t-10', 'sess-vis', 'req-10', 10, 'hi', '2026-09-04T20:00:00+09:00', '{}', 1700000000)",
+        [],
+    )
+    .expect("insert turn");
+    conn.execute(
+        "UPDATE generation_attempts SET linked_turn_id = 't-10' WHERE id = 'att-vis'",
+        [],
+    )
+    .expect("link turn");
+
+    let writer_input = "## 后台已发生的可感知变化与本轮创作取向\n{\"foreground\":[\"红豆\"],\"visible_changes\":[{\"actor\":\"巧克力\",\"observation\":\"离开起居空间\"}]}\n";
+    let huge_events = "x".repeat(30_000);
+    let review_input = format!(
+        "## 世界状态\n{{\"background\":{{\"actors\":{{}},\"foreground\":[\"红豆\"]}},\"drama\":{{\"creative\":{{\"events\":\"{huge_events}\"}}}}}}\n\n## 创作提案审查引用与否决反馈\n{{\"proposal_catalog\":[]}}\n"
+    );
+
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-vis",
+            stage_index: 0,
+            session_id: "sess-vis",
+            stage: "writer_draft",
+            backend: "antigravity",
+            model: "gemini-4-argon-low",
+            input: Some(writer_input),
+            output: "ok",
+            usage: usage(5_000, 0, 200),
+            created_at: 1_700_000_001,
+            cli_version: Some("1.0.0"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(false),
+        },
+    );
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-vis",
+            stage_index: 1,
+            session_id: "sess-vis",
+            stage: "audit_continuity_reality",
+            backend: "codex-app-server",
+            model: "gpt-6.1-sol",
+            input: Some(&review_input),
+            output: "ok",
+            usage: usage(60_000, 0, 200),
+            created_at: 1_700_000_002,
+            cli_version: Some("0.1.0"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(false),
+        },
+    );
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let json_out = run_db_audit(&["--db", db_arg, "--turn-inputs", "--turn", "10", "--json"]);
+    assert_eq!(json_out.status.code(), Some(1));
+    let profile: nekos_tools::db_audit::TurnInputProfile =
+        serde_json::from_slice(&json_out.stdout).expect("parse turn profile json");
+    assert_eq!(profile.turn_sequence, Some(10));
+    assert_eq!(profile.stages.len(), 2);
+    assert!(profile.warnings.iter().any(|w| w.kind == "world_field_bloat"));
+    assert!(
+        profile
+            .warnings
+            .iter()
+            .any(|w| w.kind == "visible_changes_asymmetry")
+    );
+
+    let text_out = run_db_audit(&["--db", db_arg, "--turn-inputs", "--session", "sess-vis"]);
+    assert_eq!(text_out.status.code(), Some(1));
+    let text = String::from_utf8(text_out.stdout).unwrap();
+    assert!(text.contains("NEKOS 单轮组件视野与输入体积剖面"));
+    assert!(text.contains("visible_changes_asymmetry"));
+}

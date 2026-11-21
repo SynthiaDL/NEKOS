@@ -62,12 +62,12 @@ Final request options remain subject to inference and backend call validation.
 | `expression_task_probe` | `--context FILE --narrative FILE --input TEXT --task ID --output FILE [--world FILE]` | Replay a configured expression task on frozen StoryContext JSON and candidate text using production request/validation. Requires a world text file when context.world=review; no gameplay DB access. Makes a real model call. |
 | `brief_dump` | JSONL on stdin | Emit `{key,directions:[{actor,facet,new}]}` from `{key,turn,world}`. Incompatible or malformed snapshots fail with a line number. |
 | `evidence` | `list \| show \| upsert-source \| check` | Zero-config inspection, excerpt extraction and hygiene validation for characterization evidence. |
-| `db_audit` | `--db PATH [--json] [--backend NAME] [--session ID] [--since VALUE]` | Standalone offline read-only (`SQLITE_OPEN_READ_ONLY`) audit of a gameplay SQLite DB for cache, prompt, CLI version and session stability anomalies. |
+| `db_audit` | `--db PATH [--json] [--backend NAME] [--session ID] [--since VALUE] [--turn-inputs [--turn N]]` | Standalone offline read-only (`SQLITE_OPEN_READ_ONLY`) audit of a gameplay SQLite DB for cache, prompt, CLI version, session stability anomalies, and per-turn component input/visibility profiling. |
 
 `db_audit` is the sole tool permitted to open a gameplay SQLite database, strictly under `SQLITE_OPEN_READ_ONLY` (it never creates, writes, or auto-migrates the DB and makes no model calls):
-- Flags: `--db` (path to the gameplay SQLite file), `--json` (machine-readable JSON report), `--backend` (filter by backend), `--session` (filter by session ID), and `--since` (filter records from a time threshold).
+- Flags: `--db` (path to the gameplay SQLite file), `--json` (machine-readable JSON report), `--backend` (filter by backend), `--session` (filter by session ID), `--since` (filter records from a time threshold), and `--turn-inputs [--turn N]` (inspect per-stage dynamic input sizes, embedded world fields, `visible_changes` / `bg_actors` / `proposal_catalog` visibility, and bloat/asymmetry warnings for a completed turn).
 - Anomaly categories: (1) cache usage, (2) system prompt bloat / version drift, (3) CLI version audit, and (4) session stability.
-- Exit code: `0` when clean (no anomalies found), `1` when any anomaly is detected.
+- Exit code: `0` when clean (no anomalies/warnings found), `1` when any anomaly or turn-input warning is detected.
 
 `evidence` provides zero-config, sub-second inspection and maintenance for `docs/reference/characterization-evidence.json`:
 - `evidence list [--character 角色 | --query 关键词]`: list matching candidate, facet, guide, and source IDs with 1-line summaries and line ranges in the evidence JSON file.

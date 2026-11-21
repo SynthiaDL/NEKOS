@@ -1,0 +1,431 @@
+//! Cross-component visibility matrix contract test.
+//!
+//! Builds ONE rich `PlanningState` + `WorldInputs` fixture containing open/closed events,
+//! open/closed hooks, offscreen `background.actors`, turn-local `visible_changes`,
+//! relationship characterization, environment/wish/comedy proposals, and proposal rejections,
+//! then verifies every downstream consumer's exact visibility boundary in one place.
+
+use nekos::components::{
+    context::{HistorySelection, StoryContext, TranscriptTurn},
+    planning::{
+        RepetitionView,
+        background::{BackgroundAction, BackgroundState, BackgroundUpdate, Perceptible},
+        drama::{
+            Direction, DirectionCore, DramaState, ExitKind, RetiredDirection, Selection, Status,
+            events::*,
+            realization::{Realization, Relationship, Scale},
+        },
+        output::WorldInputs,
+        proposals::{Proposal, catalog},
+        relationship::Choice as RelationshipChoice,
+        state::PlanningState,
+    },
+    review::{
+        AuditId,
+        client::AuditTask,
+        config::{AuditConfig, AuditWorldMode},
+        inputs::{proposal_feedback_input, render_world_input as render_review_world_input},
+        requests::{AuditInput, audit_request},
+    },
+    writing::{
+        TurnDraft,
+        inputs::{TurnTiming, render_world_input as render_writer_world_input},
+    },
+};
+use nekos_contracts::persistence::{ArchivedTurn, Session};
+use std::collections::BTreeMap;
+
+fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, TurnDraft) {
+    let facets: Vec<nekos::components::planning::drama::Facet> =
+        serde_json::from_str(include_str!("../prompts/drama-facets.json")).unwrap();
+    let facet = &facets[0];
+
+    let mut drama = DramaState::default();
+
+    // Open, paused, and closed events.
+    drama.creative.events.push(ActualEvent {
+        id: "ev-open".into(),
+        source_direction: Some("retired-open-dir".into()),
+        actors: vec!["红豆".into()],
+        cause: "open cause".into(),
+        matter: "OPEN_EVENT_MATTER".into(),
+        changes: vec!["open change".into()],
+        unresolved: vec!["open unresolved".into()],
+        player_dependency: None,
+        status: EventStatus::Active,
+        evidence: vec![Citation { turn: 2 }],
+    });
+    drama.creative.events.push(ActualEvent {
+        id: "ev-paused".into(),
+        source_direction: None,
+        actors: vec!["椰子".into()],
+        cause: "paused cause".into(),
+        matter: "PAUSED_EVENT_MATTER".into(),
+        changes: vec![],
+        unresolved: vec![],
+        player_dependency: None,
+        status: EventStatus::Paused,
+        evidence: vec![Citation { turn: 2 }],
+    });
+    drama.creative.events.push(ActualEvent {
+        id: "ev-closed".into(),
+        source_direction: Some("retired-closed-dir".into()),
+        actors: vec!["巧克力".into()],
+        cause: "closed cause".into(),
+        matter: "CLOSED_EVENT_MATTER".into(),
+        changes: vec!["closed change".into()],
+        unresolved: vec![],
+        player_dependency: None,
+        status: EventStatus::Completed,
+        evidence: vec![Citation { turn: 1 }],
+    });
+
+    // Retired directions: one referenced by an open event, one only by a closed event.
+    for (id, turn) in [("retired-open-dir", 2), ("retired-closed-dir", 1)] {
+        drama.ended.push(RetiredDirection {
+            direction: Direction {
+                core: DirectionCore {
+                    id: id.into(),
+                    selections: vec![Selection {
+                        actor: "红豆".into(),
+                        facet: facet.into(),
+                        characterization: None,
+                        stays_in: None,
+                        realization: Realization {
+                            scale: Scale::SingleBeat,
+                            relationship: Relationship::Solo,
+                        },
+                    }],
+                    created_turn: turn,
+                    created_at: "2026-09-03T12:00:00+09:00".into(),
+                    status: Status::Completed,
+                    evidence: vec![],
+                    reason: "archival".into(),
+                },
+                opening: None,
+            },
+            exit: ExitKind::Completed,
+            turn,
+            reason: "done".into(),
+        });
+    }
+
+    // Open hook and closed (recovered) hook.
+    drama.creative.hooks.push(Hook {
+        id: "hk-open".into(),
+        event_id: "ev-open".into(),
+        proposal: HookCandidate {
+            detail: "OPEN_HOOK_DETAIL".into(),
+            existing_evidence: None,
+            future_direction: "OPEN_HOOK_FUTURE".into(),
+            earliest_time: None,
+            required_conditions: vec![],
+            invalidating_conditions: vec![],
+        },
+        status: HookStatus::Ready,
+        evidence: vec![Citation { turn: 2 }],
+        ready_since: Some(3),
+        created_turn: 2,
+        reason: "ready".into(),
+    });
+    drama.creative.hooks.push(Hook {
+        id: "hk-closed".into(),
+        event_id: "ev-closed".into(),
+        proposal: HookCandidate {
+            detail: "CLOSED_HOOK_DETAIL".into(),
+            existing_evidence: None,
+            future_direction: "CLOSED_HOOK_FUTURE".into(),
+            earliest_time: None,
+            required_conditions: vec![],
+            invalidating_conditions: vec![],
+        },
+        status: HookStatus::Recovered,
+        evidence: vec![Citation { turn: 1 }],
+        ready_since: Some(2),
+        created_turn: 1,
+        reason: "recovered".into(),
+    });
+
+    // Proposals (comedy beat, environment, wish).
+    drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
+        id: "beat-1".into(),
+        kind: StandaloneComedyKind::Escalation {
+            gag_id: "SECRET_GAG_ID".into(),
+        },
+        opening: ComedyOpening {
+            mode: ComedyBeatMode::Closing,
+            setup: "COMEDY_BEAT_SETUP".into(),
+            comic_mechanism: "SECRET_COMIC_MECH".into(),
+            foil_or_ally: Some("椰子".into()),
+            key_line: "COMEDY_KEY_LINE".into(),
+            new_details: vec![],
+            actors: vec!["红豆".into()],
+            selection_actors: vec![],
+            unresolved: "COMEDY_UNRESOLVED".into(),
+            gag_premise: Some("SECRET_GAG_PREMISE".into()),
+        },
+    });
+    drama.creative.selected_environment = Some(SelectedEnvironmentProposal {
+        id: "env-1".into(),
+        trigger_kind: EnvironmentTriggerKind::Entry,
+        departure_tier: EnvironmentTier::Offbeat,
+        condition: "ENV_PROPOSAL_COND".into(),
+        sensory_details: vec!["ENV_SENSORY_DETAIL".into()],
+        source_turn: 3,
+    });
+    drama.creative.wishes.push(CharacterWish {
+        id: "wish-1".into(),
+        owner: "椰子".into(),
+        preferred_partner: Some("红豆".into()),
+        facet_id: facet.id.clone(),
+        wish: "WISH_PROPOSAL_TEXT".into(),
+        why_now: "SECRET_WISH_WHY_NOW".into(),
+        origin_turn: 3,
+        status: WishStatus::Dormant,
+        surfaced_turn: None,
+        unperformed_attempts: 0,
+        closed_reason: None,
+    });
+    drama.creative.selected_wish = Some(SelectedWish {
+        wish_id: "wish-1".into(),
+        surface_mode: WishSurfaceMode::ActNow,
+    });
+
+    // Offscreen background state + foreground.
+    let mut actors = BTreeMap::new();
+    actors.insert(
+        "巧克力".into(),
+        BackgroundAction {
+            actor: "巧克力".into(),
+            location: "一楼浴室".into(),
+            action: "OFFSCREEN_PRIVATE_ACTION".into(),
+        },
+    );
+    let background = BackgroundState {
+        actors,
+        foreground: vec!["红豆".into(), "椰子".into()],
+    };
+
+    let mut state = PlanningState {
+        through_time: Some("2026-09-03T12:05:00+09:00".into()),
+        background,
+        drama: Some(drama),
+        ..PlanningState::default()
+    };
+    state.relationships.choice = Some(RelationshipChoice {
+        turn: 3,
+        group_id: "SECRET_REL_GROUP".into(),
+        actor: "红豆".into(),
+        counterpart: "椰子".into(),
+        candidate_id: "SECRET_REL_CANDIDATE".into(),
+        characterization: "REL_CHAR_TEXT".into(),
+    });
+
+    let inputs = WorldInputs::from_background(BackgroundUpdate {
+        target_time: "2026-09-03T12:05:00+09:00".into(),
+        foreground: vec!["红豆".into(), "椰子".into()],
+        updates: vec![BackgroundAction {
+            actor: "巧克力".into(),
+            location: "一楼浴室".into(),
+            action: "OFFSCREEN_PRIVATE_ACTION".into(),
+        }],
+        visible: vec![Perceptible {
+            actor: "巧克力".into(),
+            observation: "VISIBLE_DEPARTURE_OBS".into(),
+            perception_basis: "起居空间内可见".into(),
+        }],
+    })
+    .with_timing("2026-09-03T12:00:00+09:00", "2026-09-03T12:05:00+09:00");
+
+    let story = StoryContext {
+        session: Session {
+            id: "sess-matrix".into(),
+            player_character: "嘉祥".into(),
+            scene_id: None,
+            fork_origin: None,
+            last_turn_id: Some("turn-2".into()),
+            context_revision: 0,
+        },
+        current_time: "2026-09-03T12:05:00+09:00".into(),
+        scene_context: "客厅场景".into(),
+        transcript: vec![TranscriptTurn {
+            turn: ArchivedTurn {
+                id: "turn-2".into(),
+                session_id: "sess-matrix".into(),
+                parent_turn_id: None,
+                request_id: "req-2".into(),
+                turn_sequence: 2,
+                user_input: "嘉祥：晚安。".into(),
+                end_time: "2026-09-03T12:00:00+09:00".into(),
+            },
+            narrative: "红豆：晚安。".into(),
+        }],
+    };
+    let draft = TurnDraft {
+        elapsed_minutes: 2,
+        narrative: "红豆：CANDIDATE_NARRATIVE".into(),
+    };
+
+    (state, inputs, story, draft)
+}
+
+#[test]
+fn cross_component_visibility_matrix_enforces_exact_boundaries() {
+    let (state, inputs, story, draft) = rich_fixture();
+    let turn = 3;
+    let proposals = catalog(state.drama.as_ref().unwrap(), turn);
+    let metadata = proposal_feedback_input(&proposals, &[]);
+
+    let writer = render_writer_world_input(
+        inputs.writing_view(Some(&state), turn),
+        inputs.timing().map(|t| TurnTiming {
+            previous_time: t.previous_time(),
+            narrative_start: t.narrative_start(),
+        }),
+    )
+    .unwrap();
+
+    let review_view = state.review_view(turn, &inputs.background().visible);
+    let review_world =
+        render_review_world_input(Some(&inputs), Some(&review_view)).unwrap() + &metadata;
+
+    let audit_with_world = audit_request(
+        &AuditConfig {
+            id: AuditId::new("continuity_reality").unwrap(),
+            task: AuditTask::Continuity,
+            instructions: "check".into(),
+            history: HistorySelection::Full,
+            world: AuditWorldMode::Review,
+        },
+        AuditInput {
+            context: &story,
+            user_input: "嘉祥：好。",
+            draft: &draft,
+            world_context_text: &review_world,
+            attempt_id: "att-1",
+            request_id: "req-3",
+        },
+    )
+    .context
+    .input
+    .text()
+    .into_owned();
+
+    let audit_without_world = audit_request(
+        &AuditConfig {
+            id: AuditId::new("self_reference").unwrap(),
+            task: AuditTask::General,
+            instructions: "check".into(),
+            history: HistorySelection::Recent { turns: 5 },
+            world: AuditWorldMode::None,
+        },
+        AuditInput {
+            context: &story,
+            user_input: "嘉祥：好。",
+            draft: &draft,
+            world_context_text: &review_world,
+            attempt_id: "att-1",
+            request_id: "req-3",
+        },
+    )
+    .context
+    .input
+    .text()
+    .into_owned();
+
+    let repetition = serde_json::to_string(&RepetitionView {
+        writing: inputs.writing_view(Some(&state), turn),
+        proposals: proposals.iter().map(Proposal::reference_view).collect(),
+        active_running_gag: None,
+    })
+    .unwrap();
+
+    let options = serde_json::to_string(&state.options_view(8)).unwrap();
+
+    // 1. Closed historical events/hooks and internal planner secrets must NOT leak anywhere.
+    for (name, payload) in [
+        ("writer", &writer),
+        ("review", &review_world),
+        ("audit(world=review)", &audit_with_world),
+        ("audit(world=none)", &audit_without_world),
+        ("repetition", &repetition),
+        ("options", &options),
+    ] {
+        for forbidden in [
+            "CLOSED_EVENT_MATTER",
+            "CLOSED_HOOK_DETAIL",
+            "retired-closed-dir",
+            "SECRET_REL_GROUP",
+            "SECRET_REL_CANDIDATE",
+        ] {
+            assert!(
+                !payload.contains(forbidden),
+                "{name} unexpectedly contains {forbidden}"
+            );
+        }
+    }
+    // Internal proposal metadata stay out of Writer, Repetition, Options, and world=none
+    // (Review's `proposal_catalog` intentionally carries proposal premises for rejection checks).
+    for (name, payload) in [
+        ("writer", &writer),
+        ("audit(world=none)", &audit_without_world),
+        ("repetition", &repetition),
+        ("options", &options),
+    ] {
+        for forbidden in [
+            "SECRET_COMIC_MECH",
+            "SECRET_GAG_PREMISE",
+            "SECRET_WISH_WHY_NOW",
+            "departure_tier",
+        ] {
+            assert!(
+                !payload.contains(forbidden),
+                "{name} unexpectedly contains {forbidden}"
+            );
+        }
+    }
+    assert!(!writer.contains("SECRET_GAG_ID"));
+    assert!(!options.contains("SECRET_GAG_ID"));
+    assert!(!audit_without_world.contains("SECRET_GAG_ID"));
+
+    // 2. Visibility matrix: (token, expected in [writer, audit(review), audit(none), repetition, options]).
+    let matrix: &[(&str, [bool; 5])] = &[
+        // Offscreen private state: Review only (never Writer, Repetition, Options, or world=none).
+        ("OFFSCREEN_PRIVATE_ACTION", [false, true, false, false, false]),
+        // Turn-local visible departure: aligned across Writer, Review, and Repetition.
+        ("VISIBLE_DEPARTURE_OBS", [true, true, false, true, false]),
+        // Open & paused events: Writer, Review, Repetition, Options (not world=none).
+        ("OPEN_EVENT_MATTER", [true, true, false, true, true]),
+        ("PAUSED_EVENT_MATTER", [true, true, false, true, true]),
+        // Open hook & proposal catalog: Review only (Writer gets selected proposals, not raw hooks/catalog).
+        ("OPEN_HOOK_DETAIL", [false, true, false, false, false]),
+        ("proposal_catalog", [false, true, false, false, false]),
+        // Active turn proposals: Writer, Review, Repetition (never Options or world=none).
+        ("ENV_PROPOSAL_COND", [true, true, false, true, false]),
+        ("WISH_PROPOSAL_TEXT", [true, true, false, true, false]),
+        ("REL_CHAR_TEXT", [true, true, false, true, false]),
+        // Candidate narrative: only in audit requests.
+        ("CANDIDATE_NARRATIVE", [false, true, true, false, false]),
+    ];
+
+    let views = [
+        ("writer", &writer),
+        ("audit(world=review)", &audit_with_world),
+        ("audit(world=none)", &audit_without_world),
+        ("repetition", &repetition),
+        ("options", &options),
+    ];
+
+    for (token, expected) in matrix {
+        for ((view_name, payload), &should_see) in views.iter().zip(expected.iter()) {
+            assert_eq!(
+                payload.contains(token),
+                should_see,
+                "visibility mismatch for `{token}` in `{view_name}` (expected present={should_see})"
+            );
+        }
+    }
+
+    // 3. Retired direction referenced by an open event is preserved in ReviewView.
+    assert!(review_world.contains("retired-open-dir"));
+}

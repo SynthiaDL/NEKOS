@@ -1183,3 +1183,378 @@ fn median_f64(values: &mut [f64]) -> f64 {
         f64::midpoint(values[mid - 1], values[mid])
     }
 }
+
+const TURN_INPUT_BLOAT_BYTES: usize = 40_000;
+const WORLD_FIELD_BLOAT_BYTES: usize = 25_000;
+
+#[derive(Debug, Clone, Default)]
+pub struct TurnProfileQuery {
+    pub session: Option<String>,
+    pub turn: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TurnStageProfile {
+    pub stage_index: i64,
+    pub stage: String,
+    pub backend: String,
+    pub model: String,
+    pub duration_ms: i64,
+    pub input_bytes: usize,
+    pub input_tokens: u64,
+    pub cached_input_tokens: u64,
+    pub output_tokens: u64,
+    pub sections: Vec<String>,
+    pub has_world: bool,
+    pub has_background_actors: bool,
+    pub has_visible_changes: bool,
+    pub visible_changes_non_empty: bool,
+    pub has_proposal_catalog: bool,
+    pub world_json_bytes: usize,
+    pub world_field_bytes: BTreeMap<String, usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TurnInputWarning {
+    pub stage: String,
+    pub kind: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TurnInputProfile {
+    pub db_path: String,
+    pub session_id: String,
+    pub attempt_id: String,
+    pub turn_sequence: Option<i64>,
+    pub stages: Vec<TurnStageProfile>,
+    pub warnings: Vec<TurnInputWarning>,
+}
+
+pub fn profile_turn_inputs(
+    db_path: &Path,
+    query: &TurnProfileQuery,
+) -> Result<TurnInputProfile, String> {
+    if !db_path.exists() {
+        return Err(format!("数据库文件不存在: {}", db_path.display()));
+    }
+    let conn = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|err| format!("无法以只读方式打开数据库 {}: {err}", db_path.display()))?;
+
+    let stage_columns = table_columns(&conn, "generation_stages")?;
+    if !stage_columns.contains("input") {
+        return Err("generation_stages 表缺少 input 列，无法分析单轮输入视野".into());
+    }
+    if !table_exists(&conn, "generation_attempts")? {
+        return Err("数据库中不存在 generation_attempts 表".into());
+    }
+    let has_turns = table_exists(&conn, "turns")?;
+
+    let (attempt_id, session_id, turn_sequence): (String, String, Option<i64>) = if has_turns {
+        let mut sql = String::from(
+            "SELECT ga.id, ga.session_id, t.turn_sequence
+             FROM generation_attempts ga
+             LEFT JOIN turns t ON t.id = ga.linked_turn_id
+             WHERE ga.kind = 'turn' AND ga.status = 'completed'",
+        );
+        let mut params: Vec<Value> = Vec::new();
+        if let Some(session) = &query.session {
+            sql.push_str(" AND ga.session_id = ?");
+            params.push(Value::Text(session.clone()));
+        }
+        if let Some(turn) = query.turn {
+            sql.push_str(" AND t.turn_sequence = ?");
+            params.push(Value::Integer(turn));
+        }
+        sql.push_str(" ORDER BY ga.created_at DESC LIMIT 1");
+        conn.query_row(&sql, rusqlite::params_from_iter(params), |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .map_err(|err| format!("未找到匹配的已完成 turn attempt: {err}"))?
+    } else {
+        let mut sql = String::from(
+            "SELECT ga.id, ga.session_id
+             FROM generation_attempts ga
+             WHERE ga.status = 'completed'",
+        );
+        let mut params: Vec<Value> = Vec::new();
+        if let Some(session) = &query.session {
+            sql.push_str(" AND ga.session_id = ?");
+            params.push(Value::Text(session.clone()));
+        }
+        sql.push_str(" ORDER BY ga.created_at DESC LIMIT 1");
+        let (aid, sid): (String, String) = conn
+            .query_row(&sql, rusqlite::params_from_iter(params), |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(|err| format!("未找到匹配的已完成 attempt: {err}"))?;
+        (aid, sid, None)
+    };
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT stage_index, stage, backend, model, duration_ms, input, usage_json
+             FROM generation_stages
+             WHERE attempt_id = ?1
+             ORDER BY stage_index ASC",
+        )
+        .map_err(|err| format!("查询 generation_stages 失败: {err}"))?;
+
+    let rows = stmt
+        .query_map([&attempt_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })
+        .map_err(|err| format!("读取 generation_stages 失败: {err}"))?;
+
+    let mut stages = Vec::new();
+    for row in rows {
+        let (stage_index, stage, backend, model, duration_ms, input, usage_json) =
+            row.map_err(|err| format!("解析阶段记录失败: {err}"))?;
+        let Some(input_text) = input.filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let usage: Option<Usage> = serde_json::from_str(&usage_json).ok();
+        stages.push(inspect_stage_input(
+            stage_index,
+            stage,
+            backend,
+            model,
+            duration_ms,
+            &input_text,
+            usage.as_ref(),
+        ));
+    }
+
+    let warnings = detect_turn_input_warnings(&stages);
+    Ok(TurnInputProfile {
+        db_path: db_path.display().to_string(),
+        session_id,
+        attempt_id,
+        turn_sequence,
+        stages,
+        warnings,
+    })
+}
+
+fn inspect_stage_input(
+    stage_index: i64,
+    stage: String,
+    backend: String,
+    model: String,
+    duration_ms: i64,
+    input: &str,
+    usage: Option<&Usage>,
+) -> TurnStageProfile {
+    let sections: Vec<String> = input
+        .lines()
+        .filter_map(|line| line.strip_prefix("## "))
+        .map(|h| h.chars().take(28).collect())
+        .collect();
+    let has_proposal_catalog = input.contains("## 创作提案审查引用与否决反馈");
+    let world_json_str = extract_world_json(input);
+    let mut world_json_bytes = 0;
+    let mut world_field_bytes = BTreeMap::new();
+    let mut has_background_actors = false;
+    let mut has_visible_changes = false;
+    let mut visible_changes_non_empty = false;
+
+    if let Some(raw_json) = world_json_str {
+        world_json_bytes = raw_json.len();
+        if let Ok(serde_json::Value::Object(map)) =
+            serde_json::from_str::<serde_json::Value>(raw_json)
+        {
+            for (k, v) in &map {
+                let len = serde_json::to_string(v).map_or(0, |s| s.len());
+                world_field_bytes.insert(k.clone(), len);
+            }
+            if let Some(bg) = map.get("background").and_then(serde_json::Value::as_object)
+                && bg.contains_key("actors")
+            {
+                has_background_actors = true;
+            }
+            if let Some(vc) = map.get("visible_changes") {
+                has_visible_changes = true;
+                visible_changes_non_empty = vc.as_array().is_some_and(|arr| !arr.is_empty());
+            }
+            if let Some(creative) = map
+                .get("drama")
+                .and_then(|d| d.get("creative"))
+                .and_then(serde_json::Value::as_object)
+            {
+                for sub in ["events", "hooks"] {
+                    if let Some(v) = creative.get(sub) {
+                        let len = serde_json::to_string(v).map_or(0, |s| s.len());
+                        world_field_bytes.insert(format!("drama.creative.{sub}"), len);
+                    }
+                }
+            }
+        }
+    }
+
+    TurnStageProfile {
+        stage_index,
+        stage,
+        backend,
+        model,
+        duration_ms,
+        input_bytes: input.len(),
+        input_tokens: usage.map_or(0, |u| u.input_tokens),
+        cached_input_tokens: usage.map_or(0, |u| u.cached_input_tokens),
+        output_tokens: usage.map_or(0, |u| u.output_tokens),
+        sections,
+        has_world: world_json_bytes > 0,
+        has_background_actors,
+        has_visible_changes,
+        visible_changes_non_empty,
+        has_proposal_catalog,
+        world_json_bytes,
+        world_field_bytes,
+    }
+}
+
+fn extract_world_json(input: &str) -> Option<&str> {
+    let mut lines = input.lines();
+    while let Some(line) = lines.next() {
+        if line.starts_with("## 世界状态")
+            || line.starts_with("## 后台已发生的可感知变化")
+        {
+            if let Some(next) = lines.next()
+                && next.trim_start().starts_with('{')
+            {
+                return Some(next.trim());
+            }
+        }
+    }
+    None
+}
+
+fn detect_turn_input_warnings(stages: &[TurnStageProfile]) -> Vec<TurnInputWarning> {
+    let mut warnings = Vec::new();
+    let writer_has_visible = stages
+        .iter()
+        .any(|s| s.stage == "writer_draft" && s.visible_changes_non_empty);
+
+    for s in stages {
+        if s.input_bytes > TURN_INPUT_BLOAT_BYTES {
+            warnings.push(TurnInputWarning {
+                stage: s.stage.clone(),
+                kind: "dynamic_input_bloat".into(),
+                message: format!(
+                    "动态输入偏大（{} bytes > {} bytes，input_tokens={}，cached={}）",
+                    s.input_bytes, TURN_INPUT_BLOAT_BYTES, s.input_tokens, s.cached_input_tokens
+                ),
+            });
+        }
+        for (field, &bytes) in &s.world_field_bytes {
+            if bytes > WORLD_FIELD_BLOAT_BYTES && field != "drama" {
+                warnings.push(TurnInputWarning {
+                    stage: s.stage.clone(),
+                    kind: "world_field_bloat".into(),
+                    message: format!(
+                        "世界状态字段 `{field}` 体积膨胀（{bytes} bytes > {WORLD_FIELD_BLOAT_BYTES} bytes）"
+                    ),
+                });
+            }
+        }
+        if writer_has_visible
+            && s.has_world
+            && s.has_background_actors
+            && !s.has_visible_changes
+        {
+            warnings.push(TurnInputWarning {
+                stage: s.stage.clone(),
+                kind: "visible_changes_asymmetry".into(),
+                message: "writer_draft 收到了非空 visible_changes，但该审校世界状态缺少 visible_changes 字段".into(),
+            });
+        }
+    }
+    warnings
+}
+
+#[allow(clippy::cast_precision_loss)]
+pub fn render_turn_profile_report(profile: &TurnInputProfile) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "=== NEKOS 单轮组件视野与输入体积剖面 ===");
+    let _ = writeln!(out, "数据库路径: {}", profile.db_path);
+    let turn_label = profile
+        .turn_sequence
+        .map_or_else(|| "未知".to_owned(), |t| format!("T{t}"));
+    let _ = writeln!(
+        out,
+        "会话: {} | 回合: {} | Attempt: {}",
+        profile.session_id, turn_label, profile.attempt_id
+    );
+    let _ = writeln!(out, "\n--- 各阶段动态输入与世界视野 ---");
+    for s in &profile.stages {
+        let mut flags = Vec::new();
+        if s.has_world {
+            flags.push(format!("world={}B", s.world_json_bytes));
+        }
+        if s.has_background_actors {
+            flags.push("bg_actors".into());
+        }
+        if s.has_visible_changes {
+            flags.push(if s.visible_changes_non_empty {
+                "visible(非空)".into()
+            } else {
+                "visible(空)".into()
+            });
+        }
+        if s.has_proposal_catalog {
+            flags.push("proposal_catalog".into());
+        }
+        let flag_str = if flags.is_empty() {
+            "-".to_owned()
+        } else {
+            flags.join(", ")
+        };
+        let _ = writeln!(
+            out,
+            "- {:36} | {:6}B | in={:6} (cached={:5}) | out={:4} | {:5.1}s | {}",
+            s.stage,
+            s.input_bytes,
+            s.input_tokens,
+            s.cached_input_tokens,
+            s.output_tokens,
+            s.duration_ms as f64 / 1000.0,
+            flag_str
+        );
+        if s.world_json_bytes > 0 {
+            let mut top: Vec<(&String, &usize)> = s
+                .world_field_bytes
+                .iter()
+                .filter(|(k, _)| *k != "drama")
+                .collect();
+            top.sort_by(|a, b| b.1.cmp(a.1));
+            let preview: Vec<String> = top
+                .into_iter()
+                .take(4)
+                .map(|(k, v)| format!("{k}={v}B"))
+                .collect();
+            if !preview.is_empty() {
+                let _ = writeln!(out, "    主要世界字段: {}", preview.join(", "));
+            }
+        }
+    }
+
+    let _ = writeln!(out, "\n--- 视野与体积告警（{} 项）---", profile.warnings.len());
+    if profile.warnings.is_empty() {
+        let _ = writeln!(out, "未发现异常。");
+    } else {
+        for w in &profile.warnings {
+            let _ = writeln!(out, "  - [{}] stage={}: {}", w.kind, w.stage, w.message);
+        }
+    }
+    out
+}

@@ -2,7 +2,8 @@
 
 use clap::Parser;
 use nekos_tools::db_audit::{
-    AuditFilters, audit_database, parse_since_timestamp, render_chinese_report,
+    AuditFilters, TurnProfileQuery, audit_database, parse_since_timestamp, profile_turn_inputs,
+    render_chinese_report, render_turn_profile_report,
 };
 use std::io::{self, Write as _};
 use std::path::PathBuf;
@@ -31,6 +32,14 @@ struct Cli {
     /// Filter audited rows by `created_at`/`updated_at` >= timestamp (Unix seconds, RFC3339, or YYYY-MM-DD)
     #[arg(long)]
     since: Option<String>,
+
+    /// Inspect per-stage dynamic input sizes and world projection visibility for a completed turn
+    #[arg(long)]
+    turn_inputs: bool,
+
+    /// Specific turn sequence to inspect with `--turn-inputs` (defaults to latest completed turn)
+    #[arg(long)]
+    turn: Option<i64>,
 }
 
 fn main() -> ExitCode {
@@ -46,6 +55,29 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<usize, String> {
+    let mut stdout = io::stdout().lock();
+    if cli.turn_inputs {
+        let profile = profile_turn_inputs(
+            &cli.db,
+            &TurnProfileQuery {
+                session: cli.session.clone(),
+                turn: cli.turn,
+            },
+        )?;
+        let warning_count = profile.warnings.len();
+        if cli.json {
+            serde_json::to_writer_pretty(&mut stdout, &profile)
+                .map_err(|err| format!("序列化 JSON 报告失败: {err}"))?;
+            writeln!(stdout).map_err(|err| format!("写入 stdout 失败: {err}"))?;
+        } else {
+            let rendered = render_turn_profile_report(&profile);
+            stdout
+                .write_all(rendered.as_bytes())
+                .map_err(|err| format!("写入 stdout 失败: {err}"))?;
+        }
+        return Ok(warning_count);
+    }
+
     let since = cli
         .since
         .as_deref()
@@ -62,7 +94,6 @@ fn run(cli: &Cli) -> Result<usize, String> {
     let report = audit_database(&cli.db, &filters)?;
     let anomaly_count = report.anomalies.len();
 
-    let mut stdout = io::stdout().lock();
     if cli.json {
         serde_json::to_writer_pretty(&mut stdout, &report)
             .map_err(|err| format!("序列化 JSON 报告失败: {err}"))?;
