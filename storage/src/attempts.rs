@@ -2,10 +2,10 @@
 use super::Storage;
 use crate::Result;
 use nekos_contracts::persistence::{
-    AttemptKind, AttemptStatus, CheckedGenerationAttempt, DocumentError, GenerationAttempt,
-    GenerationAttemptData, GenerationStage,
+    AttemptKind, AttemptStatus, Boundary, CheckedGenerationAttempt, Document, DocumentError,
+    GenerationAttempt, GenerationAttemptData, GenerationStage,
 };
-use std::fmt::Write as _;
+use std::{collections::BTreeMap, fmt::Write as _};
 use tokio_rusqlite::rusqlite;
 
 impl Storage {
@@ -108,21 +108,49 @@ impl Storage {
     }
 
     pub async fn complete_read_only_attempt(&self, attempt_id: &str) -> Result<()> {
-        let attempt_id = attempt_id.to_owned();
+        let attempt = attempt_id.to_owned();
         self.connection
-            .call(move |db| {
-                let tx = db.transaction()?;
-                tx.execute(
-                    "UPDATE generation_attempts
-                     SET status = 'completed', error = NULL, finished_at = unixepoch()
-                     WHERE id = ?1 AND kind IN ('options','prewarm') AND linked_turn_id IS NULL",
-                    rusqlite::params![attempt_id],
+            .call(move |db| finish_read_only(db, &attempt).map(|_| ()))
+            .await?;
+        Ok(())
+    }
+
+    /// Publish derived data only while the attempt still owns its original boundary.
+    pub async fn publish_read_only_result(
+        &self,
+        expected: Boundary,
+        attempt_id: String,
+        kind: AttemptKind,
+        namespace: String,
+        documents: BTreeMap<String, Document>,
+    ) -> Result<()> {
+        self.connection
+            .call_raw(move |db| {
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                if super::documents::read_boundary(&tx, &expected.session_id)? != expected {
+                    return Err(crate::Error::ConcurrentTurnConflict);
+                }
+                let matches: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM generation_attempts
+                     WHERE id = ?1 AND session_id = ?2 AND parent_turn_id IS ?3 AND kind = ?4)",
+                    rusqlite::params![
+                        attempt_id,
+                        expected.session_id,
+                        expected.head,
+                        kind.as_str()
+                    ],
+                    |row| row.get(0),
                 )?;
+                if !matches || finish_read_only(&tx, &attempt_id)? != 1 {
+                    return Err(crate::Error::InvalidStoredDocument(
+                        "expected a running read-only attempt at this boundary".into(),
+                    ));
+                }
+                crate::DerivedDocuments(&tx).write(&namespace, &documents)?;
                 tx.commit()?;
                 Ok(())
             })
-            .await?;
-        Ok(())
+            .await?
     }
 
     pub async fn attempts(&self, session_id: &str) -> Result<Vec<CheckedGenerationAttempt>> {
@@ -348,6 +376,11 @@ fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CheckedGenerati
     .map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
     })
+}
+
+fn finish_read_only(db: &rusqlite::Connection, attempt: &str) -> rusqlite::Result<usize> {
+    db.execute("UPDATE generation_attempts SET status='completed',error=NULL,finished_at=unixepoch()
+        WHERE id=?1 AND kind IN ('options','prewarm') AND status='running' AND linked_turn_id IS NULL", [attempt])
 }
 
 fn insert_stage(

@@ -4,13 +4,14 @@ use nekos_contracts::{Usage, persistence::GenerationStage};
 use nekos_inference::types::{ModelMetrics, ModelOutput};
 use nekos_storage::Storage;
 
-pub(super) struct BaseSyncTrace(pub(super) Storage);
+pub(super) struct PrewarmTrace(pub(super) Storage);
 
-impl nekos_inference::BaseSyncRecorder for BaseSyncTrace {
+impl nekos_inference::PrewarmRecorder for PrewarmTrace {
     fn record<'a>(
         &'a self,
+        kind: nekos_inference::PrewarmKind,
         base: &'a nekos_inference::BackendConversation,
-        output: &'a ModelOutput<serde_json::Value, String>,
+        output: &'a ModelOutput<serde_json::Value>,
     ) -> nekos_inference::BackendFuture<'a, ()> {
         Box::pin(async move {
             let metrics = &output.metrics;
@@ -22,7 +23,11 @@ impl nekos_inference::BaseSyncRecorder for BaseSyncTrace {
                     GenerationStage {
                         attempt_id: base.invocation_id.clone(),
                         stage_index: 0,
-                        stage: "ephemeral_base_sync".into(),
+                        stage: match kind {
+                            nekos_inference::PrewarmKind::EphemeralBase => "ephemeral_base_sync",
+                            nekos_inference::PrewarmKind::History => "history_prewarm",
+                        }
+                        .into(),
                         backend: base.backend.clone(),
                         model: base.model.clone(),
                         input: output.input.clone(),
@@ -238,9 +243,7 @@ mod tests {
 
     #[tokio::test]
     async fn base_sync_usage_is_recorded_in_a_completed_read_only_attempt() {
-        use nekos_inference::{
-            Authority, BackendConversation, BaseSyncRecorder, ConversationState,
-        };
+        use nekos_inference::{Authority, BackendConversation, ConversationState, PrewarmRecorder};
 
         let storage = Storage::open_in_memory().await.unwrap();
         let session = sessions::create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -273,10 +276,10 @@ mod tests {
             last_input_tokens: 0,
             growth_tokens: 0,
         };
-        let mut output = model_output().with_context("base-thread".to_owned());
+        let mut output = model_output();
         output.input = Some("delta".into());
-        super::BaseSyncTrace(storage.clone())
-            .record(&base, &output)
+        super::PrewarmTrace(storage.clone())
+            .record(nekos_inference::PrewarmKind::EphemeralBase, &base, &output)
             .await
             .unwrap();
         let attempt = storage.get_attempt("sync").await.unwrap().unwrap();

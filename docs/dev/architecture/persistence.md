@@ -23,7 +23,7 @@
 - **原子提交边界**：一个 `CommitBatch` 原子校验预期 `head` 与 `context_revision`，同时写入终稿、规划文档、用量并推进分支头。提交失败不留部分规划状态。
 - **事实与非事实隔离**：尝试诊断（`generation_attempts` / `generation_stages`）、准备结果缓存（`prepared_results`）、物理后端会话/前缀缓存与可重算派生缓存（如 ExpressionTasks 标签缓存）均独立存储，不污染已提交剧情事实。准备结果并发写入采用先到先得并校验请求内容一致性。
 - **正交的尝试契约**：`AttemptKind`（`Turn` / `Options` / `Prewarm`）与 `AttemptStatus`（`Running` / `Completed` / `Duplicate` / `Failed` / `Cancelled`）在存储边界严格约束 `linked_turn_id` 与 `error` 的合法组合——非 `Turn` 尝试永不关联回合也不允许 `Duplicate`，失败/取消写回永不覆盖已关联回合的提交记录。
-- **按边界隔离的附属状态**：建议选项（`nekos.options`）按 `Boundary` 与主控角色隔离保存，fork 时复制分叉点同角色选项且后续独立；独立关系取向计数随终稿原子提交，单轮选择仅对绑定轮次投影可见，不跨轮延续。
+- **按边界隔离的附属状态**：建议选项（`nekos.options`）按 `Boundary` 与主控角色隔离保存，发布时在同一事务内复核边界、替换选项并完成尝试。fork 在创建分支的事务内读取、校验并复制分叉点同角色选项，任一步失败均回滚。独立关系取向计数随终稿原子提交，单轮选择仅对绑定轮次投影可见，不跨轮延续。
 
 ## 版本与显式迁移
 

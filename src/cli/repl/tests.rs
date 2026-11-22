@@ -708,6 +708,7 @@ async fn retry_and_choose_guards_work_properly() {
 #[tokio::test]
 async fn debug_config_and_lanes_return_structured_data() {
     use super::{execute::Executor, result::Event};
+    use nekos_contracts::backend::{Authority, BackendConversation, ConversationState};
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
     let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
@@ -725,9 +726,64 @@ async fn debug_config_and_lanes_return_structured_data() {
     assert!(config_res.failure.is_none());
     assert!(matches!(config_res.events.as_slice(), [Event::Config(_)]));
 
+    let session_id = executor.current_session_id().unwrap().to_owned();
+    let lane = BackendConversation {
+        key: "old".into(),
+        owner_id: "runtime".into(),
+        invocation_id: "old".into(),
+        backend: "fixture".into(),
+        model: "tester".into(),
+        fingerprint: "fp".into(),
+        backend_identity: "backend".into(),
+        handle: Some("handle".into()),
+        state: ConversationState::Clean,
+        history_count: 0,
+        history_digest: String::new(),
+        calls: 1,
+        seed_chars: 0,
+        cold_input_tokens: 0,
+        last_input_tokens: 0,
+        growth_tokens: 0,
+        authority: Authority {
+            session_id: session_id.clone(),
+            lane: "writer".into(),
+            context_revision: 0,
+            parent_turn_id: None,
+            attempt_id: None,
+            request_id: "request".into(),
+            committed_turn_ids: vec![],
+        },
+    };
+    runtime
+        .storage()
+        .save_backend_conversation(lane.clone())
+        .await
+        .unwrap();
+    runtime
+        .storage()
+        .set_player_character(&session_id, "时雨")
+        .await
+        .unwrap();
+    let mut current = lane;
+    current.key = "current".into();
+    current.authority.context_revision = 1;
+    runtime
+        .storage()
+        .save_backend_conversation(current.clone())
+        .await
+        .unwrap();
+    current.key = "different-head".into();
+    current.authority.parent_turn_id = Some("other".into());
+    runtime
+        .storage()
+        .save_backend_conversation(current)
+        .await
+        .unwrap();
     let lanes_res = executor.execute(Command::DebugLanes).await;
-    assert!(lanes_res.failure.is_none());
-    assert!(matches!(lanes_res.events.as_slice(), [Event::Lanes(_)]));
+    assert!(
+        matches!(lanes_res.events.as_slice(), [Event::Lanes { boundary, lanes }] if
+        boundary.context_revision == 1 && boundary.head.is_none() && lanes.len() == 1 && lanes[0].key == "current")
+    );
 }
 
 #[test]

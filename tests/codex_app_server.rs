@@ -53,6 +53,57 @@ mod lifecycle {
         }
     }
 
+    #[tokio::test]
+    async fn missing_review_base_is_rebuilt_before_sending_the_candidate() {
+        let fake = FakeCliFixture::new(FakeBackend::Codex, &ControlSpec::default());
+        let env = crate::common::CliEnvironmentFixture::new(
+            fake.binary_string(),
+            FakeBackend::Codex.backend_name(),
+        );
+        let store = nekos_storage::Storage::open_in_memory().await.unwrap();
+        let session = super::create_session(&store, "2026-01-01T00:00:00Z", "player")
+            .await
+            .unwrap();
+        let rt = nekos_inference::Runtime::new(
+            std::sync::Arc::new(
+                CodexTransport::new(env.prepared(), "fixture".into(), "low".into()).unwrap(),
+            ),
+            store.clone(),
+        );
+        let ctx = super::context(&session.id, "audit", "audit").with_base_scope("shared");
+        rt.execute(request(), &ctx).await.unwrap();
+        let mut base = store
+            .backend_conversations_for_session(&session.id)
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        let key = base.key.clone();
+        base.handle = Some("missing".into());
+        store.save_backend_conversation(base).await.unwrap();
+        let rebuilt = rt.execute(request(), &ctx).await.unwrap();
+        assert_eq!(rebuilt.output.metrics.request_attempts, 2);
+        assert_ne!(
+            store
+                .backend_conversation(&key)
+                .await
+                .unwrap()
+                .unwrap()
+                .handle
+                .as_deref(),
+            Some("missing")
+        );
+        assert_eq!(
+            rt.execute(request(), &ctx)
+                .await
+                .unwrap()
+                .output
+                .metrics
+                .request_attempts,
+            1
+        );
+    }
+
     async fn wait_for_path(path: &Path, exists: bool) {
         tokio::time::timeout(Duration::from_secs(5), async {
             while path.exists() != exists {

@@ -197,14 +197,18 @@ impl Storage {
     }
 
     pub async fn fork_at(&self, session_id: &str, head_turn_id: Option<&str>) -> Result<Session> {
-        Ok(self.fork_owned_at(session_id, head_turn_id).await?.0)
+        Ok(self
+            .fork_owned_at(session_id, head_turn_id, |_, _| Ok::<(), Error>(()))
+            .await?
+            .0)
     }
 
-    pub async fn fork_owned_at(
+    pub async fn fork_owned_at<E: From<Error> + Send + 'static>(
         &self,
         session_id: &str,
         head_turn_id: Option<&str>,
-    ) -> Result<(Session, Arc<SessionOwner>)> {
+        inherit: impl FnOnce(&Session, &crate::DerivedDocuments<'_>) -> Result<(), E> + Send + 'static,
+    ) -> Result<(Session, Arc<SessionOwner>), E> {
         let source = self.get_session(session_id).await?;
         let (initial_time, head) = match head_turn_id {
             Some(head_id) => {
@@ -223,46 +227,33 @@ impl Storage {
         };
         let id = Uuid::now_v7().to_string();
         let owner = self.own_session(&id)?;
-        let values = (
+        let child = Session {
             id,
-            source.player_character,
-            initial_time,
-            source.scene_id,
-            origin,
-        );
-        let id = self
-            .connection
-            .call(move |db| {
-                let (parent_session_id, parent_head) = ForkOrigin::encode(Some(&values.4));
-                let tx = db.transaction()?;
-                tx.execute(
-                    "INSERT INTO sessions
-                     (id, player_character, initial_time, scene_id, parent_session_id, parent_session_last_turn_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    rusqlite::params![
-                        values.0,
-                        values.1,
-                        values.2,
-                        values.3,
-                        parent_session_id,
-                        parent_head
-                    ],
-                )?;
-                tx.execute(
-                    "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, ?2)",
-                    rusqlite::params![values.0, parent_head],
-                )?;
-                // For an empty fork inherit the source's initial state, never its future.
-                tx.execute(
-                    "INSERT INTO initial_documents(session_id,kind,version,payload_json)
-                     SELECT ?1,kind,version,payload_json FROM initial_documents WHERE session_id=?2",
-                    rusqlite::params![values.0, parent_session_id],
-                )?;
-                tx.commit()?;
-                Ok(values.0)
+            player_character: source.player_character,
+            scene_id: source.scene_id,
+            last_turn_id: origin.head.clone(),
+            fork_origin: Some(origin),
+            context_revision: 0,
+        };
+        self.connection
+            .call_raw(move |db| -> Result<_, E> {
+                let tx = db
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(Error::from)?;
+                if super::documents::read_boundary(&tx, &source.id)
+                    .map_err(Error::from)?
+                    .context_revision
+                    != source.context_revision
+                {
+                    return Err(Error::ConcurrentTurnConflict.into());
+                }
+                insert_fork(&tx, &child, &initial_time).map_err(Error::from)?;
+                inherit(&child, &crate::DerivedDocuments(&tx))?;
+                tx.commit().map_err(Error::from)?;
+                Ok((child, owner))
             })
-            .await?;
-        Ok((self.get_session(&id).await?, owner))
+            .await
+            .map_err(Error::from)?
     }
 
     pub async fn fork_before(&self, session_id: &str, target_turn_id: &str) -> Result<Session> {
@@ -327,6 +318,30 @@ impl Storage {
             })
             .await?)
     }
+}
+
+fn insert_fork(
+    tx: &rusqlite::Transaction<'_>,
+    child: &Session,
+    initial_time: &str,
+) -> rusqlite::Result<()> {
+    let (parent, head) = ForkOrigin::encode(child.fork_origin.as_ref());
+    tx.execute(
+        "INSERT INTO sessions
+         (id, player_character, initial_time, scene_id, parent_session_id, parent_session_last_turn_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![child.id, child.player_character, initial_time, child.scene_id, parent, head],
+    )?;
+    tx.execute(
+        "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, ?2)",
+        rusqlite::params![child.id, head],
+    )?;
+    tx.execute(
+        "INSERT INTO initial_documents(session_id, kind, version, payload_json)
+         SELECT ?1, kind, version, payload_json FROM initial_documents WHERE session_id = ?2",
+        rusqlite::params![child.id, parent],
+    )?;
+    Ok(())
 }
 
 fn validate_player_character(player_character: &str) -> Result<()> {

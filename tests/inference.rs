@@ -1170,13 +1170,22 @@ impl Backend for ForkBackend {
 #[derive(Default)]
 struct SyncUsage(Mutex<Vec<Usage>>);
 
-impl nekos_inference::BaseSyncRecorder for SyncUsage {
+impl nekos_inference::PrewarmRecorder for SyncUsage {
     fn record<'a>(
         &'a self,
+        kind: nekos_inference::PrewarmKind,
         _: &'a nekos_inference::BackendConversation,
-        output: &'a ModelOutput<Value, String>,
+        output: &'a ModelOutput<Value>,
     ) -> BackendFuture<'a, ()> {
         Box::pin(async move {
+            if kind == nekos_inference::PrewarmKind::History {
+                assert!(
+                    output
+                        .input
+                        .as_deref()
+                        .is_some_and(|s| s.contains("已提交历史记录"))
+                );
+            }
             self.0.lock().unwrap().push(output.usage.clone());
             Ok(())
         })
@@ -1195,7 +1204,7 @@ async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_
 
     let usage = Arc::new(SyncUsage::default());
     for runtime in [&rt_prov, &rt_intr, &rt_cont, &rt_verify] {
-        runtime.register_base_sync_recorder(usage.clone());
+        runtime.register_prewarm_recorder(usage.clone());
     }
 
     let mut c1 =
@@ -1371,8 +1380,8 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
     let rt_audit = Runtime::new(backend.clone(), storage);
 
     let usage = Arc::new(SyncUsage::default());
-    rt_prewarm.register_base_sync_recorder(usage.clone());
-    rt_audit.register_base_sync_recorder(usage.clone());
+    rt_prewarm.register_prewarm_recorder(usage.clone());
+    rt_audit.register_prewarm_recorder(usage.clone());
 
     let mut base_ctx = context(&session.id, "audit:provenance_authority", "prewarm-1")
         .with_base_scope("review_full");
@@ -1485,7 +1494,12 @@ impl Backend for HistoryPrewarmBackend {
                 physical_input_tokens: Some(150_000),
                 output: ModelOutput {
                     value: json!({"narrative": "[已同步]"}),
-                    usage: Usage::ZERO,
+                    usage: Usage {
+                        input_tokens: 150_000,
+                        total_tokens: 150_005,
+                        output_tokens: 5,
+                        ..Usage::ZERO
+                    },
                     metrics: ModelMetrics::default(),
                     input: None,
                     context: (),
@@ -1538,6 +1552,8 @@ async fn prewarm_history_seeds_cold_session_and_skips_already_warm_session() {
     let cancelled = tokio_util::sync::CancellationToken::new();
     let rt = Runtime::new(backend.clone(), storage.clone());
 
+    let usage = Arc::new(SyncUsage::default());
+    rt.register_prewarm_recorder(usage.clone());
     let mut ctx = context(&session.id, "writer", "att-prewarm");
     ctx.kind = ContextKind::History;
     ctx.fixed = vec![ModelContent::user_text("SCENE")];
@@ -1562,6 +1578,16 @@ async fn prewarm_history_seeds_cold_session_and_skips_already_warm_session() {
             .unwrap()
     );
     assert_eq!(*backend.prewarms.lock().unwrap(), vec![3]);
+
+    assert_eq!(
+        usage.0.lock().unwrap().as_slice(),
+        &[Usage {
+            input_tokens: 150_000,
+            total_tokens: 150_005,
+            output_tokens: 5,
+            ..Usage::ZERO
+        }]
+    );
 
     // 3. Subsequent live draft reuses warm-1 directly!
     let mut live_ctx = ctx.clone();

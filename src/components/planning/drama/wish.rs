@@ -40,6 +40,11 @@ pub struct WishSeedTrace {
     pub preferred_partner: Option<String>,
 }
 
+pub(crate) struct ReadyWish {
+    pub(crate) wish: super::events::CharacterWish,
+    pub(crate) seed_trace: WishSeedTrace,
+}
+
 /// Deterministically sample `(owner, facet, preferred_partner)` on the `wish-seed-v1` stream.
 pub(crate) fn sample_wish_seed(
     config: &DramaConfig<ConfigChecked>,

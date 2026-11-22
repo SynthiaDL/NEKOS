@@ -171,12 +171,10 @@ fn decode_stored_options(doc: &Document) -> Result<CheckedStoredOptions> {
     stored.check()
 }
 
-/// Persist generated options for the exact session boundary and its fork-point lookup key.
-pub async fn save_options(
-    storage: &Storage,
+fn option_documents(
     boundary: &Boundary,
     stored: &CheckedStoredOptions,
-) -> Result<()> {
+) -> Result<BTreeMap<String, Document>> {
     let doc = Document::encode(OPTIONS_DOCUMENT_KIND, OPTIONS_DOCUMENT_VERSION, stored)?;
     let mut entries = BTreeMap::new();
     entries.insert(boundary_key(boundary), doc.clone());
@@ -188,7 +186,24 @@ pub async fn save_options(
         ),
         doc,
     );
-    storage.cache_documents(OPTIONS_NAMESPACE, &entries).await?;
+    Ok(entries)
+}
+
+/// Publish this attempt's options and complete it at the original boundary atomically.
+pub async fn save_options(
+    storage: &Storage,
+    boundary: &Boundary,
+    stored: &CheckedStoredOptions,
+) -> Result<()> {
+    storage
+        .publish_read_only_result(
+            boundary.clone(),
+            stored.attempt_id.clone(),
+            nekos_contracts::persistence::AttemptKind::Options,
+            OPTIONS_NAMESPACE.into(),
+            option_documents(boundary, stored)?,
+        )
+        .await?;
     Ok(())
 }
 
@@ -215,30 +230,31 @@ pub async fn load_options(
 }
 
 /// Inherit matching parent options at `fork_head` into `child_session`'s starting boundary.
-pub async fn copy_options_for_fork(
-    storage: &Storage,
-    parent_session_id: &str,
-    fork_head: Option<&str>,
-    child_session: &Session,
+pub(crate) fn inherit_options(
+    child: &Session,
+    cache: &nekos_storage::DerivedDocuments<'_>,
 ) -> Result<()> {
+    let origin = child
+        .fork_origin
+        .as_ref()
+        .expect("storage supplied a new fork");
     let key = fork_key(
-        parent_session_id,
-        fork_head,
-        &child_session.player_character,
+        &origin.session_id,
+        origin.head.as_deref(),
+        &child.player_character,
     );
-    let Some(doc) = storage
-        .cached_documents(OPTIONS_NAMESPACE, &[key])
-        .await?
-        .into_values()
-        .next()
-    else {
+    let Some(doc) = cache.get(OPTIONS_NAMESPACE, &key)? else {
         return Ok(());
     };
     let stored = decode_stored_options(&doc)?;
-    if stored.player_character.trim() != child_session.player_character.trim() {
+    if stored.player_character.trim() != child.player_character.trim() {
         return Ok(());
     }
-    save_options(storage, &child_session.boundary(), &stored).await
+    cache.write(
+        OPTIONS_NAMESPACE,
+        &option_documents(&child.boundary(), &stored)?,
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -261,6 +277,24 @@ mod tests {
             CheckedStoredOptions::from_checked("香草".into(), None, "attempt".into(), options)
                 .is_err()
         );
+    }
+
+    async fn publish_fixture(
+        storage: &Storage,
+        boundary: &Boundary,
+        stored: &CheckedStoredOptions,
+    ) -> Result<()> {
+        use nekos_contracts::persistence::{AttemptKind, CheckedGenerationAttempt};
+        storage
+            .start_attempt(CheckedGenerationAttempt::running(
+                stored.attempt_id.clone(),
+                boundary.session_id.clone(),
+                stored.attempt_id.clone(),
+                boundary.head.clone(),
+                AttemptKind::Options,
+            ))
+            .await?;
+        save_options(storage, boundary, stored).await
     }
 
     fn sample_stored(
@@ -338,7 +372,7 @@ mod tests {
         assert!(load_options(&storage, &b0, "嘉祥").await.unwrap().is_none());
 
         let first = sample_stored("嘉祥", None, "att-1", "先检查烤箱。");
-        save_options(&storage, &b0, &first).await.unwrap();
+        publish_fixture(&storage, &b0, &first).await.unwrap();
         assert_eq!(
             load_options(&storage, &b0, "嘉祥").await.unwrap(),
             Some(first)
@@ -346,7 +380,7 @@ mod tests {
         assert!(load_options(&storage, &b0, "时雨").await.unwrap().is_none());
 
         let refreshed = sample_stored("嘉祥", Some("看看红茶"), "att-2", "换一壶大吉岭。");
-        save_options(&storage, &b0, &refreshed).await.unwrap();
+        publish_fixture(&storage, &b0, &refreshed).await.unwrap();
         assert_eq!(
             load_options(&storage, &b0, "嘉祥").await.unwrap(),
             Some(refreshed.clone())
@@ -382,6 +416,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invalid_inherited_options_roll_back_the_entire_fork() {
+        let storage = Storage::open_in_memory().await.unwrap();
+        let parent = crate::components::sessions::create_session(
+            &storage,
+            "2026-09-03T12:00:00+09:00",
+            "嘉祥",
+        )
+        .await
+        .unwrap();
+        let key = fork_key(&parent.id, None, &parent.player_character);
+        let invalid = Document::encode(
+            OPTIONS_DOCUMENT_KIND,
+            OPTIONS_DOCUMENT_VERSION + 1,
+            &"future",
+        )
+        .unwrap();
+        storage
+            .cache_documents(OPTIONS_NAMESPACE, &BTreeMap::from([(key, invalid)]))
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            assert!(
+                crate::components::sessions::fork_at_validating_planning(
+                    &storage, &parent.id, None
+                )
+                .await
+                .is_err()
+            );
+            assert_eq!(storage.list_sessions().await.unwrap(), vec![parent.clone()]);
+        }
+    }
+
+    #[tokio::test]
     async fn fork_inherits_matching_options_and_stays_isolated() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path().join("fork.sqlite3"))
@@ -396,28 +463,29 @@ mod tests {
         .unwrap();
 
         let opts_t0 = sample_stored("嘉祥", None, "att-0", "第0轮建议。");
-        save_options(&storage, &s0.boundary(), &opts_t0)
+        publish_fixture(&storage, &s0.boundary(), &opts_t0)
             .await
             .unwrap();
 
         let s1 = commit_turn(&storage, &s0, "turn-1", 1).await;
         let opts_t1 = sample_stored("嘉祥", Some("关心香草"), "att-1", "第1轮建议。");
-        save_options(&storage, &s1.boundary(), &opts_t1)
+        publish_fixture(&storage, &s1.boundary(), &opts_t1)
             .await
             .unwrap();
 
         let s2 = commit_turn(&storage, &s1, "turn-2", 2).await;
         let opts_t2 = sample_stored("嘉祥", None, "att-2", "第2轮建议。");
-        save_options(&storage, &s2.boundary(), &opts_t2)
+        publish_fixture(&storage, &s2.boundary(), &opts_t2)
             .await
             .unwrap();
 
         // `:fork --before turn-2` sets child head to turn-1 and inherits opts_t1.
-        let child = storage.fork_before(&s2.id, "turn-2").await.unwrap();
+        let child = crate::components::sessions::fork_before_validating_planning(
+            &storage, &s2.id, "turn-2",
+        )
+        .await
+        .unwrap();
         assert_eq!(child.last_turn_id.as_deref(), Some("turn-1"));
-        copy_options_for_fork(&storage, &s2.id, child.last_turn_id.as_deref(), &child)
-            .await
-            .unwrap();
         assert_eq!(
             load_options(&storage, &child.boundary(), "嘉祥")
                 .await
@@ -427,7 +495,7 @@ mod tests {
 
         // Mutating child options does not affect parent at turn-1 or turn-2.
         let child_new = sample_stored("嘉祥", Some("分支新方向"), "att-child", "分支建议。");
-        save_options(&storage, &child.boundary(), &child_new)
+        publish_fixture(&storage, &child.boundary(), &child_new)
             .await
             .unwrap();
         assert_eq!(
@@ -444,10 +512,10 @@ mod tests {
         );
 
         // Fork at initial boundary (head = None) inherits opts_t0.
-        let child_t0 = storage.fork_at(&s2.id, None).await.unwrap();
-        copy_options_for_fork(&storage, &s2.id, None, &child_t0)
-            .await
-            .unwrap();
+        let child_t0 =
+            crate::components::sessions::fork_at_validating_planning(&storage, &s2.id, None)
+                .await
+                .unwrap();
         assert_eq!(
             load_options(&storage, &child_t0.boundary(), "嘉祥")
                 .await
@@ -458,15 +526,10 @@ mod tests {
         // Switching parent to 时雨 before forking does NOT inherit 嘉祥's options.
         storage.set_player_character(&s2.id, "时雨").await.unwrap();
         let s2_shigure = storage.get_session(&s2.id).await.unwrap();
-        let child_shigure = storage
-            .fork_at(&s2_shigure.id, s2_shigure.last_turn_id.as_deref())
-            .await
-            .unwrap();
-        copy_options_for_fork(
+        let child_shigure = crate::components::sessions::fork_at_validating_planning(
             &storage,
             &s2_shigure.id,
-            child_shigure.last_turn_id.as_deref(),
-            &child_shigure,
+            s2_shigure.last_turn_id.as_deref(),
         )
         .await
         .unwrap();

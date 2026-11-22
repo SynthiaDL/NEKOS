@@ -9,6 +9,7 @@ mod backend;
 mod cache;
 mod commit;
 mod derived;
+pub use derived::DerivedDocuments;
 mod documents;
 mod history;
 mod session_owner;

@@ -1,6 +1,7 @@
 //! Speculative recognition calls, their durable diagnostics and handoff to a turn.
 use super::{Orchestrator, trace::AttemptTrace};
 use crate::Result;
+use crate::components::planning::drama::wish::ReadyWish;
 use crate::components::planning::prepared::{OutputOrigin, PlanningCallExecutor, PreparedOutput};
 use crate::components::planning::{
     PlanningRequest, PlanningTask, WorldPlanningSession, persistence as planning_storage,
@@ -50,6 +51,52 @@ impl PrewarmCoordinator {
         *self.lock() = PrewarmState::default();
     }
 
+    /// Stop work owned by the old foreground. Only an already published wish
+    /// can be transferred without keeping its source session leased.
+    pub(super) async fn switch_session(
+        &self,
+        storage: &nekos_storage::Storage,
+        session: &nekos_contracts::persistence::Session,
+    ) {
+        let (mut entry, ticket) = {
+            let mut state = self.lock();
+            let mut old = std::mem::take(&mut *state);
+            let Some(mut entry) = old.wishes.take() else {
+                return;
+            };
+            if entry.poll_state() != WishPoll::Ready {
+                return;
+            }
+            (entry, state.wishes.reserve())
+        };
+        let compatibility: Result<bool> = async {
+            let root = storage.root_session_id(&session.id).await?;
+            let history = storage
+                .history_from_head(session.last_turn_id.clone(), None)
+                .await?;
+            Ok(entry.origin.matches(
+                &session.player_character,
+                &root,
+                history.iter().map(|t| t.id.as_str()),
+            ))
+        }
+        .await;
+        match compatibility {
+            Ok(true) => {
+                self.lock().wishes.install(ticket, || {
+                    if let Some(lifecycle) = entry.lifecycle.take() {
+                        let _ = lifecycle.conclusion.send(PrewarmConclusion::Transferred);
+                    }
+                    (entry, ())
+                });
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(%error, "discarded wish after fork ancestry lookup failed");
+            }
+        }
+    }
+
     pub(super) fn take_recognition(
         &self,
         boundary: &nekos_contracts::persistence::Boundary,
@@ -64,7 +111,7 @@ impl PrewarmCoordinator {
         &self,
         context: &crate::components::context::StoryContext,
         root: &str,
-    ) -> Option<(ReadyWish, PrewarmLifecycle)> {
+    ) -> Option<(ReadyWish, Option<PrewarmLifecycle>)> {
         self.lock().wishes.take_ready_or_keep_pending(context, root)
     }
 }
@@ -108,11 +155,6 @@ impl HasBoundary for PrewarmedRecognitions {
     fn boundary(&self) -> &nekos_contracts::persistence::Boundary {
         &self.boundary
     }
-}
-
-pub(super) struct ReadyWish {
-    pub(super) wish: crate::components::planning::drama::events::CharacterWish,
-    pub(super) seed_trace: crate::components::planning::drama::wish::WishSeedTrace,
 }
 
 struct PrewarmSlot<T> {
@@ -238,15 +280,28 @@ impl WishOrigin {
         context: &crate::components::context::StoryContext,
         root_session_id: &str,
     ) -> bool {
-        if self.root_session_id != root_session_id
-            || self.player_character != context.session.player_character
-        {
-            return false;
-        }
-        match self.origin_head.as_deref() {
-            Some(head) => context.transcript.iter().any(|turn| turn.turn.id == head),
-            None => true,
-        }
+        self.matches(
+            &context.session.player_character,
+            root_session_id,
+            context
+                .transcript
+                .iter()
+                .map(|entry| entry.turn.id.as_str()),
+        )
+    }
+
+    fn matches<'a>(
+        &self,
+        player: &str,
+        root: &str,
+        mut ancestors: impl Iterator<Item = &'a str>,
+    ) -> bool {
+        self.root_session_id == root
+            && self.player_character == player
+            && self
+                .origin_head
+                .as_deref()
+                .is_none_or(|head| ancestors.any(|id| id == head))
     }
 }
 
@@ -265,7 +320,7 @@ enum WishState {
 struct PrewarmedWish {
     origin: WishOrigin,
     state: WishState,
-    lifecycle: PrewarmLifecycle,
+    lifecycle: Option<PrewarmLifecycle>,
 }
 
 impl PrewarmedWish {
@@ -277,7 +332,7 @@ impl PrewarmedWish {
         Self {
             origin,
             state: WishState::Pending(ready),
-            lifecycle,
+            lifecycle: Some(lifecycle),
         }
     }
 
@@ -295,7 +350,7 @@ impl PrewarmedWish {
         }
     }
 
-    fn into_ready(self) -> (ReadyWish, PrewarmLifecycle) {
+    fn into_ready(self) -> (ReadyWish, Option<PrewarmLifecycle>) {
         match self.state {
             WishState::Ready(ready) => (*ready, self.lifecycle),
             WishState::Pending(_) => unreachable!("into_ready called before Ready"),
@@ -324,7 +379,7 @@ impl PrewarmSlot<PrewarmedWish> {
         &mut self,
         context: &crate::components::context::StoryContext,
         root_session_id: &str,
-    ) -> Option<(ReadyWish, PrewarmLifecycle)> {
+    ) -> Option<(ReadyWish, Option<PrewarmLifecycle>)> {
         let state = {
             let entry = self.entry.as_mut()?;
             if !entry.origin.is_compatible(context, root_session_id) {
@@ -351,13 +406,32 @@ impl PrewarmSlot<PrewarmedWish> {
 
 pub(super) type PrewarmOutputs = std::collections::BTreeMap<PlanningTask, PrewarmReceiver>;
 
+enum PrewarmConclusion {
+    Committed(String),
+    Transferred,
+    Discarded,
+}
+impl PrewarmConclusion {
+    fn completion(&self) -> nekos_inference::AttemptCompletion<'_> {
+        match self {
+            Self::Committed(id) => nekos_inference::AttemptCompletion::TurnCommitted(id),
+            Self::Transferred => nekos_inference::AttemptCompletion::ReadOnlyCompleted,
+            Self::Discarded => nekos_inference::AttemptCompletion::Aborted,
+        }
+    }
+}
+
 pub(super) struct PrewarmLifecycle {
-    conclusion: oneshot::Sender<Option<String>>,
+    conclusion: oneshot::Sender<PrewarmConclusion>,
     worker: PrewarmWorker,
 }
 impl PrewarmLifecycle {
     pub(super) async fn finish(self, turn: Option<&str>) {
-        let _ = self.conclusion.send(turn.map(str::to_owned));
+        let _ = self
+            .conclusion
+            .send(turn.map_or(PrewarmConclusion::Discarded, |id| {
+                PrewarmConclusion::Committed(id.into())
+            }));
         if let Err(error) = self.worker.await {
             tracing::warn!(%error, "adopted prewarm worker failed to settle");
         }
@@ -366,7 +440,26 @@ impl PrewarmLifecycle {
 
 pub(super) struct PrewarmReceiver {
     pub(super) input: String,
-    pub(super) result: oneshot::Receiver<Result<PreparedOutput>>,
+    result: oneshot::Receiver<Result<PreparedOutput>>,
+}
+
+impl PrewarmReceiver {
+    /// A failure predating adoption is a cache miss. A call taken over while
+    /// in flight is now the foreground invocation and retains its own failure.
+    pub(super) async fn adopt(mut self) -> Result<Option<PreparedOutput>> {
+        use oneshot::error::TryRecvError;
+        match self.result.try_recv() {
+            Ok(result) => Ok(result.ok()),
+            Err(TryRecvError::Closed) => Ok(None),
+            Err(TryRecvError::Empty) => self
+                .result
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!("adopted prewarm worker stopped before reporting its result")
+                })?
+                .map(Some),
+        }
+    }
 }
 
 impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: StructuredClient + 'static>
@@ -423,7 +516,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let lease = nekos_inference::lock_session_reuse(&self.inference_runtimes(), session_id)
             .await
             .map(Arc::new);
-        let (conclusion, adopted) = oneshot::channel::<Option<String>>();
+        let (conclusion, adopted) = oneshot::channel::<PrewarmConclusion>();
         if self.storage.boundary(session_id).await? != boundary {
             return Ok(None);
         }
@@ -453,20 +546,15 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             let storage = runtime.storage.clone();
             drop(runtime);
             drop(lease);
-            let committed = if failure.is_none() && !cancelled {
-                adopted.await.ok().flatten()
+            let conclusion = if failure.is_none() && !cancelled {
+                adopted.await.unwrap_or(PrewarmConclusion::Discarded)
             } else {
-                None
+                PrewarmConclusion::Discarded
             };
-            cleanup
-                .finish(committed.as_deref().map_or(
-                    nekos_inference::AttemptCompletion::Aborted,
-                    nekos_inference::AttemptCompletion::TurnCommitted,
-                ))
-                .await;
+            cleanup.finish(conclusion.completion()).await;
             if let Some(error) = failure {
                 storage.fail_attempt(&id, &error).await?;
-            } else if committed.is_none() {
+            } else if matches!(conclusion, PrewarmConclusion::Discarded) {
                 storage.cancel_attempt(&id).await?;
             } else {
                 storage.complete_read_only_attempt(&id).await?;
@@ -747,7 +835,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         };
         let id = ticket.to_string();
         plan.request.bind(planner.context(), &id, &id)?;
-        let (conclusion, mut adopted) = oneshot::channel::<Option<String>>();
+        let (conclusion, mut adopted) = oneshot::channel::<PrewarmConclusion>();
         if self.storage.boundary(session_id).await? != boundary {
             return Ok(None);
         }
@@ -812,84 +900,50 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                     failure = Some(format!("{err:#}"));
                 }
                 CallOutcome::Finished(Ok(raw)) => {
-                    let stage_res = if matches!(raw.origin, OutputOrigin::Model) {
+                    let accepted: Result<ReadyWish> = async {
+                        if matches!(raw.origin, OutputOrigin::Model) {
+                            trace
+                                .record_model_stage(
+                                    &plan.request.request.name,
+                                    client.backend_name(),
+                                    client.model_name(),
+                                    &raw.output,
+                                )
+                                .await?;
+                        }
+                        let ready = plan.accept(raw.output.value)?;
                         trace
-                            .record_model_stage(
-                                &plan.request.request.name,
-                                client.backend_name(),
-                                client.model_name(),
-                                &raw.output,
+                            .record_stage(
+                                "drama_wish_seed",
+                                "local",
+                                "wish-seed-v1",
+                                serde_json::to_string(&ready.seed_trace)?,
+                                nekos_inference::types::ModelMetrics::default(),
                             )
-                            .await
-                    } else {
-                        Ok(())
-                    };
-                    if let Err(err) = stage_res {
-                        failure = Some(format!("{err:#}"));
-                    } else {
-                        let generated: Result<
-                            crate::components::planning::drama::events::WishGenerationOutput,
-                        > = serde_json::from_value(raw.output.value).map_err(Into::into);
-                        match generated {
-                            Ok(generated) => {
-                                let seed_res = trace
-                                    .record_stage(
-                                        "drama_wish_seed",
-                                        "local",
-                                        "wish-seed-v1",
-                                        serde_json::to_string(&plan.seed_trace)?,
-                                        nekos_inference::types::ModelMetrics::default(),
-                                    )
-                                    .await;
-                                if let Err(err) = seed_res {
-                                    failure = Some(format!("{err:#}"));
-                                } else {
-                                    let wish = crate::components::planning::drama::events::CharacterWish {
-                                        id: plan.wish_id,
-                                        owner: plan.target.owner,
-                                        facet_id: plan.target.facet.id,
-                                        preferred_partner: plan.target.preferred_partner,
-                                        wish: generated.wish,
-                                        why_now: generated.why_now,
-                                        origin_turn: plan.origin_turn,
-                                        status: crate::components::planning::drama::events::WishStatus::Dormant,
-                                        surfaced_turn: None,
-                                        unperformed_attempts: 0,
-                                        closed_reason: None,
-                                    };
-                                    if publish
-                                        .send(ReadyWish {
-                                            wish,
-                                            seed_trace: plan.seed_trace,
-                                        })
-                                        .is_ok()
-                                    {
-                                        on_published(&id);
-                                    }
-                                }
-                            }
-                            Err(err) => {
-                                failure = Some(format!("{err:#}"));
+                            .await?;
+                        Ok(ready)
+                    }
+                    .await;
+                    match accepted {
+                        Ok(ready) => {
+                            if publish.send(ready).is_ok() {
+                                on_published(&id);
                             }
                         }
+                        Err(err) => failure = Some(format!("{err:#}")),
                     }
                 }
             }
             drop(runtime);
-            let committed = if !cancelled && failure.is_none() {
-                adopted.await.ok().flatten()
+            let conclusion = if !cancelled && failure.is_none() {
+                adopted.await.unwrap_or(PrewarmConclusion::Discarded)
             } else {
-                None
+                PrewarmConclusion::Discarded
             };
-            cleanup
-                .finish(committed.as_deref().map_or(
-                    nekos_inference::AttemptCompletion::Aborted,
-                    nekos_inference::AttemptCompletion::TurnCommitted,
-                ))
-                .await;
+            cleanup.finish(conclusion.completion()).await;
             if let Some(error) = failure {
                 storage.fail_attempt(&id, &error).await?;
-            } else if committed.is_none() {
+            } else if matches!(conclusion, PrewarmConclusion::Discarded) {
                 storage.cancel_attempt(&id).await?;
             } else {
                 storage.complete_read_only_attempt(&id).await?;
@@ -910,6 +964,25 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
 mod tests {
     use super::*;
     use nekos_contracts::persistence::Boundary;
+
+    #[tokio::test]
+    async fn an_error_after_recognition_takeover_is_returned_to_the_foreground() {
+        let (sender, result) = oneshot::channel();
+        let mut adopted = Box::pin(
+            PrewarmReceiver {
+                input: String::new(),
+                result,
+            }
+            .adopt(),
+        );
+        assert!(adopted.as_mut().now_or_never().is_none());
+        assert!(
+            sender
+                .send(Err(anyhow::anyhow!("in-flight failure")))
+                .is_ok()
+        );
+        assert!(matches!(adopted.await, Err(error) if error.to_string() == "in-flight failure"));
+    }
 
     fn recognition_entry(revision: u64) -> PrewarmedRecognitions {
         PrewarmedRecognitions {

@@ -47,7 +47,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         root_session_id: &str,
         trace: &mut AttemptTrace<'_>,
         prewarmed: PrewarmOutputs,
-        prewarmed_wish: Option<super::prewarm::ReadyWish>,
+        prewarmed_wish: Option<crate::components::planning::drama::wish::ReadyWish>,
     ) -> Result<(StoryContext, Option<PlannedWorld>)> {
         let Some(planning_config) = self.config else {
             return Ok((context, None));
@@ -170,12 +170,12 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
                 .remove(&task.task)
                 .filter(|entry| entry.input == task.request.input.text());
             async move {
-                match cached {
-                    Some(entry) => entry.result.await.map_err(|_| {
-                        anyhow::anyhow!("prewarm worker stopped before reporting its result")
-                    })?,
-                    None => self.call(task).start(task).await,
+                if let Some(entry) = cached
+                    && let Some(prepared) = entry.adopt().await?
+                {
+                    return Ok(prepared);
                 }
+                self.call(task).start(task).await
             }
         }));
         let (background, raw) = tokio::join!(background, recognition);

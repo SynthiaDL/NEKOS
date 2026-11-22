@@ -467,18 +467,25 @@ impl HistoryLaneOutcome<'_> {
     }
 }
 
-/// Receives each completed physical base synchronization, including idle prewarms.
-pub trait BaseSyncRecorder: Send + Sync {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrewarmKind {
+    EphemeralBase,
+    History,
+}
+
+/// Receives completed physical synchronizations, including on-demand base creation.
+pub trait PrewarmRecorder: Send + Sync {
     fn record<'a>(
         &'a self,
+        kind: PrewarmKind,
         base: &'a BackendConversation,
-        output: &'a ModelOutput<Value, String>,
+        output: &'a ModelOutput<Value>,
     ) -> BackendFuture<'a, ()>;
 }
 
 #[derive(Clone)]
 pub struct Runtime {
-    base_sync_recorder: Arc<std::sync::OnceLock<Arc<dyn BaseSyncRecorder>>>,
+    prewarm_recorder: Arc<std::sync::OnceLock<Arc<dyn PrewarmRecorder>>>,
     cleanup: TaskTracker,
     owner_id: String,
     backend: Arc<dyn Backend>,
@@ -513,7 +520,7 @@ impl Runtime {
         let policy = backend.policy();
         let identity = Self::compute_identity(backend.as_ref(), &policy);
         Self {
-            base_sync_recorder: Arc::default(),
+            prewarm_recorder: Arc::default(),
             cleanup: TaskTracker::new(),
             owner_id: uuid::Uuid::now_v7().to_string(),
             backend,
@@ -522,8 +529,8 @@ impl Runtime {
             identity,
         }
     }
-    pub fn register_base_sync_recorder(&self, recorder: Arc<dyn BaseSyncRecorder>) {
-        self.base_sync_recorder.get_or_init(|| recorder);
+    pub fn register_prewarm_recorder(&self, recorder: Arc<dyn PrewarmRecorder>) {
+        self.prewarm_recorder.get_or_init(|| recorder);
     }
     /// Called after the workflow has stopped dispatching work and joined its producers.
     pub async fn wait_for_cleanup(&self) -> Result<()> {
@@ -1139,7 +1146,7 @@ impl Runtime {
         let interest = cancelled.clone().drop_guard();
         // The worker owns both the lease and cleanup. If the caller disappears
         // during thread/start, first collect the handle from the bounded RPC.
-        let recorder = self.base_sync_recorder.get().cloned();
+        let recorder = self.prewarm_recorder.get().cloned();
         let worker = self.cleanup.spawn(async move {
             let _lease = lease;
             if cancelled.is_cancelled() {
@@ -1167,11 +1174,13 @@ impl Runtime {
             let result = match result {
                 Ok(output) => async {
                     tracing::debug!(lane = %record.authority.lane, usage = ?output.usage, "base synchronization completed");
+                    let mut output = output;
+                    let handle = std::mem::take(&mut output.context);
                     if let Some(recorder) = recorder {
-                        recorder.record(&record, &output).await?;
+                        recorder.record(PrewarmKind::EphemeralBase, &record, &output.into_completion()).await?;
                     }
                     check_backend_configuration(backend.as_ref()).await?;
-                    Ok(output.context)
+                    Ok(handle)
                 }.await,
                 Err(error) => Err(error),
             };
@@ -1302,9 +1311,21 @@ impl Runtime {
             .prewarm_history(request, &prewarm_context, &events, &delivery)
             .await;
         let result = match result {
-            Ok(out) => check_backend_configuration(self.backend.as_ref())
+            Ok(mut out) => {
+                async {
+                    if let Some(recorder) = self.prewarm_recorder.get() {
+                        out.output
+                            .input
+                            .get_or_insert_with(|| prewarm_context.input.text().into_owned());
+                        recorder
+                            .record(PrewarmKind::History, &record, &out.output)
+                            .await?;
+                    }
+                    check_backend_configuration(self.backend.as_ref()).await?;
+                    Ok(out)
+                }
                 .await
-                .map(|()| out),
+            }
             Err(error) => Err(error),
         };
         match result {

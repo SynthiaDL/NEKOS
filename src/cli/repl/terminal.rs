@@ -517,7 +517,7 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
         }
         Event::State(context) => render_state(out, context)?,
         Event::Config(config) => render_config(out, config)?,
-        Event::Lanes(lanes) => render_lanes(out, lanes)?,
+        Event::Lanes { boundary, lanes } => render_lanes(out, boundary, lanes)?,
         Event::DebugOptions { options, json } => {
             render_debug_options(out, options.as_ref(), *json)?
         }
@@ -1124,8 +1124,19 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     Ok(())
 }
 
-fn render_lanes(out: &mut impl Write, lanes: &[BackendConversation]) -> Result<()> {
+fn render_lanes(
+    out: &mut impl Write,
+    boundary: &nekos_contracts::persistence::Boundary,
+    lanes: &[BackendConversation],
+) -> Result<()> {
     writeln!(out, "=== 后端物理会话状态 (lanes) ===")?;
+    writeln!(
+        out,
+        "会话 {} · 提交 {} · 上下文修订 {}",
+        boundary.session_id,
+        boundary.head.as_deref().unwrap_or("开局"),
+        boundary.context_revision
+    )?;
     if lanes.is_empty() {
         writeln!(out, "  (暂无活跃后端物理会话)")?;
     }

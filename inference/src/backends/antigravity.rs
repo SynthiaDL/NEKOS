@@ -383,7 +383,8 @@ impl AntigravityTransport {
                     instructions_bytes: Some(instructions_bytes),
                     session_reused: Some(session_reused),
                 },
-                input: None,
+                input: (!append_turn_to_history && reference_history.is_some())
+                    .then(|| input_to_send.to_owned()),
                 context: (),
             },
             conversation_id: state.conversation_id,

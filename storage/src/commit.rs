@@ -1,12 +1,10 @@
 //! Atomic commits of opaque business documents, with branch/revision CAS and request idempotency.
 use super::{
     Storage,
-    documents::{DocumentOwner, validate_documents, write_documents},
+    documents::{DocumentOwner, read_boundary, validate_documents, write_documents},
 };
 use crate::{Error, Result};
-use nekos_contracts::persistence::{
-    ArchivedTurn, Boundary, CommitBatch, CommitReceipt, CommitStore,
-};
+use nekos_contracts::persistence::{ArchivedTurn, CommitBatch, CommitReceipt, CommitStore};
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 
 impl Storage {
@@ -33,20 +31,7 @@ impl Storage {
                         inserted: false,
                     }));
                 }
-                let current = tx.query_row(
-                    "SELECT h.last_turn_id, s.context_revision
-                     FROM session_last_turns h
-                     JOIN sessions s ON s.id = h.session_id
-                     WHERE h.session_id = ?1",
-                    [&batch.expected.session_id],
-                    |r| {
-                        Ok(Boundary {
-                            session_id: batch.expected.session_id.clone(),
-                            head: r.get(0)?,
-                            context_revision: r.get(1)?,
-                        })
-                    },
-                )?;
+                let current = read_boundary(&tx, &batch.expected.session_id)?;
                 if current != batch.expected {
                     return Ok(None);
                 }

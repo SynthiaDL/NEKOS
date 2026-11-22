@@ -99,10 +99,14 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         self.foreground.as_ref().map(|owner| owner.session_id())
     }
 
-    fn select_session(&mut self, owner: std::sync::Arc<nekos_storage::SessionOwner>) {
-        let id = owner.session_id();
-        if self.current_session_id() != Some(id) {
-            self.runtime.discard_prewarm();
+    async fn select_session(
+        &mut self,
+        session: &nekos_contracts::persistence::Session,
+        owner: std::sync::Arc<nekos_storage::SessionOwner>,
+    ) {
+        debug_assert_eq!(session.id, owner.session_id());
+        if self.current_session_id() != Some(owner.session_id()) {
+            self.runtime.switch_prewarm_session(session).await;
         }
         self.foreground = Some(owner);
         self.last_retryable = None;
@@ -386,12 +390,17 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 events.push(Event::Config(Box::new(self.runtime.debug_config())));
             }
             Command::DebugLanes => {
+                let boundary = self.runtime.storage().boundary(self.session_id()?).await?;
                 let lanes = self
                     .runtime
                     .storage()
-                    .backend_conversations_for_session(self.session_id()?)
+                    .backend_conversations_for_session(&boundary.session_id)
                     .await?;
-                events.push(Event::Lanes(lanes));
+                let lanes = lanes
+                    .into_iter()
+                    .filter(|lane| lane.authority.boundary() == boundary)
+                    .collect();
+                events.push(Event::Lanes { boundary, lanes });
             }
             Command::DebugOptions { json } => {
                 let context = self.context().await?;
@@ -587,7 +596,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         if self.runtime.planner_enabled() {
             planning_storage::planning_state(self.runtime.storage(), &session.boundary()).await?;
         }
-        self.select_session(owner);
+        self.select_session(session, owner).await;
         let echo = self.session_echo(&session.id).await.ok();
         Ok(Event::SessionLoaded {
             id: session.id.clone(),
@@ -629,7 +638,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             self.runtime.planner_enabled(),
         )
         .await?;
-        self.select_session(owner);
+        self.select_session(&new_session, owner).await;
         let echo = self.session_echo(&new_session.id).await.ok();
         Ok(Event::Forked {
             session: new_session,
@@ -836,7 +845,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             .await?;
             (session, owner, time)
         };
-        self.select_session(owner);
+        self.select_session(&session, owner).await;
         let echo = self.session_echo(&session.id).await.ok();
         events.push(Event::SessionCreated {
             session,

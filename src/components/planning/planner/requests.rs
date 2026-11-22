@@ -289,9 +289,38 @@ pub struct WishGenerationPlan {
     pub request: PlanningRequest,
     pub target: crate::components::planning::drama::wish::WishSeedTarget,
     pub seed_trace: crate::components::planning::drama::wish::WishSeedTrace,
-    pub origin_turn: usize,
+    origin_turn: usize,
     pub timeout_seconds: u64,
-    pub wish_id: String,
+    wish_id: String,
+}
+
+impl WishGenerationPlan {
+    pub(crate) fn accept(
+        self,
+        value: serde_json::Value,
+    ) -> Result<crate::components::planning::drama::wish::ReadyWish> {
+        use crate::components::planning::drama::{
+            events::{CharacterWish, WishGenerationOutput, WishStatus},
+            wish::ReadyWish,
+        };
+        let generated: WishGenerationOutput = self.request.request.check_output(value)?.decode()?;
+        Ok(ReadyWish {
+            seed_trace: self.seed_trace,
+            wish: CharacterWish {
+                id: self.wish_id,
+                owner: self.target.owner,
+                facet_id: self.target.facet.id,
+                preferred_partner: self.target.preferred_partner,
+                wish: generated.wish,
+                why_now: generated.why_now,
+                origin_turn: self.origin_turn,
+                status: WishStatus::Dormant,
+                surfaced_turn: None,
+                unperformed_attempts: 0,
+                closed_reason: None,
+            },
+        })
+    }
 }
 #[derive(Serialize)]
 struct PendingHookView<'a> {

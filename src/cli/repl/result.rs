@@ -90,7 +90,10 @@ pub(super) enum Event {
     },
     State(Box<StoryContext>),
     Config(Box<DebugConfigInfo>),
-    Lanes(Vec<BackendConversation>),
+    Lanes {
+        boundary: nekos_contracts::persistence::Boundary,
+        lanes: Vec<BackendConversation>,
+    },
     DebugOptions {
         options: Option<CheckedStoredOptions>,
         json: bool,

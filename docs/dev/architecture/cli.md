@@ -16,7 +16,7 @@
 - **会话与分支**：`:session list|new|load`、`:scene list|load`、`:player`、`:fork`、`:export`、`:quit`
 - **推进与重试**：普通台词、`:continue`、`:retry`（仅当 `Boundary` 未变时重试上次失败或取消的正文/`:options` 请求）
 - **按需建议选项**：`:options [hint...]`、`:choose [--edit|-e] <N>`（纯数字输入始终作为普通台词，不隐式触发选选项）
-- **自省与调试**：`:debug state|context|config|lanes|options|planning|drama|history|attempts|attempt`（默认高信噪比中文摘要，按需支持子视图或 `json`；交互预热记录在 `--kind prewarm`）
+- **自省与调试**：`:debug state|context|config|lanes|options|planning|drama|history|attempts|attempt`（默认高信噪比中文摘要，按需支持子视图或 `json`；交互预热记录在 `--kind prewarm`）。`:debug lanes` 标出所选会话的提交与上下文修订，仅显示属于该边界的物理会话
 
 核心交互契约：
 

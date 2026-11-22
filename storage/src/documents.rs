@@ -82,6 +82,24 @@ enum DocumentLookup {
     Visible(Option<(u32, Option<String>)>),
 }
 
+pub(crate) fn read_boundary(
+    db: &rusqlite::Connection,
+    session_id: &str,
+) -> rusqlite::Result<Boundary> {
+    db.query_row(
+        "SELECT h.last_turn_id, s.context_revision FROM session_last_turns h
+        JOIN sessions s ON s.id=h.session_id WHERE s.id=?1",
+        [session_id],
+        |row| {
+            Ok(Boundary {
+                session_id: session_id.into(),
+                head: row.get(0)?,
+                context_revision: row.get(1)?,
+            })
+        },
+    )
+}
+
 impl Storage {
     pub async fn boundary(&self, session_id: &str) -> Result<Boundary> {
         Ok(self.get_session(session_id).await?.boundary())

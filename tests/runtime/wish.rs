@@ -473,6 +473,12 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
         .unwrap()
         .unwrap();
     published_attempt(published).await;
+    runtime_fork.switch_prewarm_session(&forked).await;
+    // The REPL drains workers before handing the child to the next input.
+    tokio::time::timeout(std::time::Duration::from_secs(5), worker_fork.clone())
+        .await
+        .unwrap()
+        .unwrap();
     runtime_fork
         .run_turn(&forked.id, "在分叉分支继续", "fork-turn")
         .await
@@ -502,6 +508,7 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
         .unwrap()
         .unwrap();
     published_attempt(published_2).await;
+    runtime_fork.switch_prewarm_session(&earlier_fork).await;
     runtime_fork
         .run_turn(&earlier_fork.id, "回退到更早分叉点", "earlier-fork-turn")
         .await

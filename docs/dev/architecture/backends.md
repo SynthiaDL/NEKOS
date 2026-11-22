@@ -21,13 +21,15 @@
 - **进程树隔离**：Unix 使用独立进程组（`process_group(0)`）；Windows 通过独立 crate [nekos-windows-isolation](../../../windows-isolation) 封装 Win32 Job Object（`KILL_ON_JOB_CLOSE` + `TerminateJobObject`、`CREATE_NEW_PROCESS_GROUP`、非交互加 `CREATE_NO_WINDOW`）与受保护 NTFS DACL，防止 `Ctrl+C` 误杀共享常驻进程或遗留孤儿进程树（核心 crate 维持 `unsafe_code = "forbid"`；Windows 真实 CLI 隔离待实测）。
 - **协议严格失败**：意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 均直接失败，不静默降级或替换模型。
 
+冷启动 Writer 历史会话与审校基线同步的实际模型调用均记录独立的预热尝试，保留输入、用量与后端指标。命中已预热会话时不产生额外调用记录。
+
 ## Codex `ephemeral fork` 共享基线与设计取舍
 
 针对长历史 `Snapshot` 审校（在 `review.toml` 声明 `ephemeral_base_scope` 与 `task_instructions_files`），`codex-app-server` 按 `(session_id, base_scope, instructions 指纹, schema 指纹)` 维护共享 `base thread`，每次审校用 `thread/fork`（`ephemeral: true`、`excludeTurns: true`、零工具配置）派生短命子线程，只发送本轮动态输入与专项指令：
 
 - **为何用轻量 `turn/start` ACK 同步，而非 `thread/inject_items`**：在 `codex-cli 0.171.0`（`gpt-6.1-sol`）133k+ 长历史实测中，`thread/inject_items` 注入的历史在 fork 尾部更换专项指令时历史缓存命中率为 **0%**；而通过常规 `turn/start` 轻量 ACK（`effort = "low"`）增量同步 `base thread` 后，同轮不同专项 fork 与跨轮 `+1 turn` 均稳定达到 **97%–99.8%** 历史缓存命中，且不向 `base thread` 污染审校结论或旧初稿。
 - **为何按 `outputSchema` 分组维护独立基线**：上游切换 `outputSchema` 会打断前缀缓存，但非连续性审校与连续性审校拥有不同的业务输出契约（是否暴露 `elapsed_minutes`）。将 schema 指纹纳入基线键既守住业务边界，又让同 schema 任务（如 `AuditWire` 家族含 `verification` 的语义映射；`ContinuityAuditWire` 家族）自动共享热基线。
-- **并发、取消与预热**：单条基线从同步到获取 fork 子线程 ID 全程持独占锁，子线程开始推理前释放锁；单次 fork 失败/取消不污染已提交基线，基线同步中途取消会先收尾归档再标 `Stale`。回合提交后可后台预热去重后的基线，使下轮初稿落地后直接 fork。每次成功同步基线的模型用量单独记入只读预热尝试，包括前台首次创建和增量同步。复用同一基线的审校只记录各自的 fork 调用。
+- **并发、取消与预热**：单条基线从同步到获取 fork 子线程 ID 全程持独占锁，子线程开始推理前释放锁；单次 fork 失败/取消不污染已提交基线，基线同步中途取消会先收尾归档再标 `Stale`。回合提交后可后台预热去重后的基线，使下轮初稿落地后直接 fork。Codex 在 fork 或 resume 时明确报告对应线程丢失，会用逻辑历史重建一次。每次成功同步基线的模型用量单独记入只读预热尝试，包括前台首次创建和增量同步。复用同一基线的审校只记录各自的 fork 调用。
 
 ## 各后端关键协议约定
 

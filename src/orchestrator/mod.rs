@@ -140,9 +140,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         review: CheckedReviewConfig,
         options: CheckedOptionsConfig,
     ) -> Self {
-        let recorder = std::sync::Arc::new(trace::BaseSyncTrace(storage.clone()));
+        let recorder = std::sync::Arc::new(trace::PrewarmTrace(storage.clone()));
         for runtime in clients.runtimes() {
-            runtime.register_base_sync_recorder(recorder.clone());
+            runtime.register_prewarm_recorder(recorder.clone());
         }
         Self {
             clients,
@@ -176,6 +176,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
     pub fn discard_prewarm(&self) {
         self.prewarm.discard();
+    }
+
+    pub async fn switch_prewarm_session(&self, session: &nekos_contracts::persistence::Session) {
+        self.prewarm.switch_session(&self.storage, session).await;
     }
 
     /// Run a caller-identified request; reuse its ID within the session for retries.
@@ -272,7 +276,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
             let (prewarmed, lifecycle) = prewarm.map(|entry| (entry.outputs, Some(entry.lifecycle))).unwrap_or_default();
             let (ready_wish, wish_lifecycle) = self.prewarm.take_wish(&context, &root_session_id)
-                .map(|(wish, lifecycle)| (Some(wish), Some(lifecycle))).unwrap_or_default();
+                .map(|(wish, lifecycle)| (Some(wish), lifecycle)).unwrap_or_default();
             let model_future = Box::pin(self.generate_turn_models(
                 &context,
                 input,
@@ -585,9 +589,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         option_set: CheckedOptionSet,
     ) -> Result<CheckedStoredOptions> {
         let boundary = context.session.boundary();
-        if self.storage.boundary(&context.session.id).await? != boundary {
-            return Err(StorageError::ConcurrentTurnConflict.into());
-        }
         let stored = CheckedStoredOptions::from_checked(
             context.session.player_character.trim().to_owned(),
             player_hint
@@ -598,7 +599,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             option_set,
         )?;
         options_storage::save_options(&self.storage, &boundary, &stored).await?;
-        self.storage.complete_read_only_attempt(attempt_id).await?;
         Ok(stored)
     }
 
@@ -610,7 +610,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         request_id: &str,
         root_session_id: &str,
         prewarmed: prewarm::PrewarmOutputs,
-        prewarmed_wish: Option<prewarm::ReadyWish>,
+        prewarmed_wish: Option<crate::components::planning::drama::wish::ReadyWish>,
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         trace: &mut AttemptTrace<'_>,
     ) -> Result<GeneratedTurnArtifacts> {

@@ -1,7 +1,7 @@
 //! Offline persistent-format inspection and explicit historical projections.
 use crate::planning;
 use anyhow::{Context, Result, bail, ensure};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -198,6 +198,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
         clear_caches: invalidate,
         ..Plan::default()
     };
+    let mut has_boundary_dependent_planning = false;
     for (table, column) in [
         ("initial_documents", "session_id"),
         ("commit_documents", "turn_id"),
@@ -259,6 +260,8 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                 }
                 continue;
             };
+            has_boundary_dependent_planning |=
+                kind == "nekos.planning" && (16..=18).contains(&version);
             match document_payload(&kind, version, &payload, turn).with_context(|| location.clone())
             {
                 Ok((current, converted, reset)) => {
@@ -288,51 +291,10 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
         !invalid_graph,
         "invalid turn graph: missing parent or non-increasing/cyclic sequence"
     );
-    // Read every source from the original snapshot before any replacement is applied.
-    let mut turns = db.prepare("SELECT id,session_id,turn_sequence FROM turns ORDER BY id")?;
-    for turn in turns.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, usize>(2)?,
-        ))
-    })? {
-        let (id, session, number) = turn?;
-        let source:Option<(u32,Option<String>)>=db.query_row("WITH RECURSIVE chain(id,parent_turn_id,depth) AS (SELECT id,parent_turn_id,0 FROM turns WHERE id=?1 UNION ALL SELECT t.id,t.parent_turn_id,c.depth+1 FROM turns t JOIN chain c ON t.id=c.parent_turn_id) SELECT d.version,d.payload_json FROM chain c JOIN commit_documents d ON d.turn_id=c.id WHERE d.kind='nekos.planning' ORDER BY c.depth LIMIT 1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-        let source=match source {Some(row)=>Some(row),None=>db.query_row("SELECT version,payload_json FROM initial_documents WHERE session_id=?1 AND kind='nekos.planning'",[session],|r|Ok((r.get(0)?,r.get(1)?))).optional()?};
-        if let Some((version, Some(payload))) = source
-            && (16..=18).contains(&version)
-        {
-            let location = format!("commit_documents/{id}/nekos.planning");
-            match document_payload("nekos.planning", version, &payload, Some(number)) {
-                Ok((current, converted, reset)) => {
-                    if reset {
-                        plan.inspection.reset_required.push(location.clone());
-                    }
-                    if let Some(existing) = plan.documents.iter_mut().find(|d| {
-                        d.table == "commit_documents" && d.owner == id && d.kind == "nekos.planning"
-                    }) {
-                        existing.payload = Some(converted);
-                    } else {
-                        plan.materialized_documents += 1;
-                        plan.documents.push(DocumentChange {
-                            table: "commit_documents",
-                            owner: id,
-                            kind: "nekos.planning".into(),
-                            version: current,
-                            payload: Some(converted),
-                        });
-                        plan.inspection.legacy_records += 1;
-                        plan.inspection.legacy_locations.push(location.clone());
-                    }
-                    plan.clear_caches = true;
-                }
-                Err(error) => plan
-                    .inspection
-                    .issues
-                    .push(format!("{location}: {error:#}")),
-            }
-        }
+    // Explicit documents were already converted at their own boundary. Materialize
+    // only sparse descendants that inherit a boundary-dependent legacy source.
+    if has_boundary_dependent_planning {
+        materialize_inherited_planning(db, &mut plan)?;
     }
     for table in ["turns", "generation_stages"] {
         let columns = if table == "turns" {
@@ -450,6 +412,59 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
         .into_iter()
         .collect();
     Ok(plan)
+}
+
+fn materialize_inherited_planning(db: &Connection, plan: &mut Plan) -> Result<()> {
+    // Propagate the nearest physical commit (including tombstones) once per edge.
+    // Without such a commit, each turn falls back to its own session's initial state.
+    let mut stmt = db.prepare(
+        "WITH RECURSIVE ancestry(id, source) AS (
+            SELECT t.id, d.turn_id FROM turns t
+            LEFT JOIN commit_documents d ON d.turn_id=t.id AND d.kind='nekos.planning'
+            WHERE t.parent_turn_id IS NULL
+            UNION ALL
+            SELECT t.id, COALESCE(d.turn_id, a.source) FROM ancestry a
+            JOIN turns t ON t.parent_turn_id=a.id
+            LEFT JOIN commit_documents d ON d.turn_id=t.id AND d.kind='nekos.planning'
+        )
+        SELECT t.id,t.turn_sequence,COALESCE(c.version,i.version),COALESCE(c.payload_json,i.payload_json)
+        FROM ancestry a JOIN turns t ON t.id=a.id
+        LEFT JOIN commit_documents c ON c.turn_id=a.source AND c.kind='nekos.planning'
+        LEFT JOIN initial_documents i ON a.source IS NULL AND i.session_id=t.session_id AND i.kind='nekos.planning'
+        WHERE a.source IS NOT t.id AND COALESCE(c.version,i.version) BETWEEN 16 AND 18
+          AND COALESCE(c.payload_json,i.payload_json) IS NOT NULL ORDER BY t.id"
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let number = row.get(1)?;
+        let version = row.get(2)?;
+        let payload: String = row.get(3)?;
+        let location = format!("commit_documents/{id}/nekos.planning");
+        match document_payload("nekos.planning", version, &payload, Some(number)) {
+            Ok((current, converted, reset)) => {
+                if reset {
+                    plan.inspection.reset_required.push(location.clone());
+                }
+                plan.materialized_documents += 1;
+                plan.documents.push(DocumentChange {
+                    table: "commit_documents",
+                    owner: id,
+                    kind: "nekos.planning".into(),
+                    version: current,
+                    payload: Some(converted),
+                });
+                plan.inspection.legacy_records += 1;
+                plan.inspection.legacy_locations.push(location);
+                plan.clear_caches = true;
+            }
+            Err(error) => plan
+                .inspection
+                .issues
+                .push(format!("{location}: {error:#}")),
+        }
+    }
+    Ok(())
 }
 
 pub fn inspect(db: &Connection) -> Result<DataInspection> {

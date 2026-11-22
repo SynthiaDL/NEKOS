@@ -23,6 +23,8 @@ pub enum Error {
     ClaudeConversationMissing(String),
     #[error("Claude Code CLI error: {0}")]
     ClaudeCode(String),
+    #[error("Codex thread unavailable: {0}")]
+    CodexThreadMissing(String),
     #[error("Codex app-server error: {0}")]
     AppServer(String),
     #[error("request timed out: {0}")]

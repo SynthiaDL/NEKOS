@@ -111,6 +111,21 @@ fn main() {
                 next_thread += 1;
                 json!({"thread": {"id": format!("thread-{next_thread}")}})
             }
+            "thread/fork" => {
+                let thread = params["threadId"].as_str().unwrap();
+                let exists = thread
+                    .strip_prefix("thread-")
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .is_some_and(|n| (1..=next_thread).contains(&n));
+                if !exists {
+                    emit(
+                        &json!({"id":id, "error":{"code":-32600,"message":format!("no rollout found for thread id {thread}")}}),
+                    );
+                    continue;
+                }
+                next_thread += 1;
+                json!({"thread":{"id": format!("thread-{next_thread}")}})
+            }
             "thread/resume" => {
                 json!({"thread": {"id": params.get("threadId").cloned().unwrap_or(Value::Null)}})
             }

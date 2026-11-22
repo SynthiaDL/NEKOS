@@ -272,6 +272,7 @@ impl Rpc {
                 table: &process.pending,
                 id,
             };
+            let thread = params.get("threadId").and_then(Value::as_str);
             write_json(
                 &process.stdin,
                 &json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}),
@@ -281,7 +282,7 @@ impl Rpc {
                 .await
                 .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
             if let Some(error) = value.get("error") {
-                return Err(Error::AppServer(error.to_string()));
+                return Err(rpc_error(method, thread, error));
             }
             tracing::debug!(rpc_method = method, "Codex RPC completed");
             Ok(value.get_mut("result").map_or(Value::Null, Value::take))
@@ -730,7 +731,24 @@ impl CodexTransport {
     }
 }
 
+// Only a definitive rejection of a pre-generation thread lookup permits replay.
+fn rpc_error(method: &str, thread: Option<&str>, error: &Value) -> Error {
+    if matches!(method, "thread/resume" | "thread/fork")
+        && matches!(error["code"].as_i64(), Some(-32600 | -32602))
+        && let (Some(id), Some(message)) = (thread, error["message"].as_str())
+        && ["thread not found: ", "no rollout found for thread id "]
+            .iter()
+            .any(|prefix| message.strip_prefix(prefix) == Some(id))
+    {
+        return Error::CodexThreadMissing(id.into());
+    }
+    Error::AppServer(error.to_string())
+}
+
 impl crate::Backend for CodexTransport {
+    fn missing_session(&self, error: &Error) -> bool {
+        matches!(error, Error::CodexThreadMissing(_))
+    }
     fn wait_for_cleanup(&self) -> crate::BackendFuture<'_, ()> {
         Box::pin(async {
             self.rpc.tasks.close();
@@ -999,6 +1017,33 @@ mod tests {
     use serde_json::{Value, json};
     use std::time::Duration;
     use tokio::sync::broadcast;
+
+    #[test]
+    fn only_pre_input_missing_thread_errors_allow_rebuild() {
+        let error = json!({"code":-32600,"message":"no rollout found for thread id base"});
+        for (method, id, missing) in [
+            ("thread/fork", "base", true),
+            ("thread/resume", "base", true),
+            ("thread/fork", "other", false),
+            ("turn/start", "base", false),
+        ] {
+            assert_eq!(
+                matches!(
+                    super::rpc_error(method, Some(id), &error),
+                    crate::Error::CodexThreadMissing(_)
+                ),
+                missing
+            );
+        }
+        assert!(matches!(
+            super::rpc_error(
+                "thread/fork",
+                Some("base"),
+                &json!({"code":-32600,"message":"unrelated file not found"})
+            ),
+            crate::Error::AppServer(_)
+        ));
+    }
 
     #[tokio::test]
     async fn cancelling_a_partial_frame_preserves_the_next_rpc() {

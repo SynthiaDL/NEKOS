@@ -478,6 +478,18 @@ async fn business_migration_preserves_real_options_and_their_fork_visibility() {
     })
     .check()
     .unwrap();
+    storage
+        .start_attempt(
+            nekos_contracts::persistence::CheckedGenerationAttempt::running(
+                options.attempt_id.clone(),
+                session.id.clone(),
+                "req-options".into(),
+                None,
+                nekos_contracts::persistence::AttemptKind::Options,
+            ),
+        )
+        .await
+        .unwrap();
     save_options(&storage, &session.boundary(), &options)
         .await
         .unwrap();

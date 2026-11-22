@@ -547,6 +547,27 @@ async fn options_persistence_errors_finalize_attempt_and_allow_retry() {
         assert!(stages[0].input.is_some());
         assert_eq!(stages[0].usage.total_tokens, 24);
         assert_eq!(storage.boundary(&session.id).await.unwrap(), boundary);
+        assert!(
+            nekos::components::options::load_options(
+                &storage,
+                &boundary,
+                &session.player_character
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+        let visible: usize = connection
+            .query_row(
+                "SELECT count(*) FROM derived_documents WHERE namespace='nekos.options'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            visible, 0,
+            "neither the original session nor a fork should see a failed attempt's result"
+        );
         connection
             .execute_batch("DROP TRIGGER fail_options")
             .unwrap();

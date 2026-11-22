@@ -774,3 +774,62 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
         );
     }
 }
+
+#[tokio::test]
+async fn foreground_retries_a_failed_idle_recognition() {
+    use nekos_inference::types::{CacheFuture, StructuredClient, StructuredRequest};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct RecoveringEvents {
+        calls: AtomicUsize,
+        healthy: EndpointClient,
+    }
+    impl StructuredClient for RecoveringEvents {
+        fn backend_name(&self) -> &'static str {
+            "fixture"
+        }
+        fn model_name(&self) -> &'static str {
+            "recovering-events"
+        }
+        fn complete(
+            &self,
+            req: StructuredRequest,
+        ) -> CacheFuture<'_, ModelOutput<serde_json::Value>> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Box::pin(async {
+                    Err(nekos_inference::Error::Incomplete("idle failure".into()))
+                });
+            }
+            self.healthy.complete(req)
+        }
+    }
+    let fixture = crate::common::RuntimeFixture::new();
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let events = Arc::new(RecoveringEvents::default());
+    let rt = Arc::new(
+        fixture_runtime(
+            storage.clone(),
+            FakeWriter::successful(1),
+            FakeReviewClient::passing(1),
+            endpoint_prompts(&fixture),
+        )
+        .unwrap()
+        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .fixture_client(
+            [nekos::components::planning::PlanningTask::Events],
+            events.clone(),
+        ),
+    );
+    rt.prewarm_world_recognition(&session.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .await
+        .unwrap();
+    rt.run_turn(&session.id, "继续", "r").await.unwrap();
+    assert_eq!(events.calls.load(Ordering::SeqCst), 2);
+}

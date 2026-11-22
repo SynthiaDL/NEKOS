@@ -6,7 +6,7 @@ pub mod types;
 pub use config::{CheckedOptionsConfig, OptionsConfig};
 pub use persistence::{
     CheckedStoredOptions, OPTIONS_DOCUMENT_KIND, OPTIONS_DOCUMENT_VERSION, OPTIONS_NAMESPACE,
-    StoredOptions, StoredOptionsData, copy_options_for_fork, load_options, save_options,
+    StoredOptions, StoredOptionsData, load_options, save_options,
 };
 pub use types::{CheckedOptionSet, OptionSet, SuggestedOption};
 
