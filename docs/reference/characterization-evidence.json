@@ -362,7 +362,7 @@
         "four_facets:S11"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "候选正文已剥离“像过新婚生活”的单场字面比喻，压平为操持家常小事时的甜意与借题发挥的兄控小玩笑；适用须满足共处日常小事的前提，旁白不把兄妹恋写成已成立事实。"
+      "portability": "候选正文已剥离“像过新婚生活”的单场字面比喻，调整为操持家常小事时暗自受用并起腹黑玩心、借题发挥成大胆兄控歪理或夸张浪漫戏称；适用须满足共处日常小事的前提，旁白不把兄妹恋写成已成立事实。"
     },
     {
       "id": "shigure_kashou:sincere_living",
@@ -374,7 +374,7 @@
         "four_facets:S11"
       ],
       "source_assessment_scope": "原作支持相伴、帮忙和享用哥哥料理带来的真心喜悦，也支持直接表达幸福；不同场景包含愿望实现后的激动、回应感谢和简短称赞，不代表固定表达步骤或发生频率。",
-      "portability": "候选已去脚本化压平：保留相伴做事或享用哥哥心意时的满足、雀跃与幸福感，移除“夸大幸福或理直气壮”的双分支菜单与孤证副词，不要求复述活动后作幸福感言。"
+      "portability": "候选已去脚本化压平：保留相伴照应日常或享用哥哥心意时的安心满足与从容温润的喜欢，去掉易诱发亢奋甜妹腔的“雀跃”与双分支菜单，不要求复述活动后作幸福感言。"
     },
     {
       "id": "shigure_kashou:direct_request",
@@ -1072,9 +1072,10 @@
         "four_facets:S02",
         "four_facets:S05",
         "four_facets:S06",
-        "four_facets:S11"
+        "four_facets:S11",
+        "shigure:V4_deadpan_brocon_and_escalation"
       ],
-      "reason": "原作复核与先前facet+characterization实验支持此一般语义；不要求对象配合。拆分后单人新措辞仍待生产评估。"
+      "reason": "原作 Vol1–4 支持时雨既从容享受与哥哥共处照应的日常，也常一本正经或带小恶魔般腹黑笑意把寻常小事借题发挥成大胆兄控歪理与浪漫戏称；同步校平对应候选文案的亢奋甜妹措辞，不要求对象配合。"
     },
     {
       "facet_id": "shigure_2",
@@ -1082,9 +1083,11 @@
       "source_refs": [
         "four_facets:S03",
         "four_facets:S09",
-        "four_facets:S12"
+        "four_facets:S12",
+        "shigure:V2_flustered_reversal",
+        "shigure:V4_deadpan_brocon_and_escalation"
       ],
-      "reason": "原作复核与先前facet+characterization实验支持此一般语义；不要求对象配合。拆分后单人新措辞仍待生产评估。"
+      "reason": "原作 Vol1–4 支持时雨落落大方相邀或讨要奖励，并擅长借眼前名目顺杆试探界线、面不改色地夹带私心或打兄控擦边球；同步调整 shigure_2 与对应候选以拉开与普通撒娇角色的区分度，不要求对象配合。"
     },
     {
       "facet_id": "chocola_3",
@@ -12366,6 +12369,66 @@
           "line": 4141,
           "speaker": "椰子",
           "text": "嘿嘿……♪耶嘿嘿～……♪"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "coconut:V3_awkward_dry_laugh": {
+      "id": "coconut:V3_awkward_dry_laugh",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 902,
+      "end_line": 942,
+      "topic": "游乐园舞台桂发情出糗、枫被点名走投无路时，椰子看懂窘境并以无奈苦笑说实话圆场",
+      "excerpt": [
+        {
+          "line": 902,
+          "speaker": "红豆",
+          "text": "喂，枫。我们家的家丑怎么会在台上？"
+        },
+        {
+          "line": 903,
+          "speaker": "枫",
+          "text": "你问我我问谁啊？"
+        },
+        {
+          "line": 904,
+          "speaker": "枫",
+          "text": "还有别一直看那边，小心被当成同路人。"
+        },
+        {
+          "line": 905,
+          "speaker": "椰子",
+          "text": "因为带铃资格考完全不看性格嘛，啊哈哈……"
+        },
+        {
+          "line": 906,
+          "speaker": "香草",
+          "text": "怎么看都找错人选。"
+        },
+        {
+          "line": 907,
+          "speaker": "香草",
+          "text": "工作人员们的运气真差。叮～"
+        },
+        {
+          "line": 908,
+          "speaker": "巧克力",
+          "text": "啊哈哈！桂看起来好开心喔！啊哈哈哈哈！"
+        },
+        {
+          "line": 940,
+          "speaker": "巧克力",
+          "text": "大家看！不只小朋友，连工作人员都对我们投来求救的眼光啰！"
+        },
+        {
+          "line": 941,
+          "speaker": "椰子",
+          "text": "这下子真的跑不掉了呢……啊哈哈……"
+        },
+        {
+          "line": 942,
+          "speaker": "枫",
+          "text": "呜……！唔唔唔唔……！！"
         }
       ],
       "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
@@ -30382,6 +30445,71 @@
       ],
       "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
+    "shigure:V1_calm_concern_and_care": {
+      "id": "shigure:V1_calm_concern_and_care",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 1443,
+      "end_line": 3395,
+      "topic": "时雨常态照料安抚猫娘，以及劝过劳的嘉祥休息时冷静犀利不留退路的关切",
+      "excerpt": [
+        {
+          "line": 1443,
+          "speaker": "时雨",
+          "text": "好好好，大家别再吵了～"
+        },
+        {
+          "line": 1444,
+          "speaker": "一同",
+          "text": "唔……啊。嗯？哎？是！知道了。"
+        },
+        {
+          "line": 1445,
+          "speaker": "时雨",
+          "text": "今天可是哥哥展开新生活的日子，怎么可以在这种日子吵架呢？"
+        },
+        {
+          "line": 3388,
+          "speaker": "时雨",
+          "text": "我只不过是在陈述客观事实而已。"
+        },
+        {
+          "line": 3389,
+          "speaker": "时雨",
+          "text": "不过您不用担心，送走哥哥以后我也会跟著一起自尽的。"
+        },
+        {
+          "line": 3390,
+          "speaker": "",
+          "text": "这么说的同时，时雨脸上依旧不改平时的笑容。"
+        },
+        {
+          "line": 3391,
+          "speaker": "嘉祥",
+          "text": "……就算是开玩笑，也不要讲这种话啦。"
+        },
+        {
+          "line": 3392,
+          "speaker": "时雨",
+          "text": "现在您知道我们是抱著什么心情在担心您了吧？"
+        },
+        {
+          "line": 3393,
+          "speaker": "嘉祥",
+          "text": "…………嗯。"
+        },
+        {
+          "line": 3394,
+          "speaker": "时雨",
+          "text": "那么，哥哥现在愿意好好休息了吗？"
+        },
+        {
+          "line": 3395,
+          "speaker": "时雨",
+          "text": "还是说，您比较想被强迫送上救护车？"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
+    },
     "shigure:V1_twins_happiness": {
       "id": "shigure:V1_twins_happiness",
       "file": "raw_transcripts/v15538_zh_no_h.tsv",
@@ -30463,6 +30591,121 @@
           "line": 3442,
           "speaker": "巧克力",
           "text": "欸嘿嘿，看到大家感情这么好，真叫人开心喵～♪"
+        }
+      ],
+      "transcript_sha256": "4f0fcb833fe209867b01340dd452daf0e3cfdd89ac8b433df546bef8b9853a35"
+    },
+    "shigure:V2_flustered_reversal": {
+      "id": "shigure:V2_flustered_reversal",
+      "file": "raw_transcripts/v18713_zh_no_h.tsv",
+      "start_line": 461,
+      "end_line": 1179,
+      "topic": "时雨平时大胆口嗨讨亲近，真被嘉祥顺着亲颊或唤心爱的妹妹时当场破功结巴擦鼻血的反差",
+      "excerpt": [
+        {
+          "line": 461,
+          "speaker": "时雨",
+          "text": "咦……！哥哥您说要送我一个热情的吻以表谢罪……！？"
+        },
+        {
+          "line": 462,
+          "speaker": "时雨",
+          "text": "要、要是您这么做的话，身为女人，身为妹妹又怎么好意思再多责怪您呢……♪"
+        },
+        {
+          "line": 463,
+          "speaker": "时雨",
+          "text": "那么，哥哥您请……嗯……♪"
+        },
+        {
+          "line": 464,
+          "speaker": "",
+          "text": "看来眼前的老妹是打算用强硬手段来索吻。"
+        },
+        {
+          "line": 465,
+          "speaker": "",
+          "text": "就算站在哥哥的立场看，我家这个妹妹的恋兄情节也已经充分算得上不治之症了。"
+        },
+        {
+          "line": 466,
+          "speaker": "",
+          "text": "但毕竟翘班是事实，所以我实在也不好说些什么……"
+        },
+        {
+          "line": 467,
+          "speaker": "嘉祥",
+          "text": "……算了，反正是兄妹嘛。"
+        },
+        {
+          "line": 468,
+          "speaker": "时雨",
+          "text": "……咦？哥哥，难道您当真――"
+        },
+        {
+          "line": 469,
+          "speaker": "",
+          "text": "啾。"
+        },
+        {
+          "line": 470,
+          "speaker": "",
+          "text": "我在时雨脸颊上留下轻轻一吻。"
+        },
+        {
+          "line": 471,
+          "speaker": "时雨",
+          "text": "啊啊啊…………！！啊，啊啊啊啊………………！！！！！"
+        },
+        {
+          "line": 472,
+          "speaker": "时雨",
+          "text": "哥、哥哥哥哥……！！！哥哥您……！？居居居、居然……！！！？"
+        },
+        {
+          "line": 473,
+          "speaker": "时雨",
+          "text": "啊哇，啊哇哇哇……！！啊哇啊哇哇哇哇哇啊啊哇哇啊哇哇哇啊啊哇啊哇哇哇哇哇！！！！！！"
+        },
+        {
+          "line": 1172,
+          "speaker": "时雨",
+          "text": "哥哥，今晚可以请您用您的爱之声滋润一下妹妹我的心灵吗。"
+        },
+        {
+          "line": 1173,
+          "speaker": "嘉祥",
+          "text": "喔，怎么了，我心爱的妹妹？"
+        },
+        {
+          "line": 1174,
+          "speaker": "时雨",
+          "text": "喔噗……！没想到居然能听到哥哥叫我一声“心爱的妹妹”……！"
+        },
+        {
+          "line": 1175,
+          "speaker": "时雨",
+          "text": "哥、哥哥您最近似乎很想把妹妹我给萌死呢，嗯～……♪"
+        },
+        {
+          "line": 1176,
+          "speaker": "时雨",
+          "text": "啊，香草？帮我拿条毛巾来，我擦个鼻血。"
+        },
+        {
+          "line": 1177,
+          "speaker": "",
+          "text": "电话另一头传来了香草答好～的声音。"
+        },
+        {
+          "line": 1178,
+          "speaker": "嘉祥",
+          "text": "……没事吧？"
+        },
+        {
+          "line": 1179,
+          "speaker": "时雨",
+          "text": "不好意思，只是个小玩笑而已。"
         }
       ],
       "transcript_sha256": "4f0fcb833fe209867b01340dd452daf0e3cfdd89ac8b433df546bef8b9853a35"
@@ -31668,6 +31911,151 @@
           "line": 1335,
           "speaker": "嘉祥",
           "text": "哈哈……只好再多点一些了。"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "shigure:V4_deadpan_brocon_and_escalation": {
+      "id": "shigure:V4_deadpan_brocon_and_escalation",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 298,
+      "end_line": 3021,
+      "topic": "时雨常态从容统筹、面不改色讲过界兄控发言与夹带私货，以及骤然飙升荒诞宣言和鼻血危机",
+      "excerpt": [
+        {
+          "line": 298,
+          "speaker": "时雨",
+          "text": "我当然是来探望心爱的哥哥的。"
+        },
+        {
+          "line": 299,
+          "speaker": "时雨",
+          "text": "我一天不见一次哥哥的容颜，可是会闷出病来的。"
+        },
+        {
+          "line": 300,
+          "speaker": "嘉祥",
+          "text": "没想到你病得这么重……虽然不清楚详细情况，但我还是奉劝你去医院看看。"
+        },
+        {
+          "line": 301,
+          "speaker": "时雨",
+          "text": "有一半是在开玩笑的。"
+        },
+        {
+          "line": 302,
+          "speaker": "嘉祥",
+          "text": "还有一半是认真的吗……"
+        },
+        {
+          "line": 303,
+          "speaker": "时雨",
+          "text": "我今天来是因为有件事想拜托哥哥。"
+        },
+        {
+          "line": 434,
+          "speaker": "时雨",
+          "text": "放心，关于这点我早就想好了。"
+        },
+        {
+          "line": 435,
+          "speaker": "时雨",
+          "text": "爸爸那天要参加商会的聚餐。"
+        },
+        {
+          "line": 1018,
+          "speaker": "时雨",
+          "text": "哥哥穿上浴衣超级帅气。哥哥果然很适合穿和服。"
+        },
+        {
+          "line": 1019,
+          "speaker": "时雨",
+          "text": "不如从今以后日常都穿和服吧……？"
+        },
+        {
+          "line": 1020,
+          "speaker": "嘉祥",
+          "text": "不行不行……穿和服的糕点师，未免也太不成体统了吧？"
+        },
+        {
+          "line": 1021,
+          "speaker": "时雨",
+          "text": "哥哥……穿著和服做糕点……在蛋糕店里穿著和服工作……"
+        },
+        {
+          "line": 1022,
+          "speaker": "时雨",
+          "text": "啊，鼻血要流出来了……"
+        },
+        {
+          "line": 1023,
+          "speaker": "嘉祥",
+          "text": "等、等一下！停止你的妄想！鼻血溅到浴衣或榻榻米上很难清理！"
+        },
+        {
+          "line": 1024,
+          "speaker": "时雨",
+          "text": "呜呜呜……我会努力克制的。"
+        },
+        {
+          "line": 2826,
+          "speaker": "时雨",
+          "text": "客人问我你是不是我的未婚夫呢♪"
+        },
+        {
+          "line": 2827,
+          "speaker": "嘉祥",
+          "text": "你该不会说谎了吧？"
+        },
+        {
+          "line": 2828,
+          "speaker": "时雨",
+          "text": "我当然是只告诉她事实啊。"
+        },
+        {
+          "line": 2829,
+          "speaker": "嘉祥",
+          "text": "那就好。"
+        },
+        {
+          "line": 2830,
+          "speaker": "时雨",
+          "text": "我说我打从心底爱著他。"
+        },
+        {
+          "line": 2831,
+          "speaker": "嘉祥",
+          "text": "这反而会招致误解吧！？"
+        },
+        {
+          "line": 2832,
+          "speaker": "时雨",
+          "text": "但我没有说谎啊。"
+        },
+        {
+          "line": 2910,
+          "speaker": "时雨",
+          "text": "真是抱歉……我无法在没有哥哥的世界活下去。"
+        },
+        {
+          "line": 2911,
+          "speaker": "时雨",
+          "text": "水、空气、哥哥是我的生命三要素。"
+        },
+        {
+          "line": 3019,
+          "speaker": "时雨",
+          "text": "哥哥在老家的房间，我每天都会打扫，所以完全没问题。"
+        },
+        {
+          "line": 3020,
+          "speaker": "时雨",
+          "text": "我每天都开窗通风，擦拭桌子，确认床铺躺起来舒不舒服。"
+        },
+        {
+          "line": 3021,
+          "speaker": "嘉祥",
+          "text": "这、这样啊。"
         }
       ],
       "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
@@ -42924,20 +43312,25 @@
         "coconut:V3_shopwork_sister_address",
         "four_facets:C07",
         "coconut:V3_physical_work_and_short_questions",
+        "coconut:V3_awkward_dry_laugh",
         "coconut:V3_requests_and_teasing",
         "coconut:V3_tease_azuki_romantic_shyness",
         "coconut:V3_dress_doubt",
+        "coconut:V3R2S003_dress_reassurance",
+        "azuki:V3_dress_affection",
         "coconut:V4_plain_praise_and_everyday_renjia",
-        "coconut:V4_replies_and_concerns"
+        "coconut:V4_replies_and_concerns",
+        "maple_coconut:V4_tea_and_sweat_care",
+        "maple:V4_cashier_pride_and_tea_display"
       ],
-      "reason": "按解开心结后的 Vol2–4 原作对白确立椰子 Expression style 的日常中低唤醒基线与情绪细分：日常店务、平静交谈、闲聊玩闹、包揽力气活与撒娇讨宠均常以人家自称，想法直接不绕弯而平时口气柔和带妹妹感，请求或央求时会顺着话头追问好不好并继续争取；说好吃、好看或夸人时用词直白简单，不堆砌复杂品评，没听懂时直接用短句反问。笑声区分害羞偷笑、得意或逗人轻笑，以及难为情、心虚、谦让或打圆场时的打哈哈带过，避免豪爽大姐式的句首“哈哈，”；打趣反应区分被戳中体型、食量或贪嘴时的不服气反问辩解，与看破红豆面对嘉祥害羞嘴硬时笑眯眯直接点破的妹妹式促狭。示例覆盖平静店务交接与逗红豆害羞，打破全感叹号或仅心虚才用人家的分布；害羞说出顾虑、面对嘉祥讨宠与安心依偎轻声回味满足保留。",
+      "reason": "按 Vol2–4 原作对白将椰子 Expression style 重构为“朴素实诚的常态基线 + 跨场景条件切档”，解决此前将 Vol3 甜软店务交接例（啰♪/喔♪）与“笑眯眯促狭”外推为全场景默认声线的漂移问题：常态交谈与干活保持干净简短的大白话与素句，常以“人家”自称并在顺口应声或动作落地时自然省略主语或用“我”；干劲上头、急声拦人或直球顶嘴时声音敞亮干脆；面对尴尬失控场面看懂窘迫却不毒舌，以无奈苦笑（“……啊哈哈……”）圆场或替家人说公道话；嘴馋、玩兴大发、撒娇央求或看红豆害羞嘴硬时才明显转甜转黏并自然出现“～”“♪”与坦率憨笑；确有顾虑、失误或郑重场合放低姿态迟疑结巴，亲昵害羞发软时多用轻声与停顿而不挂欢快的“♪”。五条原作示例分别对应常态素句、尴尬苦笑、急声顶嘴/认真辩解、嘴馋撒娇/逗姐姐与礼服局促转憨笑五个档位。",
       "limits": [
         "仅采用原始对白与旁白，不采用附加标注。",
         "Post-Vol.2 日常与工作稳定以人家为主，原作偶见单数我也属自然口语，不把偶发我判作违规，也不固定每句必带人家或单一笑声拟声词。",
         "这些表现与巧克力可以重叠，不建立成熟与幼稚、温柔与活泼的互斥分工，也不把平静柔和等同怯懦。",
-        "不把红豆普通工作确认一律解释为害羞嘴硬，促狭逗弄仍须有可感知的害羞或不坦率表现。",
-        "不将 Vol2 初次确认恋人身份的询问延续成当前反复确认关系，不设固定叫哥哥次数或必经情绪顺序。",
-        "未新增 facet 或 characterization；生成效果待重放验证。"
+        "不把红豆普通工作确认一律解释为害羞嘴硬，逗弄仍须有可感知的害羞或不坦率表现。",
+        "不将 Vol2 初次确认恋人身份的询问延续成当前反复确认关系，也不把礼服段的先道歉或反复确认设为普通受夸的固定流程。",
+        "已在 gemini-4-argon-low 上完成 10 回合冻结历史初稿 A/B 对照，证实日常干活与直白答话回归素句且甜度随撒娇/逗弄自然切档；跨全会话长期走势与审校闭环待后续游玩继续观察。"
       ]
     },
     {
@@ -43432,6 +43825,30 @@
         "不要求复用招式名、扩张目标、银河尺度或笑声；夸张说法可以表达真实幸福，不一律视为反话或掩饰。",
         "Vol3 嘉祥明确不认同扩张方向，双子说不明所以仍起哄；不将畅想记为共同经营计划。",
         "嘉祥抚摸看板的具体动作不升级为固定回忆习惯；未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "shigure:expressive_range",
+      "characters": [
+        "水无月时雨"
+      ],
+      "source_refs": [
+        "shigure:V1_calm_concern_and_care",
+        "shigure:V2_flustered_reversal",
+        "shigure:V3P010_early_playful_expression",
+        "shigure:V3P010_early_promotion_expression",
+        "shigure:V3R2S004_own_enjoyment",
+        "shigure:V4_deadpan_brocon_and_escalation",
+        "maple_cinnamon:V03_MC_14",
+        "next_five:S1",
+        "next_five:S4"
+      ],
+      "reason": "按 Vol0–4 全部原作对白将时雨 Expression style 重构为“端庄从容常态基线 + 三档显式反差切档”，并与 shigure_1/shigure_2 及对应 characterization 同步校平：常态照料与统筹以干净平实的陈述句和温和轻笑为主，收敛此前高频感叹号、啰／呀尾音与导游式报幕；腹黑兄控喜剧拆清低音量面不改色夹带私货、踩中开关骤然暴走以及被哥哥反撩瞬间破防三面；欣赏猫娘可爱区分慈母欣慰与撞见萌点时的狂热猫控或腹黑摄影小算盘，并配五条跨卷分档示例。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "全人物短句台词密度由 Writer 与 Revision 的回合提醒统一约束，不在时雨角色条目中重复为专属句长规则。",
+        "兄控玩笑与浪漫戏称仍属时雨单方面表达，严禁坐实兄妹恋已确认。",
+        "已在 gemini-4-argon-low 上完成 10 回合冻结历史初稿 A/B 对照，证实感叹号与亢奋尾音大幅回落至原作区间、腹黑兄控与慈母欣赏反差明显增强；跨全会话长期走势及上游喜剧规划联动效果待后续游玩继续观察。"
       ]
     },
     {
