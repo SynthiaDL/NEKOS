@@ -1,10 +1,10 @@
 # 写作、审校与辅助生成
 
-初稿由 [Writing](../../src/components/writing) 生成；初稿之后由 workflow 并发调度独立审校（[Review](../../src/components/review)）、单次重复修正与表达任务（[ExpressionTasks](../../src/components/expression_tasks)），统一合并返修要求并由终验与连续性检查把关。[Options](../../src/components/options) 独立于正文管线按需运行。完整配置位于 [writing.toml](../../writing.toml)、[review.toml](../../review.toml) 与 [options.toml](../../options.toml)。
+初稿由 [Writing](../../../src/components/writing) 生成；初稿之后由 workflow 并发调度独立审校（[Review](../../../src/components/review)）、单次重复修正与表达任务（[ExpressionTasks](../../../src/components/expression_tasks)），统一合并返修要求并由终验与连续性检查把关。[Options](../../../src/components/options) 独立于正文管线按需运行。完整配置位于 [writing.toml](../../../writing.toml)、[review.toml](../../../review.toml) 与 [options.toml](../../../options.toml)。
 
 ## 写作与台词密度
 
-- **独立初稿与返修契约**：初稿与返修分别配置独立模型、指令与回合提醒（见 [prompts/](../../prompts)）。跨模型返修时仅传递可见文本、不复用原生签名，最终提交的原生响应归属于实际产出终稿的模型。
+- **独立初稿与返修契约**：初稿与返修分别配置独立模型、指令与回合提醒（见 [prompts/](../../../prompts)）。跨模型返修时仅传递可见文本、不复用原生签名，最终提交的原生响应归属于实际产出终稿的模型。
 - **台词密度提醒**：回合提醒约束人物采用短句、一句一个意思的自然口语，减少单次开口末尾追加解释、转折与总结的惯性（相连感叹与必要理由仍可保留，动作与旁白不受此限）。与共享人物指南的分工在于：指南描述人物动机与表达方式，回合提醒纠正生成期易漂移的书写惯性。
 
 ## 审校、返修与终验

@@ -1,6 +1,8 @@
-# 人物指南、事实与来源
+# 人物指南、事实与来源（内置 Nekopara 内容包）
 
-共享人物指南维护在 [nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)，场景事实由 scene 的 `context` 提供，生产候选目录位于 [drama-facets.json](../../prompts/drama-facets.json) 与 [drama-characterizations.json](../../prompts/drama-characterizations.json)。本文维护编写原则与原作证据查询流程，不复制完整 prompt。
+> 本文针对仓库内置的 Nekopara 内容包维护人物指南编写原则与原作证据查询流程（引擎本身的自定义场景入门见[自定义场景与设定](../../user/custom-scenes.md)）。
+
+共享人物指南维护在 [nekopara-shared-sequence-guide.md](../../../prompts/nekopara-shared-sequence-guide.md)，场景事实由 scene 的 `context` 提供，生产候选目录位于 [drama-facets.json](../../../prompts/drama-facets.json) 与 [drama-characterizations.json](../../../prompts/drama-characterizations.json)。本文维护编写原则与原作证据查询流程，不复制完整 prompt。
 
 ## 语义分层与人物分类
 
@@ -38,7 +40,7 @@ Review 中的 `self_reference` 审校项独立检查候选台词中的上述类�
 
 ## 原作证据查询与日常编辑流程
 
-当前候选、已采纳 facet 与指南解释的来源 ID、原作行号、摘录与边界统一维护在[证据库](../reference/characterization-evidence.json)（内嵌摘录，不参与运行时加载），通过 `evidence` 工具查询与校验：
+当前候选、已采纳 facet 与指南解释的来源 ID、原作行号、摘录与边界统一维护在[证据库](../../reference/characterization-evidence.json)（内嵌摘录，不参与运行时加载），通过 `evidence` 工具查询与校验：
 
 ```sh
 cargo run -p nekos-tools --bin evidence -- list --character 香草

@@ -786,7 +786,7 @@ pub fn upsert_facet_interpretation(
     Ok(updated)
 }
 
-/// Extract evidence IDs cited in markdown (e.g. `docs/authoring/characters.md`).
+/// Extract evidence IDs cited in markdown (e.g. `docs/dev/authoring/characters.md`).
 #[must_use]
 pub fn extract_markdown_evidence_citations(markdown: &str) -> BTreeSet<String> {
     let mut citations = BTreeSet::new();
@@ -1249,7 +1249,7 @@ fn check_catalog_alignment(
 }
 
 /// Maintained citation inputs checked by the repository and the CLI together.
-pub const EVIDENCE_MARKDOWN_PATHS: &[&str] = &["docs/authoring/characters.md"];
+pub const EVIDENCE_MARKDOWN_PATHS: &[&str] = &["docs/dev/authoring/characters.md"];
 
 /// Comprehensive verification of characterization evidence structure, citations, optional local TSV alignment, and optional production catalogs.
 pub fn check_evidence_with_catalogs(

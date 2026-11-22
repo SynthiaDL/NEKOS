@@ -101,6 +101,8 @@ for cfg in runtime.toml planning.toml writing.toml review.toml options.toml .env
 done
 
 cp -a "$ROOT_DIR/prompts" "$STAGE_DIR/prompts"
+mkdir -p "$STAGE_DIR/docs"
+cp -a "$ROOT_DIR/docs/user" "$STAGE_DIR/docs/user"
 
 install -m 0644 "$ROOT_DIR/scenes/README.md" "$STAGE_DIR/scenes/README.md"
 shopt -s nullglob

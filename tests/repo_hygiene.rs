@@ -664,6 +664,61 @@ fn maintained_markdown_relative_links_resolve() {
     }
 }
 
+#[test]
+fn user_docs_and_dist_readme_stay_self_contained() {
+    let root = repo_root();
+    let canon_root = root
+        .canonicalize()
+        .unwrap_or_else(|error| panic!("failed to canonicalize {}: {error}", root.display()));
+    let user_markdown = sorted_files_with_extension(&root.join("docs/user"), "md");
+    assert!(!user_markdown.is_empty(), "expected docs/user/**/*.md files");
+
+    for md_path in user_markdown {
+        let content = std::fs::read_to_string(&md_path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", md_path.display()));
+        let parent = md_path.parent().unwrap_or(root);
+        for (line, raw_target) in extract_markdown_links(&content) {
+            let Some(path_part) = normalize_relative_markdown_target(&raw_target) else {
+                continue;
+            };
+            let canon_target = parent.join(path_part).canonicalize().unwrap_or_else(|error| {
+                panic!(
+                    "{}:{line}: failed to resolve {raw_target:?}: {error}",
+                    md_path.display()
+                )
+            });
+            let rel_target = canon_target.strip_prefix(&canon_root).unwrap();
+            assert!(
+                !rel_target.starts_with("docs/dev")
+                    && !rel_target.starts_with("src")
+                    && !rel_target.starts_with("tests")
+                    && !rel_target.starts_with("tools")
+                    && !rel_target.starts_with("storage-migrate"),
+                "{}:{line}: docs/user/ must stay self-contained for release bundles (unexpected link to {})",
+                md_path.display(),
+                rel_target.display()
+            );
+        }
+    }
+
+    // scripts/templates/README.dist.md is installed at the archive root as README.md.
+    let dist_readme = root.join("scripts/templates/README.dist.md");
+    let content = std::fs::read_to_string(&dist_readme)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", dist_readme.display()));
+    for (line, raw_target) in extract_markdown_links(&content) {
+        let Some(path_part) = normalize_relative_markdown_target(&raw_target) else {
+            continue;
+        };
+        let resolved = root.join(path_part);
+        assert!(
+            resolved.exists(),
+            "{}:{line}: dist README link {raw_target:?} does not exist at archive root ({})",
+            dist_readme.display(),
+            resolved.display()
+        );
+    }
+}
+
 #[cfg(test)]
 mod helper_tests {
     use super::{

@@ -1,37 +1,48 @@
 # NEKOS
 
-持久化的生成式角色扮演运行时，使用 Rust 实现规划、生成、审校与分支提交。
+一个在命令行运行的**沉浸式多角色互动故事程序**：自带长期记忆、角色自主行动、伏笔与突发小插曲、自动人设/连续性审校，以及随时分叉回档与 Markdown 导出。
 
-## 运行
+---
 
-配置入口为 [runtime.toml](runtime.toml)，分别引用规划、写作、审校与按需选项的 [planning.toml](planning.toml)、[writing.toml](writing.toml)、[review.toml](review.toml) 与 [options.toml](options.toml)。完成所选 CLI 后端的登录，或按 [.env.example](.env.example) 显式导出 HTTP 凭据；程序不自动读取 `.env`。
+## 我想开始游玩（用户文档）
+
+无需了解大模型原理或 Rust 开发，按顺序阅读即可上手：
+
+- **[快速开始（5 分钟跑通）](docs/user/quickstart.md)**：选择 API Key 或命令行订阅工具，启动第一场故事
+- **[日常游玩手册](docs/user/playing.md)**：写台词与动作、`:options` 灵感建议、`:fork` 时光分叉与 `:export` 导出
+- **[进阶配置与取舍](docs/user/configuration.md)**：后端选型、28 个功能槽位的分层搭配、质量/速度/成本与节奏调参
+- **[自定义场景与设定](docs/user/custom-scenes.md)**：编写新场景文件、替换角色名单与人物指南
+- **[存档维护与排错](docs/user/maintenance.md)**：备份存档、显式升级旧版数据库与常见报错处理
+
+> 提示：模型调用会消耗你所配置的账号额度或 API 费用；程序不自动读取 `.env`，HTTP 凭据请按 [.env.example](.env.example) 在终端显式导出。
+
+---
+
+## 我想了解架构或参与开发（开发者文档）
+
+先看**系统全貌**与**核心不变量**，再按专题查阅文档索引：
+
+- **[系统全貌导览](docs/dev/overview.md)**：Crate 分层图、一轮回合端到端流程图、核心术语表与扩展配方
+- **[核心不变量总表](docs/dev/invariants.md)**：人类开发者与 Coding Agent 必须守住的 12 条红线与守卫手段
+- **[开发规则与设计变更](docs/dev/development.md)**：改动归属、泛型 Typestate 边界、显式配置与审批流程
+- **[完整文档导航](docs/README.md)**：架构、业务行为、内置内容规范、设计决策与参考数据总索引
 
 ```sh
-cargo run -- --help
-cargo run -- --config runtime.toml
-```
-
-已有旧版数据库需先停止 runtime，并显式运行 [数据库迁移工具](storage-migrate/README.md)；启动不再自动升级旧库。空库直接初始化为当前布局。
-
-模型调用会使用所配置账号或 API 的额度。各功能的模型分工和可选后端以跟踪的 TOML 配置文件为准。
-
-## 开发
-
-```sh
+# 默认 workspace 成员为主程序，完整回归请使用 --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
-默认 workspace 成员为主程序，完整回归使用 `--workspace`。中立契约、存储和推理分别位于 `nekos-contracts`、`nekos-storage`、`nekos-inference`，依赖关系见[运行时与配置架构](docs/architecture/runtime.md#职责与-cargo-包边界)；实验工具在独立的 `nekos-tools` 包中，数据库维护在 `nekos-storage-migrate` 包中，当前 SQLite 布局由 `nekos-storage-schema` 共享。工具用途、离线导出方式和付费调用参数见 [工具说明](tools/README.md)。场景输入见 [scenes](scenes/README.md)。
+其他模块入口：离线数据库迁移工具见 [storage-migrate/README.md](storage-migrate/README.md)，离线实验与审计工具见 [tools/README.md](tools/README.md)，内置场景见 [scenes/README.md](scenes/README.md)。本地实验与 agent 会话笔记放在 `worklog/`（不进入 Git）。
 
-当前设计和使用约定见 [文档索引](docs/README.md)。临时实验及 agent 的 session 记录放在本地 `worklog/`，不进入 Git。
+---
 
 ## 打包与分发（Linux GNU）
 
-仅支持 `x86_64-unknown-linux-gnu`。运行以下命令构建并打包发布归档（包含 release 二进制、完整配置、`prompts/` 与 `la-soleil-*` 场景，产物输出至 `dist/`）：
+仅支持 `x86_64-unknown-linux-gnu`。以下命令会构建并打包发布归档（包含 release 二进制、完整配置、`prompts/`、`la-soleil-*` 场景与离线用户文档 `docs/user/`，产物输出至 `dist/`）：
 
 ```sh
 bash scripts/package-linux-gnu.sh
 ```
 
-发布构建只编译 `nekos` 和 `nekos-storage-migrate` 两个可执行文件。Windows 和 Linux 工作流均运行完整 workspace 测试，测试构建保留回溯所需的文件名和行号，测试失败后也允许保存 Cargo 依赖缓存。
+发布构建只编译 `nekos` 和 `nekos-storage-migrate` 两个可执行文件。Windows 和 Linux CI 工作流均运行完整 workspace 测试。

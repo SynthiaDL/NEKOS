@@ -1,6 +1,6 @@
 # LLM 后端配置与状态隔离决策
 
-状态：用户已于 2026-11-15 批准，主体机制已实现，部分平台/端到端真实 CLI 隔离仍在验收中。当前已实现契约见[运行时与配置架构](../architecture/runtime.md#显式配置与装配)、[模型后端](../architecture/backends.md)与[命令行与交互](../usage/cli.md#后端环境与认证操作)。
+状态：用户已于 2026-11-15 批准，主体机制已实现，部分平台/端到端真实 CLI 隔离仍在验收中。当前已实现契约见[运行时与配置架构](../architecture/runtime.md#显式配置与装配)、[模型后端](../architecture/backends.md)与[CLI 契约与交互架构](../architecture/cli.md#后端环境与认证子命令契约)。
 
 ## 需求与边界
 

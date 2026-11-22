@@ -1,6 +1,6 @@
 # 模型后端
 
-后端实现位于 [inference/src/backends/](../../inference/src/backends)，通用会话、缓存与运行时契约位于 [inference/src/](../../inference/src)。具体上游 CLI 的平台兼容性与账号行为以实际环境验证为准。
+后端实现位于 [inference/src/backends/](../../../inference/src/backends)，通用会话、缓存与运行时契约位于 [inference/src/](../../../inference/src)。具体上游 CLI 的平台兼容性与账号行为以实际环境验证为准。
 
 ## 统一推理契约
 
@@ -18,7 +18,7 @@
 所有 CLI 后端子进程由 `inference` 统一构造，核心隔离契约：
 
 - **环境清空与目录隔离**：启动前清空继承环境，仅注入受管的专属 `HOME`、`XDG`、`TMPDIR`、显式 `PATH` 与平台最小 OS 白名单，不读取用户个人配置、项目 `AGENTS.md`/`CLAUDE.md` 或外部代理环境变量；工作目录与 profile 目录均须位于仓库外且互不重叠，禁止符号链接/重解析点逃逸。
-- **进程树隔离**：Unix 使用独立进程组（`process_group(0)`）；Windows 通过独立 crate [nekos-windows-isolation](../../windows-isolation) 封装 Win32 Job Object（`KILL_ON_JOB_CLOSE` + `TerminateJobObject`、`CREATE_NEW_PROCESS_GROUP`、非交互加 `CREATE_NO_WINDOW`）与受保护 NTFS DACL，防止 `Ctrl+C` 误杀共享常驻进程或遗留孤儿进程树（核心 crate 维持 `unsafe_code = "forbid"`；Windows 真实 CLI 隔离待实测）。
+- **进程树隔离**：Unix 使用独立进程组（`process_group(0)`）；Windows 通过独立 crate [nekos-windows-isolation](../../../windows-isolation) 封装 Win32 Job Object（`KILL_ON_JOB_CLOSE` + `TerminateJobObject`、`CREATE_NEW_PROCESS_GROUP`、非交互加 `CREATE_NO_WINDOW`）与受保护 NTFS DACL，防止 `Ctrl+C` 误杀共享常驻进程或遗留孤儿进程树（核心 crate 维持 `unsafe_code = "forbid"`；Windows 真实 CLI 隔离待实测）。
 - **协议严格失败**：意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 均直接失败，不静默降级或替换模型。
 
 ## Codex `ephemeral fork` 共享基线与设计取舍
@@ -31,7 +31,7 @@
 
 ## 各后端关键协议约定
 
-具体超时常量、错误变体与实现细节以 [inference/src/backends/](../../inference/src/backends) 为准，这里仅记录影响运维与排障的特有边界：
+具体超时常量、错误变体与实现细节以 [inference/src/backends/](../../../inference/src/backends) 为准，这里仅记录影响运维与排障的特有边界：
 
 - **Codex app-server**：专属 `CODEX_HOME`（文件凭据存储），启动参数与 thread 配置均显式禁用 `skills.bundled` 防止多进程并发刷新系统技能缓存；`read_turn` 监听当前 `turnId` 的 `"error"` 通知，对不可恢复或长退避错误（限流、配额、鉴权、上下文超限等）立即失败并通过 `TurnInterruptGuard` 发送 `turn/interrupt` 中断上游等待。
 - **Claude Code**：基于 `stream-json` 与 `StructuredOutput`，空工具且严格 MCP；仅支持专属 profile 内的本机 `claude.ai` 登录。缺失会话诊断严格匹配精确错误文本，避免误把其他 `"not found"` 当会话丢失；计量只取当次 `result.usage`，不重复累计跨会话统计。
@@ -42,4 +42,4 @@
 
 - **认证互斥与崩溃恢复**：`backend auth login|logout` 持有 profile 级跨进程独占锁，`status`/`inspect` 与受管启动持有共享锁。变更凭据前先原子写入 `authentication/state.json` 的 `pending = true` 并轮换 `identity`，仅在认证子进程正常退出且后代进程全部回收后才再次轮换并清除 `pending`。若中途崩溃或强杀，`pending` 会持续阻塞客户端准备与生成，直至重新完整执行一次 `login`/`logout` 恢复；认证变更后已有客户端立即失效，需重启 NEKOS。
 - **可执行文件身份**：客户端身份包含目标可执行文件的规范路径与平台元数据（Unix 为设备号/inode/纳秒 ctime，Windows 另含 XXH3-128 文件内容摘要），原地替换或升级 CLI 二进制会使旧客户端失效。
-- **Warn-only 版本探测**：CLI 后端首次使用时在受管环境内单次异步探测 `--version`，与 [version.rs](../../inference/src/backends/version.rs) 维护的内置已验证 semver 范围比对；超出范围或解析失败仅记录 `tracing::warn!`，不硬阻塞运行，探测结果展示在 `backend inspect` / `:debug config` 并随阶段元数据落库供离线审计。
+- **Warn-only 版本探测**：CLI 后端首次使用时在受管环境内单次异步探测 `--version`，与 [version.rs](../../../inference/src/backends/version.rs) 维护的内置已验证 semver 范围比对；超出范围或解析失败仅记录 `tracing::warn!`，不硬阻塞运行，探测结果展示在 `backend inspect` / `:debug config` 并随阶段元数据落库供离线审计。

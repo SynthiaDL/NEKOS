@@ -1,35 +1,50 @@
 # 文档导航
 
-`docs/` 维护设计契约、架构边界、运行不变量与已采纳的设计决策；`worklog/` 保存本地实验、原始输出与临时结论，不作为当前要求。开发前先读[开发规则](development.md)，理解系统先读[运行时与配置架构](architecture/runtime.md)。
+NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**开发者文档（`docs/dev/`）**两套体系；`worklog/` 仅保存本地实验、原始输出与临时结论，不作为维护文档依据。
 
-## 按任务查阅
+---
+
+## 使用 NEKOS（面向玩家与进阶用户）
 
 | 你要做什么 | 从这里开始 |
 | --- | --- |
-| 启动、使用 REPL、查看诊断、导出或后端认证 | [命令行与交互](usage/cli.md) |
-| 理解组件所有权、依赖边界、控制流与显式配置原则 | [运行时与配置架构](architecture/runtime.md)、[开发规则](development.md) |
-| 理解事务、分支边界、幂等提交与显式升级契约 | [持久化与分支边界](architecture/persistence.md)、[迁移工具](../storage-migrate/README.md) |
-| 理解模型后端协议、隔离边界、会话复用与 `ephemeral fork` 取舍 | [模型后端](architecture/backends.md) |
-| 理解识别、选角、人物特质、独立关系与创作提案调度 | [规划、选角与创作](behavior/planning.md) |
-| 理解正文生成、审校返修、重复修正、表达控制与建议选项 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
-| 编写人物指南、查询与校验原作来源证据 | [人物编写与来源查询](authoring/characters.md) |
-| 设计实验或判断结论能否采纳 | [评估原则](authoring/evaluation.md) |
-| 查看已采纳架构决策的背景、否决方案与规则例外 | [后端隔离决策](decisions/backend-isolation-proposal.md)、[待机人物愿望决策](decisions/character-wish-proposal.md) |
+| 零基础首次安装、配置 AI 来源并跑通第一场故事 | [快速开始](user/quickstart.md) |
+| 掌握对话写法、建议选项、存档切换、分叉回档与导出 | [日常游玩手册](user/playing.md) |
+| 理解不同后端/模型分工与质量、速度、费用、节奏的取舍 | [进阶配置与取舍](user/configuration.md) |
+| 编写自己的开局场景或定制角色与提示词 | [自定义场景与设定](user/custom-scenes.md)、[内置场景说明](../scenes/README.md) |
+| 备份存档、升级旧版数据库、管理登录态或排查报错 | [存档维护与排错](user/maintenance.md) |
 
-## 文档职责与粒度边界
+---
 
-根目录保留本文和[开发规则](development.md)，其余按职责分目录维护：
+## 参与开发与维护（面向开发者与 Coding Agent）
 
-| 目录 | 内容 |
+新开发者与 Agent 推荐阅读顺序：**[系统全貌导览](dev/overview.md) → [核心不变量总表](dev/invariants.md) → [开发规则](dev/development.md)**，再按需查阅专题：
+
+| 你要做什么 | 从这里开始 |
 | --- | --- |
-| `architecture/` | 系统边界、组件所有权、显式配置原则、持久化契约、后端机制 |
-| `behavior/` | 业务心智模型、阶段协作与调度权衡 |
-| `usage/` | CLI 使用、交互边界与日常运维入口 |
-| `authoring/` | 人物指南编写原则、原作来源查询与评估方法 |
-| `decisions/` | 轻量设计决策记录（背景、实证依据、否决方案、已批准例外与未完成验收项） |
-| `reference/` | 结构化来源证据库等参考数据（由 `cargo run -p nekos-tools --bin evidence` 校验） |
+| 一页掌握 Crate 依赖、端到端回合流程、核心术语与扩展配方 | [系统全貌导览](dev/overview.md) |
+| 改动前核对全系统不可打破的 12 条红线与守卫方式 | [核心不变量总表](dev/invariants.md) |
+| 明确改动归属、Typestate 校验边界、显式配置与审批流程 | [开发规则与设计变更](dev/development.md) |
+| 理解组件所有权、单 session 锁、控制流分层与启动装配 | [运行时与配置架构](dev/architecture/runtime.md) |
+| 理解 CLI 交互契约、标准流边界、中断安全与四层代码分层 | [CLI 契约与交互架构](dev/architecture/cli.md) |
+| 理解事务、分支边界、幂等提交与显式迁移契约 | [持久化与分支边界](dev/architecture/persistence.md)、[迁移工具](../storage-migrate/README.md) |
+| 理解模型后端协议、隔离边界、会话复用与 `ephemeral fork` 取舍 | [模型后端](dev/architecture/backends.md) |
+| 理解识别、选角、人物特质、独立关系与七级创作调度 | [规划、选角与创作](dev/behavior/planning.md) |
+| 理解正文生成、审校返修、重复修正、表达控制与建议选项 | [写作、审校与辅助生成](dev/behavior/writing-and-review.md) |
+| 维护内置 Nekopara 人物指南、原作证据库与专项回归评测 | [人物指南与来源](dev/authoring/characters.md)、[实验与评估](dev/authoring/evaluation.md) |
+| 查看已采纳架构决策的背景、否决方案与规则例外 | [后端隔离决策](dev/decisions/backend-isolation-proposal.md)、[待机人物愿望决策](dev/decisions/character-wish-proposal.md) |
 
-**单一权威源原则**：文档只维护代码里无法直接读出的信息——架构边界、业务不变量、设计取舍、实证依据与运维警告。凡代码、配置或命令帮助能直接回答的细节，均不抄入 Markdown：
+---
+
+## 目录职责与单一权威源原则
+
+| 目录 | 定位与内容 |
+| --- | --- |
+| `docs/user/` | 面向最终用户与进阶配置者的指南（不假设 LLM/Rust 背景，随 Linux 发布包一并分发） |
+| `docs/dev/` | 面向开发者与 Agent 的系统全貌、不变量总表、开发规则、架构、行为、内置内容规范与决策记录 |
+| `docs/reference/` | 结构化来源证据库等参考数据（由 `cargo run -p nekos-tools --bin evidence` 校验） |
+
+**单一权威源（SSOT）原则**：文档只维护代码里无法直接读出的信息——用户操作流程、配置取舍、系统全貌、架构边界、业务不变量、设计决策与运维警告。凡代码、配置或命令帮助能直接回答的细节，均不抄入 Markdown：
 
 - 完整配置项、字段范围与推荐值以 [runtime.toml](../runtime.toml)、[planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)、[options.toml](../options.toml) 和 [prompts/](../prompts) 为准；
 - 精确版本号、结构体/typestate 枚举、内部模块清单与已验证 CLI semver 范围以源码为准；
@@ -37,11 +52,14 @@
 - 逐版本历史升级逻辑以 [storage-migrate](../storage-migrate/README.md) 源码与 Git 历史为准；
 - 跨组件世界投影的“应见 / 禁见”边界以 [tests/projection_matrix.rs](../tests/projection_matrix.rs) 为准。
 
-其他辅助入口：实验工具见 [tools/README.md](../tools/README.md)，数据库迁移见 [storage-migrate/README.md](../storage-migrate/README.md)，专项场景见 [scenes/README.md](../scenes/README.md)，凭据示例见 [.env.example](../.env.example)。
+其他辅助入口：实验与审计工具见 [tools/README.md](../tools/README.md)，数据库迁移见 [storage-migrate/README.md](../storage-migrate/README.md)，内置场景见 [scenes/README.md](../scenes/README.md)，凭据示例见 [.env.example](../.env.example)。
+
+---
 
 ## 维护规则
 
-1. **同步更新**：修改架构边界、业务不变量、配置原则或用户可见契约时，在同一提交更新对应文档；不把文档拆成“实现流水账”反复同步。
-2. **一处权威**：每项设计或规则只在所属主题维护，其他文档链接过去；避免同一能力横向扩散到多份文档各自复述。
-3. **实验与决策分离**：实验记录与临时结论放本地 `worklog/<日期>-<主题>/`；采纳后仅将长期决策、最小依据与限制提炼进 `docs/`，维护文档不得依赖本地 `worklog/` 才能读懂。
-4. **提案收口**：`decisions/` 中的提案在实施后应收敛为纯决策记录，移除与当前实现重叠的结构体草稿、字段清单与实施计划，只保留动机、否决方案、实证依据及尚未关闭的例外/验收项。
+1. **受众边界清晰**：`docs/user/` 禁止引入内部 Rust 结构体、源码路径或仅开发版存在的相对链接（确保随发布包独立可读）；开发者契约与实现边界统一维护在 `docs/dev/`。
+2. **同步更新**：修改架构边界、业务不变量、配置原则或用户可见契约时，在同一提交更新对应文档；不把文档拆成“实现流水账”反复同步。
+3. **一处权威**：每项设计或规则只在所属主题维护，其他文档链接过去；避免同一能力横向扩散到多份文档各自复述。
+4. **实验与决策分离**：实验记录与临时结论放本地 `worklog/<日期>-<主题>/`；采纳后仅将长期决策、最小依据与限制提炼进 `docs/dev/`，维护文档不得依赖本地 `worklog/` 才能读懂。
+5. **提案收口**：`docs/dev/decisions/` 中的提案在实施后应收敛为纯决策记录，移除与当前实现重叠的结构体草稿、字段清单与实施计划，只保留动机、否决方案、实证依据及尚未关闭的例外/验收项。

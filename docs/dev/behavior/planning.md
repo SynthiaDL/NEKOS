@@ -1,6 +1,6 @@
 # 规划、选角与创作
 
-Planning 依据已提交历史与本轮输入，维护世界事实、活动许可、人物关系与待演出提案，并随可接受终稿原子提交。实现位于 [src/components/planning/](../../src/components/planning)，编排入口位于 [src/orchestrator/planning.rs](../../src/orchestrator/planning.rs)，完整配置与 prompt 位于 [planning.toml](../../planning.toml) 与 [prompts/planning/](../../prompts/planning)。
+Planning 依据已提交历史与本轮输入，维护世界事实、活动许可、人物关系与待演出提案，并随可接受终稿原子提交。实现位于 [src/components/planning/](../../../src/components/planning)，编排入口位于 [src/orchestrator/planning.rs](../../../src/orchestrator/planning.rs)，完整配置与 prompt 位于 [planning.toml](../../../planning.toml) 与 [prompts/planning/](../../../prompts/planning)。
 
 ## 识别与事实边界
 
@@ -18,8 +18,8 @@ Planning 依据已提交历史与本轮输入，维护世界事实、活动许�
 
 ## 人物特质与独立关系取向
 
-- **人物特质（Characterization）**：位于普通选角与方向安装之间的 `actor-local` 表现层（目录见 [drama-characterizations.json](../../prompts/drama-characterizations.json)）。选角确定 `(actor, facet, 合法对象集)` 后，若存在适用目录候选则延迟结算：由模型按已提交证据判定哪些候选成立，再按显式偏好概率在适用对象与全量合法对象间落定最终对象并一次性安装方向，避免提前释放旧占用。
-- **独立关系取向（Relationships）**：无需先抽中人物或普通 facet，针对[关系动机组目录](../../prompts/relationship-groups.json)跟踪“存在可感知刺激但正文尚未自然写出某段关系动机”的累计机会数。每轮先消费新提交正文中的实际实现证据清零（自然写出同样清零），再在排除本轮普通人物特质已覆盖的组后按累计机会概率抽取至多一条本轮一次性取向。它不创建 `Direction`、不占方向容量、不跨轮延续；同类多维关系（如香草对巧克力的一般相伴、欣赏可爱与恋爱亲昵）分组独立累计，避免互清。
+- **人物特质（Characterization）**：位于普通选角与方向安装之间的 `actor-local` 表现层（目录见 [drama-characterizations.json](../../../prompts/drama-characterizations.json)）。选角确定 `(actor, facet, 合法对象集)` 后，若存在适用目录候选则延迟结算：由模型按已提交证据判定哪些候选成立，再按显式偏好概率在适用对象与全量合法对象间落定最终对象并一次性安装方向，避免提前释放旧占用。
+- **独立关系取向（Relationships）**：无需先抽中人物或普通 facet，针对[关系动机组目录](../../../prompts/relationship-groups.json)跟踪“存在可感知刺激但正文尚未自然写出某段关系动机”的累计机会数。每轮先消费新提交正文中的实际实现证据清零（自然写出同样清零），再在排除本轮普通人物特质已覆盖的组后按累计机会概率抽取至多一条本轮一次性取向。它不创建 `Direction`、不占方向容量、不跨轮延续；同类多维关系（如香草对巧克力的一般相伴、欣赏可爱与恋爱亲昵）分组独立累计，避免互清。
 
 ## 创作提案与七级调度优先级
 
@@ -36,4 +36,4 @@ Planning 依据已提交历史与本轮输入，维护世界事实、活动许�
 ## 拒绝反馈与信息隔离
 
 - **提案否决**：审校与终验可引用本轮提案（含喜剧、环境与愿望）提出 `CurrentProposal`（仅放弃本轮表现）或 `FuturePlan`（记录未来约束或永久使对应愿望/连续笑点退出）否决。返修时移除被拒提案并注入必修前提，绝不重抽或重调创意模型；拒绝表现不删除真实事件或合法 hook。
-- **元信息隔离**：内部规划字段、侧面标签、抽签权重、喜剧机制、偏离档位与愿望后台理由严禁投影为正文或台词动机；审校、Writer、重复修正与 Options 各自只见其业务所需的最小投影，具体可见性矩阵以 [tests/projection_matrix.rs](../../tests/projection_matrix.rs) 为准。
+- **元信息隔离**：内部规划字段、侧面标签、抽签权重、喜剧机制、偏离档位与愿望后台理由严禁投影为正文或台词动机；审校、Writer、重复修正与 Options 各自只见其业务所需的最小投影，具体可见性矩阵以 [tests/projection_matrix.rs](../../../tests/projection_matrix.rs) 为准。

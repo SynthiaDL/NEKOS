@@ -1,178 +1,55 @@
-# Experiment and replay tools
+# 实验、回放与离线审计工具（`nekos-tools`）
 
-Rust source size: run `python3 tools/count_rust.py` (Python standard library and
-Git only). It counts tracked and unignored untracked `.rs` files in the working
-tree, grouped by top-level directory, excluding deleted files and symlinks.
-Totals include tests and comments; nonblank lines are not a comment-free code
-count. Ignored build outputs and `worklog/` are excluded.
-
-Run from the repository root:
+`nekos-tools` 是独立的 workspace 包（不在默认 `cargo build` / `cargo test` 成员内），用于离线请求导出、对照探测、存档只读审计与原作证据校验。实验方法与结论采纳标准见[实验、评估与专项回归场景](../docs/dev/authoring/evaluation.md)。
 
 ```sh
-NEKOS_CONFIG=runtime.toml cargo run -p nekos-tools --bin TOOL -- ARGS
-```
+# 从仓库根目录运行任意工具
+NEKOS_CONFIG=runtime.toml cargo run -p nekos-tools --bin <TOOL> -- <ARGS>
 
-The root package is the workspace default. Ordinary `cargo build` and `cargo test`
-exclude these experiment executables. To compile and test everything offline:
-
-```sh
+# 离线编译与测试全工作区（含所有工具）
 cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets
+
+# 统计跟踪与未忽略 Rust 代码行数（仅依赖 Python 标准库与 Git，排除 worklog/）
+python3 tools/count_rust.py
 ```
 
-Calls use account/API quota when an executable is invoked in its call mode. No tool
-opens the gameplay database except `db_audit`, which opens it strictly read-only
-(`SQLITE_OPEN_READ_ONLY`) and never writes or auto-migrates. Process-backed experiments keep their backend sessions
-in their output directory. Export-only paths do not start a model process.
+---
 
-Model-call tools require an explicit `NEKOS_CONFIG` pointing to a complete runtime
-file. Production replay uses the selected function's settings. Backend/model
-comparison tools keep their explicit experiment overrides; network addresses,
-credentials, binaries, retry and rotation settings come from the declared
-`llm_backends.<backend>` settings. Explicitly enable the backend selected for an
-experiment; selecting a disabled backend fails. Each HTTP backend has its own
-`max_attempts`. Logging uses `logging.filter`. Backend changes do not translate incompatible model options.
-Export-only Persona and Drama take an explicit `--config` planning file and load only
-planning/Drama settings through the planning component's own loaders. Review backend
-comparisons load only `ReviewConfig` from their selected review file. These loaders
-require only their owning component's complete file schema and do not parse other component files.
-Writer and comedy-pair exports use the runtime file and start no backend. The Claude latency
-experiment requires Claude Code to be selected for each audited function.
-No executable automatically imports `.env`.
+## 共用约束
 
-Replay tools prepare an unchanged enabled function directly from the checked startup
-configuration with `prepare_selected_client`; they reuse its validation proof and
-construct only the selected transport. Explicit backend/model/effort overrides use
-`prepare_client` to validate the edited binding before transport construction.
-Final request options remain subject to inference and backend call validation.
+- **配额与数据库安全**：调用模型模式会消耗所配置账号或 API 的额度；导出模式（`--export-only` / 纯导出工具）不启动后端进程也不调用模型。所有工具中**仅 `db_audit` 允许打开剧情数据库**，且严格以只读方式（`SQLITE_OPEN_READ_ONLY`）打开，永不写入或迁移。
+- **显式配置与不读 `.env`**：需要调用模型的工具要求显式设置 `NEKOS_CONFIG` 指向完整 `runtime.toml`，并复用已选后端的网络、凭据、可执行文件与重试配置（选择已禁用后端直接失败，不自动切换或静默删除不兼容选项）。纯导出工具按所属组件边界独立加载对应配置文件（如 `planning.toml` / `review.toml`）。所有可执行文件均不自动读取 `.env`。
+- **校验边界一致**：复放未改动的已启用功能时复用启动期已校验配置（`prepare_selected_client`）；显式覆写 backend/model/effort 时经 `prepare_client` 重新校验并显式保留该功能的 thinking 与输出上限，不兼容即失败。
+- **格式要求**：业务回放夹具须为当前格式（旧库先用 `nekos-storage-migrate` 升级）；精确复放历史 wire 请求请使用 `structured_probe`。
 
-## Entrypoints
+---
 
-| Binary | Arguments | Purpose |
+## 工具一览
+
+| 工具 | 主要用途 | 说明 |
 | --- | --- | --- |
-| `structured_probe` | `--backend … --model … --thinking backend\|enabled\|disabled [--effort …] [--provider …] [--max-output-tokens N\|unlimited] --instructions FILE --input FILE --schema FILE --output FILE` | Execute an explicit frozen request; backend-specific options follow current runtime config rules, optional `--developer-instructions FILE`. |
-| `planner_latency_probe` | `--fixture FILE --output-dir DIR --component drama_events --backend codex --model … --effort … --repeats 3` | Current typed recognition tasks and semantic validation. `--request-file FILE` replays archived instructions/input/schema; `--continuous` appends controlled history. |
-| `persona_probe` | `--fixture FILE --output-dir DIR --config FILE [--result FILE]` | Export the current **Persona** task. Optional structured-probe result is validated offline. No model call. |
-| `drama_probe` | `--phase comedy\|setups\|payoff --input FILE --output FILE --config FILE` | Export an isolated creative request using production prompts, schemas and candidate validation. `--call` invokes a model and adds output validation. |
-| `comedy_latency_probe` | `DIR REPEATS CONCURRENCY [--model MODEL] [--export-only]` | Paired one/five-candidate experiment, alternating order. Export mode writes both requests without a call. |
-| `corrector_backend_probe` | `DIR deepseek\|codex\|claude MODEL EFFORT LABEL PARALLEL_SESSIONS` | Full-context audit lanes run concurrently; attempts within a session run in order. Results live under `DIR/runs/LABEL`. |
-| `corrector_latency_probe` | `DIR` | Three rounds of Claude full/sliding audits, native-session reuse, per-lane metrics; configured expression task recognition is outside this audit-only experiment. |
-| `stable_character_probe` | `DIR REPEAT FIXTURE… [--export-only]` | A/B prompt comparisons on one selected audit, using the production per-audit history and request builder. |
-| `writer_draft_probe` | `DIR VARIANT REPEAT FIXTURE… [--export-only]` | Writer first drafts or revisions with production world projection, feedback filtering and committed native history. |
-| `expression_task_probe` | `--context FILE --narrative FILE --input TEXT --task ID --output FILE [--world FILE]` | Replay a configured expression task on frozen StoryContext JSON and candidate text using production request/validation. Requires a world text file when context.world=review; no gameplay DB access. Makes a real model call. |
-| `brief_dump` | JSONL on stdin | Emit `{key,directions:[{actor,facet,new}]}` from `{key,turn,world}`. Incompatible or malformed snapshots fail with a line number. |
-| `evidence` | `list \| show \| upsert-source \| check` | Zero-config inspection, excerpt extraction and hygiene validation for characterization evidence. |
-| `db_audit` | `--db PATH [--json] [--backend NAME] [--session ID] [--since VALUE] [--turn-inputs [--turn N]]` | Standalone offline read-only (`SQLITE_OPEN_READ_ONLY`) audit of a gameplay SQLite DB for cache, prompt, CLI version, session stability anomalies, and per-turn component input/visibility profiling. |
+| `db_audit` | 离线只读审计剧情 SQLite 库 | 唯一可打开剧情库的工具（`SQLITE_OPEN_READ_ONLY`）；检测缓存使用、系统 prompt 膨胀/版本漂移、CLI 版本、会话稳定性，支持 `--turn-inputs [--turn N]` 剖析单轮动态输入与字段视野；无异常退出码 `0`，有异常/告警退出码 `1`。 |
+| `evidence` | 零配置查询与校验原作证据库 | 维护 [characterization-evidence.json](../docs/reference/characterization-evidence.json)：支持 `list`、`show [--with-sources]`、`upsert-source`（自动识别 TSV 列并计算 SHA-256）与 `check`（一次性校验结构、来源、生产目录、登记 Markdown 引用与本地 `raw_transcripts/` 摘录一致性）。日常编辑流程见[人物指南与来源](../docs/dev/authoring/characters.md#原作证据查询与日常编辑流程)。 |
+| `structured_probe` | 执行冻结的原始结构化请求 | 显式传入 `--backend`、`--model`、`--thinking`、`--instructions`、`--input`、`--schema`、`--output`（可选 `--effort`、`--provider`、`--max-output-tokens`、`--developer-instructions`），按当前 runtime 规则校验并调用。 |
+| `planner_latency_probe` | 识别任务耗时与语义校验探测 | 支持 `--component`（含 `drama_events`、`drama_characterizations`、`relationships` 等）复用生产请求与语义校验，支持 `--request-file` 回放归档请求与 `--continuous` 追加历史。注：`drama_characterizations` 与 `relationships` 仅运行隔离识别与校验，不执行选角或概率抽取。 |
+| `persona_probe` | 离线导出并校验 Persona 任务 | 仅加载 `--config planning.toml`，可选 `--result` 离线校验，不调用模型。 |
+| `drama_probe` | 隔离导出/调用 Comedy、Setups、Payoff | `--phase comedy\|setups\|payoff` 复用生产 prompt、schema 与 `components::planning::designer` 校验（Payoff `candidate_count` 为上限，接受 `0..=N`）；默认仅导出，加 `--call` 才显式触发模型调用。 |
+| `comedy_latency_probe` | 1 候选 vs 5 候选成对延迟对照 | 交替顺序执行，`--export-only` 仅导出请求。 |
+| `corrector_backend_probe` | 多后端审校对照实验 | 需设置 `NEKOS_REVIEW_CONFIG`；并发运行全上下文审校 lane（DeepSeek 可通过 `NEKOS_CLAIM_LEDGER` 启用工具侧 claim ledger 扩展 schema）。 |
+| `corrector_latency_probe` | Claude 全量/滑窗审校三轮延迟探测 | 测量隔离调用的原生会话复用与分 lane 指标（不含 ExpressionTasks 与 workflow 返修决策）。 |
+| `stable_character_probe` | 单项审校 Prompt A/B 对照 | 通过 `PROBE_AUDIT`、`PROBE_VARIANT`、`PROBE_INSTRUCTIONS` / `PROBE_APPEND` / `PROBE_REPAIR_RULE` 指定变体，支持 `--export-only`。 |
+| `writer_draft_probe` | Writer 初稿与返修 A/B 对照 | 复用生产世界投影、反馈过滤与已提交原生历史，支持 `--export-only` 与基于保存的原生草稿做返修导出。 |
+| `expression_task_probe` | 冻结上下文上重放单条 ExpressionTask | 复用生产请求与校验；`context.world=review` 时需提供 `--world` 文件；会发起真实模型调用。 |
+| `brief_dump` | 从 JSONL 快照输出规划简报 | 从 stdin 读取 `{key,turn,world}` 输出 `{key,directions:[{actor,facet,new}]}`，不兼容快照带行号报错。 |
 
-`db_audit` is the sole tool permitted to open a gameplay SQLite database, strictly under `SQLITE_OPEN_READ_ONLY` (it never creates, writes, or auto-migrates the DB and makes no model calls):
-- Flags: `--db` (path to the gameplay SQLite file), `--json` (machine-readable JSON report), `--backend` (filter by backend), `--session` (filter by session ID), `--since` (filter records from a time threshold), and `--turn-inputs [--turn N]` (inspect per-stage dynamic input sizes, embedded world fields, `visible_changes` / `bg_actors` / `proposal_catalog` visibility, and bloat/asymmetry warnings for a completed turn).
-- Anomaly categories: (1) cache usage, (2) system prompt bloat / version drift, (3) CLI version audit, and (4) session stability.
-- Exit code: `0` when clean (no anomalies/warnings found), `1` when any anomaly or turn-input warning is detected.
+> 具体参数与夹具字段约定以各工具 `--help` 及 [tools/src/bin/](src/bin) 源码为准。
 
-`evidence` provides zero-config, sub-second inspection and maintenance for `docs/reference/characterization-evidence.json`:
-- `evidence list [--character 角色 | --query 关键词]`: list matching candidate, facet, guide, and source IDs with 1-line summaries and line ranges in the evidence JSON file.
-- `evidence show <id>... [--with-sources]`: inspect specified entries and optionally expand referenced source excerpts.
-- `evidence upsert-source --id <id> --file <tsv> --lines <range/list> --topic <text>`: auto-detect TSV columns (including Vol.3 without `Voice`), extract lines, compute file SHA-256, and format into the evidence catalog.
-- `evidence check`: run one structural, source-reference, production-catalog and citation check for all documents registered in `EVIDENCE_MARKDOWN_PATHS`, plus line-by-line TSV speaker/text/sha256 alignment when `raw_transcripts/` exists. Repeat `--markdown-path FILE` to replace the complete citation input list; explicitly selected missing files fail. It does not prove semantic support or per-sentence prompt coverage. Daily edits follow [the character-policy workflow](../docs/authoring/characters.md#原作证据查询与日常编辑流程); current interpretations live only in the evidence JSON.
+---
 
+## 实验产物生命周期与夹具约定
 
-`planner_latency_probe --component drama_characterizations` 显式构造隔离的完整 offered-pool 请求，复用生产快照渲染和候选 ID 校验；它不运行选角或应用角色化结果。生产 workflow 只在实际选角收窄后渲染和接受该功能。
-
-`planner_latency_probe --component relationships` 使用独立关系识别的配置、窗口和 schema，验证机会候选及新正文实现批次；它不执行普通选角后的独立概率抽取，也不提交计数或关系取向。该调用可在普通 Drama 关闭时使用，仍须显式提供模型与 backend。
-
-The two Review performance entrypoints (`corrector_backend_probe` and `corrector_latency_probe`) share production request construction.
-They retain distinct datasets and schedules: ordered-session backend comparisons
-versus three rounds across all audit lanes on one frozen candidate. These measure
-isolated calls; they do not execute workflow revision/retry/commit decisions.
-
-## Artifact lifetime
-
-Write experiment directories and output files under local `worklog/`, for example
-`worklog/2026-10-20-persona/`. This directory is ignored by Git; raw responses,
-measurements, prompt variants and temporary conclusions need no ongoing upkeep.
-Reusable regression fixtures belong in the test/tool fixture locations. When a
-result changes the maintained design, distill the decision and necessary evidence
-into the relevant [documentation](../docs/README.md) in the same change. Maintained
-documents must not require a local experiment directory to be understandable.
-
-## Artifacts and variants
-
-Current business replay fixtures require current planning snapshots and typed response
-contracts. Historical persistent data must first be upgraded with `nekos-storage-migrate`;
-gameplay and tool loading accept only the current format. Raw typed tool fixtures must be
-exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do
-not by themselves establish current business validity.
-
-`persona_probe` takes `{scene, foreground, turns:[{user,narrative}]}`.
-`drama_probe` takes the phase payload: player, foreground, committed turns and task
-(direction_id and hit selections for comedy, closed events for setups, hook for payoff). Comedy latency
-reads `DIR/latency-cases.json`: `[{key,input:<comedy payload>}]`. Candidate count is
-a configuration value; the tool never edits production prompt sentences.
-
-Writer fixtures are `fixture-NAME.json`, with `session`, `transcript`, `current_time`,
-`scene_context`, `current_input`, `world` and `background`.
-`writer-history.json` maps committed turn IDs to native `ModelContent` responses.
-Supported `variant-VARIANT` files:
-
-- `.instructions.txt`: override the complete Writer instructions; a separate prompt
-  config can also supply a different shared guide.
-- `.world.json`: typed world snapshot override; the fixture's background update remains explicit.
-- `.history.json`: native committed-history override.
-- `.append.txt`, `-NAME.append.txt`, `-NAME-RUN.append.txt`: explicit experiment controls.
-- `.no-reminder`, `.per-run`: omit the reminder or require per-run controls.
-- `.revise.json`: `{draft_variant,repair}`. Revisions require the earlier run's native
-  `context`, saved by the current tool. No plain-text approximation of native replies.
-
-Writer `--export-only` writes `request-VARIANT-NAME-RUN.json` without opening a backend
-session database or calling a model. It also supports revision export from a native draft artifact.
-Writer results include validation, native response context, model, backend and usage.
-A/B controls change explicit inputs; they do not patch serialized world briefs.
-Writer no longer draws independent expression signs; fixtures do not need a root sampling identity.
-
-`corrector_latency_probe` reads `fixture-1.json` through `fixture-3.json`; its per-audit
-result records use `id` for the selected audit identity. Single-audit comparisons read
-`fixture-NAME.json`; both use the context fields above plus `state` and `draft`.
-Backend comparisons read `fixtures/*.json` with those fields plus
-`attempt:{id,linked_turn_id}`. All three use production world/rejection projections.
-
-Single-audit `--export-only` writes `request-VARIANT-NAME-RUN.json` using the production audit request builder and schema, including the selected history and current instructions. It opens no database, prepares no transport and makes no model call. Historical supported planning snapshots are decoded by the same component loader used in call mode.
-
-For single-audit comparisons:
-
-- `PROBE_AUDIT`: required audit ID, parsed as `AuditId` and matched against review configuration and runtime bindings.
-- `PROBE_VARIANT`: required output label.
-- `PROBE_INSTRUCTIONS`: file replacing the full Review audit instructions.
-- `PROBE_APPEND`: file appended to the selected audit instructions.
-- `PROBE_REPAIR_RULE`: file appended to the Review audit instructions, without a magic-text anchor.
-
-`NEKOS_REVIEW_CONFIG` is required for backend comparisons and selects the complete review file.
-The tool loads this path itself; startup data keeps no review source path.
-For DeepSeek comparisons, setting `NEKOS_CLAIM_LEDGER` enables the tool-owned claim
-ledger schema and logging. This experiment reuses production audit schema/decoding
-and configured inference options. All providers use the task-selected audit contract; continuity requires a non-null unsigned integer `elapsed_minutes`, while other audits omit that field. The extended schema validates `claims` before production wire decoding accepts the permitted extension. The production Review component has no experiment switch. Other export tools
-use `planning.toml` for Persona/Drama `--config`; production replay tools use the
-component files referenced by the runtime selected by `NEKOS_CONFIG`. Provider binaries,
-network endpoints, retry budgets and credential sources come from `llm_backends.<backend>`
-in the selected runtime configuration, while experiment model/effort overrides use each
-entrypoint's explicit CLI arguments.
-
-## Removed experiments
-
-`audit_ownership_probe`, `conditional_probe`, `naming_edit_probe`,
-`options_request_probe`, `stance_gate_probe` and `writer_revision_probe` were retired.
-Their source and historical hypotheses remain in Git; there are no forwarding aliases.
-`characterization_probe` was renamed to `persona_probe` to match its actual task.
-
-The three offline CLI peers live in the dedicated `test-fakes/` (`nekos-test-fakes`)
-workspace crate and are provisioned via `FakeCliFixture` with typed sidecar
-control files. They are test fixtures, not experiment tools.
-
-Designer probe 的输入在工具文件边界解码为 `tools::designer::DesignerInput`，阶段与 Comedy/Setups/Payoff 任务类型须一致。语义校验直接使用该输入及明确候选数，不再从已渲染请求恢复约束；额外参考字段可以作为不透明 JSON 透传，但不能选择任务、候选数或接受条件。隔离请求封装与结果报告也属于 `tools::designer`，候选约束与接受规则调用生产 `components::planning::designer`，不参与生产输入选择。导出仍产生通用 JSON artifact；实际模型调用继续需要显式 opt-in。
-
-隔离 Designer 的输入在 `DesignerInput::check` 后按 Comedy、Payoff 或 Setups 分别携带任务与接受参数，`designer_request` 只接收该已检查输入，避免独立传入互相矛盾的 phase 和 payload。Comedy 输入使用明确的 direction_id 与命中 selections；不从旧方向快照猜测命中集合。
-
-工具修改同一功能的 backend/model/effort 时，通过完整客户端配置边界重新解码和检查；显式保留该功能的 thinking 与输出上限，新 backend 不支持这些已配置值时失败，不静默删除选项或沿用另一功能的设置。
-
-隔离 Designer 输入直接保留私有输入字段；反序列化只产生未检查的任务状态，`check(phase)` 后才提供输入 getter 和阶段约束。额外参考字段继续原样透传，外部 `phase`/`candidate_count` 元数据仍由显式实验参数决定；状态标签不写入 artifact。
-
-Payoff exports and validation use production `Openings::schema(candidate_count)`: `candidate_count` is an upper bound, accepting zero through the configured limit. Partial batches are valid; excessive batches fail before selection. No padding or truncation is performed.
+- **临时实验放 `worklog/`**：实验目录、原始响应、计量结果与临时结论统一写入本地 `worklog/<日期>-<主题>/`（不入 Git）。
+- **可复用回归夹具**放测试或工具夹具目录；三个离线假 CLI 对端位于独立包 [test-fakes/](../test-fakes)（通过 `FakeCliFixture` 驱动），属于测试夹具而非实验工具。
+- **结论回流文档**：仅当实验结果改变了维护中的设计时，将长期决策与最小依据提炼进对应[文档](../docs/README.md)，维护文档不得依赖本地 `worklog/` 才能读懂。
+- **已退役工具**：`audit_ownership_probe`、`conditional_probe`、`naming_edit_probe`、`options_request_probe`、`stance_gate_probe`、`writer_revision_probe` 已移除（历史记录留存 Git，无转发别名）；原 `characterization_probe` 已更名为 `persona_probe`。

@@ -1,10 +1,10 @@
 # 持久化与分支边界
 
-底层存储实现位于 [storage/](../../storage/src)，中立契约位于 [contracts/src/persistence.rs](../../contracts/src/persistence.rs)，当前 SQLite 布局位于 [storage-schema/](../../storage-schema)。存储层对业务语义保持完全中立。
+底层存储实现位于 [storage/](../../../storage/src)，中立契约位于 [contracts/src/persistence.rs](../../../contracts/src/persistence.rs)，当前 SQLite 布局位于 [storage-schema/](../../../storage-schema)。存储层对业务语义保持完全中立。
 
 ## 业务读写归属
 
-各组件通过显式接收 `&Storage` 的自由函数完成领域文档的编码与严格解码（`Planning`、`Writing`、`Options`、`ExpressionTasks`、`Scenes`、`Sessions`、`Context`、`Turns` 各自维护持久化模块），共享错误分类位于 [src/components/persistence.rs](../../src/components/persistence.rs)。
+各组件通过显式接收 `&Storage` 的自由函数完成领域文档的编码与严格解码（`Planning`、`Writing`、`Options`、`ExpressionTasks`、`Scenes`、`Sessions`、`Context`、`Turns` 各自维护持久化模块），共享错误分类位于 [src/components/persistence.rs](../../../src/components/persistence.rs)。
 
 `Storage` 只接收经边界校验的 `Document<DocumentChecked>`（校验非空 `kind` 与正整数 `schema_version`），不解释任何业务 payload。CLI、workflow、组件与测试共用同一套持久化自由函数。
 
@@ -29,10 +29,10 @@
 
 主程序只初始化空库、校验当前 SQLite 布局，并在组件读取时严格接受**当前格式**；遇到旧布局、旧业务文档、缺失必填统计字段或未知/未来版本直接拒绝，不在主程序读取路径中隐式迁移。
 
-所有历史数据升级由独立工具 [nekos-storage-migrate](../../storage-migrate/README.md) 显式执行（不依赖 runtime 或模型配置）：
+所有历史数据升级由独立工具 [nekos-storage-migrate](../../../storage-migrate/README.md) 显式执行（不依赖 runtime 或模型配置）：
 
 - **升级前停写与自动备份**：执行前必须停止所有访问该库的进程；`apply` 写入前通过 SQLite backup API 生成包含已提交 WAL 的完整备份。
 - **全量覆盖而非仅看表版本**：`check`（只读）与 `apply` 都会遍历全部初始文档、提交历史、非活跃分支与持久统计，而不仅检查 SQLite `user_version` 或当前 head；对已是最新格式的库重复 `apply` 为空操作。
 - **缓存失效与数据保留**：升级会失效旧准备缓存、后端物理会话/前缀缓存与受影响的派生缓存（不删除远端资源），同时保留正文、Writer 原生响应（含签名）、Options 与尝试诊断。
 - **有损操作显式确认**：早期存档中标记待复核的历史活动无法离线核实，默认拒绝迁移；仅在显式传入 `--reset-unverified-activities` 时清空该部分投影并保留已识别游标（原始数据保留在迁移前备份中）。
-- **事务范围说明**：最终布局与业务转换在同一事务内提交（失败回滚并保留备份路径），但无版本极早期旧库的前序导入可能分事务提交，故整个命令在跨历史导入场景下不保证单事务原子。具体命令与支持范围见 [storage-migrate/README.md](../../storage-migrate/README.md)，逐版本转换细节以 `storage-migrate` 源码为准。
+- **事务范围说明**：最终布局与业务转换在同一事务内提交（失败回滚并保留备份路径），但无版本极早期旧库的前序导入可能分事务提交，故整个命令在跨历史导入场景下不保证单事务原子。具体命令与支持范围见 [storage-migrate/README.md](../../../storage-migrate/README.md)，逐版本转换细节以 `storage-migrate` 源码为准。

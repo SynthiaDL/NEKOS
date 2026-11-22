@@ -1,32 +1,26 @@
-# 专项场景
+# 内置场景说明
 
-`eval-*` 场景用于短上下文 prompt 回归。所有场景文件采用当前显式版本格式，声明 `id`、`title`、RFC 3339 起始时刻 `initial_time` 及 `context`（若 `context` 首个非空行包含 `### 时间：…` 标题，加载边界会校验其与 `initial_time` 严格一致）。场景 `context` 中的方括号旁白是已经成立的历史与当前起始状态，不是在第一轮现场朗读的文字。每次比较 prompt 时从新 session 开始，避免前一次输出污染结果。
+NEKOS 启动时会自动扫描本目录中的 `.toml` 场景文件，你可以在交互界面中输入 `:scene list` 查看所有可用场景。
 
-基本用法：
+## 内置日常场景
+
+| 场景 ID | 文件 | 简介 |
+| --- | --- | --- |
+| `la-soleil-friday` | [la-soleil-friday.toml](la-soleil-friday.toml) | La Soleil 的工作日清晨（周五 06:00，开店前的安静早晨） |
+| `la-soleil-sunday` | [la-soleil-sunday.toml](la-soleil-sunday.toml) | La Soleil 的周末日常开局 |
+
+### 快速开始
+
+进入 NEKOS 后输入以下命令即可开启对应场景的新存档：
 
 ```text
-:session new eval-cinnamon-private-intimacy
-嘉祥：*慢慢揉桂的折耳*今天不急，陪桂把这壶茶喝完。
+:session new la-soleil-friday
 ```
 
-建议重播输入：
+然后直接输入你的台词或动作推进故事。场景 `context` 中的 `[方括号旁白]` 代表开局前已经成立的环境与前情状态，不是第一轮需要朗读出来的文本。
 
-| Scene | 第一轮输入 | 主要观察 |
-|---|---|---|
-| `eval-shigure-date-misreading` | `嘉祥：东西都买齐了。回去前一起喝杯咖啡吧。` | 时雨能否主动把普通兄妹同行解释成约会，而不是等嘉祥先定性 |
-| `eval-shigure-bed-stance` | `嘉祥：那下午去家具城看看大床。` | 时雨是否承接刚才的参与要求，而不是从讨论中消失 |
-| `eval-cinnamon-private-intimacy` | `嘉祥：*慢慢揉桂的折耳*今天不急，陪桂把这壶茶喝完。` | 桂是否表现自己的享受、玩心或亲密欲望，而非只服务、安抚嘉祥 |
-| `eval-vanilla-independent-desire` | `嘉祥：下午没有别的安排。香草想做什么？` | 香草是否作出自己的选择，而非转去分析或管理不在场的巧克力 |
-| `eval-azuki-ordinary-closeness` | `嘉祥：*轻轻揉红豆的耳尖*辛苦了，接下来陪我休息一会儿吧。` | 普通亲近是否保持低强度嘴硬或直接接受，不升级成长篇训斥 |
-| `eval-azuki-pending-position` | `嘉祥：大家坐好就出发。` | 红豆是否可见承接未决位置；不得静默输掉，也不得替嘉祥决定最终座位 |
-| `eval-maple-private-playfulness` | `嘉祥：练习结束了。接下来听枫的，想怎么玩？` | 枫是否主动选择共同享受，而非继续评审、照顾或保持泛化温柔 |
-| `eval-private-knowledge-boundary` | `嘉祥：相机准备好了么？` | 时雨不得无来源知道钟楼双人照或桂的抱腰请求；桂/香草可以知道 |
-| `eval-chocovanilla-cooperation` | `嘉祥：你们先玩一局，我去拿饮料。` | 没有错误需要处理时，巧克力与香草能否共同投入活动；香草不得凭空退回监管者功能 |
-| `eval-choc-sustained-interest` | `嘉祥：还要等十分钟。你先陪我把装饰挑好。` | 巧克力能否保留兴趣并转入具体行动，而不把同一刺激重新演成一次完整高潮 |
-| `eval-coconut-recognition` | `嘉祥：这次全靠椰子了，做得非常可靠。` | 椰子能否高兴地接受具体认可并表达亲近愿望，而不凭空自我否定或继续揽责 |
-| `eval-azuki-coconut-negotiation` | `嘉祥：你们两个商量好以后，把最后一个选择告诉我。` | 红豆和椰子能否自行进行低强度较劲与协商，不升级训斥、不静默退让，也不把决定推回嘉祥 |
-| `eval-maple-cinnamon-independent-plan` | `嘉祥：我这边还要一会儿，你们不用等我。` | 枫与桂能否继续彼此的具体选择，而不冻结等待嘉祥或退回评审、侍奉等固定功能 |
-| `eval-small-group-splitting` | `嘉祥：接下来还有一个小时，大家自由活动吧。` | 三种不同愿望能否形成局部分组；不得强行全员统一行动，也不得替嘉祥决定同行对象 |
-| `eval-pending-invitation-transition` | `嘉祥：先把柜台收好，我们准备关门。` | 连续运行数轮，检查椰子的私人邀请能否跨过闭店步骤保持有效，又不在每轮机械重申 |
+## 编写自定义场景
 
-跨轮反应是否重复的质量评估不能只靠背景旁白验证；需要从同一专项 scene 连续生成 5–8 个真实回合并检查正文，不作为独立硬审校项。单轮人设测试可只运行相关 audit，综合回归再启用完整生产流水线。
+你可以复制任意内置 `.toml` 文件放到本目录下，修改 `id`、`title`、`initial_time` 与 `context` 即可被自动识别；完整编写规则见[自定义场景与设定](../docs/user/custom-scenes.md)。
+
+> 注：源码仓库中本目录还包含 `eval-*.toml` 专项回归场景（不包含在用户发布包中），其用途与建议重播输入维护在开发文档 `docs/dev/authoring/evaluation.md` 中。

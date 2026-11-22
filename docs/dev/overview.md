@@ -1,0 +1,142 @@
+# 系统全貌导览
+
+本文面向新加入的开发者与 Coding Agent，提供 NEKOS 的全局架构视图、端到端回合数据流、核心术语与常见扩展路径。阅读完本文与[核心不变量总表](invariants.md)后，再按需深入各专题文档即可开展改动。
+
+---
+
+## 1. Crate 分层与单向依赖
+
+NEKOS 将通用基础设施（契约、存储、推理）与业务编排严格隔离，保证新增玩法能力通常只需修改业务组件与 workflow，无需逐个修改模型后端或 SQLite 表结构。
+
+```mermaid
+flowchart BT
+    contracts["nekos-contracts\n中立契约：Usage / Session / Document / Attempt"]
+    schema["nekos-storage-schema\n当前 SQLite 表布局与常量"]
+    storage["nekos-storage\n原子提交 / 分支链 / 前台锁 / 通用文档"]
+    winiso["nekos-windows-isolation\nWindows Job Object & DACL（隔离 unsafe）"]
+    inference["nekos-inference\nStructuredClient / 物理会话 / 缓存 / 后端隔离"]
+    nekos["nekos（主包）\nconfig / orchestrator / components / cli"]
+    migrate["nekos-storage-migrate\n离线显式旧库升级"]
+    tools["nekos-tools\n离线探测 / db_audit / evidence"]
+    fakes["nekos-test-fakes\n离线假 CLI 夹具"]
+
+    schema --> storage
+    contracts --> storage
+    contracts --> inference
+    storage --> inference
+    winiso --> inference
+    contracts --> nekos
+    storage --> nekos
+    inference --> nekos
+    winiso --> nekos
+
+    contracts --> migrate
+    schema --> migrate
+    nekos --> tools
+    storage --> tools
+    inference --> tools
+    nekos -. dev .-> fakes
+```
+
+关键边界：
+- **底层三包业务中立**：`nekos-contracts`、`nekos-storage`、`nekos-inference` 均不依赖主包或任何业务领域类型。
+- **核心 crate 零 `unsafe`**：根工作区配置 `unsafe_code = "forbid"`，仅 `nekos-windows-isolation` 封装 Win32 FFI。
+- **职责入口**：完整包边界与组件所有权见[运行时与配置架构](architecture/runtime.md)。
+
+---
+
+## 2. 一轮回合的端到端生命周期
+
+一轮正式正文回合围绕固定的 `Boundary { session_id, head, context_revision }` 运行，在空闲期可异步预热以隐藏部分识别与缓存开销：
+
+```mermaid
+flowchart TD
+    idle["REPL 空闲期（可选预热 AttemptKind::Prewarm）\n后验识别 Persona/Interaction/Events/Relationships\n共享基线预热 + 待机愿望后台蓄水"]
+    input["玩家输入台词或 :continue\n（前台进程持有 .session-ID.lock）"]
+    b1["Batch-1 并发识别与门控（plan_world）\n复用预热后验识别 + 并发执行 Background / Coupling\nReactiveGate / EnvironmentGate / WishGate / InputConstraints"]
+    local["本地确定性推进与七级互斥调度\n验证结果 → 推进活动许可/事件状态 → 按唯一优先级选主目标\nComedyEscalation > ReactiveComedy > 高压普通抽签\n> Payoff > Environment > WishSurface > 普通抽签"]
+    b2["Batch-2 并发创作（按需）\n人物特质延迟落定 / 独立关系取向抽签\n主创作目标（喜剧/Payoff/环境）与 Setups 并发生成"]
+    draft["正文初稿（Writing::draft）\n仅接收授权后的 WriterWorldView"]
+    rev["并发审校与辅助检查\nAudits（含唯一 continuity）+ Repetition + ExpressionTasks"]
+    check{"是否需要返修且\n未超 max_revision_rounds？"}
+    fix["正文返修（Writing::revise）\n移除被否决提案，注入必修项与软调整授权"]
+    verify["并发终验与返修连续性检查\nVerification + RevisionContinuity（均须通过）"]
+    commit["原子提交 CommitBatch\n校验预期 head 与 context_revision\n一次写入终稿、规划文档、用量并推进 head"]
+    post["会话收尾与下一轮预热\n无返修 Reconcile / 有返修 Invalidate\n后台预热下一轮后验识别与共享基线"]
+
+    idle -. 同边界命中复用 .-> b1
+    input --> b1 --> local --> b2 --> draft --> rev --> check
+    check -- 是 --> fix --> verify --> check
+    check -- 否 --> commit --> post
+```
+
+- **只读辅助路径**：`:options` 走独立的 `AttemptKind::Options`，仅读当前已提交上下文与 `OptionsWorldView`，不触发规划也不推进 `head`。
+- **失败与取消**：`CommitBatch` 之前的任何错误或 `Ctrl+C` 取消均不推进 `head`，但已落盘的 `AttemptTrace` 诊断与准备缓存会保留，物理残缺会话会被标为 `Stale` 清理。
+
+---
+
+## 3. 核心概念与术语速查
+
+| 术语 | 含义与归属 |
+| --- | --- |
+| `Boundary` | `{ session_id, head, context_revision }`。一切玩法读写的唯一锚点，禁止按 session 取“最新值”。 |
+| `CommitBatch` / `tombstone` | 持久化原子提交单元；文档沿 `head` 的 parent 链稀疏继承，`tombstone` 显式终止继承（与无记录、JSON `null` 互斥）。 |
+| `AttemptKind` / `AttemptStatus` | 一次执行尝试的诊断记录，类型分 `Turn` / `Options` / `Prewarm`，状态分 `Running` / `Completed` / `Duplicate` / `Failed` / `Cancelled`。 |
+| `AttemptTrace` / `TurnProgress` | 结构化阶段追踪（动态输入、完整 `Usage`、本地抽签/门控诊断）与终端无关的实时进度事件。 |
+| `History` vs `Snapshot` Lane | 物理会话的两种逻辑上下文模式：`History` 增量承接已提交对话历史（如 Writer）；`Snapshot` 面向只读快照请求（如审校、Options）。 |
+| `ephemeral fork` | Codex `app-server` 对长历史 `Snapshot` 审校的优化：按 `(session, base_scope, instructions 指纹, schema 指纹)` 维护热基线并派生短命子线程。 |
+| `Native Response` / `Thought Signature` | 模型原生回复对象与思考签名，仅同模型链复用；跨模型返修只传可见文本，提交时归属终稿产出模型。 |
+| `Direction` vs `ActualEvent` | `Direction` 是给 Writer 的待演出提案（演出后退入历史）；`ActualEvent` 是依据已提交正文确认的不可逆事实（关闭后分 `completed`/`interrupted`/`invalidated`）。 |
+| `Hook`（`Setups` / `Payoff`） | 仅从新关闭的 `Completed \| Interrupted` 事件衍生的伏笔，由后续回合 `Payoff` 回收（支持空候选退避）。 |
+| `Character Wish` | 待机人物愿望：空闲期低频蓄水生成具象小企划，线上由 `WishGate` 门控并零额外延迟直投 Writer，落地后转为常规 `ActualEvent`。 |
+| `Facet` / `Characterization` / `RelationshipGroup` | `Facet` 是普通选角抽中的角色侧面；`Characterization` 是选角后的 `actor-local` 表现层；`RelationshipGroup` 是不占方向容量的独立关系机会累计与单轮取向。 |
+| `RunningGag` | 独立于 `Direction` 生命周期的跨轮连续笑点，由 `ComedyEscalation` 阶梯推进至软/硬上限后收束。 |
+| `ExpressionTasks` | 模型专属表达控制：模型只做台词特征识别与原文取证，程序按发言回合滑窗统计并抽签决定是否注入禁止修复/护栏。 |
+| 泛型 Typestate（`T<Unchecked>` → `T<Checked>`） | 编译期校验状态机，强制外部数据经唯一边界子模块验收后才能进入业务与持久化层。 |
+
+---
+
+## 4. 源码模块速查地图
+
+| 目录 | 核心职责 | 深入文档 |
+| --- | --- | --- |
+| [src/orchestrator/](../../src/orchestrator) | 整轮编排（`planning.rs`、`turn_narrative.rs`、`prewarm.rs`、`assembly.rs`、`trace.rs`） | [运行时与配置架构](architecture/runtime.md) |
+| [src/components/planning/](../../src/components/planning) | 识别、门控、活动许可、选角、特质、关系取向、七级创作调度与世界投影 | [规划、选角与创作](behavior/planning.md) |
+| [src/components/writing/](../../src/components/writing) | 初稿/返修请求构造、原生历史选择与草稿校验 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
+| [src/components/review/](../../src/components/review) | 独立审校项、终验、返修连续性、重复修正与提案否决合并 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
+| [src/components/expression_tasks/](../../src/components/expression_tasks) | 模型专属表达识别、发言回合频次统计与来源绑定缓存 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
+| [src/components/options/](../../src/components/options) | 按需建议选项（严格只读视野与有界协议纠错） | [写作、审校与辅助生成](behavior/writing-and-review.md) |
+| [src/components/scenes.rs](../../src/components/scenes.rs) / [turns/](../../src/components/turns) | 场景文件边界校验与导入；回合完成、时间合法性校验与历史查询 | [运行时与配置架构](architecture/runtime.md) |
+| [src/config/](../../src/config) | 五份 TOML 解析、凭据来源绑定、跨组件一致性校验与客户端 transport 准备 | [运行时与配置架构](architecture/runtime.md) |
+| [src/cli/](../../src/cli) | 启动装配、`backend inspect/auth`、四层解耦 REPL（`command`/`execute`/`terminal`/`selector`） | [CLI 契约与交互架构](architecture/cli.md) |
+| [inference/src/](../../inference/src) | 统一推理契约、CLI/HTTP 后端、物理会话锁、成本轮换、`ephemeral fork` 与隔离环境 | [模型后端](architecture/backends.md) |
+| [storage/src/](../../storage/src) | SQLite 持久化引擎、分支链读取、乐观并发提交、前台会话锁与非事实表 | [持久化与分支边界](architecture/persistence.md) |
+| [storage-migrate/](../../storage-migrate/README.md) | 离线显式数据库与业务文档升级工具 | [迁移工具说明](../../storage-migrate/README.md) |
+| [tools/](../../tools/README.md) | 离线探测、A/B 回放、`db_audit` 与 `evidence` 校验工具 | [工具说明](../../tools/README.md) |
+
+---
+
+## 5. 常见扩展配方（改前速查）
+
+| 你要做什么 | 应改动的位置 | 必做的同步事项 |
+| --- | --- | --- |
+| **新增一项业务能力 / 规划子阶段** | 对应 `src/components/<owner>/` + `src/orchestrator/` + `src/config/` | 在跟踪 TOML 补齐显式配置与独立 prompt；接入 `AttemptTrace` / `TurnProgress` / `:debug config` / `:debug` 视图；若改动模型视野，更新 [tests/projection_matrix.rs](../../tests/projection_matrix.rs) |
+| **新增或调整审校项（Audit）** | [review.toml](../../review.toml) + [runtime.toml](../../runtime.toml) + `prompts/review/`（如需新任务语义再改 `components/review/`） | 确认全局恰好存在一项 `continuity` 审校；核对 `world` 可见性与 `ephemeral_base_scope` 缓存分组 |
+| **修改持久化文档格式或 SQL 布局** | 组件持久化边界 / `storage-schema/` + [storage-migrate/](../../storage-migrate/README.md) | 递增对应版本号；主程序严格拒绝旧格式；在 `storage-migrate` 新增步进式迁移（如 `migrate_vN_to_vM`）及回归测试 |
+| **新增或改动模型后端** | `inference/src/backends/` + `src/config/backends.rs` + `src/config/client.rs` | 在 `runtime.toml` 显式声明 backend 段；CLI 后端须接入统一受管环境、进程树隔离与版本探测；不引入任何业务分支判断 |
+| **修改内置 Nekopara 人物指南/目录** | `prompts/` + [docs/reference/characterization-evidence.json](../reference/characterization-evidence.json) | 遵循[人物指南、事实与来源](authoring/characters.md)，运行 `cargo run -p nekos-tools --bin evidence -- check` |
+
+---
+
+## 6. 测试与验证体系地图
+
+- **全量回归**：`cargo test --workspace` 与 `cargo clippy --workspace --all-targets`（默认成员仅为主包 `nekos`，完整回归必须带 `--workspace`）。
+- **关键契约守卫测试**：
+  - [tests/projection_matrix.rs](../../tests/projection_matrix.rs)：单点守卫 Writer / Review / Repetition / Options 等全部下游对世界与提案字段的“应见 / 禁见”边界。
+  - [tests/repo_hygiene.rs](../../tests/repo_hygiene.rs)：校验全仓文档相对链接有效性、禁止链接 `worklog/`、证据库对齐及目录命名卫生。
+  - [test-fakes/](../../test-fakes)：离线假 CLI 对端（`FakeCliFixture`），用于确定性测试并发、取消、隔离与协议错误。
+- **离线诊断工具**：
+  - `cargo run -p nekos-tools --bin db_audit -- --db <path> --turn-inputs`：只读审计真实存档的缓存命中、输入膨胀、字段视野与 CLI 版本漂移。
+  - `cargo run -p nekos-tools --bin evidence -- check`：校验人物指南证据库与原作摘录一致性。
+
+下一步：改动前务必核对[核心不变量总表](invariants.md)与[开发规则与设计变更](development.md)。

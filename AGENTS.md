@@ -2,15 +2,16 @@
 
 ## Documentation and worklog
 
-- `docs/` maintains architectural boundaries, invariants, design rationale, and operational contracts. Start at [docs/README.md](docs/README.md).
+- `docs/` separates user guides (`docs/user/`) from developer documentation (`docs/dev/`). Start at [docs/README.md](docs/README.md); for a full system map and core invariants, read [system overview](docs/dev/overview.md) and [core invariants](docs/dev/invariants.md).
 - Follow the single-source-of-truth granularity rule: do **not** duplicate exact TOML fields, contract version numbers, Rust struct/typestate inventories, CLI flag lists, or per-version migration changelogs into Markdown—link to the authoritative source files, tracked `*.toml`, `--help`, or `storage-migrate/`.
+- Keep `docs/user/` free of internal Rust types/paths and repo-only relative links so it stays self-contained when bundled into release archives.
 - `worklog/` is local and ignored by Git. Put session notes, experiments, raw model outputs, measurements, and unadopted proposals there (e.g. `worklog/2026-10-20-topic/`). Maintained docs must stand on their own without `worklog/` or `/tmp`.
-- Update affected docs in the same change as contract, behavior, or boundary changes. Keep one authoritative place per topic; slim implemented `decisions/` proposals down to pure decision records (rationale, evidence, rejected alternatives, open exceptions/acceptance items).
+- Update affected docs in the same change as contract, behavior, or boundary changes. Keep one authoritative place per topic; slim implemented `docs/dev/decisions/` proposals down to pure decision records (rationale, evidence, rejected alternatives, open exceptions/acceptance items).
 - Keep reusable fixtures in test/tool directories and stable source evidence in `docs/reference/characterization-evidence.json` (maintained via `cargo run -p nekos-tools --bin evidence`). Strip temporary experiment prefixes before promoting catalogs or scenes into tracked directories.
 
 ## Development, design boundaries, and approval gates
 
-Read [development rules](docs/development.md) and [runtime & configuration architecture](docs/architecture/runtime.md) before changing code. Key non-negotiable rules:
+Read [system overview](docs/dev/overview.md), [core invariants](docs/dev/invariants.md), [development rules](docs/dev/development.md), and [runtime & configuration architecture](docs/dev/architecture/runtime.md) before changing code. Key non-negotiable rules:
 
 - **Workspace-wide completion**: finish contract, helper, or naming changes across `src/`, `tools/`, `tests/`, `prompts/`, `scenes/`, and `docs/` in the same change; reuse owner helpers and remove dead wrappers/callers.
 - **Architectural boundaries**: workflow owns scheduling, concurrency, timeouts, revision budget, and commit policy; components own domain contracts and persistence encoding; `inference` and `storage` stay business-neutral. Represent branching semantics explicitly—never parse prompts or diagnostic labels.

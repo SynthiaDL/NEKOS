@@ -47,7 +47,7 @@ Vol2 既有 QA 抽查：V2P001、007、009、024、029、043。Vol3 既有 QA �
 
 | 文件 | SHA256 |
 | --- | --- |
-| [docs/authoring/characters.md](../docs/authoring/characters.md) | `50525fb4cc49f625a6b0eca9cabf9bc1ba2f40758adeed10d34cc6a8ec89f2e0` |
+| [docs/dev/authoring/characters.md](../docs/dev/authoring/characters.md) | `50525fb4cc49f625a6b0eca9cabf9bc1ba2f40758adeed10d34cc6a8ec89f2e0` |
 | [prompts/nekopara-shared-sequence-guide.md](../prompts/nekopara-shared-sequence-guide.md) | `80e2ce26dbbb3eaf09d97cc37e8f0c09a46ea79acbcb663e33dc4e57fbc04990` |
 | [prompts/drama-facets.json](../prompts/drama-facets.json) | `24d2f5b01ad44749e63229e963f62b299cf5c6dcbf440ef26b8aad0334e9332b` |
 | [prompts/drama-characterizations.json](../prompts/drama-characterizations.json) | `86508c32b9356cdbc5f3945d2fb1c8443a7e5b9b2fb5ba1ed7eefbe1816bb535` |
