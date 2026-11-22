@@ -21,9 +21,9 @@ pub struct OptionSetData {
     pub options: Vec<SuggestedOption>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OptionsChecked {
-    _private: (),
+    player: String,
 }
 
 /// Advisory option set with typestate tracking player-agency and formatting validation.
@@ -160,7 +160,9 @@ impl OptionSet {
 
         Ok(OptionSet {
             data: self.data,
-            _state: OptionsChecked { _private: () },
+            _state: OptionsChecked {
+                player: player.to_owned(),
+            },
         })
     }
 }
@@ -180,6 +182,10 @@ impl std::ops::Deref for OptionSet<OptionsChecked> {
 }
 
 impl OptionSet<OptionsChecked> {
+    pub(super) fn player(&self) -> &str {
+        &self._state.player
+    }
+
     pub fn into_options(self) -> Vec<SuggestedOption> {
         self.data.options
     }

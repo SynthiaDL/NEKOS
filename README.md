@@ -10,7 +10,7 @@
 
 - **[快速开始（5 分钟跑通）](docs/user/quickstart.md)**：选择 API Key 或命令行订阅工具，启动第一场故事
 - **[日常游玩手册](docs/user/playing.md)**：写台词与动作、`:options` 灵感建议、`:fork` 时光分叉与 `:export` 导出
-- **[进阶配置与取舍](docs/user/configuration.md)**：后端选型、28 个功能槽位的分层搭配、质量/速度/成本与节奏调参
+- **[进阶配置与取舍](docs/user/configuration.md)**：后端选型、各功能槽位的分层搭配、质量/速度/成本与节奏调参
 - **[自定义场景与设定](docs/user/custom-scenes.md)**：编写新场景文件、替换角色名单与人物指南
 - **[存档维护与排错](docs/user/maintenance.md)**：备份存档、显式升级旧版数据库与常见报错处理
 

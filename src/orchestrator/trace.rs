@@ -4,6 +4,44 @@ use nekos_contracts::{Usage, persistence::GenerationStage};
 use nekos_inference::types::{ModelMetrics, ModelOutput};
 use nekos_storage::Storage;
 
+pub(super) struct BaseSyncTrace(pub(super) Storage);
+
+impl nekos_inference::BaseSyncRecorder for BaseSyncTrace {
+    fn record<'a>(
+        &'a self,
+        base: &'a nekos_inference::BackendConversation,
+        output: &'a ModelOutput<serde_json::Value, String>,
+    ) -> nekos_inference::BackendFuture<'a, ()> {
+        Box::pin(async move {
+            let metrics = &output.metrics;
+            self.0
+                .record_completed_prewarm(
+                    base.authority.session_id.clone(),
+                    base.authority.parent_turn_id.clone(),
+                    base.authority.request_id.clone(),
+                    GenerationStage {
+                        attempt_id: base.invocation_id.clone(),
+                        stage_index: 0,
+                        stage: "ephemeral_base_sync".into(),
+                        backend: base.backend.clone(),
+                        model: base.model.clone(),
+                        input: output.input.clone(),
+                        output: serde_json::to_string(&output.value)?,
+                        usage: output.usage.clone(),
+                        duration_ms: metrics.duration_ms,
+                        request_attempts: metrics.request_attempts,
+                        retry_wait_ms: metrics.retry_wait_ms,
+                        cli_version: metrics.cli_version.clone(),
+                        instructions_bytes: metrics.instructions_bytes,
+                        session_reused: metrics.session_reused,
+                    },
+                )
+                .await?;
+            Ok(())
+        })
+    }
+}
+
 pub(super) struct AttemptTrace<'a> {
     storage: &'a Storage,
     attempt_id: &'a str,
@@ -196,6 +234,66 @@ mod tests {
             input: None,
             context: (),
         }
+    }
+
+    #[tokio::test]
+    async fn base_sync_usage_is_recorded_in_a_completed_read_only_attempt() {
+        use nekos_inference::{
+            Authority, BackendConversation, BaseSyncRecorder, ConversationState,
+        };
+
+        let storage = Storage::open_in_memory().await.unwrap();
+        let session = sessions::create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+            .await
+            .unwrap();
+        let base = BackendConversation {
+            owner_id: "runtime".into(),
+            key: "base-key".into(),
+            backend: "codex-app-server".into(),
+            model: "fixture".into(),
+            authority: Authority {
+                session_id: session.id.clone(),
+                lane: "base".into(),
+                context_revision: 0,
+                parent_turn_id: None,
+                attempt_id: None,
+                request_id: "request".into(),
+                committed_turn_ids: vec![],
+            },
+            invocation_id: "sync".into(),
+            fingerprint: "fp".into(),
+            backend_identity: "id".into(),
+            handle: None,
+            state: ConversationState::InFlight,
+            history_count: 0,
+            history_digest: String::new(),
+            calls: 0,
+            seed_chars: 10,
+            cold_input_tokens: 0,
+            last_input_tokens: 0,
+            growth_tokens: 0,
+        };
+        let mut output = model_output().with_context("base-thread".to_owned());
+        output.input = Some("delta".into());
+        super::BaseSyncTrace(storage.clone())
+            .record(&base, &output)
+            .await
+            .unwrap();
+        let attempt = storage.get_attempt("sync").await.unwrap().unwrap();
+        assert_eq!(
+            attempt.kind,
+            nekos_contracts::persistence::AttemptKind::Prewarm
+        );
+        assert_eq!(
+            attempt.status,
+            nekos_contracts::persistence::AttemptStatus::Completed
+        );
+        assert_eq!(attempt.request_id, "request");
+        let stages = storage.stages("sync").await.unwrap();
+        assert_eq!(stages.len(), 1);
+        assert_eq!(stages[0].usage, output.usage);
+        assert_eq!(stages[0].input, output.input);
+        assert_eq!(stages[0].cli_version, output.metrics.cli_version);
     }
 
     #[tokio::test]

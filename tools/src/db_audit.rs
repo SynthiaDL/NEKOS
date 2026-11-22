@@ -12,7 +12,7 @@ use std::path::Path;
 use time::{Date, OffsetDateTime, format_description, format_description::well_known::Rfc3339};
 
 const AUDIT_COLUMNS: [&str; 3] = ["cli_version", "instructions_bytes", "session_reused"];
-const STUCK_CONVERSATION_STATES: [&str; 3] = ["stale", "in_flight", "pending"];
+const UNSETTLED_CONVERSATION_STATES: [&str; 2] = ["in_flight", "pending"];
 const BILLING_SPIKE_MIN_RATIO: u64 = 3;
 const BILLING_SPIKE_MIN_DELTA: u64 = 20_000;
 const CACHE_RATIO_PREV_MIN: f64 = 0.4;
@@ -202,6 +202,7 @@ struct ConversationRow {
     state: String,
     attempt_id: Option<String>,
     updated_at: i64,
+    attempt_status: Option<String>,
 }
 
 /// Parse a `--since` timestamp argument as Unix seconds, RFC3339, or `YYYY-MM-DD` (UTC midnight).
@@ -262,7 +263,7 @@ pub fn audit_database(db_path: &Path, filters: &AuditFilters) -> Result<AuditRep
         load_stages(&conn, &stage_columns, has_attempts_table, filters)?
     };
     let conversations = if has_conversations_table {
-        load_conversations(&conn, filters)?
+        load_conversations(&conn, filters, has_attempts_table)?
     } else {
         Vec::new()
     };
@@ -440,10 +441,16 @@ fn load_stages(
 fn load_conversations(
     conn: &Connection,
     filters: &AuditFilters,
+    has_attempts_table: bool,
 ) -> Result<Vec<ConversationRow>, String> {
-    let mut sql = String::from(
-        "SELECT scope_key, backend, model, session_id, lane, state, attempt_id, updated_at \
-         FROM backend_conversations",
+    let attempt_status = if has_attempts_table {
+        "(SELECT status FROM generation_attempts WHERE id = backend_conversations.attempt_id)"
+    } else {
+        "NULL"
+    };
+    let mut sql = format!(
+        "SELECT scope_key, backend, model, session_id, lane, state, attempt_id, updated_at,
+                {attempt_status} FROM backend_conversations"
     );
     let mut conditions = Vec::new();
     let mut params: Vec<Value> = Vec::new();
@@ -478,6 +485,7 @@ fn load_conversations(
                 state: row.get(5)?,
                 attempt_id: row.get(6)?,
                 updated_at: row.get(7)?,
+                attempt_status: row.get(8)?,
             })
         })
         .map_err(|err| format!("执行 backend_conversations 查询失败: {err}"))?;
@@ -916,7 +924,12 @@ fn detect_session_stability_anomalies(
     }
 
     for conv in conversations {
-        if STUCK_CONVERSATION_STATES.contains(&conv.state.as_str()) {
+        if UNSETTLED_CONVERSATION_STATES.contains(&conv.state.as_str())
+            && matches!(
+                conv.attempt_status.as_deref(),
+                Some("completed" | "duplicate" | "cancelled" | "failed")
+            )
+        {
             anomalies.push(Anomaly {
                 kind: AnomalyKind::ConversationStuckState,
                 detector: DetectorCategory::SessionStability,
@@ -1258,7 +1271,7 @@ pub fn profile_turn_inputs(
         let mut sql = String::from(
             "SELECT ga.id, ga.session_id, t.turn_sequence
              FROM generation_attempts ga
-             LEFT JOIN turns t ON t.id = ga.linked_turn_id
+             JOIN turns t ON t.id = ga.linked_turn_id
              WHERE ga.kind = 'turn' AND ga.status = 'completed'",
         );
         let mut params: Vec<Value> = Vec::new();
@@ -1270,7 +1283,11 @@ pub fn profile_turn_inputs(
             sql.push_str(" AND t.turn_sequence = ?");
             params.push(Value::Integer(turn));
         }
-        sql.push_str(" ORDER BY ga.created_at DESC LIMIT 1");
+        sql.push_str(if query.session.is_some() {
+            " ORDER BY t.turn_sequence DESC, ga.created_at DESC, ga.id DESC LIMIT 1"
+        } else {
+            " ORDER BY ga.created_at DESC, t.turn_sequence DESC, ga.id DESC LIMIT 1"
+        });
         conn.query_row(&sql, rusqlite::params_from_iter(params), |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
@@ -1286,7 +1303,7 @@ pub fn profile_turn_inputs(
             sql.push_str(" AND ga.session_id = ?");
             params.push(Value::Text(session.clone()));
         }
-        sql.push_str(" ORDER BY ga.created_at DESC LIMIT 1");
+        sql.push_str(" ORDER BY ga.created_at DESC, ga.id DESC LIMIT 1");
         let (aid, sid): (String, String) = conn
             .query_row(&sql, rusqlite::params_from_iter(params), |row| {
                 Ok((row.get(0)?, row.get(1)?))

@@ -17,7 +17,7 @@
 
 所有 CLI 后端子进程由 `inference` 统一构造，核心隔离契约：
 
-- **环境清空与目录隔离**：启动前清空继承环境，仅注入受管的专属 `HOME`、`XDG`、`TMPDIR`、显式 `PATH` 与平台最小 OS 白名单，不读取用户个人配置、项目 `AGENTS.md`/`CLAUDE.md` 或外部代理环境变量；工作目录与 profile 目录均须位于仓库外且互不重叠，禁止符号链接/重解析点逃逸。
+- **环境清空与目录隔离**：启动前清空继承环境，仅注入受管的专属 `HOME`、`XDG`、`TMPDIR`、显式 `PATH` 与平台最小 OS 白名单，不读取用户个人配置、项目 `AGENTS.md`/`CLAUDE.md` 或外部代理环境变量；工作目录须位于仓库外（祖先不得含 Git 仓库或个人/项目 CLI 配置），与同后端 profile 目录互不重叠，跨后端 profile 目录亦互不重叠，禁止符号链接/重解析点逃逸。
 - **进程树隔离**：Unix 使用独立进程组（`process_group(0)`）；Windows 通过独立 crate [nekos-windows-isolation](../../../windows-isolation) 封装 Win32 Job Object（`KILL_ON_JOB_CLOSE` + `TerminateJobObject`、`CREATE_NEW_PROCESS_GROUP`、非交互加 `CREATE_NO_WINDOW`）与受保护 NTFS DACL，防止 `Ctrl+C` 误杀共享常驻进程或遗留孤儿进程树（核心 crate 维持 `unsafe_code = "forbid"`；Windows 真实 CLI 隔离待实测）。
 - **协议严格失败**：意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 均直接失败，不静默降级或替换模型。
 
@@ -27,7 +27,7 @@
 
 - **为何用轻量 `turn/start` ACK 同步，而非 `thread/inject_items`**：在 `codex-cli 0.171.0`（`gpt-6.1-sol`）133k+ 长历史实测中，`thread/inject_items` 注入的历史在 fork 尾部更换专项指令时历史缓存命中率为 **0%**；而通过常规 `turn/start` 轻量 ACK（`effort = "low"`）增量同步 `base thread` 后，同轮不同专项 fork 与跨轮 `+1 turn` 均稳定达到 **97%–99.8%** 历史缓存命中，且不向 `base thread` 污染审校结论或旧初稿。
 - **为何按 `outputSchema` 分组维护独立基线**：上游切换 `outputSchema` 会打断前缀缓存，但非连续性审校与连续性审校拥有不同的业务输出契约（是否暴露 `elapsed_minutes`）。将 schema 指纹纳入基线键既守住业务边界，又让同 schema 任务（如 `AuditWire` 家族含 `verification` 的语义映射；`ContinuityAuditWire` 家族）自动共享热基线。
-- **并发、取消与预热**：单条基线从同步到获取 fork 子线程 ID 全程持独占锁，子线程开始推理前释放锁；单次 fork 失败/取消不污染已提交基线，基线同步中途取消会先收尾归档再标 `Stale`。回合提交后可后台预热去重后的基线，使下轮初稿落地后直接 fork。
+- **并发、取消与预热**：单条基线从同步到获取 fork 子线程 ID 全程持独占锁，子线程开始推理前释放锁；单次 fork 失败/取消不污染已提交基线，基线同步中途取消会先收尾归档再标 `Stale`。回合提交后可后台预热去重后的基线，使下轮初稿落地后直接 fork。每次成功同步基线的模型用量单独记入只读预热尝试，包括前台首次创建和增量同步。复用同一基线的审校只记录各自的 fork 调用。
 
 ## 各后端关键协议约定
 

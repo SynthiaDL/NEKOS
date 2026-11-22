@@ -155,7 +155,7 @@ pub(crate) fn sample_wish_seed(
     let mut targets: Vec<Option<Counterpart>> = config
         .characters()
         .iter()
-        .filter(|actor| *actor != &owner)
+        .filter(|actor| *actor != &owner && actor.as_str() != player)
         .cloned()
         .map(|actor| Some(Counterpart::Npc(actor)))
         .collect();
@@ -207,6 +207,33 @@ mod tests {
     use super::super::events::{CharacterWish, WishStatus};
     use super::super::tests::intervention_fixture;
     use super::*;
+
+    #[test]
+    fn roster_player_appears_only_when_the_policy_includes_the_player() {
+        for include_player in [false, true] {
+            let (mut config, _, actors) = intervention_fixture();
+            config
+                .facets_mut()
+                .iter_mut()
+                .for_each(|f| f.wish_eligible = true);
+            config.event_designer_mut().wish.partner_selection =
+                super::super::WishPartnerSelectionConfig::Uniform {
+                    include_player,
+                    allow_solo: true,
+                };
+            let checked = config.check(&actors).unwrap();
+            let (_, trace) =
+                sample_wish_seed(&checked, &DramaState::default(), "a", "seed", 1).unwrap();
+            assert_eq!(
+                trace
+                    .partners
+                    .iter()
+                    .filter(|p| p.as_deref() == Some("a"))
+                    .count(),
+                usize::from(include_player)
+            );
+        }
+    }
 
     #[test]
     fn sample_wish_seed_excludes_dormant_owners_and_uses_independent_partner_policy() {

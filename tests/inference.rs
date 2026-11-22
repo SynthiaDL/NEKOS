@@ -1075,7 +1075,7 @@ impl Backend for ForkBackend {
         handle: Option<&'a str>,
         delta_text: &'a str,
         events: &'a dyn SessionEvents,
-    ) -> BackendFuture<'a, String> {
+    ) -> BackendFuture<'a, ModelOutput<Value, String>> {
         let schema_key = request.request().schema.to_string();
         Box::pin(async move {
             let id = match handle {
@@ -1100,7 +1100,17 @@ impl Backend for ForkBackend {
                 self.syncing.notify_one();
                 std::future::pending::<()>().await;
             }
-            Ok(id)
+            Ok(ModelOutput {
+                value: json!({}),
+                usage: Usage {
+                    input_tokens: 10,
+                    total_tokens: 10,
+                    ..Usage::ZERO
+                },
+                metrics: ModelMetrics::default(),
+                input: Some(delta_text.into()),
+                context: id,
+            })
         })
     }
     fn create_ephemeral_fork<'a>(
@@ -1157,6 +1167,22 @@ impl Backend for ForkBackend {
     }
 }
 
+#[derive(Default)]
+struct SyncUsage(Mutex<Vec<Usage>>);
+
+impl nekos_inference::BaseSyncRecorder for SyncUsage {
+    fn record<'a>(
+        &'a self,
+        _: &'a nekos_inference::BackendConversation,
+        output: &'a ModelOutput<Value, String>,
+    ) -> BackendFuture<'a, ()> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(output.usage.clone());
+            Ok(())
+        })
+    }
+}
+
 #[tokio::test]
 async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_incrementally() {
     let backend = Arc::new(ForkBackend::default());
@@ -1166,6 +1192,11 @@ async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_
     let rt_intr = Runtime::new(backend.clone(), storage.clone());
     let rt_cont = Runtime::new(backend.clone(), storage.clone());
     let rt_verify = Runtime::new(backend.clone(), storage);
+
+    let usage = Arc::new(SyncUsage::default());
+    for runtime in [&rt_prov, &rt_intr, &rt_cont, &rt_verify] {
+        runtime.register_base_sync_recorder(usage.clone());
+    }
 
     let mut c1 =
         context("sess-1", "audit:provenance_authority", "att-1").with_base_scope("review_full");
@@ -1206,6 +1237,10 @@ async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_
     c2.input = "TAIL_INTR_T2".into();
     rt_intr.execute(req_audit, &c2).await.unwrap();
     let syncs = backend.syncs.lock().unwrap();
+    assert_eq!(
+        usage.0.lock().unwrap().iter().sum::<Usage>().total_tokens,
+        30
+    );
     assert_eq!(syncs.len(), 3);
     assert_eq!(syncs[2].0.as_deref(), Some("base-1"));
     assert!(syncs[2].1.contains("TURN_2"));
@@ -1256,7 +1291,7 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
             handle: Option<&'a str>,
             delta_text: &'a str,
             events: &'a dyn SessionEvents,
-        ) -> BackendFuture<'a, String> {
+        ) -> BackendFuture<'a, ModelOutput<Value, String>> {
             Box::pin(async move {
                 let id = match handle {
                     Some(existing) => existing.to_owned(),
@@ -1271,7 +1306,17 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
                     .lock()
                     .unwrap()
                     .push((handle.map(str::to_owned), delta_text.to_owned()));
-                Ok(id)
+                Ok(ModelOutput {
+                    value: json!({}),
+                    usage: Usage {
+                        input_tokens: 10,
+                        total_tokens: 10,
+                        ..Usage::ZERO
+                    },
+                    metrics: ModelMetrics::default(),
+                    input: Some(delta_text.into()),
+                    context: id,
+                })
             })
         }
         fn create_ephemeral_fork<'a>(
@@ -1325,6 +1370,10 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
     let rt_prewarm = Runtime::new(backend.clone(), storage.clone());
     let rt_audit = Runtime::new(backend.clone(), storage);
 
+    let usage = Arc::new(SyncUsage::default());
+    rt_prewarm.register_base_sync_recorder(usage.clone());
+    rt_audit.register_base_sync_recorder(usage.clone());
+
     let mut base_ctx = context(&session.id, "audit:provenance_authority", "prewarm-1")
         .with_base_scope("review_full");
     base_ctx.fixed = vec![ModelContent::user_text("SCENE_PREFIX")];
@@ -1368,6 +1417,10 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
     audit_ctx2.input = "TAIL_T2".into();
     rt_audit.execute(request(), &audit_ctx2).await.unwrap();
     assert_eq!(backend.syncs.lock().unwrap().len(), 2);
+    assert_eq!(
+        usage.0.lock().unwrap().iter().sum::<Usage>().total_tokens,
+        20
+    );
     assert_eq!(backend.forks.lock().unwrap().len(), 2);
 }
 

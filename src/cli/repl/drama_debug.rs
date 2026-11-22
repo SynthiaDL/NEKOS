@@ -278,7 +278,6 @@ fn translated(value: &str) -> &str {
         "act_now" => "立即实行",
         "mention_ahead" => "顺势提及",
         "wish_cooldown" => "愿望冷却中",
-        "comedy_escalation_priority" => "连续回加码优先",
         "strong_activity_coupling" => "活动强耦合",
         "filtered_out_by_foreground" => "终态在场校验过滤",
         "gate_not_run" => "门控未运行",

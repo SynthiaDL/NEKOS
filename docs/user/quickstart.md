@@ -9,7 +9,7 @@ NEKOS 是一个在命令行里游玩的**多角色互动故事程序**。你只�
 ## 第一步：获取 NEKOS
 
 - **方式 1（推荐，Linux 预编译发布包）**：解压发布包后进入目录，下文命令均使用 `./run.sh` 启动。
-- **方式 2（从源码运行，Linux / Windows）**：安装 Rust 工具链后，在仓库根目录使用 `cargo run -- --config runtime.toml` 启动（下文中 `./run.sh ...` 均可等价替换为 `cargo run -- --config runtime.toml ...`）。
+- **方式 2（从源码运行，Linux / Windows）**：安装 Rust 工具链后，在仓库根目录使用 `cargo run -- --config runtime.toml` 启动（下文中 `./run.sh ...` 均可等价替换为 `cargo run -- --config runtime.toml ...`；注：Windows 下 HTTP API 后端可直接使用，CLI 后端的真实环境隔离尚待实测验收）。
 
 ---
 
@@ -24,11 +24,12 @@ NEKOS 本身不包含云端模型，需要连接你已有的 AI 服务（会产�
 1. 打开根目录的 [runtime.toml](../../runtime.toml)：
    - 将默认启用的 `[llm_backends.antigravity]` 与 `[llm_backends.codex_app_server]` 改为仅保留一行 `enabled = false`（禁用后端时不能保留其他字段）；
    - 找到你要用的服务（如 `[llm_backends.openai]`、`[llm_backends.gemini]`、`[llm_backends.deepseek]` 或 `[llm_backends.openrouter]`），取消注释并设为 `enabled = true`；
-   - 将文件下方各功能段落（`[draft]`、`[revision]`、`[audits.*]`、`[planning.*]` 等）里的 `backend`、`model` 与选项改为你启用的后端和模型（HTTP 后端支持的参数写法见[进阶配置与取舍](configuration.md#如何把多模型收束为单-api-key-配置)）。
+   - 将文件下方各功能段落（`[draft]`、`[revision]`、`[audits.*]`、`[planning.*]` 等）里的 `backend`、`model` 与选项改为你启用的后端和模型（HTTP 后端支持的参数写法见[进阶配置与取舍](configuration.md#如何把多模型收束为单-api-key配置)）；
+   - 打开 [review.toml](../../review.toml) 处理 `[[expression_tasks]]`：程序启动时会严格校验其 `writer_model` 与 `[draft].model` 一致（即使设为 `enabled = false` 也会校验）。如果你更换了写手模型，请同步移除 `review.toml` 中的 `[[expression_tasks]]` 及 `runtime.toml` 中对应的 `[expression_tasks.*]`，或将 `writer_model` 改为新模型名并按需设为 `enabled = false`。
 2. 在终端里**显式导出 API Key**（NEKOS 为了安全**不会自动读取 `.env` 文件**，变量名参考 [.env.example](../../.env.example)）：
 
 ```sh
-# Linux / macOS
+# Linux（bash / zsh）
 export OPENAI_API_KEY="你的密钥"
 ```
 
@@ -80,7 +81,7 @@ cargo run -- --config runtime.toml
 嘉祥：*推开二楼起居室的门，伸了个懒腰* 早安，大家都起来了吗？
 ```
 
-4. 等待片刻，你会看到这一轮生成的新剧情（终端底部会实时显示当前正在进行“规划 / 写作 / 审校”等进度）。
+4. 等待片刻，你会看到这一轮生成的新剧情（在交互终端里，程序会逐行打印“识别 / 选角 / 写作 / 审校”等当前进度）。
 
 5. 不知道下一句怎么接？随时让程序给你几个灵感选项，或者让角色们自己继续演：
 
@@ -91,7 +92,7 @@ cargo run -- --config runtime.toml
 :continue        # 不说话，让故事自然继续一轮
 ```
 
-6. 想结束游玩时输入 `:quit`（所有已完成的回合都会自动保存在本地数据库中，下次启动会自动回到上次的进度）。
+6. 想结束游玩时输入 `:quit`（所有已完成的回合都会自动保存在本地数据库中；下次启动会自动选中最新创建的存档，有多个存档时可随时用 `:session list` 和 `:session load` 切换）。
 
 ---
 

@@ -140,6 +140,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         review: CheckedReviewConfig,
         options: CheckedOptionsConfig,
     ) -> Self {
+        let recorder = std::sync::Arc::new(trace::BaseSyncTrace(storage.clone()));
+        for runtime in clients.runtimes() {
+            runtime.register_base_sync_recorder(recorder.clone());
+        }
         Self {
             clients,
             storage,

@@ -4,7 +4,7 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 
 | 文件 | 负责什么 |
 | --- | --- |
-| [runtime.toml](../../runtime.toml) | 数据库路径、日志级别、AI 后端连接配置、**全部 28 个功能槽位的模型分配**、返修轮数上限 |
+| [runtime.toml](../../runtime.toml) | 数据库路径、日志级别、AI 后端连接配置、**各功能槽位的模型分配**、返修轮数上限 |
 | [planning.toml](../../planning.toml) | 剧情规划：角色名单、历史窗口、活动释放曲线、选角/搭档倾向、喜剧/伏笔/环境/愿望节奏 |
 | [writing.toml](../../writing.toml) | 初稿与返修的提示词、回合提醒（台词密度等）与思考设置 |
 | [review.toml](../../review.toml) | 审校项清单（连续性、人设、来源权威、自称等）、重复修正窗口、模型专属表达控制 |
@@ -21,9 +21,9 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 | 维度 | CLI 后端（`antigravity` / `codex_app_server` / `claude_code`） | HTTP API 后端（`gemini` / `openai` / `openrouter` / `deepseek`） |
 | --- | --- | --- |
 | **计费与账号** | 走对应客户端的订阅/账号额度，适合已有订阅的重度长游玩用户 | 按 token 计费，只需一个环境变量 API Key，上手最简单 |
-| **长会话缓存效率** | **极高**。特别是 `codex_app_server` 支持 `ephemeral fork` 共享基线，100k+ 长历史多路审校缓存命中率可达 97%–99.8%；`antigravity` 支持空闲期预热写作会话 | 依赖各厂商 HTTP 缓存机制；直连无状态请求更简单，但长会话多路全量审校的输入费用更高 |
+| **长会话缓存效率** | 取决于具体工具：`codex_app_server` 支持 `ephemeral fork` 共享长历史审校基线（在已实测的长历史多路审校下可显著复用前缀缓存）；`antigravity` 支持空闲期预热写作历史会话；`claude_code` 支持常规物理会话复用 | 依赖各厂商 HTTP 缓存机制；直连无状态请求更简单，但长会话多路全量审校的输入费用通常更高 |
 | **网络与代理** | 暂不支持单独配置代理与自定义 CA | 每个后端可显式声明 `proxy = "none"` 或代理 URL，禁用环境代理隐式继承，内置根证书校验 |
-| **隔离与运维** | 需独立 `profile_dir`、`work_dir`（**必须在 Git 仓库外且祖先不含个人 CLI 配置**）、显式 `execution_path` 并单独执行 `backend auth login` | 只需导出环境变量，无本地登录态维护成本 |
+| **隔离与运维** | 需独立 `profile_dir` 与 `work_dir`（其中 `work_dir` **必须在 Git 仓库外且祖先不含个人/项目 CLI 配置**，且与同后端 `profile_dir` 互不重叠；不同后端的 `profile_dir` 亦不可重叠）、显式 `execution_path` 并单独执行 `backend auth login` | 只需导出环境变量，无本地登录态维护成本 |
 
 **几个容易踩坑的配置规则**：
 - **禁用后端**：必须只写一行 `enabled = false`，**不能**保留注释以外的其他字段。
@@ -32,14 +32,14 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 
 ---
 
-## 2. 如何给 28 个功能槽位选模型（质量 / 速度 / 成本平衡）
+## 2. 如何给各功能槽位选模型（质量 / 速度 / 成本平衡）
 
-打开 [runtime.toml](../../runtime.toml) 时，你会看到从 `[draft]` 到 `[options]` 共 28 个模型槽位。你不需要逐个死记，只需按**四个能力层级**来规划预算：
+打开 [runtime.toml](../../runtime.toml) 时，你会看到从 `[draft]` 到 `[options]` 的全部功能槽位（其中 `audits.*` 与 `expression_tasks.*` 随 [review.toml](../../review.toml) 增减）。你不需要逐个死记，只需按**四个能力层级**来规划预算：
 
 | 层级 | 包含的槽位 | 对体验的影响 | 选型建议 |
 | --- | --- | --- | --- |
-| **1. 文笔与创意核心** | `draft`、`revision`、`planning.comedy`、`planning.reactive_comedy`、`planning.comedy_escalation`、`planning.environment_design`、`planning.wish_generation`、`planning.comedy_revision` | 直接决定正文质感、角色口吻、笑点灵气与小企划的有趣程度 | **把最好的文笔模型用在这里**。其中 `wish_generation` 在空闲期后台运行，几乎不增加你等待的体感延迟。 |
-| **2. 逻辑与审校守门** | 5 项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*` | 决定时间线是否合理、是否替玩家说话、是否穿帮、是否复读 | 偏好**规则遵循强、长上下文稳定**的模型（如 `codex-app-server` + `gpt-6.1-sol`）。多路审校并发执行，用支持共享长历史基线的后端性价比最高。 |
+| **1. 文笔与创意核心** | `draft`、`revision`、`planning.comedy`、`planning.reactive_comedy`、`planning.comedy_escalation`、`planning.environment_design`、`planning.wish_generation`、`planning.comedy_revision` | 直接决定正文质感、角色口吻、笑点灵气与小企划的有趣程度 | **把最好的文笔模型用在这里**。其中 `wish_generation` 在空闲期后台运行，几乎不增加你等待的体感延迟；`comedy_revision` 仅在开启前置喜剧审校时生效。 |
+| **2. 逻辑与审校守门** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`、`planning.comedy_review`（默认关闭） | 决定时间线是否合理、是否替玩家说话、是否穿帮、是否复读 | 偏好**规则遵循强、长上下文稳定**的模型（如 `codex-app-server` + `gpt-6.1-sol`）。多路审校并发执行，用支持共享长历史基线的后端性价比最高。 |
 | **3. 世界状态识别** | `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships`、`input_constraints` | 决定系统对“谁在场、谁在忙什么、哪件事完结了”的理解准不准 | 需稳定输出结构化判断。注意其中 `persona`、`interaction`、`events`、`relationships` 会在你打字的空闲期自动预热，体感延迟很低。 |
 | **4. 轻量门控与辅助** | `planning.coupling`、`reactive_gate`、`environment_gate`、`wish_gate`、`planning.setups`、`planning.payoff`、`options` | 主要是快速判断“这轮适不适合插话/出环境/收伏笔”或生成候选选项 | **最适合换快且便宜的小模型**，能明显缩短每轮主路径等待时间且对文笔影响最小。 |
 
@@ -47,14 +47,14 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 
 如果你只想用一个服务（例如只用 OpenAI、Gemini 或 DeepSeek）：
 1. 在 `[llm_backends.*]` 中只保留该后端为 `enabled = true`，其余全部设为 `enabled = false`。
-2. 把全部 28 个槽位的 `backend` 改为该后端名称（如 `"openai"` / `"gemini"` / `"deepseek"`），再按层级挑 1–2 个型号（例如第 1、2 层用主力模型，第 3、4 层用轻量快速模型）。
-3. 注意 CLI 后端与 HTTP 后端的选项字段不同：
-   - **CLI 后端**使用 `reasoning_effort` 与 `thinking = "backend" | "enabled"`；
-   - **HTTP 后端**使用 `thinking_enabled`（布尔或按后端支持）与 `max_output_tokens`（具体可参考各后端报错提示，启动前会立刻校验）。
+2. 把各启用功能槽位的 `backend` 改为该后端名称（如 `"openai"` / `"gemini"` / `"deepseek"`），再按层级挑 1–2 个型号（例如第 1、2 层用主力模型，第 3、4 层用轻量快速模型）。
+3. 注意 CLI 后端与各 HTTP 后端在 [runtime.toml](../../runtime.toml) 槽位里支持的选项字段不同：
+   - **CLI 后端**（`antigravity` / `codex-app-server` / `claude-code`）：填写 `reasoning_effort` 与 `thinking = "backend" | "enabled"`；
+   - **HTTP 后端**（`gemini` / `openai` / `openrouter` / `deepseek`）：均填写 `thinking = "backend" | "enabled" | "disabled"` 与 `max_output_tokens`（正整数或 `"unlimited"`）；其中 `openai`、`deepseek`、`openrouter` 同样必填 `reasoning_effort`，`openrouter` 另必填 `provider`（`gemini` 不接受 `reasoning_effort`）。若漏写或写了该后端不支持的字段，启动前会立即报错定位。
 
 ### 两个重要联动提醒
 
-1. **更换 `draft` 模型与 `expression_tasks` 的关系**：[review.toml](../../review.toml) 中的 `[[expression_tasks]]`（例如默认的 `argon_expression`）带有 `writer_model = "gemini-4-argon-low"` 字段，专门用来抑制特定写手模型的口癖。如果你换了别的写手模型，该项会自动跳过或你可将其 `enabled = false`，也可以按新模型的口癖编写自己的规则集。
+1. **更换 `draft` 模型与 `expression_tasks` 的关系**：[review.toml](../../review.toml) 中声明的每一条 `[[expression_tasks]]`（例如默认的 `argon_expression`）都带有 `writer_model` 字段，**启动时会无条件校验其与 `[draft].model` 严格一致（即使设为 `enabled = false` 也会校验）**。如果你换了别的写手模型，必须同步修改 `writer_model`（并按需设为 `enabled = false`），或同时从 [review.toml](../../review.toml) 与 [runtime.toml](../../runtime.toml) 中移除该表达任务；也可以按新模型的口癖编写自己的规则集。
 2. **思考强度（`reasoning_effort` / `thinking`）取舍**：调高思考等级通常能减少审校漏报和返修次数，但会直接拉长单轮等待时间与推理 token 消耗。一般建议对审校类用 `medium`，对门控和初稿用 `low`，再根据返修率微调。
 
 ---
@@ -68,11 +68,12 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
   - 保持 `2–3`：连续性、人设与去重质量最稳，适合长篇主线。
 - **审校历史窗口 `history_window`**（[review.toml](../../review.toml)）：
   - `"full"` 能防跨几十轮的长期设定穿帮，但若不用支持共享基线的后端（如纯 HTTP API），长会话输入费用会随回合线性增长；如果预算敏感，可将非核心审校改为滑窗数字（如 `8` 或 `12`），只保留 `continuity_reality` 和 `provenance_authority` 为 `"full"`。
+  - 注意：若将原先设置了共享基线（如 `ephemeral_base_scope = "review_full"`）的审校改为滑窗数字，**必须同步把它的 `ephemeral_base_scope` 改为 `"none"`**，避免在 `codex-app-server` 下与全量审校争抢同一个共享基线而导致每轮互相失效重建。
   - 注意：`[[audits]]` 中必须**恰好保留一项** `task = "continuity"`（它负责计算本轮经过的剧情时间）。
 - **关闭单项辅助能力**（各自有显式 `enabled` 开关）：
   - `review.toml` → `[repetition].enabled`：关闭可省一次大窗口调用，但长游玩中角色互动桥段会更容易套路化；
   - `options.toml` → `enabled`：不常用 `:options` 时关闭即可（注意 `:options` 本身是按需触发的，不敲命令就不花钱）；
-  - `planning.toml` → `[drama_designer]` 下的 `facet_comedy` / `reactive_comedy` / `comedy_escalation` / `environment` / `wish` / `[relationship_characterizations]`：每一项都可以独立关闭，关闭后既不调用对应模型也不占用编排耗时。
+  - `planning.toml` → `[drama_designer.event_designer.*]` 下的 `facet_comedy` / `reactive_comedy` / `comedy_escalation` / `environment` / `wish`，以及顶层的 `[relationship_characterizations]`：每一项都可以独立设为 `enabled = false`，关闭后既不准备对应客户端、也不产生该项的模型调用耗时。
   - `drama_designer.event_designer.comedy_review_enabled`：默认 `false`（关闭前置喜剧审校，统一交由正文后的审校把关），开启会多一次额外模型调用，一般不建议开启。
 
 ---
@@ -93,4 +94,4 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
   - 喜欢场景小插曲与奇趣事件：调整 `environment` 的 `entry_probability`、`offbeat_probability` 与 `cooldown_turns`；
   - 喜欢角色自己琢磨长线小企划：调整 `wish` 的 `target_pool_size`、`surface_cooldown_turns` 与 `probability_divisor`。
 - **可复现性（`sampling_seed`）**：
-  - 默认 `"branch"` 表示每条分叉线各自有稳定的随机流（适合正常游玩）；做对比测试想复现完全相同的抽签结果时，可改为固定整数种子。
+  - 默认 `"branch"` 会绑定到根会话 ID 与已提交回合（适合正常游玩，且同一分叉点在相同输入下可复现首轮抽签）；若想在不同新会话间复现相同的 Drama 随机流，可改为任意非空**字符串**种子（例如 `"seed-1"`，注意须为字符串而非整数）。

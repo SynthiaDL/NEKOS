@@ -38,31 +38,33 @@ impl Storage {
         let usage = serde_json::to_string(&stage.usage)?;
         self.connection
             .call(move |db| {
-                db.execute(
-                    "INSERT INTO generation_stages
-                     (attempt_id, stage_index, stage, backend, model, input, output, usage_json,
-                      duration_ms, request_attempts, retry_wait_ms, cli_version,
-                      instructions_bytes, session_reused)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-                    rusqlite::params![
-                        stage.attempt_id,
-                        i64::from(stage.stage_index),
-                        stage.stage,
-                        stage.backend,
-                        stage.model,
-                        stage.input,
-                        stage.output,
-                        usage,
-                        i64::try_from(stage.duration_ms).unwrap_or(i64::MAX),
-                        i64::from(stage.request_attempts),
-                        i64::try_from(stage.retry_wait_ms).unwrap_or(i64::MAX),
-                        stage.cli_version,
-                        stage
-                            .instructions_bytes
-                            .map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX)),
-                        stage.session_reused.map(i64::from),
-                    ],
+                insert_stage(db, stage, &usage)?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Publish an already completed, standalone prewarm call and its diagnostics together.
+    pub async fn record_completed_prewarm(
+        &self,
+        session: String,
+        head: Option<String>,
+        request_id: String,
+        stage: GenerationStage,
+    ) -> Result<()> {
+        let usage = serde_json::to_string(&stage.usage)?;
+        self.connection
+            .call(move |db| {
+                let tx = db.transaction()?;
+                tx.execute(
+                    "INSERT INTO generation_attempts
+                 (id, session_id, parent_turn_id, request_id, kind, status, finished_at)
+                 VALUES (?1, ?2, ?3, ?4, 'prewarm', 'completed', unixepoch())",
+                    rusqlite::params![stage.attempt_id, session, head, request_id],
                 )?;
+                insert_stage(&tx, stage, &usage)?;
+                tx.commit()?;
                 Ok(())
             })
             .await?;
@@ -346,6 +348,39 @@ fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CheckedGenerati
     .map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
     })
+}
+
+fn insert_stage(
+    db: &rusqlite::Connection,
+    stage: GenerationStage,
+    usage: &str,
+) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO generation_stages
+         (attempt_id, stage_index, stage, backend, model, input, output, usage_json,
+          duration_ms, request_attempts, retry_wait_ms, cli_version,
+          instructions_bytes, session_reused)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        rusqlite::params![
+            stage.attempt_id,
+            i64::from(stage.stage_index),
+            stage.stage,
+            stage.backend,
+            stage.model,
+            stage.input,
+            stage.output,
+            usage,
+            i64::try_from(stage.duration_ms).unwrap_or(i64::MAX),
+            i64::from(stage.request_attempts),
+            i64::try_from(stage.retry_wait_ms).unwrap_or(i64::MAX),
+            stage.cli_version,
+            stage
+                .instructions_bytes
+                .map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX)),
+            stage.session_reused.map(i64::from),
+        ],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

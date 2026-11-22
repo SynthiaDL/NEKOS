@@ -97,14 +97,18 @@ impl StoredOptions<StoredChecked> {
         attempt_id: String,
         option_set: CheckedOptionSet,
     ) -> Result<Self> {
-        let options = option_set.into_options();
-        check_stored_metadata(&player_character, &attempt_id, options.len())?;
+        if option_set.player() != player_character.trim() {
+            return Err(Error::InvalidStoredDocument(
+                "stored player differs from the player used to check options".into(),
+            ));
+        }
+        check_stored_metadata(&player_character, &attempt_id, option_set.options.len())?;
         Ok(Self {
             data: StoredOptionsData {
                 player_character,
                 player_hint,
                 attempt_id,
-                options,
+                options: option_set.into_options(),
             },
             _state: StoredChecked { _private: () },
         })
@@ -244,6 +248,20 @@ mod tests {
         planning::persistence::planning_document, planning::state::PlanningState,
     };
     use nekos_contracts::{Usage, persistence::CommitBatch};
+
+    #[test]
+    fn stored_options_check_the_speaker_against_the_stored_player() {
+        let options = OptionSet::new(vec![SuggestedOption {
+            input: "嘉祥：好。".into(),
+            note: None,
+        }])
+        .check(1, "嘉祥")
+        .unwrap();
+        assert!(
+            CheckedStoredOptions::from_checked("香草".into(), None, "attempt".into(), options)
+                .is_err()
+        );
+    }
 
     fn sample_stored(
         player: &str,

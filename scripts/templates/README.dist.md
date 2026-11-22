@@ -32,7 +32,7 @@
      ```
 
 - **方式 B：使用 API Key（`gemini` / `openai` / `openrouter` / `deepseek`）**
-  1. 在 `runtime.toml` 中禁用不需要的 CLI 后端（仅保留 `enabled = false`），启用目标 HTTP 后端，并将各功能段落改为对应后端与模型（详见 [进阶配置与取舍](docs/user/configuration.md)）。
+  1. 在 `runtime.toml` 中禁用不需要的 CLI 后端（仅保留 `enabled = false`），启用目标 HTTP 后端，并将各功能段落改为对应后端与模型；若更换了 `[draft].model`，请同步在 `review.toml` 中更新或移除 `[[expression_tasks]]`（及 `runtime.toml` 对应段），详见 [进阶配置与取舍](docs/user/configuration.md)。
   2. 在终端导出对应 API Key（参考 `.env.example`，程序不自动读取 `.env`）。
 
 ### 2. 启动程序

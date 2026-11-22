@@ -655,8 +655,30 @@ fn detects_session_stability_anomalies() {
         );
     }
 
-    // Stuck conversations: stale, in_flight, pending (flagged) + ready (not flagged).
-    for (idx, state) in ["stale", "in_flight", "pending", "ready"].iter().enumerate() {
+    insert_attempt(&conn, "active", "sess-churn", 1_700_000_100);
+    conn.execute(
+        "UPDATE generation_attempts SET status='running' WHERE id='active'",
+        [],
+    )
+    .unwrap();
+    insert_conversation(
+        &conn,
+        &ConversationSeed {
+            scope_key: "active-pending",
+            backend: "antigravity",
+            model: "gemini-pro",
+            session_id: "sess-churn",
+            lane: "writer",
+            state: "pending",
+            attempt_id: Some("active"),
+            updated_at: 1_700_000_101,
+        },
+    );
+    // Stale is a settled invalidation, while pending and in-flight need settlement.
+    for (idx, state) in ["stale", "in_flight", "pending", "ready"]
+        .iter()
+        .enumerate()
+    {
         let scope_key = format!("scope-{state}");
         insert_conversation(
             &conn,
@@ -693,7 +715,7 @@ fn detects_session_stability_anomalies() {
             .iter()
             .filter(|a| a.kind == AnomalyKind::ConversationStuckState)
             .count(),
-        3
+        2
     );
 
     let text_out = run_db_audit(&["--db", db_arg]);
@@ -934,6 +956,12 @@ fn turn_inputs_profile_flags_bloat_and_visible_changes_asymmetry() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("turn_inputs.sqlite");
     let conn = create_v8_db(&db_path);
+    insert_attempt(&conn, "zzz-earlier", "sess-vis", 1_700_000_000);
+    conn.execute_batch(
+        "INSERT INTO turns (id, session_id, request_id, turn_sequence, user_input, end_time, usage_json, created_at)
+         VALUES ('t-9', 'sess-vis', 'req-9', 9, 'hi', '2026-09-04T19:59:00+09:00', '{}', 1700000000);
+         UPDATE generation_attempts SET linked_turn_id='t-9' WHERE id='zzz-earlier';"
+    ).unwrap();
     insert_attempt(&conn, "att-vis", "sess-vis", 1_700_000_000);
     conn.execute(
         "INSERT INTO turns (id, session_id, request_id, turn_sequence, user_input, end_time, usage_json, created_at)

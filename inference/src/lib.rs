@@ -320,7 +320,7 @@ pub trait Backend: Send + Sync {
         _handle: Option<&'a str>,
         _delta_text: &'a str,
         _events: &'a dyn SessionEvents,
-    ) -> BackendFuture<'a, String> {
+    ) -> BackendFuture<'a, ModelOutput<Value, String>> {
         Box::pin(async {
             Err(Error::UnsupportedCallOption {
                 backend: self.name().into(),
@@ -467,8 +467,18 @@ impl HistoryLaneOutcome<'_> {
     }
 }
 
+/// Receives each completed physical base synchronization, including idle prewarms.
+pub trait BaseSyncRecorder: Send + Sync {
+    fn record<'a>(
+        &'a self,
+        base: &'a BackendConversation,
+        output: &'a ModelOutput<Value, String>,
+    ) -> BackendFuture<'a, ()>;
+}
+
 #[derive(Clone)]
 pub struct Runtime {
+    base_sync_recorder: Arc<std::sync::OnceLock<Arc<dyn BaseSyncRecorder>>>,
     cleanup: TaskTracker,
     owner_id: String,
     backend: Arc<dyn Backend>,
@@ -503,6 +513,7 @@ impl Runtime {
         let policy = backend.policy();
         let identity = Self::compute_identity(backend.as_ref(), &policy);
         Self {
+            base_sync_recorder: Arc::default(),
             cleanup: TaskTracker::new(),
             owner_id: uuid::Uuid::now_v7().to_string(),
             backend,
@@ -510,6 +521,9 @@ impl Runtime {
             policy,
             identity,
         }
+    }
+    pub fn register_base_sync_recorder(&self, recorder: Arc<dyn BaseSyncRecorder>) {
+        self.base_sync_recorder.get_or_init(|| recorder);
     }
     /// Called after the workflow has stopped dispatching work and joined its producers.
     pub async fn wait_for_cleanup(&self) -> Result<()> {
@@ -1125,6 +1139,7 @@ impl Runtime {
         let interest = cancelled.clone().drop_guard();
         // The worker owns both the lease and cleanup. If the caller disappears
         // during thread/start, first collect the handle from the bounded RPC.
+        let recorder = self.base_sync_recorder.get().cloned();
         let worker = self.cleanup.spawn(async move {
             let _lease = lease;
             if cancelled.is_cancelled() {
@@ -1150,9 +1165,14 @@ impl Runtime {
                 result = backend.sync_base_thread(&request, record.handle.as_deref(), &delta, &events) => result,
             };
             let result = match result {
-                Ok(handle) => check_backend_configuration(backend.as_ref())
-                    .await
-                    .map(|()| handle),
+                Ok(output) => async {
+                    tracing::debug!(lane = %record.authority.lane, usage = ?output.usage, "base synchronization completed");
+                    if let Some(recorder) = recorder {
+                        recorder.record(&record, &output).await?;
+                    }
+                    check_backend_configuration(backend.as_ref()).await?;
+                    Ok(output.context)
+                }.await,
                 Err(error) => Err(error),
             };
             if let Ok(handle) = &result {

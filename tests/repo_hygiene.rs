@@ -664,16 +664,47 @@ fn maintained_markdown_relative_links_resolve() {
     }
 }
 
+/// Match the exact file set packaged by `scripts/package-linux-gnu.sh`.
+fn is_bundled_release_path(rel_target: &Path) -> bool {
+    const BUNDLED_FILES: &[&str] = &[
+        "runtime.toml",
+        "planning.toml",
+        "writing.toml",
+        "review.toml",
+        "options.toml",
+        ".env.example",
+        "LICENSE",
+        "scenes/README.md",
+    ];
+    if BUNDLED_FILES
+        .iter()
+        .any(|allowed| rel_target == Path::new(allowed))
+    {
+        return true;
+    }
+    if rel_target.starts_with("docs/user") || rel_target.starts_with("prompts") {
+        return true;
+    }
+    if rel_target.parent() == Some(Path::new("scenes"))
+        && rel_target.extension().and_then(|ext| ext.to_str()) == Some("toml")
+        && let Some(name) = rel_target.file_name().and_then(|name| name.to_str())
+    {
+        return name.starts_with("la-soleil-");
+    }
+    false
+}
+
 #[test]
 fn user_docs_and_dist_readme_stay_self_contained() {
     let root = repo_root();
     let canon_root = root
         .canonicalize()
         .unwrap_or_else(|error| panic!("failed to canonicalize {}: {error}", root.display()));
-    let user_markdown = sorted_files_with_extension(&root.join("docs/user"), "md");
-    assert!(!user_markdown.is_empty(), "expected docs/user/**/*.md files");
+    let mut bundled_markdown = sorted_files_with_extension(&root.join("docs/user"), "md");
+    assert!(!bundled_markdown.is_empty(), "expected docs/user/**/*.md files");
+    bundled_markdown.push(root.join("scenes/README.md"));
 
-    for md_path in user_markdown {
+    for md_path in bundled_markdown {
         let content = std::fs::read_to_string(&md_path)
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", md_path.display()));
         let parent = md_path.parent().unwrap_or(root);
@@ -689,12 +720,8 @@ fn user_docs_and_dist_readme_stay_self_contained() {
             });
             let rel_target = canon_target.strip_prefix(&canon_root).unwrap();
             assert!(
-                !rel_target.starts_with("docs/dev")
-                    && !rel_target.starts_with("src")
-                    && !rel_target.starts_with("tests")
-                    && !rel_target.starts_with("tools")
-                    && !rel_target.starts_with("storage-migrate"),
-                "{}:{line}: docs/user/ must stay self-contained for release bundles (unexpected link to {})",
+                is_bundled_release_path(rel_target),
+                "{}:{line}: bundled user documentation must only link to release-packaged files (unexpected link to {})",
                 md_path.display(),
                 rel_target.display()
             );
@@ -709,12 +736,18 @@ fn user_docs_and_dist_readme_stay_self_contained() {
         let Some(path_part) = normalize_relative_markdown_target(&raw_target) else {
             continue;
         };
-        let resolved = root.join(path_part);
+        let canon_target = root.join(path_part).canonicalize().unwrap_or_else(|error| {
+            panic!(
+                "{}:{line}: dist README link {raw_target:?} does not resolve from archive root: {error}",
+                dist_readme.display()
+            )
+        });
+        let rel_target = canon_target.strip_prefix(&canon_root).unwrap();
         assert!(
-            resolved.exists(),
-            "{}:{line}: dist README link {raw_target:?} does not exist at archive root ({})",
+            is_bundled_release_path(rel_target),
+            "{}:{line}: dist README must only link to release-packaged files (unexpected link to {})",
             dist_readme.display(),
-            resolved.display()
+            rel_target.display()
         );
     }
 }
@@ -722,8 +755,49 @@ fn user_docs_and_dist_readme_stay_self_contained() {
 #[cfg(test)]
 mod helper_tests {
     use super::{
-        extract_markdown_links, is_canonical_candidate_id, normalize_relative_markdown_target,
+        extract_markdown_links, is_bundled_release_path, is_canonical_candidate_id,
+        normalize_relative_markdown_target,
     };
+    use std::path::Path;
+
+    #[test]
+    fn bundled_release_path_allowlist_matches_packaging_boundary() {
+        for allowed in [
+            "runtime.toml",
+            "planning.toml",
+            "writing.toml",
+            "review.toml",
+            "options.toml",
+            ".env.example",
+            "LICENSE",
+            "docs/user/quickstart.md",
+            "prompts/drama-facets.json",
+            "scenes/README.md",
+            "scenes/la-soleil-friday.toml",
+        ] {
+            assert!(
+                is_bundled_release_path(Path::new(allowed)),
+                "expected bundled path to be allowed: {allowed}"
+            );
+        }
+        for rejected in [
+            "README.md",
+            "AGENTS.md",
+            "docs/README.md",
+            "docs/dev/overview.md",
+            "docs/reference/characterization-evidence.json",
+            "scenes/eval-shigure-bed-stance.toml",
+            "src/lib.rs",
+            "contracts/Cargo.toml",
+            "storage-migrate/README.md",
+            "tools/README.md",
+        ] {
+            assert!(
+                !is_bundled_release_path(Path::new(rejected)),
+                "expected repo-only path to be rejected: {rejected}"
+            );
+        }
+    }
 
     #[test]
     fn canonical_candidate_id_rejects_batch_prefixes_and_three_segments() {

@@ -245,15 +245,23 @@ pub fn next_turn_control(invoked: &Path) -> (ControlSpec, TurnControl) {
 
 fn next_counter(invoked: &Path, suffix: &str) -> usize {
     let path = sidecar_path(invoked, suffix);
-    let current = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| raw.trim().parse::<usize>().ok())
-        .unwrap_or(0);
-    let next = current + 1;
+    // Lock a stable inode across the entire read/replace, including the first call.
+    let lock = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(sidecar_path(invoked, &format!("{suffix}.lock")))
+        .expect("open fake CLI counter lock");
+    lock.lock().expect("lock fake CLI counter");
+    let current: usize = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw.trim().parse().expect("parse fake CLI counter"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => panic!("read fake CLI counter {}: {e}", path.display()),
+    };
     let pending = sidecar_path(invoked, &format!("{suffix}-{}.tmp", uuid::Uuid::now_v7()));
-    if std::fs::write(&pending, next.to_string()).is_ok() {
-        let _ = std::fs::rename(&pending, &path);
-    }
+    std::fs::write(&pending, (current + 1).to_string()).expect("write fake CLI counter");
+    std::fs::rename(&pending, &path).expect("publish fake CLI counter");
     current
 }
 
@@ -387,4 +395,32 @@ pub fn build_structured_payload(schema: &Value, turn: &TurnControl) -> Value {
         map.insert("unexpected".into(), json!(1));
     }
     value
+}
+
+#[cfg(test)]
+mod counter_tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_turns_claim_distinct_indices() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("fake");
+        let start = std::sync::Barrier::new(16);
+        let mut indices = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..16)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        next_counter(&binary, "turn-count")
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| w.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        indices.sort_unstable();
+        assert_eq!(indices, (0..16).collect::<Vec<_>>());
+    }
 }

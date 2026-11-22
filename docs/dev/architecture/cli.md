@@ -21,7 +21,7 @@
 核心交互契约：
 
 - **词法与转义**：冒号命令由 `shlex` + `clap` 解析（支持引号与反斜杠转义，不做 shell 变量/通配符展开，`-` 开头参数用 `--` 分隔）；普通文本永不做命令猜测。单 `:` 开头的玩家台词用 `::` 转义，行尾 `\` 续行，空白行忽略。
-- **标准流与非 TTY 边界**：`stdout` 仅输出命令与回合结果（`stdin` 非 TTY 时隐藏启动横幅与提示符）；`tracing` 日志、`TurnProgress` 进度、警告与错误全部输出到 `stderr`。
+- **标准流与非 TTY 边界**：`stdout` 仅输出命令与回合结果（`stdin` 非 TTY 时隐藏启动横幅与提示符）；`tracing` 日志、警告、错误与 `TurnProgress` 进度（`stderr` 为交互终端时逐行打印）全部输出到 `stderr`。
 - **短 ID 与选择器**：Session、Turn 与 Attempt 统一支持 UUIDv7 末 8 位 `short_id`，按“精确匹配 → 唯一前缀/后缀 → 歧义报错”解析；回合同时支持从 1 开始的序号与 `#N`。
 - **恢复回显与导出**：加载或分叉后回显状态头、最近 1 轮正文（0 轮显示场景标题）及当前边界建议选项。`:export` 仅读已提交历史按 parent 链导出 UTF-8 Markdown，自动建父目录，默认不覆盖已存在文件（`--force` 覆盖）。
 - **`Ctrl+C` 中断安全**：生成期首次 `Ctrl+C` 取消当前回合、清理物理会话并落盘 `AttemptStatus::Cancelled` 后返回提示符（非 TTY 则退出）；清理等待期第二次 `Ctrl+C` 立即退出；一旦进入本地 `commit_turn` 事务则完整提交不中断。
@@ -29,7 +29,7 @@
 ## 后端环境与认证子命令契约
 
 - `nekos --config <path> backend inspect <backend>`：不打开剧情数据库，输出脱敏网络/隔离策略，并在受管环境内探测 CLI `--version` 与内置已验证范围的匹配状态（未实测显示“未验证”，含例外显示“部分隔离”）。
-- `nekos --config <path> backend auth <backend> login|status|logout`：在受管环境执行上游认证（CLI 标识 `claude-code`、`codex-app-server`、`antigravity`；登录需交互终端；`shared-keyring` 下拒绝 `logout`）。认证变更会使已有客户端失效，完成后需重启 NEKOS；异常中断留下的 `authentication/pending` 状态契约见[模型后端](backends.md#认证生命周期可执行文件指纹与版本探测)。
+- `nekos --config <path> backend auth <backend> login|status|logout`：在受管环境执行上游认证（CLI 标识 `claude-code`、`codex-app-server`、`antigravity`，其中 `antigravity` 当前仅支持 `login`、不支持 `status`/`logout`；登录需交互终端；`shared-keyring` 下拒绝 `logout`）。认证变更会使已有客户端失效，完成后需重启 NEKOS；异常中断留下的 `authentication/pending` 状态契约见[模型后端](backends.md#认证生命周期可执行文件指纹与版本探测)。
 
 ## 交互代码四层边界
 

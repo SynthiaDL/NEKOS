@@ -26,7 +26,7 @@ NEKOS 将业务演进集中在 workflow、业务组件与 CLI；模型调用（`
 - 审校/终验/重复修正归 [Review](../../../src/components/review)；
 - 表达识别与频率统计归 [ExpressionTasks](../../../src/components/expression_tasks)；
 - 按需建议选项归 [Options](../../../src/components/options)；
-- 场景文件边界校验、导入与发现归 [Scenes](../../../src/components/scenes.rs)（强制校验 `initial_time` 与正文首行 `### 时间：…` 标题一致，导入为初始会话上下文）；
+- 场景文件边界校验、导入与发现归 [Scenes](../../../src/components/scenes.rs)（若正文首个非空行包含 `### 时间：…` 标题，强制校验其与 `initial_time` 一致，导入为初始会话上下文）；
 - 回合完成、世界时间单调推进校验与历史读回归 [Turns](../../../src/components/turns)；
 - 共用的回合上下文与错误类型放在 `components/context.rs` 与 `components/error.rs`。
 

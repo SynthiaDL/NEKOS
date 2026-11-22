@@ -876,12 +876,13 @@ impl crate::Backend for CodexTransport {
         handle: Option<&'a str>,
         delta_text: &'a str,
         events: &'a dyn crate::SessionEvents,
-    ) -> crate::BackendFuture<'a, String> {
+    ) -> crate::BackendFuture<'a, ModelOutput<Value, String>> {
         let request = request.request();
         Box::pin(async move {
             self.rpc.binary.check_identity()?;
             crate::backends::cli::validate_options(&request.options, "codex-app-server")?;
-            let _ = self.ensure_version_probed().await;
+            let cli_version = self.ensure_version_probed().await.version_string();
+            let started = Instant::now();
             let thread = if let Some(h) = handle {
                 self.resume_conversation(h).await?;
                 h.to_owned()
@@ -898,13 +899,26 @@ impl crate::Backend for CodexTransport {
             };
             let mut schema = request.schema.clone();
             crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
-            let _ = bounded(
+            let (value, usage, _) = bounded(
                 "base thread sync",
                 self.call_timeout(),
                 self.run_turn::<Value>(&thread, delta_text, schema, "low"),
             )
             .await?;
-            Ok(thread)
+            Ok(ModelOutput {
+                value,
+                usage,
+                metrics: ModelMetrics {
+                    duration_ms: super::elapsed_ms(started),
+                    request_attempts: 1,
+                    retry_wait_ms: 0,
+                    cli_version,
+                    instructions_bytes: Some(request.instructions.len() as u64),
+                    session_reused: Some(handle.is_some()),
+                },
+                input: Some(delta_text.to_owned()),
+                context: thread,
+            })
         })
     }
     fn create_ephemeral_fork<'a>(
