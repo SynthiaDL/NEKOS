@@ -12,7 +12,9 @@ use serde_json::Value;
 use sessions::ConversationLease;
 use std::{borrow::Cow, fmt::Write as _, future::Future, pin::Pin, sync::Arc};
 use tokio::sync::Mutex;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -275,6 +277,12 @@ impl Delivery<'_> {
 }
 
 pub trait Backend: Send + Sync {
+    fn wait_for_cleanup(&self) -> BackendFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn shutdown(&self) -> BackendFuture<'_, ()> {
+        self.wait_for_cleanup()
+    }
     fn check_configuration(&self) -> Result<()> {
         Ok(())
     }
@@ -403,14 +411,14 @@ impl SessionEvents for Events {
 struct BaseSyncEvents {
     inner: Events,
     initialized: tokio::sync::Notify,
-    interest: tokio::sync::watch::Receiver<()>,
+    interest: CancellationToken,
 }
 impl SessionEvents for BaseSyncEvents {
     fn initialized<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async move {
             self.inner.initialized(handle).await?;
             self.initialized.notify_one();
-            if self.interest.has_changed().is_err() {
+            if self.interest.is_cancelled() {
                 return Err(Error::Incomplete("base synchronization cancelled".into()));
             }
             Ok(())
@@ -461,6 +469,7 @@ impl HistoryLaneOutcome<'_> {
 
 #[derive(Clone)]
 pub struct Runtime {
+    cleanup: TaskTracker,
     owner_id: String,
     backend: Arc<dyn Backend>,
     store: Storage,
@@ -494,6 +503,7 @@ impl Runtime {
         let policy = backend.policy();
         let identity = Self::compute_identity(backend.as_ref(), &policy);
         Self {
+            cleanup: TaskTracker::new(),
             owner_id: uuid::Uuid::now_v7().to_string(),
             backend,
             store,
@@ -501,6 +511,13 @@ impl Runtime {
             identity,
         }
     }
+    /// Called after the workflow has stopped dispatching work and joined its producers.
+    pub async fn wait_for_cleanup(&self) -> Result<()> {
+        self.cleanup.close();
+        self.cleanup.wait().await;
+        self.backend.wait_for_cleanup().await
+    }
+
     pub fn backend(&self) -> &dyn Backend {
         self.backend.as_ref()
     }
@@ -636,7 +653,7 @@ impl Runtime {
         &self,
         request: StructuredRequest,
         context: &LogicalContext,
-        cancelled: watch::Receiver<()>,
+        cancelled: CancellationToken,
     ) -> Result<bool> {
         if !self.backend.supports_ephemeral_fork() || context.kind != ContextKind::Snapshot {
             return Ok(false);
@@ -670,7 +687,7 @@ impl Runtime {
         &self,
         request: StructuredRequest,
         context: &LogicalContext,
-        cancelled: watch::Receiver<()>,
+        cancelled: CancellationToken,
     ) -> Result<bool> {
         if !self.backend.supports_history_prewarm()
             || !self.backend.supports_sessions()
@@ -703,7 +720,7 @@ impl Runtime {
         &self,
         scope: &Authority,
         key: &str,
-        mut cancelled: watch::Receiver<()>,
+        cancelled: CancellationToken,
         run: impl FnOnce(Arc<ConversationLease>) -> F,
     ) -> Result<bool> {
         let mut cleanup = None;
@@ -735,7 +752,7 @@ impl Runtime {
             };
             tokio::select! {
                 biased;
-                _ = cancelled.changed() => Ok(false),
+                _ = cancelled.cancelled() => Ok(false),
                 result = bounded => result,
             }
         };
@@ -806,13 +823,7 @@ impl Runtime {
             store: reuse.then(|| self.store.clone()),
             record: Arc::new(Mutex::new(record.clone())),
         };
-        let mut cancellation = CancelGuard {
-            lease: guard,
-            backend: self.backend.clone(),
-            store: events.store.clone(),
-            record: events.record.clone(),
-            armed: true,
-        };
+        let retirement = self.own_retirement(guard, &events);
         tracing::debug!(backend=self.backend.name(),model=self.backend.model(),lane=%record.authority.lane,session=%record.authority.session_id,logical_context=%context.fingerprint(),native_action=reason,"inference context prepared");
         let delivery = crate::cache::prepare(
             &self.store,
@@ -874,19 +885,11 @@ impl Runtime {
                 };
                 self.finish_response(record, context, messages, reuse, &out)
                     .await?;
-                cancellation.armed = false;
+                retirement.keep();
                 Ok(out)
             }
             Err(e) => {
-                record = events.record.lock().await.clone();
-                record.state = ConversationState::Stale;
-                if reuse {
-                    self.save(record.clone()).await?;
-                }
-                if let Some(h) = &record.handle {
-                    let _ = self.backend.close(h).await;
-                }
-                cancellation.armed = false;
+                retirement.retire().await?;
                 Err(e)
             }
         }
@@ -1074,7 +1077,7 @@ impl Runtime {
                     let lease = lease.clone();
                     let backend = self.backend.clone();
                     let request = request.clone();
-                    tokio::spawn(async move {
+                    self.cleanup.spawn(async move {
                         let _lease = lease;
                         backend.create_ephemeral_fork(&request, &handle).await
                     })
@@ -1118,12 +1121,13 @@ impl Runtime {
         let request = request.clone();
         let count = messages.len();
         let digest = configuration_fingerprint(messages);
-        let (interest, mut cancelled) = tokio::sync::watch::channel(());
+        let cancelled = CancellationToken::new();
+        let interest = cancelled.clone().drop_guard();
         // The worker owns both the lease and cleanup. If the caller disappears
         // during thread/start, first collect the handle from the bounded RPC.
-        let worker = tokio::spawn(async move {
+        let worker = self.cleanup.spawn(async move {
             let _lease = lease;
-            if cancelled.has_changed().is_err() {
+            if cancelled.is_cancelled() {
                 return Err(Error::Incomplete("base synchronization cancelled".into()));
             }
             store.save_backend_conversation(record.clone()).await?;
@@ -1141,7 +1145,7 @@ impl Runtime {
                     if record.handle.is_none() {
                         events.initialized.notified().await;
                     }
-                    let _ = cancelled.changed().await;
+                    cancelled.cancelled().await;
                 } => Err(Error::Incomplete("base synchronization cancelled".into())),
                 result = backend.sync_base_thread(&request, record.handle.as_deref(), &delta, &events) => result,
             };
@@ -1268,13 +1272,7 @@ impl Runtime {
             store: Some(self.store.clone()),
             record: Arc::new(Mutex::new(record.clone())),
         };
-        let mut cancellation = CancelGuard {
-            lease: Some(lease),
-            store: events.store.clone(),
-            backend: self.backend.clone(),
-            record: Arc::clone(&events.record),
-            armed: true,
-        };
+        let retirement = self.own_retirement(Some(lease), &events);
         self.save(record.clone()).await?;
         let delivery = Delivery::Inline {
             messages: &messages,
@@ -1305,17 +1303,11 @@ impl Runtime {
                 record.history_count = messages.len();
                 record.history_digest = configuration_fingerprint(&messages);
                 self.save(record).await?;
-                cancellation.armed = false;
+                retirement.keep();
                 Ok(true)
             }
             Err(err) => {
-                record = events.record.lock().await.clone();
-                record.state = ConversationState::Stale;
-                self.save(record.clone()).await?;
-                if let Some(h) = &record.handle {
-                    let _ = self.backend.close(h).await;
-                }
-                cancellation.armed = false;
+                retirement.retire().await?;
                 Err(err)
             }
         }
@@ -1569,46 +1561,71 @@ async fn check_backend_configuration(backend: &dyn Backend) -> Result<()> {
     Ok(())
 }
 
-struct CancelGuard {
-    lease: Option<Arc<ConversationLease>>,
-    backend: Arc<dyn Backend>,
-    store: Option<Storage>,
-    record: Arc<Mutex<BackendConversation>>,
-    armed: bool,
+/// A reusable physical session remains leased until its owner has either
+/// observed successful completion or retired the invocation after abandonment.
+enum ConversationRetirement {
+    Stateless,
+    Native {
+        keep: oneshot::Sender<()>,
+        worker: tokio::task::JoinHandle<Result<()>>,
+    },
 }
-impl Drop for CancelGuard {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
+
+impl Runtime {
+    fn own_retirement(
+        &self,
+        lease: Option<Arc<ConversationLease>>,
+        events: &Events,
+    ) -> ConversationRetirement {
+        if !self.backend.supports_sessions() {
+            return ConversationRetirement::Stateless;
         }
         let backend = self.backend.clone();
-        let store = self.store.clone();
-        let record = self.record.clone();
-        let lease = self.lease.take();
-        if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(async move {
-                let mut r = record.lock().await.clone();
-                let _lease = lease;
-                r.state = ConversationState::Stale;
-                if let Some(s) = store
-                    && s.backend_conversation(&r.key)
-                        .await
-                        .ok()
-                        .flatten()
-                        .is_some_and(|current| current.invocation_id == r.invocation_id)
+        let store = events.store.clone();
+        let record = events.record.clone();
+        let (keep, disposition) = oneshot::channel();
+        let worker = self.cleanup.spawn(async move {
+            let _lease = lease;
+            if disposition.await.is_ok() {
+                return Ok(());
+            }
+            let mut record = record.lock().await.clone();
+            record.state = ConversationState::Stale;
+            let persisted: Result<()> = async {
+                if let Some(store) = store
+                    && store.backend_conversation(&record.key).await?
+                        .is_some_and(|current| current.invocation_id == record.invocation_id)
                 {
-                    let _ = s.save_backend_conversation(r.clone()).await;
+                    store.save_backend_conversation(record.clone()).await?;
                 }
-                if let Some(h) = r.handle {
-                    let _ = backend.close(&h).await;
-                }
-                tracing::warn!(
-                    backend = backend.name(),
-                    lane = %r.authority.lane,
-                    "cancelled native inference discarded"
-                );
-            });
+                Ok(())
+            }.await;
+            if let Err(error) = &persisted {
+                tracing::warn!(%error, lane=%record.authority.lane, "failed to persist retired conversation");
+            }
+            if let Some(handle) = record.handle
+                && let Err(error) = backend.close(&handle).await
+            {
+                tracing::warn!(%error, lane=%record.authority.lane, "failed to close retired conversation");
+            }
+            persisted
+        });
+        ConversationRetirement::Native { keep, worker }
+    }
+}
+
+impl ConversationRetirement {
+    fn keep(self) {
+        if let Self::Native { keep, .. } = self {
+            let _ = keep.send(());
         }
+    }
+    async fn retire(self) -> Result<()> {
+        if let Self::Native { keep, worker } = self {
+            drop(keep);
+            worker.await??;
+        }
+        Ok(())
     }
 }
 
@@ -1664,7 +1681,9 @@ impl Drop for SessionReuseCleanupGuard {
         let runtimes = std::mem::take(&mut self.runtimes);
         let attempt = std::mem::take(&mut self.attempt);
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let registrations: Vec<_> = runtimes.iter().map(|r| r.cleanup.token()).collect();
             rt.spawn(async move {
+                let _registrations = registrations;
                 let _owner = owner;
                 for r in runtimes {
                     if let Err(e) = r.finish_attempt(&attempt, AttemptCompletion::Aborted).await {

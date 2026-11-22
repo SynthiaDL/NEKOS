@@ -64,6 +64,47 @@ mod lifecycle {
     }
 
     #[tokio::test]
+    async fn late_start_reply_routes_early_events_and_drains_abandoned_turn() {
+        for cancel in [false, true] {
+            let evidence = tempfile::tempdir().unwrap();
+            let gate = evidence.path().join("release");
+            let started = evidence.path().join("started");
+            let control = ControlSpec {
+                evidence_dir: Some(evidence.path().to_owned()),
+                default_turn: TurnControl {
+                    start_reply_gate: Some(gate.clone()),
+                    ready_file: Some(started.clone()),
+                    response_override: Some(json!({"greeting":"hello"})),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let (_fake, client, _environment) = fixture(&control).await;
+            let mut call = client.complete(request());
+            tokio::select! {
+                result = &mut call => panic!("unexpected early result: {result:?}"),
+                () = wait_for_path(&started, true) => {}
+            }
+            if cancel {
+                drop(call);
+                let mut drained = Box::pin(client.runtime().wait_for_cleanup());
+                assert!(futures::poll!(&mut drained).is_pending());
+                std::fs::write(&gate, []).unwrap();
+                tokio::time::timeout(Duration::from_secs(5), drained).await.unwrap().unwrap();
+                let interrupt: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(evidence.path().join("interrupt.json")).unwrap()
+                ).unwrap();
+                assert_eq!(interrupt, json!({"threadId":"thread-1","turnId":"turn-1"}));
+            } else {
+                std::fs::write(&gate, []).unwrap();
+                let response = tokio::time::timeout(Duration::from_secs(5), call).await.unwrap().unwrap();
+                assert_eq!(response.value["greeting"], "hello");
+                assert_eq!(response.usage.total_tokens, 112);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn concurrent_first_calls_wait_for_the_complete_handshake() {
         let control = ControlSpec {
             init: InitControl {

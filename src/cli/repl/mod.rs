@@ -22,19 +22,22 @@ pub async fn run<
     scenes_dir: std::path::PathBuf,
 ) -> Result<std::process::ExitCode> {
     let mut workers = FuturesUnordered::new();
-    let outcome = run_loop(&runtime, player_character, scenes_dir, &mut workers).await;
+    let terminal = terminal::Terminal::new()?;
+    let mut executor = execute::Executor::new(&runtime, player_character, scenes_dir)
+        .await?
+        .with_interactive(terminal.is_interactive());
+    let outcome = run_loop(&runtime, &mut executor, terminal, &mut workers).await;
     runtime.discard_prewarm();
     while let Some(result) = workers.next().await {
         report_worker(result);
     }
+    runtime.shutdown().await;
     outcome
 }
 
-fn report_worker(result: std::result::Result<Result<()>, tokio::task::JoinError>) {
-    match result {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::warn!(%error, "prewarm worker failed"),
-        Err(error) => tracing::warn!(%error, "prewarm worker stopped"),
+fn report_worker(result: Result<(), std::sync::Arc<nekos::Error>>) {
+    if let Err(error) = result {
+        tracing::warn!(%error, "prewarm worker failed");
     }
 }
 
@@ -44,16 +47,15 @@ async fn run_loop<
     P: StructuredClient + 'static,
 >(
     runtime: &std::sync::Arc<Orchestrator<W, C, P>>,
-    player_character: &str,
-    scenes_dir: std::path::PathBuf,
-    workers: &mut FuturesUnordered<tokio::task::JoinHandle<Result<()>>>,
+    executor: &mut execute::Executor<'_, W, C, P>,
+    mut terminal: terminal::Terminal,
+    workers: &mut FuturesUnordered<nekos::orchestrator::PrewarmWorker>,
 ) -> Result<std::process::ExitCode> {
-    let mut terminal = terminal::Terminal::new()?;
-    let mut executor = execute::Executor::new(runtime, player_character, scenes_dir)
-        .await?
-        .with_interactive(terminal.is_interactive());
     let initial_echo = executor.initial_echo().await;
-    terminal::Terminal::banner(initial_echo.as_ref(), executor.initial_warning.take().as_deref())?;
+    terminal::Terminal::banner(
+        initial_echo.as_ref(),
+        executor.initial_warning.take().as_deref(),
+    )?;
     loop {
         while let Some(Some(result)) = workers.next().now_or_never() {
             report_worker(result);
@@ -123,7 +125,7 @@ async fn run_loop<
                 | command::Command::Options(_)
                 | command::Command::Choose { edit: false, .. }
         );
-        let prior_session = executor.current_session_id().map(str::to_owned);
+        let prior_owner = executor.foreground().cloned();
         let execution = if is_turn_generating {
             let show_progress = std::io::stderr().is_terminal();
             let progress = move |p: nekos::orchestrator::TurnProgress| {
@@ -149,10 +151,11 @@ async fn run_loop<
         } else {
             executor.execute(command).await
         };
-        if executor.current_session_id() != prior_session.as_deref() {
+        if executor.current_session_id() != prior_owner.as_ref().map(|owner| owner.session_id()) {
             while let Some(result) = workers.next().await {
                 report_worker(result);
             }
+            runtime.wait_for_cleanup().await;
         }
         terminal::Terminal::render(&execution)?;
         for event in &execution.events {

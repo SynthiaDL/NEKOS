@@ -91,6 +91,10 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         self
     }
 
+    pub(super) fn foreground(&self) -> Option<&std::sync::Arc<nekos_storage::SessionOwner>> {
+        self.foreground.as_ref()
+    }
+
     pub fn current_session_id(&self) -> Option<&str> {
         self.foreground.as_ref().map(|owner| owner.session_id())
     }

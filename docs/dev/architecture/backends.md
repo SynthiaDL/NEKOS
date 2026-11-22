@@ -7,7 +7,7 @@
 业务组件只向 `StructuredClient` 提交指令、输入、schema、调用选项与可选逻辑上下文（`History` 或 `Snapshot`），由后端处理协议适配、用量/指标计量与物理会话管理；后端绝不按业务角色名分派 schema。
 
 - **逻辑事实边界优先**：逻辑历史与快照由业务组件选定，后端物理会话的留存消息绝不能扩大事实权限。当配置指纹、上下文前缀或原生历史不兼容时必须重建会话；调用失败或取消后的残缺会话标为 `stale`，绝不继续复用。仅在明确确认远端会话缺失且本次输入尚未发出时允许自动重建一次，输入已发出后的不确定失败不自动重放。
-- **统一锁与取消清理**：同一物理会话键上的前台调用、预热、结算与取消清理共用进程内互斥锁（跨进程冲突由[单 session 前台锁](runtime.md#每个-session-由一个前台进程持有)排除）；显式前缀缓存的查询、续租与创建共用缓存键互斥锁。整轮 attempt 由 `SessionReuseCleanupGuard` 保护：提交完成时按 `HistoryLaneOutcome` 显式决定历史 lane 是 `Reconcile`（常规无返修回合，对齐至精简后的已提交历史以继续增量同步）还是 `Invalidate`（触发返修的回合，立即失效并关闭句柄，防止被打回的初稿残留于后续物理会话）；未正常收尾或中途取消时由 `Drop` 触发后台失效清理。
+- **统一锁与取消清理**：同一物理会话键上的前台调用、预热、结算与取消清理共用进程内互斥锁（跨进程冲突由[单 session 前台锁](runtime.md#每个-session-由一个前台进程持有)排除）；显式前缀缓存的查询、续租与创建共用缓存键互斥锁。整轮 attempt 由 `SessionReuseCleanupGuard` 保护：提交完成时按 `HistoryLaneOutcome` 显式决定历史 lane 是 `Reconcile`（常规无返修回合，对齐至精简后的已提交历史以继续增量同步）还是 `Invalidate`（触发返修的回合，立即失效并关闭句柄，防止被打回的初稿残留于后续物理会话）；原生调用期间由短命任务持有租约，调用被取消时按调用身份标记残缺会话并关闭句柄。整轮结算自身遭中断时，守卫登记补偿任务；正常离开交互循环会等待推理收尾和 Codex 子进程回收。
 - **输入上限与成本轮换**：物理会话复用前按硬输入上限（按 `(backend, model)` 定义）与基于缓存价格比的成本轮换周期判断是否重建；估算只决定复用/重建策略，永不截断权威输入。当最优复用相比直接重建的净省幅过低（<10%）时直接每轮重建。
 - **零拷贝投递与选项校验**：调用选项在执行边界转为不可变已校验 `Invocation`，各后端仅校验自身能力边界；缓存准备返回 `Inline` 或 `Cached` 投递视图，非支持显式缓存的后端遇到 `Cached` 直接拒绝。
 
@@ -33,7 +33,7 @@
 
 具体超时常量、错误变体与实现细节以 [inference/src/backends/](../../../inference/src/backends) 为准，这里仅记录影响运维与排障的特有边界：
 
-- **Codex app-server**：专属 `CODEX_HOME`（文件凭据存储），启动参数与 thread 配置均显式禁用 `skills.bundled` 防止多进程并发刷新系统技能缓存；`read_turn` 监听当前 `turnId` 的 `"error"` 通知，对不可恢复或长退避错误（限流、配额、鉴权、上下文超限等）立即失败并通过 `TurnInterruptGuard` 发送 `turn/interrupt` 中断上游等待。
+- **Codex app-server**：专属 `CODEX_HOME`（文件凭据存储），启动参数与 thread 配置均显式禁用 `skills.bundled` 防止多进程并发刷新系统技能缓存；`read_turn` 监听当前 `turnId` 的 `"error"` 通知，对不可恢复或长退避错误（限流、配额、鉴权、上下文超限等）立即失败。每个进程按请求 ID 定向投递响应，服务端请求单独处理。发送 `turn/start` 前先订阅通知，保留提前到达的正文、usage 与完成事件；订阅积压与管道关闭分别报告。开始请求可能已发出时，即使调用方离开，短命任务也会等待有时限的回复，拿到 turn ID 后向原进程发送中断。
 - **Claude Code**：基于 `stream-json` 与 `StructuredOutput`，空工具且严格 MCP；仅支持专属 profile 内的本机 `claude.ai` 登录。缺失会话诊断严格匹配精确错误文本，避免误把其他 `"not found"` 当会话丢失；计量只取当次 `result.usage`，不重复累计跨会话统计。
 - **Antigravity**：基于 `stream-json` 与精简 Agent（仅保留结构化返回工具 `finish`，禁用业务工具/subagent/MCP）；校验前仅剥离上游泄漏的顶层 `toolAction`/`toolSummary`（若 schema 未显式声明）；上下文超过内联阈值时自动转文件承载；支持空闲期对缺失/失效的 `writer_draft` 历史会话做轻量 ACK 预热；计量按 step 去重。
 - **HTTP 后端（Gemini / OpenAI / OpenRouter / DeepSeek）**：统一禁用环境代理与系统 CA，按后端显式声明直连或代理 URL 并使用内置根证书与完整 TLS 校验；超时不自动重试，其他可重试错误受各后端独立 `max_attempts` 限制；OpenRouter 按功能固定 provider，不自动回退。

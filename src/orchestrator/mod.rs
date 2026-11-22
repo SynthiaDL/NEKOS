@@ -5,14 +5,15 @@ use crate::components::planning::persistence as planning_storage;
 use crate::components::turns::persistence as turn_storage;
 mod assembly;
 pub mod config;
+use crate::config::Error as ConfigError;
 pub use assembly::{AssemblyChecked, OrchestratorAssembly};
 pub(crate) use assembly::{ExpressionClientPolicy, check_component_bindings};
-use crate::config::Error as ConfigError;
 use nekos_storage::Error as StorageError;
 mod clients;
 mod planning;
 mod prewarm;
 pub use clients::Clients;
+pub use prewarm::PrewarmWorker;
 mod trace;
 mod turn_narrative;
 use planning::PlanningPipeline;
@@ -83,10 +84,7 @@ pub struct Orchestrator<W, R, P> {
     revision_writer: CheckedWritingConfig,
     review: CheckedReviewConfig,
     options: CheckedOptionsConfig,
-    prewarm: std::sync::Mutex<prewarm::PrewarmSlot<prewarm::PrewarmedRecognitions>>,
-    wish_prewarm: std::sync::Mutex<prewarm::WishPrewarmSlot>,
-    review_base_prewarm: std::sync::Mutex<prewarm::PrewarmSlot<prewarm::NativePrewarm>>,
-    writer_prewarm: std::sync::Mutex<prewarm::PrewarmSlot<prewarm::NativePrewarm>>,
+    prewarm: prewarm::PrewarmCoordinator,
 }
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
@@ -151,10 +149,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             revision_writer,
             review,
             options,
-            prewarm: std::sync::Mutex::default(),
-            wish_prewarm: std::sync::Mutex::default(),
-            review_base_prewarm: std::sync::Mutex::default(),
-            writer_prewarm: std::sync::Mutex::default(),
+            prewarm: prewarm::PrewarmCoordinator::default(),
         }
     }
     pub fn planner_enabled(&self) -> bool {
@@ -176,19 +171,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     }
 
     pub fn discard_prewarm(&self) {
-        self.prewarm.lock().expect("prewarm mutex poisoned").take();
-        self.wish_prewarm
-            .lock()
-            .expect("wish prewarm mutex poisoned")
-            .take();
-        self.review_base_prewarm
-            .lock()
-            .expect("review base prewarm mutex poisoned")
-            .take();
-        self.writer_prewarm
-            .lock()
-            .expect("writer prewarm mutex poisoned")
-            .take();
+        self.prewarm.discard();
     }
 
     /// Run a caller-identified request; reuse its ID within the session for retries.
@@ -242,28 +225,15 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 attempt_id.clone(), session_id.to_owned(), request_id.to_owned(),
                 initial_context.session.last_turn_id.clone(), AttemptKind::Turn,
             ));
-            let prewarm = {
-                let mut cache = self.prewarm.lock().expect("prewarm mutex poisoned");
-                cache.take().filter(|entry| entry.boundary == initial_context.session.boundary())
-            };
-            let shared_lease = prewarm.as_ref().and_then(|entry| entry.lease.as_ref()?.upgrade());
-            let backend_session_reuse_lock = match shared_lease {
-                Some(lease) => Some(futures::future::Either::Left(lease)),
-                None => {
-                    let runtimes = self.inference_runtimes();
-                    let acquire = nekos_inference::lock_session_reuse(&runtimes, session_id);
-                    let lease = if let Some(rx) = cancel.as_mut() {
-                        tokio::select! {
-                            biased;
-                            _ = rx => {
-                                start_attempt().await?;
-                                self.storage.cancel_attempt(&attempt_id).await?;
-                                return Err(TurnCancelled.into());
-                            }
-                            lease = acquire => lease,
-                        }
-                    } else { acquire.await };
-                    lease.map(futures::future::Either::Right)
+            let prewarm = self.prewarm.take_recognition(&initial_context.session.boundary());
+            let backend_session_reuse_lock = match prewarm::acquire_turn_lease(
+                prewarm.as_ref(), &self.inference_runtimes(), session_id, cancel.as_mut(),
+            ).await {
+                Ok(lease) => lease,
+                Err(cancelled) => {
+                    start_attempt().await?;
+                    self.storage.cancel_attempt(&attempt_id).await?;
+                    return Err(cancelled.into());
                 }
             };
             if backend_session_reuse_lock.is_some() {
@@ -297,16 +267,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let root_session_id = self.storage.root_session_id(&context.session.id).await?;
 
             let (prewarmed, lifecycle) = prewarm.map(|entry| (entry.outputs, Some(entry.lifecycle))).unwrap_or_default();
-            let (ready_wish, wish_lifecycle) = {
-                let mut cache = self
-                    .wish_prewarm
-                    .lock()
-                    .expect("wish prewarm mutex poisoned");
-                match cache.take_ready_or_keep_pending(&context, &root_session_id) {
-                    Some((ready, lifecycle)) => (Some(ready), Some(lifecycle)),
-                    None => (None, None),
-                }
-            };
+            let (ready_wish, wish_lifecycle) = self.prewarm.take_wish(&context, &root_session_id)
+                .map(|(wish, lifecycle)| (Some(wish), Some(lifecycle))).unwrap_or_default();
             let model_future = Box::pin(self.generate_turn_models(
                 &context,
                 input,
@@ -780,6 +742,24 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
     fn inference_runtimes(&self) -> Vec<&nekos_inference::Runtime> {
         self.clients.runtimes()
+    }
+
+    /// Wait after all foreground and speculative producers have stopped.
+    pub async fn wait_for_cleanup(&self) {
+        for runtime in self.inference_runtimes() {
+            if let Err(error) = runtime.wait_for_cleanup().await {
+                tracing::warn!(%error, "backend cleanup failed");
+            }
+        }
+    }
+
+    pub async fn shutdown(&self) {
+        self.wait_for_cleanup().await;
+        for runtime in self.inference_runtimes() {
+            if let Err(error) = runtime.backend().shutdown().await {
+                tracing::warn!(%error, "backend shutdown failed");
+            }
+        }
     }
 
     pub fn storage(&self) -> &Storage {

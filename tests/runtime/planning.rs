@@ -728,7 +728,6 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
         tokio::time::timeout(std::time::Duration::from_secs(5), worker)
             .await
             .unwrap()
-            .unwrap()
             .unwrap();
         assert_eq!(fast.calls.lock().unwrap().len(), 2);
         assert_eq!(slow.calls.lock().unwrap().len(), if adopt { 2 } else { 0 });

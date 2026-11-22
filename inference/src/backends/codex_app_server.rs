@@ -2,6 +2,7 @@ use super::environment::PreparedEnvironment;
 use crate::{Error, Result};
 use nekos_contracts::Usage;
 use std::{
+    collections::HashMap,
     future::Future,
     path::PathBuf,
     process::Stdio,
@@ -75,16 +76,33 @@ fn zero_tool_config() -> Value {
     })
 }
 
+/// The reader closes the table on EOF, including for concurrent registrations.
+type Pending = std::sync::Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>;
+
+struct PendingRequest<'a> {
+    table: &'a Pending,
+    id: u64,
+}
+impl Drop for PendingRequest<'_> {
+    fn drop(&mut self) {
+        if let Some(table) = self.table.lock().expect("RPC table poisoned").as_mut() {
+            table.remove(&self.id);
+        }
+    }
+}
+
 struct Process {
     stdin: mpsc::Sender<RpcFrame>,
-    events: broadcast::Sender<Value>,
+    events: broadcast::Sender<Arc<Value>>,
+    pending: Arc<Pending>,
     child: Mutex<Option<super::environment::ManagedChild>>,
     reader: tokio::task::JoinHandle<()>,
+    tasks: tokio_util::task::TaskTracker,
 }
 
 impl Process {
     async fn is_running(&self) -> Result<bool> {
-        if self.stdin.is_closed() {
+        if self.stdin.is_closed() || self.reader.is_finished() {
             return Ok(false);
         }
         let mut child = self.child.lock().await;
@@ -105,13 +123,16 @@ impl Drop for Process {
                 tracing::warn!(%error, "app-server process cleanup failed");
             }
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                runtime.spawn(async move {
-                    match tokio::time::timeout(CLEANUP_TIMEOUT, child.wait()).await {
-                        Ok(Ok(_)) => {}
-                        Ok(Err(error)) => tracing::warn!(%error, "app-server wait failed"),
-                        Err(_) => tracing::warn!("app-server cleanup deadline elapsed"),
-                    }
-                });
+                self.tasks.spawn_on(
+                    async move {
+                        match tokio::time::timeout(CLEANUP_TIMEOUT, child.wait()).await {
+                            Ok(Ok(_)) => {}
+                            Ok(Err(error)) => tracing::warn!(%error, "app-server wait failed"),
+                            Err(_) => tracing::warn!("app-server cleanup deadline elapsed"),
+                        }
+                    },
+                    &runtime,
+                );
             }
         }
     }
@@ -122,6 +143,7 @@ pub struct CodexRpc(Arc<Rpc>);
 
 struct Rpc {
     binary: PreparedEnvironment,
+    tasks: tokio_util::task::TaskTracker,
     next_id: AtomicU64,
     process: Mutex<Option<Arc<Process>>>,
     version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
@@ -131,6 +153,7 @@ impl Rpc {
     fn new(binary: PreparedEnvironment) -> Self {
         Self {
             binary,
+            tasks: tokio_util::task::TaskTracker::new(),
             next_id: AtomicU64::new(1),
             process: Mutex::new(None),
             version: tokio::sync::OnceCell::new(),
@@ -161,6 +184,8 @@ impl Rpc {
         let stdin = frame_writer(stdin);
         let approval_stdin = stdin.clone();
         let reader_events = events.clone();
+        let pending = Arc::new(Pending::new(Some(HashMap::new())));
+        let replies = pending.clone();
         let reader = tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -182,18 +207,33 @@ impl Rpc {
                             )
                             .await;
                         }
-                        let _ = reader_events.send(value);
+                        if value.get("method").is_none() {
+                            if let Some(id) = value.get("id").and_then(Value::as_u64)
+                                && let Some(sender) = replies
+                                    .lock()
+                                    .expect("RPC table poisoned")
+                                    .as_mut()
+                                    .and_then(|table| table.remove(&id))
+                            {
+                                let _ = sender.send(value);
+                            }
+                        } else if value.get("id").is_none() {
+                            let _ = reader_events.send(Arc::new(value));
+                        }
                     }
                     Err(error) => tracing::warn!(%error, "ignored malformed app-server JSON line"),
                 }
             }
-            let _ = reader_events.send(json!({"method":"nekos/eof"}));
+            replies.lock().expect("RPC table poisoned").take();
+            let _ = reader_events.send(Arc::new(json!({"method":"nekos/eof"})));
         });
         let process = Arc::new(Process {
             stdin,
             events,
+            pending,
             child: Mutex::new(Some(child)),
             reader,
+            tasks: self.tasks.clone(),
         });
         self.request_on(&process, "initialize", json!({
             "clientInfo": {"name": "nekos", "title": "NEKOS", "version": env!("CARGO_PKG_VERSION")},
@@ -220,28 +260,31 @@ impl Rpc {
         bounded(method, limit, async {
             tracing::debug!(rpc_method = method, "Codex RPC started");
             let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-            let mut receiver = process.events.subscribe();
+            let (reply, receiver) = oneshot::channel();
+            process
+                .pending
+                .lock()
+                .expect("RPC table poisoned")
+                .as_mut()
+                .ok_or_else(|| Error::AppServer("app-server stdout closed".into()))?
+                .insert(id, reply);
+            let _registration = PendingRequest {
+                table: &process.pending,
+                id,
+            };
             write_json(
                 &process.stdin,
                 &json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}),
             )
             .await?;
-            loop {
-                let mut value = receiver
-                    .recv()
-                    .await
-                    .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
-                if value.get("method").and_then(Value::as_str) == Some("nekos/eof") {
-                    return Err(Error::AppServer("app-server stdout closed".into()));
-                }
-                if value.get("id").and_then(Value::as_u64) == Some(id) {
-                    if let Some(error) = value.get("error") {
-                        return Err(Error::AppServer(error.to_string()));
-                    }
-                    tracing::debug!(rpc_method = method, "Codex RPC completed");
-                    return Ok(value.get_mut("result").map_or(Value::Null, Value::take));
-                }
+            let mut value = receiver
+                .await
+                .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
+            if let Some(error) = value.get("error") {
+                return Err(Error::AppServer(error.to_string()));
             }
+            tracing::debug!(rpc_method = method, "Codex RPC completed");
+            Ok(value.get_mut("result").map_or(Value::Null, Value::take))
         })
         .await
     }
@@ -330,33 +373,6 @@ async fn write_json(stdin: &mpsc::Sender<RpcFrame>, value: &Value) -> Result<()>
             .map_err(|_| Error::AppServer("app-server stdin closed".into()))?
     })
     .await
-}
-
-struct TurnInterruptGuard {
-    rpc: Arc<Rpc>,
-    thread_id: String,
-    turn_id: String,
-    active: bool,
-}
-
-impl Drop for TurnInterruptGuard {
-    fn drop(&mut self) {
-        if self.active {
-            let rpc = Arc::clone(&self.rpc);
-            let thread_id = std::mem::take(&mut self.thread_id);
-            let turn_id = std::mem::take(&mut self.turn_id);
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                runtime.spawn(async move {
-                    let _ = rpc
-                        .request(
-                            "turn/interrupt",
-                            json!({"threadId": thread_id, "turnId": turn_id}),
-                        )
-                        .await;
-                });
-            }
-        }
-    }
 }
 
 pub struct CodexTransport {
@@ -537,7 +553,7 @@ impl CodexTransport {
             .ok_or_else(|| Error::AppServer("thread/fork returned no thread id".into()))
     }
 
-    pub(crate) async fn run_turn<T: DeserializeOwned>(
+    pub(crate) async fn run_turn<T: DeserializeOwned + Send + 'static>(
         &self,
         thread_id: &str,
         text: &str,
@@ -546,35 +562,44 @@ impl CodexTransport {
     ) -> Result<(T, Usage, String)> {
         let process = self.rpc.process().await?;
         let events = process.events.subscribe();
-        let result = self
-            .rpc
-            .request_on(
-                &process,
-                "turn/start",
-                json!({
-                    "threadId": thread_id, "input": [{"type":"text", "text":text}],
-                    "model": self.model, "effort": effort, "outputSchema": schema
-                }),
-            )
-            .await?;
-        let turn_id = find_string(&result, &["turn", "id"])
-            .or_else(|| find_string(&result, &["turnId"]))
-            .ok_or_else(|| Error::AppServer("turn/start returned no turn id".into()))?;
-        let mut interrupt_guard = TurnInterruptGuard {
-            rpc: Arc::clone(&self.rpc),
-            thread_id: thread_id.to_owned(),
-            turn_id: turn_id.clone(),
-            active: true,
-        };
-        let result =
-            Self::read_turn(events, thread_id, &turn_id, self.turn_timeout, USAGE_GRACE).await;
-        if result.is_ok() {
-            interrupt_guard.active = false;
-        }
+        let params = json!({
+            "threadId": thread_id, "input": [{"type":"text", "text":text}],
+            "model": self.model, "effort": effort, "outputSchema": schema
+        });
+        let thread_id = thread_id.to_owned();
+        let rpc = self.rpc.clone();
+        let limit = self.turn_timeout;
+        let abandoned = tokio_util::sync::CancellationToken::new();
+        let interest = abandoned.clone().drop_guard();
+        // Once turn/start may be on the wire, collect its bounded reply even if
+        // the caller leaves. Interrupt only on the process that owns this turn.
+        let worker = self.rpc.tasks.spawn(async move {
+            if abandoned.is_cancelled() {
+                return Err(Error::Incomplete("Codex turn cancelled before start".into()));
+            }
+            let reply = rpc.request_on(&process, "turn/start", params).await?;
+            let turn_id = find_string(&reply, &["turn", "id"])
+                .or_else(|| find_string(&reply, &["turnId"]))
+                .ok_or_else(|| Error::AppServer("turn/start returned no turn id".into()))?;
+            let result = tokio::select! {
+                biased;
+                () = abandoned.cancelled() => Err(Error::Incomplete("Codex turn cancelled".into())),
+                result = Self::read_turn(events, &thread_id, &turn_id, limit, USAGE_GRACE) => result,
+            };
+            if result.is_err()
+                && let Err(error) = rpc.request_on(&process, "turn/interrupt",
+                    json!({"threadId": thread_id, "turnId": turn_id})).await
+            {
+                tracing::warn!(%turn_id, %error, "Codex interrupt failed");
+            }
+            result
+        });
+        let result = worker.await?;
+        drop(interest);
         result
     }
     async fn read_turn<T: DeserializeOwned>(
-        mut events: broadcast::Receiver<Value>,
+        mut events: broadcast::Receiver<Arc<Value>>,
         thread_id: &str,
         turn_id: &str,
         limit: Duration,
@@ -601,7 +626,10 @@ impl CodexTransport {
                     return Err(Error::RequestTimeout(format!("Codex turn {turn_id} (completed={completed}, message={}, usage={usage_seen})",message.is_some())));
                 }
             }
-                .map_err(|_| Error::AppServer("app-server stdout closed during turn".into()))?;
+                .map_err(|error| match error {
+                    broadcast::error::RecvError::Closed => Error::AppServer("app-server stdout closed during turn".into()),
+                    broadcast::error::RecvError::Lagged(count) => Error::AppServer(format!("Codex turn {turn_id} missed {count} notifications")),
+                })?;
             let method = event.get("method").and_then(Value::as_str).unwrap_or("");
             if method == "nekos/eof" {
                 return Err(Error::AppServer(
@@ -703,6 +731,20 @@ impl CodexTransport {
 }
 
 impl crate::Backend for CodexTransport {
+    fn wait_for_cleanup(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async {
+            self.rpc.tasks.close();
+            self.rpc.tasks.wait().await;
+            Ok(())
+        })
+    }
+    fn shutdown(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async {
+            self.wait_for_cleanup().await?;
+            self.rpc.process.lock().await.take();
+            self.wait_for_cleanup().await
+        })
+    }
     fn execution_timeout(&self) -> Option<std::time::Duration> {
         Some(self.call_timeout())
     }
@@ -986,18 +1028,40 @@ mod tests {
         completed: bool,
         usage: bool,
         message: bool,
-    ) -> (broadcast::Sender<Value>, broadcast::Receiver<Value>) {
+    ) -> (
+        broadcast::Sender<std::sync::Arc<Value>>,
+        broadcast::Receiver<std::sync::Arc<Value>>,
+    ) {
         let (tx, rx) = broadcast::channel(16);
         if message {
-            tx.send(json!({"method":"item/completed","params":{"turnId":"t","item":{"type":"agentMessage","text":"{\"ok\":true}"}}})).unwrap();
+            tx.send(std::sync::Arc::new(json!({"method":"item/completed","params":{"turnId":"t","item":{"type":"agentMessage","text":"{\"ok\":true}"}}}))).unwrap();
         }
         if completed {
-            tx.send(json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}})).unwrap();
+            tx.send(std::sync::Arc::new(json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}}))).unwrap();
         }
         if usage {
-            tx.send(json!({"method":"thread/tokenUsage/updated","params":{"turnId":"t","tokenUsage":{"last":{"inputTokens":10,"outputTokens":3}}}})).unwrap();
+            tx.send(std::sync::Arc::new(json!({"method":"thread/tokenUsage/updated","params":{"turnId":"t","tokenUsage":{"last":{"inputTokens":10,"outputTokens":3}}}}))).unwrap();
         }
         (tx, rx)
+    }
+
+    #[tokio::test]
+    async fn notification_overflow_reports_loss_on_the_live_pipe() {
+        let (tx, rx) = broadcast::channel(1);
+        for _ in 0..2 {
+            tx.send(std::sync::Arc::new(json!({"method":"test"})))
+                .unwrap();
+        }
+        let error = CodexTransport::read_turn::<Value>(
+            rx,
+            "thread",
+            "t",
+            Duration::from_secs(1),
+            Duration::from_millis(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("missed 1 notifications"));
     }
 
     #[tokio::test]
@@ -1038,7 +1102,7 @@ mod tests {
     async fn unrelated_events_do_not_reset_the_deadline() {
         let (tx, rx) = event_channel(false, false, false);
         for _ in 0..8 {
-            tx.send(json!({"method":"turn/completed","params":{"turn":{"id":"other","status":"completed"}}})).unwrap();
+            tx.send(std::sync::Arc::new(json!({"method":"turn/completed","params":{"turn":{"id":"other","status":"completed"}}}))).unwrap();
         }
         assert!(matches!(
             CodexTransport::read_turn::<Value>(
@@ -1056,8 +1120,10 @@ mod tests {
     #[tokio::test]
     async fn explicit_failed_completion_is_not_accepted_as_missing_usage() {
         let (tx, rx) = event_channel(false, false, true);
-        tx.send(json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"failed"}}}))
-            .unwrap();
+        tx.send(std::sync::Arc::new(
+            json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"failed"}}}),
+        ))
+        .unwrap();
         assert!(matches!(
             CodexTransport::read_turn::<Value>(
                 rx,
@@ -1074,7 +1140,7 @@ mod tests {
     #[tokio::test]
     async fn non_retryable_error_notification_fails_fast() {
         let (tx, rx) = event_channel(false, false, false);
-        tx.send(json!({
+        tx.send(std::sync::Arc::new(json!({
             "method": "error",
             "params": {
                 "threadId": "thread",
@@ -1085,7 +1151,7 @@ mod tests {
                     "codexErrorInfo": "badRequest"
                 }
             }
-        }))
+        })))
         .unwrap();
         let err = CodexTransport::read_turn::<Value>(
             rx,
@@ -1103,7 +1169,7 @@ mod tests {
     #[tokio::test]
     async fn capacity_overload_retry_notification_fails_fast() {
         let (tx, rx) = event_channel(false, false, false);
-        tx.send(json!({
+        tx.send(std::sync::Arc::new(json!({
             "method": "error",
             "params": {
                 "threadId": "thread",
@@ -1114,7 +1180,7 @@ mod tests {
                     "codexErrorInfo": "serverOverloaded"
                 }
             }
-        }))
+        })))
         .unwrap();
         let err = CodexTransport::read_turn::<Value>(
             rx,
@@ -1132,7 +1198,7 @@ mod tests {
     #[tokio::test]
     async fn transient_retryable_error_notification_allows_completion() {
         let (tx, rx) = broadcast::channel(16);
-        tx.send(json!({
+        tx.send(std::sync::Arc::new(json!({
             "method": "error",
             "params": {
                 "threadId": "thread",
@@ -1143,14 +1209,14 @@ mod tests {
                     "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": null}}
                 }
             }
-        }))
+        })))
         .unwrap();
-        tx.send(json!({"method":"item/completed","params":{"turnId":"t","item":{"type":"agentMessage","text":"{\"ok\":true}"}}})).unwrap();
-        tx.send(
+        tx.send(std::sync::Arc::new(json!({"method":"item/completed","params":{"turnId":"t","item":{"type":"agentMessage","text":"{\"ok\":true}"}}}))).unwrap();
+        tx.send(std::sync::Arc::new(
             json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}}),
-        )
+        ))
         .unwrap();
-        tx.send(json!({"method":"thread/tokenUsage/updated","params":{"turnId":"t","tokenUsage":{"last":{"inputTokens":10,"outputTokens":3}}}})).unwrap();
+        tx.send(std::sync::Arc::new(json!({"method":"thread/tokenUsage/updated","params":{"turnId":"t","tokenUsage":{"last":{"inputTokens":10,"outputTokens":3}}}}))).unwrap();
         let (value, _, id) = CodexTransport::read_turn::<Value>(
             rx,
             "thread",

@@ -82,6 +82,8 @@ pub struct InitControl {
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TurnControl {
+    /// Hold the Codex start reply after early notifications until this file exists.
+    pub start_reply_gate: Option<PathBuf>,
     pub evidence_dir: Option<PathBuf>,
     pub ready_file: Option<PathBuf>,
     pub delay_ms: Option<u64>,

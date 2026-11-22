@@ -5,21 +5,103 @@ use crate::components::planning::prepared::{OutputOrigin, PlanningCallExecutor, 
 use crate::components::planning::{
     PlanningRequest, PlanningTask, WorldPlanningSession, persistence as planning_storage,
 };
-use futures::{StreamExt, stream::FuturesUnordered};
+use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use nekos_contracts::persistence::{AttemptKind, CheckedGenerationAttempt};
 use nekos_inference::types::StructuredClient;
 use std::sync::{Arc, Weak};
 use tokio::sync::{OwnedMutexGuard, oneshot};
+use tokio_util::sync::{CancellationToken, DropGuard};
 
-pub(super) trait HasBoundary {
+/// Both the input loop and the adopting turn can observe the same worker exit.
+pub type PrewarmWorker =
+    futures::future::Shared<futures::future::BoxFuture<'static, Result<(), Arc<crate::Error>>>>;
+
+fn spawn_worker(work: impl Future<Output = Result<()>> + Send + 'static) -> PrewarmWorker {
+    let task = tokio::spawn(work);
+    async move {
+        task.await
+            .map_err(crate::Error::from)
+            .and_then(|result| result)
+            .map_err(Arc::new)
+    }
+    .boxed()
+    .shared()
+}
+
+#[derive(Default)]
+pub(super) struct PrewarmCoordinator {
+    state: std::sync::Mutex<PrewarmState>,
+}
+
+#[derive(Default)]
+struct PrewarmState {
+    recognition: PrewarmSlot<PrewarmedRecognitions>,
+    wishes: PrewarmSlot<PrewarmedWish>,
+    review: PrewarmSlot<NativePrewarm>,
+    writer: PrewarmSlot<NativePrewarm>,
+}
+
+impl PrewarmCoordinator {
+    fn lock(&self) -> std::sync::MutexGuard<'_, PrewarmState> {
+        self.state.lock().expect("prewarm mutex poisoned")
+    }
+
+    pub(super) fn discard(&self) {
+        *self.lock() = PrewarmState::default();
+    }
+
+    pub(super) fn take_recognition(
+        &self,
+        boundary: &nekos_contracts::persistence::Boundary,
+    ) -> Option<PrewarmedRecognitions> {
+        self.lock()
+            .recognition
+            .take()
+            .filter(|entry| entry.boundary == *boundary)
+    }
+
+    pub(super) fn take_wish(
+        &self,
+        context: &crate::components::context::StoryContext,
+        root: &str,
+    ) -> Option<(ReadyWish, PrewarmLifecycle)> {
+        self.lock().wishes.take_ready_or_keep_pending(context, root)
+    }
+}
+
+trait HasBoundary {
     fn boundary(&self) -> &nekos_contracts::persistence::Boundary;
 }
 
 pub(super) struct PrewarmedRecognitions {
-    pub(super) boundary: nekos_contracts::persistence::Boundary,
+    boundary: nekos_contracts::persistence::Boundary,
     pub(super) outputs: PrewarmOutputs,
-    pub(super) lease: Option<Weak<OwnedMutexGuard<()>>>,
+    lease: Option<Weak<OwnedMutexGuard<()>>>,
     pub(super) lifecycle: PrewarmLifecycle,
+}
+
+/// Share the live recognition lease or acquire fresh exclusivity without
+/// extending the lifetime of an idle cached result.
+pub(super) async fn acquire_turn_lease(
+    recognition: Option<&PrewarmedRecognitions>,
+    runtimes: &[&nekos_inference::Runtime],
+    session: &str,
+    cancel: Option<&mut oneshot::Receiver<()>>,
+) -> Result<Option<Arc<OwnedMutexGuard<()>>>, super::TurnCancelled> {
+    if let Some(lease) = recognition.and_then(|entry| entry.lease.as_ref()?.upgrade()) {
+        return Ok(Some(lease));
+    }
+    let acquire = nekos_inference::lock_session_reuse(runtimes, session);
+    let lease = if let Some(cancel) = cancel {
+        tokio::select! {
+            biased;
+            _ = cancel => return Err(super::TurnCancelled),
+            lease = acquire => lease,
+        }
+    } else {
+        acquire.await
+    };
+    Ok(lease.map(Arc::new))
 }
 
 impl HasBoundary for PrewarmedRecognitions {
@@ -33,7 +115,7 @@ pub(super) struct ReadyWish {
     pub(super) seed_trace: crate::components::planning::drama::wish::WishSeedTrace,
 }
 
-pub(super) struct PrewarmSlot<T> {
+struct PrewarmSlot<T> {
     ticket: Option<uuid::Uuid>,
     entry: Option<T>,
 }
@@ -47,7 +129,7 @@ impl<T> Default for PrewarmSlot<T> {
     }
 }
 
-impl<T: HasBoundary> PrewarmSlot<T> {
+impl<T> PrewarmSlot<T> {
     fn reserve(&mut self) -> uuid::Uuid {
         let ticket = uuid::Uuid::now_v7();
         self.ticket = Some(ticket);
@@ -58,9 +140,15 @@ impl<T: HasBoundary> PrewarmSlot<T> {
         &mut self,
         ticket: uuid::Uuid,
         boundary: &nekos_contracts::persistence::Boundary,
-    ) -> bool {
+    ) -> bool
+    where
+        T: HasBoundary,
+    {
         if self.ticket != Some(ticket)
-            || self.entry.as_ref().is_some_and(|e| e.boundary() == boundary)
+            || self
+                .entry
+                .as_ref()
+                .is_some_and(|e| e.boundary() == boundary)
         {
             return false;
         }
@@ -68,12 +156,25 @@ impl<T: HasBoundary> PrewarmSlot<T> {
         true
     }
 
-    fn install(&mut self, ticket: uuid::Uuid, entry: T) -> bool {
+    fn start_worker(
+        &mut self,
+        ticket: uuid::Uuid,
+        work: impl Future<Output = Result<()>> + Send + 'static,
+        entry: impl FnOnce(PrewarmWorker) -> T,
+    ) -> Option<PrewarmWorker> {
+        self.install(ticket, || {
+            let worker = spawn_worker(work);
+            (entry(worker.clone()), worker)
+        })
+    }
+
+    fn install<R>(&mut self, ticket: uuid::Uuid, build: impl FnOnce() -> (T, R)) -> Option<R> {
         if self.ticket != Some(ticket) {
-            return false;
+            return None;
         }
+        let (entry, result) = build();
         self.entry = Some(entry);
-        true
+        Some(result)
     }
 
     pub(super) fn take(&mut self) -> Option<T> {
@@ -82,10 +183,10 @@ impl<T: HasBoundary> PrewarmSlot<T> {
     }
 }
 
-pub(super) struct NativePrewarm {
+struct NativePrewarm {
     boundary: nekos_contracts::persistence::Boundary,
     ticket: uuid::Uuid,
-    _interest: tokio::sync::watch::Sender<()>,
+    _interest: DropGuard,
 }
 
 impl HasBoundary for NativePrewarm {
@@ -99,28 +200,33 @@ impl PrewarmSlot<NativePrewarm> {
         &mut self,
         ticket: uuid::Uuid,
         boundary: nekos_contracts::persistence::Boundary,
-    ) -> Option<tokio::sync::watch::Receiver<()>> {
-        let (interest, cancelled) = tokio::sync::watch::channel(());
-        self.install(
-            ticket,
-            NativePrewarm {
-                boundary,
-                ticket,
-                _interest: interest,
-            },
-        )
-        .then_some(cancelled)
+    ) -> Option<CancellationToken> {
+        self.install(ticket, || {
+            let cancelled = CancellationToken::new();
+            (
+                NativePrewarm {
+                    boundary,
+                    ticket,
+                    _interest: cancelled.clone().drop_guard(),
+                },
+                cancelled,
+            )
+        })
     }
 
     fn failed(&mut self, ticket: uuid::Uuid) {
-        if self.entry.as_ref().is_some_and(|entry| entry.ticket == ticket) {
+        if self
+            .entry
+            .as_ref()
+            .is_some_and(|entry| entry.ticket == ticket)
+        {
             self.entry.take();
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct WishOrigin {
+struct WishOrigin {
     pub(super) root_session_id: String,
     pub(super) origin_head: Option<String>,
     pub(super) player_character: String,
@@ -156,7 +262,7 @@ enum WishState {
     Ready(Box<ReadyWish>),
 }
 
-pub(super) struct PrewarmedWish {
+struct PrewarmedWish {
     origin: WishOrigin,
     state: WishState,
     lifecycle: PrewarmLifecycle,
@@ -197,13 +303,7 @@ impl PrewarmedWish {
     }
 }
 
-#[derive(Default)]
-pub(super) struct WishPrewarmSlot {
-    ticket: Option<uuid::Uuid>,
-    entry: Option<PrewarmedWish>,
-}
-
-impl WishPrewarmSlot {
+impl PrewarmSlot<PrewarmedWish> {
     fn reserve_if_needed(
         &mut self,
         context: &crate::components::context::StoryContext,
@@ -217,17 +317,7 @@ impl WishPrewarmSlot {
             }
             self.entry.take();
         }
-        let ticket = uuid::Uuid::now_v7();
-        self.ticket = Some(ticket);
-        Some(ticket)
-    }
-
-    fn install(&mut self, ticket: uuid::Uuid, entry: PrewarmedWish) -> bool {
-        if self.ticket != Some(ticket) {
-            return false;
-        }
-        self.entry = Some(entry);
-        true
+        Some(self.reserve())
     }
 
     pub(super) fn take_ready_or_keep_pending(
@@ -257,23 +347,20 @@ impl WishPrewarmSlot {
             }
         }
     }
-
-    pub(super) fn take(&mut self) -> Option<PrewarmedWish> {
-        self.ticket = None;
-        self.entry.take()
-    }
 }
 
 pub(super) type PrewarmOutputs = std::collections::BTreeMap<PlanningTask, PrewarmReceiver>;
 
 pub(super) struct PrewarmLifecycle {
     conclusion: oneshot::Sender<Option<String>>,
-    finished: oneshot::Receiver<()>,
+    worker: PrewarmWorker,
 }
 impl PrewarmLifecycle {
     pub(super) async fn finish(self, turn: Option<&str>) {
         let _ = self.conclusion.send(turn.map(str::to_owned));
-        let _ = self.finished.await;
+        if let Err(error) = self.worker.await {
+            tracing::warn!(%error, "adopted prewarm worker failed to settle");
+        }
     }
 }
 
@@ -289,18 +376,17 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
     pub async fn prewarm_world_recognition(
         self: &Arc<Self>,
         session_id: &str,
-    ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+    ) -> Result<Option<PrewarmWorker>> {
         let owner = self.own_session(session_id)?;
         let Some(config) = &self.planner else {
             return Ok(None);
         };
-        let slot = || self.prewarm.lock().expect("prewarm mutex poisoned");
-        let ticket = slot().reserve();
+        let ticket = self.prewarm.lock().recognition.reserve();
         let context =
             crate::components::context::persistence::load_context(&self.storage, session_id)
                 .await?;
         let boundary = context.session.boundary();
-        if !slot().prepare(ticket, &boundary) {
+        if !self.prewarm.lock().recognition.prepare(ticket, &boundary) {
             return Ok(None);
         }
         if context.require_player().is_err() {
@@ -338,26 +424,13 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             .await
             .map(Arc::new);
         let (conclusion, adopted) = oneshot::channel::<Option<String>>();
-        let (finished, settled) = oneshot::channel();
         if self.storage.boundary(session_id).await? != boundary {
             return Ok(None);
         }
-        if !slot().install(
-            ticket,
-            PrewarmedRecognitions {
-                boundary: boundary.clone(),
-                outputs,
-                lease: lease.as_ref().map(Arc::downgrade),
-                lifecycle: PrewarmLifecycle {
-                    conclusion,
-                    finished: settled,
-                },
-            },
-        ) {
-            return Ok(None);
-        }
+        let shared_lease = lease.as_ref().map(Arc::downgrade);
+        let entry_boundary = boundary.clone();
         let runtime = self.clone();
-        Ok(Some(tokio::spawn(async move {
+        let work = async move {
             let worker_owner = owner;
             runtime
                 .storage
@@ -398,9 +471,18 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             } else {
                 storage.complete_read_only_attempt(&id).await?;
             }
-            let _ = finished.send(());
             Ok(())
-        })))
+        };
+        Ok(self
+            .prewarm
+            .lock()
+            .recognition
+            .start_worker(ticket, work, |worker| PrewarmedRecognitions {
+                boundary: entry_boundary,
+                outputs,
+                lease: shared_lease,
+                lifecycle: PrewarmLifecycle { conclusion, worker },
+            }))
     }
     async fn run_prewarm_calls(
         &self,
@@ -462,17 +544,12 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
     pub async fn prewarm_review_bases(
         self: &Arc<Self>,
         session_id: &str,
-    ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+    ) -> Result<Option<PrewarmWorker>> {
         let owner = self.own_session(session_id)?;
         use crate::components::review::requests::{
             ReviewBaseClientRef, review_base_prewarm_targets,
         };
-        let slot = || {
-            self.review_base_prewarm
-                .lock()
-                .expect("native prewarm mutex poisoned")
-        };
-        let ticket = slot().reserve();
+        let ticket = self.prewarm.lock().review.reserve();
         let context =
             crate::components::context::persistence::load_context(&self.storage, session_id)
                 .await?;
@@ -480,7 +557,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             return Ok(None);
         }
         let boundary = context.session.boundary();
-        if !slot().prepare(ticket, &boundary) {
+        if !self.prewarm.lock().review.prepare(ticket, &boundary) {
             return Ok(None);
         }
         let id = uuid::Uuid::now_v7().to_string();
@@ -516,11 +593,11 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         if jobs.is_empty() {
             return Ok(None);
         }
-        let Some(cancelled) = slot().start(ticket, boundary) else {
+        let Some(cancelled) = self.prewarm.lock().review.start(ticket, boundary) else {
             return Ok(None);
         };
         let runtime = self.clone();
-        Ok(Some(tokio::spawn(async move {
+        Ok(Some(spawn_worker(async move {
             let _owner = owner;
             let mut pending: FuturesUnordered<_> = jobs
                 .into_iter()
@@ -550,11 +627,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 }
             }
             if any_failed {
-                runtime
-                    .review_base_prewarm
-                    .lock()
-                    .expect("native prewarm mutex poisoned")
-                    .failed(ticket);
+                runtime.prewarm.lock().review.failed(ticket);
             }
             Ok(())
         })))
@@ -567,7 +640,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
     pub async fn prewarm_writer_draft(
         self: &Arc<Self>,
         session_id: &str,
-    ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+    ) -> Result<Option<PrewarmWorker>> {
         let owner = self.own_session(session_id)?;
         let Some(rt) = self.clients.draft.runtime() else {
             return Ok(None);
@@ -575,12 +648,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         if !rt.backend().supports_history_prewarm() {
             return Ok(None);
         }
-        let slot = || {
-            self.writer_prewarm
-                .lock()
-                .expect("native prewarm mutex poisoned")
-        };
-        let ticket = slot().reserve();
+        let ticket = self.prewarm.lock().writer.reserve();
         let context =
             crate::components::context::persistence::load_context(&self.storage, session_id)
                 .await?;
@@ -588,7 +656,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             return Ok(None);
         }
         let boundary = context.session.boundary();
-        if !slot().prepare(ticket, &boundary) {
+        if !self.prewarm.lock().writer.prepare(ticket, &boundary) {
             return Ok(None);
         }
         let id = uuid::Uuid::now_v7().to_string();
@@ -599,12 +667,12 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             config: &self.writer,
         };
         let (request, logical_context) = writing.prewarm_draft_request(&turn).await?;
-        let Some(cancelled) = slot().start(ticket, boundary) else {
+        let Some(cancelled) = self.prewarm.lock().writer.start(ticket, boundary) else {
             return Ok(None);
         };
         let rt = rt.clone();
         let runtime = self.clone();
-        Ok(Some(tokio::spawn(async move {
+        Ok(Some(spawn_worker(async move {
             let _owner = owner;
             match rt
                 .prewarm_history(request, &logical_context, cancelled)
@@ -614,11 +682,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(%error, "writer draft history prewarm failed");
-                    runtime
-                        .writer_prewarm
-                        .lock()
-                        .expect("native prewarm mutex poisoned")
-                        .failed(ticket);
+                    runtime.prewarm.lock().writer.failed(ticket);
                 }
             }
             Ok(())
@@ -631,7 +695,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         self: &Arc<Self>,
         session_id: &str,
         on_published: impl FnOnce(&str) + Send + 'static,
-    ) -> Result<Option<tokio::task::JoinHandle<Result<()>>>> {
+    ) -> Result<Option<PrewarmWorker>> {
         let owner = self.own_session(session_id)?;
         let Some(config) = &self.planner else {
             return Ok(None);
@@ -657,12 +721,12 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             return Ok(None);
         }
         let root = self.storage.root_session_id(session_id).await?;
-        let slot = || {
-            self.wish_prewarm
-                .lock()
-                .expect("wish prewarm mutex poisoned")
-        };
-        let Some(ticket) = slot().reserve_if_needed(&context, &root) else {
+        let Some(ticket) = self
+            .prewarm
+            .lock()
+            .wishes
+            .reserve_if_needed(&context, &root)
+        else {
             return Ok(None);
         };
         let seed = context.session.branch_sampling_key(&root);
@@ -684,26 +748,12 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let id = ticket.to_string();
         plan.request.bind(planner.context(), &id, &id)?;
         let (conclusion, mut adopted) = oneshot::channel::<Option<String>>();
-        let (finished, settled) = oneshot::channel();
         if self.storage.boundary(session_id).await? != boundary {
             return Ok(None);
         }
         let (publish, ready) = oneshot::channel();
-        if !slot().install(
-            ticket,
-            PrewarmedWish::new(
-                origin,
-                ready,
-                PrewarmLifecycle {
-                    conclusion,
-                    finished: settled,
-                },
-            ),
-        ) {
-            return Ok(None);
-        }
         let runtime = self.clone();
-        let completion = tokio::spawn(async move {
+        let work = async move {
             let worker_owner = owner;
             enum CallOutcome {
                 Aborted,
@@ -844,10 +894,15 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             } else {
                 storage.complete_read_only_attempt(&id).await?;
             }
-            let _ = finished.send(());
             Ok(())
-        });
-        Ok(Some(completion))
+        };
+        Ok(self
+            .prewarm
+            .lock()
+            .wishes
+            .start_worker(ticket, work, |worker| {
+                PrewarmedWish::new(origin, ready, PrewarmLifecycle { conclusion, worker })
+            }))
     }
 }
 
@@ -867,7 +922,7 @@ mod tests {
             lease: None,
             lifecycle: PrewarmLifecycle {
                 conclusion: oneshot::channel().0,
-                finished: oneshot::channel().1,
+                worker: futures::future::ready(Ok(())).boxed().shared(),
             },
         }
     }
@@ -883,10 +938,10 @@ mod tests {
         let new_entry = recognition_entry(2);
         let current_boundary = new_entry.boundary.clone();
         assert!(slot.prepare(new, &current_boundary));
-        assert!(slot.install(new, new_entry));
+        assert!(slot.install(new, || (new_entry, ())).is_some());
 
         assert!(!slot.prepare(old, &old_entry.boundary));
-        assert!(!slot.install(old, old_entry));
+        assert!(slot.install(old, || (old_entry, ())).is_none());
         let duplicate = slot.reserve();
         assert!(!slot.prepare(duplicate, &current_boundary));
         assert_eq!(slot.take().unwrap().boundary, current_boundary);
@@ -901,12 +956,12 @@ mod tests {
         let next = slot.reserve();
         let boundary = recognition_entry(2).boundary;
         assert!(slot.prepare(next, &boundary));
-        assert!(old.has_changed().is_err());
+        assert!(old.is_cancelled());
         let current = slot.start(next, boundary).unwrap();
         slot.failed(first);
-        assert!(matches!(current.has_changed(), Ok(false)));
+        assert!(!current.is_cancelled());
         drop(slot.take());
-        assert!(current.has_changed().is_err());
+        assert!(current.is_cancelled());
     }
 
     #[test]
@@ -916,11 +971,11 @@ mod tests {
         let prepared = recognition_entry(1);
         assert!(slot.prepare(old, &prepared.boundary));
         assert!(slot.take().is_none());
-        assert!(!slot.install(old, prepared));
+        assert!(slot.install(old, || (prepared, ())).is_none());
 
         let retry = slot.reserve();
         let prepared = recognition_entry(1);
         assert!(slot.prepare(retry, &prepared.boundary));
-        assert!(slot.install(retry, prepared));
+        assert!(slot.install(retry, || (prepared, ())).is_some());
     }
 }

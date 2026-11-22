@@ -1321,7 +1321,7 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
         .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
         .await
         .unwrap();
-    let (_interest, cancelled) = tokio::sync::watch::channel(());
+    let cancelled = tokio_util::sync::CancellationToken::new();
     let rt_prewarm = Runtime::new(backend.clone(), storage.clone());
     let rt_audit = Runtime::new(backend.clone(), storage);
 
@@ -1482,7 +1482,7 @@ async fn prewarm_history_seeds_cold_session_and_skips_already_warm_session() {
         .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
         .await
         .unwrap();
-    let (_interest, cancelled) = tokio::sync::watch::channel(());
+    let cancelled = tokio_util::sync::CancellationToken::new();
     let rt = Runtime::new(backend.clone(), storage.clone());
 
     let mut ctx = context(&session.id, "writer", "att-prewarm");
@@ -1558,7 +1558,8 @@ async fn history_prewarm_cleanup_finishes_on_discard_or_identity_change() {
         let rt = Runtime::new(backend.clone(), storage.clone());
         let mut ctx = context(&session.id, "writer", "a");
         ctx.kind = ContextKind::History;
-        let (interest, cancelled) = tokio::sync::watch::channel(());
+        let cancelled = tokio_util::sync::CancellationToken::new();
+        let interest = cancelled.clone().drop_guard();
         let worker =
             tokio::spawn(async move { rt.prewarm_history(request(), &ctx, cancelled).await });
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -1620,7 +1621,7 @@ async fn history_prewarm_excludes_live_writer_in_another_process() {
     let rt = Runtime::new(backend.clone(), storage);
     let mut ctx = context(&session.id, "writer", "prewarm");
     ctx.kind = ContextKind::History;
-    let (_interest, cancelled) = tokio::sync::watch::channel(());
+    let cancelled = tokio_util::sync::CancellationToken::new();
     let worker = tokio::spawn(async move { rt.prewarm_history(request(), &ctx, cancelled).await });
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         backend.ack_started.notified().await;
@@ -1736,7 +1737,8 @@ async fn base_prewarm_settles_cold_start_on_discard_or_identity_change() {
         backend.before_init.store(true, Ordering::SeqCst);
         let rt = Runtime::new(backend.clone(), storage.clone());
         let ctx = fork_context(&session.id);
-        let (interest, cancelled) = tokio::sync::watch::channel(());
+        let cancelled = tokio_util::sync::CancellationToken::new();
+        let interest = cancelled.clone().drop_guard();
         let mut worker = Box::pin(rt.prewarm_ephemeral_base(request(), &ctx, cancelled));
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             tokio::select! {
@@ -1778,7 +1780,7 @@ async fn queued_base_prewarm_rechecks_head_after_fork_releases_lease() {
     let backend = Arc::new(ForkBackend::default());
     let rt = Runtime::new(backend.clone(), storage.clone());
     let ctx = fork_context(&session.id);
-    let (_interest, cancelled) = tokio::sync::watch::channel(());
+    let cancelled = tokio_util::sync::CancellationToken::new();
     backend.block_fork.store(true, Ordering::SeqCst);
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let mut live = Box::pin(rt.execute(request(), &ctx));

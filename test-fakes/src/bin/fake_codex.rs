@@ -121,13 +121,16 @@ fn main() {
                 assert_strict_objects(schema);
                 next_turn += 1;
                 let turn_id = format!("turn-{next_turn}");
-                emit(&json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {"turn": {"id": turn_id}},
-                }));
-
                 let (control, turn) = next_turn_control(&invoked);
+                let reply =
+                    json!({"jsonrpc": "2.0", "id": id, "result": {"turn": {"id": turn_id}}});
+                if turn.start_reply_gate.is_some() {
+                    emit(
+                        &json!({"jsonrpc":"2.0","id":id,"method":"item/permissions/requestApproval","params":{}}),
+                    );
+                } else {
+                    emit(&reply);
+                }
                 if let Some(dir) = turn
                     .evidence_dir
                     .as_deref()
@@ -194,7 +197,24 @@ fn main() {
                     "method": "turn/completed",
                     "params": {"turn": {"id": turn_id, "status": "completed"}},
                 }));
+                if let Some(gate) = &turn.start_reply_gate {
+                    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                    while !gate.exists() {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "start reply gate timed out"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    emit(&reply);
+                }
                 continue;
+            }
+            "turn/interrupt" => {
+                if let Some(dir) = load_control(&invoked).evidence_dir {
+                    write_evidence(&dir, "interrupt.json", &params);
+                }
+                json!({})
             }
             _ => json!({}),
         };

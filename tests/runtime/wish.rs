@@ -305,7 +305,6 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
     tokio::time::timeout(std::time::Duration::from_secs(5), worker)
         .await
         .unwrap()
-        .unwrap()
         .unwrap();
     assert_eq!(
         storage
@@ -432,7 +431,6 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
     tokio::time::timeout(std::time::Duration::from_secs(5), worker)
         .await
         .unwrap()
-        .unwrap()
         .unwrap();
 
     let after_adopt = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
@@ -482,7 +480,6 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
     tokio::time::timeout(std::time::Duration::from_secs(5), worker_fork)
         .await
         .unwrap()
-        .unwrap()
         .unwrap();
     let fork_state = planning_state(&storage, &storage.boundary(&forked.id).await.unwrap())
         .await
@@ -511,7 +508,6 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), worker_earlier)
         .await
-        .unwrap()
         .unwrap()
         .unwrap();
     let earlier_state = planning_state(&storage, &storage.boundary(&earlier_fork.id).await.unwrap())
@@ -567,7 +563,6 @@ async fn wish_runtime_review_rejection_handles_current_proposal_and_future_plan(
             .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), worker)
             .await
-            .unwrap()
             .unwrap()
             .unwrap();
 
