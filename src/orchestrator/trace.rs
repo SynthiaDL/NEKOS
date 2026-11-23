@@ -74,12 +74,14 @@ impl nekos_inference::PrewarmRecorder for PrewarmTrace {
         result: nekos_inference::PrewarmResult<'a>,
     ) -> nekos_inference::BackendFuture<'a, ()> {
         Box::pin(async move {
-            let stage = match kind {
-                nekos_inference::PrewarmKind::EphemeralBase => "ephemeral_base_sync",
-                nekos_inference::PrewarmKind::History => "history_prewarm",
+            let (stage, base_key) = match kind {
+                nekos_inference::PrewarmKind::EphemeralBase => {
+                    ("ephemeral_base_sync", Some(&base.key))
+                }
+                nekos_inference::PrewarmKind::History => ("history_prewarm", None),
             };
             let model_stage = |input, output, usage, metrics| {
-                generation_stage(
+                let mut row = generation_stage(
                     &base.invocation_id,
                     0,
                     stage,
@@ -89,7 +91,9 @@ impl nekos_inference::PrewarmRecorder for PrewarmTrace {
                     output,
                     usage,
                     metrics,
-                )
+                );
+                row.ephemeral_base_key = base_key.cloned();
+                row
             };
             let diagnostic = |index, name: &str, payload: serde_json::Value| {
                 generation_stage(
@@ -186,6 +190,7 @@ fn generation_stage(
         cli_version: metrics.cli_version,
         instructions_bytes: metrics.instructions_bytes,
         session_reused: metrics.session_reused,
+        ephemeral_base_key: None,
         physical_input_tokens: metrics.physical_input_tokens,
         context_window: metrics.context_window,
     }
@@ -532,6 +537,7 @@ mod tests {
         assert_eq!(stages.len(), 1);
         assert_eq!(stages[0].usage, output.usage);
         assert_eq!(stages[0].input, output.input);
+        assert_eq!(stages[0].ephemeral_base_key.as_ref(), Some(&base.key));
         assert_eq!(stages[0].cli_version, output.metrics.cli_version);
 
         let mut base = base;
@@ -548,6 +554,7 @@ mod tests {
             .await
             .unwrap();
         let stages = storage.stages("warning").await.unwrap();
+        assert_eq!(stages[0].ephemeral_base_key, None);
         assert_eq!(stages[1].stage, "context_warning");
         assert_eq!(stages[1].usage, Usage::ZERO);
         base.invocation_id = "blocked".into();

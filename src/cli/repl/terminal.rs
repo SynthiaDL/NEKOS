@@ -698,6 +698,9 @@ fn print_stage_detail(
             if session_reused { "是" } else { "否" }
         ));
     }
+    if let Some(key) = &stage.ephemeral_base_key {
+        metadata.push(format!("共享基线键={key}"));
+    }
     match (stage.physical_input_tokens, stage.context_window) {
         (Some(tokens), Some(window)) if window > 0 => {
             let pct = nekos_inference::utilization_percent(tokens, window);

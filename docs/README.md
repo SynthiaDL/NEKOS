@@ -24,6 +24,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 | --- | --- |
 | 一页掌握 Crate 依赖、端到端回合流程、核心术语与扩展配方 | [系统全貌导览](dev/overview.md) |
 | 改动前核对全系统不可打破的 12 条红线与守卫方式 | [核心不变量总表](dev/invariants.md) |
+| 审查改动时复核错误路径、判定严重度和编写验收断言 | [正确性审查清单](dev/correctness-review.md) |
 | 明确改动归属、Typestate 校验边界、显式配置与审批流程 | [开发规则与设计变更](dev/development.md) |
 | 理解组件所有权、单 session 锁、控制流分层与启动装配 | [运行时与配置架构](dev/architecture/runtime.md) |
 | 理解 CLI 交互契约、标准流边界、中断安全与四层代码分层 | [CLI 契约与交互架构](dev/architecture/cli.md) |

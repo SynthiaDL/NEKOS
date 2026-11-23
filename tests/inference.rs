@@ -1214,6 +1214,69 @@ impl nekos_inference::PrewarmRecorder for SyncUsage {
 }
 
 #[tokio::test]
+async fn review_base_reuses_the_opening_thread_as_committed_history_grows() {
+    use nekos::components::context::{HistorySelection, StoryContext, TranscriptTurn, TurnContext};
+    use nekos_contracts::persistence::ArchivedTurn;
+
+    for selection in [
+        HistorySelection::Full,
+        HistorySelection::Recent { turns: 2 },
+    ] {
+        let backend = Arc::new(ForkBackend::default());
+        let store = Storage::open_in_memory().await.unwrap();
+        let session = store
+            .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+            .await
+            .unwrap();
+        let mut story = StoryContext {
+            session,
+            current_time: "2026-01-01T00:00:00Z".into(),
+            scene_context: "opening".into(),
+            transcript: vec![],
+        };
+        let rt = Runtime::new(backend.clone(), store);
+        for turn in 0..=3 {
+            if turn > 0 {
+                let id = format!("turn-{turn}");
+                story.transcript.push(TranscriptTurn {
+                    turn: ArchivedTurn {
+                        id: id.clone(),
+                        session_id: story.session.id.clone(),
+                        parent_turn_id: story.session.last_turn_id.replace(id),
+                        request_id: format!("req-{turn}"),
+                        turn_sequence: turn,
+                        user_input: format!("INPUT_{turn}"),
+                        end_time: story.current_time.clone(),
+                    },
+                    narrative: format!("STORY_{turn}"),
+                });
+            }
+            let ctx = TurnContext::new(&story, "tail", "req", "attempt").snapshot_with_base_scope(
+                "review",
+                selection,
+                "scope",
+                "tail".into(),
+            );
+            rt.execute(request(), &ctx).await.unwrap();
+        }
+        let syncs = backend.syncs.lock().unwrap();
+        assert_eq!(syncs.len(), 4);
+        assert!(syncs[0].0.is_none());
+        assert_eq!(syncs[1].0.as_deref(), Some("base-1"));
+        assert_eq!(syncs[2].0.as_deref(), Some("base-1"));
+        assert!(syncs[2].1.contains("STORY_2") && !syncs[2].1.contains("STORY_1"));
+        match selection {
+            HistorySelection::Full => assert_eq!(syncs[3].0.as_deref(), Some("base-1")),
+            HistorySelection::Recent { .. } => {
+                assert!(syncs[3].0.is_none());
+                assert!(syncs[3].1.contains("STORY_2") && syncs[3].1.contains("STORY_3"));
+                assert!(!syncs[3].1.contains("STORY_1"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_incrementally() {
     let backend = Arc::new(ForkBackend::default());
     let storage = Storage::open_in_memory().await.unwrap();

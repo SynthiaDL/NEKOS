@@ -281,7 +281,7 @@ impl Storage {
                 let mut statement = db.prepare(
                     "SELECT attempt_id, stage_index, stage, backend, model, input, output, usage_json,
                             duration_ms, request_attempts, retry_wait_ms, cli_version,
-                            instructions_bytes, session_reused, physical_input_tokens, context_window
+                            instructions_bytes, session_reused, physical_input_tokens, context_window, ephemeral_base_key
                      FROM generation_stages
                      WHERE attempt_id = ?1
                      ORDER BY stage_index",
@@ -308,6 +308,7 @@ impl Storage {
                     cli_version: row.cli_version,
                     instructions_bytes: row.instructions_bytes,
                     session_reused: row.session_reused,
+                    ephemeral_base_key: row.ephemeral_base_key,
                     physical_input_tokens: row.physical_input_tokens,
                     context_window: row.context_window,
                 })
@@ -332,6 +333,7 @@ struct StageRow {
     cli_version: Option<String>,
     instructions_bytes: Option<u64>,
     session_reused: Option<bool>,
+    ephemeral_base_key: Option<String>,
     physical_input_tokens: Option<u64>,
     context_window: Option<u64>,
 }
@@ -369,6 +371,7 @@ impl StageRow {
             session_reused,
             physical_input_tokens: row.get(14)?,
             context_window: row.get(15)?,
+            ephemeral_base_key: row.get(16)?,
         })
     }
 }
@@ -412,8 +415,8 @@ fn insert_stage(
         "INSERT INTO generation_stages
          (attempt_id, stage_index, stage, backend, model, input, output, usage_json,
           duration_ms, request_attempts, retry_wait_ms, cli_version,
-          instructions_bytes, session_reused, physical_input_tokens, context_window)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+          instructions_bytes, session_reused, physical_input_tokens, context_window, ephemeral_base_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         rusqlite::params![
             stage.attempt_id,
             i64::from(stage.stage_index),
@@ -437,6 +440,7 @@ fn insert_stage(
             stage
                 .context_window
                 .map(|window| i64::try_from(window).unwrap_or(i64::MAX)),
+            stage.ephemeral_base_key,
         ],
     )?;
     Ok(())
@@ -706,6 +710,7 @@ mod tests {
                 cli_version: None,
                 instructions_bytes: None,
                 session_reused: None,
+                ephemeral_base_key: None,
                 physical_input_tokens: None,
                 context_window: None,
             },
@@ -724,6 +729,7 @@ mod tests {
                 cli_version: Some("claude-code 1.2.3".into()),
                 instructions_bytes: Some(4096),
                 session_reused: Some(false),
+                ephemeral_base_key: None,
                 physical_input_tokens: Some(120_000),
                 context_window: Some(200_000),
             },
@@ -742,6 +748,7 @@ mod tests {
                 cli_version: Some("claude-code 1.2.3".into()),
                 instructions_bytes: Some(0),
                 session_reused: Some(true),
+                ephemeral_base_key: None,
                 physical_input_tokens: Some(0),
                 context_window: Some(200_000),
             },

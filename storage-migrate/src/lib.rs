@@ -177,6 +177,9 @@ pub fn apply_with_options(
             migrations::migrate_v8_to_v9(&tx)
                 .context("add context limit audit columns to generation_stages")?;
         }
+        if version < 10 {
+            migrations::migrate_v9_to_v10(&tx).context("add base synchronization identity")?;
+        }
         tx.execute_batch(SQL)?;
         validate(&tx).context("validate migrated database layout")?;
         let report = data::migrate(&tx, version < VERSION, options.reset_unverified_activities)

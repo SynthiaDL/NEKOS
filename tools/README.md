@@ -43,6 +43,8 @@ python3 tools/count_rust.py
 | `expression_task_probe` | 冻结上下文上重放单条 ExpressionTask | 复用生产请求与校验；`context.world=review` 时需提供 `--world` 文件；会发起真实模型调用。 |
 | `brief_dump` | 从 JSONL 快照输出规划简报 | 直接从 stdin 读取 `{key,turn,world}` 输出 `{key,directions:[{actor,facet,new}]}`（无 `--help` 参数），不兼容快照带行号报错。 |
 
+审计 Codex 共享基线时，可用 `db_audit --db <数据库> --session <会话 ID> --backend codex-app-server`。同一基线再次冷建会报告 `ephemeral_base_cold_rebuild`、完整基线键和前后两次同步的 attempt。使用 `--since` 时仍会向前查找该基线的上一次同步。旧记录缺少基线键时，报告会列出无法归属的同步数量。
+
 > 命令行参数以各 `clap` 工具的 `--help` 及 [tools/src/bin/](src/bin) 源码为准（`brief_dump` 无 `--help`）。
 
 ---

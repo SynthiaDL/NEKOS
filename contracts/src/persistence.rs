@@ -426,6 +426,8 @@ pub struct GenerationStage {
     pub cli_version: Option<String>,
     pub instructions_bytes: Option<u64>,
     pub session_reused: Option<bool>,
+    /// Runtime conversation key, present on measured ephemeral base synchronizations.
+    pub ephemeral_base_key: Option<String>,
     pub physical_input_tokens: Option<u64>,
     pub context_window: Option<u64>,
 }

@@ -135,6 +135,10 @@ async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification
         "{}\nPRAGMA user_version=2;",
         include_str!("../fixtures/storage_v3.sql")
     );
+    let malformed_current = format!(
+        "PRAGMA user_version={}; CREATE TABLE unrelated (value TEXT);",
+        nekos_storage_schema::VERSION
+    );
     for (name, schema) in [
         ("old", include_str!("../fixtures/storage_legacy.sql")),
         ("version-one", include_str!("../fixtures/storage_v1.sql")),
@@ -144,10 +148,7 @@ async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification
         ("version-five", include_str!("../fixtures/storage_v5.sql")),
         ("version-six", include_str!("../fixtures/storage_v6.sql")),
         ("unrecognized", "CREATE TABLE unrelated (value TEXT);"),
-        (
-            "malformed-current",
-            "PRAGMA user_version = 9; CREATE TABLE unrelated (value TEXT);",
-        ),
+        ("malformed-current", malformed_current.as_str()),
         (
             "newer",
             "PRAGMA user_version = 100; CREATE TABLE future_layout (value TEXT);",

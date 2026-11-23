@@ -650,3 +650,7 @@ mod tests {
         assert!(!table_has_column(&db, "scenes", "end_time").unwrap());
     }
 }
+
+pub(crate) fn migrate_v9_to_v10(tx: &rusqlite::Connection) -> rusqlite::Result<()> {
+    tx.execute_batch("ALTER TABLE generation_stages ADD COLUMN ephemeral_base_key TEXT")
+}

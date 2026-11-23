@@ -1198,3 +1198,41 @@ fn version_eight_adds_context_audit_columns_to_generation_stages() {
     apply(&path).unwrap();
     assert_eq!(backup_paths(directory.path()).len(), 1);
 }
+
+#[test]
+fn v9_base_audit_migration_preserves_unknown_stage_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.sqlite");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_v6.sql"))
+        .unwrap();
+    db.execute_batch(
+        r#"ALTER TABLE generation_stages ADD COLUMN cli_version TEXT;
+         ALTER TABLE generation_stages ADD COLUMN instructions_bytes INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN session_reused INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN physical_input_tokens INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN context_window INTEGER;
+         PRAGMA user_version=9;
+         INSERT INTO sessions (id, player_character, initial_time) VALUES ('s','嘉祥','now');
+         INSERT INTO generation_attempts (id,session_id,request_id,kind,status)
+           VALUES ('old-sync','s','r','prewarm','completed');
+         INSERT INTO generation_stages (attempt_id,stage_index,stage,backend,model,output,usage_json,session_reused)
+           VALUES ('old-sync',0,'ephemeral_base_sync','codex-app-server','model','ok',
+             '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":1,"visible_output_tokens":1,"reasoning_tokens":0,"total_tokens":11}',0);"#
+    ).unwrap();
+    drop(db);
+    assert_eq!(check(&path).unwrap(), DatabaseState::Legacy);
+    apply(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+    let db = Connection::open(path).unwrap();
+    let key: Option<String> = db
+        .query_row(
+            "SELECT ephemeral_base_key FROM generation_stages WHERE attempt_id='old-sync'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(key, None);
+    apply(dir.path().join("legacy.sqlite")).unwrap();
+    assert_eq!(backup_paths(dir.path()).len(), 1);
+}

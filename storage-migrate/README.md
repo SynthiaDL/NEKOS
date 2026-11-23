@@ -39,7 +39,7 @@ cargo run -p nekos-storage-migrate -- apply --database /path/to/nekos.db --reset
 
 Narrative v1 转为 v2，移除退役的内嵌 options；已有 v2 的省略 elapsed_minutes 也按既有零值语义补齐。历史 Usage 缺失的缓存写入、可见输出和推理 token 项显式补 0，保留已有数值；这不是恢复了未知真实计量。
 
-升级失效旧 prepared_results、backend_conversations、backend_prefix_caches、受影响 ExpressionTasks 标签缓存及退役 balance 派生缓存，不删除远端资源。保留 Options、正文、Writer 原生响应及 thought signature、尝试状态、阶段输入与用量。旧业务表、具名 migration marker 和历史备份保留为恢复证据，不属于当前读集。
+升级失效旧 prepared_results、backend_conversations、backend_prefix_caches、受影响 ExpressionTasks 标签缓存及退役 balance 派生缓存，不删除远端资源。保留 Options、正文、Writer 原生响应及 thought signature、尝试状态、阶段输入与用量。历史阶段缺少共享基线身份时保留为空。旧业务表、具名 migration marker 和历史备份保留为恢复证据，不属于当前读集。
 
 ## 备份、事务与失败恢复
 

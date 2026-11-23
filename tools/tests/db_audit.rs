@@ -260,6 +260,83 @@ fn clean_current_database_exits_zero_and_renders_reports() {
 }
 
 #[test]
+fn cold_base_rebuilds_are_attributed_to_the_runtime_key_even_across_since() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("bases.sqlite");
+    let conn = create_current_db(&path);
+    let version = nekos_inference::backends::version::verified_version_range("codex-app-server")
+        .unwrap()
+        .min
+        .to_string();
+    let sync = |id, time, key: Option<&str>, reused, cached| {
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: id,
+                stage_index: 0,
+                session_id: "story",
+                stage: "ephemeral_base_sync",
+                backend: "codex-app-server",
+                model: "fixture",
+                input: Some("history"),
+                output: "ok",
+                usage: usage(1000, cached, 1),
+                created_at: time,
+                cli_version: Some(&version),
+                instructions_bytes: Some(100),
+                session_reused: Some(reused),
+            },
+        );
+        conn.execute(
+            "UPDATE generation_stages SET ephemeral_base_key=?1 WHERE attempt_id=?2",
+            params![key, id],
+        )
+        .unwrap();
+    };
+    // Distinct schemas, interleaved warm updates and a legacy record without identity.
+    sync("a1", 1, Some("base-a"), false, 0);
+    sync("b1", 1, Some("base-b"), false, 0);
+    sync("c1", 1, Some("base-c"), false, 0);
+    sync("legacy", 2, None, false, 0);
+    sync("a2", 3, Some("base-a"), true, 900);
+    sync("b2", 3, Some("base-b"), true, 100);
+    let db = path.to_str().unwrap();
+    let clean = run_db_audit(&["--db", db, "--json"]);
+    assert_eq!(
+        clean.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&clean.stdout)
+    );
+    assert_eq!(parse_json_stdout(&clean).unattributed_base_syncs, 1);
+    // A warm update does not erase evidence. Even high cached usage on a newly
+    // created thread does not turn the cold start into logical base reuse.
+    sync("a3", 4, Some("base-a"), false, 950);
+    sync("a4", 4, Some("base-a"), false, 0);
+    let result = run_db_audit(&[
+        "--db",
+        db,
+        "--json",
+        "--since",
+        "4",
+        "--session",
+        "story",
+        "--backend",
+        "codex-app-server",
+    ]);
+    assert_eq!(result.status.code(), Some(1));
+    let report = parse_json_stdout(&result);
+    assert_eq!(report.scanned_stages, 2);
+    assert_eq!(report.anomalies.len(), 2);
+    for (a, (current, previous)) in report.anomalies.iter().zip([("a3", "a2"), ("a4", "a3")]) {
+        assert_eq!(a.kind, AnomalyKind::EphemeralBaseColdRebuild);
+        assert_eq!(a.scope_key.as_deref(), Some("base-a"));
+        assert_eq!(a.attempt_id.as_deref(), Some(current));
+        assert_eq!(a.details["previous_attempt_id"], previous);
+    }
+}
+
+#[test]
 fn detects_cache_usage_anomalies_and_respects_proportional_growth() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("cache.sqlite");
@@ -895,6 +972,7 @@ fn handles_pre_v8_schema_gracefully() {
             "session_reused",
             "physical_input_tokens",
             "context_window",
+            "ephemeral_base_key",
         ]
     );
     assert_eq!(report.scanned_stages, 1);

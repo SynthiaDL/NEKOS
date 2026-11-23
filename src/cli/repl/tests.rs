@@ -1636,6 +1636,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             cli_version: Some("1.5.12".into()),
             instructions_bytes: Some(256),
             session_reused: Some(false),
+            ephemeral_base_key: None,
             physical_input_tokens: Some(120_000),
             context_window: Some(512_000),
         },
@@ -1654,6 +1655,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             cli_version: Some("1.5.12".into()),
             instructions_bytes: Some(512),
             session_reused: Some(true),
+            ephemeral_base_key: None,
             physical_input_tokens: None,
             context_window: None,
         },
@@ -1667,6 +1669,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             }).to_string(),
             usage: Usage::ZERO, duration_ms: 0, request_attempts: 0, retry_wait_ms: 0,
             cli_version: None, instructions_bytes: None, session_reused: None,
+            ephemeral_base_key: None,
             physical_input_tokens: None, context_window: None,
         },
     ];
@@ -2047,13 +2050,13 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
         "sess-1".into(),
         "req-1".into(),
         None,
-        AttemptKind::Turn,
+        AttemptKind::Prewarm,
     );
     let stages = vec![
         GenerationStage {
             attempt_id: "att-ctx".into(),
             stage_index: 0,
-            stage: "writer_draft".into(),
+            stage: "ephemeral_base_sync".into(),
             backend: "codex-app-server".into(),
             model: "gpt-6.1-sol".into(),
             input: None,
@@ -2064,7 +2067,8 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
             retry_wait_ms: 0,
             cli_version: None,
             instructions_bytes: None,
-            session_reused: None,
+            session_reused: Some(true),
+            ephemeral_base_key: Some("base-key".into()),
             physical_input_tokens: Some(380_000),
             context_window: Some(450_000),
         },
@@ -2075,7 +2079,7 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
             backend: "local".into(),
             model: "context_guard".into(),
             input: None,
-            output: r#"{"stage":"writer_draft"}"#.into(),
+            output: r#"{"stage":"ephemeral_base_sync"}"#.into(),
             usage: Usage::ZERO,
             duration_ms: 0,
             request_attempts: 0,
@@ -2083,6 +2087,7 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
             cli_version: None,
             instructions_bytes: None,
             session_reused: None,
+            ephemeral_base_key: None,
             physical_input_tokens: None,
             context_window: None,
         },
@@ -2101,6 +2106,7 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
             cli_version: None,
             instructions_bytes: None,
             session_reused: None,
+            ephemeral_base_key: None,
             physical_input_tokens: None,
             context_window: None,
         },
@@ -2112,6 +2118,7 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
         attempt_str.contains("上下文占用=380000/450000 (84.4%)"),
         "{attempt_str}"
     );
+    assert!(attempt_str.contains("共享基线键=base-key"), "{attempt_str}");
     assert!(attempt_str.contains("[模型上下文告警]"), "{attempt_str}");
     assert!(
         attempt_str.contains("[模型上下文超限拦截]"),

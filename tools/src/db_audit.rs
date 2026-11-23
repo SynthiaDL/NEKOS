@@ -11,12 +11,13 @@ use std::fmt::Write as _;
 use std::path::Path;
 use time::{Date, OffsetDateTime, format_description, format_description::well_known::Rfc3339};
 
-const AUDIT_COLUMNS: [&str; 5] = [
+const AUDIT_COLUMNS: [&str; 6] = [
     "cli_version",
     "instructions_bytes",
     "session_reused",
     "physical_input_tokens",
     "context_window",
+    "ephemeral_base_key",
 ];
 const UNSETTLED_CONVERSATION_STATES: [&str; 2] = ["in_flight", "pending"];
 const BILLING_SPIKE_MIN_RATIO: u64 = 3;
@@ -87,6 +88,7 @@ pub enum AnomalyKind {
     UnverifiedCliVersion,
     MissingCliVersion,
     SessionColdStartChurn,
+    EphemeralBaseColdRebuild,
     ConversationStuckState,
     ContextWindowNearLimit,
     ContextWindowExceeded,
@@ -103,6 +105,7 @@ impl AnomalyKind {
             Self::VersionBaselineDrift => "version_baseline_drift",
             Self::UnverifiedCliVersion => "unverified_cli_version",
             Self::MissingCliVersion => "missing_cli_version",
+            Self::EphemeralBaseColdRebuild => "ephemeral_base_cold_rebuild",
             Self::SessionColdStartChurn => "session_cold_start_churn",
             Self::ConversationStuckState => "conversation_stuck_state",
             Self::ContextWindowNearLimit => "context_window_near_limit",
@@ -168,6 +171,7 @@ pub struct AuditReport {
     pub missing_audit_columns: Vec<String>,
     pub filters: AuditFiltersReport,
     pub scanned_stages: usize,
+    pub unattributed_base_syncs: usize,
     pub scanned_conversations: usize,
     pub cli_version_summary: Vec<CliVersionSummary>,
     pub anomalies: Vec<Anomaly>,
@@ -189,10 +193,16 @@ struct StageRow {
     cli_version: Option<String>,
     instructions_bytes: Option<u64>,
     session_reused: Option<bool>,
+    ephemeral_base_key: Option<String>,
+    previous_base_attempt: Option<String>,
     context_diagnostic: Option<serde_json::Value>,
 }
 
 impl StageRow {
+    fn unattributed_base_sync(&self) -> bool {
+        self.ephemeral_base_key.is_none() && self.stage == "ephemeral_base_sync"
+    }
+
     fn normalized_cli_version(&self) -> Option<String> {
         self.cli_version
             .as_deref()
@@ -305,6 +315,7 @@ pub fn audit_database(db_path: &Path, filters: &AuditFilters) -> Result<AuditRep
             since_raw: filters.since_raw.clone(),
         },
         scanned_stages: stages.len(),
+        unattributed_base_syncs: stages.iter().filter(|s| s.unattributed_base_sync()).count(),
         scanned_conversations: conversations.len(),
         cli_version_summary,
         anomalies,
@@ -389,6 +400,22 @@ fn load_stages(
     } else {
         "prior.provider"
     };
+    // Compare even the first cold start inside --since with earlier syncs. The
+    // runtime key already includes the session, backend, model and configuration.
+    let (base_key_expr, previous_base_expr) = if columns.contains("ephemeral_base_key") {
+        (
+            "gs.ephemeral_base_key",
+            "CASE WHEN gs.ephemeral_base_key IS NOT NULL AND gs.session_reused = 0 THEN (
+                SELECT prior.attempt_id FROM generation_stages prior
+                WHERE prior.ephemeral_base_key = gs.ephemeral_base_key
+                  AND (prior.created_at, prior.attempt_id, prior.stage_index)
+                    < (gs.created_at, gs.attempt_id, gs.stage_index)
+                ORDER BY prior.created_at DESC, prior.attempt_id DESC, prior.stage_index DESC LIMIT 1
+             ) END",
+        )
+    } else {
+        ("NULL", "NULL")
+    };
     let mut sql = format!(
         "SELECT gs.attempt_id, gs.stage_index, {session_expr}, gs.stage, {backend_col}, gs.model, \
          {input_expr}, gs.output, gs.usage_json, gs.created_at, \
@@ -396,7 +423,7 @@ fn load_stages(
          CASE WHEN gs.stage = 'context_warning' AND gs.model = 'context_guard' THEN EXISTS ( \
              SELECT 1 FROM generation_stages prior WHERE prior.attempt_id = gs.attempt_id \
              AND prior.stage_index = gs.stage_index - 1 AND {previous_backend} = 'local' AND prior.model = 'prewarm' \
-         ) ELSE 0 END \
+         ) ELSE 0 END, {base_key_expr}, {previous_base_expr} \
          FROM generation_stages gs {join_clause}"
     );
 
@@ -468,6 +495,8 @@ fn load_stages(
                 cli_version: row.get(10)?,
                 instructions_bytes,
                 session_reused,
+                ephemeral_base_key: row.get(14)?,
+                previous_base_attempt: row.get(15)?,
                 context_diagnostic,
             })
         })
@@ -556,7 +585,7 @@ fn stage_anomaly(
         attempt_id: Some(stage.attempt_id.clone()),
         stage_index: Some(stage.stage_index),
         cli_version: stage.normalized_cli_version(),
-        scope_key: None,
+        scope_key: stage.ephemeral_base_key.clone(),
         created_at: Some(stage.created_at),
         message,
         details,
@@ -658,14 +687,22 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
         }
     }
 
-    // Sequential checks grouped by (session_id, backend, model, stage).
-    let mut groups: BTreeMap<(&str, &str, &str, &str), Vec<&StageRow>> = BTreeMap::new();
+    let mut groups: BTreeMap<_, Vec<&StageRow>> = BTreeMap::new();
     for stage in stages {
         let Some(session_id) = stage.session_id.as_deref() else {
             continue;
         };
+        if stage.unattributed_base_sync() {
+            continue;
+        }
         groups
-            .entry((session_id, &stage.backend, &stage.model, &stage.stage))
+            .entry((
+                session_id,
+                &stage.backend,
+                &stage.model,
+                &stage.stage,
+                &stage.ephemeral_base_key,
+            ))
             .or_default()
             .push(stage);
     }
@@ -947,7 +984,19 @@ fn detect_session_stability_anomalies(
 ) {
     let mut cli_groups: BTreeMap<(&str, &str, &str, &str), Vec<&StageRow>> = BTreeMap::new();
     for stage in stages {
-        if verified_version_range(&stage.backend).is_none() {
+        if let Some(previous) = &stage.previous_base_attempt {
+            anomalies.push(stage_anomaly(
+                stage,
+                AnomalyKind::EphemeralBaseColdRebuild,
+                DetectorCategory::SessionStability,
+                format!("同一共享基线再次冷建，上一次同步 attempt={previous}"),
+                serde_json::json!({ "previous_attempt_id": previous }),
+            ));
+        }
+        if stage.ephemeral_base_key.is_some()
+            || stage.unattributed_base_sync()
+            || verified_version_range(&stage.backend).is_none()
+        {
             continue;
         }
         let Some(session_id) = stage.session_id.as_deref() else {
@@ -1171,6 +1220,14 @@ pub fn render_chinese_report(report: &AuditReport) -> String {
         report.scanned_conversations,
         report.anomalies.len()
     );
+
+    if report.unattributed_base_syncs > 0 {
+        let _ = writeln!(
+            out,
+            "有 {} 条基线同步缺少历史基线键，无法判断是否重复冷建。",
+            report.unattributed_base_syncs
+        );
+    }
 
     let _ = writeln!(out, "\n--- 后端与 CLI 版本摘要 ---");
     if report.cli_version_summary.is_empty() {

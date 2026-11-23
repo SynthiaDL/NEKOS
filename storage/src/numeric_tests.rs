@@ -35,6 +35,7 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
         cli_version: Some("cli 1.0".into()),
         instructions_bytes: Some(u64::try_from(i64::MAX).unwrap()),
         session_reused: Some(true),
+        ephemeral_base_key: None,
         physical_input_tokens: Some(u64::try_from(i64::MAX).unwrap()),
         context_window: Some(u64::try_from(i64::MAX).unwrap()),
     };

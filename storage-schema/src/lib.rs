@@ -4,7 +4,7 @@ pub use rusqlite;
 
 /// Database compatibility baseline, covering the layout and offline data migration milestone.
 /// Stored document versions still evolve independently.
-pub const VERSION: i32 = 9;
+pub const VERSION: i32 = 10;
 pub const SQL: &str = include_str!("current.sql");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,10 @@ pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
     }
     if version == VERSION {
         return Ok(DatabaseState::Current);
+    }
+    if version == 9 {
+        validate_v9(db)?;
+        return Ok(DatabaseState::Legacy);
     }
     if version == 8 {
         validate_v8(db)?;
@@ -85,6 +89,12 @@ pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
 
 /// Check the current table/column contract without creating or repairing anything.
 pub fn validate(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    validate_v9(db)?;
+    db.prepare("SELECT ephemeral_base_key FROM generation_stages LIMIT 0")?;
+    Ok(())
+}
+
+fn validate_v9(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     for query in [
         "SELECT run_key, request_json, output_json FROM prepared_results LIMIT 0",
         "SELECT id, title, initial_time, context, created_at FROM scenes LIMIT 0",

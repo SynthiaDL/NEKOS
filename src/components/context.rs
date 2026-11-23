@@ -276,28 +276,24 @@ impl HistorySelection {
         self,
         context: &crate::components::context::StoryContext,
     ) -> Vec<ModelContent> {
-        match self {
-            Self::Full => {
-                if context.transcript.is_empty() {
-                    return vec![ModelContent::user_text("## 对话记录\n\n（无）\n")];
+        let heading = match self {
+            Self::Full => "## 对话记录\n",
+            Self::Recent { .. } => "\n\n## 最近已提交对话记录\n",
+        };
+        // One item per committed turn keeps the empty history and growing windows
+        // exact prefixes. Evicting a turn from a recent window still breaks reuse.
+        self.select(&context.transcript)
+            .iter()
+            .enumerate()
+            .map(|(index, turn)| {
+                let mut item = String::new();
+                if index == 0 {
+                    item.push_str(heading);
                 }
-                context
-                    .transcript
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, entry)| {
-                        let header = if idx == 0 { "## 对话记录\n" } else { "" };
-                        ModelContent::user_text(format!(
-                            "{header}\n### 时间：{}\n\n用户：\n{}\n\n场景：\n{}\n",
-                            entry.turn.end_time, entry.turn.user_input, entry.narrative
-                        ))
-                    })
-                    .collect()
-            }
-            Self::Recent { turns } => vec![ModelContent::user_text(
-                crate::components::context::recent_transcript_input(context, turns),
-            )],
-        }
+                append_transcript(&mut item, std::slice::from_ref(turn));
+                ModelContent::user_text(item)
+            })
+            .collect()
     }
 }
 
