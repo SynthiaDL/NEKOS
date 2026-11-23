@@ -158,6 +158,11 @@ fn main() {
             }],
         });
         if turn.multi_step_usage {
+            // A smaller final iteration must not hide the pre-compaction peak.
+            usage["iterations"] = json!([
+                {"input_tokens":120,"cache_read_input_tokens":50,"cache_creation_input_tokens":10},
+                {"input_tokens":80,"cache_read_input_tokens":30,"cache_creation_input_tokens":10}
+            ]);
             usage["input_tokens"] = json!(200);
             usage["cache_read_input_tokens"] = json!(80);
             usage["cache_creation_input_tokens"] = json!(20);

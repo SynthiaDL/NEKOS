@@ -21,6 +21,9 @@ api_key_env = "SELECTED_CLIENT_TEST_KEY"
 api_base = "https://unused.example/v1"
 max_attempts = 1
 proxy = "none"
+context_warn_ratio = 0.80
+context_error_ratio = 0.90
+model_context_windows = { "gemini-4-argon-low" = 512000 }
 "#,
     )
     .unwrap();

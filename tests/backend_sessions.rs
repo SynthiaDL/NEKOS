@@ -24,7 +24,11 @@ fn fake_backend(kind: &str) -> FakeBackend {
 fn backend_with_control(
     kind: &str,
     control: &ControlSpec,
-) -> (Arc<dyn Backend>, FakeCliFixture, common::CliEnvironmentFixture) {
+) -> (
+    Arc<dyn Backend>,
+    FakeCliFixture,
+    common::CliEnvironmentFixture,
+) {
     let fake_kind = fake_backend(kind);
     let fixture = FakeCliFixture::new(fake_kind, control);
     let environment =
@@ -32,7 +36,13 @@ fn backend_with_control(
     let backend = backend_in_environment(kind, &environment);
     (backend, fixture, environment)
 }
-fn backend(kind: &str) -> (Arc<dyn Backend>, FakeCliFixture, common::CliEnvironmentFixture) {
+fn backend(
+    kind: &str,
+) -> (
+    Arc<dyn Backend>,
+    FakeCliFixture,
+    common::CliEnvironmentFixture,
+) {
     backend_with_control(kind, &ControlSpec::default())
 }
 fn backend_in_environment(
@@ -45,6 +55,7 @@ fn backend_in_environment(
                 environment.prepared(),
                 "fixture".into(),
                 "low".into(),
+                nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
             )
             .unwrap(),
         ),
@@ -53,7 +64,7 @@ fn backend_in_environment(
                 environment.prepared(),
                 "fixture".into(),
                 "low".into(),
-                128_000,
+                nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
             )
             .unwrap(),
         ),
@@ -62,6 +73,7 @@ fn backend_in_environment(
                 environment.prepared(),
                 "fixture".into(),
                 "low".into(),
+                nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
             )
             .unwrap(),
         ),
@@ -320,8 +332,8 @@ async fn claude_physical_input_is_separate_from_billing_and_used_for_rotation() 
         .backend_conversations_for_session("business-one")
         .await
         .unwrap();
-    assert_eq!(rows[0].last_input_tokens, 150);
-    assert_eq!(rows[0].cold_input_tokens, 150);
+    assert_eq!(rows[0].last_input_tokens, Some(180));
+    assert_eq!(rows[0].cold_input_tokens, 180);
 }
 #[tokio::test]
 async fn migration_invalidates_legacy_handles_once_without_changing_story() {
@@ -605,7 +617,9 @@ async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revise
     // Unrevised turn commits a compacted user entry; Reconcile aligns the digest.
     let mut committed_after_t1 = vec![fixed.clone()];
     committed_after_t1.extend(initial_history.clone());
-    committed_after_t1.push(ModelContent::user_text("## 已提交回合\n\n### 用户输入\n\n你好"));
+    committed_after_t1.push(ModelContent::user_text(
+        "## 已提交回合\n\n### 用户输入\n\n你好",
+    ));
     committed_after_t1.push(first_response.clone());
     rt.finish_attempt_with_history(
         "attempt-1",
@@ -667,8 +681,12 @@ async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revise
     }
     turn3.fixed = vec![fixed];
     turn3.history = committed_after_t1[1..].to_vec();
-    turn3.history.push(ModelContent::user_text("## 已提交回合\n\n### 用户输入\n\n继续"));
-    turn3.history.push(ModelContent::model_text("{\"greeting\":\"revised\"}"));
+    turn3.history.push(ModelContent::user_text(
+        "## 已提交回合\n\n### 用户输入\n\n继续",
+    ));
+    turn3
+        .history
+        .push(ModelContent::model_text("{\"greeting\":\"revised\"}"));
     turn3.input = "## 当前时间\n2026-09-05\n## 本轮用户输入\n第三轮".into();
 
     let third = rt.execute(request(), &turn3).await.unwrap();

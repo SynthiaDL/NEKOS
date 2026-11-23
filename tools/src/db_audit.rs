@@ -11,7 +11,13 @@ use std::fmt::Write as _;
 use std::path::Path;
 use time::{Date, OffsetDateTime, format_description, format_description::well_known::Rfc3339};
 
-const AUDIT_COLUMNS: [&str; 3] = ["cli_version", "instructions_bytes", "session_reused"];
+const AUDIT_COLUMNS: [&str; 5] = [
+    "cli_version",
+    "instructions_bytes",
+    "session_reused",
+    "physical_input_tokens",
+    "context_window",
+];
 const UNSETTLED_CONVERSATION_STATES: [&str; 2] = ["in_flight", "pending"];
 const BILLING_SPIKE_MIN_RATIO: u64 = 3;
 const BILLING_SPIKE_MIN_DELTA: u64 = 20_000;
@@ -46,14 +52,16 @@ pub enum DetectorCategory {
     PromptInjection,
     CliVersion,
     SessionStability,
+    ContextWindow,
 }
 
 impl DetectorCategory {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::CacheUsage,
         Self::PromptInjection,
         Self::CliVersion,
         Self::SessionStability,
+        Self::ContextWindow,
     ];
 
     pub const fn chinese_label(self) -> &'static str {
@@ -62,6 +70,7 @@ impl DetectorCategory {
             Self::PromptInjection => "系统提示词覆盖 / 隐式注入检测",
             Self::CliVersion => "CLI 版本审计",
             Self::SessionStability => "会话稳定性异常",
+            Self::ContextWindow => "模型上下文窗口水位异常",
         }
     }
 }
@@ -79,6 +88,8 @@ pub enum AnomalyKind {
     MissingCliVersion,
     SessionColdStartChurn,
     ConversationStuckState,
+    ContextWindowNearLimit,
+    ContextWindowExceeded,
 }
 
 impl AnomalyKind {
@@ -94,6 +105,8 @@ impl AnomalyKind {
             Self::MissingCliVersion => "missing_cli_version",
             Self::SessionColdStartChurn => "session_cold_start_churn",
             Self::ConversationStuckState => "conversation_stuck_state",
+            Self::ContextWindowNearLimit => "context_window_near_limit",
+            Self::ContextWindowExceeded => "context_window_exceeded",
         }
     }
 }
@@ -176,6 +189,7 @@ struct StageRow {
     cli_version: Option<String>,
     instructions_bytes: Option<u64>,
     session_reused: Option<bool>,
+    context_diagnostic: Option<serde_json::Value>,
 }
 
 impl StageRow {
@@ -188,7 +202,9 @@ impl StageRow {
     }
 
     fn effective_sent_bytes(&self) -> u64 {
-        self.instructions_bytes.unwrap_or(0).saturating_add(self.input_bytes)
+        self.instructions_bytes
+            .unwrap_or(0)
+            .saturating_add(self.input_bytes)
     }
 }
 
@@ -273,6 +289,7 @@ pub fn audit_database(db_path: &Path, filters: &AuditFilters) -> Result<AuditRep
     detect_prompt_injection_anomalies(&stages, &mut anomalies);
     detect_cli_version_anomalies(&stages, &mut anomalies);
     detect_session_stability_anomalies(&stages, &conversations, &mut anomalies);
+    detect_context_window_anomalies(&stages, &mut anomalies);
 
     let cli_version_summary = build_cli_version_summary(&stages, &anomalies);
 
@@ -365,10 +382,21 @@ fn load_stages(
         ""
     };
 
+    // Earlier warning payloads did not label adoption. The preceding local replay
+    // stage is still available even when the caller filters by the remote backend.
+    let previous_backend = if columns.contains("backend") {
+        "prior.backend"
+    } else {
+        "prior.provider"
+    };
     let mut sql = format!(
         "SELECT gs.attempt_id, gs.stage_index, {session_expr}, gs.stage, {backend_col}, gs.model, \
          {input_expr}, gs.output, gs.usage_json, gs.created_at, \
-         {cli_version_expr}, {instructions_bytes_expr}, {session_reused_expr} \
+         {cli_version_expr}, {instructions_bytes_expr}, {session_reused_expr}, \
+         CASE WHEN gs.stage = 'context_warning' AND gs.model = 'context_guard' THEN EXISTS ( \
+             SELECT 1 FROM generation_stages prior WHERE prior.attempt_id = gs.attempt_id \
+             AND prior.stage_index = gs.stage_index - 1 AND {previous_backend} = 'local' AND prior.model = 'prewarm' \
+         ) ELSE 0 END \
          FROM generation_stages gs {join_clause}"
     );
 
@@ -376,7 +404,11 @@ fn load_stages(
     let mut params: Vec<Value> = Vec::new();
     if let Some(backend) = &filters.backend {
         params.push(Value::Text(backend.clone()));
-        conditions.push(format!("{backend_col} = ?{}", params.len()));
+        conditions.push(format!(
+            "CASE WHEN {backend_col} = 'local' AND gs.model = 'context_guard' AND json_valid(gs.output) \
+             THEN coalesce(json_extract(gs.output, '$.backend'), {backend_col}) ELSE {backend_col} END = ?{}",
+            params.len()
+        ));
     }
     if let Some(session) = &filters.session {
         if has_attempts_table {
@@ -412,13 +444,22 @@ fn load_stages(
                 Some(1) => Some(true),
                 _ => None,
             };
+            let backend: String = row.get(4)?;
+            let model: String = row.get(5)?;
+            let replayed_warning: bool = row.get(13)?;
+            let context_diagnostic =
+                if backend == "local" && model == "context_guard" && !replayed_warning {
+                    serde_json::from_str(&output).ok()
+                } else {
+                    None
+                };
             Ok(StageRow {
                 attempt_id: row.get(0)?,
                 stage_index: row.get(1)?,
                 session_id: row.get(2)?,
                 stage: row.get(3)?,
-                backend: row.get(4)?,
-                model: row.get(5)?,
+                backend,
+                model,
                 input_bytes: input.as_deref().map_or(0, |s| s.len() as u64),
                 output_non_empty: !output.is_empty(),
                 usage_json,
@@ -427,6 +468,7 @@ fn load_stages(
                 cli_version: row.get(10)?,
                 instructions_bytes,
                 session_reused,
+                context_diagnostic,
             })
         })
         .map_err(|err| format!("执行 generation_stages 查询失败: {err}"))?;
@@ -684,7 +726,10 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
                     && curr_bytes >= prev_bytes.saturating_mul(BILLING_SPIKE_MIN_RATIO))
                     || byte_delta >= token_delta;
 
-                if usage.input_tokens > prev_usage.input_tokens.saturating_mul(BILLING_SPIKE_MIN_RATIO)
+                if usage.input_tokens
+                    > prev_usage
+                        .input_tokens
+                        .saturating_mul(BILLING_SPIKE_MIN_RATIO)
                     && token_delta > BILLING_SPIKE_MIN_DELTA
                     && !input_grew_proportionally
                 {
@@ -875,7 +920,11 @@ fn detect_cli_version_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
                 stage,
                 AnomalyKind::UnverifiedCliVersion,
                 DetectorCategory::CliVersion,
-                format!("CLI 后端 {} 使用了未验证版本：{}", stage.backend, status.summary()),
+                format!(
+                    "CLI 后端 {} 使用了未验证版本：{}",
+                    stage.backend,
+                    status.summary()
+                ),
                 serde_json::json!({
                     "cli_version": raw_version,
                     "verified_range": range.to_string(),
@@ -958,6 +1007,41 @@ fn detect_session_stability_anomalies(
     }
 }
 
+fn detect_context_window_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly>) {
+    for stage in stages {
+        let Some(details) = &stage.context_diagnostic else {
+            continue;
+        };
+        if details["replayed"] == true || details["recorded_attempt"].is_string() {
+            continue;
+        }
+        let (kind, message) = match stage.stage.as_str() {
+            "context_warning" => (
+                AnomalyKind::ContextWindowNearLimit,
+                "单步实测输入已达到配置告警线",
+            ),
+            "context_limit_exceeded" => (AnomalyKind::ContextWindowExceeded, "模型上下文超限"),
+            _ => continue,
+        };
+        let mut anomaly = stage_anomaly(
+            stage,
+            kind,
+            DetectorCategory::ContextWindow,
+            details["detail"].as_str().unwrap_or(message).into(),
+            details.clone(),
+        );
+        if let Some(backend) = details["backend"].as_str() {
+            anomaly.backend = backend.into();
+        }
+        anomaly.model = details["model"].as_str().map(str::to_owned);
+        anomaly.stage = details["stage"]
+            .as_str()
+            .or_else(|| details["lane"].as_str())
+            .map(str::to_owned);
+        anomalies.push(anomaly);
+    }
+}
+
 fn flush_cold_start_run(run: &[&StageRow], anomalies: &mut Vec<Anomaly>) {
     if run.len() < COLD_START_CHURN_THRESHOLD {
         return;
@@ -979,10 +1063,7 @@ fn flush_cold_start_run(run: &[&StageRow], anomalies: &mut Vec<Anomaly>) {
     ));
 }
 
-fn build_cli_version_summary(
-    stages: &[StageRow],
-    anomalies: &[Anomaly],
-) -> Vec<CliVersionSummary> {
+fn build_cli_version_summary(stages: &[StageRow], anomalies: &[Anomaly]) -> Vec<CliVersionSummary> {
     let mut stage_counts: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
     for stage in stages {
         *stage_counts
@@ -1058,7 +1139,7 @@ pub fn render_chinese_report(report: &AuditReport) -> String {
     } else {
         let _ = writeln!(
             out,
-            "Schema 版本: v{}（缺少 v8 审计列: {}，相关字段按 NULL 处理）",
+            "Schema 版本: v{}（缺少审计列: {}，相关字段按 NULL 处理）",
             report.schema_version,
             report.missing_audit_columns.join(", ")
         );
@@ -1129,7 +1210,12 @@ pub fn render_chinese_report(report: &AuditReport) -> String {
         if items.is_empty() {
             continue;
         }
-        let _ = writeln!(out, "\n[{}]（{} 项）", category.chinese_label(), items.len());
+        let _ = writeln!(
+            out,
+            "\n[{}]（{} 项）",
+            category.chinese_label(),
+            items.len()
+        );
         for anomaly in items {
             let mut loc = Vec::new();
             loc.push(format!("backend={}", anomaly.backend));
@@ -1218,6 +1304,8 @@ pub struct TurnStageProfile {
     pub input_tokens: u64,
     pub cached_input_tokens: u64,
     pub output_tokens: u64,
+    pub physical_input_tokens: Option<u64>,
+    pub context_window: Option<u64>,
     pub sections: Vec<String>,
     pub has_world: bool,
     pub has_background_actors: bool,
@@ -1312,13 +1400,25 @@ pub fn profile_turn_inputs(
         (aid, sid, None)
     };
 
+    let physical_expr = if stage_columns.contains("physical_input_tokens") {
+        "physical_input_tokens"
+    } else {
+        "NULL"
+    };
+    let window_expr = if stage_columns.contains("context_window") {
+        "context_window"
+    } else {
+        "NULL"
+    };
+    let query_sql = format!(
+        "SELECT stage_index, stage, backend, model, duration_ms, input, usage_json, \
+         {physical_expr}, {window_expr} \
+         FROM generation_stages \
+         WHERE attempt_id = ?1 \
+         ORDER BY stage_index ASC"
+    );
     let mut stmt = conn
-        .prepare(
-            "SELECT stage_index, stage, backend, model, duration_ms, input, usage_json
-             FROM generation_stages
-             WHERE attempt_id = ?1
-             ORDER BY stage_index ASC",
-        )
+        .prepare(&query_sql)
         .map_err(|err| format!("查询 generation_stages 失败: {err}"))?;
 
     let rows = stmt
@@ -1331,18 +1431,31 @@ pub fn profile_turn_inputs(
                 row.get::<_, i64>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, String>(6)?,
+                row.get::<_, Option<i64>>(7)?,
+                row.get::<_, Option<i64>>(8)?,
             ))
         })
         .map_err(|err| format!("读取 generation_stages 失败: {err}"))?;
 
     let mut stages = Vec::new();
     for row in rows {
-        let (stage_index, stage, backend, model, duration_ms, input, usage_json) =
-            row.map_err(|err| format!("解析阶段记录失败: {err}"))?;
+        let (
+            stage_index,
+            stage,
+            backend,
+            model,
+            duration_ms,
+            input,
+            usage_json,
+            physical_raw,
+            window_raw,
+        ) = row.map_err(|err| format!("解析阶段记录失败: {err}"))?;
         let Some(input_text) = input.filter(|s| !s.is_empty()) else {
             continue;
         };
         let usage: Option<Usage> = serde_json::from_str(&usage_json).ok();
+        let physical_input_tokens = physical_raw.and_then(|v| u64::try_from(v).ok());
+        let context_window = window_raw.and_then(|v| u64::try_from(v).ok());
         stages.push(inspect_stage_input(
             stage_index,
             stage,
@@ -1351,6 +1464,8 @@ pub fn profile_turn_inputs(
             duration_ms,
             &input_text,
             usage.as_ref(),
+            physical_input_tokens,
+            context_window,
         ));
     }
 
@@ -1365,6 +1480,7 @@ pub fn profile_turn_inputs(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn inspect_stage_input(
     stage_index: i64,
     stage: String,
@@ -1373,6 +1489,8 @@ fn inspect_stage_input(
     duration_ms: i64,
     input: &str,
     usage: Option<&Usage>,
+    physical_input_tokens: Option<u64>,
+    context_window: Option<u64>,
 ) -> TurnStageProfile {
     let sections: Vec<String> = input
         .lines()
@@ -1430,6 +1548,8 @@ fn inspect_stage_input(
         input_tokens: usage.map_or(0, |u| u.input_tokens),
         cached_input_tokens: usage.map_or(0, |u| u.cached_input_tokens),
         output_tokens: usage.map_or(0, |u| u.output_tokens),
+        physical_input_tokens,
+        context_window,
         sections,
         has_world: world_json_bytes > 0,
         has_background_actors,
@@ -1444,8 +1564,7 @@ fn inspect_stage_input(
 fn extract_world_json(input: &str) -> Option<&str> {
     let mut lines = input.lines();
     while let Some(line) = lines.next() {
-        if (line.starts_with("## 世界状态")
-            || line.starts_with("## 后台已发生的可感知变化"))
+        if (line.starts_with("## 世界状态") || line.starts_with("## 后台已发生的可感知变化"))
             && let Some(next) = lines.next()
             && next.trim_start().starts_with('{')
         {
@@ -1483,11 +1602,7 @@ fn detect_turn_input_warnings(stages: &[TurnStageProfile]) -> Vec<TurnInputWarni
                 });
             }
         }
-        if writer_has_visible
-            && s.has_world
-            && s.has_background_actors
-            && !s.has_visible_changes
-        {
+        if writer_has_visible && s.has_world && s.has_background_actors && !s.has_visible_changes {
             warnings.push(TurnInputWarning {
                 stage: s.stage.clone(),
                 kind: "visible_changes_asymmetry".into(),
@@ -1530,6 +1645,14 @@ pub fn render_turn_profile_report(profile: &TurnInputProfile) -> String {
         if s.has_proposal_catalog {
             flags.push("proposal_catalog".into());
         }
+        if let (Some(tokens), Some(window)) = (s.physical_input_tokens, s.context_window)
+            && window > 0
+        {
+            flags.push(format!(
+                "ctx={tokens}/{window}({:.1}%)",
+                ratio_u64(tokens, window) * 100.0
+            ));
+        }
         let flag_str = if flags.is_empty() {
             "-".to_owned()
         } else {
@@ -1564,7 +1687,11 @@ pub fn render_turn_profile_report(profile: &TurnInputProfile) -> String {
         }
     }
 
-    let _ = writeln!(out, "\n--- 视野与体积告警（{} 项）---", profile.warnings.len());
+    let _ = writeln!(
+        out,
+        "\n--- 视野与体积告警（{} 项）---",
+        profile.warnings.len()
+    );
     if profile.warnings.is_empty() {
         let _ = writeln!(out, "未发现异常。");
     } else {

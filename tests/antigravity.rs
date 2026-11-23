@@ -23,6 +23,7 @@ fn client(
         cli_environment_0.prepared(),
         model.into(),
         "low".into(),
+        nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
     )
     .map(|backend| {
         nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage.clone())
@@ -339,7 +340,8 @@ async fn configuration_is_explicit() {
         nekos_inference::backends::antigravity::AntigravityTransport::new(
             cli_environment_1.prepared(),
             String::new(),
-            "low".into()
+            "low".into(),
+            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
         )
         .map(|backend| nekos_inference::InferenceClient::new(
             std::sync::Arc::new(backend),
@@ -351,12 +353,10 @@ async fn configuration_is_explicit() {
         nekos_inference::backends::antigravity::AntigravityTransport::new(
             cli_environment_2.prepared(),
             "model".into(),
-            "none".into()
+            "none".into(),
+            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
         )
-        .map(|backend| nekos_inference::InferenceClient::new(
-            std::sync::Arc::new(backend),
-            storage
-        ))
+        .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
         .is_err()
     );
 }
@@ -376,6 +376,7 @@ async fn init_timeout_fails_fast_before_turn_timeout() {
         cli_env.prepared(),
         "gemini-3.8-flash-low".into(),
         "low".into(),
+        nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
     )
     .unwrap()
     .with_init_timeout(Duration::from_millis(120))

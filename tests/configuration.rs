@@ -20,6 +20,9 @@ api_base = "https://generativelanguage.googleapis.com/v1beta"
 proxy = "none"
 bind_address = "none"
 max_attempts = 3
+context_warn_ratio = 0.80
+context_error_ratio = 0.90
+model_context_windows = { "gemini-4-argon-low" = 512000, "gemini-2.5-pro" = 1048576 }
 "#,
     )
     .unwrap()
@@ -100,6 +103,9 @@ async fn backend_specific_provider_is_decoded_only_for_openrouter() {
         api_base: "https://openrouter.example/v1".into(),
         max_attempts: 1,
         network: nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        context_warn_ratio: 0.80,
+        context_error_ratio: 0.90,
+        model_context_windows: std::collections::BTreeMap::from([("test-model".into(), 128_000)]),
     });
     let openrouter_source = |provider: &str| {
         format!(
@@ -150,6 +156,9 @@ fn independent_factory_checks_programmatic_settings_and_missing_credentials() {
         api_base: "http://unused.example/v1".into(),
         max_attempts: 1,
         network: nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        context_warn_ratio: 0.80,
+        context_error_ratio: 0.90,
+        model_context_windows: std::collections::BTreeMap::from([("test-model".into(), 128_000)]),
     });
     let mut client = ClientConfig::new(
         BackendSettings::OpenAi {
@@ -259,6 +268,14 @@ fn same_task_audits_keep_distinct_bindings_when_ids_and_order_change() {
     assert_eq!(general.len(), 2);
     *config.audits.get_mut(&general[0]).unwrap().model_mut() = "first-model".into();
     *config.audits.get_mut(&general[1]).unwrap().model_mut() = "second-model".into();
+    let codex_windows = &mut config
+        .llm_backends
+        .codex_app_server
+        .as_mut()
+        .unwrap()
+        .model_context_windows;
+    codex_windows.insert("first-model".into(), 450_000);
+    codex_windows.insert("second-model".into(), 450_000);
     let replacement = AuditId::new("arbitrary-instance-id").unwrap();
     config
         .review
@@ -498,6 +515,9 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
         "proxy",
         "bind_address",
         "max_attempts",
+        "context_warn_ratio",
+        "context_error_ratio",
+        "model_context_windows",
     ] {
         let mut missing = enabled.clone();
         missing["llm_backends"]["gemini"]
@@ -567,7 +587,7 @@ fn http_backends_resolve_independent_connections_retries_and_credential_sources(
     file["llm_backends"]["gemini"] = enabled_gemini();
     for (backend, attempts) in [("openai", 2), ("openrouter", 4), ("deepseek", 5)] {
         file["llm_backends"][backend] = toml::from_str(&format!(
-            "enabled = true\napi_key_env = \"{backend}_KEY\"\napi_base = \"https://{backend}.example/v1\"\nmax_attempts = {attempts}\nproxy = \"none\"\n"
+            "enabled = true\napi_key_env = \"{backend}_KEY\"\napi_base = \"https://{backend}.example/v1\"\nmax_attempts = {attempts}\nproxy = \"none\"\ncontext_warn_ratio = 0.80\ncontext_error_ratio = 0.90\nmodel_context_windows = {{ \"model\" = 128000 }}\n"
         )).unwrap();
     }
     let mut read = Vec::new();
@@ -646,7 +666,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 
     assert!(
         runtime_fixture
-            .parse(&source.replacen("version = 13", "version = 12", 1))
+            .parse(&source.replacen("version = 14", "version = 13", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
@@ -703,10 +723,15 @@ fn complete_configuration_is_required_and_credentials_are_not_defaults() {
 #[test]
 fn function_models_are_independent_and_missing_bindings_never_inherit() {
     let runtime_fixture = RuntimeFixture::new();
-    let source = include_str!("../runtime.toml").replace(
-        "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"gpt-6.1-sol\"",
-        "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"interaction-model\"",
-    );
+    let source = include_str!("../runtime.toml")
+        .replace(
+            "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"gpt-6.1-sol\"",
+            "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"interaction-model\"",
+        )
+        .replace(
+            "\"gpt-6.1-sol\" = 450000",
+            "\"gpt-6.1-sol\" = 450000, \"interaction-model\" = 450000",
+        );
     let mut c: crate::common::StartupFixture = runtime_fixture
         .parse(&source)
         .unwrap()
@@ -853,7 +878,9 @@ fn disabled_expression_task_does_not_require_its_provider_credentials() {
     });
     let mut task = data.review.expression_tasks.remove(0).into_unchecked();
     task.enabled = false;
-    data.review.expression_tasks.insert(0, task.check().unwrap());
+    data.review
+        .expression_tasks
+        .insert(0, task.check().unwrap());
     let config = data
         .into_unchecked()
         .and_then(nekos::config::StartupConfig::check)
@@ -965,6 +992,21 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
         &config.llm_backends,
     )
     .unwrap();
+    let binding = config.planning[&PlanningTask::Interaction].clone();
+    let source = include_str!("../runtime.toml")
+        .replace("context_warn_ratio = 0.90", "context_warn_ratio = 0.85");
+    let mut changed: crate::common::StartupFixture = runtime_fixture
+        .parse(&source)
+        .unwrap()
+        .resolve(Path::new("runtime.toml"), |_| None)
+        .unwrap()
+        .into();
+    let codex = changed.llm_backends.codex_app_server.as_mut().unwrap();
+    codex.bin = codex_fixture.binary_string();
+    let changed_client = prepare_client(binding, &changed.llm_backends)
+        .unwrap()
+        .build_structured(&store)
+        .unwrap();
     // Prepared clients own their transport independently of the input configuration.
     drop(config);
     let client = prepared.clone().build_structured(&store).unwrap();
@@ -989,6 +1031,11 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
         schema: json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
         options: CallOptions::default(),
     };
+    assert_eq!(client.cache_identity(), changed_client.cache_identity());
+    assert_eq!(
+        request.preparation_key(&client).unwrap(),
+        request.preparation_key(&changed_client).unwrap()
+    );
     let first = client.complete(request.clone()).await.unwrap();
     assert_eq!(first.value["greeting"], "hello");
     assert_eq!(first.usage.cached_input_tokens, 0);
@@ -1021,6 +1068,13 @@ fn expression_task_configuration_is_independent_of_character_audit_presence() {
         .get_mut("argon_expression")
         .unwrap()
         .model_mut() = "independent-expression-task-model".into();
+    config
+        .llm_backends
+        .codex_app_server
+        .as_mut()
+        .unwrap()
+        .model_context_windows
+        .insert("independent-expression-task-model".into(), 450_000);
     let config = config
         .into_unchecked()
         .and_then(nekos::config::StartupConfig::check)
@@ -1223,7 +1277,10 @@ fn expression_controls_require_exact_explicit_writer_bindings_even_when_disabled
         let mut task = config.review.expression_tasks.remove(0).into_unchecked();
         task.writer_model = "different-writer".into();
         task.enabled = enabled;
-        config.review.expression_tasks.insert(0, task.check().unwrap());
+        config
+            .review
+            .expression_tasks
+            .insert(0, task.check().unwrap());
         let error = config.into_unchecked().unwrap().check().err().unwrap();
         assert!(error.to_string().contains("does not match draft model"));
     }
@@ -1313,6 +1370,13 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
     let mut startup =
         crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     *startup.repetition.model_mut() = "independent-repetition-model".into();
+    startup
+        .llm_backends
+        .codex_app_server
+        .as_mut()
+        .unwrap()
+        .model_context_windows
+        .insert("independent-repetition-model".into(), 450_000);
     let checked = startup.into_unchecked().unwrap().check().unwrap();
     assert_eq!(checked.repetition().model(), "independent-repetition-model");
     assert_ne!(checked.repetition().model(), checked.verification().model());
@@ -1659,8 +1723,13 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
             table.insert("enabled".into(), true.into());
             table.insert("bin".into(), blank.into());
             if cli == "claude_code" {
-                table.insert("rotation_input_limit".into(), 100_000.into());
                 table.insert("turn_timeout_seconds".into(), 120.into());
+                table.insert("context_warn_ratio".into(), 0.80.into());
+                table.insert("context_error_ratio".into(), 0.90.into());
+                table.insert(
+                    "model_context_windows".into(),
+                    toml::Value::Table(toml::Table::from_iter([("sonnet".into(), 200_000.into())])),
+                );
                 let mut environment = base["llm_backends"]["antigravity"]["environment"].clone();
                 environment["profile_dir"] = ".nekos/backends/claude_code".into();
                 environment["work_dir"] = "/tmp/nekos-isolated-claude-code".into();
@@ -1736,7 +1805,7 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
             enabled_gemini()
         } else {
             toml::from_str(&format!(
-                "enabled = true\napi_key_env = \"{http}_KEY\"\napi_base = \"https://{http}.example/v1\"\nmax_attempts = 1\nproxy = \"none\"\n"
+                "enabled = true\napi_key_env = \"{http}_KEY\"\napi_base = \"https://{http}.example/v1\"\nmax_attempts = 1\nproxy = \"none\"\ncontext_warn_ratio = 0.80\ncontext_error_ratio = 0.90\nmodel_context_windows = {{ \"model\" = 128000 }}\n"
             ))
             .unwrap()
         };
@@ -1817,9 +1886,17 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
         )
     };
     let checked_task = wrap_ruleset(ruleset).check().unwrap();
-    assert!(checked_task.ruleset.speakers.contains(&"水无月时雨".to_owned()));
+    assert!(
+        checked_task
+            .ruleset
+            .speakers
+            .contains(&"水无月时雨".to_owned())
+    );
     assert_eq!(checked_task.ruleset.canonical("时雨"), Some("水无月时雨"));
-    assert_eq!(checked_task.ruleset.canonical("水无月时雨"), Some("水无月时雨"));
+    assert_eq!(
+        checked_task.ruleset.canonical("水无月时雨"),
+        Some("水无月时雨")
+    );
 
     let mut v1: serde_json::Value = serde_json::from_str(rules_source).unwrap();
     v1["version"] = serde_json::json!(1);
@@ -1866,7 +1943,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 13", "version = 12", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 14", "version = 13", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
@@ -1984,7 +2061,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .contains_key(&PlanningTask::EnvironmentDesign)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 13", "version = 12", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 14", "version = 13", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
@@ -2165,4 +2242,127 @@ fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs
         nekos::components::planning::drama::CounterpartSelectionConfig::Uniform {}
     ));
     assert!(resolve(&format!("{}{}", &source[..start], &source[end..])).is_err());
+}
+
+#[test]
+fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_coverage() {
+    let runtime_fixture = RuntimeFixture::new();
+    let base: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+
+    // 1. Missing required context limit fields on enabled backend fails parsing.
+    for key in [
+        "context_warn_ratio",
+        "context_error_ratio",
+        "model_context_windows",
+    ] {
+        let mut file = base.clone();
+        file["llm_backends"]["antigravity"]
+            .as_table_mut()
+            .unwrap()
+            .remove(key);
+        assert!(
+            runtime_fixture
+                .parse(&toml::to_string(&file).unwrap())
+                .is_err(),
+            "missing {key} must be rejected"
+        );
+    }
+
+    // 2. Invalid ratio combinations fail validation.
+    for (warn, err) in [
+        (0.0, 0.90),
+        (-0.1, 0.90),
+        (0.90, 0.90),
+        (0.95, 0.90),
+        (0.80, 1.05),
+        (f64::NAN, 0.90),
+        (0.80, f64::INFINITY),
+    ] {
+        let mut file = base.clone();
+        file["llm_backends"]["codex_app_server"]["context_warn_ratio"] = warn.into();
+        file["llm_backends"]["codex_app_server"]["context_error_ratio"] = err.into();
+        let parsed = runtime_fixture
+            .parse(&toml::to_string(&file).unwrap())
+            .unwrap();
+        assert!(
+            parsed.resolve(Path::new("runtime.toml"), |_| None).is_err(),
+            "ratios warn={warn}, error={err} must be rejected"
+        );
+    }
+
+    // 3. Invalid model_context_windows (empty, zero, collapsed thresholds, blank key) fail.
+    for bad_windows in [
+        toml::Table::new(),
+        toml::Table::from_iter([("gpt-6.1-sol".into(), 0.into())]),
+        toml::Table::from_iter([("gpt-6.1-sol".into(), 5.into())]),
+        toml::Table::from_iter([
+            ("gpt-6.1-sol".into(), 450_000.into()),
+            ("   ".into(), 128_000.into()),
+        ]),
+    ] {
+        let mut file = base.clone();
+        file["llm_backends"]["codex_app_server"]["model_context_windows"] =
+            toml::Value::Table(bad_windows.clone());
+        let parsed = runtime_fixture
+            .parse(&toml::to_string(&file).unwrap())
+            .unwrap();
+        assert!(
+            parsed.resolve(Path::new("runtime.toml"), |_| None).is_err(),
+            "bad model_context_windows {bad_windows:?} must be rejected"
+        );
+    }
+
+    // 4. Active function using a model not declared in its backend's model_context_windows fails.
+    {
+        let mut file = base.clone();
+        file["llm_backends"]["antigravity"]["model_context_windows"]
+            .as_table_mut()
+            .unwrap()
+            .remove("gemini-4-argon-low");
+        let parsed = runtime_fixture
+            .parse(&toml::to_string(&file).unwrap())
+            .unwrap();
+        let err = parsed
+            .resolve(Path::new("runtime.toml"), |_| None)
+            .err()
+            .expect("missing active model window must fail");
+        let diagnostic = format!("{:#}", anyhow::Error::new(err));
+        assert!(
+            diagnostic.contains("gemini-4-argon-low"),
+            "diagnostic should name missing model: {diagnostic}"
+        );
+        assert!(
+            diagnostic.contains("model_context_windows"),
+            "diagnostic should mention model_context_windows: {diagnostic}"
+        );
+    }
+
+    // 5. Removed legacy claude_code.rotation_input_limit field is rejected.
+    {
+        let mut file = base.clone();
+        let table = file["llm_backends"]["claude_code"].as_table_mut().unwrap();
+        table.insert("enabled".into(), true.into());
+        table.insert("bin".into(), "claude".into());
+        table.insert("turn_timeout_seconds".into(), 120.into());
+        table.insert("rotation_input_limit".into(), 150_000.into());
+        table.insert("context_warn_ratio".into(), 0.80.into());
+        table.insert("context_error_ratio".into(), 0.90.into());
+        table.insert(
+            "model_context_windows".into(),
+            toml::Value::Table(toml::Table::from_iter([("sonnet".into(), 200_000.into())])),
+        );
+        let mut environment = base["llm_backends"]["antigravity"]["environment"].clone();
+        environment["profile_dir"] = ".nekos/backends/claude_code".into();
+        environment["work_dir"] = "/tmp/nekos-isolated-claude-code".into();
+        table.insert("environment".into(), environment);
+        let err = runtime_fixture
+            .parse(&toml::to_string(&file).unwrap())
+            .err()
+            .expect("legacy rotation_input_limit must be rejected");
+        let diagnostic = format!("{err:?}");
+        assert!(
+            diagnostic.contains("rotation_input_limit"),
+            "diagnostic should reject rotation_input_limit: {diagnostic}"
+        );
+    }
 }

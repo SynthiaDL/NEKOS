@@ -504,6 +504,13 @@ async fn offline_runtime(
     path: &Path,
 ) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient, nekos_inference::InferenceClient>
 {
+    offline_runtime_with_options(path, None).await
+}
+async fn offline_runtime_with_options(
+    path: &Path,
+    options_client: Option<Box<dyn nekos_inference::types::StructuredClient>>,
+) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient, nekos_inference::InferenceClient>
+{
     use std::collections::BTreeMap;
     let storage = nekos_storage::Storage::open(path).await.unwrap();
     let prompts = repl_component_config();
@@ -519,7 +526,8 @@ async fn offline_runtime(
         .collect();
     review.repetition.enabled = false;
     let mut options = prompts.options.clone().into_unchecked();
-    options.enabled = false;
+    options.enabled = options_client.is_some();
+    options.option_count = 1;
     let clients = nekos::orchestrator::Clients {
         draft: OfflineClient,
         revision: OfflineClient,
@@ -532,7 +540,7 @@ async fn offline_runtime(
         revision_continuity: OfflineClient,
 
         repetition: None,
-        options: None,
+        options: options_client,
         expression_tasks: std::collections::BTreeMap::new(),
         planning: BTreeMap::new(),
     };
@@ -742,7 +750,7 @@ async fn debug_config_and_lanes_return_structured_data() {
         calls: 1,
         seed_chars: 0,
         cold_input_tokens: 0,
-        last_input_tokens: 0,
+        last_input_tokens: None,
         growth_tokens: 0,
         authority: Authority {
             session_id: session_id.clone(),
@@ -781,7 +789,7 @@ async fn debug_config_and_lanes_return_structured_data() {
         .unwrap();
     let lanes_res = executor.execute(Command::DebugLanes).await;
     assert!(
-        matches!(lanes_res.events.as_slice(), [Event::Lanes { boundary, lanes }] if
+        matches!(lanes_res.events.as_slice(), [Event::Lanes { boundary, lanes, .. }] if
         boundary.context_revision == 1 && boundary.head.is_none() && lanes.len() == 1 && lanes[0].key == "current")
     );
 }
@@ -1210,6 +1218,15 @@ fn debug_state_and_config_and_planning_render_details() {
     let mut config_out = Vec::new();
     let config = DebugConfigInfo {
         backend_environments: vec!["test：直连；内置根证书".into()],
+        context_limits: vec![nekos::orchestrator::DebugContextLimit {
+            backend: "backend_w".into(),
+            model: "model_w".into(),
+            context_window: 512_000,
+            warn_ratio: 0.80,
+            error_ratio: 0.90,
+            warn_tokens: 409_600,
+            error_tokens: 460_800,
+        }],
         database_path: std::path::PathBuf::from("game.db"),
         max_revision_rounds: 3,
         writer_binding: DebugModelBinding {
@@ -1347,6 +1364,8 @@ fn debug_state_and_config_and_planning_render_details() {
     render_config(&mut config_out, &config).unwrap();
     let config_str = String::from_utf8(config_out).unwrap();
     for expected in [
+        "模型上下文策略:",
+        "backend_w:model_w: 上限 512000 tokens（告警 80.0% / 409600，错误 90.0% / 460800）",
         "对象采样: core_partner_bias，每个核心对象占命名权重=0.25，包含当前玩家=true",
         "采样搭档: 甲↔乙",
         "正文初稿模型: backend_w:model_w",
@@ -1396,10 +1415,7 @@ fn debug_state_and_config_and_planning_render_details() {
         ),
         "{config_str}"
     );
-    assert!(
-        config_str.contains("愿望搭档配对: 甲↔乙"),
-        "{config_str}"
-    );
+    assert!(config_str.contains("愿望搭档配对: 甲↔乙"), "{config_str}");
 
     // 3. render_planning summary & drama_debug ComedyOpening summary
     let mut plan_out = Vec::new();
@@ -1620,6 +1636,8 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             cli_version: Some("1.5.12".into()),
             instructions_bytes: Some(256),
             session_reused: Some(false),
+            physical_input_tokens: Some(120_000),
+            context_window: Some(512_000),
         },
         nekos_contracts::persistence::GenerationStage {
             attempt_id: "att-env-1".into(),
@@ -1636,6 +1654,8 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             cli_version: Some("1.5.12".into()),
             instructions_bytes: Some(512),
             session_reused: Some(true),
+            physical_input_tokens: None,
+            context_window: None,
         },
         nekos_contracts::persistence::GenerationStage {
             attempt_id: "att-env-1".into(), stage_index: 2, stage: "drama_draw".into(),
@@ -1647,6 +1667,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             }).to_string(),
             usage: Usage::ZERO, duration_ms: 0, request_attempts: 0, retry_wait_ms: 0,
             cli_version: None, instructions_bytes: None, session_reused: None,
+            physical_input_tokens: None, context_window: None,
         },
     ];
     let mut attempt_out = Vec::new();
@@ -1655,7 +1676,9 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
     assert!(attempt_str.contains("[外生环境门控]"), "{attempt_str}");
     assert!(attempt_str.contains("[外生环境候选构思]"), "{attempt_str}");
     assert!(
-        attempt_str.contains("元数据: CLI 版本=1.5.12 · 指令字节数=256 · 复用会话=否"),
+        attempt_str.contains(
+            "元数据: CLI 版本=1.5.12 · 指令字节数=256 · 复用会话=否 · 上下文占用=120000/512000 (23.4%)"
+        ),
         "{attempt_str}"
     );
     assert!(
@@ -1876,4 +1899,290 @@ async fn foreground_selection_across_processes() {
         .await
         .unwrap();
     }
+}
+
+#[test]
+fn context_limit_warnings_errors_and_debug_views_render_clearly() {
+    use super::result::{Event, Execution, Failure};
+    use nekos::orchestrator::ContextWarningNotice;
+    use nekos_contracts::{
+        Usage,
+        backend::{Authority, BackendConversation, ConversationState},
+        persistence::{AttemptKind, Boundary, CheckedGenerationAttempt, GenerationStage},
+    };
+    use nekos_inference::{ContextLimitError, ContextLimitPolicy, Error as InferenceError};
+    use std::collections::BTreeMap;
+
+    // 1. ContextWarnings render exclusively to stderr in Chinese.
+    let warning = ContextWarningNotice {
+        stage: "writer_draft".into(),
+        backend: "antigravity".into(),
+        model: "gemini-4-argon-low".into(),
+        physical_input_tokens: 420_000,
+        context_window: 512_000,
+        warn_tokens: 409_600,
+        error_tokens: 460_800,
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    super::terminal::render(
+        &Execution {
+            events: vec![Event::ContextWarnings(vec![warning])],
+            quit: false,
+            failure: None,
+        },
+        &mut out,
+        &mut err,
+    )
+    .unwrap();
+    assert!(out.is_empty());
+    let err_str = String::from_utf8(err).unwrap();
+    assert!(
+        err_str.contains("[上下文告警] 本次执行有 1 个阶段接近模型上下文上限"),
+        "{err_str}"
+    );
+    assert!(
+        err_str.contains(
+            "writer_draft (antigravity:gemini-4-argon-low): 420000 / 512000 tokens (82.0%"
+        ),
+        "{err_str}"
+    );
+
+    // 2. ContextLimit turn failures render an actionable Chinese hint to stderr.
+    let policy = ContextLimitPolicy::new(450_000, 0.80, 0.90).unwrap();
+    let ctx_err = anyhow::Error::new(InferenceError::ContextLimit(Box::new(
+        ContextLimitError::policy_threshold(
+            "codex-app-server",
+            "gpt-6.1-sol",
+            Some("audit_continuity_reality".into()),
+            410_000,
+            policy,
+            None,
+        ),
+    )));
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    super::terminal::render(
+        &Execution {
+            events: vec![],
+            quit: false,
+            failure: Some(Failure::Turn(ctx_err)),
+        },
+        &mut out,
+        &mut err,
+    )
+    .unwrap();
+    assert!(out.is_empty());
+    let err_str = String::from_utf8(err).unwrap();
+    assert!(
+        err_str.contains("回合执行失败（未提交任何变更）"),
+        "{err_str}"
+    );
+    assert!(
+        err_str.contains("提示：模型上下文已达配置上限或被后端拒绝"),
+        "{err_str}"
+    );
+    assert!(err_str.contains(":debug lanes"), "{err_str}");
+
+    // 3. :debug lanes shows last_input_tokens against configured context window.
+    let lane = BackendConversation {
+        owner_id: "runtime".into(),
+        key: "k1".into(),
+        backend: "codex-app-server".into(),
+        model: "gpt-6.1-sol".into(),
+        authority: Authority {
+            session_id: "sess-1".into(),
+            lane: "audit_base".into(),
+            context_revision: 1,
+            parent_turn_id: Some("turn-1".into()),
+            attempt_id: Some("att-1".into()),
+            request_id: "req-1".into(),
+            committed_turn_ids: vec![],
+        },
+        invocation_id: "inv-1".into(),
+        fingerprint: "fp".into(),
+        backend_identity: "id".into(),
+        handle: Some("thread-1".into()),
+        state: ConversationState::Clean,
+        history_count: 10,
+        history_digest: "d".into(),
+        calls: 2,
+        seed_chars: 1000,
+        cold_input_tokens: 300_000,
+        last_input_tokens: Some(360_000),
+        growth_tokens: 60_000,
+    };
+    let mut context_windows = BTreeMap::new();
+    context_windows.insert(("codex-app-server".into(), "gpt-6.1-sol".into()), 450_000);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    super::terminal::render(
+        &Execution {
+            events: vec![Event::Lanes {
+                boundary: Boundary {
+                    session_id: "sess-1".into(),
+                    head: Some("turn-1".into()),
+                    context_revision: 1,
+                },
+                lanes: vec![lane],
+                context_windows,
+            }],
+            quit: false,
+            failure: None,
+        },
+        &mut out,
+        &mut err,
+    )
+    .unwrap();
+    assert!(err.is_empty());
+    let lanes_str = String::from_utf8(out).unwrap();
+    assert!(
+        lanes_str.contains("last_input_tokens=360000/450000 (80.0%)"),
+        "{lanes_str}"
+    );
+
+    // 4. :debug attempt renders context occupancy and diagnostic stage labels.
+    let attempt = CheckedGenerationAttempt::running(
+        "att-ctx".into(),
+        "sess-1".into(),
+        "req-1".into(),
+        None,
+        AttemptKind::Turn,
+    );
+    let stages = vec![
+        GenerationStage {
+            attempt_id: "att-ctx".into(),
+            stage_index: 0,
+            stage: "writer_draft".into(),
+            backend: "codex-app-server".into(),
+            model: "gpt-6.1-sol".into(),
+            input: None,
+            output: "{}".into(),
+            usage: Usage::ZERO,
+            duration_ms: 10,
+            request_attempts: 1,
+            retry_wait_ms: 0,
+            cli_version: None,
+            instructions_bytes: None,
+            session_reused: None,
+            physical_input_tokens: Some(380_000),
+            context_window: Some(450_000),
+        },
+        GenerationStage {
+            attempt_id: "att-ctx".into(),
+            stage_index: 1,
+            stage: "context_warning".into(),
+            backend: "local".into(),
+            model: "context_guard".into(),
+            input: None,
+            output: r#"{"stage":"writer_draft"}"#.into(),
+            usage: Usage::ZERO,
+            duration_ms: 0,
+            request_attempts: 0,
+            retry_wait_ms: 0,
+            cli_version: None,
+            instructions_bytes: None,
+            session_reused: None,
+            physical_input_tokens: None,
+            context_window: None,
+        },
+        GenerationStage {
+            attempt_id: "att-ctx".into(),
+            stage_index: 2,
+            stage: "context_limit_exceeded".into(),
+            backend: "local".into(),
+            model: "context_guard".into(),
+            input: None,
+            output: r#"{"source":"policy_threshold"}"#.into(),
+            usage: Usage::ZERO,
+            duration_ms: 0,
+            request_attempts: 0,
+            retry_wait_ms: 0,
+            cli_version: None,
+            instructions_bytes: None,
+            session_reused: None,
+            physical_input_tokens: None,
+            context_window: None,
+        },
+    ];
+    let mut attempt_out = Vec::new();
+    super::terminal::render_attempt(&mut attempt_out, &attempt, &stages, false).unwrap();
+    let attempt_str = String::from_utf8(attempt_out).unwrap();
+    assert!(
+        attempt_str.contains("上下文占用=380000/450000 (84.4%)"),
+        "{attempt_str}"
+    );
+    assert!(attempt_str.contains("[模型上下文告警]"), "{attempt_str}");
+    assert!(
+        attempt_str.contains("[模型上下文超限拦截]"),
+        "{attempt_str}"
+    );
+}
+
+#[tokio::test]
+async fn options_warning_reaches_stderr_through_executor_and_renderer() {
+    use nekos_inference::types::{
+        CacheFuture, ModelMetrics, ModelOutput, StructuredClient, StructuredRequest,
+    };
+    struct WarningOptions;
+    impl StructuredClient for WarningOptions {
+        fn model_name(&self) -> &'static str {
+            "fixture"
+        }
+        fn backend_name(&self) -> &'static str {
+            "offline"
+        }
+        fn complete(
+            &self,
+            _: StructuredRequest,
+        ) -> CacheFuture<'_, ModelOutput<serde_json::Value>> {
+            Box::pin(async {
+                Ok(ModelOutput {
+                    value: serde_json::json!({"options":[{"input":"嘉祥：看看茶具。", "note":null}]}),
+                    usage: Usage {
+                        input_tokens: 85,
+                        total_tokens: 85,
+                        ..Usage::ZERO
+                    },
+                    metrics: ModelMetrics {
+                        physical_input_tokens: Some(85),
+                        context_window: Some(100),
+                        context_warning: Some(Box::new(nekos_inference::ContextWarning {
+                            physical_input_tokens: 85,
+                            context_window: 100,
+                            warn_tokens: 80,
+                            error_tokens: 90,
+                        })),
+                        ..ModelMetrics::default()
+                    },
+                    input: None,
+                    context: (),
+                })
+            })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let runtime =
+        offline_runtime_with_options(&dir.path().join("db"), Some(Box::new(WarningOptions))).await;
+    let mut executor = super::execute::Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
+    assert!(
+        executor
+            .execute(Command::SessionNew(None))
+            .await
+            .failure
+            .is_none()
+    );
+    let result = executor.execute(Command::Options(None)).await;
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    super::terminal::render(&result, &mut out, &mut err).unwrap();
+    let stdout = String::from_utf8(out).unwrap();
+    let stderr = String::from_utf8(err).unwrap();
+    assert!(stdout.contains("看看茶具"), "{stdout} {stderr}");
+    assert!(!stdout.contains("上下文告警"));
+    assert!(
+        stderr.contains("options_generation") && stderr.contains("85 / 100"),
+        "{stderr}"
+    );
 }

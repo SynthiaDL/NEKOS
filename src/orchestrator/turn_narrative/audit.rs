@@ -20,7 +20,8 @@ pub(super) struct Audited {
     pub(super) candidate_labels: Vec<CandidateCache>,
 }
 struct TaskRun {
-    result: Result<TaskDecision>,
+    failures: Vec<(String, crate::Error)>,
+    result: Result<Option<TaskDecision>>,
     outputs: Vec<(String, ModelOutput<Recognition>)>,
 }
 struct TaskDecision {
@@ -42,6 +43,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         draft: &Drafted,
     ) -> TaskRun {
         let mut diagnostics = vec![];
+        let mut failures = vec![];
         let result = async {
             let client = self.expression_clients[&task.id].as_ref();
             let mut prepared = Prepared::new(
@@ -57,33 +59,31 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             let outputs =
                 futures::future::join_all(requests.into_iter().map(|request| async move {
                     let output = if request.is_empty() {
-                        None
+                        Ok(None)
                     } else {
-                        Some(
-                            expression_tasks::client::recognize(
-                                client,
-                                &request.instructions,
-                                request.context.clone(),
-                            )
-                            .await?,
+                        expression_tasks::client::recognize(
+                            client,
+                            &request.instructions,
+                            request.context.clone(),
                         )
+                        .await
+                        .map(Some)
                     };
-                    Ok::<_, crate::Error>((request, output))
+                    (request, output)
                 }))
                 .await;
-            let mut first_error = None;
-            for result in outputs {
-                let (request, output) = match result {
-                    Ok(output) => output,
-                    Err(error) => {
-                        first_error.get_or_insert(error);
-                        continue;
-                    }
-                };
+            for (request, output) in outputs {
                 let stage = match &request.target {
                     RequestTarget::Candidate => format!("expression_task:{}:recognition", task.id),
                     RequestTarget::Historical { turn_id, .. } => {
                         format!("expression_task:{}:history:{turn_id}", task.id)
+                    }
+                };
+                let output = match output {
+                    Ok(out) => out,
+                    Err(error) => {
+                        failures.push((stage, error));
+                        continue;
                     }
                 };
                 let recognition = output
@@ -95,24 +95,25 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 }
                 // Preserve acceptance/cache writes only up to the first failure, while
                 // retaining every completed sibling call from the concurrent batch.
-                if first_error.is_none()
+                if failures.is_empty()
                     && let Err(error) = prepared.accept(self.storage, request, recognition).await
                 {
-                    first_error = Some(error);
+                    failures.push((format!("expression_task:{}:decision", task.id), error));
                 }
             }
-            if let Some(error) = first_error {
-                return Err(error);
+            if !failures.is_empty() {
+                return Ok(None);
             }
             let (decision, cache) = prepared.finish(
                 task,
                 &scope.sampling_key,
                 &scope.context.session.player_character,
             );
-            Ok(TaskDecision { decision, cache })
+            Ok(Some(TaskDecision { decision, cache }))
         }
         .await;
         TaskRun {
+            failures,
             result,
             outputs: diagnostics,
         }
@@ -159,6 +160,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             repetition
         );
         let expressions = self.record_expression_results(expressions, trace).await?;
+        let repetition = trace.capture("repetition", repetition).await;
         self.record_repetition_result(&repetition, trace).await?;
 
         // Preserve error precedence after diagnostics: audits, expressions, repetition.
@@ -194,8 +196,16 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                     .record_model_stage(&stage, client.backend_name(), client.model_name(), &output)
                     .await?;
             }
-            match run.result {
-                Ok(run) => {
+            let mut result = run.result;
+            for (stage, error) in run.failures {
+                let failure = trace.capture(&stage, Err(error)).await;
+                if result.is_ok() {
+                    result = failure;
+                }
+            }
+            match result {
+                Ok(None) => unreachable!("missing expression decision has a recorded failure"),
+                Ok(Some(run)) => {
                     if let Some(cache) = run.cache {
                         candidate_labels.push(cache);
                     }
@@ -289,18 +299,17 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                         audit = %audit_config.id,
                         "review audit started"
                     );
-                    (
-                        index,
+                    let mut previous = Vec::new();
+                    let result = crate::components::review::auditing::audit(
+                        client,
                         audit_config,
-                        crate::components::review::auditing::audit(
-                            client,
-                            audit_config,
-                            &scope.turn(),
-                            world_context,
-                            &draft.output.value,
-                        )
-                        .await,
+                        &scope.turn(),
+                        world_context,
+                        &draft.output.value,
+                        &mut previous,
                     )
+                    .await;
+                    (index, audit_config, previous, result)
                 }
             });
         let mut pending: FuturesUnordered<_> = requests.collect();
@@ -312,12 +321,20 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         let mut completed_count = 0;
         let mut outputs = Vec::new();
         let mut first_error = None;
-        while let Some((index, audit_config, result)) = pending.next().await {
+        while let Some((index, audit_config, previous, result)) = pending.next().await {
             completed_count += 1;
             (self.progress)(crate::orchestrator::TurnProgress::ReviewProgress {
                 completed: completed_count,
                 total,
             });
+            let result = trace
+                .review_result(
+                    &format!("audit_{}", audit_config.id),
+                    &self.audit_clients[&audit_config.id],
+                    &previous,
+                    result,
+                )
+                .await;
             let result = match result {
                 Ok(output) => {
                     tracing::info!(

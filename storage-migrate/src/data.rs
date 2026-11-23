@@ -559,12 +559,17 @@ fn validate_conversation(record: &Value) -> Result<()> {
     ] {
         ensure!(record[key].is_string(), "invalid conversation {key}");
     }
+    ensure!(
+        record
+            .get("last_input_tokens")
+            .is_some_and(|v| v.is_null() || v.is_u64()),
+        "invalid conversation last_input_tokens"
+    );
     for key in [
         "history_count",
         "calls",
         "seed_chars",
         "cold_input_tokens",
-        "last_input_tokens",
         "growth_tokens",
     ] {
         ensure!(record[key].as_u64().is_some(), "invalid conversation {key}");

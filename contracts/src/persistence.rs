@@ -426,6 +426,8 @@ pub struct GenerationStage {
     pub cli_version: Option<String>,
     pub instructions_bytes: Option<u64>,
     pub session_reused: Option<bool>,
+    pub physical_input_tokens: Option<u64>,
+    pub context_window: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

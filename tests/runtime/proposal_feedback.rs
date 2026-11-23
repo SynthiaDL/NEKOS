@@ -22,6 +22,7 @@ struct ProposalCorrector {
     audit_calls: Arc<Mutex<usize>>,
     verification_calls: Arc<Mutex<usize>>,
     invalid_attempts: usize,
+    reject_repair_context: bool,
     reject_in_verification: bool,
 }
 
@@ -130,6 +131,9 @@ impl StructuredClient for ProposalCorrector {
         request: StructuredRequest,
     ) -> CacheFuture<'_, nekos_inference::types::ModelOutput<serde_json::Value>> {
         Box::pin(async move {
+            if self.reject_repair_context && request.input.text().contains("protocol_correction") {
+                return Err(super::support::rejected_context(&request.input.text(), 97));
+            }
             let context = request.logical_context.as_ref().unwrap();
             let value = if request.name == "verification" {
                 self.verify_context(context)
@@ -388,4 +392,53 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             .unwrap();
         assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
     }
+}
+
+#[tokio::test]
+async fn context_rejected_review_repair_preserves_first_billable_reply() {
+    let fixture = crate::common::RuntimeFixture::new();
+    let (_dir, storage) = database().await;
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let session = warmup_drama(&fixture, &storage, &session).await;
+    let corrector = ProposalCorrector {
+        invalid_attempts: 1,
+        reject_repair_context: true,
+        ..Default::default()
+    };
+    let runtime = fixture_runtime(
+        storage.clone(),
+        FakeWriter::successful(1),
+        corrector,
+        event_prompts(&fixture),
+    )
+    .unwrap()
+    .with_fixture_recognition(Arc::new(EndpointClient::default()))
+    .with_fixture_creative(Arc::new(SupplyCreator::default()));
+    let error = runtime
+        .run_turn(&session.id, "继续", "repair-ctx")
+        .await
+        .unwrap_err();
+    assert!(
+        nekos::orchestrator::find_context_limit_error(&error).is_some(),
+        "{error:#}"
+    );
+    let attempt = storage
+        .attempts(&session.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.request_id == "repair-ctx")
+        .unwrap();
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    let costs: Vec<_> = stages
+        .iter()
+        .filter(|s| s.stage.starts_with("audit_audit_0") && s.usage.input_tokens > 0)
+        .map(|s| (s.stage.as_str(), s.usage.input_tokens))
+        .collect();
+    assert_eq!(
+        costs,
+        [("audit_audit_0_invalid_1", 10), ("audit_audit_0", 97)]
+    );
 }

@@ -48,6 +48,117 @@ impl<T, C> ModelOutput<T, C> {
     }
 }
 pub type NativeOutput<T> = ModelOutput<T, Option<ModelContent>>;
+/// Validated per-model context window and warning/error thresholds.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct ContextLimitPolicy {
+    context_window: u64,
+    warn_ratio: f64,
+    error_ratio: f64,
+    warn_tokens: u64,
+    error_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContextWarning {
+    pub physical_input_tokens: u64,
+    pub context_window: u64,
+    pub warn_tokens: u64,
+    pub error_tokens: u64,
+}
+
+impl ContextWarning {
+    pub fn utilization_percent(&self) -> f64 {
+        crate::error::utilization_percent(self.physical_input_tokens, self.context_window)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextStatus {
+    Ok,
+    Warning(ContextWarning),
+    Exceeded,
+}
+
+impl ContextLimitPolicy {
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "context window ratios are validated finite values in (0.0, 1.0] and clamped to [0, context_window]"
+    )]
+    pub fn new(context_window: u64, warn_ratio: f64, error_ratio: f64) -> Result<Self> {
+        if context_window == 0 {
+            return Err(Error::InvalidConfiguration(
+                "model context window must be positive".into(),
+            ));
+        }
+        if !warn_ratio.is_finite()
+            || !error_ratio.is_finite()
+            || warn_ratio <= 0.0
+            || warn_ratio >= error_ratio
+            || error_ratio > 1.0
+        {
+            return Err(Error::InvalidConfiguration(
+                "context thresholds must satisfy 0.0 < context_warn_ratio < context_error_ratio <= 1.0"
+                    .into(),
+            ));
+        }
+        let warn_tokens = ((context_window as f64) * warn_ratio).floor() as u64;
+        let error_tokens = ((context_window as f64) * error_ratio).floor() as u64;
+        if warn_tokens == 0
+            || error_tokens == 0
+            || warn_tokens >= error_tokens
+            || error_tokens > context_window
+        {
+            return Err(Error::InvalidConfiguration(format!(
+                "context_window ({context_window}) with warn_ratio={warn_ratio} and error_ratio={error_ratio} does not produce distinct positive token thresholds"
+            )));
+        }
+        Ok(Self {
+            context_window,
+            warn_ratio,
+            error_ratio,
+            warn_tokens,
+            error_tokens,
+        })
+    }
+
+    pub const fn context_window(&self) -> u64 {
+        self.context_window
+    }
+
+    pub const fn warn_ratio(&self) -> f64 {
+        self.warn_ratio
+    }
+
+    pub const fn error_ratio(&self) -> f64 {
+        self.error_ratio
+    }
+
+    pub const fn warn_tokens(&self) -> u64 {
+        self.warn_tokens
+    }
+
+    pub const fn error_tokens(&self) -> u64 {
+        self.error_tokens
+    }
+
+    pub fn evaluate(&self, physical_input_tokens: u64) -> ContextStatus {
+        if physical_input_tokens >= self.error_tokens {
+            ContextStatus::Exceeded
+        } else if physical_input_tokens >= self.warn_tokens {
+            ContextStatus::Warning(ContextWarning {
+                physical_input_tokens,
+                context_window: self.context_window,
+                warn_tokens: self.warn_tokens,
+                error_tokens: self.error_tokens,
+            })
+        } else {
+            ContextStatus::Ok
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelMetrics {
     pub duration_ms: u64,
@@ -56,6 +167,9 @@ pub struct ModelMetrics {
     pub cli_version: Option<String>,
     pub instructions_bytes: Option<u64>,
     pub session_reused: Option<bool>,
+    pub physical_input_tokens: Option<u64>,
+    pub context_window: Option<u64>,
+    pub context_warning: Option<Box<ContextWarning>>,
 }
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct CallOptions {
@@ -648,5 +762,49 @@ mod tests {
             ],
         };
         assert_eq!(mixed_model.visible_text(), "line 1\nline 2");
+    }
+
+    #[test]
+    fn context_limit_policy_validates_bounds_and_evaluates_thresholds() {
+        for (window, warn, error) in [
+            (0, 0.8, 0.9),
+            (100_000, 0.0, 0.9),
+            (100_000, -0.1, 0.9),
+            (100_000, 0.9, 0.9),
+            (100_000, 0.95, 0.9),
+            (100_000, 0.8, 1.01),
+            (100_000, f64::NAN, 0.9),
+            (100_000, 0.8, f64::INFINITY),
+            (5, 0.8, 0.9),
+        ] {
+            assert!(
+                ContextLimitPolicy::new(window, warn, error).is_err(),
+                "expected ({window}, {warn}, {error}) to fail"
+            );
+        }
+        let policy = ContextLimitPolicy::new(450_000, 0.80, 0.90).unwrap();
+        assert_eq!(policy.context_window(), 450_000);
+        assert_eq!(policy.warn_tokens(), 360_000);
+        assert_eq!(policy.error_tokens(), 405_000);
+        assert_eq!(policy.evaluate(359_999), ContextStatus::Ok);
+        assert_eq!(
+            policy.evaluate(360_000),
+            ContextStatus::Warning(ContextWarning {
+                physical_input_tokens: 360_000,
+                context_window: 450_000,
+                warn_tokens: 360_000,
+                error_tokens: 405_000,
+            })
+        );
+        assert_eq!(
+            policy.evaluate(404_999),
+            ContextStatus::Warning(ContextWarning {
+                physical_input_tokens: 404_999,
+                context_window: 450_000,
+                warn_tokens: 360_000,
+                error_tokens: 405_000,
+            })
+        );
+        assert_eq!(policy.evaluate(405_000), ContextStatus::Exceeded);
     }
 }

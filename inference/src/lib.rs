@@ -216,28 +216,35 @@ impl LogicalContext {
         }
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct CacheReadRatio(f64);
+impl CacheReadRatio {
+    pub fn new(value: f64) -> Result<Self> {
+        if value.is_finite() && value > 0.0 && value < 1.0 {
+            Ok(Self(value))
+        } else {
+            Err(Error::InvalidConfiguration(
+                "cache read ratio must be between 0 and 1".into(),
+            ))
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SessionPolicy {
     pub reuse_snapshots: bool,
-    pub history_input_limit: u64,
-    pub snapshot_input_limit: u64,
-    pub cache_read_ratio: Option<f64>,
+    pub context_limit: types::ContextLimitPolicy,
+    pub cache_read_ratio: Option<CacheReadRatio>,
 }
 impl SessionPolicy {
-    pub fn for_backend_model(backend: &str, model: &str) -> Self {
-        let input_limit = match backend {
-            "codex-app-server" => match model.trim() {
-                "gpt-6.1-sol" | "gpt-6.2-sol" | "gpt-6.1-terra" => 450_000,
-                _ => 256_000,
-            },
-            "antigravity" => 256_000,
-            _ => 128_000,
-        };
+    pub fn new(
+        reuse_snapshots: bool,
+        context_limit: types::ContextLimitPolicy,
+        cache_read_ratio: Option<CacheReadRatio>,
+    ) -> Self {
         Self {
-            reuse_snapshots: backend == "codex-app-server",
-            history_input_limit: input_limit,
-            snapshot_input_limit: input_limit,
-            cache_read_ratio: (backend == "codex-app-server").then_some(0.1),
+            reuse_snapshots,
+            context_limit,
+            cache_read_ratio,
         }
     }
 }
@@ -298,9 +305,7 @@ pub trait Backend: Send + Sync {
     fn name(&self) -> &'static str;
     fn model(&self) -> &str;
     fn identity(&self) -> String;
-    fn policy(&self) -> SessionPolicy {
-        SessionPolicy::for_backend_model(self.name(), self.model())
-    }
+    fn policy(&self) -> SessionPolicy;
     /// True only when the provider proves the native session was missing before model input.
     fn missing_session(&self, _error: &Error) -> bool {
         false
@@ -473,13 +478,15 @@ pub enum PrewarmKind {
     History,
 }
 
+pub type PrewarmResult<'a> = std::result::Result<&'a ModelOutput<Value>, &'a ContextLimitError>;
+
 /// Receives completed physical synchronizations, including on-demand base creation.
 pub trait PrewarmRecorder: Send + Sync {
     fn record<'a>(
         &'a self,
         kind: PrewarmKind,
         base: &'a BackendConversation,
-        output: &'a ModelOutput<Value>,
+        result: PrewarmResult<'a>,
     ) -> BackendFuture<'a, ()>;
 }
 
@@ -505,15 +512,17 @@ fn render_plain_prefix_messages(messages: &[&ModelContent]) -> String {
 impl Runtime {
     fn compute_identity(backend: &dyn Backend, policy: &SessionPolicy) -> String {
         #[derive(Serialize)]
-        struct RuntimeIdentity<'a> {
+        struct RuntimeIdentity {
             protocol: &'static str,
             backend: String,
-            policy: &'a SessionPolicy,
+            reuse_snapshots: bool,
+            cache_read_ratio: Option<CacheReadRatio>,
         }
         configuration_fingerprint(&RuntimeIdentity {
             protocol: "inference-runtime-v1",
             backend: backend.identity(),
-            policy,
+            reuse_snapshots: policy.reuse_snapshots,
+            cache_read_ratio: policy.cache_read_ratio,
         })
     }
     pub fn new(backend: Arc<dyn Backend>, store: Storage) -> Self {
@@ -546,16 +555,6 @@ impl Runtime {
         &self.policy
     }
     pub fn with_policy(mut self, policy: SessionPolicy) -> Result<Self> {
-        if policy.snapshot_input_limit == 0
-            || policy.history_input_limit == 0
-            || policy
-                .cache_read_ratio
-                .is_some_and(|r| !r.is_finite() || r <= 0.0 || r >= 1.0)
-        {
-            return Err(Error::InvalidConfiguration(
-                "invalid backend session policy".into(),
-            ));
-        }
         self.identity = Self::compute_identity(self.backend.as_ref(), &policy);
         self.policy = policy;
         Ok(self)
@@ -815,7 +814,13 @@ impl Runtime {
             succeeded = output.is_ok(),
             "inference execution returned"
         );
-        output
+        output.map_err(|error| {
+            let lane = context
+                .authority
+                .as_ref()
+                .map_or(request.request().name.as_str(), |a| a.lane.as_str());
+            attach_lane_to_context_error(error, lane, self.policy.context_limit)
+        })
     }
     async fn execute_session_call(
         &self,
@@ -877,7 +882,7 @@ impl Runtime {
             }
             record.calls = 0;
             record.cold_input_tokens = 0;
-            record.last_input_tokens = 0;
+            record.last_input_tokens = None;
             record.growth_tokens = 0;
             record.seed_chars = clean_chars as u64;
             record.history_count = 0;
@@ -898,6 +903,16 @@ impl Runtime {
         {
             result = Err(error);
         }
+        let result = result.and_then(|mut out| {
+            evaluate_response(
+                self.backend.as_ref(),
+                &record.authority.lane,
+                self.policy.context_limit,
+                &mut out,
+                &request.request().input,
+            )?;
+            Ok(out)
+        });
         match result {
             Ok(out) => {
                 record.handle = match &out.handle {
@@ -957,7 +972,8 @@ impl Runtime {
         lease: &Arc<ConversationLease>,
         existing: Option<&BackendConversation>,
     ) -> (Result<String>, bool) {
-        let reusable = existing.filter(|r| {
+        let error_tokens = self.policy.context_limit.error_tokens();
+        let reusable_candidate = existing.filter(|r| {
             r.state == ConversationState::Clean
                 && r.fingerprint == fingerprint
                 && r.backend_identity == self.identity
@@ -966,6 +982,46 @@ impl Runtime {
                     .get(..r.history_count)
                     .is_some_and(|prefix| configuration_fingerprint(prefix) == r.history_digest)
         });
+        let reusable = if let Some(r) = reusable_candidate {
+            if let Some(observed) = r.last_input_tokens.filter(|n| *n >= error_tokens) {
+                if r.calls <= 1 || r.cold_input_tokens >= error_tokens {
+                    let mut retiring = r.clone();
+                    retiring.state = ConversationState::Stale;
+                    if let Err(err) = self.save(retiring).await {
+                        return (Err(err), false);
+                    }
+                    if let Some(handle) = &r.handle {
+                        let _ = self.backend.close(handle).await;
+                    }
+                    return (
+                        Err(Error::ContextLimit(Box::new(
+                            ContextLimitError::observed_session_limit(
+                                self.backend.name(),
+                                self.backend.model(),
+                                Some(authority.lane.clone()),
+                                observed,
+                                self.policy.context_limit,
+                            ),
+                        ))),
+                        false,
+                    );
+                }
+                None
+            } else if r.history_count < messages.len()
+                && r.last_input_tokens
+                    .unwrap_or(0)
+                    .saturating_add(r.growth_tokens)
+                    >= error_tokens
+                && r.calls > 1
+                && r.cold_input_tokens < error_tokens
+            {
+                None
+            } else {
+                Some(r)
+            }
+        } else {
+            None
+        };
         let base = if let Some(r) = reusable
             && r.history_count == messages.len()
         {
@@ -1004,9 +1060,9 @@ impl Runtime {
                 history_digest: reusable.map_or_else(String::new, |r| r.history_digest.clone()),
                 calls: reusable.map_or(0, |r| r.calls),
                 seed_chars: reusable.map_or_else(|| delta.chars().count() as u64, |r| r.seed_chars),
-                cold_input_tokens: 0,
-                last_input_tokens: 0,
-                growth_tokens: 0,
+                cold_input_tokens: reusable.map_or(0, |r| r.cold_input_tokens),
+                last_input_tokens: reusable.and_then(|r| r.last_input_tokens),
+                growth_tokens: reusable.map_or(0, |r| r.growth_tokens),
             };
             self.sync_ephemeral_base(request, record, delta, messages, lease)
                 .await
@@ -1098,11 +1154,12 @@ impl Runtime {
                     let lease = lease.clone();
                     let backend = self.backend.clone();
                     let request = request.clone();
-                    self.cleanup.spawn(async move {
-                        let _lease = lease;
-                        backend.create_ephemeral_fork(&request, &handle).await
-                    })
-                    .await?
+                    self.cleanup
+                        .spawn(async move {
+                            let _lease = lease;
+                            backend.create_ephemeral_fork(&request, &handle).await
+                        })
+                        .await?
                 }
                 Err(error) => Err(error),
             };
@@ -1125,6 +1182,13 @@ impl Runtime {
             .await?;
         result.output.metrics.request_attempts += u32::from(rebuilt);
         check_backend_configuration(self.backend.as_ref()).await?;
+        evaluate_response(
+            self.backend.as_ref(),
+            &scope.lane,
+            self.policy.context_limit,
+            &mut result,
+            &request.request().input,
+        )?;
         Ok(result)
     }
 
@@ -1147,6 +1211,7 @@ impl Runtime {
         // The worker owns both the lease and cleanup. If the caller disappears
         // during thread/start, first collect the handle from the bounded RPC.
         let recorder = self.prewarm_recorder.get().cloned();
+        let context_policy = self.policy.context_limit;
         let worker = self.cleanup.spawn(async move {
             let _lease = lease;
             if cancelled.is_cancelled() {
@@ -1171,36 +1236,40 @@ impl Runtime {
                 } => Err(Error::Incomplete("base synchronization cancelled".into())),
                 result = backend.sync_base_thread(&request, record.handle.as_deref(), &delta, &events) => result,
             };
+            let mut handle = None;
+            let result = result.map(|mut output| {
+                handle = Some(std::mem::take(&mut output.context));
+                output.input.get_or_insert(delta);
+                output.into_completion()
+            });
+            let result = finish_prewarm_call(recorder.as_deref(), PrewarmKind::EphemeralBase, &record, context_policy, result).await;
             let result = match result {
-                Ok(output) => async {
-                    tracing::debug!(lane = %record.authority.lane, usage = ?output.usage, "base synchronization completed");
-                    let mut output = output;
-                    let handle = std::mem::take(&mut output.context);
-                    if let Some(recorder) = recorder {
-                        recorder.record(PrewarmKind::EphemeralBase, &record, &output.into_completion()).await?;
-                    }
-                    check_backend_configuration(backend.as_ref()).await?;
-                    Ok(handle)
-                }.await,
+                Ok(output) => check_backend_configuration(backend.as_ref()).await.map(|()| (handle.expect("successful synchronization returned a handle"), output.metrics.physical_input_tokens)),
                 Err(error) => Err(error),
             };
-            if let Ok(handle) = &result {
-                record.handle = Some(handle.clone());
-                record.state = ConversationState::Clean;
-                record.history_count = count;
-                record.history_digest = digest;
-                record.calls = record.calls.saturating_add(1);
-            } else {
-                record = events.inner.record.lock().await.clone();
-                record.state = ConversationState::Stale;
-                if let Some(h) = &record.handle
-                    && backend.close(h).await.is_ok()
-                {
-                    record.handle = None;
+            let return_handle = match result {
+                Ok((handle, tokens)) => {
+                    record.handle = Some(handle.clone());
+                    record.state = ConversationState::Clean;
+                    record.history_count = count;
+                    record.history_digest = digest;
+                    record.calls = record.calls.saturating_add(1);
+                    update_observed_tokens(&mut record, tokens);
+                    Ok(handle)
                 }
-            }
+                Err(err) => {
+                    record = events.inner.record.lock().await.clone();
+                    record.state = ConversationState::Stale;
+                    if let Some(h) = &record.handle
+                        && backend.close(h).await.is_ok()
+                    {
+                        record.handle = None;
+                    }
+                    Err(err)
+                }
+            };
             store.save_backend_conversation(record).await?;
-            result
+            return_handle
         });
         let result = worker.await?;
         drop(interest);
@@ -1294,7 +1363,7 @@ impl Runtime {
             calls: 0,
             seed_chars: clean_chars as u64,
             cold_input_tokens: 0,
-            last_input_tokens: 0,
+            last_input_tokens: None,
             growth_tokens: 0,
         };
         let events = Events {
@@ -1310,37 +1379,38 @@ impl Runtime {
             .backend
             .prewarm_history(request, &prewarm_context, &events, &delivery)
             .await;
+        let mut handle = None;
+        let result = result.map(|mut out| {
+            handle = out.handle;
+            out.output.metrics.physical_input_tokens = out.physical_input_tokens;
+            out.output
+                .input
+                .get_or_insert_with(|| prewarm_context.input.text().into_owned());
+            out.output
+        });
+        let result = finish_prewarm_call(
+            self.prewarm_recorder.get().map(AsRef::as_ref),
+            PrewarmKind::History,
+            &record,
+            self.policy.context_limit,
+            result,
+        )
+        .await;
         let result = match result {
-            Ok(mut out) => {
-                async {
-                    if let Some(recorder) = self.prewarm_recorder.get() {
-                        out.output
-                            .input
-                            .get_or_insert_with(|| prewarm_context.input.text().into_owned());
-                        recorder
-                            .record(PrewarmKind::History, &record, &out.output)
-                            .await?;
-                    }
-                    check_backend_configuration(self.backend.as_ref()).await?;
-                    Ok(out)
-                }
+            Ok(output) => check_backend_configuration(self.backend.as_ref())
                 .await
-            }
+                .map(|()| output),
             Err(error) => Err(error),
         };
         match result {
             Ok(out) => {
-                record.handle = match &out.handle {
-                    Some(handle) => Some(handle.clone()),
+                record.handle = match handle {
+                    Some(handle) => Some(handle),
                     None => events.record.lock().await.handle.clone(),
                 };
-                let tokens = out
-                    .physical_input_tokens
-                    .unwrap_or(out.output.usage.input_tokens);
                 record.state = ConversationState::Clean;
                 record.calls = 1;
-                record.cold_input_tokens = tokens;
-                record.last_input_tokens = tokens;
+                update_observed_tokens(&mut record, out.metrics.physical_input_tokens);
                 record.history_count = messages.len();
                 record.history_digest = configuration_fingerprint(&messages);
                 self.save(record).await?;
@@ -1429,7 +1499,7 @@ impl Runtime {
                 calls: 0,
                 seed_chars: clean_chars as u64,
                 cold_input_tokens: 0,
-                last_input_tokens: 0,
+                last_input_tokens: None,
                 growth_tokens: 0,
             },
         };
@@ -1456,11 +1526,7 @@ impl Runtime {
         clean_chars: usize,
         payload_chars: usize,
     ) -> Result<(Option<BackendConversation>, &'static str)> {
-        let limit = if context.kind == ContextKind::History {
-            self.policy.history_input_limit
-        } else {
-            self.policy.snapshot_input_limit
-        };
+        let limit = self.policy.context_limit.error_tokens();
         if let Some(mut r) = existing {
             let incompatible = !matches!(
                 r.state,
@@ -1473,6 +1539,26 @@ impl Runtime {
                         || configuration_fingerprint(
                             &messages[..r.history_count.min(messages.len())],
                         ) != r.history_digest));
+            if !incompatible
+                && let Some(observed) = r.last_input_tokens.filter(|n| *n >= limit)
+                && context.kind == ContextKind::History
+                && (r.calls <= 1 || r.cold_input_tokens >= limit)
+            {
+                r.state = ConversationState::Stale;
+                self.save(r.clone()).await?;
+                if let Some(h) = &r.handle {
+                    let _ = self.backend.close(h).await;
+                }
+                return Err(Error::ContextLimit(Box::new(
+                    ContextLimitError::observed_session_limit(
+                        self.backend.name(),
+                        self.backend.model(),
+                        Some(scope.lane.clone()),
+                        observed,
+                        self.policy.context_limit,
+                    ),
+                )));
+            }
             let clean_tokens =
                 r.cold_input_tokens.saturating_mul(clean_chars as u64) / r.seed_chars.max(1);
             // A reused snapshot appends the complete current payload (excluding fixed
@@ -1490,9 +1576,9 @@ impl Runtime {
             } else {
                 r.growth_tokens
             };
-            let rotate = r.last_input_tokens.saturating_add(next_growth) >= limit
+            let rotate = r.last_input_tokens.unwrap_or(0).saturating_add(next_growth) >= limit
                 || self.policy.cache_read_ratio.is_some_and(|ratio| {
-                    crate::sessions::economic_period_for(clean_tokens, economic_growth, ratio)
+                    crate::sessions::economic_period_for(clean_tokens, economic_growth, ratio.0)
                         .is_some_and(|n| r.calls >= n)
                 });
             if incompatible || rotate {
@@ -1529,32 +1615,8 @@ impl Runtime {
             ConversationState::Clean
         };
         record.calls = record.calls.saturating_add(1);
-        let tokens = out
-            .physical_input_tokens
-            .unwrap_or(out.output.usage.input_tokens);
-        record.growth_tokens = if record.last_input_tokens > 0 {
-            let growth = tokens.saturating_sub(record.last_input_tokens);
-            let growth = if record.growth_tokens > 0 {
-                growth.min(record.growth_tokens.saturating_mul(3))
-            } else {
-                growth
-            };
-            if record.growth_tokens == 0 {
-                growth
-            } else {
-                record
-                    .growth_tokens
-                    .saturating_mul(3)
-                    .saturating_add(growth)
-                    / 4
-            }
-        } else {
-            0
-        };
-        record.last_input_tokens = tokens;
-        if record.cold_input_tokens == 0 {
-            record.cold_input_tokens = tokens;
-        }
+        let tokens = out.physical_input_tokens;
+        update_observed_tokens(&mut record, tokens);
         if reuse && context.kind == ContextKind::History {
             let user = ModelContent::user_text(context.input.text());
             let fallback;
@@ -1581,12 +1643,166 @@ impl Runtime {
             cached_input_tokens = out.output.usage.cached_input_tokens,
             cache_write_input_tokens = out.output.usage.cache_write_input_tokens,
             duration_ms = out.output.metrics.duration_ms,
-            physical_input_tokens = out
-                .physical_input_tokens
-                .unwrap_or(out.output.usage.input_tokens),
+            physical_input_tokens = ?out.physical_input_tokens,
             "inference execution completed"
         );
         Ok(())
+    }
+}
+
+fn update_observed_tokens(record: &mut BackendConversation, tokens: Option<u64>) {
+    let Some(tokens) = tokens else { return };
+    record.growth_tokens = if let Some(previous) = record.last_input_tokens {
+        let growth = tokens.saturating_sub(previous);
+        let growth = if record.growth_tokens > 0 {
+            growth.min(record.growth_tokens.saturating_mul(3))
+        } else {
+            growth
+        };
+        if record.growth_tokens == 0 {
+            growth
+        } else {
+            record
+                .growth_tokens
+                .saturating_mul(3)
+                .saturating_add(growth)
+                / 4
+        }
+    } else {
+        0
+    };
+    record.last_input_tokens = Some(tokens);
+    if record.cold_input_tokens == 0 {
+        record.cold_input_tokens = tokens;
+    }
+}
+
+fn attach_lane_to_context_error(error: Error, lane: &str, policy: ContextLimitPolicy) -> Error {
+    match error {
+        Error::ContextLimit(mut ctx) => {
+            if ctx.source == ContextLimitSource::ProviderReported {
+                ctx.context_window = Some(policy.context_window());
+                ctx.error_tokens = Some(policy.error_tokens());
+            }
+            ctx.lane.get_or_insert_with(|| lane.to_owned());
+            Error::ContextLimit(ctx)
+        }
+        other => other,
+    }
+}
+
+async fn finish_prewarm_call(
+    recorder: Option<&dyn PrewarmRecorder>,
+    kind: PrewarmKind,
+    record: &BackendConversation,
+    policy: ContextLimitPolicy,
+    result: Result<ModelOutput<Value>>,
+) -> Result<ModelOutput<Value>> {
+    let mut result = result
+        .map_err(|e| attach_lane_to_context_error(e, &record.authority.lane, policy))
+        .and_then(|mut output| {
+            evaluate_context_limit(
+                &record.backend,
+                &record.model,
+                &record.authority.lane,
+                policy,
+                &mut output,
+                || None,
+            )?;
+            Ok(output)
+        });
+    if let Some(recorder) = recorder {
+        match &mut result {
+            Ok(output) => recorder.record(kind, record, Ok(output)).await?,
+            Err(Error::ContextLimit(ctx)) => {
+                recorder.record(kind, record, Err(ctx)).await?;
+                ctx.stage_record = None;
+                ctx.recorded_attempt = Some(record.invocation_id.clone());
+            }
+            Err(_) => {}
+        }
+    }
+    result
+}
+
+fn evaluate_response(
+    backend: &dyn Backend,
+    lane: &str,
+    policy: ContextLimitPolicy,
+    out: &mut BackendResponse,
+    input: &CallInput,
+) -> Result<()> {
+    out.output.metrics.physical_input_tokens = out.physical_input_tokens;
+    evaluate_context_limit(
+        backend.name(),
+        backend.model(),
+        lane,
+        policy,
+        &mut out.output,
+        || Some(input.text().into_owned()),
+    )
+}
+
+fn evaluate_context_limit(
+    backend: &str,
+    model: &str,
+    lane: &str,
+    policy: ContextLimitPolicy,
+    out: &mut ModelOutput<Value>,
+    input: impl FnOnce() -> Option<String>,
+) -> Result<()> {
+    out.metrics.context_window = Some(policy.context_window());
+    let Some(physical_input_tokens) = out.metrics.physical_input_tokens else {
+        return Ok(());
+    };
+    match policy.evaluate(physical_input_tokens) {
+        types::ContextStatus::Ok => Ok(()),
+        types::ContextStatus::Warning(warning) => {
+            tracing::warn!(
+                backend,
+                model,
+                lane,
+                physical_input_tokens,
+                context_window = policy.context_window(),
+                warn_tokens = warning.warn_tokens,
+                error_tokens = warning.error_tokens,
+                utilization_pct = format!("{:.1}", warning.utilization_percent()),
+                "model context usage reached warning threshold"
+            );
+            out.metrics.context_warning = Some(Box::new(warning));
+            Ok(())
+        }
+        types::ContextStatus::Exceeded => {
+            tracing::error!(
+                backend,
+                model,
+                lane,
+                physical_input_tokens,
+                context_window = policy.context_window(),
+                error_tokens = policy.error_tokens(),
+                utilization_pct = format!(
+                    "{:.1}",
+                    error::utilization_percent(physical_input_tokens, policy.context_window())
+                ),
+                "model context usage reached error threshold"
+            );
+            let stage_record = Some(RejectedStageUsage {
+                input: input().or_else(|| out.input.clone()),
+                output: serde_json::to_string_pretty(&out.value)?,
+                usage: out.usage.clone(),
+                metrics: out.metrics.clone(),
+            });
+            Err(Error::ContextLimit(Box::new(
+                ContextLimitError::policy_threshold(
+                    backend,
+                    model,
+                    Some(lane.to_owned()),
+                    physical_input_tokens,
+                    policy,
+                    stage_record,
+                ),
+            )))
+        }
     }
 }
 
@@ -1819,10 +2035,29 @@ pub fn complete_unmanaged_native(
             backend.invalidate_configuration().await?;
             result = Err(error);
         }
-        let out = result?;
+        let mut out = result.map_err(|err| {
+            attach_lane_to_context_error(
+                err,
+                context
+                    .authority
+                    .as_ref()
+                    .map_or(request.request().name.as_str(), |a| a.lane.as_str()),
+                backend.policy().context_limit,
+            )
+        })?;
         if let Some(handle) = &out.handle {
             backend.close(handle).await?;
         }
+        evaluate_response(
+            backend.as_ref(),
+            context
+                .authority
+                .as_ref()
+                .map_or(request.request().name.as_str(), |a| a.lane.as_str()),
+            backend.policy().context_limit,
+            &mut out,
+            &request.request().input,
+        )?;
         Ok(out.into_native())
     })
 }
@@ -1895,4 +2130,7 @@ pub fn complete_unmanaged(
 }
 
 mod error;
-pub use error::{Error, Result};
+pub use error::{
+    ContextLimitError, ContextLimitSource, Error, RejectedStageUsage, Result, utilization_percent,
+};
+pub use types::{ContextLimitPolicy, ContextStatus, ContextWarning};

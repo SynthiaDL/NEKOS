@@ -35,7 +35,7 @@ use crate::components::{
 };
 use nekos_inference::{
     LogicalContext,
-    types::{CallInput, InputPart, ModelMetrics, ModelOutput},
+    types::{CallInput, InputPart, ModelOutput},
 };
 
 pub(crate) trait ProposalFeedbackPayload: serde::Serialize + Sized {
@@ -121,39 +121,35 @@ async fn execute_with_feedback_check<T: ProposalFeedbackPayload, C: ReviewCall<T
     proposals: &ProposalCatalog,
     context: LogicalContext,
     call: C,
+    previous: &mut Vec<ModelOutput<serde_json::Value>>,
 ) -> crate::Result<ReviewOutput<ReviewResult<T, FeedbackChecked>>> {
     let mut repair = context;
     let mut original_input = None;
-    let mut usage = nekos_contracts::Usage::ZERO;
-    let mut duration_ms = 0;
-    let mut request_attempts = 0;
-    let mut retry_wait_ms = 0;
     for round in 0..=2 {
         let (error, rejected) = match call.execute(&repair).await {
             Ok(output) => {
-                usage += &output.usage;
-                duration_ms += output.metrics.duration_ms;
-                request_attempts += output.metrics.request_attempts;
-                retry_wait_ms += output.metrics.retry_wait_ms;
                 let raw = ReviewResult::new(output.value);
                 match raw.check(proposals) {
                     Ok(checked) => {
                         return Ok(ModelOutput {
                             value: checked,
-                            usage,
-                            metrics: ModelMetrics {
-                                duration_ms,
-                                request_attempts,
-                                retry_wait_ms,
-                                cli_version: output.metrics.cli_version,
-                                instructions_bytes: output.metrics.instructions_bytes,
-                                session_reused: output.metrics.session_reused,
-                            },
+                            usage: output.usage,
+                            metrics: output.metrics,
                             input: output.input,
                             context: output.context,
                         });
                     }
-                    Err((error, raw)) => (error, serde_json::to_value(&raw.value)?),
+                    Err((error, raw)) => {
+                        let value = serde_json::to_value(&raw.value)?;
+                        previous.push(ModelOutput {
+                            value: value.clone(),
+                            usage: output.usage,
+                            metrics: output.metrics,
+                            input: output.input,
+                            context: (),
+                        });
+                        (error, value)
+                    }
                 }
             }
             Err(error) => return Err(error),
@@ -191,6 +187,7 @@ pub(crate) async fn checked_audit<R: StructuredClient>(
     client: &R,
     proposals: &ProposalCatalog,
     request: super::requests::AuditRequest,
+    previous: &mut Vec<ModelOutput<serde_json::Value>>,
 ) -> crate::Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
     execute_with_feedback_check(
         proposals,
@@ -200,6 +197,7 @@ pub(crate) async fn checked_audit<R: StructuredClient>(
             task: request.task,
             instructions: &request.instructions,
         },
+        previous,
     )
     .await
 }
@@ -209,6 +207,7 @@ pub(crate) async fn checked_verification<R: StructuredClient>(
     proposals: &ProposalCatalog,
     instructions: &str,
     context: LogicalContext,
+    previous: &mut Vec<ModelOutput<serde_json::Value>>,
 ) -> crate::Result<ReviewOutput<ReviewResult<VerificationResult, FeedbackChecked>>> {
     execute_with_feedback_check(
         proposals,
@@ -217,6 +216,7 @@ pub(crate) async fn checked_verification<R: StructuredClient>(
             client,
             instructions,
         },
+        previous,
     )
     .await
 }

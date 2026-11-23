@@ -202,6 +202,13 @@ mod task_contract_tests {
         fn identity(&self) -> String {
             "schema-probe".into()
         }
+        fn policy(&self) -> nekos_inference::SessionPolicy {
+            nekos_inference::SessionPolicy::new(
+                false,
+                nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
+                None,
+            )
+        }
         fn supports_sessions(&self) -> bool {
             false
         }

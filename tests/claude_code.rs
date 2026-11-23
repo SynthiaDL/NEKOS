@@ -21,7 +21,7 @@ fn client(
         cli_environment_0.prepared(),
         model.into(),
         "low".into(),
-        128_000,
+        nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
     )
     .map(|backend| {
         nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage.clone())
@@ -99,7 +99,7 @@ async fn clients_sharing_a_backend_authenticate_once_and_survive_an_owner_drop()
             cli_environment_1.prepared(),
             "fixture".into(),
             "low".into(),
-            128_000,
+            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
         )
         .unwrap(),
     );
@@ -189,7 +189,7 @@ async fn structured_components_isolate_processes_and_support_overrides() {
                 cli_environment_2.prepared(),
                 "fixture".into(),
                 "low".into(),
-                128_000,
+                nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
             )
             .unwrap(),
         ),
@@ -266,7 +266,7 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
                 cli_environment_3.prepared(),
                 "fixture".into(),
                 "low".into(),
-                128_000,
+                nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
             )
             .unwrap(),
         ),
@@ -327,7 +327,7 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
                 cli_environment_4.prepared(),
                 "fixture".into(),
                 "medium".into(),
-                128_000,
+                nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
             )
             .unwrap(),
         ),
@@ -380,7 +380,7 @@ async fn unverified_cli_version_via_sidecar_warns_without_failing_inference() {
                 cli_environment.prepared(),
                 "fixture".into(),
                 "low".into(),
-                128_000,
+                nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
             )
             .unwrap(),
         ),

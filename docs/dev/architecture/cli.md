@@ -16,12 +16,12 @@
 - **会话与分支**：`:session list|new|load`、`:scene list|load`、`:player`、`:fork`、`:export`、`:quit`
 - **推进与重试**：普通台词、`:continue`、`:retry`（仅当 `Boundary` 未变时重试上次失败或取消的正文/`:options` 请求）
 - **按需建议选项**：`:options [hint...]`、`:choose [--edit|-e] <N>`（纯数字输入始终作为普通台词，不隐式触发选选项）
-- **自省与调试**：`:debug state|context|config|lanes|options|planning|drama|history|attempts|attempt`（默认高信噪比中文摘要，按需支持子视图或 `json`；交互预热记录在 `--kind prewarm`）。`:debug lanes` 标出所选会话的提交与上下文修订，仅显示属于该边界的物理会话
+- **自省与调试**：`:debug state|context|config|lanes|options|planning|drama|history|attempts|attempt`（默认高信噪比中文摘要，按需支持子视图或 `json`；交互预热记录在 `--kind prewarm`）。`:debug config` 展示脱敏后端环境与生效的模型上下文策略；`:debug lanes` 标出所选会话的提交与上下文修订，仅显示属于该边界的物理会话及其最近一次有效输入占当前配置窗口的比例，尚无观测时显示未知；`:debug attempt` 展示各阶段单步上下文占用以及上下文告警/超限拦截诊断。
 
 核心交互契约：
 
 - **词法与转义**：冒号命令由 `shlex` + `clap` 解析（支持引号与反斜杠转义，不做 shell 变量/通配符展开，`-` 开头参数用 `--` 分隔）；普通文本永不做命令猜测。单 `:` 开头的玩家台词用 `::` 转义，行尾 `\` 续行，空白行忽略。
-- **标准流与非 TTY 边界**：`stdout` 仅输出命令与回合结果（`stdin` 非 TTY 时隐藏启动横幅与提示符）；`tracing` 日志、警告、错误与 `TurnProgress` 进度（`stderr` 为交互终端时逐行打印）全部输出到 `stderr`。
+- **标准流与非 TTY 边界**：`stdout` 仅输出命令与回合结果（`stdin` 非 TTY 时隐藏启动横幅与提示符）；`tracing` 日志、警告、错误与 `TurnProgress` 进度（`stderr` 为交互终端时逐行打印）全部输出到 `stderr`。回合或 `:options` 完成后，若存在接近模型上下文上限的阶段，在 `stderr` 输出聚合中文告警（后台空闲预热仅记日志与诊断，不打断输入；被前台采纳时随本次摘要提示）；因上下文超限中止时在 `stderr` 附带可操作排查提示。
 - **短 ID 与选择器**：Session、Turn 与 Attempt 统一支持 UUIDv7 末 8 位 `short_id`，按“精确匹配 → 唯一前缀/后缀 → 歧义报错”解析；回合同时支持从 1 开始的序号与 `#N`。
 - **恢复回显与导出**：加载或分叉后回显状态头、最近 1 轮正文（0 轮显示场景标题）及当前边界建议选项。`:export` 仅读已提交历史按 parent 链导出 UTF-8 Markdown，自动建父目录，默认不覆盖已存在文件（`--force` 覆盖）。
 - **`Ctrl+C` 中断安全**：生成期首次 `Ctrl+C` 取消当前回合、清理物理会话并落盘 `AttemptStatus::Cancelled` 后返回提示符（非 TTY 则退出）；清理等待期第二次 `Ctrl+C` 立即退出；一旦进入本地 `commit_turn` 事务则完整提交不中断。

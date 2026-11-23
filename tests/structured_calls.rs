@@ -57,6 +57,10 @@ fn mock_http(response: Value) -> (String, std::thread::JoinHandle<Value>) {
         std::thread::spawn(move || requests.join().unwrap().pop().unwrap()),
     )
 }
+fn test_context_limit() -> nekos_inference::ContextLimitPolicy {
+    nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap()
+}
+
 fn request() -> StructuredRequest {
     StructuredRequest {
         logical_context: None,
@@ -81,6 +85,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         1,
         "medium".into(),
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        test_context_limit(),
     )?;
     let output = r.decode::<Value, _>(client.complete(r.clone()).await?)?;
     assert_eq!(output.value["greeting"], "hello");
@@ -98,6 +103,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         1,
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         None,
+        test_context_limit(),
     )?
     .with_thinking(false);
     assert_eq!(
@@ -119,6 +125,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         1,
         "none".into(),
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        test_context_limit(),
     )?
     .with_openrouter_provider("io-net".into())?;
     assert_eq!(
@@ -161,6 +168,7 @@ async fn independent_call_uses_isolated_process_backend_sessions() -> Result<()>
                 cli_environment_0.prepared(),
                 "model".into(),
                 "medium".into(),
+                test_context_limit(),
             )?,
         ),
         storage.clone(),
@@ -171,6 +179,7 @@ async fn independent_call_uses_isolated_process_backend_sessions() -> Result<()>
                 cli_environment_1.prepared(),
                 "model".into(),
                 "medium".into(),
+                test_context_limit(),
             )?,
         ),
         storage,
@@ -202,6 +211,7 @@ async fn per_call_openai_options_do_not_mutate_client_defaults() -> Result<()> {
         1,
         "medium".into(),
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        test_context_limit(),
     )?;
     let mut r = request();
     r.instructions = "independent call instruction".into();
@@ -247,6 +257,7 @@ async fn per_call_gemini_options_do_not_mutate_client_defaults() -> Result<()> {
         1,
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         None,
+        test_context_limit(),
     )?
     .with_thinking(false);
     let mut r = request();
@@ -291,6 +302,7 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
         1,
         "medium".into(),
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        test_context_limit(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))?;
     let mut r = request();
@@ -335,6 +347,7 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
             cli_environment_2.prepared(),
             "model".into(),
             "medium".into(),
+            test_context_limit(),
         )?),
         storage.clone(),
     );
@@ -343,6 +356,7 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
             cli_environment_3.prepared(),
             "model".into(),
             "medium".into(),
+            test_context_limit(),
         )?),
         storage,
     );
@@ -353,6 +367,7 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
         1,
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         None,
+        test_context_limit(),
     )?;
     let router = nekos_inference::backends::http::OpenAiClient::new(
         "fake".into(),
@@ -361,6 +376,7 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
         1,
         "medium".into(),
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        test_context_limit(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))?;
     for client in [
@@ -426,6 +442,7 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
                 cli_environment_4.prepared(),
                 "model".into(),
                 "medium".into(),
+                test_context_limit(),
             )?,
         ),
         storage.clone(),
@@ -436,6 +453,7 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
                 cli_environment_5.prepared(),
                 "model".into(),
                 "medium".into(),
+                test_context_limit(),
             )?,
         ),
         storage,
@@ -502,6 +520,7 @@ async fn gemini_writing_preserves_native_history_and_uses_writer_schema() -> Res
         1,
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         None,
+        test_context_limit(),
     )
     .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))?;
     let first = nekos::components::writing::client::write_context(
@@ -575,6 +594,7 @@ async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
                     1,
                     nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
                     None,
+                    test_context_limit(),
                 )?),
                 "openrouter" => Arc::new(
                     OpenAiClient::new(
@@ -584,6 +604,7 @@ async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
                         1,
                         "medium".into(),
                         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+                        test_context_limit(),
                     )
                     .and_then(|client| client.with_openrouter_provider("provider".into()))?,
                 ),
@@ -594,6 +615,7 @@ async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
                     1,
                     "medium".into(),
                     nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+                    test_context_limit(),
                 )?),
             };
             let client = ConfiguredClient::new(
@@ -647,6 +669,7 @@ async fn logical_http_execution_preserves_fields_and_leaves_schema_repair_to_com
         1,
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
         None,
+        test_context_limit(),
     )?;
     let dir = tempfile::tempdir().unwrap();
     let client = nekos_inference::InferenceClient::new(
@@ -701,6 +724,7 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
                     1,
                     "none".into(),
                     nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+                    test_context_limit(),
                 )?),
                 storage,
             );
@@ -753,6 +777,7 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
                 1,
                 "none".into(),
                 nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+                test_context_limit(),
             )?),
             storage,
         );
@@ -770,6 +795,136 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
         assert!(schema["properties"].get("passed").is_none());
         assert!(schema["properties"].get("elapsed_minutes").is_none());
         assert!(schema["properties"].get("outcome").is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn http_context_limit_error_is_typed_and_never_retried() -> Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let server_attempts = Arc::clone(&attempts);
+    let server = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            server_attempts.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let body = r#"{"error":{"code":"context_length_exceeded","message":"Your input exceeds the context window"}}"#;
+            let response = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        }
+    });
+
+    let storage = nekos_storage::Storage::open_in_memory().await?;
+    let client = nekos_inference::InferenceClient::new(
+        Arc::new(OpenAiClient::new(
+            "fake".into(),
+            &url,
+            "model".into(),
+            3,
+            "none".into(),
+            nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+            test_context_limit(),
+        )?),
+        storage,
+    );
+    let err = client.complete(request()).await.unwrap_err();
+    server.abort();
+    match err {
+        InferenceError::ContextLimit(ctx) => {
+            assert_eq!(
+                ctx.source,
+                nekos_inference::ContextLimitSource::ProviderReported
+            );
+            assert_eq!(ctx.backend, "openai");
+            assert_eq!(ctx.model, "model");
+            assert_eq!(ctx.context_window, Some(128_000));
+        }
+        other => panic!("expected ContextLimit error, got {other:?}"),
+    }
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ordinary_and_native_http_calls_share_measured_context_limits() -> Result<()> {
+    for gemini in [false, true] {
+        let reply = |tokens| {
+            if gemini {
+                json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"{}"}]}}],"usageMetadata":{"promptTokenCount":tokens}})
+            } else {
+                json!({"status":"completed","output":[{"content":[{"type":"output_text","text":"{}"}]}],"usage":{"input_tokens":tokens}})
+            }
+        };
+        let (url, server) = mock_http_many(vec![reply(82), reply(92), reply(82), reply(92)]);
+        let policy = nekos_inference::ContextLimitPolicy::new(100, 0.8, 0.9)?;
+        let network = nekos_inference::backends::http::NetworkSettings::new(None)?;
+        let client: Box<dyn StructuredClient> = if gemini {
+            Box::new(GeminiClient::new_with_network(
+                "fake".into(),
+                &url,
+                "gemini",
+                1,
+                network,
+                None,
+                policy,
+            )?)
+        } else {
+            Box::new(OpenAiClient::new(
+                "fake".into(),
+                &url,
+                "model".into(),
+                1,
+                "none".into(),
+                network,
+                policy,
+            )?)
+        };
+        for native in [false, true] {
+            for tokens in [82, 92] {
+                let result = if native {
+                    client
+                        .complete_native(request())
+                        .await
+                        .map(nekos_inference::types::ModelOutput::into_completion)
+                } else {
+                    client.complete(request()).await
+                };
+                if tokens == 82 {
+                    assert_eq!(
+                        result?
+                            .metrics
+                            .context_warning
+                            .unwrap()
+                            .physical_input_tokens,
+                        tokens
+                    );
+                } else {
+                    let InferenceError::ContextLimit(ctx) = result.unwrap_err() else {
+                        panic!("expected context rejection")
+                    };
+                    assert_eq!(ctx.lane.as_deref(), Some("new_call"));
+                    let receipt = ctx.stage_record.unwrap();
+                    assert_eq!(receipt.input.as_deref(), Some("input"));
+                    assert_eq!(receipt.usage.input_tokens, tokens);
+                }
+            }
+        }
+        assert_eq!(server.join().unwrap().len(), 4);
     }
     Ok(())
 }

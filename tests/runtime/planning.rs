@@ -547,6 +547,13 @@ impl nekos_inference::Backend for RecognitionBackend {
     fn identity(&self) -> String {
         self.model().to_owned()
     }
+    fn policy(&self) -> nekos_inference::SessionPolicy {
+        nekos_inference::SessionPolicy::new(
+            true,
+            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+            Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
+        )
+    }
     fn generate<'a>(
         &'a self,
         request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
@@ -832,4 +839,97 @@ async fn foreground_retries_a_failed_idle_recognition() {
         .unwrap();
     rt.run_turn(&session.id, "继续", "r").await.unwrap();
     assert_eq!(events.calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn adopted_context_rejection_has_one_billable_owner() {
+    use nekos::components::planning::PlanningTask;
+    use nekos_contracts::persistence::AttemptKind;
+    use nekos_inference::types::{CacheFuture, StructuredClient, StructuredRequest};
+    use tokio::sync::Notify;
+    #[derive(Default)]
+    struct Endpoints {
+        events_started: Notify,
+        foreground_started: Notify,
+        release: Notify,
+        healthy: EndpointClient,
+    }
+    impl StructuredClient for Endpoints {
+        fn backend_name(&self) -> &'static str {
+            "fixture"
+        }
+        fn model_name(&self) -> &'static str {
+            "prewarm-context"
+        }
+        fn complete(
+            &self,
+            request: StructuredRequest,
+        ) -> CacheFuture<'_, ModelOutput<serde_json::Value>> {
+            Box::pin(async move {
+                if request.name == "background_update" {
+                    self.foreground_started.notify_one();
+                    self.healthy.complete(request).await
+                } else {
+                    self.events_started.notify_one();
+                    self.release.notified().await;
+                    Err(super::support::rejected_context(&request.input.text(), 93))
+                }
+            })
+        }
+    }
+    let fixture = crate::common::RuntimeFixture::new();
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let endpoints = Arc::new(Endpoints::default());
+    let rt = Arc::new(
+        fixture_runtime(
+            storage.clone(),
+            FakeWriter::successful(1),
+            FakeReviewClient::passing(1),
+            endpoint_prompts(&fixture),
+        )
+        .unwrap()
+        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .fixture_client(
+            [PlanningTask::Events, PlanningTask::Background],
+            endpoints.clone(),
+        ),
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let worker = rt
+            .prewarm_world_recognition(&session.id)
+            .await
+            .unwrap()
+            .unwrap();
+        endpoints.events_started.notified().await;
+        let turn = rt.run_turn_execution(&session.id, "继续", "adopt-context", &|_| {}, None);
+        tokio::pin!(turn);
+        tokio::select! {
+            res = &mut turn => panic!("foreground ended before pending recognition: {res:?}"),
+            () = endpoints.foreground_started.notified() => {}
+        }
+        endpoints.release.notify_one();
+        assert!(nekos::orchestrator::find_context_limit_error(&turn.await.unwrap_err()).is_some());
+        worker.await.unwrap();
+    })
+    .await
+    .unwrap();
+    let attempts = storage.attempts(&session.id).await.unwrap();
+    assert_eq!(attempts.len(), 2);
+    for attempt in attempts {
+        let stages = storage.stages(&attempt.id).await.unwrap();
+        assert_eq!(
+            stages
+                .iter()
+                .filter(|s| s.stage == "context_limit_exceeded")
+                .count(),
+            1
+        );
+        assert_eq!(
+            stages.iter().filter(|s| s.usage.input_tokens == 93).count(),
+            usize::from(attempt.kind == AttemptKind::Prewarm)
+        );
+    }
 }

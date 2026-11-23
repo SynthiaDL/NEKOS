@@ -89,12 +89,13 @@ pub(crate) async fn audit<R: StructuredClient>(
     turn: &TurnContext<'_>,
     world_context: &ReviewWorldContext,
     draft: &CheckedTurnDraft,
+    previous: &mut Vec<ReviewOutput<serde_json::Value>>,
 ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
     let request = audit_request(
         config,
         AuditInput::from_turn(turn, draft, &world_context.review_world_input),
     );
-    checked_audit(client, world_context.proposals(), request).await
+    checked_audit(client, world_context.proposals(), request, previous).await
 }
 pub(crate) async fn check_revision_continuity<R: StructuredClient>(
     client: &R,
@@ -102,21 +103,27 @@ pub(crate) async fn check_revision_continuity<R: StructuredClient>(
     turn: &TurnContext<'_>,
     world_context: &ReviewWorldContext,
     draft: &CheckedTurnDraft,
+    previous: &mut Vec<ReviewOutput<serde_json::Value>>,
 ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
     let request = continuity_request(
         config,
         AuditInput::from_turn(turn, draft, &world_context.review_world_input),
     );
-    checked_audit(client, world_context.proposals(), request).await
+    checked_audit(client, world_context.proposals(), request, previous).await
 }
+pub(crate) struct RevisionCheckInput<'a> {
+    pub(crate) original: &'a CheckedTurnDraft,
+    pub(crate) candidate: &'a CheckedTurnDraft,
+    pub(crate) state: &'a RevisionState,
+}
+
 pub(crate) async fn verify<R: StructuredClient>(
     client: &R,
     config: &VerificationConfig,
     turn: &TurnContext<'_>,
     world_context: &ReviewWorldContext,
-    original: &CheckedTurnDraft,
-    revised: &CheckedTurnDraft,
-    state: &RevisionState,
+    check: &RevisionCheckInput<'_>,
+    previous: &mut Vec<ReviewOutput<serde_json::Value>>,
 ) -> Result<ReviewOutput<ReviewResult<VerificationResult, FeedbackChecked>>> {
     let shared = review_context_input(
         turn.context,
@@ -125,10 +132,10 @@ pub(crate) async fn verify<R: StructuredClient>(
         &world_context.review_world_input,
     );
     let mut verification_tail = verification_input(
-        &state.verification(),
-        original,
-        state.candidate(original),
-        revised,
+        &check.state.verification(),
+        check.original,
+        check.state.candidate(check.original),
+        check.candidate,
     );
     if !config.task_instructions.trim().is_empty() {
         verification_tail.push_str("\n\n");
@@ -153,6 +160,7 @@ pub(crate) async fn verify<R: StructuredClient>(
             &turn.context.session.player_character,
         ),
         context,
+        previous,
     )
     .await
 }

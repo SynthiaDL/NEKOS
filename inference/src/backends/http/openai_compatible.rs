@@ -33,6 +33,7 @@ pub struct OpenAiClient {
     max_attempts: u32,
     reasoning_effort: String,
     provider_mode: HttpProviderMode,
+    context_limit: crate::ContextLimitPolicy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +90,7 @@ impl OpenAiClient {
         provider_mode: HttpProviderMode,
         network: NetworkSettings,
         http: Option<reqwest::Client>,
+        context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         let http = match http {
             Some(client) => client,
@@ -103,9 +105,11 @@ impl OpenAiClient {
             max_attempts: max_attempts.max(1),
             reasoning_effort,
             provider_mode,
+            context_limit,
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         api_key: String,
         api_base: &str,
@@ -113,6 +117,7 @@ impl OpenAiClient {
         max_attempts: u32,
         reasoning_effort: String,
         network: NetworkSettings,
+        context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         Self::new_with_mode(
             api_key,
@@ -123,9 +128,11 @@ impl OpenAiClient {
             HttpProviderMode::OpenAi,
             network,
             None,
+            context_limit,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_pool(
         api_key: String,
         api_base: &str,
@@ -134,6 +141,7 @@ impl OpenAiClient {
         reasoning_effort: String,
         network: NetworkSettings,
         pool: super::HttpPool,
+        context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         Self::new_with_mode(
             api_key,
@@ -144,10 +152,12 @@ impl OpenAiClient {
             HttpProviderMode::OpenAi,
             network,
             Some(pool.0),
+            context_limit,
         )
     }
 
     /// Construct a `DeepSeek` OpenAI-compatible Chat Completions client directly.
+    #[allow(clippy::too_many_arguments)]
     pub fn new_deepseek(
         api_key: String,
         api_base: &str,
@@ -155,6 +165,7 @@ impl OpenAiClient {
         max_attempts: u32,
         reasoning_effort: String,
         network: NetworkSettings,
+        context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         Self::new_with_mode(
             api_key,
@@ -165,9 +176,11 @@ impl OpenAiClient {
             HttpProviderMode::DeepSeek,
             network,
             None,
+            context_limit,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_deepseek_with_pool(
         api_key: String,
         api_base: &str,
@@ -176,6 +189,7 @@ impl OpenAiClient {
         reasoning_effort: String,
         network: NetworkSettings,
         pool: super::HttpPool,
+        context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         Self::new_with_mode(
             api_key,
@@ -186,10 +200,12 @@ impl OpenAiClient {
             HttpProviderMode::DeepSeek,
             network,
             Some(pool.0),
+            context_limit,
         )
     }
 
     /// Construct an `OpenRouter` OpenAI-compatible Chat Completions client pinned to one provider.
+    #[allow(clippy::too_many_arguments)]
     pub fn new_openrouter(
         api_key: String,
         api_base: &str,
@@ -198,6 +214,7 @@ impl OpenAiClient {
         reasoning_effort: String,
         provider: String,
         network: NetworkSettings,
+        context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         Self::new_with_mode(
             api_key,
@@ -208,6 +225,7 @@ impl OpenAiClient {
             HttpProviderMode::OpenRouter { route: provider },
             network,
             None,
+            context_limit,
         )
     }
 
@@ -221,6 +239,7 @@ impl OpenAiClient {
         provider: String,
         network: NetworkSettings,
         pool: super::HttpPool,
+        context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         Self::new_with_mode(
             api_key,
@@ -231,6 +250,7 @@ impl OpenAiClient {
             HttpProviderMode::OpenRouter { route: provider },
             network,
             Some(pool.0),
+            context_limit,
         )
     }
 
@@ -248,24 +268,6 @@ impl OpenAiClient {
         self.http = self.network.client(None, mode.request_timeout())?;
         self.provider_mode = mode;
         Ok(self)
-    }
-
-    pub(crate) async fn complete_request(
-        &self,
-        request: StructuredRequest,
-    ) -> Result<ModelOutput<Value>> {
-        let invocation = crate::types::Invocation::new(request).check()?;
-        let request = invocation.request();
-        Ok(self
-            .complete_native(
-                &invocation,
-                &[],
-                false,
-                &request.input,
-                request.options.cache_key.as_deref(),
-            )
-            .await?
-            .into_completion())
     }
 
     fn encode_request(
@@ -424,15 +426,27 @@ impl OpenAiClient {
                     .send()
                     .await?;
                 match self.provider_mode.protocol() {
-                    OpenAiProtocol::Responses => decode_openai_response::<Value>(response)
-                        .await
-                        .map(|o| o.with_context(None)),
+                    OpenAiProtocol::Responses => decode_openai_response::<Value>(
+                        response,
+                        self.backend_name(),
+                        &self.model,
+                        self.context_limit,
+                    )
+                    .await
+                    .map(|o| o.with_context(None)),
                     OpenAiProtocol::ChatCompletions => {
-                        decode_chat_completion_response::<Value>(response).await
+                        decode_chat_completion_response::<Value>(
+                            response,
+                            self.backend_name(),
+                            &self.model,
+                            self.context_limit,
+                        )
+                        .await
                     }
                 }
             })
             .await?;
+        let physical_input_tokens = value.metrics.physical_input_tokens;
         value.metrics = ModelMetrics {
             duration_ms: elapsed_ms(started_at),
             request_attempts: stats.request_attempts,
@@ -440,6 +454,9 @@ impl OpenAiClient {
             cli_version: None,
             instructions_bytes: Some(request.request().instructions.len() as u64),
             session_reused: Some(false),
+            physical_input_tokens,
+            context_window: Some(self.context_limit.context_window()),
+            context_warning: None,
         };
         Ok(value)
     }
@@ -447,9 +464,25 @@ impl OpenAiClient {
 
 async fn decode_openai_response<T: DeserializeOwned>(
     response: reqwest::Response,
+    backend: &str,
+    model: &str,
+    context_limit: crate::ContextLimitPolicy,
 ) -> Result<ModelOutput<T>> {
-    let envelope: OpenAiResponseEnvelope = decode_api_response(response).await?;
+    let envelope: OpenAiResponseEnvelope =
+        decode_api_response(response, backend, model, context_limit).await?;
     if envelope.status != "completed" {
+        if let Some(error) = &envelope.error
+            && crate::error::is_provider_context_limit_message(error.code_str(), &error.message)
+        {
+            return Err(Error::ContextLimit(Box::new(
+                crate::ContextLimitError::provider_reported(
+                    backend,
+                    model,
+                    Some(context_limit),
+                    error.message.clone(),
+                ),
+            )));
+        }
         return Err(Error::Incomplete(
             envelope
                 .error
@@ -470,10 +503,14 @@ async fn decode_openai_response<T: DeserializeOwned>(
         text.ok_or_else(|| Error::InvalidModelOutput("response contained no output_text".into()))?;
     let value = serde_json::from_str(&text)
         .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
+    let physical_input_tokens = envelope.usage.as_ref().and_then(|u| u.input_tokens);
     Ok(ModelOutput {
         value,
         usage: envelope.usage.unwrap_or_default().into(),
-        metrics: ModelMetrics::default(),
+        metrics: ModelMetrics {
+            physical_input_tokens,
+            ..ModelMetrics::default()
+        },
         input: None,
         context: (),
     })
@@ -481,15 +518,23 @@ async fn decode_openai_response<T: DeserializeOwned>(
 
 async fn decode_chat_completion_response<T: DeserializeOwned>(
     response: reqwest::Response,
+    backend: &str,
+    model: &str,
+    context_limit: crate::ContextLimitPolicy,
 ) -> Result<NativeOutput<T>> {
-    let envelope: ChatCompletionEnvelope = decode_api_response(response).await?;
+    let envelope: ChatCompletionEnvelope =
+        decode_api_response(response, backend, model, context_limit).await?;
+    let physical_input_tokens = envelope.usage.as_ref().and_then(|u| u.prompt_tokens);
     let (text, usage) = chat_completion_text(envelope)?;
     let value = serde_json::from_str(&text)
         .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
     Ok(ModelOutput {
         value,
         usage,
-        metrics: ModelMetrics::default(),
+        metrics: ModelMetrics {
+            physical_input_tokens,
+            ..ModelMetrics::default()
+        },
         input: None,
         context: Some(ModelContent::model_text(text)),
     })
@@ -622,7 +667,7 @@ struct ChatCompletionMessage {
 #[derive(Default, Deserialize)]
 struct ChatCompletionUsage {
     #[serde(default)]
-    prompt_tokens: u64,
+    prompt_tokens: Option<u64>,
     #[serde(default)]
     prompt_tokens_details: ChatCompletionInputDetails,
     #[serde(default)]
@@ -651,7 +696,7 @@ impl From<ChatCompletionUsage> for Usage {
     fn from(value: ChatCompletionUsage) -> Self {
         let reasoning_tokens = value.completion_tokens_details.reasoning_tokens;
         Self {
-            input_tokens: value.prompt_tokens,
+            input_tokens: value.prompt_tokens.unwrap_or(0),
             cached_input_tokens: value.prompt_tokens_details.cached_tokens,
             cache_write_input_tokens: value.prompt_tokens_details.cache_write_tokens,
             output_tokens: value.completion_tokens,
@@ -665,7 +710,7 @@ impl From<ChatCompletionUsage> for Usage {
 #[derive(Default, Deserialize)]
 struct OpenAiUsage {
     #[serde(default)]
-    input_tokens: u64,
+    input_tokens: Option<u64>,
     #[serde(default)]
     input_tokens_details: OpenAiInputDetails,
     #[serde(default)]
@@ -692,7 +737,7 @@ impl From<OpenAiUsage> for Usage {
     fn from(value: OpenAiUsage) -> Self {
         let reasoning_tokens = value.output_tokens_details.reasoning_tokens;
         Self {
-            input_tokens: value.input_tokens,
+            input_tokens: value.input_tokens.unwrap_or(0),
             cached_input_tokens: value.input_tokens_details.cached_tokens,
             cache_write_input_tokens: 0,
             output_tokens: value.output_tokens,
@@ -735,11 +780,7 @@ impl StructuredClient for OpenAiClient {
         &self,
         r: StructuredRequest,
     ) -> Pin<Box<dyn Future<Output = crate::Result<ModelOutput<Value>>> + Send + '_>> {
-        if r.logical_context.is_some() {
-            crate::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
-        } else {
-            Box::pin(self.complete_request(r))
-        }
+        crate::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
     }
 }
 
@@ -765,6 +806,10 @@ impl crate::Backend for OpenAiClient {
     }
     fn identity(&self) -> String {
         StructuredClient::cache_identity(self).unwrap()
+    }
+
+    fn policy(&self) -> crate::SessionPolicy {
+        crate::SessionPolicy::new(false, self.context_limit, None)
     }
 
     fn generate<'a>(
@@ -818,8 +863,9 @@ impl crate::Backend for OpenAiClient {
                 input: model_input,
                 context: response,
             } = out;
+            let physical_input_tokens = metrics.physical_input_tokens;
             Ok(crate::BackendResponse {
-                physical_input_tokens: None,
+                physical_input_tokens,
                 output: ModelOutput {
                     value,
                     usage,
@@ -985,6 +1031,7 @@ mod tests {
             1,
             "none".into(),
             super::NetworkSettings::new(None).unwrap(),
+            crate::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
         )
         .unwrap();
         let deepseek = base
@@ -1042,6 +1089,7 @@ mod tests {
                 1,
                 "none".into(),
                 super::NetworkSettings::new(None).unwrap(),
+                crate::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
             )
             .unwrap();
             client.provider_mode = mode;

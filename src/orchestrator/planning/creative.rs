@@ -77,6 +77,14 @@ impl<P: nekos_inference::types::StructuredClient> PlanningPipeline<'_, P> {
         if let Some(task) = &opening_task {
             self.record_events(task, opening_events, trace).await?;
         }
+        let setups = match &setup_task {
+            Some(task) => trace.capture(&task.request.name, setups).await,
+            None => setups,
+        };
+        let openings = match &opening_task {
+            Some(task) => trace.capture(&task.request.name, openings).await,
+            None => openings,
+        };
         if let Some(setups) = setups? {
             creative.accept_setups(setups)?;
         }

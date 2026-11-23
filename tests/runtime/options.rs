@@ -600,6 +600,13 @@ impl nekos_inference::Backend for OptionsBackend {
     fn identity(&self) -> String {
         "options-failure-fixture".into()
     }
+    fn policy(&self) -> nekos_inference::SessionPolicy {
+        nekos_inference::SessionPolicy::new(
+            true,
+            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+            Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
+        )
+    }
     fn generate<'a>(
         &'a self,
         _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
@@ -613,7 +620,7 @@ impl nekos_inference::Backend for OptionsBackend {
             events.initialized(&handle).await?;
             let value = self.client.responses.lock().unwrap().pop_front().unwrap();
             Ok(nekos_inference::BackendResponse {
-                physical_input_tokens: None,
+                physical_input_tokens: Some(15),
                 response: None,
                 handle: Some(handle),
                 output: ModelOutput {
@@ -695,4 +702,51 @@ async fn session_attempt_lease_allows_options_and_cancellable_turn_waits() {
     .expect("options must not block behind attempt-boundary lease")
     .unwrap();
     assert_eq!(stored.options.len(), 1);
+}
+
+#[tokio::test]
+async fn options_context_warning_and_rejection_keep_their_own_stage_and_input() {
+    let fixture = crate::common::RuntimeFixture::new();
+    for (error_ratio, accepted) in [(0.9, true), (0.75, false)] {
+        let storage = Storage::open_in_memory().await.unwrap();
+        let session = create_session(&storage, "2026-09-04T06:00:00+09:00", "嘉祥")
+            .await
+            .unwrap();
+        let backend = Arc::new(OptionsBackend {
+            client: ScriptedOptionsClient::new(vec![
+                json!({"options":[{"input":"嘉祥：先看看茶具吧。","note":null}]}),
+            ]),
+            closed: 0.into(),
+        });
+        let client = nekos_inference::InferenceClient::new(backend, storage.clone());
+        let mut policy = client.runtime().policy().clone();
+        policy.context_limit =
+            nekos_inference::ContextLimitPolicy::new(20, 0.7, error_ratio).unwrap();
+        let engine = build_orchestrator(
+            storage.clone(),
+            fixture_with_options(&fixture, true, 1, 0),
+            Some(Box::new(client.with_policy(policy).unwrap())),
+        );
+        let outcome = engine
+            .run_options_execution(&session.id, Some("茶具"), "context", &|_| {}, None)
+            .await;
+        let diagnostic = if accepted {
+            assert_eq!(
+                outcome.unwrap().context_warnings[0].stage,
+                "options_generation"
+            );
+            "context_warning"
+        } else {
+            assert!(nekos::orchestrator::find_context_limit_error(&outcome.unwrap_err()).is_some());
+            "context_limit_exceeded"
+        };
+        let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+        let stages = storage.stages(&attempt.id).await.unwrap();
+        assert_eq!(
+            stages.iter().map(|s| s.stage.as_str()).collect::<Vec<_>>(),
+            ["options_generation", diagnostic]
+        );
+        assert_eq!(stages[0].usage.input_tokens, 15);
+        assert!(stages[0].input.as_deref().unwrap().contains("茶具"));
+    }
 }

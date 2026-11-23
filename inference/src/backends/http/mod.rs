@@ -29,6 +29,18 @@ struct ApiErrorEnvelope {
 #[derive(Deserialize)]
 pub(super) struct ApiError {
     pub(super) message: String,
+    pub(super) code: Option<serde_json::Value>,
+    metadata: Option<ApiErrorMetadata>,
+}
+
+#[derive(Deserialize)]
+struct ApiErrorMetadata {
+    raw: Option<serde_json::Value>,
+}
+impl ApiError {
+    pub(super) fn code_str(&self) -> Option<&str> {
+        self.code.as_ref().and_then(serde_json::Value::as_str)
+    }
 }
 
 #[cfg(test)]
@@ -42,17 +54,40 @@ fn http_client_with_timeout(
 
 pub(super) async fn decode_api_response<T: DeserializeOwned>(
     response: reqwest::Response,
+    backend: &str,
+    model: &str,
+    context_limit: crate::ContextLimitPolicy,
 ) -> Result<T> {
     let status = response.status();
     let retry_after = retry_after(response.headers().get(RETRY_AFTER));
     let bytes = response.bytes().await?;
-    if !status.is_success() {
-        let message = serde_json::from_slice::<ApiErrorEnvelope>(&bytes)
-            .ok()
-            .map_or_else(
-                || String::from_utf8_lossy(&bytes).into_owned(),
-                |error| error.error.message,
-            );
+    if !status.is_success() || backend == "openrouter" {
+        let parsed = serde_json::from_slice::<ApiErrorEnvelope>(&bytes).ok();
+        if status.is_success() && parsed.is_none() {
+            return Ok(serde_json::from_slice(&bytes)?);
+        }
+        let code = parsed.as_ref().and_then(|e| e.error.code_str());
+        let message = parsed.as_ref().map_or_else(
+            || String::from_utf8_lossy(&bytes).into_owned(),
+            |error| error.error.message.clone(),
+        );
+        let nested = parsed
+            .as_ref()
+            .and_then(|e| e.error.metadata.as_ref())
+            .and_then(|m| m.raw.as_ref());
+        if (status.is_success() || matches!(status.as_u16(), 400 | 413 | 422))
+            && (crate::error::is_provider_context_limit_message(code, &message)
+                || (backend == "openrouter" && nested.is_some_and(nested_context_limit)))
+        {
+            return Err(Error::ContextLimit(Box::new(
+                crate::ContextLimitError::provider_reported(
+                    backend,
+                    model,
+                    Some(context_limit),
+                    format!("HTTP {}: {message}", status.as_u16()),
+                ),
+            )));
+        }
         return Err(Error::Api {
             status: status.as_u16(),
             message,
@@ -60,6 +95,23 @@ pub(super) async fn decode_api_response<T: DeserializeOwned>(
         });
     }
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn nested_context_limit(raw: &serde_json::Value) -> bool {
+    let decoded = raw
+        .as_str()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+    let value = decoded.as_ref().unwrap_or(raw);
+    let error = value.get("error").unwrap_or(value);
+    let detail = error
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| error.as_str())
+        .unwrap_or("");
+    crate::error::is_provider_context_limit_message(
+        error.get("code").and_then(serde_json::Value::as_str),
+        detail,
+    )
 }
 
 pub(super) struct RetryAttemptStats {
@@ -258,6 +310,12 @@ mod tests {
         for error in [
             crate::Error::Refusal("refused".into()),
             crate::Error::OutputLimit("limit".into()),
+            crate::Error::ContextLimit(Box::new(crate::ContextLimitError::provider_reported(
+                "openai",
+                "gpt-test",
+                None,
+                "context length exceeded",
+            ))),
             crate::Error::InvalidCallOptions("invalid".into()),
             crate::Error::Storage(nekos_storage::Error::ConcurrentTurnConflict),
         ] {

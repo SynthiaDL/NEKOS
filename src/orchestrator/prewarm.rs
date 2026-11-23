@@ -619,6 +619,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 Ok(raw)
             }
             .await;
+            let result = trace.capture(&task.request.name, result).await;
             if let Err(error) = &result {
                 failure = Some(format!("{error:#}"));
             }
@@ -897,6 +898,12 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                     ));
                 }
                 CallOutcome::Finished(Err(err)) => {
+                    if let Err(record_error) = trace
+                        .record_context_limit_error(&plan.request.request.name, &err)
+                        .await
+                    {
+                        tracing::error!(attempt_id = %id, error = %record_error, "failed to persist wish prewarm context limit diagnostic stage");
+                    }
                     failure = Some(format!("{err:#}"));
                 }
                 CallOutcome::Finished(Ok(raw)) => {

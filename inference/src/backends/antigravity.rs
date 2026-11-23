@@ -51,6 +51,7 @@ pub struct AntigravityTransport {
     binary: PreparedEnvironment,
     model: String,
     effort: String,
+    context_limit: crate::ContextLimitPolicy,
     root: PathBuf,
     workers: Mutex<crate::backends::cli::Workers<Worker>>,
     version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
@@ -121,7 +122,12 @@ fn parse_usage(v: &Value) -> Usage {
 }
 
 impl AntigravityTransport {
-    pub fn new(binary: PreparedEnvironment, model: String, effort: String) -> Result<Self> {
+    pub fn new(
+        binary: PreparedEnvironment,
+        model: String,
+        effort: String,
+        context_limit: crate::ContextLimitPolicy,
+    ) -> Result<Self> {
         if model.trim().is_empty() {
             return Err(Error::InvalidConfiguration(
                 "Antigravity requires an explicit model slug (agy models)".into(),
@@ -142,6 +148,7 @@ impl AntigravityTransport {
             binary,
             model,
             effort,
+            context_limit,
             root,
             workers: Mutex::default(),
             version: tokio::sync::OnceCell::new(),
@@ -352,10 +359,30 @@ impl AntigravityTransport {
             && conversation.is_some_and(|id| missing_conversation(&diagnostic_tail, id))
         {
             Err(Error::AntigravityConversationMissing(diagnostic_tail))
+        } else if let Err(error) = outcome {
+            let combined = if diagnostic_tail.is_empty() {
+                error.to_string()
+            } else {
+                format!("{error}; CLI stderr: {diagnostic_tail}")
+            };
+            if matches!(error, Error::Antigravity(_) | Error::Io(_))
+                && crate::error::is_provider_context_limit_message(None, &combined)
+            {
+                Err(Error::ContextLimit(Box::new(
+                    crate::ContextLimitError::provider_reported(
+                        BACKEND,
+                        &self.model,
+                        Some(self.context_limit),
+                        combined,
+                    ),
+                )))
+            } else {
+                Err(error)
+            }
         } else {
             outcome
         };
-        let (value, usage) = outcome?;
+        let (value, usage, physical_input_tokens) = outcome?;
         if let Some(history) = reference_history {
             let mut expected: Vec<ModelContent> =
                 history.iter().map(|message| (*message).clone()).collect();
@@ -382,12 +409,16 @@ impl AntigravityTransport {
                     cli_version,
                     instructions_bytes: Some(instructions_bytes),
                     session_reused: Some(session_reused),
+                    physical_input_tokens,
+                    context_window: Some(self.context_limit.context_window()),
+                    context_warning: None,
                 },
                 input: (!append_turn_to_history && reference_history.is_some())
                     .then(|| input_to_send.to_owned()),
                 context: (),
             },
             conversation_id: state.conversation_id,
+            physical_input_tokens,
         })
     }
 }
@@ -395,6 +426,7 @@ impl AntigravityTransport {
 struct Generated<T> {
     output: ModelOutput<T>,
     conversation_id: String,
+    physical_input_tokens: Option<u64>,
 }
 
 impl crate::Backend for AntigravityTransport {
@@ -440,9 +472,7 @@ impl crate::Backend for AntigravityTransport {
         )
     }
     fn policy(&self) -> crate::SessionPolicy {
-        let mut p = crate::SessionPolicy::for_backend_model(BACKEND, &self.model);
-        p.reuse_snapshots = true;
-        p
+        crate::SessionPolicy::new(true, self.context_limit, None)
     }
     fn supports_history_prewarm(&self) -> bool {
         true
@@ -541,7 +571,7 @@ impl AntigravityTransport {
             .map_err(|_| Error::RequestTimeout("native inference timed out".into()))??;
             let response = ModelContent::model_text(serde_json::to_string(&result.output.value)?);
             Ok(crate::BackendResponse {
-                physical_input_tokens: None,
+                physical_input_tokens: result.physical_input_tokens,
                 output: result.output,
                 response: Some(response),
                 handle: Some(result.conversation_id),
@@ -665,7 +695,7 @@ struct CollectionState {
     initialized: bool,
     conversation_id: String,
     reference_response: Option<ModelContent>,
-    step_usage: HashMap<u64, Usage>,
+    step_usage: HashMap<u64, (Usage, Option<u64>)>,
     finished: bool,
 }
 impl CollectionState {
@@ -736,6 +766,7 @@ impl CollectionState {
                 step.get("usage"),
             )
         {
+            let measured = usage["input_tokens"].is_u64();
             let usage = parse_usage(usage);
             if !self.step_usage.contains_key(&index) {
                 tracing::debug!(
@@ -751,7 +782,8 @@ impl CollectionState {
                     "Antigravity generation step completed"
                 );
             }
-            self.step_usage.insert(index, usage);
+            let input = measured.then_some(usage.input_tokens);
+            self.step_usage.insert(index, (usage, input));
         }
         Ok(())
     }
@@ -812,7 +844,25 @@ impl CollectionState {
                 result.get("usage").map_or(Usage::ZERO, parse_usage)
             }
         } else {
-            self.step_usage.values().sum()
+            self.step_usage.values().map(|(usage, _)| usage).sum()
+        }
+    }
+
+    fn physical_input_tokens(&self, result: &Value, resumed: bool) -> Option<u64> {
+        if self.step_usage.is_empty() {
+            if resumed {
+                None
+            } else {
+                result
+                    .get("usage")
+                    .filter(|u| u["input_tokens"].is_u64())
+                    .map(|u| parse_usage(u).input_tokens)
+            }
+        } else {
+            self.step_usage
+                .values()
+                .filter_map(|(_, input)| *input)
+                .max()
         }
     }
 }
@@ -831,7 +881,7 @@ impl AntigravityTransport {
     async fn collect_events<T: DeserializeOwned>(
         &self,
         collection: EventCollection<'_>,
-    ) -> Result<(T, Usage)> {
+    ) -> Result<(T, Usage, Option<u64>)> {
         let EventCollection {
             worker,
             state,
@@ -889,7 +939,8 @@ impl AntigravityTransport {
                         let value =
                             state.accept_result(result, schema, retain_reference_response)?;
                         let usage = state.result_usage(result, resumed);
-                        return Ok((value, usage));
+                        let physical_input_tokens = state.physical_input_tokens(result, resumed);
+                        return Ok((value, usage, physical_input_tokens));
                     }
                     _ => {
                         tracing::debug!(%event, "ignored unknown agy event");
@@ -932,7 +983,8 @@ impl AntigravityTransport {
                             elapsed_ms = started.elapsed().as_millis(),
                             "Antigravity structured result received");
                     let usage = state.result_usage(result, resumed);
-                    return Ok((value, usage));
+                    let physical_input_tokens = state.physical_input_tokens(result, resumed);
+                    return Ok((value, usage, physical_input_tokens));
                 }
                 _ => {
                     tracing::debug!(%event, "ignored unknown agy event");
@@ -1134,5 +1186,36 @@ mod collection_tests {
         );
         assert_eq!(state.result_usage(&result, false).input_tokens, 99);
         assert_eq!(state.result_usage(&result, true), Usage::ZERO);
+        assert_eq!(state.physical_input_tokens(&result, false), Some(99));
+        assert_eq!(state.physical_input_tokens(&result, true), None);
+    }
+
+    #[test]
+    fn multi_step_physical_input_tokens_tracks_peak_single_step_instead_of_sum() {
+        let mut state = state();
+        state.initialized = true;
+        state.conversation_id = "session".into();
+        state
+            .update_step(
+                &json!({"step_update":{
+                    "conversation_id":"session","step_type":"agent_response","state":"DONE",
+                    "step_index":1,"usage":{"input_tokens":100_000,"cache_read_tokens":50_000,"output_tokens":500,"total_tokens":100_500}
+                }}),
+                "model",
+                Instant::now(),
+            )
+            .unwrap();
+        state
+            .update_step(
+                &json!({"step_update":{
+                    "conversation_id":"session","step_type":"finish","state":"DONE",
+                    "step_index":2,"usage":{"input_tokens":101_000,"cache_read_tokens":50_000,"output_tokens":200,"total_tokens":101_200}
+                }}),
+                "model",
+                Instant::now(),
+            )
+            .unwrap();
+        assert_eq!(state.result_usage(&json!({}), true).input_tokens, 301_000);
+        assert_eq!(state.physical_input_tokens(&json!({}), true), Some(151_000));
     }
 }

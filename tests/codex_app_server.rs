@@ -31,9 +31,13 @@ mod lifecycle {
             fake.binary_string(),
             FakeBackend::Codex.backend_name(),
         );
-        let client =
-            CodexTransport::new(cli_environment_0.prepared(), "fixture".into(), "low".into())
-                .unwrap();
+        let client = CodexTransport::new(
+            cli_environment_0.prepared(),
+            "fixture".into(),
+            "low".into(),
+            nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
+        )
+        .unwrap();
         let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
         (
             fake,
@@ -66,7 +70,13 @@ mod lifecycle {
             .unwrap();
         let rt = nekos_inference::Runtime::new(
             std::sync::Arc::new(
-                CodexTransport::new(env.prepared(), "fixture".into(), "low".into()).unwrap(),
+                CodexTransport::new(
+                    env.prepared(),
+                    "fixture".into(),
+                    "low".into(),
+                    nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
+                )
+                .unwrap(),
             ),
             store.clone(),
         );
@@ -141,14 +151,21 @@ mod lifecycle {
                 let mut drained = Box::pin(client.runtime().wait_for_cleanup());
                 assert!(futures::poll!(&mut drained).is_pending());
                 std::fs::write(&gate, []).unwrap();
-                tokio::time::timeout(Duration::from_secs(5), drained).await.unwrap().unwrap();
+                tokio::time::timeout(Duration::from_secs(5), drained)
+                    .await
+                    .unwrap()
+                    .unwrap();
                 let interrupt: serde_json::Value = serde_json::from_slice(
-                    &std::fs::read(evidence.path().join("interrupt.json")).unwrap()
-                ).unwrap();
+                    &std::fs::read(evidence.path().join("interrupt.json")).unwrap(),
+                )
+                .unwrap();
                 assert_eq!(interrupt, json!({"threadId":"thread-1","turnId":"turn-1"}));
             } else {
                 std::fs::write(&gate, []).unwrap();
-                let response = tokio::time::timeout(Duration::from_secs(5), call).await.unwrap().unwrap();
+                let response = tokio::time::timeout(Duration::from_secs(5), call)
+                    .await
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(response.value["greeting"], "hello");
                 assert_eq!(response.usage.total_tokens, 112);
             }
@@ -313,10 +330,9 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         cli_environment_1.prepared(),
         "gpt-6.1-sol".into(),
         "medium".into(),
+        nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
     )
-    .map(|backend| {
-        nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage)
-    })
+    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
     .unwrap();
     let mut logical = context(&session.id, "expression_style", "audit:stable_character");
     let shared = format!(

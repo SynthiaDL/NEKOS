@@ -26,6 +26,7 @@ pub struct GeminiClient {
     api_base: String,
     model: String,
     max_attempts: u32,
+    context_limit: crate::ContextLimitPolicy,
 }
 
 impl GeminiClient {
@@ -39,6 +40,7 @@ impl GeminiClient {
         self
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_network(
         api_key: String,
         api_base: &str,
@@ -46,6 +48,7 @@ impl GeminiClient {
         max_attempts: u32,
         network: NetworkSettings,
         bind_address: Option<IpAddr>,
+        context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         let pool = network.pool(bind_address, super::DEFAULT_REQUEST_TIMEOUT)?;
         Ok(Self::new_with_pool(
@@ -56,9 +59,11 @@ impl GeminiClient {
             network,
             bind_address,
             pool,
+            context_limit,
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_pool(
         api_key: String,
         api_base: &str,
@@ -67,6 +72,7 @@ impl GeminiClient {
         network: NetworkSettings,
         bind_address: Option<IpAddr>,
         pool: super::HttpPool,
+        context_limit: crate::ContextLimitPolicy,
     ) -> Self {
         Self {
             thinking_enabled: false,
@@ -77,22 +83,8 @@ impl GeminiClient {
             api_base: api_base.trim_end_matches('/').to_owned(),
             model: model.trim_start_matches("models/").to_owned(),
             max_attempts: max_attempts.max(1),
+            context_limit,
         }
-    }
-
-    pub(crate) async fn complete_request(
-        &self,
-        r: StructuredRequest,
-    ) -> Result<ModelOutput<Value>> {
-        let invocation = crate::types::Invocation::new(r).check()?;
-        Ok(self
-            .complete_with_delivery(
-                &invocation,
-                &crate::Delivery::Inline { messages: &[] },
-                &invocation.request().input,
-            )
-            .await?
-            .into_completion())
     }
 
     fn model_resource(&self) -> String {
@@ -151,7 +143,11 @@ impl GeminiClient {
         let (response, request_attempts, retry_wait_ms): (GeminiGenerateResponse, _, _) = self
             .request_json(&r.name, reqwest::Method::POST, &url, &body)
             .await?;
-        let usage = response.usage_metadata.unwrap_or_default().into();
+        let physical_input_tokens = response
+            .usage_metadata
+            .as_ref()
+            .and_then(|u| u.prompt_token_count);
+        let usage: Usage = response.usage_metadata.unwrap_or_default().into();
         if let Some(feedback) = response.prompt_feedback
             && let Some(block) = feedback.block_reason
         {
@@ -192,6 +188,9 @@ impl GeminiClient {
                 cli_version: None,
                 instructions_bytes: Some(system_instruction.len() as u64),
                 session_reused: Some(matches!(delivery, crate::Delivery::Cached { .. })),
+                physical_input_tokens,
+                context_window: Some(self.context_limit.context_window()),
+                context_warning: None,
             },
             input: None,
             context: Some(content),
@@ -213,7 +212,7 @@ impl GeminiClient {
                 .json(body)
                 .send()
                 .await?;
-            decode_api_response(response).await
+            decode_api_response(response, "gemini", &self.model, self.context_limit).await
         })
         .await?;
         Ok((value, stats.request_attempts, stats.retry_wait_ms))
@@ -267,7 +266,7 @@ impl GeminiClient {
 #[serde(rename_all = "camelCase")]
 struct GeminiUsage {
     #[serde(default)]
-    prompt_token_count: u64,
+    prompt_token_count: Option<u64>,
     #[serde(default)]
     cached_content_token_count: u64,
     #[serde(default)]
@@ -281,7 +280,7 @@ struct GeminiUsage {
 impl From<GeminiUsage> for Usage {
     fn from(value: GeminiUsage) -> Self {
         Self {
-            input_tokens: value.prompt_token_count,
+            input_tokens: value.prompt_token_count.unwrap_or(0),
             cached_input_tokens: value.cached_content_token_count,
             cache_write_input_tokens: 0,
             output_tokens: value.candidates_token_count + value.thoughts_token_count,
@@ -421,11 +420,7 @@ impl StructuredClient for GeminiClient {
         &self,
         r: StructuredRequest,
     ) -> Pin<Box<dyn Future<Output = crate::Result<ModelOutput<Value>>> + Send + '_>> {
-        if r.logical_context.is_some() {
-            crate::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
-        } else {
-            Box::pin(self.complete_request(r))
-        }
+        crate::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
     }
 }
 
@@ -479,6 +474,10 @@ impl crate::Backend for GeminiClient {
         StructuredClient::cache_identity(self).unwrap()
     }
 
+    fn policy(&self) -> crate::SessionPolicy {
+        crate::SessionPolicy::new(false, self.context_limit, None)
+    }
+
     fn explicit_cache(&self) -> Option<&dyn ExplicitCache> {
         Some(self)
     }
@@ -509,8 +508,9 @@ impl crate::Backend for GeminiClient {
                 input: model_input,
                 context: response,
             } = out;
+            let physical_input_tokens = metrics.physical_input_tokens;
             Ok(crate::BackendResponse {
-                physical_input_tokens: None,
+                physical_input_tokens,
                 output: ModelOutput {
                     value,
                     usage,

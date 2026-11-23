@@ -38,6 +38,14 @@ impl Backend for Fake {
     fn identity(&self) -> String {
         format!("{}-fixture", self.kind)
     }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(
+            self.kind == "codex-app-server",
+            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+            (self.kind == "codex-app-server")
+                .then_some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
+        )
+    }
     fn generate<'a>(
         &'a self,
         r: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
@@ -81,7 +89,7 @@ impl Backend for Fake {
             };
             let _ = r;
             Ok(BackendResponse {
-                physical_input_tokens: None,
+                physical_input_tokens: (c.input.text() != "usage-omitted").then_some(100),
                 response: Some(response),
                 handle: Some(handle),
                 output: ModelOutput {
@@ -334,7 +342,7 @@ async fn cancelled_call_discards_durable_handle_and_rebuilds() {
 async fn limit_rotation_rebuilds_using_only_current_selected_context() {
     let (mut rt, calls) = in_memory_runtime("codex-app-server").await;
     let mut p = rt.policy().clone();
-    p.snapshot_input_limit = 100;
+    p.context_limit = nekos_inference::ContextLimitPolicy::new(150, 0.8, 1.0).unwrap();
     p.cache_read_ratio = None;
     rt = rt.with_policy(p).unwrap();
     let mut c = context("one", "audit", "a");
@@ -354,7 +362,7 @@ async fn snapshot_rotation_accounts_for_the_next_input_before_growth_is_observed
     {
         let (mut rt, calls) = in_memory_runtime("codex-app-server").await;
         let mut policy = rt.policy().clone();
-        policy.snapshot_input_limit = limit;
+        policy.context_limit = nekos_inference::ContextLimitPolicy::new(limit, 0.8, 1.0).unwrap();
         policy.cache_read_ratio = None;
         rt = rt.with_policy(policy).unwrap();
         let mut c = context("one", "audit", "a");
@@ -447,32 +455,22 @@ fn http_snapshot_keeps_cache_boundaries_and_selected_window() {
     assert!(!parts[3].cache_boundary);
 }
 #[tokio::test]
-async fn policies_are_provider_and_model_specific_and_invalid_settings_fail() {
-    for model in ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.1-terra"] {
-        let p = SessionPolicy::for_backend_model("codex-app-server", model);
-        assert_eq!(p.cache_read_ratio, Some(0.1));
-        assert!(p.reuse_snapshots);
-        assert_eq!(p.history_input_limit, 450_000);
-        assert_eq!(p.snapshot_input_limit, 450_000);
-    }
-    for model in ["gpt-6.2-astra", "gpt-6-sol", "unknown-model"] {
-        let p = SessionPolicy::for_backend_model("codex-app-server", model);
-        assert_eq!(p.cache_read_ratio, Some(0.1));
-        assert_eq!(p.history_input_limit, 256_000);
-        assert_eq!(p.snapshot_input_limit, 256_000);
-    }
-    let p = SessionPolicy::for_backend_model("antigravity", "gemini-4-argon-low");
-    assert_eq!(p.history_input_limit, 256_000);
-    assert_eq!(p.snapshot_input_limit, 256_000);
-    let p = SessionPolicy::for_backend_model("claude-code", "claude-opus-4-6");
-    assert_eq!(p.cache_read_ratio, None);
-    assert!(!p.reuse_snapshots);
-    assert_eq!(p.history_input_limit, 128_000);
-    assert_eq!(p.snapshot_input_limit, 128_000);
-    let (rt, _) = in_memory_runtime("codex-app-server").await;
-    let mut p = rt.policy().clone();
-    p.cache_read_ratio = Some(1.0);
-    assert!(rt.with_policy(p).is_err());
+async fn session_policy_derives_rotation_limits_from_explicit_context_policy_and_rejects_invalid_ratios()
+ {
+    let limit = nekos_inference::ContextLimitPolicy::new(450_000, 0.80, 0.90).unwrap();
+    let p = SessionPolicy::new(
+        true,
+        limit,
+        Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
+    );
+    assert_eq!(
+        p.cache_read_ratio,
+        Some(nekos_inference::CacheReadRatio::new(0.1).unwrap())
+    );
+    assert!(p.reuse_snapshots);
+    assert_eq!(p.context_limit.error_tokens(), 405_000);
+
+    assert!(nekos_inference::CacheReadRatio::new(1.0).is_err());
 }
 
 #[derive(Default)]
@@ -549,6 +547,13 @@ impl Backend for CacheBackend {
     }
     fn identity(&self) -> String {
         "cache-fixture".into()
+    }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(
+            false,
+            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+            None,
+        )
     }
     fn explicit_cache(&self) -> Option<&dyn nekos_inference::types::ExplicitCache> {
         Some(self)
@@ -1050,6 +1055,13 @@ impl Backend for ForkBackend {
     fn identity(&self) -> String {
         "fork-fixture".into()
     }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(
+            true,
+            nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
+            Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
+        )
+    }
     fn supports_ephemeral_fork(&self) -> bool {
         true
     }
@@ -1175,9 +1187,18 @@ impl nekos_inference::PrewarmRecorder for SyncUsage {
         &'a self,
         kind: nekos_inference::PrewarmKind,
         _: &'a nekos_inference::BackendConversation,
-        output: &'a ModelOutput<Value>,
+        result: nekos_inference::PrewarmResult<'a>,
     ) -> BackendFuture<'a, ()> {
         Box::pin(async move {
+            let output = match result {
+                Ok(output) => output,
+                Err(ctx) => {
+                    if let Some(s) = &ctx.stage_record {
+                        self.0.lock().unwrap().push(s.usage.clone());
+                    }
+                    return Ok(());
+                }
+            };
             if kind == nekos_inference::PrewarmKind::History {
                 assert!(
                     output
@@ -1280,6 +1301,13 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
         }
         fn identity(&self) -> String {
             "prewarm-fork-fixture".into()
+        }
+        fn policy(&self) -> SessionPolicy {
+            SessionPolicy::new(
+                true,
+                nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
+                Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
+            )
         }
         fn supports_ephemeral_fork(&self) -> bool {
             true
@@ -1454,6 +1482,13 @@ impl Backend for HistoryPrewarmBackend {
     }
     fn identity(&self) -> String {
         "history-prewarm-fixture".into()
+    }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(
+            true,
+            nekos_inference::ContextLimitPolicy::new(512_000, 0.8, 0.9).unwrap(),
+            None,
+        )
     }
     fn execution_timeout(&self) -> Option<std::time::Duration> {
         self.deadline
@@ -1891,4 +1926,420 @@ async fn queued_base_prewarm_rechecks_head_after_fork_releases_lease() {
     })
     .await
     .unwrap();
+}
+
+struct ContextLimitBackend {
+    policy: nekos_inference::ContextLimitPolicy,
+    next_physical_tokens: std::sync::atomic::AtomicU64,
+    calls: AtomicUsize,
+    closed: Mutex<Vec<String>>,
+}
+
+impl ContextLimitBackend {
+    fn new(window: u64, warn_ratio: f64, error_ratio: f64, initial_tokens: u64) -> Self {
+        Self {
+            policy: nekos_inference::ContextLimitPolicy::new(window, warn_ratio, error_ratio)
+                .unwrap(),
+            next_physical_tokens: std::sync::atomic::AtomicU64::new(initial_tokens),
+            calls: AtomicUsize::new(0),
+            closed: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Backend for ContextLimitBackend {
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn model(&self) -> &'static str {
+        "ctx-model"
+    }
+    fn identity(&self) -> String {
+        "ctx-limit-fixture".into()
+    }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(
+            true,
+            self.policy,
+            Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
+        )
+    }
+    fn generate<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _: &'a LogicalContext,
+        handle: Option<&'a str>,
+        events: &'a dyn SessionEvents,
+        _: &'a nekos_inference::Delivery<'a>,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async move {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            let handle = handle.map_or_else(|| format!("h-{n}"), str::to_owned);
+            events.initialized(&handle).await?;
+            let tokens = self.next_physical_tokens.load(Ordering::SeqCst);
+            let value = json!({"answer": "ok", "messages": []});
+            Ok(BackendResponse {
+                physical_input_tokens: Some(tokens),
+                response: Some(ModelContent {
+                    role: "model".into(),
+                    parts: vec![json!({"text": serde_json::to_string(&value)?})],
+                }),
+                handle: Some(handle),
+                output: ModelOutput {
+                    value,
+                    usage: Usage {
+                        input_tokens: tokens,
+                        output_tokens: 50,
+                        total_tokens: tokens + 50,
+                        ..Usage::ZERO
+                    },
+                    metrics: ModelMetrics::default(),
+                    input: Some("dynamic-input".into()),
+                    context: (),
+                },
+            })
+        })
+    }
+    fn close<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
+        Box::pin(async move {
+            self.closed.lock().unwrap().push(handle.to_owned());
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn context_limit_warning_populates_metrics_and_keeps_session_warm() {
+    let backend = Arc::new(ContextLimitBackend::new(100_000, 0.80, 0.90, 82_000));
+    let storage = Storage::open_in_memory().await.unwrap();
+    let rt = Runtime::new(backend.clone(), storage.clone());
+    let ctx = context("ctx-warn", "audit", "att-1");
+
+    let res = rt.execute(request(), &ctx).await.unwrap();
+    assert_eq!(res.output.metrics.physical_input_tokens, Some(82_000));
+    assert_eq!(res.output.metrics.context_window, Some(100_000));
+    assert_eq!(
+        res.output.metrics.context_warning.as_deref(),
+        Some(&nekos_inference::ContextWarning {
+            physical_input_tokens: 82_000,
+            context_window: 100_000,
+            warn_tokens: 80_000,
+            error_tokens: 90_000,
+        })
+    );
+    assert!(backend.closed.lock().unwrap().is_empty());
+    rt.finish_attempt("att-1", AttemptCompletion::TurnCommitted("turn-1"))
+        .await
+        .unwrap();
+    let rows = storage
+        .backend_conversations_for_session("ctx-warn")
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, nekos_inference::ConversationState::Clean);
+    assert_eq!(rows[0].last_input_tokens, Some(82_000));
+}
+
+#[tokio::test]
+async fn context_limit_error_retires_session_and_preserves_billable_stage_usage() {
+    let backend = Arc::new(ContextLimitBackend::new(100_000, 0.80, 0.90, 92_000));
+    let storage = Storage::open_in_memory().await.unwrap();
+    let rt = Runtime::new(backend.clone(), storage.clone());
+    let ctx = context("ctx-err", "audit", "att-1");
+
+    let err = rt.execute(request(), &ctx).await.unwrap_err();
+    match err {
+        InferenceError::ContextLimit(ctx_err) => {
+            assert_eq!(
+                ctx_err.source,
+                nekos_inference::ContextLimitSource::PolicyThreshold
+            );
+            assert_eq!(ctx_err.physical_input_tokens, Some(92_000));
+            assert_eq!(ctx_err.context_window, Some(100_000));
+            assert_eq!(ctx_err.error_tokens, Some(90_000));
+            let record = ctx_err
+                .stage_record
+                .expect("billable stage usage must be preserved");
+            assert_eq!(record.usage.input_tokens, 92_000);
+            assert_eq!(record.metrics.physical_input_tokens, Some(92_000));
+            assert_eq!(record.metrics.context_window, Some(100_000));
+        }
+        other => panic!("expected ContextLimit error, got {other:?}"),
+    }
+    assert_eq!(*backend.closed.lock().unwrap(), vec!["h-1"]);
+    let rows = storage
+        .backend_conversations_for_session("ctx-err")
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, nekos_inference::ConversationState::Stale);
+}
+
+#[tokio::test]
+async fn observed_session_limit_blocks_history_call_before_invoking_backend() {
+    let backend = Arc::new(ContextLimitBackend::new(100_000, 0.80, 0.90, 50_000));
+    let storage = Storage::open_in_memory().await.unwrap();
+    let rt = Runtime::new(backend.clone(), storage.clone());
+    let mut ctx = context("ctx-observed", "writer_draft", "att-1");
+    ctx.kind = ContextKind::History;
+
+    let first = rt.execute(request(), &ctx).await.unwrap();
+    assert_eq!(first.handle.as_deref(), Some("h-1"));
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
+    rt.finish_attempt("att-1", AttemptCompletion::TurnCommitted("turn-1"))
+        .await
+        .unwrap();
+
+    let mut changed = rt.policy().clone();
+    let identity = rt.identity();
+    changed.context_limit = nekos_inference::ContextLimitPolicy::new(100_000, 0.70, 0.90).unwrap();
+    let rt = rt.with_policy(changed.clone()).unwrap();
+    assert_eq!(rt.identity(), identity);
+    changed.context_limit = nekos_inference::ContextLimitPolicy::new(100_000, 0.40, 0.48).unwrap();
+    let rt = rt.with_policy(changed).unwrap();
+    let mut next_ctx = context("ctx-observed", "writer_draft", "att-2");
+    next_ctx.kind = ContextKind::History;
+    next_ctx.history = vec![
+        ModelContent::user_text("current"),
+        first.response.expect("history call returns model response"),
+    ];
+    next_ctx.input = "turn-2".into();
+    next_ctx.authority.as_mut().unwrap().parent_turn_id = Some("turn-1".into());
+    let err = rt.execute(request(), &next_ctx).await.unwrap_err();
+    match err {
+        InferenceError::ContextLimit(ctx_err) => {
+            assert_eq!(
+                ctx_err.source,
+                nekos_inference::ContextLimitSource::ObservedSessionLimit
+            );
+            assert_eq!(ctx_err.physical_input_tokens, Some(50_000));
+            assert_eq!(ctx_err.error_tokens, Some(48_000));
+            assert!(ctx_err.stage_record.is_none());
+        }
+        other => panic!("expected ContextLimit error, got {other:?}"),
+    }
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(*backend.closed.lock().unwrap(), vec!["h-1"]);
+    let rows = storage
+        .backend_conversations_for_session("ctx-observed")
+        .await
+        .unwrap();
+    assert_eq!(rows[0].state, nekos_inference::ConversationState::Stale);
+}
+
+struct ContextForkBackend {
+    policy: nekos_inference::ContextLimitPolicy,
+    sync_tokens: std::sync::atomic::AtomicU64,
+    fork_tokens: std::sync::atomic::AtomicU64,
+    next_base: AtomicUsize,
+    closed: Mutex<Vec<String>>,
+}
+
+impl Backend for ContextForkBackend {
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn model(&self) -> &'static str {
+        "gpt-6.1-sol"
+    }
+    fn identity(&self) -> String {
+        "ctx-fork-fixture".into()
+    }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(
+            true,
+            self.policy,
+            Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
+        )
+    }
+    fn supports_ephemeral_fork(&self) -> bool {
+        true
+    }
+    fn generate<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _: &'a LogicalContext,
+        _: Option<&'a str>,
+        _: &'a dyn SessionEvents,
+        _: &'a nekos_inference::Delivery<'a>,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async { unreachable!("ephemeral fork path should bypass generate") })
+    }
+    fn sync_base_thread<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        handle: Option<&'a str>,
+        delta_text: &'a str,
+        events: &'a dyn SessionEvents,
+    ) -> BackendFuture<'a, ModelOutput<Value, String>> {
+        Box::pin(async move {
+            let id = if let Some(existing) = handle {
+                existing.to_owned()
+            } else {
+                let n = self.next_base.fetch_add(1, Ordering::SeqCst) + 1;
+                let id = format!("base-{n}");
+                events.initialized(&id).await?;
+                id
+            };
+            let tokens = self.sync_tokens.load(Ordering::SeqCst);
+            Ok(ModelOutput {
+                value: json!({}),
+                usage: Usage {
+                    input_tokens: tokens,
+                    total_tokens: tokens,
+                    ..Usage::ZERO
+                },
+                metrics: ModelMetrics {
+                    physical_input_tokens: Some(tokens),
+                    ..ModelMetrics::default()
+                },
+                input: Some(delta_text.into()),
+                context: id,
+            })
+        })
+    }
+    fn create_ephemeral_fork<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        base_handle: &'a str,
+    ) -> BackendFuture<'a, String> {
+        Box::pin(async move { Ok(base_handle.to_owned()) })
+    }
+    fn generate_ephemeral_fork<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _: &'a str,
+        _: &'a str,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async move {
+            let tokens = self.fork_tokens.load(Ordering::SeqCst);
+            Ok(BackendResponse {
+                physical_input_tokens: Some(tokens),
+                output: ModelOutput {
+                    value: json!({"answer": "ok", "messages": []}),
+                    usage: Usage {
+                        input_tokens: tokens,
+                        output_tokens: 20,
+                        total_tokens: tokens + 20,
+                        ..Usage::ZERO
+                    },
+                    metrics: ModelMetrics {
+                        session_reused: Some(true),
+                        ..ModelMetrics::default()
+                    },
+                    input: Some("tail".into()),
+                    context: (),
+                },
+                response: None,
+                handle: None,
+            })
+        })
+    }
+    fn close<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
+        Box::pin(async move {
+            self.closed.lock().unwrap().push(handle.to_owned());
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn ephemeral_base_sync_and_fork_enforce_context_limit_and_track_tokens() {
+    let backend = Arc::new(ContextForkBackend {
+        policy: nekos_inference::ContextLimitPolicy::new(100_000, 0.80, 0.90).unwrap(),
+        sync_tokens: std::sync::atomic::AtomicU64::new(82_000),
+        fork_tokens: std::sync::atomic::AtomicU64::new(85_000),
+        next_base: AtomicUsize::new(0),
+        closed: Mutex::new(Vec::new()),
+    });
+    let storage = Storage::open_in_memory().await.unwrap();
+    let rt = Runtime::new(backend.clone(), storage.clone());
+    let usage = Arc::new(SyncUsage::default());
+    rt.register_prewarm_recorder(usage.clone());
+
+    let ctx = fork_context("ctx-fork");
+    let first = rt.execute(request(), &ctx).await.unwrap();
+    assert_eq!(first.output.metrics.physical_input_tokens, Some(85_000));
+    assert_eq!(first.output.metrics.context_window, Some(100_000));
+    assert!(first.output.metrics.context_warning.is_some());
+    assert_eq!(usage.0.lock().unwrap().len(), 1);
+    assert_eq!(usage.0.lock().unwrap()[0].input_tokens, 82_000);
+    let rows = storage
+        .backend_conversations_for_session("ctx-fork")
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, nekos_inference::ConversationState::Clean);
+    assert_eq!(rows[0].cold_input_tokens, 82_000);
+    assert_eq!(rows[0].last_input_tokens, Some(82_000));
+    assert_eq!(rows[0].growth_tokens, 0);
+
+    // Fork exceeding error threshold fails with billable stage usage while preserving clean base.
+    backend.fork_tokens.store(91_000, Ordering::SeqCst);
+    let fork_err = rt.execute(request(), &ctx).await.unwrap_err();
+    match fork_err {
+        InferenceError::ContextLimit(ctx_err) => {
+            assert_eq!(
+                ctx_err.source,
+                nekos_inference::ContextLimitSource::PolicyThreshold
+            );
+            assert_eq!(ctx_err.physical_input_tokens, Some(91_000));
+            assert!(ctx_err.stage_record.is_some());
+        }
+        other => panic!("expected ContextLimit from fork, got {other:?}"),
+    }
+    assert!(backend.closed.lock().unwrap().is_empty());
+
+    // Advancing history so base sync itself exceeds error threshold records prewarm usage,
+    // retires the base handle, and fails with ContextLimit.
+    backend.sync_tokens.store(92_000, Ordering::SeqCst);
+    backend.fork_tokens.store(85_000, Ordering::SeqCst);
+    let mut advanced = ctx.clone();
+    advanced.history.push(ModelContent::user_text("next-turn"));
+    let sync_err = rt.execute(request(), &advanced).await.unwrap_err();
+    match sync_err {
+        InferenceError::ContextLimit(ctx_err) => {
+            assert_eq!(
+                ctx_err.source,
+                nekos_inference::ContextLimitSource::PolicyThreshold
+            );
+            assert_eq!(ctx_err.physical_input_tokens, Some(92_000));
+        }
+        other => panic!("expected ContextLimit from base sync, got {other:?}"),
+    }
+    assert_eq!(usage.0.lock().unwrap().len(), 2);
+    assert_eq!(usage.0.lock().unwrap()[1].input_tokens, 92_000);
+    assert_eq!(*backend.closed.lock().unwrap(), vec!["base-1"]);
+    let rows = storage
+        .backend_conversations_for_session("ctx-fork")
+        .await
+        .unwrap();
+    assert_eq!(rows[0].state, nekos_inference::ConversationState::Stale);
+}
+
+#[tokio::test]
+async fn missing_usage_preserves_last_measured_input_on_the_same_session() {
+    let storage = Storage::open_in_memory().await.unwrap();
+    let rt = Runtime::new(
+        Arc::new(Fake {
+            kind: "codex-app-server",
+            calls: Arc::default(),
+            delay: false,
+        }),
+        storage.clone(),
+    );
+    let mut ctx = context("observations", "audit", "attempt");
+    let mut policy = rt.policy().clone();
+    policy.cache_read_ratio = None;
+    let rt = rt.with_policy(policy).unwrap();
+    let first = rt.execute(request(), &ctx).await.unwrap();
+    ctx.input = "usage-omitted".into();
+    let next = rt.execute(request(), &ctx).await.unwrap();
+    assert_eq!(next.handle, first.handle);
+    assert_eq!(next.output.metrics.physical_input_tokens, None);
+    let rows = storage
+        .backend_conversations_for_session("observations")
+        .await
+        .unwrap();
+    assert_eq!(rows[0].last_input_tokens, Some(100));
 }

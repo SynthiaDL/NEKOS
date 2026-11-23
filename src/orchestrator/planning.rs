@@ -183,7 +183,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             Ok(value) => value,
             Err(error) => {
                 for (task, raw) in tasks.iter().zip(raw) {
-                    if let Ok(raw) = raw {
+                    if let Ok(raw) = trace.capture(&task.request.name, raw).await {
                         self.record_events(
                             task,
                             vec![CallEvent::Output {
@@ -212,7 +212,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
                 Err(error) => Err(error),
             };
             self.record_events(&task, events, trace).await?;
-            match result {
+            match trace.capture(&task.request.name, result).await {
                 Ok(value) => results.push(value),
                 Err(error) => {
                     if first_error.is_none() {
@@ -248,7 +248,14 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
                         OutputOrigin::Model => (client.backend_name(), client.model_name()),
                         OutputOrigin::PreparedReplay => ("local", "prepared_cache"),
                         OutputOrigin::PrewarmReplay => {
-                            trace.record_prewarmed_stage(&label, output).await?;
+                            trace
+                                .record_prewarmed_stage(
+                                    &label,
+                                    client.backend_name(),
+                                    client.model_name(),
+                                    output,
+                                )
+                                .await?;
                             continue;
                         }
                     };

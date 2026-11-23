@@ -45,25 +45,39 @@ impl Storage {
         Ok(())
     }
 
-    /// Publish an already completed, standalone prewarm call and its diagnostics together.
-    pub async fn record_completed_prewarm(
+    /// Publish the outcome and all stages of a standalone prewarm in one transaction.
+    pub async fn record_prewarm(
         &self,
         session: String,
         head: Option<String>,
         request_id: String,
-        stage: GenerationStage,
+        first: GenerationStage,
+        diagnostic: Option<GenerationStage>,
+        failure: Option<String>,
     ) -> Result<()> {
-        let usage = serde_json::to_string(&stage.usage)?;
+        let status = if failure.is_some() {
+            "failed"
+        } else {
+            "completed"
+        };
+        let first_usage = serde_json::to_string(&first.usage)?;
+        let diagnostic_usage = diagnostic
+            .as_ref()
+            .map(|s| serde_json::to_string(&s.usage))
+            .transpose()?;
         self.connection
             .call(move |db| {
                 let tx = db.transaction()?;
                 tx.execute(
                     "INSERT INTO generation_attempts
-                 (id, session_id, parent_turn_id, request_id, kind, status, finished_at)
-                 VALUES (?1, ?2, ?3, ?4, 'prewarm', 'completed', unixepoch())",
-                    rusqlite::params![stage.attempt_id, session, head, request_id],
+                (id, session_id, parent_turn_id, request_id, kind, status, error, finished_at)
+                VALUES (?1, ?2, ?3, ?4, 'prewarm', ?5, ?6, unixepoch())",
+                    rusqlite::params![first.attempt_id, session, head, request_id, status, failure],
                 )?;
-                insert_stage(&tx, stage, &usage)?;
+                insert_stage(&tx, first, &first_usage)?;
+                if let Some((stage, usage)) = diagnostic.zip(diagnostic_usage) {
+                    insert_stage(&tx, stage, &usage)?;
+                }
                 tx.commit()?;
                 Ok(())
             })
@@ -267,7 +281,7 @@ impl Storage {
                 let mut statement = db.prepare(
                     "SELECT attempt_id, stage_index, stage, backend, model, input, output, usage_json,
                             duration_ms, request_attempts, retry_wait_ms, cli_version,
-                            instructions_bytes, session_reused
+                            instructions_bytes, session_reused, physical_input_tokens, context_window
                      FROM generation_stages
                      WHERE attempt_id = ?1
                      ORDER BY stage_index",
@@ -294,6 +308,8 @@ impl Storage {
                     cli_version: row.cli_version,
                     instructions_bytes: row.instructions_bytes,
                     session_reused: row.session_reused,
+                    physical_input_tokens: row.physical_input_tokens,
+                    context_window: row.context_window,
                 })
             })
             .collect()
@@ -316,6 +332,8 @@ struct StageRow {
     cli_version: Option<String>,
     instructions_bytes: Option<u64>,
     session_reused: Option<bool>,
+    physical_input_tokens: Option<u64>,
+    context_window: Option<u64>,
 }
 
 impl StageRow {
@@ -349,6 +367,8 @@ impl StageRow {
             cli_version: row.get(11)?,
             instructions_bytes: row.get(12)?,
             session_reused,
+            physical_input_tokens: row.get(14)?,
+            context_window: row.get(15)?,
         })
     }
 }
@@ -392,8 +412,8 @@ fn insert_stage(
         "INSERT INTO generation_stages
          (attempt_id, stage_index, stage, backend, model, input, output, usage_json,
           duration_ms, request_attempts, retry_wait_ms, cli_version,
-          instructions_bytes, session_reused)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+          instructions_bytes, session_reused, physical_input_tokens, context_window)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         rusqlite::params![
             stage.attempt_id,
             i64::from(stage.stage_index),
@@ -411,6 +431,12 @@ fn insert_stage(
                 .instructions_bytes
                 .map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX)),
             stage.session_reused.map(i64::from),
+            stage
+                .physical_input_tokens
+                .map(|tokens| i64::try_from(tokens).unwrap_or(i64::MAX)),
+            stage
+                .context_window
+                .map(|window| i64::try_from(window).unwrap_or(i64::MAX)),
         ],
     )?;
     Ok(())
@@ -680,6 +706,8 @@ mod tests {
                 cli_version: None,
                 instructions_bytes: None,
                 session_reused: None,
+                physical_input_tokens: None,
+                context_window: None,
             },
             GenerationStage {
                 attempt_id: "attempt".into(),
@@ -696,6 +724,8 @@ mod tests {
                 cli_version: Some("claude-code 1.2.3".into()),
                 instructions_bytes: Some(4096),
                 session_reused: Some(false),
+                physical_input_tokens: Some(120_000),
+                context_window: Some(200_000),
             },
             GenerationStage {
                 attempt_id: "attempt".into(),
@@ -712,6 +742,8 @@ mod tests {
                 cli_version: Some("claude-code 1.2.3".into()),
                 instructions_bytes: Some(0),
                 session_reused: Some(true),
+                physical_input_tokens: Some(0),
+                context_window: Some(200_000),
             },
         ];
 

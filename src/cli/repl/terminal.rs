@@ -10,7 +10,7 @@ use nekos::components::options::{CheckedStoredOptions, OptionSet, SuggestedOptio
 use nekos::components::review::types::AuditResult;
 use nekos::components::review::types::VerificationResult;
 use nekos::components::writing::TurnDraft;
-use nekos::orchestrator::DebugConfigInfo;
+use nekos::orchestrator::{ContextWarningNotice, DebugConfigInfo, find_context_limit_error};
 use nekos_contracts::Usage;
 use nekos_contracts::backend::BackendConversation;
 use nekos_contracts::persistence::CheckedGenerationAttempt;
@@ -324,7 +324,10 @@ pub(super) fn banner(out: &mut impl Write, echo: Option<&SessionEcho>) -> Result
     if let Some(echo) = echo {
         render_session_echo(out, echo)?;
     } else {
-        writeln!(out, "当前未选择会话。使用 :session load 加载会话，或使用 :session new 创建会话。")?;
+        writeln!(
+            out,
+            "当前未选择会话。使用 :session load 加载会话，或使用 :session new 创建会话。"
+        )?;
         writeln!(
             out,
             "输入 :help 查看可用命令，或 :<命令> --help 查看命令详情。"
@@ -422,6 +425,12 @@ pub(super) fn render(
         }
         Some(Failure::Turn(error)) => {
             writeln!(err, "回合执行失败（未提交任何变更）: {error:#}")?;
+            if find_context_limit_error(error).is_some() {
+                writeln!(
+                    err,
+                    "提示：模型上下文已达配置上限或被后端拒绝。可通过 :debug lanes / :debug attempt 查看占用，并考虑切换更大上下文窗口的模型、收窄审校/选项历史窗口或分叉新会话。"
+                )?;
+            }
         }
         None => {}
     }
@@ -517,7 +526,11 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
         }
         Event::State(context) => render_state(out, context)?,
         Event::Config(config) => render_config(out, config)?,
-        Event::Lanes { boundary, lanes } => render_lanes(out, boundary, lanes)?,
+        Event::Lanes {
+            boundary,
+            lanes,
+            context_windows,
+        } => render_lanes(out, boundary, lanes, context_windows)?,
         Event::DebugOptions { options, json } => {
             render_debug_options(out, options.as_ref(), *json)?
         }
@@ -561,6 +574,7 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
             writeln!(err, "本轮已取消（未提交任何变更）")?;
         }
         Event::Turn(turn) => render_turn(out, turn)?,
+        Event::ContextWarnings(warnings) => render_context_warnings(err, warnings)?,
     }
     Ok(())
 }
@@ -684,6 +698,19 @@ fn print_stage_detail(
             if session_reused { "是" } else { "否" }
         ));
     }
+    match (stage.physical_input_tokens, stage.context_window) {
+        (Some(tokens), Some(window)) if window > 0 => {
+            let pct = nekos_inference::utilization_percent(tokens, window);
+            metadata.push(format!("上下文占用={tokens}/{window} ({pct:.1}%)"));
+        }
+        (Some(tokens), _) => {
+            metadata.push(format!("单步输入={tokens}"));
+        }
+        (None, Some(window)) => {
+            metadata.push(format!("上下文上限={window}"));
+        }
+        (None, None) => {}
+    }
     if !metadata.is_empty() {
         writeln!(out, "元数据: {}", metadata.join(" · "))?;
     }
@@ -769,6 +796,41 @@ fn print_stage_detail(
         writeln!(out, "[人物愿望三元组抽签]")?;
     } else if stage.stage.starts_with("expression_task:") && stage.stage.ends_with(":decision") {
         writeln!(out, "[表达任务决策诊断]")?;
+    } else if stage.stage == "context_warning" {
+        writeln!(out, "[模型上下文告警]")?;
+        if let Ok(w) = serde_json::from_str::<ContextWarningNotice>(&stage.output) {
+            writeln!(
+                out,
+                "{}（{}:{}）单步输入 {} / {} tokens（{:.1}%），告警线 {}，错误线 {}",
+                w.stage,
+                w.backend,
+                w.model,
+                w.physical_input_tokens,
+                w.context_window,
+                w.utilization_percent(),
+                w.warn_tokens,
+                w.error_tokens
+            )?;
+            return Ok(());
+        }
+    } else if stage.stage == "context_limit_exceeded" {
+        writeln!(out, "[模型上下文超限拦截]")?;
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&stage.output)
+            && let Some(detail) = v["detail"].as_str()
+        {
+            writeln!(
+                out,
+                "{}（{}:{}）：{}",
+                v["stage"]
+                    .as_str()
+                    .or(v["lane"].as_str())
+                    .unwrap_or("模型调用"),
+                v["backend"].as_str().unwrap_or("未知后端"),
+                v["model"].as_str().unwrap_or("未知模型"),
+                detail
+            )?;
+            return Ok(());
+        }
     }
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stage.output) {
         writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
@@ -883,6 +945,22 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     writeln!(out, "=== 生效配置 ===")?;
     for environment in &config.backend_environments {
         writeln!(out, "后端环境: {environment}")?;
+    }
+    if !config.context_limits.is_empty() {
+        writeln!(out, "模型上下文策略:")?;
+        for limit in &config.context_limits {
+            writeln!(
+                out,
+                "  - {}:{}: 上限 {} tokens（告警 {:.1}% / {}，错误 {:.1}% / {}）",
+                limit.backend,
+                limit.model,
+                limit.context_window,
+                limit.warn_ratio * 100.0,
+                limit.warn_tokens,
+                limit.error_ratio * 100.0,
+                limit.error_tokens,
+            )?;
+        }
     }
     writeln!(out, "数据库路径: {}", config.database_path.display())?;
     writeln!(out, "返修轮数上限: {}", config.max_revision_rounds)?;
@@ -1128,6 +1206,7 @@ fn render_lanes(
     out: &mut impl Write,
     boundary: &nekos_contracts::persistence::Boundary,
     lanes: &[BackendConversation],
+    context_windows: &std::collections::BTreeMap<(String, String), u64>,
 ) -> Result<()> {
     writeln!(out, "=== 后端物理会话状态 (lanes) ===")?;
     writeln!(
@@ -1141,6 +1220,17 @@ fn render_lanes(
         writeln!(out, "  (暂无活跃后端物理会话)")?;
     }
     for lane in lanes {
+        let input_display = match (
+            lane.last_input_tokens,
+            context_windows.get(&(lane.backend.clone(), lane.model.clone())),
+        ) {
+            (Some(tokens), Some(&window)) if window > 0 => format!(
+                "{tokens}/{window} ({:.1}%)",
+                nekos_inference::utilization_percent(tokens, window)
+            ),
+            (Some(tokens), _) => tokens.to_string(),
+            (None, _) => "未知".to_owned(),
+        };
         writeln!(
             out,
             "lane={} backend={} model={} state={} calls={} last_input_tokens={} growth_tokens={}",
@@ -1149,7 +1239,7 @@ fn render_lanes(
             lane.model,
             lane.state.as_str(),
             lane.calls,
-            lane.last_input_tokens,
+            input_display,
             lane.growth_tokens
         )?;
     }
@@ -1339,5 +1429,31 @@ fn render_turn(out: &mut impl Write, turn: &nekos::components::turns::CompletedT
         short_id(&turn.turn_id),
         turn.end_time
     )?;
+    Ok(())
+}
+
+fn render_context_warnings(err: &mut impl Write, warnings: &[ContextWarningNotice]) -> Result<()> {
+    if warnings.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        err,
+        "[上下文告警] 本次执行有 {} 个阶段接近模型上下文上限：",
+        warnings.len()
+    )?;
+    for warning in warnings {
+        writeln!(
+            err,
+            "  - {} ({}:{}): {} / {} tokens ({:.1}%，告警线 {}，错误线 {})",
+            warning.stage,
+            warning.backend,
+            warning.model,
+            warning.physical_input_tokens,
+            warning.context_window,
+            warning.utilization_percent(),
+            warning.warn_tokens,
+            warning.error_tokens,
+        )?;
+    }
     Ok(())
 }

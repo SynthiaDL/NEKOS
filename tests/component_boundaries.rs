@@ -33,6 +33,13 @@ impl Backend for ProbeBackend {
     fn model(&self) -> &'static str {
         "probe"
     }
+    fn policy(&self) -> nekos_inference::SessionPolicy {
+        nekos_inference::SessionPolicy::new(
+            false,
+            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
+            None,
+        )
+    }
     fn identity(&self) -> String {
         "probe-v1".into()
     }
@@ -350,7 +357,7 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
                 cli_environment_0.prepared(),
                 "model".into(),
                 "low".into(),
-                128_000,
+                nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
             )
             .unwrap(),
         ),
@@ -359,6 +366,7 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
                 cli_environment_1.prepared(),
                 "model".into(),
                 "low".into(),
+                nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
             )
             .unwrap(),
         ),

@@ -39,7 +39,7 @@ pub struct ClaudeTransport {
     effort: String,
     root: PathBuf,
     workers: Mutex<crate::backends::cli::Workers<Worker>>,
-    rotation_input_limit: u64,
+    context_limit: crate::ContextLimitPolicy,
     turn_timeout: Duration,
     authenticated: tokio::sync::OnceCell<()>,
     version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
@@ -50,7 +50,7 @@ struct WorkerSignature {
     instructions: String,
     schema: Value,
     effort: String,
-    rotation_input_limit: u64,
+    error_tokens: u64,
 }
 impl WorkerSignature {
     fn matches(
@@ -59,13 +59,13 @@ impl WorkerSignature {
         instructions: &str,
         schema: &Value,
         effort: &str,
-        rotation_input_limit: u64,
+        error_tokens: u64,
     ) -> bool {
         self.model == model
             && self.instructions == instructions
             && &self.schema == schema
             && self.effort == effort
-            && self.rotation_input_limit == rotation_input_limit
+            && self.error_tokens == error_tokens
     }
 }
 // A worker is removed from its slot while a turn is running. Cancellation
@@ -135,7 +135,7 @@ impl ClaudeTransport {
         binary: PreparedEnvironment,
         model: String,
         effort: String,
-        rotation_input_limit: u64,
+        context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         if model.trim().is_empty() || model.starts_with("gpt-") || model.starts_with("gemini-") {
             return Err(Error::InvalidConfiguration(
@@ -144,18 +144,13 @@ impl ClaudeTransport {
             ));
         }
         crate::backends::cli::validate_effort(&effort, "Claude Code")?;
-        if rotation_input_limit == 0 {
-            return Err(Error::InvalidConfiguration(
-                "Claude rotation input limit must be positive".into(),
-            ));
-        }
         let root = binary.work_dir().to_path_buf();
         Ok(Self {
             root,
             binary,
             model,
             effort,
-            rotation_input_limit,
+            context_limit,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
             workers: Mutex::default(),
             authenticated: tokio::sync::OnceCell::new(),
@@ -235,12 +230,12 @@ impl ClaudeTransport {
                 instructions,
                 &schema,
                 effort,
-                self.rotation_input_limit,
-            )
-                || (hooks.is_some() && conversation.is_none())
+                self.context_limit.error_tokens(),
+            ) || (hooks.is_some() && conversation.is_none())
                 || conversation.is_some_and(|id| id != worker.conversation_id)
                 || worker.child.try_wait()?.is_some()
-                || (hooks.is_none() && worker.last_input_tokens >= self.rotation_input_limit)
+                || (hooks.is_none()
+                    && worker.last_input_tokens >= self.context_limit.error_tokens())
                 || reference_history.is_some_and(|history| {
                     worker.reference_history.as_ref().is_none_or(|previous| {
                         history.len() < previous.len()
@@ -279,7 +274,7 @@ impl ClaudeTransport {
                     instructions: instructions.to_owned(),
                     schema: schema.clone(),
                     effort: effort.to_owned(),
-                    rotation_input_limit: self.rotation_input_limit,
+                    error_tokens: self.context_limit.error_tokens(),
                 },
                 directory,
             })
@@ -313,8 +308,26 @@ impl ClaudeTransport {
             }
             if let Err(error) = &outcome {
                 tracing::warn!(backend = BACKEND, %error, diagnostic = %detail, "Claude inference failed");
-                if !detail.is_empty() && matches!(error, Error::Io(_) | Error::ClaudeCode(_)) {
-                    outcome = Err(Error::ClaudeCode(format!("{error}; CLI stderr: {detail}")));
+                let combined =
+                    if !detail.is_empty() && matches!(error, Error::Io(_) | Error::ClaudeCode(_)) {
+                        format!("{error}; CLI stderr: {detail}")
+                    } else {
+                        error.to_string()
+                    };
+                if matches!(error, Error::ClaudeCode(_) | Error::Io(_))
+                    && crate::error::is_provider_context_limit_message(None, &combined)
+                {
+                    outcome = Err(Error::ContextLimit(Box::new(
+                        crate::ContextLimitError::provider_reported(
+                            BACKEND,
+                            &self.model,
+                            Some(self.context_limit),
+                            combined,
+                        ),
+                    )));
+                } else if !detail.is_empty() && matches!(error, Error::Io(_) | Error::ClaudeCode(_))
+                {
+                    outcome = Err(Error::ClaudeCode(combined));
                 }
             }
         }
@@ -342,6 +355,9 @@ impl ClaudeTransport {
                     cli_version,
                     instructions_bytes: Some(instructions.len() as u64),
                     session_reused: Some(session_reused),
+                    physical_input_tokens: physical_usage,
+                    context_window: Some(self.context_limit.context_window()),
+                    context_warning: None,
                 },
                 input: None,
                 context: (),
@@ -355,7 +371,7 @@ impl ClaudeTransport {
 struct Generated<T> {
     output: ModelOutput<T>,
     conversation_id: String,
-    physical_usage: Usage,
+    physical_usage: Option<u64>,
 }
 
 impl crate::Backend for ClaudeTransport {
@@ -397,14 +413,11 @@ impl crate::Backend for ClaudeTransport {
     fn identity(&self) -> String {
         crate::types::configuration_fingerprint(
             &json!({"binary": self.binary.identity(), "model": self.model,
-            "effort": self.effort, "rotation_input_limit": self.rotation_input_limit, "protocol": "claude-code-v1"}),
+            "effort": self.effort, "protocol": "claude-code-v1"}),
         )
     }
     fn policy(&self) -> crate::SessionPolicy {
-        let mut p = crate::SessionPolicy::for_backend_model(BACKEND, &self.model);
-        p.history_input_limit = self.rotation_input_limit;
-        p.snapshot_input_limit = self.rotation_input_limit;
-        p
+        crate::SessionPolicy::new(false, self.context_limit, None)
     }
     fn generate<'a>(
         &'a self,
@@ -467,7 +480,7 @@ impl crate::Backend for ClaudeTransport {
             .map_err(|_| Error::RequestTimeout("native inference timed out".into()))??;
             let response = ModelContent::model_text(serde_json::to_string(&result.output.value)?);
             Ok(crate::BackendResponse {
-                physical_input_tokens: Some(result.physical_usage.input_tokens),
+                physical_input_tokens: result.physical_usage,
                 output: result.output,
                 response: Some(response),
                 handle: Some(result.conversation_id),
@@ -628,7 +641,7 @@ impl ClaudeTransport {
     async fn collect_events<T: DeserializeOwned>(
         &self,
         collection: EventCollection<'_>,
-    ) -> Result<(T, Usage, Value, Usage)> {
+    ) -> Result<(T, Usage, Value, Option<u64>)> {
         let EventCollection {
             worker,
             initialized,
@@ -728,9 +741,22 @@ impl ClaudeTransport {
                     let physical_usage = event
                         .pointer("/usage/iterations")
                         .and_then(Value::as_array)
-                        .and_then(|v| v.last())
-                        .map_or_else(|| usage.clone(), parse_usage);
-                    worker.last_input_tokens = physical_usage.input_tokens;
+                        .and_then(|steps| {
+                            steps
+                                .iter()
+                                .filter(|s| s["input_tokens"].is_u64())
+                                .map(|s| parse_usage(s).input_tokens)
+                                .max()
+                        })
+                        .or_else(|| {
+                            event
+                                .pointer("/usage/input_tokens")
+                                .and_then(Value::as_u64)
+                                .map(|_| usage.input_tokens)
+                        });
+                    if let Some(tokens) = physical_usage {
+                        worker.last_input_tokens = tokens;
+                    }
                     return Ok((
                         T::deserialize(value)?,
                         usage,

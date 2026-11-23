@@ -21,7 +21,7 @@
 
 - **请求幂等**：`Orchestrator::run_turn` 要求调用方显式传入 `request_id`，幂等作用域为 `(session_id, request_id)`。同一逻辑请求重试应复用同一 ID（已完成时直接返回原收据，不重复生成或覆写文档）；CLI 每次新命令生成新 UUID，每次实际生成尝试由 workflow 单独分配 `attempt_id`。
 - **原子提交边界**：一个 `CommitBatch` 原子校验预期 `head` 与 `context_revision`，同时写入终稿、规划文档、用量并推进分支头。提交失败不留部分规划状态。
-- **事实与非事实隔离**：尝试诊断（`generation_attempts` / `generation_stages`）、准备结果缓存（`prepared_results`）、物理后端会话/前缀缓存与可重算派生缓存（如 ExpressionTasks 标签缓存）均独立存储，不污染已提交剧情事实。准备结果并发写入采用先到先得并校验请求内容一致性。
+- **事实与非事实隔离**：尝试诊断（`generation_attempts` / `generation_stages`，后者一并记录阶段单步实测上下文占用与模型窗口供调试与离线审计）、准备结果缓存（`prepared_results`）、物理后端会话/前缀缓存与可重算派生缓存（如 ExpressionTasks 标签缓存）均独立存储，不污染已提交剧情事实。准备结果并发写入采用先到先得并校验请求内容一致性。已返回的模型阶段归发起调用的尝试记账；并发分支、协议纠错和上下文超限都保留各次回执。前台接管失败的预热时记录原尝试引用。独立物理预热的用量、告警或拒收诊断与最终状态原子写入。
 - **正交的尝试契约**：`AttemptKind`（`Turn` / `Options` / `Prewarm`）与 `AttemptStatus`（`Running` / `Completed` / `Duplicate` / `Failed` / `Cancelled`）在存储边界严格约束 `linked_turn_id` 与 `error` 的合法组合——非 `Turn` 尝试永不关联回合也不允许 `Duplicate`，失败/取消写回永不覆盖已关联回合的提交记录。
 - **按边界隔离的附属状态**：建议选项（`nekos.options`）按 `Boundary` 与主控角色隔离保存，发布时在同一事务内复核边界、替换选项并完成尝试。fork 在创建分支的事务内读取、校验并复制分叉点同角色选项，任一步失败均回滚。独立关系取向计数随终稿原子提交，单轮选择仅对绑定轮次投影可见，不跨轮延续。
 

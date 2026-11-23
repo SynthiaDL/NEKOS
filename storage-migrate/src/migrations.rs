@@ -523,6 +523,13 @@ pub(crate) fn migrate_v7_to_v8(tx: &rusqlite::Connection) -> rusqlite::Result<()
     )
 }
 
+pub(crate) fn migrate_v8_to_v9(tx: &rusqlite::Connection) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "ALTER TABLE generation_stages ADD COLUMN physical_input_tokens INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN context_window INTEGER;",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -185,14 +185,13 @@ impl PreparedBackends {
             antigravity::AntigravityTransport,
             claude_code::ClaudeTransport,
             codex_app_server::CodexTransport,
-            http::{
-                DEEPSEEK_REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, GeminiClient, OpenAiClient,
-            },
+            http::{DEEPSEEK_REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, GeminiClient, OpenAiClient},
         };
         let key = (config.backend.clone(), config.model.clone());
         if let Some(existing) = self.transports.get(&key) {
             return Ok(Arc::clone(existing));
         }
+        let context_limit = backends.context_policy(config.backend.kind(), &config.model)?;
         let transport: Arc<dyn Backend> = match &config.backend {
             BackendSettings::ClaudeCode(options) => {
                 let backend = backends.claude_code.as_ref().expect("validated backend");
@@ -207,7 +206,7 @@ impl PreparedBackends {
                         env.clone(),
                         config.model.clone(),
                         options.reasoning_effort.clone(),
-                        backend.rotation_input_limit,
+                        context_limit,
                     )?
                     .with_turn_timeout(std::time::Duration::from_secs(
                         backend.turn_timeout_seconds,
@@ -227,6 +226,7 @@ impl PreparedBackends {
                         env.clone(),
                         config.model.clone(),
                         options.reasoning_effort.clone(),
+                        context_limit,
                     )?
                     .with_init_timeout(std::time::Duration::from_secs(
                         backend.init_timeout_seconds,
@@ -254,6 +254,7 @@ impl PreparedBackends {
                         rpc,
                         config.model.clone(),
                         options.reasoning_effort.clone(),
+                        context_limit,
                     )?
                     .with_cache_read_ratio(backend.cache_read_ratio)?
                     .with_turn_timeout(std::time::Duration::from_secs(
@@ -282,6 +283,7 @@ impl PreparedBackends {
                     backend.network.clone(),
                     backend.bind_address,
                     pool,
+                    context_limit,
                 ))
             }
             BackendSettings::OpenAi {
@@ -303,6 +305,7 @@ impl PreparedBackends {
                     reasoning_effort.clone(),
                     backend.network.clone(),
                     pool,
+                    context_limit,
                 )?)
             }
             BackendSettings::DeepSeek {
@@ -324,6 +327,7 @@ impl PreparedBackends {
                     reasoning_effort.clone(),
                     backend.network.clone(),
                     pool,
+                    context_limit,
                 )?)
             }
             BackendSettings::OpenRouter {
@@ -348,6 +352,7 @@ impl PreparedBackends {
                     provider.clone(),
                     backend.network.clone(),
                     pool,
+                    context_limit,
                 )?)
             }
         };
@@ -445,6 +450,7 @@ impl ClientConfig {
                 require("OpenRouter provider", provider)?;
             }
         }
+        backends.context_policy(self.backend.kind(), &self.model)?;
         Ok(())
     }
 }
@@ -470,10 +476,7 @@ impl PreparedClient {
             },
         )
     }
-    pub fn build_structured(
-        self,
-        storage: &Storage,
-    ) -> Result<ConfiguredClient<InferenceClient>> {
+    pub fn build_structured(self, storage: &Storage) -> Result<ConfiguredClient<InferenceClient>> {
         self.into_binding().1.build_structured(storage)
     }
 }
@@ -484,10 +487,7 @@ pub struct PreparedBinding {
     options: CallOptions,
 }
 impl PreparedBinding {
-    pub fn build_structured(
-        self,
-        storage: &Storage,
-    ) -> Result<ConfiguredClient<InferenceClient>> {
+    pub fn build_structured(self, storage: &Storage) -> Result<ConfiguredClient<InferenceClient>> {
         Ok(ConfiguredClient::new(
             InferenceClient::new(self.transport, storage.clone()),
             self.options,

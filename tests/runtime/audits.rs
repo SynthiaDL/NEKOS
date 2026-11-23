@@ -285,3 +285,93 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
     );
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn concurrent_rejected_audits_retain_each_provider_receipt_once() {
+    let fixture = crate::common::RuntimeFixture::new();
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let corrector = FakeReviewClient {
+        audits: Arc::new(Mutex::new(VecDeque::from([
+            Err(InferenceError::Incomplete("first failure".into()).into()),
+            Err(super::support::rejected_context("first input", 91).into()),
+            Err(super::support::rejected_context("second input", 98).into()),
+        ]))),
+        verification: Arc::default(),
+    };
+    let runtime = fixture_runtime(
+        storage.clone(),
+        FakeWriter::successful(1),
+        corrector,
+        isolated_turn_prompts_with_audit_count(3, &fixture),
+    )
+    .unwrap();
+    assert!(
+        runtime
+            .run_turn_execution(&session.id, "继续", "ctx", &|_| {}, None)
+            .await
+            .is_err()
+    );
+    let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    let mut receipts: Vec<_> = stages
+        .iter()
+        .filter(|s| s.usage.input_tokens >= 90)
+        .map(|s| (s.usage.input_tokens, s.input.as_deref()))
+        .collect();
+    receipts.sort_unstable();
+    assert_eq!(
+        receipts,
+        [(91, Some("first input")), (98, Some("second input"))]
+    );
+    assert_eq!(
+        stages
+            .iter()
+            .filter(|s| s.stage == "context_limit_exceeded")
+            .count(),
+        2
+    );
+    assert!(storage.history(&session.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn committed_turn_returns_its_writer_context_warning() {
+    let fixture = crate::common::RuntimeFixture::new();
+    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let mut writer = FakeWriter::successful(1);
+    writer.warning = Some(nekos_inference::ContextWarning {
+        physical_input_tokens: 85,
+        context_window: 100,
+        warn_tokens: 80,
+        error_tokens: 90,
+    });
+    let engine = fixture_runtime(
+        storage.clone(),
+        writer,
+        FakeReviewClient::passing(1),
+        isolated_turn_prompts(&fixture),
+    )
+    .unwrap();
+    let execution = engine
+        .run_turn_execution(&session.id, "继续", "warn", &|_| {}, None)
+        .await
+        .unwrap();
+    assert_eq!(execution.context_warnings.len(), 1);
+    assert_eq!(execution.context_warnings[0].stage, "writer_draft");
+    let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+    assert_eq!(
+        storage
+            .stages(&attempt.id)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|s| s.stage == "context_warning")
+            .count(),
+        1
+    );
+}

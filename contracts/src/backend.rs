@@ -54,7 +54,7 @@ pub struct BackendConversation {
     pub calls: u64,
     pub seed_chars: u64,
     pub cold_input_tokens: u64,
-    pub last_input_tokens: u64,
+    pub last_input_tokens: Option<u64>,
     pub growth_tokens: u64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

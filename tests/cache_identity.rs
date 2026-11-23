@@ -137,6 +137,7 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
             1,
             effort.into(),
             nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
         )
         .unwrap()
     };
@@ -161,6 +162,7 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
             1,
             "medium".into(),
             nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
         )
         .unwrap()
         .with_openrouter_provider(provider.into())
@@ -178,6 +180,7 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
             1,
             nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
             None,
+            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
         )
         .unwrap()
         .with_thinking(thinking)
@@ -201,9 +204,16 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
     std::fs::write(&bin_b, "b").unwrap();
     let bin_a = bin_a.to_string_lossy().into_owned();
     let bin_b = bin_b.to_string_lossy().into_owned();
+    let policy = nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap();
     let codex_environment = common::CliEnvironmentFixture::new(bin_a.clone(), "codex-app-server");
     let codex = |effort: &str| {
-        CodexTransport::new(codex_environment.prepared(), "model".into(), effort.into()).unwrap()
+        CodexTransport::new(
+            codex_environment.prepared(),
+            "model".into(),
+            effort.into(),
+            policy,
+        )
+        .unwrap()
     };
     let baseline = codex("medium").identity();
     assert_eq!(baseline, codex("medium").identity());
@@ -215,15 +225,21 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
         CodexTransport::new(
             other_codex_environment.prepared(),
             "model".into(),
-            "medium".into()
+            "medium".into(),
+            policy,
         )
         .unwrap()
         .identity()
     );
     let agy_environment = common::CliEnvironmentFixture::new(bin_a, "antigravity");
     let agy = |effort: &str| {
-        AntigravityTransport::new(agy_environment.prepared(), "model".into(), effort.into())
-            .unwrap()
+        AntigravityTransport::new(
+            agy_environment.prepared(),
+            "model".into(),
+            effort.into(),
+            policy,
+        )
+        .unwrap()
     };
     let baseline = agy("medium").identity();
     assert_eq!(baseline, agy("medium").identity());
@@ -234,7 +250,8 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
         AntigravityTransport::new(
             other_agy_environment.prepared(),
             "model".into(),
-            "medium".into()
+            "medium".into(),
+            policy,
         )
         .unwrap()
         .identity()

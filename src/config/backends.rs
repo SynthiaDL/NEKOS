@@ -1,7 +1,8 @@
 //! Independent connection settings for each LLM backend.
 use super::{ApiCredential, BackendKind, Error, Result};
-use nekos_inference::backends::http::NetworkSettings;
+use nekos_inference::{ContextLimitPolicy, backends::http::NetworkSettings};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 #[derive(Clone)]
@@ -15,13 +16,94 @@ pub struct LlmBackendsConfig {
     pub deepseek: Option<DeepSeekConfig>,
 }
 
+impl LlmBackendsConfig {
+    pub(super) fn context_policy(
+        &self,
+        backend: BackendKind,
+        model: &str,
+    ) -> Result<ContextLimitPolicy> {
+        let table = backend.backends_table_key();
+        let (warn_ratio, error_ratio, windows) = match backend {
+            BackendKind::ClaudeCode => {
+                let c = require_backend(self.claude_code.as_ref(), backend.wire_id())?;
+                (
+                    c.context_warn_ratio,
+                    c.context_error_ratio,
+                    &c.model_context_windows,
+                )
+            }
+            BackendKind::Antigravity => {
+                let c = require_backend(self.antigravity.as_ref(), backend.wire_id())?;
+                (
+                    c.context_warn_ratio,
+                    c.context_error_ratio,
+                    &c.model_context_windows,
+                )
+            }
+            BackendKind::CodexAppServer => {
+                let c = require_backend(self.codex_app_server.as_ref(), backend.wire_id())?;
+                (
+                    c.context_warn_ratio,
+                    c.context_error_ratio,
+                    &c.model_context_windows,
+                )
+            }
+            BackendKind::Gemini => {
+                let c = require_backend(self.gemini.as_ref(), backend.wire_id())?;
+                (
+                    c.context_warn_ratio,
+                    c.context_error_ratio,
+                    &c.model_context_windows,
+                )
+            }
+            BackendKind::OpenAi => {
+                let c = require_backend(self.openai.as_ref(), backend.wire_id())?;
+                (
+                    c.context_warn_ratio,
+                    c.context_error_ratio,
+                    &c.model_context_windows,
+                )
+            }
+            BackendKind::OpenRouter => {
+                let c = require_backend(self.openrouter.as_ref(), backend.wire_id())?;
+                (
+                    c.context_warn_ratio,
+                    c.context_error_ratio,
+                    &c.model_context_windows,
+                )
+            }
+            BackendKind::DeepSeek => {
+                let c = require_backend(self.deepseek.as_ref(), backend.wire_id())?;
+                (
+                    c.context_warn_ratio,
+                    c.context_error_ratio,
+                    &c.model_context_windows,
+                )
+            }
+        };
+
+        let Some(&window) = windows.get(model) else {
+            return Err(Error::InvalidConfiguration(format!(
+                "model {model:?} is missing an explicit context window in llm_backends.{table}.model_context_windows"
+            ))
+            .at_field(format!("llm_backends.{table}.model_context_windows")));
+        };
+        ContextLimitPolicy::new(window, warn_ratio, error_ratio).map_err(|err| {
+            Error::InvalidConfiguration(err.to_string())
+                .at_field(format!("llm_backends.{table}.model_context_windows"))
+        })
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaudeCodeConfig {
     pub environment: nekos_inference::backends::environment::CliEnvironment,
     pub bin: String,
-    pub rotation_input_limit: u64,
     pub turn_timeout_seconds: u64,
+    pub context_warn_ratio: f64,
+    pub context_error_ratio: f64,
+    pub model_context_windows: BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -31,6 +113,9 @@ pub struct AntigravityConfig {
     pub bin: String,
     pub init_timeout_seconds: u64,
     pub turn_timeout_seconds: u64,
+    pub context_warn_ratio: f64,
+    pub context_error_ratio: f64,
+    pub model_context_windows: BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -40,6 +125,9 @@ pub struct CodexAppServerConfig {
     pub bin: String,
     pub cache_read_ratio: f64,
     pub turn_timeout_seconds: u64,
+    pub context_warn_ratio: f64,
+    pub context_error_ratio: f64,
+    pub model_context_windows: BTreeMap<String, u64>,
 }
 
 /// Credentials are excluded from Debug and serialized diagnostics.
@@ -50,6 +138,9 @@ pub struct GeminiConfig {
     pub api_base: String,
     pub max_attempts: u32,
     pub bind_address: Option<IpAddr>,
+    pub context_warn_ratio: f64,
+    pub context_error_ratio: f64,
+    pub model_context_windows: BTreeMap<String, u64>,
 }
 
 /// Credentials are excluded from Debug and serialized diagnostics.
@@ -59,6 +150,9 @@ pub struct StandardHttpConfig {
     pub api_key: ApiCredential,
     pub api_base: String,
     pub max_attempts: u32,
+    pub context_warn_ratio: f64,
+    pub context_error_ratio: f64,
+    pub model_context_windows: BTreeMap<String, u64>,
 }
 
 pub type OpenAiConfig = StandardHttpConfig;
@@ -109,6 +203,9 @@ pub(super) struct HttpBackendFile {
     pub api_key_env: String,
     pub api_base: String,
     pub max_attempts: u32,
+    pub context_warn_ratio: f64,
+    pub context_error_ratio: f64,
+    pub model_context_windows: BTreeMap<String, u64>,
 }
 
 #[derive(Deserialize)]
@@ -119,6 +216,9 @@ pub(super) struct GeminiFile {
     pub max_attempts: u32,
     pub proxy: String,
     pub bind_address: String,
+    pub context_warn_ratio: f64,
+    pub context_error_ratio: f64,
+    pub model_context_windows: BTreeMap<String, u64>,
 }
 
 pub(super) fn require_backend<'a, T>(config: Option<&'a T>, name: &str) -> Result<&'a T> {
@@ -141,6 +241,46 @@ fn check_positive_seconds(field: &str, value: u64) -> Result<()> {
     }
 }
 
+fn check_context_settings(
+    table: &str,
+    warn_ratio: f64,
+    error_ratio: f64,
+    windows: &BTreeMap<String, u64>,
+) -> Result<()> {
+    if !warn_ratio.is_finite() || warn_ratio <= 0.0 || warn_ratio >= 1.0 {
+        return Err(Error::InvalidConfiguration(
+            "context_warn_ratio must be finite and within (0.0, 1.0)".into(),
+        )
+        .at_field(format!("llm_backends.{table}.context_warn_ratio")));
+    }
+    if !error_ratio.is_finite() || error_ratio <= warn_ratio || error_ratio > 1.0 {
+        return Err(Error::InvalidConfiguration(
+            "context_error_ratio must be finite and satisfy context_warn_ratio < context_error_ratio <= 1.0"
+                .into(),
+        )
+        .at_field(format!("llm_backends.{table}.context_error_ratio")));
+    }
+    if windows.is_empty() {
+        return Err(Error::InvalidConfiguration(
+            "model_context_windows must declare at least one model".into(),
+        )
+        .at_field(format!("llm_backends.{table}.model_context_windows")));
+    }
+    for (model, &window) in windows {
+        if model.trim().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "model_context_windows keys must not be blank".into(),
+            )
+            .at_field(format!("llm_backends.{table}.model_context_windows")));
+        }
+        ContextLimitPolicy::new(window, warn_ratio, error_ratio).map_err(|err| {
+            Error::InvalidConfiguration(format!("model {model:?}: {err}"))
+                .at_field(format!("llm_backends.{table}.model_context_windows"))
+        })?;
+    }
+    Ok(())
+}
+
 fn check_http(backend: BackendKind, api_base: &str, max_attempts: u32) -> Result<()> {
     let table = backend.backends_table_key();
     check_non_blank(&format!("llm_backends.{table}.api_base"), api_base)?;
@@ -158,6 +298,12 @@ fn resolve_gemini(
     key: &mut impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
 ) -> Result<GeminiConfig> {
     check_http(BackendKind::Gemini, &config.api_base, config.max_attempts)?;
+    check_context_settings(
+        BackendKind::Gemini.backends_table_key(),
+        config.context_warn_ratio,
+        config.context_error_ratio,
+        &config.model_context_windows,
+    )?;
     let network =
         resolve_network(&config.proxy).map_err(|e| e.at_field("llm_backends.gemini.network"))?;
     let bind_address = if config.bind_address == "none" {
@@ -174,6 +320,9 @@ fn resolve_gemini(
         max_attempts: config.max_attempts,
         network,
         bind_address,
+        context_warn_ratio: config.context_warn_ratio,
+        context_error_ratio: config.context_error_ratio,
+        model_context_windows: config.model_context_windows,
     })
 }
 
@@ -184,12 +333,21 @@ fn resolve_standard_http(
 ) -> Result<StandardHttpConfig> {
     let table = backend.backends_table_key();
     check_http(backend, &config.api_base, config.max_attempts)?;
+    check_context_settings(
+        table,
+        config.context_warn_ratio,
+        config.context_error_ratio,
+        &config.model_context_windows,
+    )?;
     Ok(StandardHttpConfig {
         network: resolve_network(&config.proxy)
             .map_err(|e| e.at_field(format!("llm_backends.{table}.network")))?,
         api_key: key(backend, &config.api_key_env)?,
         api_base: config.api_base,
         max_attempts: config.max_attempts,
+        context_warn_ratio: config.context_warn_ratio,
+        context_error_ratio: config.context_error_ratio,
+        model_context_windows: config.model_context_windows,
     })
 }
 
@@ -235,6 +393,12 @@ impl LlmBackendsFile {
                 "llm_backends.claude_code.turn_timeout_seconds",
                 config.turn_timeout_seconds,
             )?;
+            check_context_settings(
+                "claude_code",
+                config.context_warn_ratio,
+                config.context_error_ratio,
+                &config.model_context_windows,
+            )?;
         }
         if let Some(config) = &self.antigravity.0 {
             check_non_blank("llm_backends.antigravity.bin", &config.bin)?;
@@ -245,6 +409,12 @@ impl LlmBackendsFile {
             check_positive_seconds(
                 "llm_backends.antigravity.turn_timeout_seconds",
                 config.turn_timeout_seconds,
+            )?;
+            check_context_settings(
+                "antigravity",
+                config.context_warn_ratio,
+                config.context_error_ratio,
+                &config.model_context_windows,
             )?;
         }
         if let Some(config) = &self.codex_app_server.0 {
@@ -261,6 +431,12 @@ impl LlmBackendsFile {
                 )
                 .at_field("llm_backends.codex_app_server.cache_read_ratio"));
             }
+            check_context_settings(
+                "codex_app_server",
+                config.context_warn_ratio,
+                config.context_error_ratio,
+                &config.model_context_windows,
+            )?;
         }
         Ok(LlmBackendsConfig {
             claude_code: self.claude_code.0,

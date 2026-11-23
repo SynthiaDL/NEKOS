@@ -146,7 +146,7 @@ async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification
         ("unrecognized", "CREATE TABLE unrelated (value TEXT);"),
         (
             "malformed-current",
-            "PRAGMA user_version = 8; CREATE TABLE unrelated (value TEXT);",
+            "PRAGMA user_version = 9; CREATE TABLE unrelated (value TEXT);",
         ),
         (
             "newer",

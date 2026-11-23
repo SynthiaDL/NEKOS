@@ -1,6 +1,6 @@
 use nekos_contracts::Usage;
 use nekos_tools::db_audit::{
-    AnomalyKind, AuditReport, VersionVerificationStatus, parse_since_timestamp,
+    AnomalyKind, AuditReport, DetectorCategory, VersionVerificationStatus, parse_since_timestamp,
 };
 use rusqlite::{Connection, params};
 use std::fs;
@@ -8,10 +8,10 @@ use std::path::Path;
 use std::process::{Command, Output};
 use tempfile::TempDir;
 
-fn create_v8_db(path: &Path) -> Connection {
+fn create_current_db(path: &Path) -> Connection {
     let conn = Connection::open(path).expect("open temp sqlite db");
     conn.execute_batch(nekos_storage_schema::SQL)
-        .expect("apply v8 schema");
+        .expect("apply current schema");
     conn.pragma_update(None, "user_version", nekos_storage_schema::VERSION)
         .expect("set user_version");
     conn
@@ -32,7 +32,12 @@ fn insert_attempt(conn: &Connection, attempt_id: &str, session_id: &str, created
         "INSERT OR IGNORE INTO generation_attempts \
          (id, session_id, request_id, kind, status, created_at) \
          VALUES (?1, ?2, ?3, 'turn', 'completed', ?4)",
-        params![attempt_id, session_id, format!("req-{attempt_id}"), created_at],
+        params![
+            attempt_id,
+            session_id,
+            format!("req-{attempt_id}"),
+            created_at
+        ],
     )
     .expect("insert attempt");
 }
@@ -137,10 +142,10 @@ fn parse_json_stdout(output: &Output) -> AuditReport {
 }
 
 #[test]
-fn clean_v8_database_exits_zero_and_renders_reports() {
+fn clean_current_database_exits_zero_and_renders_reports() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("clean.sqlite");
-    let conn = create_v8_db(&db_path);
+    let conn = create_current_db(&db_path);
 
     insert_stage(
         &conn,
@@ -237,7 +242,7 @@ fn clean_v8_database_exits_zero_and_renders_reports() {
     assert_eq!(text_out.status.code(), Some(0));
     assert!(text_out.stderr.is_empty());
     let text = String::from_utf8(text_out.stdout).expect("utf8");
-    assert!(text.contains("Schema 版本: v8"));
+    assert!(text.contains(&format!("Schema 版本: v{}", nekos_storage_schema::VERSION)));
     assert!(text.contains("未发现异常"));
     assert!(text.contains("claude-code"));
     assert!(text.contains("已验证"));
@@ -245,7 +250,7 @@ fn clean_v8_database_exits_zero_and_renders_reports() {
     let json_out = run_db_audit(&["--db", db_arg, "--json"]);
     assert_eq!(json_out.status.code(), Some(0));
     let report = parse_json_stdout(&json_out);
-    assert_eq!(report.schema_version, 8);
+    assert_eq!(report.schema_version, nekos_storage_schema::VERSION);
     assert!(report.audit_columns_present);
     assert!(report.missing_audit_columns.is_empty());
     assert_eq!(report.scanned_stages, 4);
@@ -258,7 +263,7 @@ fn clean_v8_database_exits_zero_and_renders_reports() {
 fn detects_cache_usage_anomalies_and_respects_proportional_growth() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("cache.sqlite");
-    let conn = create_v8_db(&db_path);
+    let conn = create_current_db(&db_path);
 
     // 1. Reused session with 80% cache hit ratio (baseline).
     insert_stage(
@@ -461,7 +466,7 @@ fn detects_cache_usage_anomalies_and_respects_proportional_growth() {
 fn detects_prompt_bloat_and_version_baseline_drift() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("prompt.sqlite");
-    let conn = create_v8_db(&db_path);
+    let conn = create_current_db(&db_path);
 
     // Baseline version 2.1.303: sent_bytes = 2000 + 200 = 2200, input_tokens = 1200 (ratio ~0.545).
     insert_stage(
@@ -525,7 +530,7 @@ fn detects_prompt_bloat_and_version_baseline_drift() {
 fn detects_cli_version_anomalies_and_builds_summary() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("versions.sqlite");
-    let conn = create_v8_db(&db_path);
+    let conn = create_current_db(&db_path);
 
     // Unverified claude-code version
     insert_stage(
@@ -631,7 +636,7 @@ fn detects_cli_version_anomalies_and_builds_summary() {
 fn detects_session_stability_anomalies() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("stability.sqlite");
-    let conn = create_v8_db(&db_path);
+    let conn = create_current_db(&db_path);
 
     // 3 consecutive cold starts on CLI backend -> session_cold_start_churn
     for i in 0..3 {
@@ -730,7 +735,7 @@ fn detects_session_stability_anomalies() {
 fn filters_by_backend_session_and_since() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("filters.sqlite");
-    let conn = create_v8_db(&db_path);
+    let conn = create_current_db(&db_path);
 
     // Anomaly on sess-a / claude-code at 2026-11-01T00:00:00Z
     let ts_old = parse_since_timestamp("2026-11-01T00:00:00Z").unwrap();
@@ -800,13 +805,7 @@ fn filters_by_backend_session_and_since() {
     assert_eq!(parse_json_stdout(&by_date).scanned_stages, 1);
 
     // Filter by --since RFC3339 -> excludes ts_old, clean (exit 0).
-    let by_rfc3339 = run_db_audit(&[
-        "--db",
-        db_arg,
-        "--since",
-        "2026-11-15T00:00:00Z",
-        "--json",
-    ]);
+    let by_rfc3339 = run_db_audit(&["--db", db_arg, "--since", "2026-11-15T00:00:00Z", "--json"]);
     assert_eq!(by_rfc3339.status.code(), Some(0));
     assert_eq!(parse_json_stdout(&by_rfc3339).scanned_stages, 1);
 
@@ -860,8 +859,7 @@ fn handles_pre_v8_schema_gracefully() {
          );",
     )
     .expect("create v7 tables");
-    conn.pragma_update(None, "user_version", 7)
-        .expect("set v7");
+    conn.pragma_update(None, "user_version", 7).expect("set v7");
     conn.execute(
         "INSERT INTO sessions (id, initial_time) VALUES ('sess-v7', '2026-10-01T00:00:00Z')",
         [],
@@ -891,7 +889,13 @@ fn handles_pre_v8_schema_gracefully() {
     assert!(!report.audit_columns_present);
     assert_eq!(
         report.missing_audit_columns,
-        vec!["cli_version", "instructions_bytes", "session_reused"]
+        vec![
+            "cli_version",
+            "instructions_bytes",
+            "session_reused",
+            "physical_input_tokens",
+            "context_window",
+        ]
     );
     assert_eq!(report.scanned_stages, 1);
 
@@ -899,14 +903,14 @@ fn handles_pre_v8_schema_gracefully() {
     assert_eq!(text_out.status.code(), Some(0));
     let text = String::from_utf8(text_out.stdout).expect("utf8");
     assert!(text.contains("Schema 版本: v7"));
-    assert!(text.contains("缺少 v8 审计列"));
+    assert!(text.contains("缺少审计列"));
 }
 
 #[test]
 fn guarantees_strict_read_only_access_and_never_creates_missing_db() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("readonly.sqlite");
-    let conn = create_v8_db(&db_path);
+    let conn = create_current_db(&db_path);
     insert_stage(
         &conn,
         &StageSeed {
@@ -955,7 +959,7 @@ fn guarantees_strict_read_only_access_and_never_creates_missing_db() {
 fn turn_inputs_profile_flags_bloat_and_visible_changes_asymmetry() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("turn_inputs.sqlite");
-    let conn = create_v8_db(&db_path);
+    let conn = create_current_db(&db_path);
     insert_attempt(&conn, "zzz-earlier", "sess-vis", 1_700_000_000);
     conn.execute_batch(
         "INSERT INTO turns (id, session_id, request_id, turn_sequence, user_input, end_time, usage_json, created_at)
@@ -1026,7 +1030,12 @@ fn turn_inputs_profile_flags_bloat_and_visible_changes_asymmetry() {
         serde_json::from_slice(&json_out.stdout).expect("parse turn profile json");
     assert_eq!(profile.turn_sequence, Some(10));
     assert_eq!(profile.stages.len(), 2);
-    assert!(profile.warnings.iter().any(|w| w.kind == "world_field_bloat"));
+    assert!(
+        profile
+            .warnings
+            .iter()
+            .any(|w| w.kind == "world_field_bloat")
+    );
     assert!(
         profile
             .warnings
@@ -1039,4 +1048,157 @@ fn turn_inputs_profile_flags_bloat_and_visible_changes_asymmetry() {
     let text = String::from_utf8(text_out.stdout).unwrap();
     assert!(text.contains("NEKOS 单轮组件视野与输入体积剖面"));
     assert!(text.contains("visible_changes_asymmetry"));
+}
+
+#[test]
+fn detects_context_window_near_limit_and_exceeded_and_profiles_turn_context() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("context_window.sqlite");
+    let conn = create_current_db(&db_path);
+    insert_attempt(&conn, "att-ctx", "sess-ctx", 1_700_000_000);
+    conn.execute(
+        "INSERT INTO turns (id, session_id, request_id, turn_sequence, user_input, end_time, usage_json, created_at)
+         VALUES ('t-1', 'sess-ctx', 'req-1', 1, 'hi', '2026-09-04T20:00:00+09:00', '{}', 1700000000)",
+        [],
+    )
+    .expect("insert turn");
+    conn.execute(
+        "UPDATE generation_attempts SET linked_turn_id = 't-1' WHERE id = 'att-ctx'",
+        [],
+    )
+    .expect("link turn");
+
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-ctx",
+            stage_index: 0,
+            session_id: "sess-ctx",
+            stage: "writer_draft",
+            backend: "antigravity",
+            model: "gemini-4-argon-low",
+            input: Some("## 当前输入\nhello\n"),
+            output: "ok",
+            usage: usage(382_500, 350_000, 200),
+            created_at: 1_700_000_001,
+            cli_version: Some("1.5.12"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(true),
+        },
+    );
+    conn.execute(
+        "UPDATE generation_stages SET physical_input_tokens = 382500, context_window = 450000 \
+         WHERE attempt_id = 'att-ctx' AND stage_index = 0",
+        [],
+    )
+    .expect("set warn context columns");
+
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-ctx",
+            stage_index: 1,
+            session_id: "sess-ctx",
+            stage: "audit_continuity_reality",
+            backend: "codex-app-server",
+            model: "gpt-6.1-sol",
+            input: Some("## 世界状态\n{}\n"),
+            output: "ok",
+            usage: usage(432_000, 380_000, 200),
+            created_at: 1_700_000_002,
+            cli_version: Some("0.171.0"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(true),
+        },
+    );
+    conn.execute(
+        "UPDATE generation_stages SET physical_input_tokens = 432000, context_window = 450000 \
+         WHERE attempt_id = 'att-ctx' AND stage_index = 1",
+        [],
+    )
+    .expect("set exceeded context columns");
+    for (index, name, payload) in [
+        (
+            2,
+            "context_warning",
+            serde_json::json!({"stage":"writer_draft","backend":"antigravity","model":"gemini-4-argon-low","physical_input_tokens":382_500,"context_window":450_000,"warn_tokens":360_000}),
+        ),
+        (
+            3,
+            "context_limit_exceeded",
+            serde_json::json!({"stage":"audit_continuity_reality","backend":"codex-app-server","model":"gpt-6.1-sol","source":"provider_reported","detail":"provider rejected context"}),
+        ),
+        (
+            4,
+            "context_warning",
+            serde_json::json!({"stage":"replay","backend":"antigravity","model":"gemini-4-argon-low","replayed":true}),
+        ),
+    ] {
+        conn.execute("INSERT INTO generation_stages(attempt_id,stage_index,stage,backend,model,output,usage_json)
+            VALUES ('att-ctx',?1,?2,'local','context_guard',?3,?4)", params![index,name,payload.to_string(),serde_json::to_string(&Usage::ZERO).unwrap()]).unwrap();
+    }
+    // A database written before replay diagnostics carried an explicit adoption flag.
+    conn.execute("INSERT INTO generation_stages(attempt_id,stage_index,stage,backend,model,output,usage_json)
+        VALUES ('att-ctx',5,'adopted','local','prewarm','{}',?1),
+               ('att-ctx',6,'context_warning','local','context_guard',?2,?1)",
+        params![serde_json::to_string(&Usage::ZERO).unwrap(),r#"{"stage":"adopted","backend":"antigravity","model":"gemini-4-argon-low"}"#]).unwrap();
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let json_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(json_out.status.code(), Some(1));
+    let report = parse_json_stdout(&json_out);
+    assert_eq!(
+        report
+            .anomalies
+            .iter()
+            .filter(|a| a.detector == DetectorCategory::ContextWindow)
+            .count(),
+        2
+    );
+    assert!(report.anomalies.iter().any(|a| {
+        a.kind == AnomalyKind::ContextWindowNearLimit
+            && a.detector == DetectorCategory::ContextWindow
+            && a.stage.as_deref() == Some("writer_draft")
+    }));
+    assert!(report.anomalies.iter().any(|a| {
+        a.kind == AnomalyKind::ContextWindowExceeded
+            && a.detector == DetectorCategory::ContextWindow
+            && a.stage.as_deref() == Some("audit_continuity_reality")
+    }));
+
+    let scoped = run_db_audit(&["--db", db_arg, "--backend", "antigravity", "--json"]);
+    let scoped = parse_json_stdout(&scoped);
+    let contexts: Vec<_> = scoped
+        .anomalies
+        .iter()
+        .filter(|a| a.detector == DetectorCategory::ContextWindow)
+        .collect();
+    assert_eq!(contexts.len(), 1);
+    assert_eq!(contexts[0].stage.as_deref(), Some("writer_draft"));
+    let text_out = run_db_audit(&["--db", db_arg]);
+    assert_eq!(text_out.status.code(), Some(1));
+    let text = String::from_utf8(text_out.stdout).unwrap();
+    assert!(text.contains("模型上下文窗口水位异常"), "{text}");
+
+    let profile_json = run_db_audit(&["--db", db_arg, "--turn-inputs", "--turn", "1", "--json"]);
+    let profile: nekos_tools::db_audit::TurnInputProfile =
+        serde_json::from_slice(&profile_json.stdout).expect("parse turn profile json");
+    assert_eq!(profile.stages.len(), 2);
+    assert_eq!(profile.stages[0].physical_input_tokens, Some(382_500));
+    assert_eq!(profile.stages[0].context_window, Some(450_000));
+    assert_eq!(profile.stages[1].physical_input_tokens, Some(432_000));
+    assert_eq!(profile.stages[1].context_window, Some(450_000));
+
+    let profile_text_out =
+        run_db_audit(&["--db", db_arg, "--turn-inputs", "--session", "sess-ctx"]);
+    let profile_text = String::from_utf8(profile_text_out.stdout).unwrap();
+    assert!(
+        profile_text.contains("ctx=382500/450000(85.0%)"),
+        "{profile_text}"
+    );
+    assert!(
+        profile_text.contains("ctx=432000/450000(96.0%)"),
+        "{profile_text}"
+    );
 }

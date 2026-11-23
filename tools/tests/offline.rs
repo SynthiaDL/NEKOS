@@ -31,6 +31,17 @@ fn command(binary: &str, temp: &Path) -> Command {
         let source = runtime[field].as_str().unwrap();
         runtime[field] = root().join(source).to_str().unwrap().into();
     }
+    let mut merged_windows = toml::Table::new();
+    for backend in runtime["llm_backends"].as_table().unwrap().values() {
+        if let Some(windows) = backend
+            .get("model_context_windows")
+            .and_then(toml::Value::as_table)
+        {
+            for (model, limit) in windows {
+                merged_windows.insert(model.clone(), limit.clone());
+            }
+        }
+    }
     let backends = runtime["llm_backends"].as_table_mut().unwrap();
     for (name, backend) in backends {
         match name.as_str() {
@@ -65,9 +76,14 @@ fn command(binary: &str, temp: &Path) -> Command {
                         ("allowed_exceptions".into(), toml::Value::Array(vec![])),
                     ])),
                 );
+                controlled.insert("context_warn_ratio".into(), 0.80.into());
+                controlled.insert("context_error_ratio".into(), 0.90.into());
+                controlled.insert(
+                    "model_context_windows".into(),
+                    toml::Value::Table(merged_windows.clone()),
+                );
                 match name.as_str() {
                     "claude_code" => {
-                        controlled.insert("rotation_input_limit".into(), 128000.into());
                         controlled.insert("turn_timeout_seconds".into(), 120.into());
                     }
                     "antigravity" => {

@@ -1,4 +1,4 @@
-version = 13
+version = 14
 database = ".nekos/nekos_v3.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -15,12 +15,14 @@ filter = "nekos=warn"
 # Enable only the backends used by active functions or explicit experiments.
 [llm_backends.claude_code]
 enabled = false
-# To enable, replace enabled = false with all of:
+# [llm_backends.claude_code]
 # enabled = true
 # bin = "claude"
 # environment = { profile_dir = ".nekos/backends/claude_code", work_dir = "/tmp/nekos-isolated-claude-code", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
-# rotation_input_limit = 128000
 # turn_timeout_seconds = 120
+# context_warn_ratio = 0.90
+# context_error_ratio = 0.95
+# model_context_windows = { "sonnet" = 200000 }
 
 [llm_backends.antigravity]
 enabled = true
@@ -28,6 +30,9 @@ bin = "agy"
 environment = { profile_dir = ".nekos/backends/antigravity", work_dir = "/tmp/nekos-isolated-antigravity", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
 init_timeout_seconds = 20
 turn_timeout_seconds = 90
+context_warn_ratio = 0.90
+context_error_ratio = 0.95
+model_context_windows = { "gemini-4-argon-low" = 512000, "gemini-4-hydrogen-low" = 512000, "gemini-3.8-flash-low" = 256000 }
 
 [llm_backends.codex_app_server]
 enabled = true
@@ -35,6 +40,9 @@ bin = "codex"
 environment = { profile_dir = ".nekos/backends/codex_app_server", work_dir = "/tmp/nekos-isolated-codex-app-server", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
 cache_read_ratio = 0.1
 turn_timeout_seconds = 60
+context_warn_ratio = 0.90
+context_error_ratio = 0.95
+model_context_windows = { "gpt-6.1-sol" = 450000 }
 
 [llm_backends.gemini]
 enabled = false
@@ -45,6 +53,9 @@ enabled = false
 # proxy = "none"
 # bind_address = "none"
 # max_attempts = 3
+# context_warn_ratio = 0.90
+# context_error_ratio = 0.95
+# model_context_windows = { "gemini-2.5-pro" = 1048576 }
 
 [llm_backends.openai]
 enabled = false
@@ -53,6 +64,9 @@ enabled = false
 # api_base = "https://api.openai.com/v1"
 # max_attempts = 3
 # proxy = "none"
+# context_warn_ratio = 0.90
+# context_error_ratio = 0.95
+# model_context_windows = { "gpt-5" = 400000 }
 
 [llm_backends.openrouter]
 enabled = false
@@ -61,6 +75,9 @@ enabled = false
 # api_base = "https://openrouter.ai/api/v1"
 # max_attempts = 3
 # proxy = "none"
+# context_warn_ratio = 0.90
+# context_error_ratio = 0.95
+# model_context_windows = { "anthropic/claude-sonnet-4" = 200000 }
 
 [llm_backends.deepseek]
 enabled = false
@@ -69,6 +86,9 @@ enabled = false
 # api_base = "https://api.deepseek.com"
 # max_attempts = 3
 # proxy = "none"
+# context_warn_ratio = 0.90
+# context_error_ratio = 0.95
+# model_context_windows = { "deepseek-reasoner" = 128000 }
 
 [draft]
 backend = "antigravity"

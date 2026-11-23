@@ -400,7 +400,12 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                     .into_iter()
                     .filter(|lane| lane.authority.boundary() == boundary)
                     .collect();
-                events.push(Event::Lanes { boundary, lanes });
+                let context_windows = self.runtime.model_context_windows();
+                events.push(Event::Lanes {
+                    boundary,
+                    lanes,
+                    context_windows,
+                });
             }
             Command::DebugOptions { json } => {
                 let context = self.context().await?;
@@ -490,13 +495,18 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
 
         let result = self
             .runtime
-            .run_turn_cancellable(&session_id, input, &request_id, progress, cancel)
+            .run_turn_execution(&session_id, input, &request_id, progress, cancel)
             .await;
 
         match result {
-            Ok(turn) => {
+            Ok(outcome) => {
                 self.last_retryable = None;
-                execution.events.push(Event::Turn(turn));
+                execution.events.push(Event::Turn(outcome.turn));
+                if !outcome.context_warnings.is_empty() {
+                    execution
+                        .events
+                        .push(Event::ContextWarnings(outcome.context_warnings));
+                }
             }
             Err(err)
                 if err
@@ -535,13 +545,18 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
 
         let result = self
             .runtime
-            .run_options_cancellable(&session_id, hint.as_deref(), &request_id, progress, cancel)
+            .run_options_execution(&session_id, hint.as_deref(), &request_id, progress, cancel)
             .await;
 
         match result {
-            Ok(stored) => {
+            Ok(outcome) => {
                 self.last_retryable = None;
-                execution.events.push(Event::Options(stored));
+                execution.events.push(Event::Options(outcome.options));
+                if !outcome.context_warnings.is_empty() {
+                    execution
+                        .events
+                        .push(Event::ContextWarnings(outcome.context_warnings));
+                }
             }
             Err(err)
                 if err

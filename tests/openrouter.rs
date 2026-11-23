@@ -51,6 +51,10 @@ fn mock_http(response: Value) -> (String, std::thread::JoinHandle<(String, Value
     (url, handle)
 }
 
+fn test_context_limit() -> nekos_inference::ContextLimitPolicy {
+    nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap()
+}
+
 fn response(content: &str) -> Value {
     json!({
         "choices": [{
@@ -89,6 +93,7 @@ async fn provider_assembly_uses_production_audit_contracts() {
                 1,
                 "none".into(),
                 nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+                test_context_limit(),
             )
             .unwrap();
             let transport = if openrouter {
@@ -152,6 +157,7 @@ async fn writer_pins_io_net_and_converts_history() {
         1,
         "none".into(),
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        test_context_limit(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))
     .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
@@ -230,6 +236,7 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
         1,
         "none".into(),
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        test_context_limit(),
     )
     .and_then(|client| client.with_openrouter_provider("anthropic".into()))
     .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
@@ -263,6 +270,7 @@ async fn writer_can_disable_reasoning() {
         1,
         "none".into(),
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        test_context_limit(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))
     .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
@@ -294,6 +302,7 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
         1,
         "high".into(),
         nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
+        test_context_limit(),
     )
     .unwrap()
     .with_deepseek()

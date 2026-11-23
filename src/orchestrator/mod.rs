@@ -18,6 +18,7 @@ mod trace;
 mod turn_narrative;
 use planning::PlanningPipeline;
 use trace::AttemptTrace;
+pub use trace::{ContextWarningNotice, find_context_limit_error};
 use turn_narrative::TurnNarrativePipeline;
 
 use crate::Result;
@@ -69,6 +70,18 @@ impl TurnProgress {
             Self::Committing => "正在提交保存本轮结果...".to_owned(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnExecution {
+    pub turn: CompletedTurn,
+    pub context_warnings: Vec<ContextWarningNotice>,
+}
+
+#[derive(Debug, Clone)]
+pub struct OptionsExecution {
+    pub options: CheckedStoredOptions,
+    pub context_warnings: Vec<ContextWarningNotice>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -212,13 +225,29 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<CompletedTurn> {
+        self.run_turn_execution(session_id, input, request_id, progress, cancel)
+            .await
+            .map(|outcome| outcome.turn)
+    }
+
+    pub async fn run_turn_execution(
+        &self,
+        session_id: &str,
+        input: &str,
+        request_id: &str,
+        progress: &(dyn Fn(TurnProgress) + Send + Sync),
+        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+    ) -> Result<TurnExecution> {
         Box::pin(async move {
             let owner = self.own_session(session_id)?;
             let mut cancel = cancel;
             if let Some(existing) =
                 turn_storage::completed_by_request(&self.storage, session_id, request_id).await?
             {
-                return Ok(existing);
+                return Ok(TurnExecution {
+                    turn: existing,
+                    context_warnings: Vec::new(),
+                });
             }
             let initial_context = context_storage::load_context(&self.storage, session_id).await?;
             if self.planner_enabled() {
@@ -249,7 +278,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     turn_storage::completed_by_request(&self.storage, session_id, request_id)
                         .await?
                 {
-                    return Ok(existing);
+                    return Ok(TurnExecution {
+                        turn: existing,
+                        context_warnings: Vec::new(),
+                    });
                 }
                 if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
                     return Err(StorageError::ConcurrentTurnConflict.into());
@@ -327,7 +359,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     drop(backend_session_reuse_lock);
                     return Err(err);
                 }
-                Err(err) => Err(err),
+                Err(err) => {
+                    let stage = find_context_limit_error(&err).and_then(|ctx| ctx.lane.as_deref()).unwrap_or("turn");
+                    if let Err(record_error) = trace.record_context_limit_error(stage, &err).await {
+                        tracing::error!(%attempt_id, error = %record_error, "failed to persist context limit diagnostic stage");
+                    }
+                    Err(err)
+                }
             };
 
             match &result {
@@ -401,7 +439,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     .await;
             }
             drop(backend_session_reuse_lock);
-            result.map(|outcome| outcome.turn)
+            result.map(|outcome| TurnExecution {
+                turn: outcome.turn,
+                context_warnings: outcome.context_warnings,
+            })
         })
         .await
     }
@@ -424,6 +465,19 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<CheckedStoredOptions> {
+        self.run_options_execution(session_id, player_hint, request_id, progress, cancel)
+            .await
+            .map(|outcome| outcome.options)
+    }
+
+    pub async fn run_options_execution(
+        &self,
+        session_id: &str,
+        player_hint: Option<&str>,
+        request_id: &str,
+        progress: &(dyn Fn(TurnProgress) + Send + Sync),
+        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+    ) -> Result<OptionsExecution> {
         let owner = self.own_session(session_id)?;
         if !self.options.enabled {
             anyhow::bail!("建议选项功能已禁用（可在 options.toml 中启用）");
@@ -519,6 +573,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             Ok(generated) => (Ok(generated.option_set), generated.stages),
             Err(gen_err) => (Err(gen_err.source), gen_err.stages),
         };
+        let failed_stage = if stages.is_empty() {
+            "options_generation".to_owned()
+        } else {
+            format!("options_repair_{}", stages.len())
+        };
         let mut trace_error = None;
         for (stage_name, output) in &stages {
             if let Err(err) = trace
@@ -536,8 +595,16 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         }
 
         let final_result = match (trace_error, option_set_res) {
-            (Some(err), _) | (None, Err(err)) => Err(err),
+            (Some(err), _) | (None, Err(err)) => {
+                if let Err(record_error) =
+                    trace.record_context_limit_error(&failed_stage, &err).await
+                {
+                    tracing::error!(%attempt_id, error = %record_error, "failed to persist options context limit diagnostic stage");
+                }
+                Err(err)
+            }
             (None, Ok(option_set)) => {
+                let (_, context_warnings) = trace.into_parts();
                 self.persist_generated_options(
                     &initial_context,
                     player_hint,
@@ -545,6 +612,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     option_set,
                 )
                 .await
+                .map(|options| OptionsExecution {
+                    options,
+                    context_warnings,
+                })
             }
         };
 
@@ -691,6 +762,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let prepared =
             crate::components::turns::PreparedTurn::new(&context, artifacts.draft, artifacts.plan)?;
         let committed_writer_response = artifacts.response.without_thought_signatures();
+        let (usage, context_warnings) = trace.into_parts();
         let completed = turn_storage::commit_turn(
             &self.storage,
             PendingTurn {
@@ -700,7 +772,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 request_id: request_id.to_owned(),
                 turn_sequence,
                 user_input: input.to_owned(),
-                usage: trace.into_usage(),
+                usage,
                 attempt_id: attempt_id.to_owned(),
                 writer_model: artifacts.writer_model,
                 writer_response: committed_writer_response.clone(),
@@ -722,10 +794,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             }
         }
         let committed_turn_id = (completed.turn_id == pending_turn_id).then_some(pending_turn_id);
-        let writer_committed_history = (committed_turn_id.is_some() && !artifacts.revised).then(
-            || {
-                let mut messages =
-                    Vec::with_capacity(artifacts.committed_history_prefix.len() + 2);
+        let writer_committed_history =
+            (committed_turn_id.is_some() && !artifacts.revised).then(|| {
+                let mut messages = Vec::with_capacity(artifacts.committed_history_prefix.len() + 2);
                 messages.extend(artifacts.committed_history_prefix);
                 messages.push(
                     crate::components::writing::requests::committed_user_message(
@@ -735,12 +806,12 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 );
                 messages.push(committed_writer_response);
                 messages
-            },
-        );
+            });
         Ok(CommittedTurnOutcome {
             turn: completed,
             committed_turn_id,
             writer_committed_history,
+            context_warnings,
         })
     }
 
@@ -791,8 +862,41 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         .await;
     }
 
+    pub fn model_context_windows(&self) -> std::collections::BTreeMap<(String, String), u64> {
+        let mut windows = std::collections::BTreeMap::new();
+        for runtime in self.inference_runtimes() {
+            windows.insert(
+                (
+                    runtime.backend().name().to_owned(),
+                    runtime.backend().model().to_owned(),
+                ),
+                runtime.policy().context_limit.context_window(),
+            );
+        }
+        windows
+    }
+
     pub fn debug_config(&self) -> DebugConfigInfo {
         use strum::VariantArray;
+        let mut context_limits = std::collections::BTreeMap::new();
+        for runtime in self.inference_runtimes() {
+            let policy = runtime.policy().context_limit;
+            let key = (
+                runtime.backend().name().to_owned(),
+                runtime.backend().model().to_owned(),
+            );
+            context_limits
+                .entry(key)
+                .or_insert_with(|| DebugContextLimit {
+                    backend: runtime.backend().name().to_owned(),
+                    model: runtime.backend().model().to_owned(),
+                    context_window: policy.context_window(),
+                    warn_ratio: policy.warn_ratio(),
+                    error_ratio: policy.error_ratio(),
+                    warn_tokens: policy.warn_tokens(),
+                    error_tokens: policy.error_tokens(),
+                });
+        }
         DebugConfigInfo {
             backend_environments: self
                 .inference_runtimes()
@@ -801,6 +905,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect(),
+            context_limits: context_limits.into_values().collect(),
             database_path: self.storage.path().to_path_buf(),
             max_revision_rounds: self.workflow.max_revision_rounds,
             writer_binding: DebugModelBinding::from_client(&self.clients.draft),
@@ -1089,8 +1194,20 @@ pub struct DebugWishConfig {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugContextLimit {
+    pub backend: String,
+    pub model: String,
+    pub context_window: u64,
+    pub warn_ratio: f64,
+    pub error_ratio: f64,
+    pub warn_tokens: u64,
+    pub error_tokens: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugConfigInfo {
     pub backend_environments: Vec<String>,
+    pub context_limits: Vec<DebugContextLimit>,
     pub database_path: std::path::PathBuf,
     pub max_revision_rounds: usize,
     pub writer_binding: DebugModelBinding,
@@ -1137,6 +1254,7 @@ struct CommittedTurnOutcome {
     turn: CompletedTurn,
     committed_turn_id: Option<String>,
     writer_committed_history: Option<Vec<nekos_inference::types::ModelContent>>,
+    context_warnings: Vec<ContextWarningNotice>,
 }
 
 impl
@@ -1170,17 +1288,14 @@ impl
                 .map(|(id, binding)| Ok((id, binding.build_structured(&storage)?)))
                 .collect::<Result<_>>()?,
             verification: bindings.verification.build_structured(&storage)?,
-            revision_continuity: bindings
-                .revision_continuity
-                .build_structured(&storage)?,
+            revision_continuity: bindings.revision_continuity.build_structured(&storage)?,
             expression_tasks: bindings
                 .expression_tasks
                 .into_iter()
                 .map(|(id, binding)| {
                     Ok((
                         id,
-                        Box::new(binding.build_structured(&storage)?)
-                            as Box<dyn StructuredClient>,
+                        Box::new(binding.build_structured(&storage)?) as Box<dyn StructuredClient>,
                     ))
                 })
                 .collect::<Result<_>>()?,

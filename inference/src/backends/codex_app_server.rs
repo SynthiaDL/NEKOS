@@ -238,7 +238,7 @@ impl Rpc {
         self.request_on(&process, "initialize", json!({
             "clientInfo": {"name": "nekos", "title": "NEKOS", "version": env!("CARGO_PKG_VERSION")},
             "capabilities": {"experimentalApi": true}
-        })).await?;
+        }), None).await?;
         self.notify_on(&process, "initialized", json!({})).await?;
         // Keep the initialization lock until the peer is ready. Cancellation or
         // failure drops this unpublished process, leaving the slot empty.
@@ -246,12 +246,23 @@ impl Rpc {
         Ok(process)
     }
 
-    async fn request(&self, method: &str, params: Value) -> Result<Value> {
+    async fn request(
+        &self,
+        method: &str,
+        params: Value,
+        policy: Option<(&str, crate::ContextLimitPolicy)>,
+    ) -> Result<Value> {
         let process = self.process().await?;
-        self.request_on(&process, method, params).await
+        self.request_on(&process, method, params, policy).await
     }
 
-    async fn request_on(&self, process: &Process, method: &str, params: Value) -> Result<Value> {
+    async fn request_on(
+        &self,
+        process: &Process,
+        method: &str,
+        params: Value,
+        policy: Option<(&str, crate::ContextLimitPolicy)>,
+    ) -> Result<Value> {
         let limit = if matches!(method, "thread/archive" | "turn/interrupt") {
             CLEANUP_TIMEOUT
         } else {
@@ -282,6 +293,23 @@ impl Rpc {
                 .await
                 .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
             if let Some(error) = value.get("error") {
+                if let Some((model, policy)) = policy {
+                    let detail = error.get("message").and_then(Value::as_str).unwrap_or("");
+                    let code = error
+                        .get("data")
+                        .and_then(turn_error_code)
+                        .or_else(|| turn_error_code(error));
+                    if crate::error::is_provider_context_limit_message(code.as_deref(), detail) {
+                        return Err(Error::ContextLimit(Box::new(
+                            crate::ContextLimitError::provider_reported(
+                                "codex-app-server",
+                                model,
+                                Some(policy),
+                                detail,
+                            ),
+                        )));
+                    }
+                }
                 return Err(rpc_error(method, thread, error));
             }
             tracing::debug!(rpc_method = method, "Codex RPC completed");
@@ -380,8 +408,9 @@ pub struct CodexTransport {
     rpc: Arc<Rpc>,
     model: String,
     effort: String,
+    context_limit: crate::ContextLimitPolicy,
     cwd: PathBuf,
-    cache_read_ratio: f64,
+    cache_read_ratio: crate::CacheReadRatio,
     turn_timeout: Duration,
 }
 
@@ -453,28 +482,34 @@ impl CodexTransport {
     pub fn new_rpc(binary: PreparedEnvironment) -> CodexRpc {
         CodexRpc(Arc::new(Rpc::new(binary)))
     }
-    pub fn with_shared_rpc(rpc: &CodexRpc, model: String, effort: String) -> Result<Self> {
+    pub fn with_shared_rpc(
+        rpc: &CodexRpc,
+        model: String,
+        effort: String,
+        context_limit: crate::ContextLimitPolicy,
+    ) -> Result<Self> {
         let cwd = rpc.0.binary.work_dir().to_path_buf();
         std::fs::create_dir_all(&cwd)?;
         Ok(Self {
             rpc: Arc::clone(&rpc.0),
             model,
             effort,
+            context_limit,
             cwd,
-            cache_read_ratio: 0.1,
+            cache_read_ratio: crate::CacheReadRatio::new(0.1)?,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
         })
     }
-    pub fn new(binary: PreparedEnvironment, model: String, effort: String) -> Result<Self> {
-        Self::with_shared_rpc(&Self::new_rpc(binary), model, effort)
+    pub fn new(
+        binary: PreparedEnvironment,
+        model: String,
+        effort: String,
+        context_limit: crate::ContextLimitPolicy,
+    ) -> Result<Self> {
+        Self::with_shared_rpc(&Self::new_rpc(binary), model, effort, context_limit)
     }
     pub fn with_cache_read_ratio(mut self, ratio: f64) -> Result<Self> {
-        if !ratio.is_finite() || ratio <= 0.0 || ratio >= 1.0 {
-            return Err(Error::InvalidConfiguration(
-                "Codex cache read ratio must be between 0 and 1".into(),
-            ));
-        }
-        self.cache_read_ratio = ratio;
+        self.cache_read_ratio = crate::CacheReadRatio::new(ratio)?;
         Ok(self)
     }
     pub fn with_turn_timeout(mut self, timeout: Duration) -> Result<Self> {
@@ -507,20 +542,24 @@ impl CodexTransport {
             "sandbox":"danger-full-access","baseInstructions":instructions,"developerInstructions":developer,
             "serviceName":"nekos","dynamicTools":[],"environments":[],
             "selectedCapabilityRoots":[],"runtimeWorkspaceRoots":[],"config":zero_tool_config()
-        })).await?;
+        }), Some((&self.model, self.context_limit))).await?;
         find_string(&result, &["thread", "id"])
             .or_else(|| find_string(&result, &["threadId"]))
             .ok_or_else(|| Error::AppServer("thread/start returned no thread id".into()))
     }
     pub(crate) async fn resume_conversation(&self, id: &str) -> Result<()> {
         self.rpc
-            .request("thread/resume", json!({"threadId":id}))
+            .request(
+                "thread/resume",
+                json!({"threadId":id}),
+                Some((&self.model, self.context_limit)),
+            )
             .await
             .map(|_| ())
     }
     pub(crate) async fn archive_conversation(&self, id: &str) -> Result<()> {
         self.rpc
-            .request("thread/archive", json!({"threadId":id}))
+            .request("thread/archive", json!({"threadId":id}), None)
             .await
             .map(|_| ())
     }
@@ -547,6 +586,7 @@ impl CodexTransport {
                     "developerInstructions": developer,
                     "config": zero_tool_config()
                 }),
+                Some((&self.model, self.context_limit)),
             )
             .await?;
         find_string(&result, &["thread", "id"])
@@ -560,7 +600,7 @@ impl CodexTransport {
         text: &str,
         schema: Value,
         effort: &str,
-    ) -> Result<(T, Usage, String)> {
+    ) -> Result<(T, Usage, Option<u64>, String)> {
         let process = self.rpc.process().await?;
         let events = process.events.subscribe();
         let params = json!({
@@ -569,6 +609,8 @@ impl CodexTransport {
         });
         let thread_id = thread_id.to_owned();
         let rpc = self.rpc.clone();
+        let model = self.model.clone();
+        let context_limit = self.context_limit;
         let limit = self.turn_timeout;
         let abandoned = tokio_util::sync::CancellationToken::new();
         let interest = abandoned.clone().drop_guard();
@@ -578,18 +620,18 @@ impl CodexTransport {
             if abandoned.is_cancelled() {
                 return Err(Error::Incomplete("Codex turn cancelled before start".into()));
             }
-            let reply = rpc.request_on(&process, "turn/start", params).await?;
+            let reply = rpc.request_on(&process, "turn/start", params, Some((&model, context_limit))).await?;
             let turn_id = find_string(&reply, &["turn", "id"])
                 .or_else(|| find_string(&reply, &["turnId"]))
                 .ok_or_else(|| Error::AppServer("turn/start returned no turn id".into()))?;
             let result = tokio::select! {
                 biased;
                 () = abandoned.cancelled() => Err(Error::Incomplete("Codex turn cancelled".into())),
-                result = Self::read_turn(events, &thread_id, &turn_id, limit, USAGE_GRACE) => result,
+                result = Self::read_turn(events, &thread_id, &turn_id, &model, Some(context_limit), limit, USAGE_GRACE) => result,
             };
             if result.is_err()
                 && let Err(error) = rpc.request_on(&process, "turn/interrupt",
-                    json!({"threadId": thread_id, "turnId": turn_id})).await
+                    json!({"threadId": thread_id, "turnId": turn_id}), None).await
             {
                 tracing::warn!(%turn_id, %error, "Codex interrupt failed");
             }
@@ -603,11 +645,14 @@ impl CodexTransport {
         mut events: broadcast::Receiver<Arc<Value>>,
         thread_id: &str,
         turn_id: &str,
+        model: &str,
+        context_limit: Option<crate::ContextLimitPolicy>,
         limit: Duration,
         grace: Duration,
-    ) -> Result<(T, Usage, String)> {
+    ) -> Result<(T, Usage, Option<u64>, String)> {
         let mut message = None;
         let mut usage = Usage::ZERO;
+        let mut physical_input_tokens = None;
         let mut usage_seen = false;
         let mut completed = false;
         tracing::debug!(%thread_id,%turn_id,"Codex turn started");
@@ -621,7 +666,7 @@ impl CodexTransport {
                 Ok(event) => event,
                 Err(_) if completed && message.is_some() => {
                     tracing::warn!(%thread_id,%turn_id,"Codex completed without usage; retaining available usage only");
-                    return Ok((serde_json::from_str(message.as_deref().unwrap())?,usage,turn_id.to_owned()));
+                    return Ok((serde_json::from_str(message.as_deref().unwrap())?,usage,physical_input_tokens,turn_id.to_owned()));
                 }
                 Err(_) => {
                     return Err(Error::RequestTimeout(format!("Codex turn {turn_id} (completed={completed}, message={}, usage={usage_seen})",message.is_some())));
@@ -668,12 +713,9 @@ impl CodexTransport {
                     }
                 }
                 "thread/tokenUsage/updated" => {
-                    usage = parse_usage(
-                        params
-                            .get("tokenUsage")
-                            .and_then(|v| v.get("last"))
-                            .unwrap_or(params),
-                    );
+                    let last = params.pointer("/tokenUsage/last").unwrap_or(params);
+                    usage = parse_usage(last);
+                    physical_input_tokens = last.get("inputTokens").and_then(Value::as_u64);
                     usage_seen = true;
                 }
                 "turn/completed" => {
@@ -685,6 +727,21 @@ impl CodexTransport {
                         .unwrap_or("completed");
                     if status != "completed" {
                         let detail = turn_failure_detail(params);
+                        let code = params
+                            .pointer("/turn/error")
+                            .or_else(|| params.get("error"))
+                            .and_then(turn_error_code);
+                        if crate::error::is_provider_context_limit_message(code.as_deref(), &detail)
+                        {
+                            return Err(Error::ContextLimit(Box::new(
+                                crate::ContextLimitError::provider_reported(
+                                    "codex-app-server",
+                                    model,
+                                    context_limit,
+                                    format!("Codex turn status={status}{detail}"),
+                                ),
+                            )));
+                        }
                         return Err(Error::Incomplete(format!(
                             "Codex turn status={status}{detail}"
                         )));
@@ -712,8 +769,21 @@ impl CodexTransport {
                         %message,
                         "Codex turn error notification"
                     );
-                    if !will_retry || is_fail_fast_retry_error(code.as_deref()) {
+                    let context_rejected =
+                        crate::error::is_provider_context_limit_message(code.as_deref(), message);
+                    if !will_retry || context_rejected || is_fail_fast_retry_error(code.as_deref())
+                    {
                         let label = code.as_deref().unwrap_or("error");
+                        if context_rejected {
+                            return Err(Error::ContextLimit(Box::new(
+                                crate::ContextLimitError::provider_reported(
+                                    "codex-app-server",
+                                    model,
+                                    context_limit,
+                                    format!("Codex turn {turn_id} failed ({label}): {message}"),
+                                ),
+                            )));
+                        }
                         return Err(Error::AppServer(format!(
                             "Codex turn {turn_id} failed ({label}): {message}"
                         )));
@@ -725,7 +795,12 @@ impl CodexTransport {
                 && usage_seen
                 && let Some(raw) = message.as_deref()
             {
-                return Ok((serde_json::from_str(raw)?, usage, turn_id.to_owned()));
+                return Ok((
+                    serde_json::from_str(raw)?,
+                    usage,
+                    physical_input_tokens,
+                    turn_id.to_owned(),
+                ));
             }
         }
     }
@@ -767,9 +842,7 @@ impl crate::Backend for CodexTransport {
         Some(self.call_timeout())
     }
     fn policy(&self) -> crate::SessionPolicy {
-        let mut p = crate::SessionPolicy::for_backend_model("codex-app-server", &self.model);
-        p.cache_read_ratio = Some(self.cache_read_ratio);
-        p
+        crate::SessionPolicy::new(true, self.context_limit, Some(self.cache_read_ratio))
     }
     fn name(&self) -> &'static str {
         "codex-app-server"
@@ -846,7 +919,7 @@ impl crate::Backend for CodexTransport {
             };
             let mut schema = request.schema.clone();
             crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
-            let (value, usage, _) = bounded(
+            let (value, usage, physical_input_tokens, _) = bounded(
                 "scoped inference",
                 self.call_timeout(),
                 self.run_turn::<Value>(
@@ -862,7 +935,7 @@ impl crate::Backend for CodexTransport {
             )
             .await?;
             Ok(crate::BackendResponse {
-                physical_input_tokens: None,
+                physical_input_tokens,
                 output: ModelOutput {
                     value,
                     usage,
@@ -873,6 +946,9 @@ impl crate::Backend for CodexTransport {
                         cli_version,
                         instructions_bytes: Some(request.instructions.len() as u64),
                         session_reused: Some(session_reused),
+                        physical_input_tokens,
+                        context_window: Some(self.context_limit.context_window()),
+                        context_warning: None,
                     },
                     input: None,
                     context: (),
@@ -917,7 +993,7 @@ impl crate::Backend for CodexTransport {
             };
             let mut schema = request.schema.clone();
             crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
-            let (value, usage, _) = bounded(
+            let (value, usage, physical_input_tokens, _) = bounded(
                 "base thread sync",
                 self.call_timeout(),
                 self.run_turn::<Value>(&thread, delta_text, schema, "low"),
@@ -933,6 +1009,9 @@ impl crate::Backend for CodexTransport {
                     cli_version,
                     instructions_bytes: Some(request.instructions.len() as u64),
                     session_reused: Some(handle.is_some()),
+                    physical_input_tokens,
+                    context_window: Some(self.context_limit.context_window()),
+                    context_warning: None,
                 },
                 input: Some(delta_text.to_owned()),
                 context: thread,
@@ -968,7 +1047,7 @@ impl crate::Backend for CodexTransport {
             let started = Instant::now();
             let mut schema = request.schema.clone();
             crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
-            let (value, usage, _) = bounded(
+            let (value, usage, physical_input_tokens, _) = bounded(
                 "ephemeral fork inference",
                 self.call_timeout(),
                 self.run_turn::<Value>(
@@ -984,7 +1063,7 @@ impl crate::Backend for CodexTransport {
             )
             .await?;
             Ok(crate::BackendResponse {
-                physical_input_tokens: None,
+                physical_input_tokens,
                 output: ModelOutput {
                     value,
                     usage,
@@ -995,6 +1074,9 @@ impl crate::Backend for CodexTransport {
                         cli_version,
                         instructions_bytes: Some(request.instructions.len() as u64),
                         session_reused: Some(true),
+                        physical_input_tokens,
+                        context_window: Some(self.context_limit.context_window()),
+                        context_warning: None,
                     },
                     input: None,
                     context: (),
@@ -1115,6 +1197,8 @@ mod tests {
             rx,
             "thread",
             "t",
+            "gpt-test",
+            None,
             Duration::from_secs(1),
             Duration::from_millis(5),
         )
@@ -1127,10 +1211,12 @@ mod tests {
     async fn completed_message_does_not_require_usage_notification() {
         for usage in [false, true] {
             let (_tx, rx) = event_channel(true, usage, true);
-            let (value, _, id) = CodexTransport::read_turn::<Value>(
+            let (value, _, measured, id) = CodexTransport::read_turn::<Value>(
                 rx,
                 "thread",
                 "t",
+                "gpt-test",
+                None,
                 Duration::from_millis(100),
                 Duration::from_millis(5),
             )
@@ -1138,6 +1224,7 @@ mod tests {
             .unwrap();
             assert_eq!(value["ok"], true);
             assert_eq!(id, "t");
+            assert_eq!(measured.is_some(), usage);
         }
     }
 
@@ -1149,6 +1236,8 @@ mod tests {
                 rx,
                 "thread",
                 "t",
+                "gpt-test",
+                None,
                 Duration::from_millis(15),
                 Duration::from_millis(5),
             )
@@ -1168,6 +1257,8 @@ mod tests {
                 rx,
                 "thread",
                 "t",
+                "gpt-test",
+                None,
                 Duration::from_millis(5),
                 Duration::from_millis(2)
             )
@@ -1188,6 +1279,8 @@ mod tests {
                 rx,
                 "thread",
                 "t",
+                "gpt-test",
+                None,
                 Duration::from_millis(20),
                 Duration::from_millis(5)
             )
@@ -1216,6 +1309,8 @@ mod tests {
             rx,
             "thread",
             "t",
+            "gpt-test",
+            None,
             Duration::from_secs(5),
             Duration::from_millis(5),
         )
@@ -1223,6 +1318,43 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, crate::Error::AppServer(_)));
         assert!(err.to_string().contains("badRequest"));
+    }
+
+    #[tokio::test]
+    async fn context_window_exceeded_notification_normalizes_to_context_limit_error() {
+        let (tx, rx) = event_channel(false, false, false);
+        tx.send(std::sync::Arc::new(json!({
+            "method": "error",
+            "params": {
+                "threadId": "thread",
+                "turnId": "t",
+                "willRetry": false,
+                "error": {
+                    "message": "context window exceeded",
+                    "codexErrorInfo": "contextWindowExceeded"
+                }
+            }
+        })))
+        .unwrap();
+        let err = CodexTransport::read_turn::<Value>(
+            rx,
+            "thread",
+            "t",
+            "gpt-6.1-sol",
+            Some(crate::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap()),
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::Error::ContextLimit(ref ctx)
+                if ctx.source == crate::ContextLimitSource::ProviderReported
+                    && ctx.backend == "codex-app-server"
+                    && ctx.model == "gpt-6.1-sol"
+                    && ctx.context_window == Some(450_000)
+        ));
     }
 
     #[tokio::test]
@@ -1245,6 +1377,8 @@ mod tests {
             rx,
             "thread",
             "t",
+            "gpt-test",
+            None,
             Duration::from_secs(5),
             Duration::from_millis(5),
         )
@@ -1276,10 +1410,12 @@ mod tests {
         ))
         .unwrap();
         tx.send(std::sync::Arc::new(json!({"method":"thread/tokenUsage/updated","params":{"turnId":"t","tokenUsage":{"last":{"inputTokens":10,"outputTokens":3}}}}))).unwrap();
-        let (value, _, id) = CodexTransport::read_turn::<Value>(
+        let (value, _, _, id) = CodexTransport::read_turn::<Value>(
             rx,
             "thread",
             "t",
+            "gpt-test",
+            None,
             Duration::from_millis(200),
             Duration::from_millis(5),
         )

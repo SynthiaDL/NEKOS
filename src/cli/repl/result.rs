@@ -7,11 +7,12 @@ use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::scenes::SceneFile;
 use nekos::components::turns::CompletedTurn;
-use nekos::orchestrator::DebugConfigInfo;
+use nekos::orchestrator::{ContextWarningNotice, DebugConfigInfo};
 use nekos_contracts::backend::BackendConversation;
 use nekos_contracts::persistence::{
     CheckedGenerationAttempt, ForkOrigin, GenerationStage, Scene, Session,
 };
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub(super) struct Execution {
@@ -93,6 +94,7 @@ pub(super) enum Event {
     Lanes {
         boundary: nekos_contracts::persistence::Boundary,
         lanes: Vec<BackendConversation>,
+        context_windows: BTreeMap<(String, String), u64>,
     },
     DebugOptions {
         options: Option<CheckedStoredOptions>,
@@ -134,4 +136,5 @@ pub(super) enum Event {
     },
     TurnCancelled,
     Turn(CompletedTurn),
+    ContextWarnings(Vec<ContextWarningNotice>),
 }

@@ -1113,3 +1113,88 @@ fn migrates_planning_v28_to_v29_initializes_hook_backoff() {
         serde_json::Value::Null
     );
 }
+
+#[test]
+fn version_eight_adds_context_audit_columns_to_generation_stages() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("v8.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_v6.sql"))
+        .unwrap();
+    db.execute_batch(
+        "ALTER TABLE generation_stages ADD COLUMN cli_version TEXT;
+         ALTER TABLE generation_stages ADD COLUMN instructions_bytes INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN session_reused INTEGER;",
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", 8).unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         INSERT INTO scenes(id,title,initial_time,context,created_at)
+           VALUES('scene','Morning','2026-10-01T08:00:00Z','shop floor',100);
+         INSERT INTO sessions(id,player_character,initial_time,scene_id)
+           VALUES('session','嘉祥','2026-10-01T08:00:00Z','scene');
+         INSERT INTO session_last_turns(session_id,last_turn_id) VALUES('session',NULL);
+         INSERT INTO generation_attempts(id,session_id,request_id,kind,status)
+           VALUES('attempt-1','session','req-1','turn','running');
+         INSERT INTO generation_stages(attempt_id,stage_index,stage,backend,model,input,output,usage_json,cli_version,instructions_bytes,session_reused)
+           VALUES('attempt-1',0,'writer','codex-app-server','gpt-6.1-sol','prompt','ok','{\"input_tokens\":100,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":20,\"visible_output_tokens\":20,\"reasoning_tokens\":0,\"total_tokens\":120}','codex-cli 0.171.0',1024,1);",
+    )
+    .unwrap();
+    drop(db);
+
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Legacy);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    apply(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value::<i32, _>(None, "user_version", |r| r.get(0))
+            .unwrap(),
+        VERSION
+    );
+    let historical: (Option<i64>, Option<i64>) = db
+        .query_row(
+            "SELECT physical_input_tokens, context_window
+             FROM generation_stages
+             WHERE attempt_id='attempt-1' AND stage_index=0",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(historical, (None, None));
+
+    db.execute(
+        "INSERT INTO generation_stages
+         (attempt_id,stage_index,stage,backend,model,input,output,usage_json,cli_version,instructions_bytes,session_reused,physical_input_tokens,context_window)
+         VALUES('attempt-1',1,'writer','codex-app-server','gpt-6.1-sol','prompt','ok','{\"input_tokens\":400000,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":20,\"visible_output_tokens\":20,\"reasoning_tokens\":0,\"total_tokens\":400020}','codex-cli 0.171.0',1024,1,400000,450000)",
+        [],
+    )
+    .unwrap();
+    let inserted: (Option<i64>, Option<i64>) = db
+        .query_row(
+            "SELECT physical_input_tokens, context_window
+             FROM generation_stages
+             WHERE attempt_id='attempt-1' AND stage_index=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(inserted, (Some(400_000), Some(450_000)));
+    assert!(
+        !db.prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+
+    let backups = backup_paths(directory.path());
+    assert_eq!(backups.len(), 1);
+    assert_eq!(check(&backups[0]).unwrap(), DatabaseState::Legacy);
+    drop(db);
+    apply(&path).unwrap();
+    assert_eq!(backup_paths(directory.path()).len(), 1);
+}

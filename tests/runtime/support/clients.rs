@@ -33,6 +33,7 @@ pub(crate) struct FakeWriter {
     pub(crate) writes: Arc<Mutex<Vec<String>>>,
     pub(crate) histories: Arc<Mutex<Vec<Vec<ModelContent>>>>,
     pub(crate) cache_mode: WriterCacheMode,
+    pub(crate) warning: Option<nekos_inference::ContextWarning>,
     pub(crate) ready: Option<Arc<Barrier>>,
 }
 
@@ -43,6 +44,7 @@ impl FakeWriter {
             writes: Arc::new(Mutex::new(Vec::new())),
             histories: Arc::new(Mutex::new(Vec::new())),
             cache_mode: WriterCacheMode::Explicit,
+            warning: None,
             ready: None,
         }
     }
@@ -119,6 +121,11 @@ impl StructuredClient for FakeWriter {
                     };
                     let value = serde_json::json!({"narrative":draft.narrative});
                     let mut output = output(value);
+                    if let Some(warning) = &self.warning {
+                        output.metrics.physical_input_tokens = Some(warning.physical_input_tokens);
+                        output.metrics.context_window = Some(warning.context_window);
+                        output.metrics.context_warning = Some(Box::new(warning.clone()));
+                    }
                     output.context = Some(response);
                     output
                 })
@@ -243,12 +250,14 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
             retain_attempt_thought_signatures: true,
             turn_reminder: None,
         }),
-        revision_writer: WritingConfig::new(nekos::components::writing::config::WritingConfigData {
-            instructions: "writer style".into(),
-            thinking_enabled: true,
-            retain_attempt_thought_signatures: true,
-            turn_reminder: None,
-        }),
+        revision_writer: WritingConfig::new(
+            nekos::components::writing::config::WritingConfigData {
+                instructions: "writer style".into(),
+                thinking_enabled: true,
+                retain_attempt_thought_signatures: true,
+                turn_reminder: None,
+            },
+        ),
         review: ReviewConfig::new(nekos::components::review::config::ReviewConfigData {
             repetition: nekos::components::review::repetition::RepetitionConfig {
                 enabled: false,
@@ -283,15 +292,13 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
                 instructions: "critic".into(),
                 task_instructions: String::new(),
                 history: nekos::components::context::HistorySelection::Full,
-                ephemeral_base_scope:
-                    nekos::components::review::config::EphemeralBaseScope::None,
+                ephemeral_base_scope: nekos::components::review::config::EphemeralBaseScope::None,
             },
             revision_continuity: nekos::components::review::config::SingleReviewConfig {
                 instructions: "critic".into(),
                 task_instructions: String::new(),
                 history: nekos::components::context::HistorySelection::Full,
-                ephemeral_base_scope:
-                    nekos::components::review::config::EphemeralBaseScope::None,
+                ephemeral_base_scope: nekos::components::review::config::EphemeralBaseScope::None,
             },
         }),
         ..baseline
@@ -343,4 +350,27 @@ pub(crate) fn bakery_scene() -> SceneFile {
     )
     .check()
     .unwrap()
+}
+
+pub(crate) fn rejected_context(input: &str, tokens: u64) -> InferenceError {
+    let mut output: ModelOutput<serde_json::Value> = output(serde_json::json!({}));
+    output.usage.input_tokens = tokens;
+    output.usage.total_tokens = tokens + output.usage.output_tokens;
+    output.metrics.physical_input_tokens = Some(tokens);
+    output.metrics.context_window = Some(100);
+    InferenceError::ContextLimit(Box::new(
+        nekos_inference::ContextLimitError::policy_threshold(
+            "fixture",
+            "review",
+            None,
+            tokens,
+            nekos_inference::ContextLimitPolicy::new(100, 0.8, 0.9).unwrap(),
+            Some(nekos_inference::RejectedStageUsage {
+                input: Some(input.into()),
+                output: "{}".into(),
+                usage: output.usage,
+                metrics: output.metrics,
+            }),
+        ),
+    ))
 }

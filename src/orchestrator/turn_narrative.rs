@@ -77,13 +77,6 @@ struct Drafted {
     session: WritingSession,
 }
 
-struct RevisionCheckInput<'a> {
-    round: usize,
-    original: &'a CheckedTurnDraft,
-    candidate: &'a CheckedTurnDraft,
-    state: &'a RevisionState,
-}
-
 struct RevisionCheckResults {
     verification: ReviewResult<VerificationResult, FeedbackChecked>,
     continuity: Assessment,
@@ -131,7 +124,9 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             .await?;
         let turn = scope.turn();
         (self.progress)(crate::orchestrator::TurnProgress::DraftGeneration);
-        let output = writing.draft(&turn, &session).await?;
+        let output = trace
+            .capture("writer_draft", writing.draft(&turn, &session).await)
+            .await?;
         trace
             .record_model_stage(
                 "writer_draft",
@@ -158,106 +153,105 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         trace: &mut AttemptTrace<'_>,
     ) -> Result<TurnNarrative> {
         let max_revision_rounds = self.workflow.max_revision_rounds;
-        let (final_result, response, revised, committed_history_prefix) =
-            if let Some(requirements) = audit.report.repair.take() {
-                let mut state = RevisionState::new(requirements);
-                let mut accepted = None;
-                let revision_writing = Writing {
-                    client: self.revision_client,
-                    config: self.revision_writer,
-                    storage: self.storage,
+        let (final_result, response, revised, committed_history_prefix) = if let Some(
+            requirements,
+        ) =
+            audit.report.repair.take()
+        {
+            let mut state = RevisionState::new(requirements);
+            let mut accepted = None;
+            let revision_writing = Writing {
+                client: self.revision_client,
+                config: self.revision_writer,
+                storage: self.storage,
+            };
+            for round in 1..=max_revision_rounds {
+                (self.progress)(crate::orchestrator::TurnProgress::Revision {
+                    round,
+                    max_rounds: max_revision_rounds,
+                });
+                let written = revision_writing
+                    .revise(
+                        &scope.writing(&world_context.writer_world_input),
+                        &RevisionInput {
+                            candidate: state.candidate(&draft.output.value),
+                            repair: &state.repair(),
+                        },
+                        &mut draft.session,
+                    )
+                    .await;
+                let diagnostic_name = if round == 1 {
+                    "writer_revision".into()
+                } else {
+                    format!("writer_revision_{round}")
                 };
-                for round in 1..=max_revision_rounds {
-                    (self.progress)(crate::orchestrator::TurnProgress::Revision {
-                        round,
-                        max_rounds: max_revision_rounds,
-                    });
-                    let written = revision_writing
-                        .revise(
-                            &scope.writing(&world_context.writer_world_input),
-                            &RevisionInput {
-                                candidate: state.candidate(&draft.output.value),
-                                repair: &state.repair(),
-                            },
-                            &mut draft.session,
-                        )
-                        .await?;
-                    let diagnostic_name = if round == 1 {
-                        "writer_revision".into()
-                    } else {
-                        format!("writer_revision_{round}")
-                    };
-                    trace
-                        .record_model_stage(
-                            &diagnostic_name,
-                            self.revision_client.backend_name(),
-                            self.revision_client.model_name(),
-                            &written.output,
-                        )
-                        .await?;
-                    log_writer_completion(
-                        "revision",
-                        scope.attempt_id,
-                        Some(round),
+                let written = trace.capture(&diagnostic_name, written).await?;
+                trace
+                    .record_model_stage(
+                        &diagnostic_name,
+                        self.revision_client.backend_name(),
+                        self.revision_client.model_name(),
                         &written.output,
-                    );
+                    )
+                    .await?;
+                log_writer_completion("revision", scope.attempt_id, Some(round), &written.output);
 
-                    let checks = self
-                        .check_revision(
-                            scope,
-                            &world_context,
-                            RevisionCheckInput {
-                                round,
-                                original: &draft.output.value,
-                                candidate: &written.output.value,
-                                state: &state,
-                            },
-                            trace,
-                        )
-                        .await?;
+                let checks = self
+                    .check_revision(
+                        scope,
+                        &world_context,
+                        round,
+                        auditing::RevisionCheckInput {
+                            original: &draft.output.value,
+                            candidate: &written.output.value,
+                            state: &state,
+                        },
+                        trace,
+                    )
+                    .await?;
 
-                    match state.assess(
-                        written.output.value,
-                        checks.verification,
-                        checks.continuity,
-                        &mut world_context,
-                    )? {
-                        RevisionDecision::Accepted(value) => {
-                            accepted = Some((value, written.response));
-                            break;
-                        }
-                        RevisionDecision::Rejected {
-                            source,
-                            review,
-                            candidate,
-                        } => {
-                            if round == max_revision_rounds {
-                                return Err(ComponentError::InvalidModelOutput(format!(
+                match state.assess(
+                    written.output.value,
+                    checks.verification,
+                    checks.continuity,
+                    &mut world_context,
+                )? {
+                    RevisionDecision::Accepted(value) => {
+                        accepted = Some((value, written.response));
+                        break;
+                    }
+                    RevisionDecision::Rejected {
+                        source,
+                        review,
+                        candidate,
+                    } => {
+                        if round == max_revision_rounds {
+                            return Err(ComponentError::InvalidModelOutput(format!(
                                     "{source} failed after {max_revision_rounds} revision rounds: {review}"
                                 ))
                                 .into());
-                            }
-                            state.retry(candidate, review);
                         }
+                        state.retry(candidate, review);
                     }
                 }
-                let (value, response) =
-                    accepted.expect("a passing verification sets the accepted revision");
-                (value, response, true, Vec::new())
-            } else {
-                let pre_turn_len = draft.session.history.len().saturating_sub(2);
-                let mut prefix = Vec::with_capacity(pre_turn_len + 1);
-                prefix.push(ModelContent::user_text(
-                    crate::components::context::context_cache_prefix(scope.context),
-                ));
-                prefix.extend_from_slice(&draft.session.history[..pre_turn_len]);
-                (
-                    audit.report.accept_unrevised(draft.output.value),
-                    draft.response,
-                    false,
-                    prefix,
-                )
-            };
+            }
+            let (value, response) =
+                accepted.expect("a passing verification sets the accepted revision");
+            (value, response, true, Vec::new())
+        } else {
+            let pre_turn_len = draft.session.history.len().saturating_sub(2);
+            let mut prefix = Vec::with_capacity(pre_turn_len + 1);
+            prefix.push(ModelContent::user_text(
+                crate::components::context::context_cache_prefix(scope.context),
+            ));
+            prefix.extend_from_slice(&draft.session.history[..pre_turn_len]);
+            (
+                audit.report.accept_unrevised(draft.output.value),
+                draft.response,
+                false,
+                prefix,
+            )
+        };
         let writer_model = draft.session.history_model;
         let expression_labels = audit
             .candidate_labels
@@ -281,19 +275,21 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         &self,
         scope: &NarrativeTurn<'_>,
         world_context: &ReviewWorldContext,
-        check: RevisionCheckInput<'_>,
+        round: usize,
+        check: auditing::RevisionCheckInput<'_>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<RevisionCheckResults> {
         let turn = scope.turn();
+        let mut verification_calls = Vec::new();
+        let mut continuity_calls = Vec::new();
         let (verification, continuity) = futures::join!(
             auditing::verify(
                 self.verification_client,
                 &self.review.verification,
                 &turn,
                 world_context,
-                check.original,
-                check.candidate,
-                check.state,
+                &check,
+                &mut verification_calls,
             ),
             auditing::check_revision_continuity(
                 self.revision_continuity_client,
@@ -301,13 +297,30 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 &turn,
                 world_context,
                 check.candidate,
+                &mut continuity_calls,
             )
         );
-        let verification_stage = if check.round == 1 {
+        let verification_stage = if round == 1 {
             "verification".into()
         } else {
-            format!("verification_{}", check.round)
+            format!("verification_{round}")
         };
+        let verification = trace
+            .review_result(
+                &verification_stage,
+                self.verification_client,
+                &verification_calls,
+                verification,
+            )
+            .await;
+        let continuity = trace
+            .review_result(
+                &format!("revision_continuity_{round}"),
+                self.revision_continuity_client,
+                &continuity_calls,
+                continuity,
+            )
+            .await;
         if let Ok(output) = &verification {
             trace
                 .record_model_stage(
@@ -321,7 +334,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         if let Ok(output) = &continuity {
             trace
                 .record_model_stage(
-                    &format!("revision_continuity_{}", check.round),
+                    &format!("revision_continuity_{round}"),
                     self.revision_continuity_client.backend_name(),
                     self.revision_continuity_client.model_name(),
                     output,

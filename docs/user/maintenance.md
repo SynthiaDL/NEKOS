@@ -70,4 +70,6 @@ cargo run -p nekos-storage-migrate -- apply --database ./.nekos/nekos_v3.sqlite3
 | 提示 `disabled backend must only specify enabled = false` | 禁用某个后端时保留了多余字段 | 删掉或注释掉该段下除 `enabled = false` 之外的所有键 |
 | 提示当前会话已被另一个进程占用 | 已有另一个 NEKOS 窗口选中了同一个存档 | 关闭另一个窗口，或在当前窗口切换其他存档 / `:fork` 新分支 |
 | 提示数据库版本不匹配 | 程序升级后存档仍是旧布局 | 停止所有 NEKOS 进程，按上文第 2 节运行 `nekos-storage-migrate apply` |
-| 回合中途超时或网络报错 | 上游服务波动、CLI 后端超过 `turn_timeout_seconds` 或创意规划超过 `timeout_seconds` | 存档不受影响；输入 `:retry` 重试。若使用 CLI 后端可按需调大 [runtime.toml](../../runtime.toml) 对应后端的 `turn_timeout_seconds`（HTTP 后端无此项）；若超时在创意规划阶段可调整 `planning.toml` 对应段的 `timeout_seconds` |
+| 回合中途超时或网络报错 | 上游服务波动、CLI 后端超过 `turn_timeout_seconds` 或创意规划超过 `timeout_seconds` | 存档不受影响；输入 `:retry` 重试。若使用 CLI 后端可按需调大 [runtime.toml](../../runtime.toml) 对应后端的 `turn_timeout_seconds`（HTTP 后端无此项）；若超时在创意规划阶段可调整 [planning.toml](../../planning.toml) 对应段的 `timeout_seconds` |
+| 启动时提示模型缺少上下文窗口或比例配置不合法 | 启用后端未声明全部启用槽位所用模型的上下文上限，或告警比例未严格小于错误比例 | 在 [runtime.toml](../../runtime.toml) 对应后端下补齐缺失模型的上下文窗口大小，并确保 `0 < 告警比例 < 错误比例 <= 1` |
+| 回合出现上下文告警，或因上下文超限被拦截 | 长会话累积历史或全量审校单步输入接近/达到配置上限 | 存档未受损；运行 `:debug lanes` 与 `:debug attempt` 查看具体占用最高的阶段，可按需在 [runtime.toml](../../runtime.toml) 换用更大上下文窗口的模型、在 [review.toml](../../review.toml) 或 [options.toml](../../options.toml) 收窄历史窗口，或使用 `:fork` 开启新分支 |
