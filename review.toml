@@ -68,7 +68,7 @@ replay_window = 16
 [[expression_tasks]]
 id = "argon_expression"
 enabled = true
-writer_model = "gemini-4-argon-low"
+writer_model = "gemini-4-neon-low"
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/expression-task.md"]
 ruleset_file = "prompts/review/argon-expression-rules.json"
 [expression_tasks.context]

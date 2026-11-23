@@ -22,7 +22,7 @@ bind_address = "none"
 max_attempts = 3
 context_warn_ratio = 0.80
 context_error_ratio = 0.90
-model_context_windows = { "gemini-4-argon-low" = 512000, "gemini-2.5-pro" = 1048576 }
+model_context_windows = { "gemini-4-neon-low" = 512000, "gemini-2.5-pro" = 1048576 }
 "#,
     )
     .unwrap()
@@ -687,7 +687,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 fn complete_configuration_is_required_and_credentials_are_not_defaults() {
     let runtime_fixture = RuntimeFixture::new();
     let source = include_str!("../runtime.toml").replace("\r\n", "\n");
-    let without_model = source.replacen("model = \"gemini-4-argon-low\"\n", "", 1);
+    let without_model = source.replacen("model = \"gemini-4-neon-low\"\n", "", 1);
     assert_ne!(without_model, source);
     assert!(runtime_fixture.parse(&without_model).is_err());
     assert!(
@@ -1304,7 +1304,7 @@ fn expression_ruleset_selection_is_explicit_and_disabled_policies_are_still_vali
             .unwrap_err();
         assert!(error.to_string().contains("missing-ruleset.toml"));
     }
-    let no_binding = source.replacen("writer_model = \"gemini-4-argon-low\"", "", 1);
+    let no_binding = source.replacen("writer_model = \"gemini-4-neon-low\"", "", 1);
     assert!(ReviewConfigFile::parse(&no_binding).is_err());
 }
 
@@ -2318,7 +2318,7 @@ fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_c
         file["llm_backends"]["antigravity"]["model_context_windows"]
             .as_table_mut()
             .unwrap()
-            .remove("gemini-4-argon-low");
+            .remove("gemini-4-neon-low");
         let parsed = runtime_fixture
             .parse(&toml::to_string(&file).unwrap())
             .unwrap();
@@ -2328,7 +2328,7 @@ fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_c
             .expect("missing active model window must fail");
         let diagnostic = format!("{:#}", anyhow::Error::new(err));
         assert!(
-            diagnostic.contains("gemini-4-argon-low"),
+            diagnostic.contains("gemini-4-neon-low"),
             "diagnostic should name missing model: {diagnostic}"
         );
         assert!(

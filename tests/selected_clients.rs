@@ -23,7 +23,7 @@ max_attempts = 1
 proxy = "none"
 context_warn_ratio = 0.80
 context_error_ratio = 0.90
-model_context_windows = { "gemini-4-argon-low" = 512000 }
+model_context_windows = { "gemini-4-neon-low" = 512000 }
 "#,
     )
     .unwrap();

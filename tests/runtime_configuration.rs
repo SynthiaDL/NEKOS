@@ -18,7 +18,7 @@ use strum::VariantArray;
 struct UncalledClient;
 impl StructuredClient for UncalledClient {
     fn model_name(&self) -> &'static str {
-        "gemini-4-argon-low"
+        "gemini-4-neon-low"
     }
     fn backend_name(&self) -> &'static str {
         "fixture"

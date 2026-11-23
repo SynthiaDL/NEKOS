@@ -32,7 +32,7 @@ init_timeout_seconds = 20
 turn_timeout_seconds = 90
 context_warn_ratio = 0.90
 context_error_ratio = 0.95
-model_context_windows = { "gemini-4-argon-low" = 512000, "gemini-4-hydrogen-low" = 512000, "gemini-3.8-flash-low" = 256000 }
+model_context_windows = { "gemini-4-neon-low" = 512000, "gemini-4-hydrogen-low" = 512000, "gemini-3.8-flash-low" = 256000 }
 
 [llm_backends.codex_app_server]
 enabled = true
@@ -92,13 +92,13 @@ enabled = false
 
 [draft]
 backend = "antigravity"
-model = "gemini-4-argon-low"
+model = "gemini-4-neon-low"
 reasoning_effort = "low"
 thinking = "backend"
 
 [revision]
 backend = "antigravity"
-model = "gemini-4-argon-low"
+model = "gemini-4-neon-low"
 reasoning_effort = "low"
 thinking = "backend"
 
@@ -200,7 +200,7 @@ thinking = "enabled"
 
 [planning.comedy]
 backend = "antigravity"
-model = "gemini-4-argon-low"
+model = "gemini-4-neon-low"
 reasoning_effort = "low"
 thinking = "backend"
 
@@ -218,7 +218,7 @@ thinking = "backend"
 
 [planning.comedy_revision]
 backend = "antigravity"
-model = "gemini-4-argon-low"
+model = "gemini-4-neon-low"
 reasoning_effort = "low"
 thinking = "backend"
 
@@ -230,13 +230,13 @@ thinking = "enabled"
 
 [planning.reactive_comedy]
 backend = "antigravity"
-model = "gemini-4-argon-low"
+model = "gemini-4-neon-low"
 reasoning_effort = "low"
 thinking = "backend"
 
 [planning.comedy_escalation]
 backend = "antigravity"
-model = "gemini-4-argon-low"
+model = "gemini-4-neon-low"
 reasoning_effort = "low"
 thinking = "backend"
 
@@ -248,13 +248,13 @@ thinking = "enabled"
 
 [planning.environment_design]
 backend = "antigravity"
-model = "gemini-4-argon-low"
+model = "gemini-4-neon-low"
 reasoning_effort = "low"
 thinking = "backend"
 
 [planning.wish_generation]
 backend = "antigravity"
-model = "gemini-4-argon-low"
+model = "gemini-4-neon-low"
 reasoning_effort = "low"
 thinking = "backend"
 
