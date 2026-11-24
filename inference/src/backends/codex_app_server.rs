@@ -43,7 +43,7 @@ async fn bounded<T>(
         Error::RequestTimeout(format!("{label} after {} ms", limit.as_millis()))
     })?
 }
-const ZERO_TOOL_POLICY_VERSION: &str = "zero-tools-v5-no-bundled-skills";
+const ZERO_TOOL_POLICY_VERSION: &str = "zero-tools-v6-resume-zero-tools";
 
 fn zero_tool_config() -> Value {
     json!({
@@ -74,6 +74,34 @@ fn zero_tool_config() -> Value {
             "tool_suggest": false
         }
     })
+}
+
+fn push_zero_tool_cli_overrides(prefix: &str, value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) if map.is_empty() => out.push(format!("{prefix}={{}}")),
+        Value::Object(map) => {
+            for (key, nested) in map {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                push_zero_tool_cli_overrides(&path, nested, out);
+            }
+        }
+        Value::Bool(flag) => out.push(format!("{prefix}={flag}")),
+        Value::String(text) => out.push(format!(
+            "{prefix}={}",
+            serde_json::to_string(text).expect("string serializes")
+        )),
+        other => unreachable!("unsupported zero-tool config override value: {other}"),
+    }
+}
+
+fn zero_tool_cli_overrides() -> Vec<String> {
+    let mut overrides = Vec::new();
+    push_zero_tool_cli_overrides("", &zero_tool_config(), &mut overrides);
+    overrides
 }
 
 /// The reader closes the table on EOF, including for concurrent registrations.
@@ -330,19 +358,16 @@ impl Rpc {
 fn configure_app_server(command: &mut Command) {
     command
         .arg("app-server")
-        // This is a dedicated inference process. Do not let user-level Codex
-        // configuration expose MCP servers or connected apps before a NEKOS
-        // thread applies its own zero-tool configuration.
+        // This is a dedicated inference process. Apply the full zero-tool
+        // policy before initialize so neither startup refreshes nor
+        // cross-process thread/resume can fall back to default Codex tools,
+        // skills, or environment context.
         .arg("-c")
-        .arg("mcp_servers={}")
-        .arg("-c")
-        .arg("cli_auth_credentials_store=\"file\"")
-        .arg("-c")
-        .arg("apps._default.enabled=false")
-        // Disable installation before initialize; thread overrides arrive too late
-        // to prevent concurrent refreshes of the shared system-skills cache.
-        .arg("-c")
-        .arg("skills.bundled.enabled=false")
+        .arg("cli_auth_credentials_store=\"file\"");
+    for entry in zero_tool_cli_overrides() {
+        command.arg("-c").arg(entry);
+    }
+    command
         .arg("--listen")
         .arg("stdio://")
         .stdin(Stdio::piped())
@@ -551,7 +576,15 @@ impl CodexTransport {
         self.rpc
             .request(
                 "thread/resume",
-                json!({"threadId":id}),
+                json!({
+                    "threadId": id,
+                    "excludeTurns": true,
+                    "model": self.model,
+                    "cwd": self.cwd,
+                    "approvalPolicy": "never",
+                    "sandbox": "danger-full-access",
+                    "config": zero_tool_config()
+                }),
                 Some((&self.model, self.context_limit)),
             )
             .await
@@ -1505,10 +1538,13 @@ mod tests {
         .unwrap();
         let command = app_server_command(&environment).unwrap();
         let args: Vec<_> = command.as_std().get_args().collect();
-        assert!(
-            args.windows(2)
-                .any(|pair| { pair[0] == "-c" && pair[1] == "skills.bundled.enabled=false" })
-        );
+        for expected in super::zero_tool_cli_overrides() {
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair[0] == "-c" && pair[1] == expected.as_str()),
+                "missing -c {expected} in app-server startup args"
+            );
+        }
     }
 
     #[test]

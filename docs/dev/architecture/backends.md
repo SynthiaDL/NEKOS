@@ -37,7 +37,7 @@
 
 具体超时常量、错误变体与实现细节以 [inference/src/backends/](../../../inference/src/backends) 为准，这里仅记录影响运维与排障的特有边界：
 
-- **Codex app-server**：专属 `CODEX_HOME`（文件凭据存储），启动参数与 thread 配置均显式禁用 `skills.bundled` 防止多进程并发刷新系统技能缓存；`read_turn` 监听当前 `turnId` 的 `"error"` 通知，对不可恢复或长退避错误（限流、配额、鉴权、上下文超限等）立即失败。每个进程按请求 ID 定向投递响应，服务端请求单独处理。发送 `turn/start` 前先订阅通知，保留提前到达的正文、usage 与完成事件；订阅积压与管道关闭分别报告。开始请求可能已发出时，即使调用方离开，短命任务也会等待有时限的回复，拿到 turn ID 后向原进程发送中断。
+- **Codex app-server**：专属 `CODEX_HOME`（文件凭据存储），进程启动 `-c` 覆盖项与全部线程生命周期 RPC（`thread/start`、`thread/resume`、`thread/fork`）均施加完整零工具配置（含禁用 `skills.bundled` 与默认工具/技能/环境指令，防止多进程并发刷新系统技能缓存以及跨进程 `thread/resume` 回退到默认工具并破坏前缀缓存；`thread/resume` 同时传 `excludeTurns: true`）；`read_turn` 监听当前 `turnId` 的 `"error"` 通知，对不可恢复或长退避错误（限流、配额、鉴权、上下文超限等）立即失败。每个进程按请求 ID 定向投递响应，服务端请求单独处理。发送 `turn/start` 前先订阅通知，保留提前到达的正文、usage 与完成事件；订阅积压与管道关闭分别报告。开始请求可能已发出时，即使调用方离开，短命任务也会等待有时限的回复，拿到 turn ID 后向原进程发送中断。
 - **Claude Code**：基于 `stream-json` 与 `StructuredOutput`，空工具且严格 MCP；仅支持专属 profile 内的本机 `claude.ai` 登录。缺失会话诊断严格匹配精确错误文本，避免误把其他 `"not found"` 当会话丢失；计量只取当次 `result.usage`，不重复累计跨会话统计。
 - **Antigravity**：基于 `stream-json` 与精简 Agent（仅保留结构化返回工具 `finish`，禁用业务工具/subagent/MCP）；校验前仅剥离上游泄漏的顶层 `toolAction`/`toolSummary`（若 schema 未显式声明）；上下文超过内联阈值时自动转文件承载；支持空闲期对缺失/失效的 `writer_draft` 历史会话做轻量 ACK 预热；计费用量按 step 去重累加，单步上下文占用取各 step 峰值。
 - **HTTP 后端（Gemini / OpenAI / OpenRouter / DeepSeek）**：统一禁用环境代理与系统 CA，按后端显式声明直连或代理 URL 并使用内置根证书与完整 TLS 校验；超时不自动重试，其他可重试错误受各后端独立 `max_attempts` 限制；OpenRouter 按功能固定 provider，不自动回退。

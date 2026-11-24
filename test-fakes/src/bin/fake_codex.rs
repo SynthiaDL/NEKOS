@@ -112,6 +112,8 @@ fn main() {
                 json!({"thread": {"id": format!("thread-{next_thread}")}})
             }
             "thread/fork" => {
+                assert_zero_tool_config(&params);
+                assert_eq!(params.get("excludeTurns"), Some(&json!(true)));
                 let thread = params["threadId"].as_str().unwrap();
                 let exists = thread
                     .strip_prefix("thread-")
@@ -127,6 +129,10 @@ fn main() {
                 json!({"thread":{"id": format!("thread-{next_thread}")}})
             }
             "thread/resume" => {
+                assert_zero_tool_config(&params);
+                assert_eq!(params.get("excludeTurns"), Some(&json!(true)));
+                assert!(params.get("model").and_then(Value::as_str).is_some());
+                assert!(params.get("cwd").and_then(Value::as_str).is_some());
                 json!({"thread": {"id": params.get("threadId").cloned().unwrap_or(Value::Null)}})
             }
             "turn/start" => {
@@ -239,21 +245,21 @@ fn main() {
     }
 }
 
-fn assert_zero_tool_thread(params: &Value) {
+fn assert_zero_tool_config(params: &Value) {
     assert_eq!(params.get("approvalPolicy"), Some(&json!("never")));
     assert_eq!(params.get("sandbox"), Some(&json!("danger-full-access")));
-    for field in [
-        "dynamicTools",
-        "environments",
-        "selectedCapabilityRoots",
-        "runtimeWorkspaceRoots",
-    ] {
-        assert_eq!(params.get(field), Some(&json!([])), "{field} must be empty");
-    }
     for path in [
+        "/config/include_collaboration_mode_instructions",
+        "/config/include_permissions_instructions",
+        "/config/include_environment_context",
+        "/config/include_apps_instructions",
         "/config/tools/view_image",
         "/config/agents/enabled",
         "/config/apps/_default/enabled",
+        "/config/skills/bundled/enabled",
+        "/config/skills/include_instructions",
+        "/config/orchestrator_skills/enabled",
+        "/config/orchestrator_skills/include_instructions",
     ] {
         assert_eq!(
             params.pointer(path),
@@ -285,6 +291,18 @@ fn assert_zero_tool_thread(params: &Value) {
             Some(&json!(false)),
             "feature {feature} must be disabled"
         );
+    }
+}
+
+fn assert_zero_tool_thread(params: &Value) {
+    assert_zero_tool_config(params);
+    for field in [
+        "dynamicTools",
+        "environments",
+        "selectedCapabilityRoots",
+        "runtimeWorkspaceRoots",
+    ] {
+        assert_eq!(params.get(field), Some(&json!([])), "{field} must be empty");
     }
 }
 
