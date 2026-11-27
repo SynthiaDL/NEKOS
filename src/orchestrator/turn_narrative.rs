@@ -53,6 +53,7 @@ impl<'a> NarrativeTurn<'a> {
 }
 
 pub(super) struct TurnNarrativePipeline<'a, W, R> {
+    pub(super) history: &'a [nekos_inference::types::ModelContent],
     pub(super) storage: &'a Storage,
     pub(super) draft_client: &'a W,
     pub(super) revision_client: &'a W,
@@ -117,11 +118,9 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         let writing = Writing {
             client: self.draft_client,
             config: self.writer,
-            storage: self.storage,
+            history: self.history,
         };
-        let mut session = writing
-            .prepare(&scope.writing(&world_context.writer_world_input))
-            .await?;
+        let mut session = writing.prepare(&scope.writing(&world_context.writer_world_input));
         let turn = scope.turn();
         (self.progress)(crate::orchestrator::TurnProgress::DraftGeneration);
         let output = trace
@@ -163,7 +162,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             let revision_writing = Writing {
                 client: self.revision_client,
                 config: self.revision_writer,
-                storage: self.storage,
+                history: self.history,
             };
             for round in 1..=max_revision_rounds {
                 (self.progress)(crate::orchestrator::TurnProgress::Revision {

@@ -23,6 +23,11 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
     )
     .unwrap();
 
+    let before = runtime.session_snapshot(&session.id).await.unwrap();
+    assert!(Arc::ptr_eq(
+        &before.story,
+        &runtime.session_snapshot(&session.id).await.unwrap().story
+    ));
     let first = runtime
         .run_turn(&session.id, "嘉祥：我回来了。", "request-1")
         .await
@@ -33,6 +38,11 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
         .unwrap();
     let context = load_context(&storage, &session.id).await.unwrap();
 
+    let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
+    assert!(before.story.transcript.is_empty());
+    assert_eq!(snapshot.story.transcript, context.transcript);
+    assert_eq!(snapshot.story.current_time, context.current_time);
+    assert_eq!(snapshot.story.session, context.session);
     assert_eq!(first.end_time, "2026-09-03T12:01:00+09:00");
     assert_eq!(second.end_time, "2026-09-03T12:02:00+09:00");
     assert_eq!(context.transcript.len(), 2);

@@ -1,8 +1,8 @@
 //! Local scene discovery, Markdown export formatting and file effects.
 use anyhow::Context as _;
 use nekos::Result;
+use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
-use nekos::components::context::persistence as context_storage;
 use nekos::components::scenes::SceneFile;
 use std::{
     io::Write,
@@ -10,13 +10,12 @@ use std::{
 };
 
 pub(super) async fn export_session(
-    storage: &nekos_storage::Storage,
-    session_id: &str,
+    context: &StoryContext,
     path: &Path,
     force: bool,
 ) -> Result<usize> {
-    let transcript = context_storage::transcript(storage, session_id).await?;
-    let markdown = export_markdown(session_id, &transcript)?;
+    let transcript = &context.transcript;
+    let markdown = export_markdown(&context.session.id, transcript)?;
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || -> Result<()> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

@@ -752,7 +752,7 @@ fn time_jump_discards_old_opportunity_but_settles_prose_then_resumes() {
         2
     );
 
-    let mut context = planner.context.clone();
+    let mut context = planner.context().clone();
     let mut fresh = context.transcript.last().unwrap().clone();
     fresh.turn.id = "turn-4".into();
     fresh.turn.parent_turn_id = Some("turn-3".into());

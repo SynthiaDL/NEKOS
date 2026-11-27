@@ -329,9 +329,15 @@ async fn export_includes_branch_ancestors_and_supports_force() {
     let nested_output = directory.path().join("subdir/nested/猫娘 session.md");
     // Auto-create parent directory and succeed
     assert_eq!(
-        export_session(&storage, &branch.id, &nested_output, false)
-            .await
-            .unwrap(),
+        export_session(
+            &context_storage::load_context(&storage, &branch.id)
+                .await
+                .unwrap(),
+            &nested_output,
+            false
+        )
+        .await
+        .unwrap(),
         2
     );
     let text = std::fs::read_to_string(&nested_output).unwrap();
@@ -344,15 +350,27 @@ async fn export_includes_branch_ancestors_and_supports_force() {
 
     // Overwrite without force fails
     assert!(
-        export_session(&storage, &branch.id, &nested_output, false)
-            .await
-            .is_err()
+        export_session(
+            &context_storage::load_context(&storage, &branch.id)
+                .await
+                .unwrap(),
+            &nested_output,
+            false
+        )
+        .await
+        .is_err()
     );
     // Overwrite with force succeeds
     assert_eq!(
-        export_session(&storage, &branch.id, &nested_output, true)
-            .await
-            .unwrap(),
+        export_session(
+            &context_storage::load_context(&storage, &branch.id)
+                .await
+                .unwrap(),
+            &nested_output,
+            true
+        )
+        .await
+        .unwrap(),
         2
     );
 }
@@ -370,9 +388,15 @@ async fn export_handles_empty_session_and_missing_session() {
         .unwrap();
     let empty_output = directory.path().join("empty.md");
     assert_eq!(
-        export_session(&storage, &empty.id, &empty_output, false)
-            .await
-            .unwrap(),
+        export_session(
+            &context_storage::load_context(&storage, &empty.id)
+                .await
+                .unwrap(),
+            &empty_output,
+            false
+        )
+        .await
+        .unwrap(),
         0
     );
     assert!(
@@ -382,7 +406,7 @@ async fn export_handles_empty_session_and_missing_session() {
     );
     let missing_output = directory.path().join("missing.md");
     assert!(
-        export_session(&storage, "missing", &missing_output, false)
+        context_storage::load_context(&storage, "missing")
             .await
             .is_err()
     );

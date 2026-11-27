@@ -8,15 +8,24 @@ use nekos_contracts::persistence::{ArchivedTurn, CommitBatch, Document};
 use nekos_storage::Storage;
 
 pub async fn commit_turn(storage: &Storage, pending: PendingTurn) -> Result<CompletedTurn> {
-    commit_turn_with_documents(storage, pending, vec![]).await
+    Ok(persist_turn(storage, pending, vec![]).await?.0)
 }
 
 /// Workflows add arbitrary component state to the same atomic gameplay commit.
 pub async fn commit_turn_with_documents(
     storage: &Storage,
     pending: PendingTurn,
-    mut documents: Vec<Document>,
+    documents: Vec<Document>,
 ) -> Result<CompletedTurn> {
+    Ok(persist_turn(storage, pending, documents).await?.0)
+}
+
+/// Return the inserted metadata only when this call actually advanced the head.
+pub(crate) async fn persist_turn(
+    storage: &Storage,
+    pending: PendingTurn,
+    mut documents: Vec<Document>,
+) -> Result<(CompletedTurn, Option<ArchivedTurn>)> {
     let super::prepared::PreparedTurnParts {
         world_snapshot,
         end_time,
@@ -43,7 +52,19 @@ pub async fn commit_turn_with_documents(
             documents,
         })
         .await?;
-    completed_turn(storage, receipt.turn).await
+    if receipt.inserted {
+        Ok((
+            CompletedTurn {
+                turn_id: receipt.turn.id.clone(),
+                request_id: receipt.turn.request_id.clone(),
+                narrative: result.narrative.clone(),
+                end_time: receipt.turn.end_time.clone(),
+            },
+            Some(receipt.turn),
+        ))
+    } else {
+        Ok((completed_turn(storage, receipt.turn).await?, None))
+    }
 }
 
 async fn completed_turn(storage: &Storage, turn: ArchivedTurn) -> Result<CompletedTurn> {

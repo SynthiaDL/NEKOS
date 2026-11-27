@@ -10,6 +10,8 @@ pub use assembly::{AssemblyChecked, OrchestratorAssembly};
 pub(crate) use assembly::{ExpressionClientPolicy, check_component_bindings};
 use nekos_storage::Error as StorageError;
 mod clients;
+mod session_cache;
+pub use session_cache::SessionSnapshot;
 mod planning;
 mod prewarm;
 pub use clients::Clients;
@@ -97,6 +99,7 @@ pub struct Orchestrator<W, R, P> {
     revision_writer: CheckedWritingConfig,
     review: CheckedReviewConfig,
     options: CheckedOptionsConfig,
+    session_cache: session_cache::SessionStorageCache,
     prewarm: prewarm::PrewarmCoordinator,
 }
 
@@ -166,6 +169,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             revision_writer,
             review,
             options,
+            session_cache: Default::default(),
             prewarm: prewarm::PrewarmCoordinator::default(),
         }
     }
@@ -249,14 +253,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     context_warnings: Vec::new(),
                 });
             }
-            let initial_context = context_storage::load_context(&self.storage, session_id).await?;
-            if self.planner_enabled() {
-                planning_storage::planning_state(
-                    &self.storage,
-                    &initial_context.session.boundary(),
-                )
-                .await?;
-            }
+            let snapshot = self.session_snapshot(session_id).await?;
+            let initial_context = snapshot.story.clone();
             let attempt_id = Uuid::now_v7().to_string();
             let start_attempt = || self.storage.start_attempt(CheckedGenerationAttempt::running(
                 attempt_id.clone(), session_id.to_owned(), request_id.to_owned(),
@@ -310,7 +308,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let (ready_wish, wish_lifecycle) = self.prewarm.take_wish(&context, &root_session_id)
                 .map(|(wish, lifecycle)| (Some(wish), lifecycle)).unwrap_or_default();
             let model_future = Box::pin(self.generate_turn_models(
-                &context,
+                &snapshot,
                 input,
                 request_id,
                 &root_session_id,
@@ -334,6 +332,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
             let result = match model_result {
                 Ok(artifacts) => {
+                    drop(snapshot);
                     progress(TurnProgress::Committing);
                     self.commit_turn_artifacts(
                         context,
@@ -485,19 +484,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let client = self.clients.options.as_deref().ok_or_else(|| {
             ConfigError::InvalidConfiguration("enabled options requires its own client".into())
         })?;
-        let initial_context = context_storage::load_context(&self.storage, session_id).await?;
+        let snapshot = self.session_snapshot(session_id).await?;
+        let initial_context = &snapshot.story;
         initial_context.require_player()?;
-        let planning_state = if self.planner_enabled() {
-            Some(
-                planning_storage::planning_state(
-                    &self.storage,
-                    &initial_context.session.boundary(),
-                )
-                .await?,
-            )
-        } else {
-            None
-        };
+        let planning_state = &snapshot.planning;
         if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
             return Err(StorageError::ConcurrentTurnConflict.into());
         }
@@ -669,14 +659,16 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             attempt_id.to_owned(),
             option_set,
         )?;
-        options_storage::save_options(&self.storage, &boundary, &stored).await?;
+        self.session_cache
+            .save_options(&self.storage, &boundary, &stored)
+            .await?;
         Ok(stored)
     }
 
     #[allow(clippy::too_many_arguments)]
     async fn generate_turn_models(
         &self,
-        context: &StoryContext,
+        snapshot: &SessionSnapshot,
         input: &str,
         request_id: &str,
         root_session_id: &str,
@@ -686,13 +678,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         trace: &mut AttemptTrace<'_>,
     ) -> Result<GeneratedTurnArtifacts> {
         let planning = PlanningPipeline {
+            state: snapshot.planning.as_deref(),
             storage: &self.storage,
             config: self.planner.as_ref(),
             clients: &self.clients.planning,
             progress,
         };
         let (context, plan) = Box::pin(planning.plan_world(
-            context.clone(),
+            snapshot.story.clone(),
             input,
             root_session_id,
             trace,
@@ -701,6 +694,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         ))
         .await?;
         let narrative = TurnNarrativePipeline {
+            history: &snapshot.writer_history,
             storage: &self.storage,
             draft_client: &self.clients.draft,
             revision_client: &self.clients.revision,
@@ -750,7 +744,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
     async fn commit_turn_artifacts(
         &self,
-        context: StoryContext,
+        context: std::sync::Arc<StoryContext>,
         input: &str,
         request_id: &str,
         attempt_id: &str,
@@ -759,26 +753,33 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     ) -> Result<CommittedTurnOutcome> {
         let pending_turn_id = Uuid::now_v7().to_string();
         let turn_sequence = context.next_turn_sequence();
+        let next_planning = artifacts.plan.as_ref().map(|plan| plan.state().clone());
         let prepared =
             crate::components::turns::PreparedTurn::new(&context, artifacts.draft, artifacts.plan)?;
         let committed_writer_response = artifacts.response.without_thought_signatures();
         let (usage, context_warnings) = trace.into_parts();
-        let completed = turn_storage::commit_turn(
-            &self.storage,
-            PendingTurn {
-                content: prepared,
-                expected: context.session.boundary(),
-                turn_id: pending_turn_id.clone(),
-                request_id: request_id.to_owned(),
-                turn_sequence,
-                user_input: input.to_owned(),
-                usage,
-                attempt_id: attempt_id.to_owned(),
-                writer_model: artifacts.writer_model,
-                writer_response: committed_writer_response.clone(),
-            },
-        )
-        .await?;
+        let pending = PendingTurn {
+            content: prepared,
+            expected: context.session.boundary(),
+            turn_id: pending_turn_id.clone(),
+            request_id: request_id.to_owned(),
+            turn_sequence,
+            user_input: input.to_owned(),
+            usage,
+            attempt_id: attempt_id.to_owned(),
+            writer_model: artifacts.writer_model,
+            writer_response: committed_writer_response.clone(),
+        };
+        drop(context);
+        let completed = self
+            .session_cache
+            .commit(
+                &self.storage,
+                pending,
+                next_planning,
+                self.clients.draft.model_name(),
+            )
+            .await?;
         if completed.turn_id == pending_turn_id {
             for cache in artifacts.expression_labels {
                 if let Err(error) = expression_storage::save(

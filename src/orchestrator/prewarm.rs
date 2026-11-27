@@ -3,9 +3,7 @@ use super::{Orchestrator, trace::AttemptTrace};
 use crate::Result;
 use crate::components::planning::drama::wish::ReadyWish;
 use crate::components::planning::prepared::{OutputOrigin, PlanningCallExecutor, PreparedOutput};
-use crate::components::planning::{
-    PlanningRequest, PlanningTask, WorldPlanningSession, persistence as planning_storage,
-};
+use crate::components::planning::{PlanningRequest, PlanningTask, WorldPlanningSession};
 use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use nekos_contracts::persistence::{AttemptKind, CheckedGenerationAttempt};
 use nekos_inference::types::StructuredClient;
@@ -475,9 +473,8 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             return Ok(None);
         };
         let ticket = self.prewarm.lock().recognition.reserve();
-        let context =
-            crate::components::context::persistence::load_context(&self.storage, session_id)
-                .await?;
+        let snapshot = self.session_snapshot(session_id).await?;
+        let context = snapshot.story.clone();
         let boundary = context.session.boundary();
         if !self.prewarm.lock().recognition.prepare(ticket, &boundary) {
             return Ok(None);
@@ -488,7 +485,11 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let root = self.storage.root_session_id(session_id).await?;
         let seed = context.session.branch_sampling_key(&root);
         let planner = WorldPlanningSession::new(
-            planning_storage::planning_state(&self.storage, &boundary).await?,
+            snapshot
+                .planning
+                .as_deref()
+                .expect("enabled planner has loaded state")
+                .clone(),
             config,
             context,
             String::new(),
@@ -639,9 +640,8 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             ReviewBaseClientRef, review_base_prewarm_targets,
         };
         let ticket = self.prewarm.lock().review.reserve();
-        let context =
-            crate::components::context::persistence::load_context(&self.storage, session_id)
-                .await?;
+        let snapshot = self.session_snapshot(session_id).await?;
+        let context = snapshot.story.clone();
         if context.require_player().is_err() {
             return Ok(None);
         }
@@ -738,9 +738,8 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             return Ok(None);
         }
         let ticket = self.prewarm.lock().writer.reserve();
-        let context =
-            crate::components::context::persistence::load_context(&self.storage, session_id)
-                .await?;
+        let snapshot = self.session_snapshot(session_id).await?;
+        let context = snapshot.story.clone();
         if context.require_player().is_err() {
             return Ok(None);
         }
@@ -752,10 +751,10 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let turn = crate::components::context::TurnContext::new(&context, "", &id, &id);
         let writing = crate::components::writing::Writing {
             client: &self.clients.draft,
-            storage: &self.storage,
+            history: &snapshot.writer_history,
             config: &self.writer,
         };
-        let (request, logical_context) = writing.prewarm_draft_request(&turn).await?;
+        let (request, logical_context) = writing.prewarm_draft_request(&turn)?;
         let Some(cancelled) = self.prewarm.lock().writer.start(ticket, boundary) else {
             return Ok(None);
         };
@@ -802,9 +801,8 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         {
             return Ok(None);
         }
-        let context =
-            crate::components::context::persistence::load_context(&self.storage, session_id)
-                .await?;
+        let snapshot = self.session_snapshot(session_id).await?;
+        let context = snapshot.story.clone();
         let boundary = context.session.boundary();
         if context.require_player().is_err() {
             return Ok(None);
@@ -825,7 +823,11 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             player_character: context.session.player_character.clone(),
         };
         let planner = WorldPlanningSession::new(
-            planning_storage::planning_state(&self.storage, &boundary).await?,
+            snapshot
+                .planning
+                .as_deref()
+                .expect("enabled planner has loaded state")
+                .clone(),
             config,
             context,
             String::new(),

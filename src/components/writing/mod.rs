@@ -7,7 +7,7 @@ pub use draft::{CheckedTurnDraft, DraftChecked, TurnDraft, TurnDraftData};
 pub mod client;
 pub mod config;
 pub mod inputs;
-mod native_history;
+pub(crate) mod native_history;
 pub mod requests;
 pub mod types;
 use crate::Result;
@@ -21,7 +21,7 @@ use nekos_inference::{
     ContextKind, LogicalContext,
     types::{ModelContent, StructuredClient},
 };
-use nekos_storage::Storage;
+
 /// Inputs owned by Writing, independent of review state and scheduling.
 #[derive(Clone, Copy)]
 pub(crate) struct WritingInput<'a> {
@@ -36,7 +36,7 @@ pub(crate) struct RevisionInput<'a> {
 pub(crate) struct Writing<'a, W> {
     pub(crate) client: &'a W,
     pub(crate) config: &'a CheckedWritingConfig,
-    pub(crate) storage: &'a Storage,
+    pub(crate) history: &'a [ModelContent],
 }
 pub(crate) struct WritingSession {
     pub(crate) history: Vec<ModelContent>,
@@ -49,23 +49,21 @@ pub(crate) struct Written {
     pub(crate) response: ModelContent,
 }
 impl<W: StructuredClient> Writing<'_, W> {
-    pub(crate) async fn prepare(&self, input: &WritingInput<'_>) -> Result<WritingSession> {
+    pub(crate) fn prepare(&self, input: &WritingInput<'_>) -> WritingSession {
         let scope = &input.turn;
-        let history =
-            native_history::load_committed_history(self.storage, self.client, scope.context)
-                .await?;
+        let history = self.history.to_vec();
         let text = self::requests::writer_draft_input(
             scope.context,
             scope.input,
             input.world_input,
             self.config,
         );
-        Ok(WritingSession {
+        WritingSession {
             history_model: self.client.model_name().to_owned(),
             history_backend: self.client.backend_name(),
             history,
             draft_input: text,
-        })
+        }
     }
     pub(crate) async fn draft(
         &self,
@@ -87,14 +85,11 @@ impl<W: StructuredClient> Writing<'_, W> {
     }
     /// Build a `(StructuredRequest, LogicalContext)` pair for background `writer_draft` prewarm,
     /// sharing the exact committed history, instructions, schema and options used by `draft()`.
-    pub(crate) async fn prewarm_draft_request(
+    pub(crate) fn prewarm_draft_request(
         &self,
         scope: &TurnContext<'_>,
     ) -> Result<(nekos_inference::types::StructuredRequest, LogicalContext)> {
-        let history =
-            native_history::load_committed_history(self.storage, self.client, scope.context)
-                .await?;
-        let context = writer_logical_context(scope, &history, "");
+        let context = writer_logical_context(scope, self.history, "");
         let instructions = crate::components::prompt::render_player_character(
             &self.config.instructions,
             &scope.context.session.player_character,

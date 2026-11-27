@@ -5,9 +5,9 @@ use crate::components::context::StoryContext;
 use crate::components::planning::PlanningRequest;
 use crate::components::planning::PlanningTask;
 use crate::components::planning::WorldPlanningSession;
-use crate::components::planning::persistence as planning_storage;
 use crate::components::planning::prepared::{CallEvent, OutputOrigin, PlanningCallExecutor};
 use crate::components::planning::recognition::Recognizing;
+use crate::components::planning::state::PlanningState;
 use nekos_inference::types::ModelMetrics;
 use nekos_inference::types::StructuredClient;
 use nekos_storage::Storage;
@@ -17,6 +17,7 @@ use super::prewarm::PrewarmOutputs;
 
 pub(super) struct PlanningPipeline<'a, P> {
     pub(super) storage: &'a Storage,
+    pub(super) state: Option<&'a PlanningState>,
     pub(super) config: Option<&'a crate::components::planning::config::CheckedPlanningConfig>,
     pub(super) clients: &'a std::collections::BTreeMap<PlanningTask, P>,
     pub(super) progress: &'a (dyn Fn(super::TurnProgress) + Send + Sync),
@@ -42,20 +43,22 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
     }
     pub(super) async fn plan_world(
         &self,
-        context: StoryContext,
+        context: std::sync::Arc<StoryContext>,
         input: &str,
         root_session_id: &str,
         trace: &mut AttemptTrace<'_>,
         prewarmed: PrewarmOutputs,
         prewarmed_wish: Option<crate::components::planning::drama::wish::ReadyWish>,
-    ) -> Result<(StoryContext, Option<PlannedWorld>)> {
+    ) -> Result<(std::sync::Arc<StoryContext>, Option<PlannedWorld>)> {
         let Some(planning_config) = self.config else {
             return Ok((context, None));
         };
         let drama_config = planning_config.drama();
         let seed_material = context.session.branch_sampling_key(root_session_id);
         let mut planner = WorldPlanningSession::new(
-            planning_storage::planning_state(self.storage, &context.session.boundary()).await?,
+            self.state
+                .expect("enabled planner has loaded state")
+                .clone(),
             planning_config,
             context,
             input.into(),

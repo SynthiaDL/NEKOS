@@ -17,6 +17,10 @@ pub struct PlannedWorld {
 }
 
 impl PlannedWorld {
+    pub(crate) fn state(&self) -> &PlanningState {
+        &self.snapshot
+    }
+
     pub(super) fn new(snapshot: PlanningState, inputs: WorldInputs) -> Self {
         Self { snapshot, inputs }
     }
@@ -146,9 +150,10 @@ impl PlanReview {
     }
 
     pub fn review_view(&self) -> Option<ReviewView<'_>> {
-        self.plan
-            .as_ref()
-            .map(|p| p.snapshot.review_view(self.turn, &p.inputs.background().visible))
+        self.plan.as_ref().map(|p| {
+            p.snapshot
+                .review_view(self.turn, &p.inputs.background().visible)
+        })
     }
 }
 

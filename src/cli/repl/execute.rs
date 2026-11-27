@@ -7,8 +7,6 @@ use super::{
 };
 use nekos::Result;
 use nekos::components::context::StoryContext;
-use nekos::components::context::persistence as context_storage;
-use nekos::components::options::persistence as options_storage;
 use nekos::components::persistence::Error as PersistenceError;
 use nekos::components::planning::persistence as planning_storage;
 use nekos::components::scenes::SceneFile;
@@ -62,7 +60,10 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             .map(|s| s.id);
         let (foreground, initial_warning) = match current_session_id {
             Some(id) => match runtime.own_session(&id) {
-                Ok(owner) => (Some(owner), None),
+                Ok(owner) => {
+                    runtime.session_snapshot(&id).await?;
+                    (Some(owner), None)
+                }
                 Err(error)
                     if matches!(
                         error.downcast_ref::<StorageError>(),
@@ -103,13 +104,15 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         &mut self,
         session: &nekos_contracts::persistence::Session,
         owner: std::sync::Arc<nekos_storage::SessionOwner>,
-    ) {
+    ) -> Result<()> {
+        self.runtime.session_snapshot(&session.id).await?;
         debug_assert_eq!(session.id, owner.session_id());
         if self.current_session_id() != Some(owner.session_id()) {
             self.runtime.switch_prewarm_session(session).await;
         }
         self.foreground = Some(owner);
         self.last_retryable = None;
+        Ok(())
     }
 
     pub async fn initial_echo(&self) -> Option<SessionEcho> {
@@ -146,7 +149,8 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     }
 
     pub async fn session_echo(&self, session_id: &str) -> Result<SessionEcho> {
-        let context = context_storage::load_context(self.runtime.storage(), session_id).await?;
+        let snapshot = self.runtime.session_snapshot(session_id).await?;
+        let context = snapshot.story;
         let session = &context.session;
         let scene_title = if let Some(scene_id) = &session.scene_id {
             self.runtime
@@ -167,20 +171,13 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 end_time: last.turn.end_time.clone(),
             })
         });
-        let options = options_storage::load_options(
-            self.runtime.storage(),
-            &session.boundary(),
-            &session.player_character,
-        )
-        .await
-        .ok()
-        .flatten();
+        let options = snapshot.options;
         Ok(SessionEcho {
             session_id: session.id.clone(),
             scene_id: session.scene_id.clone(),
             player_character: session.player_character.clone(),
             turn_count: context.transcript.len(),
-            world_time: context.current_time,
+            world_time: context.current_time.clone(),
             fork_origin: session.fork_origin.clone(),
             scene_title,
             latest_turn,
@@ -193,8 +190,26 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             .ok_or_else(|| crate::cli::error::Error::NoCurrentSession.into())
     }
 
-    async fn context(&self) -> Result<StoryContext> {
-        Ok(context_storage::load_context(self.runtime.storage(), self.session_id()?).await?)
+    async fn planning_state(
+        &self,
+        boundary: &Boundary,
+    ) -> Result<nekos::components::planning::state::PlanningState> {
+        let snapshot = self.runtime.session_snapshot(&boundary.session_id).await?;
+        if let Some(state) = snapshot
+            .planning
+            .filter(|_| snapshot.story.session.boundary() == *boundary)
+        {
+            return Ok((*state).clone());
+        }
+        Ok(planning_storage::planning_state(self.runtime.storage(), boundary).await?)
+    }
+
+    async fn context(&self) -> Result<std::sync::Arc<StoryContext>> {
+        Ok(self
+            .runtime
+            .session_snapshot(self.session_id()?)
+            .await?
+            .story)
     }
 
     pub async fn execute_with(
@@ -284,14 +299,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             }
             Command::Choose { index, edit } => {
                 let session_id = self.session_id()?.to_owned();
-                let context =
-                    context_storage::load_context(self.runtime.storage(), &session_id).await?;
-                let stored = options_storage::load_options(
-                    self.runtime.storage(),
-                    &context.session.boundary(),
-                    &context.session.player_character,
-                )
-                .await?;
+                let stored = self.runtime.session_snapshot(&session_id).await?.options;
                 let Some(stored) = stored else {
                     anyhow::bail!("当前边界没有可供选择的建议选项（可使用 :options 生成）");
                 };
@@ -352,23 +360,16 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             }
             Command::Export { force, path } => {
                 let turns =
-                    files::export_session(self.runtime.storage(), self.session_id()?, &path, force)
-                        .await?;
+                    files::export_session(self.context().await?.as_ref(), &path, force).await?;
                 events.push(Event::Exported { path, turns });
             }
             Command::PlayerShow => {
-                let player = self
-                    .runtime
-                    .storage()
-                    .get_session(self.session_id()?)
-                    .await?
-                    .player_character;
+                let player = self.context().await?.session.player_character.clone();
                 events.push(Event::Player(player));
             }
             Command::PlayerSet(player) => {
                 self.last_retryable = None;
                 self.runtime
-                    .storage()
                     .set_player_character(self.session_id()?, &player)
                     .await?;
                 events.push(Event::PlayerSet(player));
@@ -378,12 +379,12 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 events.push(event);
             }
             Command::DebugState => {
-                events.push(Event::State(Box::new(self.context().await?)));
+                events.push(Event::State(self.context().await?));
             }
             Command::DebugContext => {
                 let context = self.context().await?;
                 events.push(Event::Context {
-                    scene: context.scene_context,
+                    scene: context.scene_context.clone(),
                 });
             }
             Command::DebugConfig => {
@@ -408,19 +409,16 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 });
             }
             Command::DebugOptions { json } => {
-                let context = self.context().await?;
-                let options = options_storage::load_options(
-                    self.runtime.storage(),
-                    &context.session.boundary(),
-                    &context.session.player_character,
-                )
-                .await?;
+                let options = self
+                    .runtime
+                    .session_snapshot(self.session_id()?)
+                    .await?
+                    .options;
                 events.push(Event::DebugOptions { options, json });
             }
             Command::DebugPlanning(action) => {
                 let boundary = self.runtime.storage().boundary(self.session_id()?).await?;
-                let state =
-                    planning_storage::planning_state(self.runtime.storage(), &boundary).await?;
+                let state = self.planning_state(&boundary).await?;
                 events.push(Event::Planning {
                     state: Box::new(state),
                     action,
@@ -428,11 +426,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             }
             Command::DebugDrama(view) => {
                 let context = self.context().await?;
-                let state = planning_storage::planning_state(
-                    self.runtime.storage(),
-                    &context.session.boundary(),
-                )
-                .await?;
+                let state = self.planning_state(&context.session.boundary()).await?;
                 let turn = context
                     .transcript
                     .last()
@@ -591,10 +585,22 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     async fn list_sessions(&self) -> Result<Event> {
         let mut rows = Vec::new();
         for session in self.runtime.storage().list_sessions().await? {
-            let time = context_storage::load_context(self.runtime.storage(), &session.id)
-                .await?
-                .current_time;
-            let turn_count = self.runtime.storage().history(&session.id).await?.len();
+            let (time, turn_count) = if self.current_session_id() == Some(session.id.as_str()) {
+                let view = self.context().await?;
+                (view.current_time.clone(), view.transcript.len())
+            } else if let Some(head) = &session.last_turn_id {
+                let turn = self.runtime.storage().turn(head).await?;
+                let count = turn.turn_number()?;
+                (turn.end_time, count)
+            } else {
+                (
+                    self.runtime
+                        .storage()
+                        .session_initial_time(&session.id)
+                        .await?,
+                    0,
+                )
+            };
             rows.push(SessionRow {
                 session,
                 time,
@@ -608,10 +614,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         let sessions = self.runtime.storage().list_sessions().await?;
         let session = selector::resolve_identifier(&sessions, &selector, |s| &s.id)?;
         let owner = self.runtime.own_session(&session.id)?;
-        if self.runtime.planner_enabled() {
-            planning_storage::planning_state(self.runtime.storage(), &session.boundary()).await?;
-        }
-        self.select_session(session, owner).await;
+        self.select_session(session, owner).await?;
         let echo = self.session_echo(&session.id).await.ok();
         Ok(Event::SessionLoaded {
             id: session.id.clone(),
@@ -621,28 +624,29 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
 
     async fn fork(&mut self, turn: Option<String>, before: Option<String>) -> Result<Event> {
         let session_id = self.session_id()?.to_owned();
-        let history = self.runtime.storage().history(&session_id).await?;
+        let story = self.context().await?;
+        let history = &story.transcript;
         let (head, desc) = if let Some(before_sel) = before {
-            match selector::resolve_turn(&history, &before_sel, |t| &t.id)? {
+            match selector::resolve_turn(history, &before_sel, |t| &t.turn.id)? {
                 selector::TurnSelection::Empty => anyhow::bail!("无法在第 0 轮之前分叉"),
                 selector::TurnSelection::Turn(target) => (
-                    target.parent_turn_id.clone(),
-                    format!("回合 #{} 之前", target.turn_sequence),
+                    target.turn.parent_turn_id.clone(),
+                    format!("回合 #{} 之前", target.turn.turn_sequence),
                 ),
             }
         } else if let Some(turn_sel) = turn {
-            match selector::resolve_turn(&history, &turn_sel, |t| &t.id)? {
+            match selector::resolve_turn(history, &turn_sel, |t| &t.turn.id)? {
                 selector::TurnSelection::Empty => {
                     (None, "第 0 轮（首轮之前的空白分支）".to_string())
                 }
                 selector::TurnSelection::Turn(target) => (
-                    Some(target.id.clone()),
-                    format!("回合 #{}（含）", target.turn_sequence),
+                    Some(target.turn.id.clone()),
+                    format!("回合 #{}（含）", target.turn.turn_sequence),
                 ),
             }
         } else {
             (
-                history.last().map(|turn| turn.id.clone()),
+                history.last().map(|entry| entry.turn.id.clone()),
                 format!("当前 HEAD（保留全部 {} 轮）", history.len()),
             )
         };
@@ -653,7 +657,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             self.runtime.planner_enabled(),
         )
         .await?;
-        self.select_session(&new_session, owner).await;
+        self.select_session(&new_session, owner).await?;
         let echo = self.session_echo(&new_session.id).await.ok();
         Ok(Event::Forked {
             session: new_session,
@@ -668,10 +672,9 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         limit: Option<usize>,
         turn: Option<String>,
     ) -> Result<Event> {
-        let session_id = self.session_id()?;
-        let transcript = context_storage::transcript(self.runtime.storage(), session_id).await?;
+        let transcript = &self.context().await?.transcript;
         let entries = if let Some(turn_sel) = turn {
-            match selector::resolve_turn(&transcript, &turn_sel, |t| &t.turn.id)? {
+            match selector::resolve_turn(transcript, &turn_sel, |t| &t.turn.id)? {
                 selector::TurnSelection::Empty => vec![],
                 selector::TurnSelection::Turn(t) => vec![t.clone()],
             }
@@ -753,9 +756,8 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             {
                 anyhow::bail!("--turn 与 --kind {kind} 不能同时使用");
             }
-            let transcript =
-                context_storage::transcript(self.runtime.storage(), session_id).await?;
-            let target = match selector::resolve_turn(&transcript, &turn_sel, |t| &t.turn.id)? {
+            let transcript = &self.context().await?.transcript;
+            let target = match selector::resolve_turn(transcript, &turn_sel, |t| &t.turn.id)? {
                 selector::TurnSelection::Empty => anyhow::bail!("第 0 轮没有关联的生成尝试"),
                 selector::TurnSelection::Turn(t) => t,
             };
@@ -842,9 +844,11 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 }
                 Err(error) => return Err(error.into()),
             };
-            let time = context_storage::load_context(self.runtime.storage(), &session.id)
-                .await?
-                .current_time;
+            let time = self
+                .runtime
+                .storage()
+                .session_initial_time(&session.id)
+                .await?;
             (session, owner, time)
         } else {
             let time = OffsetDateTime::now_utc()
@@ -860,7 +864,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             .await?;
             (session, owner, time)
         };
-        self.select_session(&session, owner).await;
+        self.select_session(&session, owner).await?;
         let echo = self.session_echo(&session.id).await.ok();
         events.push(Event::SessionCreated {
             session,

@@ -936,7 +936,7 @@ impl WorldPlanningSession<'_> {
     ) -> &super::super::drama::RoundDecision {
         &self.decision
     }
-    pub(crate) fn into_plan(mut self) -> Result<(StoryContext, PlannedWorld)> {
+    pub(crate) fn into_plan(mut self) -> Result<(std::sync::Arc<StoryContext>, PlannedWorld)> {
         if self.has_pending_ordinary_draw() {
             return Err(invalid(
                 "pending ordinary draw must be resolved before finishing plan",

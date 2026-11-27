@@ -89,7 +89,7 @@ pub(super) enum Event {
         target_description: String,
         echo: Option<SessionEcho>,
     },
-    State(Box<StoryContext>),
+    State(std::sync::Arc<StoryContext>),
     Config(Box<DebugConfigInfo>),
     Lanes {
         boundary: nekos_contracts::persistence::Boundary,

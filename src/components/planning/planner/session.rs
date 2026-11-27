@@ -41,7 +41,7 @@ pub struct WorldPlanningSession<'cfg> {
             crate::components::planning::drama::ConfigChecked,
         >,
     >,
-    pub(super) context: StoryContext,
+    pub(super) context: std::sync::Arc<StoryContext>,
     pub(super) input: String,
     pub(super) seed_material: String,
     pub(super) relationships: &'cfg crate::components::planning::relationship::Config,
@@ -57,10 +57,11 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     pub fn new(
         mut state: PlanningState,
         settings: &'cfg crate::components::planning::config::CheckedPlanningConfig,
-        context: StoryContext,
+        context: impl Into<std::sync::Arc<StoryContext>>,
         input: String,
         seed_material: String,
     ) -> Result<Self> {
+        let context = context.into();
         let planning = settings.planner();
         let config = settings.drama();
         if state.version != PlanningState::VERSION
@@ -123,7 +124,9 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         seed_trace: Option<crate::components::planning::drama::wish::WishSeedTrace>,
     ) -> Result<()> {
         if self.output.is_some() {
-            return Err(invalid("cannot merge prewarmed wish after endpoint acceptance"));
+            return Err(invalid(
+                "cannot merge prewarmed wish after endpoint acceptance",
+            ));
         }
         let config = self.drama_config()?;
         let wish_cfg = &config.event_designer().wish;

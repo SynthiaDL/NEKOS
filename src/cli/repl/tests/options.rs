@@ -465,3 +465,88 @@ async fn options_inflight_cancellation_persists_attempt_and_allows_retry() {
     );
     harness.assert_consumed();
 }
+
+#[tokio::test]
+async fn long_session_hydrates_once_through_options_and_commit() {
+    let harness = Harness::new(vec![options_reply(FIRST_INPUT)]).await;
+    let runtime = Arc::new(harness.runtime);
+    let storage = runtime.storage();
+    let session =
+        nekos::components::sessions::create_session(storage, "2026-10-01T09:00:00Z", "嘉祥")
+            .await
+            .unwrap();
+    let db = tokio_rusqlite::rusqlite::Connection::open(storage.path()).unwrap();
+    db.execute(
+        "WITH RECURSIVE seq(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM seq WHERE n<350)
+         INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json)
+         SELECT 't'||n,?1,CASE WHEN n>1 THEN 't'||(n-1) END,'r'||n,n,'早安','2026-10-01T09:00:00Z','[]' FROM seq",
+        [&session.id],
+    ).unwrap();
+    db.execute("INSERT INTO commit_documents SELECT id,'nekos.narrative',2,json_object('elapsed_minutes',0,'narrative','早安') FROM turns", []).unwrap();
+    db.execute(
+        "UPDATE session_last_turns SET last_turn_id='t350' WHERE session_id=?1",
+        [&session.id],
+    )
+    .unwrap();
+
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
+    let original = runtime.session_snapshot(&session.id).await.unwrap();
+    assert_eq!(original.story.transcript.len(), 350);
+    // Poison both historical codecs after eager loading. Any later full read
+    // during prewarm, options, or the next turn will deterministically fail.
+    db.execute(
+        "UPDATE commit_documents SET version=999 WHERE turn_id='t1' AND kind='nekos.narrative'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO commit_documents VALUES ('t1','nekos.response.writer',999,'{}')",
+        [],
+    )
+    .unwrap();
+    assert!(super::super::command::Command::parse(":help").is_err());
+    runtime
+        .prewarm_world_recognition(&session.id)
+        .await
+        .unwrap();
+    runtime.prewarm_writer_draft(&session.id).await.unwrap();
+    runtime
+        .prewarm_wish_generation(&session.id, |_| {})
+        .await
+        .unwrap();
+    if let Some(worker) = runtime.prewarm_review_bases(&session.id).await.unwrap() {
+        worker.await.unwrap();
+    }
+    assert!(
+        executor
+            .execute(Command::Options(None))
+            .await
+            .failure
+            .is_none()
+    );
+    let outcome = executor.execute(Command::Turn(FIRST_INPUT.into())).await;
+    assert!(outcome.failure.is_none());
+    let new = runtime.session_snapshot(&session.id).await.unwrap();
+    db.execute(
+        "UPDATE commit_documents SET version=2 WHERE turn_id='t1' AND kind='nekos.narrative'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "DELETE FROM commit_documents WHERE turn_id='t1' AND kind='nekos.response.writer'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(new.story.transcript.len(), 351);
+    assert_eq!(original.story.transcript.len(), 350);
+    assert!(new.options.is_none());
+    let reopened = nekos_storage::Storage::open(storage.path()).await.unwrap();
+    let disk = super::context_storage::load_context(&reopened, &session.id)
+        .await
+        .unwrap();
+    assert_eq!(new.story.transcript, disk.transcript);
+    assert_eq!(new.story.session, disk.session);
+    assert_eq!(new.story.current_time, disk.current_time);
+}
