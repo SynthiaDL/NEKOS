@@ -1,9 +1,7 @@
 //! Standalone offline read-only SQLite database audit engine.
 
 use nekos_contracts::Usage;
-use nekos_inference::backends::version::{
-    CliVersionStatus, SemVer, evaluate_cli_version, parse_cli_version, verified_version_range,
-};
+use nekos_inference::backends::version::{SemVer, is_cli_backend, parse_cli_version};
 use rusqlite::{Connection, OpenFlags, types::Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,7 +83,6 @@ pub enum AnomalyKind {
     CumulativeBillingSpike,
     PromptBloat,
     VersionBaselineDrift,
-    UnverifiedCliVersion,
     MissingCliVersion,
     SessionColdStartChurn,
     EphemeralBaseColdRebuild,
@@ -103,7 +100,6 @@ impl AnomalyKind {
             Self::CumulativeBillingSpike => "cumulative_billing_spike",
             Self::PromptBloat => "prompt_bloat",
             Self::VersionBaselineDrift => "version_baseline_drift",
-            Self::UnverifiedCliVersion => "unverified_cli_version",
             Self::MissingCliVersion => "missing_cli_version",
             Self::EphemeralBaseColdRebuild => "ephemeral_base_cold_rebuild",
             Self::SessionColdStartChurn => "session_cold_start_churn",
@@ -116,19 +112,17 @@ impl AnomalyKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum VersionVerificationStatus {
-    Verified,
-    Unverified,
+pub enum CliVersionRecordStatus {
+    Recorded,
     Unparseable,
     Missing,
     NotApplicable,
 }
 
-impl VersionVerificationStatus {
+impl CliVersionRecordStatus {
     pub const fn chinese_label(self) -> &'static str {
         match self {
-            Self::Verified => "已验证",
-            Self::Unverified => "未验证",
+            Self::Recorded => "已记录",
             Self::Unparseable => "无法解析",
             Self::Missing => "缺失",
             Self::NotApplicable => "不适用",
@@ -141,8 +135,7 @@ pub struct CliVersionSummary {
     pub backend: String,
     pub cli_version: Option<String>,
     pub stage_count: usize,
-    pub verification_status: VersionVerificationStatus,
-    pub verified_range: Option<String>,
+    pub status: CliVersionRecordStatus,
     pub anomaly_count: usize,
 }
 
@@ -922,9 +915,9 @@ fn detect_prompt_injection_anomalies(stages: &[StageRow], anomalies: &mut Vec<An
 
 fn detect_cli_version_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly>) {
     for stage in stages {
-        let Some(range) = verified_version_range(&stage.backend) else {
+        if !is_cli_backend(&stage.backend) {
             continue;
-        };
+        }
         let normalized = stage.normalized_cli_version();
         let is_missing = normalized
             .as_deref()
@@ -936,41 +929,31 @@ fn detect_cli_version_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
                 AnomalyKind::MissingCliVersion,
                 DetectorCategory::CliVersion,
                 format!(
-                    "CLI 后端 {} 缺少有效 cli_version（当前值={}，已验证范围 {}）",
+                    "CLI 后端 {} 缺少有效 cli_version（当前值={}）",
                     stage.backend,
-                    normalized.as_deref().unwrap_or("<NULL>"),
-                    range
+                    normalized.as_deref().unwrap_or("<NULL>")
                 ),
                 serde_json::json!({
                     "cli_version": normalized,
-                    "verified_range": range.to_string(),
+                    "status": "missing",
                 }),
             ));
             continue;
         }
 
         let raw_version = normalized.as_deref().unwrap_or_default();
-        if let Some(status) = evaluate_cli_version(&stage.backend, raw_version)
-            && !status.is_verified()
-        {
+        if parse_cli_version(raw_version).is_none() {
             anomalies.push(stage_anomaly(
                 stage,
-                AnomalyKind::UnverifiedCliVersion,
+                AnomalyKind::MissingCliVersion,
                 DetectorCategory::CliVersion,
                 format!(
-                    "CLI 后端 {} 使用了未验证版本：{}",
-                    stage.backend,
-                    status.summary()
+                    "CLI 后端 {} 记录了无法解析的 cli_version：{raw_version:?}",
+                    stage.backend
                 ),
                 serde_json::json!({
                     "cli_version": raw_version,
-                    "verified_range": range.to_string(),
-                    "status": match status {
-                        CliVersionStatus::Unverified { .. } => "unverified",
-                        CliVersionStatus::Unparseable { .. } => "unparseable",
-                        CliVersionStatus::ProbeFailed { .. } => "probe_failed",
-                        CliVersionStatus::Verified { .. } => "verified",
-                    },
+                    "status": "unparseable",
                 }),
             ));
         }
@@ -995,7 +978,7 @@ fn detect_session_stability_anomalies(
         }
         if stage.ephemeral_base_key.is_some()
             || stage.unattributed_base_sync()
-            || verified_version_range(&stage.backend).is_none()
+            || !is_cli_backend(&stage.backend)
         {
             continue;
         }
@@ -1133,28 +1116,19 @@ fn build_cli_version_summary(stages: &[StageRow], anomalies: &[Anomaly]) -> Vec<
     stage_counts
         .into_iter()
         .map(|((backend, cli_version), stage_count)| {
-            let range = verified_version_range(&backend);
-            let verification_status = match range {
-                None => VersionVerificationStatus::NotApplicable,
-                Some(_) => match cli_version.as_deref() {
-                    None => VersionVerificationStatus::Missing,
+            let status = if is_cli_backend(&backend) {
+                match cli_version.as_deref() {
+                    None => CliVersionRecordStatus::Missing,
                     Some(ver) if ver.eq_ignore_ascii_case("unknown") => {
-                        VersionVerificationStatus::Missing
+                        CliVersionRecordStatus::Missing
                     }
-                    Some(ver) => match evaluate_cli_version(&backend, ver) {
-                        Some(CliVersionStatus::Verified { .. }) => {
-                            VersionVerificationStatus::Verified
-                        }
-                        Some(CliVersionStatus::Unverified { .. }) => {
-                            VersionVerificationStatus::Unverified
-                        }
-                        Some(
-                            CliVersionStatus::Unparseable { .. }
-                            | CliVersionStatus::ProbeFailed { .. },
-                        )
-                        | None => VersionVerificationStatus::Unparseable,
-                    },
-                },
+                    Some(ver) if parse_cli_version(ver).is_some() => {
+                        CliVersionRecordStatus::Recorded
+                    }
+                    Some(_) => CliVersionRecordStatus::Unparseable,
+                }
+            } else {
+                CliVersionRecordStatus::NotApplicable
             };
             let anomaly_count = anomaly_counts
                 .get(&(backend.clone(), cli_version.clone()))
@@ -1164,8 +1138,7 @@ fn build_cli_version_summary(stages: &[StageRow], anomalies: &[Anomaly]) -> Vec<
                 backend,
                 cli_version,
                 stage_count,
-                verification_status,
-                verified_range: range.map(|r| r.to_string()),
+                status,
                 anomaly_count,
             }
         })
@@ -1235,18 +1208,13 @@ pub fn render_chinese_report(report: &AuditReport) -> String {
     } else {
         for item in &report.cli_version_summary {
             let version = item.cli_version.as_deref().unwrap_or("<NULL>");
-            let range_suffix = item
-                .verified_range
-                .as_deref()
-                .map_or_else(String::new, |r| format!("，已验证范围 {r}"));
             let _ = writeln!(
                 out,
-                "- backend={} | cli_version={} | 阶段数={} | 状态={}{} | 关联异常={}",
+                "- backend={} | cli_version={} | 阶段数={} | 状态={} | 关联异常={}",
                 item.backend,
                 version,
                 item.stage_count,
-                item.verification_status.chinese_label(),
-                range_suffix,
+                item.status.chinese_label(),
                 item.anomaly_count
             );
         }

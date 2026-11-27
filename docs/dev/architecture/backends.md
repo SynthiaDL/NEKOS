@@ -46,4 +46,4 @@
 
 - **认证互斥与崩溃恢复**：`backend auth login|logout` 持有 profile 级跨进程独占锁，`status`/`inspect` 与受管启动持有共享锁。变更凭据前先原子写入 `authentication/state.json` 的 `pending = true` 并轮换 `identity`，仅在认证子进程正常退出且后代进程全部回收后才再次轮换并清除 `pending`。若中途崩溃或强杀，`pending` 会持续阻塞客户端准备与生成，直至重新完整执行一次 `login`/`logout` 恢复；认证变更后已有客户端立即失效（含丢弃并发结果并拒绝复用旧进程和会话），需重启 NEKOS。
 - **可执行文件变更观测与平滑刷新**：认证轮换与二进制变更解耦。受管环境以轻量文件元数据（Unix 为规范目标路径/设备号/inode/大小/mtime，不含 `ctime`；Windows 为规范目标路径/大小/最后写入时间，不做热路径全文件哈希）观测磁盘二进制变化。后台自动更新或原地替换 CLI 可执行文件时，**不**中断运行中进程、**不**丢弃已完成响应、亦不作废会话缓存键（客户端身份绑定解析后的可执行文件路径而非易抖动文件元数据），而是记录 `tracing::warn!` 并自动刷新 `--version` 探测；后续新建子进程自然运行新二进制。
-- **Warn-only 版本探测**：CLI 后端首次使用及观测到磁盘二进制变化时，在受管环境内异步探测 `--version`，与 [version.rs](../../../inference/src/backends/version.rs) 维护的内置已验证 semver 范围比对；超出范围或解析失败仅记录 `tracing::warn!`，不硬阻塞运行，探测结果展示在 `backend inspect` / `:debug config` 并随阶段元数据落库供离线审计。
+- **事实性版本探测**：CLI 后端首次使用及观测到磁盘二进制变化时，在受管环境内异步探测 `--version` 并解析语义版本号，展示在 `backend inspect` / `:debug config` 并随阶段元数据落库供离线审计按版本归因（不维护易过时的内置版本上界表；仅在探测失败或输出无法解析时记录 `tracing::warn!`，不阻塞运行）。

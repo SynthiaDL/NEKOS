@@ -362,7 +362,7 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
 }
 
 #[tokio::test]
-async fn unverified_cli_version_via_sidecar_warns_without_failing_inference() {
+async fn cli_version_via_sidecar_is_recorded_without_blocking_inference() {
     use nekos_inference::{
         InferenceClient,
         backends::claude_code::ClaudeTransport,
@@ -388,9 +388,8 @@ async fn unverified_cli_version_via_sidecar_warns_without_failing_inference() {
     );
     client.check_cli_version().await;
     let summary = client.runtime().configuration_summary().unwrap();
-    assert!(summary.contains("2.0.0"), "{summary}");
-    assert!(summary.contains("未验证"), "{summary}");
-    assert!(summary.contains(">=2.1.303, <2.2.0"), "{summary}");
+    assert!(summary.contains("CLI 版本=2.0.0"), "{summary}");
+    assert!(!summary.contains("已验证版本范围"), "{summary}");
 
     let request = StructuredRequest {
         logical_context: None,

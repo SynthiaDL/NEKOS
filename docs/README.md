@@ -48,7 +48,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 **单一权威源（SSOT）原则**：文档只维护代码里无法直接读出的信息——用户操作流程、配置取舍、系统全貌、架构边界、业务不变量、设计决策与运维警告。凡代码、配置或命令帮助能直接回答的细节，均不抄入 Markdown：
 
 - 完整配置项、字段范围与推荐值以 [runtime.toml](../runtime.toml)、[planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)、[options.toml](../options.toml) 和 [prompts/](../prompts) 为准；
-- 精确版本号、结构体/typestate 枚举、内部模块清单与已验证 CLI semver 范围以源码为准；
+- 精确版本号、结构体/typestate 枚举与内部模块清单以源码为准；
 - CLI 完整参数与 `:debug` 输出格式以 `--help` / `:help` 和实际输出为准；
 - 逐版本历史升级逻辑以 [storage-migrate](../storage-migrate/README.md) 源码与 Git 历史为准；
 - 跨组件世界投影的“应见 / 禁见”边界以 [tests/projection_matrix.rs](../tests/projection_matrix.rs) 为准。

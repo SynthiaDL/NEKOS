@@ -406,10 +406,7 @@ impl crate::Backend for ClaudeTransport {
         Some(format!(
             "{}；{}；超时 {}s",
             self.binary.summary(),
-            super::version::configuration_version_summary(
-                BACKEND,
-                self.version.cached_status().as_ref(),
-            ),
+            super::version::configuration_version_summary(self.version.cached_status().as_ref()),
             self.turn_timeout.as_secs()
         ))
     }

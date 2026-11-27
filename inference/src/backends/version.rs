@@ -1,4 +1,4 @@
-//! External CLI verified version ranges and non-blocking `--version` probing.
+//! External CLI `--version` probing and factual version reporting.
 use super::environment::{BinaryRevision, PreparedEnvironment};
 use std::{fmt, process::Stdio, sync::RwLock, time::Duration};
 use tokio::sync::Mutex;
@@ -63,127 +63,51 @@ pub fn parse_cli_version(raw: &str) -> Option<SemVer> {
     None
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub struct VerifiedVersionRange {
-    pub min: SemVer,
-    pub max_exclusive: SemVer,
-}
-
-impl VerifiedVersionRange {
-    pub const fn new(min: SemVer, max_exclusive: SemVer) -> Self {
-        Self { min, max_exclusive }
-    }
-
-    pub fn matches(&self, version: &SemVer) -> bool {
-        *version >= self.min && *version < self.max_exclusive
-    }
-}
-
-impl fmt::Display for VerifiedVersionRange {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, ">={}, <{}", self.min, self.max_exclusive)
-    }
-}
-
-pub fn verified_version_range(backend: &str) -> Option<VerifiedVersionRange> {
-    match backend {
-        "claude-code" => Some(VerifiedVersionRange::new(
-            SemVer::new(2, 1, 303),
-            SemVer::new(2, 2, 0),
-        )),
-        "antigravity" => Some(VerifiedVersionRange::new(
-            SemVer::new(1, 5, 12),
-            SemVer::new(1, 6, 0),
-        )),
-        "codex-app-server" => Some(VerifiedVersionRange::new(
-            SemVer::new(0, 166, 0),
-            SemVer::new(0, 167, 0),
-        )),
-        _ => None,
-    }
+/// Returns `true` when the named backend runs an external CLI executable.
+pub fn is_cli_backend(backend: &str) -> bool {
+    matches!(backend, "claude-code" | "antigravity" | "codex-app-server")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CliVersionStatus {
-    Verified {
-        raw: String,
-        version: SemVer,
-        range: VerifiedVersionRange,
-    },
-    Unverified {
-        raw: String,
-        version: SemVer,
-        range: VerifiedVersionRange,
-    },
-    Unparseable {
-        raw: String,
-        range: VerifiedVersionRange,
-    },
-    ProbeFailed {
-        error: String,
-        range: VerifiedVersionRange,
-    },
+    Detected { raw: String, version: SemVer },
+    Unparseable { raw: String },
+    ProbeFailed { error: String },
 }
 
 impl CliVersionStatus {
+    pub fn from_raw(raw: &str) -> Self {
+        let trimmed = raw.trim().to_owned();
+        match parse_cli_version(&trimmed) {
+            Some(version) => Self::Detected {
+                raw: trimmed,
+                version,
+            },
+            None => Self::Unparseable { raw: trimmed },
+        }
+    }
+
     pub fn version_string(&self) -> Option<String> {
         match self {
-            Self::Verified { version, .. } | Self::Unverified { version, .. } => {
-                Some(version.to_string())
-            }
+            Self::Detected { version, .. } => Some(version.to_string()),
             Self::Unparseable { .. } | Self::ProbeFailed { .. } => None,
         }
     }
 
-    pub fn is_verified(&self) -> bool {
-        matches!(self, Self::Verified { .. })
+    pub fn is_detected(&self) -> bool {
+        matches!(self, Self::Detected { .. })
     }
 
     pub fn summary(&self) -> String {
         match self {
-            Self::Verified { version, range, .. } => {
-                format!("CLI 版本={version}（已验证，已验证版本范围 {range}）")
-            }
-            Self::Unverified { version, range, .. } => {
-                format!("CLI 版本={version}（未验证，已验证版本范围 {range}）")
-            }
-            Self::Unparseable { raw, range } => {
-                format!("CLI 版本=无法解析（输出={raw:?}，未验证，已验证版本范围 {range}）")
-            }
-            Self::ProbeFailed { error, range } => {
-                format!("CLI 版本=探测失败（{error}，未验证，已验证版本范围 {range}）")
-            }
+            Self::Detected { version, .. } => format!("CLI 版本={version}"),
+            Self::Unparseable { raw } => format!("CLI 版本=无法解析（输出={raw:?}）"),
+            Self::ProbeFailed { error } => format!("CLI 版本=探测失败（{error}）"),
         }
     }
 }
 
-pub fn evaluate_cli_version(backend: &str, raw: &str) -> Option<CliVersionStatus> {
-    let range = verified_version_range(backend)?;
-    let trimmed = raw.trim().to_owned();
-    match parse_cli_version(&trimmed) {
-        Some(version) if range.matches(&version) => Some(CliVersionStatus::Verified {
-            raw: trimmed,
-            version,
-            range,
-        }),
-        Some(version) => Some(CliVersionStatus::Unverified {
-            raw: trimmed,
-            version,
-            range,
-        }),
-        None => Some(CliVersionStatus::Unparseable {
-            raw: trimmed,
-            range,
-        }),
-    }
-}
-
-pub async fn probe_cli_version(
-    environment: &PreparedEnvironment,
-    backend: &str,
-) -> CliVersionStatus {
-    let range = verified_version_range(backend)
-        .unwrap_or_else(|| VerifiedVersionRange::new(SemVer::new(0, 0, 0), SemVer::new(0, 0, 0)));
+pub async fn probe_cli_version(environment: &PreparedEnvironment) -> CliVersionStatus {
     let child = match environment.spawn(|command| {
         command
             .arg("--version")
@@ -196,7 +120,6 @@ pub async fn probe_cli_version(
         Err(error) => {
             return CliVersionStatus::ProbeFailed {
                 error: error.to_string(),
-                range,
             };
         }
     };
@@ -205,7 +128,6 @@ pub async fn probe_cli_version(
         Ok(Err(error)) => {
             return CliVersionStatus::ProbeFailed {
                 error: error.to_string(),
-                range,
             };
         }
         Err(_) => {
@@ -214,7 +136,6 @@ pub async fn probe_cli_version(
                     "version probe timed out after {}s",
                     VERSION_PROBE_TIMEOUT.as_secs()
                 ),
-                range,
             };
         }
     };
@@ -226,11 +147,10 @@ pub async fn probe_cli_version(
         } else {
             format!("--version exited with {}: {stderr}", output.status)
         };
-        return CliVersionStatus::ProbeFailed { error, range };
+        return CliVersionStatus::ProbeFailed { error };
     }
-    let raw = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    evaluate_cli_version(backend, &raw)
-        .unwrap_or(CliVersionStatus::Unparseable { raw, range })
+    let raw = String::from_utf8_lossy(&output.stdout);
+    CliVersionStatus::from_raw(&raw)
 }
 
 #[derive(Default)]
@@ -278,12 +198,12 @@ impl VersionProbeCache {
         {
             return status.clone();
         }
-        let status = probe_cli_version(environment, backend).await;
-        if !status.is_verified() {
+        let status = probe_cli_version(environment).await;
+        if !status.is_detected() {
             tracing::warn!(
                 backend,
                 status = %status.summary(),
-                "external CLI version is unverified or could not be probed"
+                "external CLI version could not be parsed or probed"
             );
         }
         *self.cached.write().expect("version probe cache poisoned") =
@@ -292,16 +212,10 @@ impl VersionProbeCache {
     }
 }
 
-pub(super) fn configuration_version_summary(
-    backend: &str,
-    probed: Option<&CliVersionStatus>,
-) -> String {
+pub(super) fn configuration_version_summary(probed: Option<&CliVersionStatus>) -> String {
     match probed {
         Some(status) => status.summary(),
-        None => match verified_version_range(backend) {
-            Some(range) => format!("CLI 版本=未探测（已验证版本范围 {range}）"),
-            None => "CLI 版本=未探测".into(),
-        },
+        None => "CLI 版本=未探测".into(),
     }
 }
 
@@ -317,8 +231,8 @@ mod tests {
         );
         assert_eq!(parse_cli_version("1.5.12"), Some(SemVer::new(1, 5, 12)));
         assert_eq!(
-            parse_cli_version("codex-cli 0.166.0"),
-            Some(SemVer::new(0, 166, 0))
+            parse_cli_version("codex-cli 0.171.0"),
+            Some(SemVer::new(0, 171, 0))
         );
         assert_eq!(
             parse_cli_version("agy v1.5.14-beta.1+abc (extra 9.9.9)"),
@@ -332,54 +246,22 @@ mod tests {
     }
 
     #[test]
-    fn verified_version_range_matches_half_open_bounds_and_formats() {
-        let claude = verified_version_range("claude-code").unwrap();
-        assert_eq!(claude.to_string(), ">=2.1.303, <2.2.0");
-        assert!(!claude.matches(&SemVer::new(2, 1, 302)));
-        assert!(claude.matches(&SemVer::new(2, 1, 303)));
-        assert!(claude.matches(&SemVer::new(2, 1, 999)));
-        assert!(!claude.matches(&SemVer::new(2, 2, 0)));
+    fn identifies_cli_backends_and_parses_factual_version_status() {
+        assert!(is_cli_backend("claude-code"));
+        assert!(is_cli_backend("antigravity"));
+        assert!(is_cli_backend("codex-app-server"));
+        assert!(!is_cli_backend("gemini"));
+        assert!(!is_cli_backend("openai"));
 
-        let agy = verified_version_range("antigravity").unwrap();
-        assert_eq!(agy.to_string(), ">=1.5.12, <1.6.0");
-        assert!(!agy.matches(&SemVer::new(1, 5, 11)));
-        assert!(agy.matches(&SemVer::new(1, 5, 12)));
-        assert!(!agy.matches(&SemVer::new(1, 6, 0)));
+        let detected = CliVersionStatus::from_raw("2.1.303 (Claude Code)\n");
+        assert!(detected.is_detected());
+        assert_eq!(detected.version_string().as_deref(), Some("2.1.303"));
+        assert_eq!(detected.summary(), "CLI 版本=2.1.303");
 
-        let codex = verified_version_range("codex-app-server").unwrap();
-        assert_eq!(codex.to_string(), ">=0.166.0, <0.167.0");
-        assert!(!codex.matches(&SemVer::new(0, 165, 9)));
-        assert!(codex.matches(&SemVer::new(0, 166, 0)));
-        assert!(codex.matches(&SemVer::new(0, 166, 5)));
-        assert!(!codex.matches(&SemVer::new(0, 167, 0)));
-
-        assert_eq!(verified_version_range("gemini"), None);
-    }
-
-    #[test]
-    fn evaluate_cli_version_classifies_verified_unverified_and_unparseable() {
-        let verified = evaluate_cli_version("claude-code", "2.1.303 (Claude Code)\n").unwrap();
-        assert!(verified.is_verified());
-        assert_eq!(verified.version_string().as_deref(), Some("2.1.303"));
-        assert!(verified.summary().contains("2.1.303"));
-        assert!(verified.summary().contains("已验证"));
-        assert!(verified.summary().contains(">=2.1.303, <2.2.0"));
-
-        let unverified = evaluate_cli_version("antigravity", "1.4.5").unwrap();
-        assert!(!unverified.is_verified());
-        assert_eq!(unverified.version_string().as_deref(), Some("1.4.5"));
-        assert!(unverified.summary().contains("1.4.5"));
-        assert!(unverified.summary().contains("未验证"));
-        assert!(unverified.summary().contains(">=1.5.12, <1.6.0"));
-
-        let unparseable = evaluate_cli_version("codex-app-server", "codex dev build").unwrap();
-        assert!(!unparseable.is_verified());
+        let unparseable = CliVersionStatus::from_raw("codex dev build");
+        assert!(!unparseable.is_detected());
         assert_eq!(unparseable.version_string(), None);
         assert!(unparseable.summary().contains("无法解析"));
-        assert!(unparseable.summary().contains("未验证"));
-        assert!(unparseable.summary().contains(">=0.166.0, <0.167.0"));
-
-        assert_eq!(evaluate_cli_version("openai", "1.0.0"), None);
     }
 
     #[cfg(unix)]

@@ -1,6 +1,6 @@
 use nekos_contracts::Usage;
 use nekos_tools::db_audit::{
-    AnomalyKind, AuditReport, DetectorCategory, VersionVerificationStatus, parse_since_timestamp,
+    AnomalyKind, AuditReport, CliVersionRecordStatus, DetectorCategory, parse_since_timestamp,
 };
 use rusqlite::{Connection, params};
 use std::fs;
@@ -245,7 +245,7 @@ fn clean_current_database_exits_zero_and_renders_reports() {
     assert!(text.contains(&format!("Schema 版本: v{}", nekos_storage_schema::VERSION)));
     assert!(text.contains("未发现异常"));
     assert!(text.contains("claude-code"));
-    assert!(text.contains("已验证"));
+    assert!(text.contains("已记录"));
 
     let json_out = run_db_audit(&["--db", db_arg, "--json"]);
     assert_eq!(json_out.status.code(), Some(0));
@@ -264,10 +264,7 @@ fn cold_base_rebuilds_are_attributed_to_the_runtime_key_even_across_since() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("bases.sqlite");
     let conn = create_current_db(&path);
-    let version = nekos_inference::backends::version::verified_version_range("codex-app-server")
-        .unwrap()
-        .min
-        .to_string();
+    let version = "0.171.0".to_owned();
     let sync = |id, time, key: Option<&str>, reused, cached| {
         insert_stage(
             &conn,
@@ -609,7 +606,7 @@ fn detects_cli_version_anomalies_and_builds_summary() {
     let db_path = dir.path().join("versions.sqlite");
     let conn = create_current_db(&db_path);
 
-    // Unverified claude-code version
+    // Any parseable semver on claude-code is recorded without upper/lower range anomalies
     insert_stage(
         &conn,
         &StageSeed {
@@ -666,6 +663,25 @@ fn detects_cli_version_anomalies_and_builds_summary() {
             session_reused: Some(false),
         },
     );
+    // Unparseable non-semver cli_version on antigravity -> missing_cli_version
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-4",
+            stage_index: 0,
+            session_id: "sess-1",
+            stage: "review",
+            backend: "antigravity",
+            model: "gemini-pro",
+            input: Some("hi"),
+            output: "ok",
+            usage: usage(500, 0, 100),
+            created_at: 1_700_000_030,
+            cli_version: Some("dev-build"),
+            instructions_bytes: Some(500),
+            session_reused: Some(false),
+        },
+    );
     drop(conn);
 
     let db_arg = db_path.to_str().unwrap();
@@ -677,35 +693,34 @@ fn detects_cli_version_anomalies_and_builds_summary() {
         report
             .anomalies
             .iter()
-            .filter(|a| a.kind == AnomalyKind::UnverifiedCliVersion)
-            .count(),
-        1
-    );
-    assert_eq!(
-        report
-            .anomalies
-            .iter()
             .filter(|a| a.kind == AnomalyKind::MissingCliVersion)
             .count(),
-        2
+        3
     );
     let claude_summary = report
         .cli_version_summary
         .iter()
         .find(|s| s.backend == "claude-code")
         .expect("claude summary");
-    assert_eq!(
-        claude_summary.verification_status,
-        VersionVerificationStatus::Unverified
-    );
+    assert_eq!(claude_summary.status, CliVersionRecordStatus::Recorded);
     assert_eq!(claude_summary.stage_count, 1);
-    assert_eq!(claude_summary.anomaly_count, 1);
+    assert_eq!(claude_summary.anomaly_count, 0);
+
+    let unparseable_summary = report
+        .cli_version_summary
+        .iter()
+        .find(|s| s.cli_version.as_deref() == Some("dev-build"))
+        .expect("unparseable summary");
+    assert_eq!(
+        unparseable_summary.status,
+        CliVersionRecordStatus::Unparseable
+    );
+    assert_eq!(unparseable_summary.anomaly_count, 1);
 
     let text_out = run_db_audit(&["--db", db_arg]);
     assert_eq!(text_out.status.code(), Some(1));
     let text = String::from_utf8(text_out.stdout).expect("utf8");
     assert!(text.contains("CLI 版本审计"));
-    assert!(text.contains("[unverified_cli_version]"));
     assert!(text.contains("[missing_cli_version]"));
 }
 
@@ -831,7 +846,7 @@ fn filters_by_backend_session_and_since() {
             output: "ok",
             usage: usage(500, 0, 100),
             created_at: ts_old,
-            cli_version: Some("1.0.0"), // unverified
+            cli_version: None, // missing cli_version anomaly
             instructions_bytes: Some(500),
             session_reused: Some(false),
         },
@@ -859,7 +874,7 @@ fn filters_by_backend_session_and_since() {
 
     let db_arg = db_path.to_str().unwrap();
 
-    // Unfiltered: finds unverified claude-code.
+    // Unfiltered: finds missing cli_version on claude-code.
     let all = run_db_audit(&["--db", db_arg, "--json"]);
     assert_eq!(all.status.code(), Some(1));
     assert_eq!(parse_json_stdout(&all).anomalies.len(), 1);

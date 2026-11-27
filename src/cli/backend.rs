@@ -78,31 +78,16 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
         }
         let raw_version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
         println!("版本：{raw_version}");
-        if let Some(status) =
-            nekos_inference::backends::version::evaluate_cli_version(name, &raw_version)
-        {
-            use nekos_inference::backends::version::CliVersionStatus;
-            match status {
-                CliVersionStatus::Verified { version, range, .. } => {
-                    println!("已解析版本：{version}");
-                    println!("已验证版本范围：{range}");
-                    println!("版本验证状态：已验证");
-                }
-                CliVersionStatus::Unverified { version, range, .. } => {
-                    println!("已解析版本：{version}");
-                    println!("已验证版本范围：{range}");
-                    println!("版本验证状态：未验证（仅警告；超出已验证范围）");
-                }
-                CliVersionStatus::Unparseable { range, .. } => {
-                    println!("已解析版本：无法解析");
-                    println!("已验证版本范围：{range}");
-                    println!("版本验证状态：未验证（仅警告；无法从 --version 输出解析语义版本号）");
-                }
-                CliVersionStatus::ProbeFailed { error, range } => {
-                    println!("已解析版本：探测失败（{error}）");
-                    println!("已验证版本范围：{range}");
-                    println!("版本验证状态：未验证（仅警告）");
-                }
+        use nekos_inference::backends::version::CliVersionStatus;
+        match CliVersionStatus::from_raw(&raw_version) {
+            CliVersionStatus::Detected { version, .. } => {
+                println!("已解析版本：{version}");
+            }
+            CliVersionStatus::Unparseable { .. } => {
+                println!("已解析版本：无法解析（仅提示；无法从 --version 输出解析语义版本号）");
+            }
+            CliVersionStatus::ProbeFailed { error } => {
+                println!("已解析版本：探测失败（{error}）");
             }
         }
         return Ok(ExitCode::SUCCESS);

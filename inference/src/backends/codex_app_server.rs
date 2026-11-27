@@ -911,7 +911,6 @@ impl crate::Backend for CodexTransport {
             "{}；{}；超时 {}s",
             self.rpc.binary.summary(),
             super::version::configuration_version_summary(
-                "codex-app-server",
                 self.rpc.version.cached_status().as_ref(),
             ),
             self.turn_timeout.as_secs()

@@ -461,10 +461,7 @@ impl crate::Backend for AntigravityTransport {
         Some(format!(
             "{}；{}；启动超时 {}s / 生成超时 {}s",
             self.binary.summary(),
-            super::version::configuration_version_summary(
-                BACKEND,
-                self.version.cached_status().as_ref(),
-            ),
+            super::version::configuration_version_summary(self.version.cached_status().as_ref()),
             self.init_timeout.as_secs(),
             self.turn_timeout.as_secs()
         ))
