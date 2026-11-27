@@ -69,7 +69,10 @@ impl<'a> TurnContext<'a> {
                 history,
             )),
             kind: ContextKind::Snapshot,
-            base_scope: Some(base_scope.to_owned()),
+            base_scope: Some(
+                serde_json::to_string(&(base_scope, history))
+                    .expect("serializable base history selection"),
+            ),
             fixed: vec![ModelContent::user_text(context_cache_prefix(self.context))],
             history: history.render_items(self.context),
             input,

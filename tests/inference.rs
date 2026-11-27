@@ -1027,6 +1027,8 @@ async fn cancelling_attempt_finish_keeps_cleanup_armed() {
 
 #[derive(Default)]
 struct ForkBackend {
+    reject_first_base: AtomicBool,
+    fork_uncertain: AtomicBool,
     invalid: AtomicBool,
     block_fork: AtomicBool,
     fork_entered: tokio::sync::Notify,
@@ -1048,6 +1050,9 @@ struct ForkBackend {
 impl Backend for ForkBackend {
     fn name(&self) -> &'static str {
         "codex-app-server"
+    }
+    fn missing_session(&self, error: &InferenceError) -> bool {
+        matches!(error, InferenceError::CodexThreadMissing(_))
     }
     fn model(&self) -> &str {
         "gpt-6.1-sol"
@@ -1134,6 +1139,12 @@ impl Backend for ForkBackend {
             if self.block_fork.swap(false, Ordering::SeqCst) {
                 self.fork_entered.notify_one();
                 self.release_fork.notified().await;
+            }
+            if self.reject_first_base.load(Ordering::SeqCst) && base_handle == "base-1" {
+                return Err(InferenceError::CodexThreadMissing(base_handle.to_owned()));
+            }
+            if self.fork_uncertain.swap(false, Ordering::SeqCst) {
+                return Err(InferenceError::RequestTimeout("missing reply".into()));
             }
             Ok(base_handle.to_owned())
         })
@@ -1825,6 +1836,74 @@ fn fork_context(session: &str) -> LogicalContext {
     let mut c = context(session, "audit", "attempt").with_base_scope("full");
     c.fixed = vec![ModelContent::user_text("prefix")];
     c
+}
+
+#[tokio::test]
+async fn foreground_forks_can_finish_out_of_order_and_drain_cancelled_rpc() {
+    let backend = Arc::new(ForkBackend::default());
+    let store = Storage::open_in_memory().await.unwrap();
+    let session = store
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+        .await
+        .unwrap();
+    let owner = Arc::new(
+        nekos_storage::ForegroundOwner::claim(store.own_session(&session.id).unwrap()).unwrap(),
+    );
+    let tracker = tokio_util::task::TaskTracker::new();
+    let rt = Runtime::new(backend.clone(), store);
+    let context = fork_context(&session.id);
+    let group = rt
+        .fork_group(request(), context.clone(), owner, &tracker)
+        .unwrap();
+    let bypass = rt.execute(request(), &context).await;
+    assert!(matches!(bypass, Err(InferenceError::Storage(nekos_storage::Error::SessionBusy(_)))));
+    backend.block_fork.store(true, Ordering::SeqCst);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut first = Box::pin(group.execute(&rt, request(), &context));
+        tokio::select! {
+            res = &mut first => panic!("first fork completed early: {:?}", res.err()),
+            () = backend.fork_entered.notified() => {}
+        }
+        group.execute(&rt, request(), &context).await.unwrap();
+        assert_eq!(backend.syncs.lock().unwrap().len(), 1);
+        assert_eq!(backend.forks.lock().unwrap().len(), 1);
+        drop(first);
+        drop(group);
+        tracker.close();
+        assert!(futures::poll!(Box::pin(tracker.wait())).is_pending());
+        backend.release_fork.notify_one();
+        tracker.wait().await;
+        assert_eq!(backend.forks.lock().unwrap().len(), 1);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn foreground_rebuilds_a_missing_parent_once_and_retires_an_uncertain_parent() {
+    let backend = Arc::new(ForkBackend::default());
+    let store = Storage::open_in_memory().await.unwrap();
+    let session = store.create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![]).await.unwrap();
+    let owner = Arc::new(nekos_storage::ForegroundOwner::claim(store.own_session(&session.id).unwrap()).unwrap());
+    let tracker = tokio_util::task::TaskTracker::new();
+    let rt = Runtime::new(backend.clone(), store.clone());
+    let ctx = fork_context(&session.id);
+    let group = rt.fork_group(request(), ctx.clone(), owner, &tracker).unwrap();
+    group.warm().await.unwrap();
+    backend.reject_first_base.store(true, Ordering::SeqCst);
+    let (left, right) = tokio::join!(group.execute(&rt, request(), &ctx), group.execute(&rt, request(), &ctx));
+    left.unwrap();
+    right.unwrap();
+    assert_eq!(backend.next_base.load(Ordering::SeqCst), 2);
+    assert!(backend.forks.lock().unwrap().iter().all(|(base, _)| base == "base-2"));
+    backend.fork_uncertain.store(true, Ordering::SeqCst);
+    assert!(matches!(group.execute(&rt, request(), &ctx).await, Err(InferenceError::RequestTimeout(_))));
+    drop(group);
+    tracker.close();
+    tracker.wait().await;
+    let rows = store.backend_conversations_for_session(&session.id).await.unwrap();
+    assert_eq!(rows[0].state, nekos_inference::ConversationState::Stale);
+    assert_eq!(backend.forks.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

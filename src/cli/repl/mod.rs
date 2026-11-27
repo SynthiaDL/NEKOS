@@ -27,7 +27,9 @@ pub async fn run<
         .await?
         .with_interactive(terminal.is_interactive());
     let outcome = run_loop(&runtime, &mut executor, terminal, &mut workers).await;
-    runtime.discard_prewarm();
+    if let Some(session) = executor.foreground.take() {
+        session.close().await;
+    }
     while let Some(result) = workers.next().await {
         report_worker(result);
     }
@@ -67,13 +69,14 @@ async fn run_loop<
         let (returned_terminal, line_result) = if terminal.is_interactive()
             && let Some(session_id) = executor.current_session_id().map(str::to_owned)
         {
-            match runtime.prewarm_world_recognition(&session_id).await {
+            let session = executor.foreground.as_mut().expect("selected session");
+            match runtime.prewarm_world_recognition(session).await {
                 Ok(Some(worker)) => workers.push(worker),
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "recognition prewarm unavailable"),
             }
             match runtime
-                .prewarm_wish_generation(&session_id, |attempt_id| {
+                .prewarm_wish_generation(session, |attempt_id| {
                     tracing::info!(%attempt_id, "wish prewarm ready for adoption");
                 })
                 .await
@@ -82,12 +85,12 @@ async fn run_loop<
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "wish generation prewarm unavailable"),
             }
-            match runtime.prewarm_review_bases(&session_id).await {
+            match runtime.prewarm_review_bases(session).await {
                 Ok(Some(worker)) => workers.push(worker),
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "review base prewarm unavailable"),
             }
-            match runtime.prewarm_writer_draft(&session_id).await {
+            match runtime.prewarm_writer_draft(session).await {
                 Ok(Some(worker)) => workers.push(worker),
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "writer draft prewarm unavailable"),

@@ -142,3 +142,142 @@ async fn writer_component_context_is_independent_of_explicit_cache_capability() 
     assert_eq!(histories[1].len(), 3);
     assert!(histories[1][2].parts[0].get("thoughtSignature").is_none());
 }
+
+#[tokio::test]
+async fn draft_waits_for_its_registered_history_preparation() {
+    use nekos_inference::types::{Invocation, ModelContent, OptionsChecked};
+    use nekos_inference::{
+        Backend, BackendFuture, BackendResponse, Delivery, LogicalContext, SessionEvents,
+        SessionPolicy,
+    };
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct Writer {
+        fail_prewarm: bool,
+        cleaned: std::sync::atomic::AtomicBool,
+        started: Notify,
+        release: Notify,
+    }
+    fn response() -> BackendResponse {
+        let value = serde_json::json!({"narrative":"巧克力：主人，欢迎回来！"});
+        BackendResponse {
+            physical_input_tokens: None,
+            response: Some(ModelContent::model_text(value.to_string())),
+            output: super::support::output(value),
+            handle: Some("prepared-writer".into()),
+        }
+    }
+    impl Backend for Writer {
+        fn name(&self) -> &'static str {
+            "fixture"
+        }
+        fn model(&self) -> &str {
+            "writer"
+        }
+        fn identity(&self) -> String {
+            "history-preparation".into()
+        }
+        fn policy(&self) -> SessionPolicy {
+            SessionPolicy::new(
+                true,
+                nekos_inference::ContextLimitPolicy::new(512000, 0.8, 0.9).unwrap(),
+                None,
+            )
+        }
+        fn supports_history_prewarm(&self) -> bool {
+            true
+        }
+        fn prewarm_history<'a>(
+            &'a self,
+            _: &'a Invocation<OptionsChecked>,
+            _: &'a LogicalContext,
+            events: &'a dyn SessionEvents,
+            _: &'a Delivery<'a>,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async {
+                events.initialized("prepared-writer").await?;
+                self.started.notify_one();
+                self.release.notified().await;
+                if self.fail_prewarm {
+                    return Err(nekos_inference::Error::Incomplete(
+                        "fixture history ACK failed".into(),
+                    ));
+                }
+                Ok(response())
+            })
+        }
+        fn close<'a>(&'a self, _: &'a str) -> BackendFuture<'a, ()> {
+            Box::pin(async {
+                self.cleaned
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })
+        }
+        fn generate<'a>(
+            &'a self,
+            _: &'a Invocation<OptionsChecked>,
+            _: &'a LogicalContext,
+            handle: Option<&'a str>,
+            _: &'a dyn SessionEvents,
+            _: &'a Delivery<'a>,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async move {
+                if self.fail_prewarm {
+                    assert!(handle.is_none());
+                    assert!(self.cleaned.load(std::sync::atomic::Ordering::SeqCst));
+                } else {
+                    assert_eq!(handle, Some("prepared-writer"));
+                }
+                Ok(response())
+            })
+        }
+    }
+    let fixture = crate::common::RuntimeFixture::new();
+    for fail_prewarm in [false, true] {
+        let (_dir, storage) = database().await;
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+            .await
+            .unwrap();
+        let writer = Arc::new(Writer {
+            fail_prewarm,
+            ..Writer::default()
+        });
+        let runtime = Arc::new(
+            fixture_runtime(
+                storage.clone(),
+                nekos_inference::InferenceClient::new(writer.clone(), storage),
+                FakeReviewClient::passing(1),
+                isolated_turn_prompts(&fixture),
+            )
+            .unwrap(),
+        );
+        let mut selected = runtime.open_foreground(&session.id).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let worker = runtime
+            .prewarm_writer_draft(&mut selected)
+            .await
+            .unwrap()
+            .unwrap();
+        writer.started.notified().await;
+        let reached_draft = Notify::new();
+        let progress = |stage| {
+            if stage == nekos::orchestrator::TurnProgress::DraftGeneration {
+                reached_draft.notify_one();
+            }
+        };
+        let turn = runtime.run_turn_in(&mut selected, "继续", "wait-for-writer", &progress, None);
+        tokio::pin!(turn);
+        tokio::select! {
+            result = &mut turn => panic!("turn completed before writer preparation: {result:?}"),
+            () = reached_draft.notified() => {}
+        }
+        writer.release.notify_one();
+        turn.await.unwrap();
+        assert_eq!(worker.await.is_err(), fail_prewarm);
+    })
+    .await
+    .unwrap();
+    }
+}

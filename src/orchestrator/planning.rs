@@ -173,10 +173,8 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
                 .remove(&task.task)
                 .filter(|entry| entry.input == task.request.input.text());
             async move {
-                if let Some(entry) = cached
-                    && let Some(prepared) = entry.adopt().await?
-                {
-                    return Ok(prepared);
+                if let Some(entry) = cached {
+                    return entry.adopt().await;
                 }
                 self.call(task).start(task).await
             }

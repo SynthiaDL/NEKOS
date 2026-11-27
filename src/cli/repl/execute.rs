@@ -12,7 +12,7 @@ use nekos::components::planning::persistence as planning_storage;
 use nekos::components::scenes::SceneFile;
 use nekos::components::scenes::persistence as scene_storage;
 use nekos::components::sessions;
-use nekos::orchestrator::{Orchestrator, TurnProgress};
+use nekos::orchestrator::{ForegroundSession, Orchestrator, TurnProgress};
 use nekos_contracts::persistence::{AttemptKind, Boundary};
 use nekos_inference::types::StructuredClient;
 use nekos_storage::Error as StorageError;
@@ -36,7 +36,7 @@ enum RetryableAction {
 pub(super) struct Executor<'a, W, C, P> {
     runtime: &'a Orchestrator<W, C, P>,
     player_character: &'a str,
-    foreground: Option<std::sync::Arc<nekos_storage::SessionOwner>>,
+    pub(super) foreground: Option<ForegroundSession>,
     pub(super) initial_warning: Option<String>,
     scenes_dir: PathBuf,
     interactive: bool,
@@ -59,7 +59,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             .next()
             .map(|s| s.id);
         let (foreground, initial_warning) = match current_session_id {
-            Some(id) => match runtime.own_session(&id) {
+            Some(id) => match runtime.open_foreground(&id) {
                 Ok(owner) => {
                     runtime.session_snapshot(&id).await?;
                     (Some(owner), None)
@@ -93,7 +93,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     }
 
     pub(super) fn foreground(&self) -> Option<&std::sync::Arc<nekos_storage::SessionOwner>> {
-        self.foreground.as_ref()
+        self.foreground.as_ref().map(ForegroundSession::owner)
     }
 
     pub fn current_session_id(&self) -> Option<&str> {
@@ -108,9 +108,15 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         self.runtime.session_snapshot(&session.id).await?;
         debug_assert_eq!(session.id, owner.session_id());
         if self.current_session_id() != Some(owner.session_id()) {
-            self.runtime.switch_prewarm_session(session).await;
+            let mut target = ForegroundSession::claim(owner)?;
+            if let Some(old) = &mut self.foreground {
+                old.transfer_wish(&mut target, self.runtime.storage())
+                    .await?;
+            }
+            if let Some(old) = self.foreground.replace(target) {
+                old.close().await;
+            }
         }
-        self.foreground = Some(owner);
         self.last_retryable = None;
         Ok(())
     }
@@ -370,7 +376,12 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             Command::PlayerSet(player) => {
                 self.last_retryable = None;
                 self.runtime
-                    .set_player_character(self.session_id()?, &player)
+                    .set_foreground_player(
+                        self.foreground
+                            .as_mut()
+                            .ok_or(crate::cli::error::Error::NoCurrentSession)?,
+                        &player,
+                    )
                     .await?;
                 events.push(Event::PlayerSet(player));
             }
@@ -489,7 +500,13 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
 
         let result = self
             .runtime
-            .run_turn_execution(&session_id, input, &request_id, progress, cancel)
+            .run_turn_in(
+                self.foreground.as_mut().expect("selected session"),
+                input,
+                &request_id,
+                progress,
+                cancel,
+            )
             .await;
 
         match result {
@@ -539,7 +556,13 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
 
         let result = self
             .runtime
-            .run_options_execution(&session_id, hint.as_deref(), &request_id, progress, cancel)
+            .run_options_in(
+                self.foreground.as_mut().expect("selected session"),
+                hint.as_deref(),
+                &request_id,
+                progress,
+                cancel,
+            )
             .await;
 
         match result {

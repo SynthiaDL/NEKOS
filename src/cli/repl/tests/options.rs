@@ -239,7 +239,6 @@ fn render(execution: &Execution) -> String {
 #[tokio::test]
 async fn options_choose_debug_fork_and_player_follow_boundary() {
     let harness = Harness::new(vec![options_reply(FIRST_INPUT)]).await;
-    let runtime = &harness.runtime;
     let mut executor = harness.executor().await;
     let generated = executor.execute(Command::Options(None)).await;
     assert!(generated.failure.is_none());
@@ -257,11 +256,8 @@ async fn options_choose_debug_fork_and_player_follow_boundary() {
         prefill_exec.events.as_slice(),
         [Event::OptionPrefill { index: 1, input }] if input == "嘉祥：先检查烤箱温度。"
     ));
-    let mut non_tty_exec = Executor::new(runtime, "嘉祥", PathBuf::from("scenes"))
-        .await
-        .unwrap()
-        .with_interactive(false);
-    let non_tty_res = non_tty_exec
+    executor = executor.with_interactive(false);
+    let non_tty_res = executor
         .execute(Command::Choose {
             index: 1,
             edit: true,
@@ -271,6 +267,8 @@ async fn options_choose_debug_fork_and_player_follow_boundary() {
         non_tty_res.failure,
         Some(Failure::Command(e)) if e.to_string().contains("--edit 仅支持交互式终端")
     ));
+
+    executor = executor.with_interactive(true);
 
     // Options remain visible in their own debug view and attempt kind.
     let dbg_opt = executor
@@ -507,16 +505,14 @@ async fn long_session_hydrates_once_through_options_and_commit() {
     )
     .unwrap();
     assert!(super::super::command::Command::parse(":help").is_err());
+    let selected = executor.foreground.as_mut().unwrap();
+    runtime.prewarm_world_recognition(selected).await.unwrap();
+    runtime.prewarm_writer_draft(selected).await.unwrap();
     runtime
-        .prewarm_world_recognition(&session.id)
+        .prewarm_wish_generation(selected, |_| {})
         .await
         .unwrap();
-    runtime.prewarm_writer_draft(&session.id).await.unwrap();
-    runtime
-        .prewarm_wish_generation(&session.id, |_| {})
-        .await
-        .unwrap();
-    if let Some(worker) = runtime.prewarm_review_bases(&session.id).await.unwrap() {
+    if let Some(worker) = runtime.prewarm_review_bases(selected).await.unwrap() {
         worker.await.unwrap();
     }
     assert!(

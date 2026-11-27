@@ -52,7 +52,7 @@ flowchart BT
 
 ```mermaid
 flowchart TD
-    idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水\n无 Attempt 后台预热：Codex 共享基线 + Antigravity 初稿历史会话"]
+    idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水\n按需独立记录同步调用：Codex 共享基线 + Antigravity 初稿历史会话"]
     input["玩家输入台词或 :continue\n（前台进程持有 .session-ID.lock）"]
     b1["Batch-1 并发识别与门控（plan_world）\n复用预热或并发执行后验识别 + 并发执行 Background / Coupling\nReactiveGate / EnvironmentGate / WishGate / InputConstraints"]
     local["本地确定性推进与七级互斥调度\n验证结果 → 推进活动许可/事件状态 → 按唯一优先级调度\nComedyEscalation > ReactiveComedy > 高压普通抽签\n> Payoff > Environment > WishSurface > 普通抽签"]

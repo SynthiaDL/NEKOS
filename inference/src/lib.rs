@@ -2,7 +2,9 @@
 use nekos_storage::Storage;
 pub mod backends;
 pub(crate) mod cache;
+mod fork_group;
 mod sessions;
+pub use fork_group::ForkGroup;
 pub mod types;
 use crate::types::{
     CallInput, ModelContent, ModelOutput, StructuredRequest, configuration_fingerprint,
@@ -492,6 +494,7 @@ pub trait PrewarmRecorder: Send + Sync {
 
 #[derive(Clone)]
 pub struct Runtime {
+    history_owner: Option<(Arc<nekos_storage::ForegroundOwner>, TaskTracker)>,
     prewarm_recorder: Arc<std::sync::OnceLock<Arc<dyn PrewarmRecorder>>>,
     cleanup: TaskTracker,
     owner_id: String,
@@ -529,6 +532,7 @@ impl Runtime {
         let policy = backend.policy();
         let identity = Self::compute_identity(backend.as_ref(), &policy);
         Self {
+            history_owner: None,
             prewarm_recorder: Arc::default(),
             cleanup: TaskTracker::new(),
             owner_id: uuid::Uuid::now_v7().to_string(),
@@ -537,6 +541,32 @@ impl Runtime {
             policy,
             identity,
         }
+    }
+    /// Bind the history lane to its foreground's scheduling and retirement tasks.
+    #[must_use]
+    pub fn foreground_history(
+        &self,
+        owner: Arc<nekos_storage::ForegroundOwner>,
+        cleanup: TaskTracker,
+    ) -> Self {
+        let mut scoped = self.clone();
+        scoped.owner_id.push_str("/history");
+        scoped.history_owner = Some((owner, cleanup));
+        scoped
+    }
+    async fn conversation_lease(&self, session: &str, key: &str, standalone: bool) -> Result<ConversationLease> {
+        if let Some((owner, retirement)) = &self.history_owner {
+            retirement.close();
+            retirement.wait().await;
+            if !Arc::ptr_eq(owner.owner(), &self.store.own_session(session)?) {
+                return Err(Error::InvalidConfiguration(
+                    "history belongs to another foreground".into(),
+                ));
+            }
+            return Ok(ConversationLease::foreground(owner.clone()));
+        }
+        if standalone { return ConversationLease::standalone(&self.store, session, key).await; }
+        ConversationLease::acquire(&self.store, session, key).await
     }
     pub fn register_prewarm_recorder(&self, recorder: Arc<dyn PrewarmRecorder>) {
         self.prewarm_recorder.get_or_init(|| recorder);
@@ -590,12 +620,9 @@ impl Runtime {
             if snapshot.owner_id != self.owner_id || snapshot.backend_identity != self.identity {
                 continue;
             }
-            let _guard = ConversationLease::acquire(
-                &self.store,
-                &snapshot.authority.session_id,
-                &snapshot.key,
-            )
-            .await?;
+            let _guard = self
+                .conversation_lease(&snapshot.authority.session_id, &snapshot.key, false)
+                .await?;
             // The lane may have advanced or completed while cleanup waited.
             let Some(mut r) = self.store.backend_conversation(&snapshot.key).await? else {
                 continue;
@@ -746,8 +773,7 @@ impl Runtime {
         let mut cleanup = None;
         let result = {
             let work = async {
-                let mut lease =
-                    ConversationLease::acquire(&self.store, &scope.session_id, key).await?;
+                let mut lease = self.conversation_lease(&scope.session_id, key, true).await?;
                 if self.store.boundary(&scope.session_id).await? != scope.boundary() {
                     return Ok(false);
                 }
@@ -1131,7 +1157,7 @@ impl Runtime {
         let (key, fingerprint, authority) =
             self.ephemeral_base_target(request, scope, base_scope)?;
         let lease =
-            Arc::new(ConversationLease::acquire(&self.store, &scope.session_id, &key).await?);
+            Arc::new(ConversationLease::standalone(&self.store, &scope.session_id, &key).await?);
         let messages = context.messages();
         let mut existing = self.store.backend_conversation(&key).await?;
         let mut rebuilt = false;
@@ -1176,15 +1202,27 @@ impl Runtime {
             }
         };
         drop(lease);
+        self.generate_fork(request, context, &scope.lane, &fork, rebuilt)
+            .await
+    }
+
+    async fn generate_fork(
+        &self,
+        request: &types::Invocation<types::OptionsChecked>,
+        context: &LogicalContext,
+        lane: &str,
+        fork: &str,
+        rebuilt: bool,
+    ) -> Result<BackendResponse> {
         let mut result = self
             .backend
-            .generate_ephemeral_fork(request, &fork, &context.input.text())
+            .generate_ephemeral_fork(request, fork, &context.input.text())
             .await?;
         result.output.metrics.request_attempts += u32::from(rebuilt);
         check_backend_configuration(self.backend.as_ref()).await?;
         evaluate_response(
             self.backend.as_ref(),
-            &scope.lane,
+            lane,
             self.policy.context_limit,
             &mut result,
             &request.request().input,
@@ -1445,7 +1483,7 @@ impl Runtime {
             && (context.kind == ContextKind::History || self.policy.reuse_snapshots);
         let guard = if reuse {
             Some(Arc::new(
-                ConversationLease::acquire(&self.store, &scope.session_id, &key).await?,
+                self.conversation_lease(&scope.session_id, &key, context.kind == ContextKind::History).await?,
             ))
         } else {
             None
@@ -1841,7 +1879,11 @@ impl Runtime {
         let store = events.store.clone();
         let record = events.record.clone();
         let (keep, disposition) = oneshot::channel();
-        let worker = self.cleanup.spawn(async move {
+        let tasks = self
+            .history_owner
+            .as_ref()
+            .map_or(&self.cleanup, |(_, tracker)| tracker);
+        let worker = tasks.spawn(async move {
             let _lease = lease;
             if disposition.await.is_ok() {
                 return Ok(());
@@ -1954,27 +1996,6 @@ impl Drop for SessionReuseCleanupGuard {
             });
         }
     }
-}
-
-/// Hold reusable snapshot lanes behind one attempt boundary. Fresh-session backends do not
-/// acquire this lease; individual physical conversations still have their own scope lock.
-pub async fn lock_session_reuse(
-    runtimes: &[&Runtime],
-    session: &str,
-) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-    if !runtimes
-        .iter()
-        .any(|r| r.backend.supports_sessions() && r.policy.reuse_snapshots)
-    {
-        return None;
-    }
-    Some(
-        shared_locks()
-            .get(session, "attempt-boundary")
-            .await
-            .lock_owned()
-            .await,
-    )
 }
 
 #[derive(Debug, Clone)]

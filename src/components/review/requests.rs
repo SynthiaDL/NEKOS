@@ -146,6 +146,7 @@ fn candidate_input(turn: &TurnContext<'_>, world: &str, draft: &CheckedTurnDraft
     )
 }
 
+#[derive(Clone, PartialOrd, Ord, PartialEq, Eq)]
 pub(crate) enum ReviewBaseClientRef {
     Audit(AuditId),
     Verification,
@@ -154,7 +155,6 @@ pub(crate) enum ReviewBaseClientRef {
 
 pub(crate) struct ReviewBasePrewarmTarget {
     pub(crate) client: ReviewBaseClientRef,
-    pub(crate) base_scope: String,
     pub(crate) request: StructuredRequest,
     pub(crate) context: LogicalContext,
 }
@@ -193,7 +193,6 @@ pub(crate) fn review_base_prewarm_targets(
         };
         targets.push(ReviewBasePrewarmTarget {
             client,
-            base_scope: scope.to_owned(),
             request,
             context: logical,
         });

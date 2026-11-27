@@ -283,12 +283,17 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
 
     // Idle prewarm records AttemptKind::Prewarm without mutating DramaState on disk.
     let (on_published, published) = publication_signal();
+    let mut selected = runtime.open_foreground(&session.id).unwrap();
     let worker = runtime
-        .prewarm_wish_generation(&session.id, on_published)
+        .prewarm_wish_generation(&mut selected, on_published)
         .await
         .unwrap()
         .expect("wish prewarm worker should start when pool is empty");
     let prewarm_id = published_attempt(published).await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), worker.clone())
+        .await
+        .expect("publisher must exit before the foreground commits")
+        .unwrap();
     let prewarm_stages = storage.stages(&prewarm_id).await.unwrap();
     assert!(prewarm_stages.iter().any(|s| s.stage == "drama_wish_generation" && s.input.is_some()));
     assert!(prewarm_stages.iter().any(|s| s.stage == "drama_wish_seed"));
@@ -299,7 +304,13 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
 
     // Turn T: atomically merges prewarmed wish, evaluates WishGate, projects wish_proposal to Writer.
     runtime
-        .run_turn(&session.id, "推开窗户透气", "wish-surface-t1")
+        .run_turn_in(
+            &mut selected,
+            "推开窗户透气",
+            "wish-surface-t1",
+            &|_| {},
+            None,
+        )
         .await
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), worker)
@@ -339,7 +350,13 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
 
     // Turn T+1: EndpointClient reconciles wish_performed = true -> Realized + pressure reset + cooldown set.
     runtime
-        .run_turn(&session.id, "好主意，去阳台吧", "wish-reconcile-t2")
+        .run_turn_in(
+            &mut selected,
+            "好主意，去阳台吧",
+            "wish-reconcile-t2",
+            &|_| {},
+            None,
+        )
         .await
         .unwrap();
     let state_t2 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
@@ -386,8 +403,9 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
     );
 
     let (on_published, published) = publication_signal();
+    let mut selected = runtime.open_foreground(&session.id).unwrap();
     let worker = runtime
-        .prewarm_wish_generation(&session.id, on_published)
+        .prewarm_wish_generation(&mut selected, on_published)
         .await
         .unwrap()
         .unwrap();
@@ -396,7 +414,7 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
         .expect("wish generation did not start");
     tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        runtime.run_turn(&session.id, "快进一轮", "fast-turn"),
+        runtime.run_turn_in(&mut selected, "快进一轮", "fast-turn", &|_| {}, None),
     )
     .await
     .expect("fast turn must not block on unready wish prewarm")
@@ -412,7 +430,7 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
     // Calling prewarm again while a compatible wish is still in flight must not start a duplicate.
     assert!(
         runtime
-            .prewarm_wish_generation(&session.id, |_| {})
+            .prewarm_wish_generation(&mut selected, |_| {})
             .await
             .unwrap()
             .is_none()
@@ -425,7 +443,13 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
         .expect("wish generation did not release");
     published_attempt(published).await;
     runtime
-        .run_turn(&session.id, "下一轮接手愿望", "adopt-after-fast-turn")
+        .run_turn_in(
+            &mut selected,
+            "下一轮接手愿望",
+            "adopt-after-fast-turn",
+            &|_| {},
+            None,
+        )
         .await
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), worker)
@@ -467,20 +491,24 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
         .fixture_client([PlanningTask::WishGate], Arc::new(WishGateClient::new("act_now"))),
     );
     let (on_published, published) = publication_signal();
+    drop(selected);
+    let mut selected = runtime_fork.open_foreground(&session.id).unwrap();
     let worker_fork = runtime_fork
-        .prewarm_wish_generation(&session.id, on_published)
+        .prewarm_wish_generation(&mut selected, on_published)
         .await
         .unwrap()
         .unwrap();
     published_attempt(published).await;
-    runtime_fork.switch_prewarm_session(&forked).await;
+    let mut target = runtime_fork.open_foreground(&forked.id).unwrap();
+    selected.transfer_wish(&mut target, &storage).await.unwrap();
+    selected = target;
     // The REPL drains workers before handing the child to the next input.
     tokio::time::timeout(std::time::Duration::from_secs(5), worker_fork.clone())
         .await
         .unwrap()
         .unwrap();
     runtime_fork
-        .run_turn(&forked.id, "在分叉分支继续", "fork-turn")
+        .run_turn_in(&mut selected, "在分叉分支继续", "fork-turn", &|_| {}, None)
         .await
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), worker_fork)
@@ -502,15 +530,24 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
 
     // A branch forked earlier than origin_head must NOT adopt a wish generated after the fork point.
     let (on_published_2, published_2) = publication_signal();
+    selected = runtime_fork.open_foreground(&session.id).unwrap();
     let worker_earlier = runtime_fork
-        .prewarm_wish_generation(&session.id, on_published_2)
+        .prewarm_wish_generation(&mut selected, on_published_2)
         .await
         .unwrap()
         .unwrap();
     published_attempt(published_2).await;
-    runtime_fork.switch_prewarm_session(&earlier_fork).await;
+    let mut target = runtime_fork.open_foreground(&earlier_fork.id).unwrap();
+    selected.transfer_wish(&mut target, &storage).await.unwrap();
+    selected = target;
     runtime_fork
-        .run_turn(&earlier_fork.id, "回退到更早分叉点", "earlier-fork-turn")
+        .run_turn_in(
+            &mut selected,
+            "回退到更早分叉点",
+            "earlier-fork-turn",
+            &|_| {},
+            None,
+        )
         .await
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), worker_earlier)
@@ -557,15 +594,16 @@ async fn wish_runtime_review_rejection_handles_current_proposal_and_future_plan(
         );
 
         let (on_published, published) = publication_signal();
+        let mut selected = runtime.open_foreground(&session.id).unwrap();
         let worker = runtime
-            .prewarm_wish_generation(&session.id, on_published)
+            .prewarm_wish_generation(&mut selected, on_published)
             .await
             .unwrap()
             .unwrap();
         published_attempt(published).await;
 
         runtime
-            .run_turn(&session.id, "继续忙碌", "wish-reject-turn")
+            .run_turn_in(&mut selected, "继续忙碌", "wish-reject-turn", &|_| {}, None)
             .await
             .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), worker)

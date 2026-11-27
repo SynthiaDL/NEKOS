@@ -622,8 +622,9 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
                 Arc::new(slow.clone()),
             ),
         );
+        let mut selected = runtime.open_foreground(&session.id).unwrap();
         let worker = runtime
-            .prewarm_world_recognition(&session.id)
+            .prewarm_world_recognition(&mut selected)
             .await
             .unwrap()
             .unwrap();
@@ -642,7 +643,7 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
         .unwrap();
         assert!(
             runtime
-                .prewarm_world_recognition(&session.id)
+                .prewarm_world_recognition(&mut selected)
                 .await
                 .unwrap()
                 .is_none()
@@ -650,7 +651,7 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
         if adopt {
             tokio::time::timeout(
                 std::time::Duration::from_secs(10),
-                runtime.run_turn(&session.id, "继续", "adopt"),
+                runtime.run_turn_in(&mut selected, "继续", "adopt", &|_| {}, None),
             )
             .await
             .unwrap()
@@ -707,12 +708,15 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
             } else {
                 session.id.clone()
             };
+            if selected.session_id() != target {
+                selected = runtime.open_foreground(&target).unwrap();
+            }
             let (signal, cancel) = tokio::sync::oneshot::channel();
             signal.send(()).unwrap();
             let error = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
-                runtime.run_turn_cancellable(
-                    &target,
+                runtime.run_turn_in(
+                    &mut selected,
                     "继续",
                     "cancel-adoption",
                     &|_| {},
@@ -730,7 +734,7 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
                     .any(|a| a.kind == AttemptKind::Turn && a.status == AttemptStatus::Cancelled)
             );
         } else {
-            runtime.discard_prewarm();
+            selected.close().await;
         }
         tokio::time::timeout(std::time::Duration::from_secs(5), worker)
             .await
@@ -783,7 +787,7 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
 }
 
 #[tokio::test]
-async fn foreground_retries_a_failed_idle_recognition() {
+async fn foreground_reports_a_failed_idle_recognition_without_replaying_it() {
     use nekos_inference::types::{CacheFuture, StructuredClient, StructuredRequest};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -831,14 +835,19 @@ async fn foreground_retries_a_failed_idle_recognition() {
             events.clone(),
         ),
     );
-    rt.prewarm_world_recognition(&session.id)
+    let mut selected = rt.open_foreground(&session.id).unwrap();
+    rt.prewarm_world_recognition(&mut selected)
         .await
         .unwrap()
         .unwrap()
         .await
         .unwrap();
-    rt.run_turn(&session.id, "继续", "r").await.unwrap();
-    assert_eq!(events.calls.load(Ordering::SeqCst), 2);
+    let error = rt
+        .run_turn_in(&mut selected, "继续", "r", &|_| {}, None)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("idle failure"));
+    assert_eq!(events.calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -898,13 +907,14 @@ async fn adopted_context_rejection_has_one_billable_owner() {
         ),
     );
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut selected = rt.open_foreground(&session.id).unwrap();
         let worker = rt
-            .prewarm_world_recognition(&session.id)
+            .prewarm_world_recognition(&mut selected)
             .await
             .unwrap()
             .unwrap();
         endpoints.events_started.notified().await;
-        let turn = rt.run_turn_execution(&session.id, "继续", "adopt-context", &|_| {}, None);
+        let turn = rt.run_turn_in(&mut selected, "继续", "adopt-context", &|_| {}, None);
         tokio::pin!(turn);
         tokio::select! {
             res = &mut turn => panic!("foreground ended before pending recognition: {res:?}"),

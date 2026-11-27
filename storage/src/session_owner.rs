@@ -8,6 +8,8 @@ use std::{
 
 use crate::{Error, Result, Storage};
 
+pub(super) type MemoryOwners = Arc<Mutex<HashMap<String, Weak<SessionOwner>>>>;
+
 struct HeldLock {
     file: File,
     owner: Weak<SessionOwner>,
@@ -30,11 +32,59 @@ fn owners() -> &'static Mutex<HashMap<PathBuf, HeldLock>> {
 pub struct SessionOwner {
     id: String,
     lock_path: Option<PathBuf>,
+    access: std::sync::atomic::AtomicUsize,
 }
 
 impl SessionOwner {
     pub fn session_id(&self) -> &str {
         &self.id
+    }
+}
+
+/// Unique foreground capability; background operations only share the file lease.
+pub struct ForegroundOwner(Arc<SessionOwner>);
+
+impl ForegroundOwner {
+    pub fn claim(owner: Arc<SessionOwner>) -> Result<Self> {
+        use std::sync::atomic::Ordering;
+        if owner
+            .access
+            .compare_exchange(0, usize::MAX, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(Error::SessionBusy(owner.id.clone()));
+        }
+        Ok(Self(owner))
+    }
+    pub fn owner(&self) -> &Arc<SessionOwner> {
+        &self.0
+    }
+}
+impl Drop for ForegroundOwner {
+    fn drop(&mut self) {
+        self.0.access.store(0, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Registers a standalone native-history/base call for the lifetime of its backend lease.
+pub struct StandaloneUse(Arc<SessionOwner>);
+impl StandaloneUse {
+    pub fn claim(owner: Arc<SessionOwner>) -> Result<Self> {
+        use std::sync::atomic::Ordering;
+        owner
+            .access
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                count.checked_add(1).filter(|&next| next != usize::MAX)
+            })
+            .map_err(|_| Error::SessionBusy(owner.id.clone()))?;
+        Ok(Self(owner))
+    }
+}
+impl Drop for StandaloneUse {
+    fn drop(&mut self) {
+        self.0
+            .access
+            .fetch_sub(1, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -55,10 +105,18 @@ impl Drop for SessionOwner {
 impl Storage {
     pub fn own_session(&self, id: &str) -> Result<Arc<SessionOwner>> {
         if self.path() == Path::new(":memory:") {
-            return Ok(Arc::new(SessionOwner {
+            let mut owners = self.memory_owners.lock().expect("memory owners poisoned");
+            if let Some(owner) = owners.get(id).and_then(Weak::upgrade) {
+                return Ok(owner);
+            }
+            owners.retain(|_, owner| owner.strong_count() > 0);
+            let owner = Arc::new(SessionOwner {
                 id: id.into(),
                 lock_path: None,
-            }));
+                access: 0.into(),
+            });
+            owners.insert(id.into(), Arc::downgrade(&owner));
+            return Ok(owner);
         }
 
         let mut path = self.path().as_os_str().to_owned();
@@ -108,6 +166,7 @@ impl Storage {
         let owner = Arc::new(SessionOwner {
             id: id.into(),
             lock_path: Some(path),
+            access: 0.into(),
         });
         held.owner = Arc::downgrade(&owner);
         Ok(owner)

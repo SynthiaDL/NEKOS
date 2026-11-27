@@ -30,12 +30,34 @@ impl ConversationLocks {
 
 /// All readers and writers of a reusable physical conversation share this lease.
 pub(crate) struct ConversationLease {
-    _local: tokio::sync::OwnedMutexGuard<()>,
+    _local: Option<tokio::sync::OwnedMutexGuard<()>>,
+    _foreground: Option<Arc<nekos_storage::ForegroundOwner>>,
+    standalone: Option<nekos_storage::StandaloneUse>,
     _owner: Arc<nekos_storage::SessionOwner>,
     pub(crate) release_notice: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl ConversationLease {
+    pub(crate) fn foreground(owner: Arc<nekos_storage::ForegroundOwner>) -> Self {
+        Self {
+            _owner: owner.owner().clone(),
+            _foreground: Some(owner),
+            standalone: None,
+            _local: None,
+            release_notice: None,
+        }
+    }
+    pub(crate) async fn standalone(
+        store: &nekos_storage::Storage,
+        session: &str,
+        key: &str,
+    ) -> crate::Result<Self> {
+        let standalone = nekos_storage::StandaloneUse::claim(store.own_session(session)?)?;
+        let mut lease = Self::acquire(store, session, key).await?;
+        lease.standalone = Some(standalone);
+        Ok(lease)
+    }
+
     pub(crate) async fn acquire(
         store: &nekos_storage::Storage,
         session: &str,
@@ -48,7 +70,9 @@ impl ConversationLease {
             .lock_owned()
             .await;
         Ok(Self {
-            _local: local,
+            _local: Some(local),
+            _foreground: None,
+            standalone: None,
             _owner: owner,
             release_notice: None,
         })

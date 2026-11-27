@@ -14,11 +14,12 @@ mod documents;
 mod history;
 mod session_owner;
 mod sessions;
-pub use session_owner::SessionOwner;
+pub use session_owner::{ForegroundOwner, SessionOwner, StandaloneUse};
 
 #[derive(Clone)]
 pub struct Storage {
     connection: Connection,
+    memory_owners: session_owner::MemoryOwners,
     path: std::path::PathBuf,
 }
 
@@ -43,6 +44,7 @@ impl Storage {
         connection.call_raw(initialize).await??;
         Ok(Self {
             connection,
+            memory_owners: session_owner::MemoryOwners::default(),
             path: if path == Path::new(":memory:") {
                 path.into()
             } else {
@@ -55,6 +57,7 @@ impl Storage {
         connection.call_raw(initialize).await??;
         Ok(Self {
             connection,
+            memory_owners: session_owner::MemoryOwners::default(),
             path: std::path::PathBuf::from(":memory:"),
         })
     }

@@ -653,7 +653,7 @@ impl nekos_inference::Backend for OptionsBackend {
 }
 
 #[tokio::test]
-async fn session_attempt_lease_allows_options_and_cancellable_turn_waits() {
+async fn cancelled_turn_releases_foreground_for_options() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
     let storage = Storage::open_in_memory().await.unwrap();
     let session = create_session(&storage, "2026-09-04T06:00:00+09:00", "嘉祥")
@@ -667,13 +667,7 @@ async fn session_attempt_lease_allows_options_and_cancellable_turn_waits() {
         closed: std::sync::atomic::AtomicUsize::new(0),
     });
     let inference_client = nekos_inference::InferenceClient::new(backend, storage.clone());
-    let runtime = inference_client.runtime().clone();
     let engine = build_orchestrator(storage.clone(), cfg, Some(Box::new(inference_client)));
-
-    // Simulate background recognition prewarm holding the whole-session attempt-boundary lease.
-    let _held_lease = nekos_inference::lock_session_reuse(&[&runtime], &session.id)
-        .await
-        .expect("reusable snapshot backend acquires session lease");
 
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     let mut turn = Box::pin(engine.run_turn_cancellable(

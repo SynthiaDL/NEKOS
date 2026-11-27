@@ -84,8 +84,22 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     }
 
     pub async fn set_player_character(&self, session: &str, player: &str) -> Result<()> {
+        self.set_foreground_player(&mut self.open_foreground(session)?, player)
+            .await
+    }
+
+    pub async fn set_foreground_player(
+        &self,
+        foreground: &mut super::ForegroundSession,
+        player: &str,
+    ) -> Result<()> {
+        let session = foreground.session_id();
+        foreground.checked_owner(&self.storage)?;
+        if self.storage.get_session(session).await?.player_character != player {
+            foreground.drain_prewarm().await;
+        }
+        let session = foreground.session_id();
         let mut slot = self.session_cache.current.lock().await;
-        let _owner = self.own_session(session)?;
         let cached = slot.take_if(|view| view.story.session.id == session);
         self.storage.set_player_character(session, player).await?;
         if let Some(mut view) = cached {

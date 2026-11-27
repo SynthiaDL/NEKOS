@@ -15,7 +15,7 @@ pub use session_cache::SessionSnapshot;
 mod planning;
 mod prewarm;
 pub use clients::Clients;
-pub use prewarm::PrewarmWorker;
+pub use prewarm::{ForegroundSession, PrewarmWorker};
 mod trace;
 mod turn_narrative;
 use planning::PlanningPipeline;
@@ -100,7 +100,6 @@ pub struct Orchestrator<W, R, P> {
     review: CheckedReviewConfig,
     options: CheckedOptionsConfig,
     session_cache: session_cache::SessionStorageCache,
-    prewarm: prewarm::PrewarmCoordinator,
 }
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
@@ -170,7 +169,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             review,
             options,
             session_cache: Default::default(),
-            prewarm: prewarm::PrewarmCoordinator::default(),
         }
     }
     pub fn planner_enabled(&self) -> bool {
@@ -182,7 +180,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         task: crate::components::planning::PlanningTask,
         client: P,
     ) -> Self {
-        self.discard_prewarm();
         self.clients.planning.insert(task, client);
         self
     }
@@ -191,12 +188,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         Ok(self.storage.own_session(id)?)
     }
 
-    pub fn discard_prewarm(&self) {
-        self.prewarm.discard();
-    }
-
-    pub async fn switch_prewarm_session(&self, session: &nekos_contracts::persistence::Session) {
-        self.prewarm.switch_session(&self.storage, session).await;
+    pub fn open_foreground(&self, session: &str) -> Result<ForegroundSession> {
+        ForegroundSession::claim(self.own_session(session)?)
     }
 
     /// Run a caller-identified request; reuse its ID within the session for retries.
@@ -242,9 +235,27 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<TurnExecution> {
-        Box::pin(async move {
-            let owner = self.own_session(session_id)?;
-            let mut cancel = cancel;
+        self.run_turn_in(
+            &mut self.open_foreground(session_id)?,
+            input,
+            request_id,
+            progress,
+            cancel,
+        )
+        .await
+    }
+
+    pub async fn run_turn_in(
+        &self,
+        session: &mut ForegroundSession,
+        input: &str,
+        request_id: &str,
+        progress: &(dyn Fn(TurnProgress) + Send + Sync),
+        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+    ) -> Result<TurnExecution> {
+        let owner = session.checked_owner(&self.storage)?;
+        let result = Box::pin(async {
+            let session_id = owner.session_id();
             if let Some(existing) =
                 turn_storage::completed_by_request(&self.storage, session_id, request_id).await?
             {
@@ -260,30 +271,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 attempt_id.clone(), session_id.to_owned(), request_id.to_owned(),
                 initial_context.session.last_turn_id.clone(), AttemptKind::Turn,
             ));
-            let prewarm = self.prewarm.take_recognition(&initial_context.session.boundary());
-            let backend_session_reuse_lock = match prewarm::acquire_turn_lease(
-                prewarm.as_ref(), &self.inference_runtimes(), session_id, cancel.as_mut(),
-            ).await {
-                Ok(lease) => lease,
-                Err(cancelled) => {
-                    start_attempt().await?;
-                    self.storage.cancel_attempt(&attempt_id).await?;
-                    return Err(cancelled.into());
-                }
-            };
-            if backend_session_reuse_lock.is_some() {
-                if let Some(existing) =
-                    turn_storage::completed_by_request(&self.storage, session_id, request_id)
-                        .await?
-                {
-                    return Ok(TurnExecution {
-                        turn: existing,
-                        context_warnings: Vec::new(),
-                    });
-                }
-                if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
-                    return Err(StorageError::ConcurrentTurnConflict.into());
-                }
+            let boundary = initial_context.session.boundary();
+            self.prepare_groups(session, &initial_context).await?;
+            let prewarm = session.take_recognition(&boundary);
+            let writer_worker = session.writer_worker(&boundary);
+            let writer_runtime = self.clients.draft.runtime().map(|rt| session.writer_runtime(rt));
+            let revision_runtime = self.clients.revision.runtime().map(|rt| session.writer_runtime(rt));
+            if self.storage.boundary(session_id).await? != boundary {
+                return Err(StorageError::ConcurrentTurnConflict.into());
             }
             initial_context.require_player()?;
             let started_at = Instant::now();
@@ -296,7 +291,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 "turn started"
             );
             let backend_session_cleanup = nekos_inference::SessionReuseCleanupGuard::new(
-                self.inference_runtimes().into_iter().cloned().collect(),
+                writer_runtime.iter().chain(revision_runtime.iter()).cloned().chain(self.inference_runtimes().into_iter().cloned()).collect(),
                 attempt_id.clone(),
                 owner.clone(),
             );
@@ -305,7 +300,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let root_session_id = self.storage.root_session_id(&context.session.id).await?;
 
             let (prewarmed, lifecycle) = prewarm.map(|entry| (entry.outputs, Some(entry.lifecycle))).unwrap_or_default();
-            let (ready_wish, wish_lifecycle) = self.prewarm.take_wish(&context, &root_session_id)
+            let (ready_wish, wish_lifecycle) = session.take_wish(&context, &root_session_id)
                 .map(|(wish, lifecycle)| (Some(wish), lifecycle)).unwrap_or_default();
             let model_future = Box::pin(self.generate_turn_models(
                 &snapshot,
@@ -314,6 +309,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 &root_session_id,
                 prewarmed,
                 ready_wish,
+                writer_worker,
+                writer_runtime.as_ref(),
+                revision_runtime.as_ref(),
+                &session.groups,
                 progress,
                 &mut trace,
             ));
@@ -355,7 +354,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     if let Err(record_error) = self.storage.cancel_attempt(&attempt_id).await {
                         tracing::error!(%attempt_id, error = %record_error, "failed to persist cancelled attempt");
                     }
-                    drop(backend_session_reuse_lock);
                     return Err(err);
                 }
                 Err(err) => {
@@ -437,13 +435,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     )
                     .await;
             }
-            drop(backend_session_reuse_lock);
             result.map(|outcome| TurnExecution {
                 turn: outcome.turn,
                 context_warnings: outcome.context_warnings,
             })
         })
-        .await
+        .await;
+        session.drain_groups().await;
+        result
     }
 
     pub async fn run_options(
@@ -477,7 +476,27 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<OptionsExecution> {
-        let owner = self.own_session(session_id)?;
+        self.run_options_in(
+            &mut self.open_foreground(session_id)?,
+            player_hint,
+            request_id,
+            progress,
+            cancel,
+        )
+        .await
+    }
+
+    pub async fn run_options_in(
+        &self,
+        session: &mut ForegroundSession,
+        player_hint: Option<&str>,
+        request_id: &str,
+        progress: &(dyn Fn(TurnProgress) + Send + Sync),
+        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+    ) -> Result<OptionsExecution> {
+        let owner = session.checked_owner(&self.storage)?;
+        let session_id = owner.session_id();
+
         if !self.options.enabled {
             anyhow::bail!("建议选项功能已禁用（可在 options.toml 中启用）");
         }
@@ -509,8 +528,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             turn_sequence = initial_context.next_turn_number(),
             "options generation started"
         );
-        // Options runs on its own read-only snapshot lane; do not serialize it
-        // behind the whole-session attempt-boundary lease held by background prewarm.
+        // Suggestions use their own read-only snapshot while idle work continues.
         let backend_session_cleanup = nekos_inference::SessionReuseCleanupGuard::new(
             client.runtime().into_iter().cloned().collect(),
             attempt_id.clone(),
@@ -674,6 +692,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         root_session_id: &str,
         prewarmed: prewarm::PrewarmOutputs,
         prewarmed_wish: Option<crate::components::planning::drama::wish::ReadyWish>,
+        writer_worker: Option<PrewarmWorker>,
+        writer_runtime: Option<&nekos_inference::Runtime>,
+        revision_runtime: Option<&nekos_inference::Runtime>,
+        groups: &prewarm::ReviewGroups,
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         trace: &mut AttemptTrace<'_>,
     ) -> Result<GeneratedTurnArtifacts> {
@@ -693,7 +715,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             prewarmed_wish,
         ))
         .await?;
+        progress(TurnProgress::DraftGeneration);
+        if let Some(worker) = writer_worker {
+            let _ = worker.await;
+        }
         let narrative = TurnNarrativePipeline {
+            groups,
+            writer_runtime,
+            revision_runtime,
             history: &snapshot.writer_history,
             storage: &self.storage,
             draft_client: &self.clients.draft,

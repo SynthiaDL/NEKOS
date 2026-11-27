@@ -369,7 +369,7 @@ impl StructuredRequest {
         output.try_map(|value| self.check_output(value)?.decode())
     }
 
-    pub(crate) fn take_logical_context(&mut self) -> Result<crate::LogicalContext> {
+    pub fn take_logical_context(&mut self) -> Result<crate::LogicalContext> {
         match self.logical_context.take() {
             Some(mut context) => {
                 context.bind_input(&self.input)?;

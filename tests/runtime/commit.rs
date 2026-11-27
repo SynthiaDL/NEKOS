@@ -146,28 +146,31 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
     .unwrap();
     let second = fixture_runtime(
         storage.clone(),
-        FakeWriter::concurrent(ready),
+        FakeWriter::successful(1),
         FakeReviewClient::passing(1),
         isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
-    let (left, right) = tokio::join!(
-        first.run_turn(&session.id, "left", "concurrent-left"),
-        second.run_turn(&session.id, "right", "concurrent-right")
-    );
-    assert_ne!(left.is_ok(), right.is_ok());
-    let error = left.err().or_else(|| right.err()).unwrap();
+    let left = first.run_turn(&session.id, "left", "concurrent-left");
+    tokio::pin!(left);
+    tokio::select! {
+        value = &mut left => panic!("writer completed before release: {value:?}"),
+        _ = ready.wait() => {}
+    }
+    let error = second
+        .run_turn(&session.id, "right", "concurrent-right")
+        .await
+        .unwrap_err();
     assert!(matches!(
-        error
-            .chain()
-            .find_map(|cause| cause.downcast_ref::<StorageError>()),
-        Some(StorageError::ConcurrentTurnConflict)
+        error.downcast_ref::<StorageError>(),
+        Some(StorageError::SessionBusy(_))
     ));
+    left.await.unwrap();
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
-async fn concurrent_retries_share_result_and_close_both_attempts() {
+async fn retry_after_foreground_release_reuses_the_committed_result() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -183,33 +186,31 @@ async fn concurrent_retries_share_result_and_close_both_attempts() {
     .unwrap();
     let second = fixture_runtime(
         storage.clone(),
-        FakeWriter::concurrent(ready),
+        FakeWriter::successful(1),
         FakeReviewClient::passing(1),
         isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
 
-    let (left, right) = tokio::join!(
-        first.run_turn(&session.id, "same", "concurrent-retry"),
-        second.run_turn(&session.id, "same", "concurrent-retry")
-    );
-    let left = left.unwrap();
-    let right = right.unwrap();
-
-    assert_eq!(left, right);
-    assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
-    let attempts = storage.attempts(&session.id).await.unwrap();
-    assert_eq!(attempts.len(), 2);
+    let left = first.run_turn(&session.id, "same", "concurrent-retry");
+    tokio::pin!(left);
+    tokio::select! {
+        value = &mut left => panic!("writer completed before release: {value:?}"),
+        _ = ready.wait() => {}
+    }
     assert!(
-        attempts
-            .iter()
-            .all(|attempt| attempt.status.as_str() != "running")
+        second
+            .run_turn(&session.id, "same", "concurrent-retry")
+            .await
+            .unwrap_err()
+            .is::<StorageError>()
     );
-    assert_eq!(
-        attempts
-            .iter()
-            .filter(|attempt| attempt.status.as_str() == "duplicate")
-            .count(),
-        1
-    );
+    let committed = left.await.unwrap();
+    let replay = second
+        .run_turn(&session.id, "same", "concurrent-retry")
+        .await
+        .unwrap();
+    assert_eq!(committed, replay);
+    assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
+    assert_eq!(storage.attempts(&session.id).await.unwrap().len(), 1);
 }

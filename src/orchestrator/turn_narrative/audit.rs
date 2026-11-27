@@ -292,7 +292,16 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             .iter()
             .enumerate()
             .map(|(index, audit_config)| {
-                let client = &self.audit_clients[&audit_config.id];
+                let client = super::ScopedClient(
+                    &self.audit_clients[&audit_config.id],
+                    self.groups
+                        .get(
+                            &crate::components::review::requests::ReviewBaseClientRef::Audit(
+                                audit_config.id.clone(),
+                            ),
+                        )
+                        .map(super::Execution::Fork),
+                );
                 async move {
                     tracing::info!(
                         attempt_id = scope.attempt_id,
@@ -301,7 +310,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                     );
                     let mut previous = Vec::new();
                     let result = crate::components::review::auditing::audit(
-                        client,
+                        &client,
                         audit_config,
                         &scope.turn(),
                         world_context,

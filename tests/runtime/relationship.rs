@@ -332,19 +332,22 @@ async fn competing_commits_do_not_accumulate_the_same_opportunity_twice() {
         )
     };
     let left = make(FakeWriter::concurrent(ready.clone()));
-    let right = make(FakeWriter::concurrent(ready));
-    let (left, right) = tokio::join!(
-        left.run_turn(&session.id, "继续看图鉴", "relationship-left"),
-        right.run_turn(&session.id, "继续翻图鉴", "relationship-right")
-    );
-    assert_ne!(left.is_ok(), right.is_ok());
-    let error = left.err().or_else(|| right.err()).unwrap();
+    let right = make(FakeWriter::successful(1));
+    let pending = left.run_turn(&session.id, "继续看图鉴", "relationship-left");
+    tokio::pin!(pending);
+    tokio::select! {
+        result = &mut pending => panic!("writer completed before release: {result:?}"),
+        _ = ready.wait() => {}
+    }
+    let error = right
+        .run_turn(&session.id, "继续翻图鉴", "relationship-right")
+        .await
+        .unwrap_err();
     assert!(matches!(
-        error
-            .chain()
-            .find_map(|cause| cause.downcast_ref::<nekos_storage::Error>()),
-        Some(nekos_storage::Error::ConcurrentTurnConflict)
+        error.downcast_ref::<nekos_storage::Error>(),
+        Some(nekos_storage::Error::SessionBusy(_))
     ));
+    pending.await.unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
     let committed = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 2);
