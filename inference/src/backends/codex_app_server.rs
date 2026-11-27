@@ -43,7 +43,7 @@ async fn bounded<T>(
         Error::RequestTimeout(format!("{label} after {} ms", limit.as_millis()))
     })?
 }
-const ZERO_TOOL_POLICY_VERSION: &str = "zero-tools-v6-resume-zero-tools";
+const ZERO_TOOL_POLICY_VERSION: &str = "zero-tools-v7-no-project-discovery";
 
 fn zero_tool_config() -> Value {
     json!({
@@ -52,12 +52,12 @@ fn zero_tool_config() -> Value {
         "include_permissions_instructions": false,
         "include_environment_context": false,
         "include_apps_instructions": false,
+        "project_doc_max_bytes": 0,
+        "project_root_markers": [],
         "web_search": "disabled",
-        "tools": { "view_image": false },
         "agents": { "enabled": false },
         "apps": { "_default": { "enabled": false } },
         "skills": { "bundled": { "enabled": false }, "include_instructions": false },
-        "orchestrator_skills": { "enabled": false, "include_instructions": false },
         "mcp_servers": {},
         "features": {
             "shell_tool": false,
@@ -90,11 +90,16 @@ fn push_zero_tool_cli_overrides(prefix: &str, value: &Value, out: &mut Vec<Strin
             }
         }
         Value::Bool(flag) => out.push(format!("{prefix}={flag}")),
+        Value::Number(number) => out.push(format!("{prefix}={number}")),
+        Value::Array(items) => out.push(format!(
+            "{prefix}={}",
+            serde_json::to_string(items).expect("array serializes")
+        )),
         Value::String(text) => out.push(format!(
             "{prefix}={}",
             serde_json::to_string(text).expect("string serializes")
         )),
-        other => unreachable!("unsupported zero-tool config override value: {other}"),
+        Value::Null => unreachable!("unsupported null zero-tool config override at {prefix}"),
     }
 }
 
@@ -174,7 +179,7 @@ struct Rpc {
     tasks: tokio_util::task::TaskTracker,
     next_id: AtomicU64,
     process: Mutex<Option<Arc<Process>>>,
-    version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
+    version: super::version::VersionProbeCache,
 }
 
 impl Rpc {
@@ -184,7 +189,7 @@ impl Rpc {
             tasks: tokio_util::task::TaskTracker::new(),
             next_id: AtomicU64::new(1),
             process: Mutex::new(None),
-            version: tokio::sync::OnceCell::new(),
+            version: super::version::VersionProbeCache::new(),
         }
     }
 
@@ -552,8 +557,11 @@ impl CodexTransport {
     pub fn model_name(&self) -> &str {
         &self.model
     }
-    async fn ensure_version_probed(&self) -> &super::version::CliVersionStatus {
-        super::version::probe_once(&self.rpc.version, &self.rpc.binary, "codex-app-server").await
+    async fn ensure_version_probed(&self) -> super::version::CliVersionStatus {
+        self.rpc
+            .version
+            .probe_or_refresh(&self.rpc.binary, "codex-app-server")
+            .await
     }
     /// Native session lifecycle; canonical story synchronization belongs to the consumer.
     pub(crate) async fn start_conversation(
@@ -904,7 +912,7 @@ impl crate::Backend for CodexTransport {
             self.rpc.binary.summary(),
             super::version::configuration_version_summary(
                 "codex-app-server",
-                self.rpc.version.get()
+                self.rpc.version.cached_status().as_ref(),
             ),
             self.turn_timeout.as_secs()
         ))
@@ -1463,12 +1471,16 @@ mod tests {
     fn zero_tool_policy_disables_all_tool_sources() {
         let config = zero_tool_config();
         assert_eq!(
-            config.pointer("/web_search"),
-            Some(&serde_json::json!("disabled"))
+            config.pointer("/project_doc_max_bytes"),
+            Some(&serde_json::json!(0))
         );
         assert_eq!(
-            config.pointer("/tools/view_image"),
-            Some(&serde_json::json!(false))
+            config.pointer("/project_root_markers"),
+            Some(&serde_json::json!([]))
+        );
+        assert_eq!(
+            config.pointer("/web_search"),
+            Some(&serde_json::json!("disabled"))
         );
         assert_eq!(
             config.pointer("/agents/enabled"),
@@ -1484,10 +1496,6 @@ mod tests {
         );
         assert_eq!(
             config.pointer("/skills/include_instructions"),
-            Some(&serde_json::json!(false))
-        );
-        assert_eq!(
-            config.pointer("/orchestrator_skills/include_instructions"),
             Some(&serde_json::json!(false))
         );
         assert_eq!(config.pointer("/mcp_servers"), Some(&serde_json::json!({})));

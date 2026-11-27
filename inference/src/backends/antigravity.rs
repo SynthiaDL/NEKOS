@@ -54,7 +54,7 @@ pub struct AntigravityTransport {
     context_limit: crate::ContextLimitPolicy,
     root: PathBuf,
     workers: Mutex<crate::backends::cli::Workers<Worker>>,
-    version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
+    version: super::version::VersionProbeCache,
     init_timeout: Duration,
     turn_timeout: Duration,
 }
@@ -151,7 +151,7 @@ impl AntigravityTransport {
             context_limit,
             root,
             workers: Mutex::default(),
-            version: tokio::sync::OnceCell::new(),
+            version: super::version::VersionProbeCache::new(),
             init_timeout: DEFAULT_INIT_TIMEOUT,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
         })
@@ -182,8 +182,8 @@ impl AntigravityTransport {
     pub fn model_name(&self) -> &str {
         &self.model
     }
-    async fn ensure_version_probed(&self) -> &super::version::CliVersionStatus {
-        super::version::probe_once(&self.version, &self.binary, BACKEND).await
+    async fn ensure_version_probed(&self) -> super::version::CliVersionStatus {
+        self.version.probe_or_refresh(&self.binary, BACKEND).await
     }
     fn prepare_agent(
         environment: &PreparedEnvironment,
@@ -461,7 +461,10 @@ impl crate::Backend for AntigravityTransport {
         Some(format!(
             "{}；{}；启动超时 {}s / 生成超时 {}s",
             self.binary.summary(),
-            super::version::configuration_version_summary(BACKEND, self.version.get()),
+            super::version::configuration_version_summary(
+                BACKEND,
+                self.version.cached_status().as_ref(),
+            ),
             self.init_timeout.as_secs(),
             self.turn_timeout.as_secs()
         ))

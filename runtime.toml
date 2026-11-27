@@ -18,7 +18,7 @@ enabled = false
 # [llm_backends.claude_code]
 # enabled = true
 # bin = "claude"
-# environment = { profile_dir = ".nekos/backends/claude_code", work_dir = "/tmp/nekos-isolated-claude-code", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
+# environment = { profile_dir = ".nekos/backends/claude_code", work_dir = "/run/user/1000/nekos-work/claude-code", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
 # turn_timeout_seconds = 120
 # context_warn_ratio = 0.90
 # context_error_ratio = 0.95
@@ -27,7 +27,7 @@ enabled = false
 [llm_backends.antigravity]
 enabled = true
 bin = "agy"
-environment = { profile_dir = ".nekos/backends/antigravity", work_dir = "/tmp/nekos-isolated-antigravity", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
+environment = { profile_dir = ".nekos/backends/antigravity", work_dir = "/home/dev/.local/state/nekos/work/antigravity", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
 init_timeout_seconds = 20
 turn_timeout_seconds = 90
 context_warn_ratio = 0.90
@@ -37,7 +37,7 @@ model_context_windows = { "gemini-4-neon-low" = 512000, "gemini-4-hydrogen-low" 
 [llm_backends.codex_app_server]
 enabled = true
 bin = "codex"
-environment = { profile_dir = ".nekos/backends/codex_app_server", work_dir = "/tmp/nekos-isolated-codex-app-server", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
+environment = { profile_dir = ".nekos/backends/codex_app_server", work_dir = "/home/dev/.local/state/nekos/work/codex-app-server", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
 cache_read_ratio = 0.1
 turn_timeout_seconds = 60
 context_warn_ratio = 0.90

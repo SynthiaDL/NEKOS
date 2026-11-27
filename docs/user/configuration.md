@@ -23,7 +23,7 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 | **计费与账号** | 走对应客户端的订阅/账号额度，适合已有订阅的重度长游玩用户 | 按 token 计费，只需一个环境变量 API Key，上手最简单 |
 | **长会话缓存效率** | 取决于具体工具：`codex_app_server` 支持 `ephemeral fork` 共享长历史审校基线（在已实测的长历史多路审校下可显著复用前缀缓存）；`antigravity` 支持空闲期预热写作历史会话；`claude_code` 支持常规物理会话复用 | 依赖各厂商 HTTP 缓存机制；直连无状态请求更简单，但长会话多路全量审校的输入费用通常更高 |
 | **网络与代理** | 暂不支持单独配置代理与自定义 CA | 每个后端可显式声明 `proxy = "none"` 或代理 URL，禁用环境代理隐式继承，内置根证书校验 |
-| **隔离与运维** | 需独立 `profile_dir` 与 `work_dir`（其中 `work_dir` **必须在 Git 仓库外且祖先不含个人/项目 CLI 配置**，且与同后端 `profile_dir` 互不重叠；不同后端的 `profile_dir` 亦不可重叠）、显式 `execution_path` 并单独执行 `backend auth login` | 只需导出环境变量，无本地登录态维护成本 |
+| **隔离与运维** | 需独立 `profile_dir` 与 `work_dir`（其中 `work_dir` **必须在 Git/VCS 仓库外且祖先不含对应后端会读取的特殊配置标记**，且与同后端 `profile_dir` 互不重叠；不同后端的 `profile_dir` 亦不可重叠；推荐放在用户独占目录如 `~/.local/state/nekos/work/<后端>` 而非 `/tmp`）、显式 `execution_path` 并单独执行 `backend auth login` | 只需导出环境变量，无本地登录态维护成本 |
 
 **几个容易踩坑的配置规则**：
 - **禁用后端**：必须只写一行 `enabled = false`，**不能**保留注释以外的其他字段。

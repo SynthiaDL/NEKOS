@@ -2,6 +2,7 @@
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tokio::process::Command;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -22,7 +23,10 @@ pub enum IsolationException {
 
 impl CliEnvironment {
     /// Resolve explicit paths without creating directories or starting a process.
-    pub fn resolve(&mut self, base: &Path) -> Result<()> {
+    pub fn resolve(&mut self, base: &Path, backend: &str) -> Result<()> {
+        if !matches!(backend, "claude-code" | "codex-app-server" | "antigravity") {
+            return Err(Error::InvalidConfiguration("unknown CLI backend".into()));
+        }
         for path in std::iter::once(&mut self.profile_dir)
             .chain(std::iter::once(&mut self.work_dir))
             .chain(self.execution_path.iter_mut())
@@ -67,7 +71,7 @@ impl CliEnvironment {
                 ));
             }
         }
-        reject_project_ancestors(&self.work_dir)?;
+        reject_project_ancestors(&self.work_dir, backend)?;
         Ok(())
     }
 
@@ -116,7 +120,7 @@ impl CliEnvironment {
             ));
         }
         let mut checked = self.clone();
-        checked.resolve(Path::new("."))?;
+        checked.resolve(Path::new("."), backend)?;
         let binary = resolve_binary(binary, &checked.execution_path)?;
         let binary = std::path::absolute(binary)?;
         if !binary.is_file() {
@@ -148,8 +152,7 @@ impl CliEnvironment {
         let rev = binary_revision(&binary)?;
         let backend_name = backend.into();
         let identity = crate::types::configuration_fingerprint(&serde_json::json!({
-            "policy": "cli-environment-v3",
-            "binary_revision": &rev,
+            "policy": "cli-environment-v4",
             "profile": &state.identity,
             "settings": &checked,
             "binary": &binary,
@@ -157,7 +160,7 @@ impl CliEnvironment {
         }));
         Ok(PreparedEnvironment {
             settings: checked,
-            binary_revision: rev,
+            observed_binary: Arc::new(Mutex::new(rev)),
             binary,
             backend: backend_name,
             profile_identity: state.identity,
@@ -171,7 +174,7 @@ impl CliEnvironment {
 pub struct PreparedEnvironment {
     settings: CliEnvironment,
     binary: PathBuf,
-    binary_revision: BinaryRevision,
+    observed_binary: Arc<Mutex<BinaryRevision>>,
     backend: String,
     profile_identity: String,
     identity: String,
@@ -350,25 +353,21 @@ fn resolve_binary(binary: &str, execution_path: &[PathBuf]) -> Result<PathBuf> {
 }
 
 #[cfg(unix)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-struct BinaryRevision {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BinaryRevision {
     target: PathBuf,
     device: u64,
     inode: u64,
     size: u64,
     mtime: [i64; 2],
-    ctime: [i64; 2],
 }
 
 #[cfg(windows)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-struct BinaryRevision {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BinaryRevision {
     target: PathBuf,
     size: u64,
     last_write_time: u64,
-    creation_time: u64,
-    attributes: u32,
-    content: String,
 }
 
 fn binary_revision(binary: &Path) -> Result<BinaryRevision> {
@@ -383,30 +382,15 @@ fn binary_revision(binary: &Path) -> Result<BinaryRevision> {
             inode: metadata.ino(),
             size: metadata.len(),
             mtime: [metadata.mtime(), metadata.mtime_nsec()],
-            ctime: [metadata.ctime(), metadata.ctime_nsec()],
         })
     }
     #[cfg(windows)]
     {
-        use std::io::Read;
         use std::os::windows::fs::MetadataExt;
-        let mut file = std::fs::File::open(&target)?;
-        let mut hasher = xxhash_rust::xxh3::Xxh3::new();
-        let mut buffer = [0u8; 64 * 1024];
-        loop {
-            let read = file.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-        }
         Ok(BinaryRevision {
             target,
             size: metadata.file_size(),
             last_write_time: metadata.last_write_time(),
-            creation_time: metadata.creation_time(),
-            attributes: metadata.file_attributes(),
-            content: format!("{:032x}", hasher.digest128()),
         })
     }
 }
@@ -640,7 +624,7 @@ impl PreparedEnvironment {
             current.push(component);
             guards.push(ensure_private_dir(&current)?);
         }
-        reject_project_ancestors(subdir)?;
+        reject_project_ancestors(subdir, &self.backend)?;
         Ok(guards)
     }
 
@@ -691,15 +675,43 @@ impl PreparedEnvironment {
         let _lock = authentication_lock(&authentication, false)?;
         self.validate_identity_under_authentication_lock(false)
     }
+    /// Observe lightweight metadata of the configured CLI executable without
+    /// blocking active calls. Logs a warning once per observed disk change so
+    /// version probing can refresh while running sessions continue smoothly.
+    pub(super) fn observe_binary_revision(&self) -> Option<BinaryRevision> {
+        let current = match binary_revision(&self.binary) {
+            Ok(revision) => revision,
+            Err(error) => {
+                tracing::warn!(
+                    backend = %self.backend,
+                    binary = %self.binary.display(),
+                    %error,
+                    "failed to inspect external CLI binary metadata"
+                );
+                return None;
+            }
+        };
+        let mut observed = self
+            .observed_binary
+            .lock()
+            .expect("binary revision lock poisoned");
+        if *observed != current {
+            tracing::warn!(
+                backend = %self.backend,
+                binary = %self.binary.display(),
+                previous_target = %observed.target.display(),
+                current_target = %current.target.display(),
+                "external CLI binary changed on disk; continuing without restart and refreshing version probe"
+            );
+            *observed = current.clone();
+        }
+        Some(current)
+    }
+
     fn validate_identity_under_authentication_lock(
         &self,
         allow_pending_authentication: bool,
     ) -> Result<()> {
-        if binary_revision(&self.binary)? != self.binary_revision {
-            return Err(Error::InvalidConfiguration(
-                "后端程序已更新，请重新启动 NEKOS".into(),
-            ));
-        }
         let state = read_state(&self.settings.profile_dir.join("authentication"))?;
         if state.identity != self.profile_identity {
             return Err(Error::InvalidConfiguration(
@@ -711,7 +723,6 @@ impl PreparedEnvironment {
                 "上次后端认证未完成；请重新执行 login/logout 恢复，暂不可生成".into(),
             ));
         }
-        reject_project_ancestors(&self.cwd)?;
         if managed_settings_exists(&self.backend)?
             && !self
                 .settings
@@ -745,6 +756,7 @@ impl PreparedEnvironment {
         let authentication = self.settings.profile_dir.join("authentication");
         let _lock = authentication_lock(&authentication, false)?;
         self.validate_identity_under_authentication_lock(false)?;
+        let _ = self.observe_binary_revision();
         let mut command = self.build_command_inner()?;
         configure(&mut command)?;
         let cwd = command.as_std().get_current_dir().ok_or_else(|| {
@@ -760,6 +772,7 @@ impl PreparedEnvironment {
         let authentication = self.settings.profile_dir.join("authentication");
         let _lock = authentication_lock(&authentication, false)?;
         self.validate_identity_under_authentication_lock(allow_pending_authentication)?;
+        reject_project_ancestors(&self.cwd, &self.backend)?;
         self.build_command_inner()
     }
     fn build_command_inner(&self) -> Result<Command> {
@@ -820,7 +833,9 @@ impl PreparedEnvironment {
         }
         match self.backend.as_str() {
             "codex-app-server" => {
-                command.env("CODEX_HOME", root.join("home").join(".codex"));
+                command
+                    .env("CODEX_HOME", root.join("home").join(".codex"))
+                    .env("GIT_CEILING_DIRECTORIES", &self.settings.work_dir);
             }
             "claude-code" => {
                 command.env("CLAUDE_CONFIG_DIR", root.join("home").join(".claude"));
@@ -960,20 +975,38 @@ pub fn paths_overlap(a: &Path, b: &Path) -> Result<bool> {
     ))
 }
 
-fn reject_project_ancestors(path: &Path) -> Result<()> {
-    const MARKERS: [&str; 6] = [
-        ".git",
-        ".claude",
-        ".codex",
-        ".gemini",
-        "AGENTS.md",
-        "CLAUDE.md",
+fn forbidden_ancestor_markers(backend: &str) -> Result<&'static [&'static [&'static str]]> {
+    const CODEX_MARKERS: &[&[&str]] = &[&[".git"]];
+    const CLAUDE_MARKERS: &[&[&str]] = &[&[".git"], &[".claude", "skills"]];
+    const ANTIGRAVITY_MARKERS: &[&[&str]] = &[
+        &[".git"],
+        &[".hg"],
+        &[".jj"],
+        &[".citc"],
+        &[".repo"],
+        &[".codeium.yaml"],
+        &[".codeium.yml"],
+        &["codeium.yaml"],
+        &["codeium.yml"],
     ];
+    match backend {
+        "codex-app-server" => Ok(CODEX_MARKERS),
+        "claude-code" => Ok(CLAUDE_MARKERS),
+        "antigravity" => Ok(ANTIGRAVITY_MARKERS),
+        _ => Err(Error::InvalidConfiguration("unknown CLI backend".into())),
+    }
+}
+
+fn reject_project_ancestors(path: &Path, backend: &str) -> Result<()> {
+    let markers = forbidden_ancestor_markers(backend)?;
     let physical = resolve_physical_path(path)?;
     for candidate in [path, physical.as_path()] {
         for ancestor in candidate.ancestors() {
-            for marker in MARKERS {
-                let marker = ancestor.join(marker);
+            for parts in markers {
+                let mut marker = ancestor.to_path_buf();
+                for part in *parts {
+                    marker.push(part);
+                }
                 if marker.try_exists()? {
                     return Err(Error::InvalidConfiguration(format!(
                         "CLI work directory has project/configuration ancestor {}",
@@ -1113,16 +1146,75 @@ mod tests {
     fn rejects_project_ancestors_and_overlapping_directories() {
         let root = tempfile::tempdir().unwrap();
         let binary = dummy_binary(root.path());
-        std::fs::write(root.path().join("CLAUDE.md"), "must not be loaded").unwrap();
+
+        // Non-VCS personal directories (.claude/.codex/.gemini) and plain
+        // instruction files without a VCS root are allowed under $HOME-like roots.
+        std::fs::create_dir_all(root.path().join(".claude")).unwrap();
+        std::fs::write(root.path().join(".claude/settings.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.path().join(".codex")).unwrap();
+        std::fs::write(root.path().join(".codex/config.toml"), "").unwrap();
+        std::fs::create_dir_all(root.path().join(".gemini")).unwrap();
+        std::fs::write(root.path().join(".gemini/settings.json"), "{}").unwrap();
+        std::fs::write(root.path().join("AGENTS.md"), "home note").unwrap();
+        std::fs::write(root.path().join("CLAUDE.md"), "home note").unwrap();
+        for backend in ["codex-app-server", "antigravity", "claude-code"] {
+            assert!(
+                settings(root.path()).prepare(&binary, backend).is_ok(),
+                "{backend} should allow non-VCS home-style markers"
+            );
+        }
+
+        // .claude/skills is conservatively rejected for claude-code, allowed for others.
+        std::fs::create_dir_all(root.path().join(".claude/skills")).unwrap();
         assert!(
             settings(root.path())
                 .prepare(&binary, "claude-code")
                 .is_err()
         );
-        std::fs::remove_file(root.path().join("CLAUDE.md")).unwrap();
+        assert!(
+            settings(root.path())
+                .prepare(&binary, "antigravity")
+                .is_ok()
+        );
+        assert!(
+            settings(root.path())
+                .prepare(&binary, "codex-app-server")
+                .is_ok()
+        );
+        std::fs::remove_dir_all(root.path().join(".claude/skills")).unwrap();
+
+        // Antigravity-specific unbounded config / VCS markers.
+        for marker in [".codeium.yaml", ".hg", ".jj"] {
+            let marker_path = root.path().join(marker);
+            std::fs::write(&marker_path, "canary").unwrap();
+            assert!(
+                settings(root.path())
+                    .prepare(&binary, "antigravity")
+                    .is_err(),
+                "antigravity must reject ancestor {marker}"
+            );
+            assert!(
+                settings(root.path())
+                    .prepare(&binary, "codex-app-server")
+                    .is_ok(),
+                "codex-app-server should ignore antigravity marker {marker}"
+            );
+            std::fs::remove_file(&marker_path).unwrap();
+        }
+
+        // .git is rejected for every CLI backend.
+        std::fs::create_dir_all(root.path().join(".git")).unwrap();
+        for backend in ["codex-app-server", "antigravity", "claude-code"] {
+            assert!(
+                settings(root.path()).prepare(&binary, backend).is_err(),
+                "{backend} must reject ancestor .git"
+            );
+        }
+        std::fs::remove_dir_all(root.path().join(".git")).unwrap();
+
         let mut config = settings(root.path());
         config.work_dir = config.profile_dir.join("work");
-        assert!(config.resolve(Path::new(".")).is_err());
+        assert!(config.resolve(Path::new("."), "claude-code").is_err());
     }
 
     #[cfg(unix)]
@@ -1343,7 +1435,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut config = settings(root.path());
         config.work_dir = PathBuf::from("../escaped-work");
-        assert!(config.resolve(root.path()).is_err());
+        assert!(config.resolve(root.path(), "claude-code").is_err());
     }
 
     #[cfg(unix)]
@@ -1357,8 +1449,8 @@ mod tests {
 
         assert!(paths_overlap(&real.join("profile"), &alias.join("profile")).unwrap());
 
-        std::fs::write(real.join("CLAUDE.md"), "project marker").unwrap();
-        assert!(reject_project_ancestors(&alias.join("work")).is_err());
+        std::fs::create_dir_all(real.join(".git")).unwrap();
+        assert!(reject_project_ancestors(&alias.join("work"), "claude-code").is_err());
     }
 
     #[cfg(unix)]
@@ -1387,12 +1479,12 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn same_size_binary_content_replacement_invalidates_revision() {
+    fn lightweight_binary_revision_tracks_size_change_without_hashing() {
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join("binary.exe");
         std::fs::write(&binary, "aaaa").unwrap();
         let first = binary_revision(&binary).unwrap();
-        std::fs::write(&binary, "bbbb").unwrap();
+        std::fs::write(&binary, "aaaaaa").unwrap();
         let second = binary_revision(&binary).unwrap();
         assert_ne!(first, second);
     }
@@ -1551,7 +1643,7 @@ mod tests {
     }
 
     #[test]
-    fn binary_replacement_invalidates_prepared_client() {
+    fn binary_replacement_refreshes_observation_without_invalidating_client() {
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join("binary.exe");
         std::fs::write(&binary, "first").unwrap();
@@ -1559,12 +1651,55 @@ mod tests {
         let first = config
             .prepare(binary.to_str().unwrap(), "claude-code")
             .unwrap();
-        std::fs::write(&binary, "replacement").unwrap();
-        assert!(first.check_identity().is_err());
+        let initial_rev = first.observe_binary_revision().unwrap();
+
+        #[cfg(unix)]
+        {
+            // Mutating st_ctime via hard-link/unlink must not look like a binary update.
+            let hard_link = root.path().join("binary-hardlink.exe");
+            std::fs::hard_link(&binary, &hard_link).unwrap();
+            std::fs::remove_file(&hard_link).unwrap();
+            assert_eq!(first.observe_binary_revision().unwrap(), initial_rev);
+        }
+
+        std::fs::write(&binary, "replacement-longer").unwrap();
+        assert!(first.check_identity().is_ok());
+        assert_ne!(first.observe_binary_revision().unwrap(), initial_rev);
         let next = config
             .prepare(binary.to_str().unwrap(), "claude-code")
             .unwrap();
-        assert_ne!(first.identity(), next.identity());
+        assert_eq!(first.identity(), next.identity());
+    }
+
+    #[test]
+    fn codex_command_sets_codex_home_and_git_ceiling_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(root.path());
+        let config = settings(root.path());
+        let prepared = config.prepare(&binary, "codex-app-server").unwrap();
+        let command = prepared.command().unwrap();
+        let env: std::collections::BTreeMap<_, _> = command.as_std().get_envs().collect();
+        assert_eq!(
+            env[std::ffi::OsStr::new("CODEX_HOME")].unwrap(),
+            root.path().join("profile/home/.codex")
+        );
+        assert_eq!(
+            env[std::ffi::OsStr::new("GIT_CEILING_DIRECTORIES")].unwrap(),
+            root.path().join("work")
+        );
+    }
+
+    #[test]
+    fn check_identity_tolerates_transient_ancestor_git_while_spawn_rejects() {
+        let root = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(root.path());
+        let prepared = settings(root.path())
+            .prepare(&binary, "codex-app-server")
+            .unwrap();
+        std::fs::create_dir_all(root.path().join(".git")).unwrap();
+        assert!(prepared.check_identity().is_ok());
+        assert!(prepared.command().is_err());
+        assert!(prepared.spawn(|_| Ok(())).is_err());
     }
 
     #[test]

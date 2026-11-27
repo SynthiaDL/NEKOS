@@ -157,7 +157,7 @@ done
 SMOKE_CFG="$SMOKE_DIR/$PKG_NAME/smoke-runtime.toml"
 sed -E \
     -e "s|execution_path = \[[^]]*\]|execution_path = [\"${SMOKE_BIN}\", \"/usr/bin\", \"/bin\"]|g" \
-    -e "s|work_dir = \"/tmp/nekos-isolated-([^\"]+)\"|work_dir = \"${SMOKE_DIR}/work-\\1\"|g" \
+    -e "s|work_dir = \"[^\"]+/([^\"/]+)\"|work_dir = \"${SMOKE_DIR}/work-\\1\"|g" \
     "$SMOKE_DIR/$PKG_NAME/runtime.toml" >"$SMOKE_CFG"
 (
     cd "$SMOKE_DIR/$PKG_NAME"

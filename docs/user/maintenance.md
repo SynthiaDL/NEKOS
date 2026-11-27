@@ -56,7 +56,7 @@ cargo run -p nekos-storage-migrate -- apply --database ./.nekos/nekos_v3.sqlite3
 **注意事项**：
 - 登录或注销成功后，正在运行中的 NEKOS 客户端会立即失效，**请重启 NEKOS**。
 - 如果认证中途终端被强行关闭或崩溃，隔离目录会保留“认证未完成（`pending`）”保护锁以防半截凭据被使用；重新完整运行一次 `backend auth <后端> login` 或 `logout` 即可自动解除。
-- 原地升级外部 CLI 可执行文件后，正在运行中的 NEKOS 会检测到程序变化并拒绝继续调用、提示重启；重启 NEKOS 后会自动使旧会话失效并重建。若控制台打印 CLI 版本未验证警告，仅作提醒、不会阻止运行。
+- 外部 CLI 可执行文件在后台自动更新或原地升级时，运行中的 NEKOS 不会中断当前回合或要求重启，而是记录警告日志并自动重新探测版本（后续新建子进程会使用新版程序）。若控制台打印 CLI 版本未验证警告，仅作提醒、不会阻止运行。
 
 ---
 
@@ -66,7 +66,7 @@ cargo run -p nekos-storage-migrate -- apply --database ./.nekos/nekos_v3.sqlite3
 | --- | --- | --- |
 | 提示找不到环境变量 / 缺失 API Key | NEKOS 不自动加载 `.env` 文件 | 按 [.env.example](../../.env.example) 在当前终端 `export KEY=...`（PowerShell 用 `$env:KEY="..."`）后再启动 |
 | 提示找不到 `agy` / `codex` / `claude` | [runtime.toml](../../runtime.toml) 中 `execution_path` 仍是默认的 `/home/dev/.local/bin` | 用 `which <命令>` 查出真实目录，更新对应后端的 `execution_path` |
-| 提示 `work_dir` 不合法 / 祖先包含 Git 仓库或 CLI 配置 | 为防止个人配置或项目规则串味，CLI 工作目录禁止放在仓库内 | 将 `work_dir` 改为仓库外的独立临时目录（如 `/tmp/nekos-isolated-<backend>`），与同后端 `profile_dir` 互不重叠（不同后端的 `profile_dir` 也不可重叠，建议 `work_dir` 同样按后端分开） |
+| 提示 `work_dir` 不合法 / 祖先包含 Git 仓库或 CLI 配置 | 为防止项目规则或配置串味，CLI 工作目录禁止放在 Git/VCS 仓库内，以及存在 `.codeium.yaml`（Antigravity）或 `.claude/skills`（Claude Code）等祖先标记的目录下 | 将 `work_dir` 改为仓库外的用户独占目录（如 Linux `~/.local/state/nekos/work/<backend>`、Windows `%LOCALAPPDATA%\nekos\work\<backend>`；若使用 Claude Code 且主目录存在 `.claude/skills`，可改用 `/run/user/$UID/nekos-work/claude-code` 等不含该祖先的路径），避免放在 `/tmp` 等全局共享目录；与同后端 `profile_dir` 互不重叠（不同后端的 `profile_dir` 也不可重叠，建议 `work_dir` 同样按后端分开） |
 | 提示 `disabled backend must only specify enabled = false` | 禁用某个后端时保留了多余字段 | 删掉或注释掉该段下除 `enabled = false` 之外的所有键 |
 | 提示当前会话已被另一个进程占用 | 已有另一个 NEKOS 窗口选中了同一个存档 | 关闭另一个窗口，或在当前窗口切换其他存档 / `:fork` 新分支 |
 | 提示数据库版本不匹配 | 程序升级后存档仍是旧布局 | 停止所有 NEKOS 进程，按上文第 2 节运行 `nekos-storage-migrate apply` |

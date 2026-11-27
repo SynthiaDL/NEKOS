@@ -1718,6 +1718,7 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
 
     for cli in ["claude_code", "antigravity", "codex_app_server"] {
         for blank in ["", " \t "] {
+            let claude_work = tempfile::tempdir().unwrap();
             let mut file = base.clone();
             let table = file["llm_backends"][cli].as_table_mut().unwrap();
             table.insert("enabled".into(), true.into());
@@ -1732,7 +1733,12 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
                 );
                 let mut environment = base["llm_backends"]["antigravity"]["environment"].clone();
                 environment["profile_dir"] = ".nekos/backends/claude_code".into();
-                environment["work_dir"] = "/tmp/nekos-isolated-claude-code".into();
+                environment["work_dir"] = claude_work
+                    .path()
+                    .join("claude-work")
+                    .to_str()
+                    .unwrap()
+                    .into();
                 table.insert("environment".into(), environment);
             }
             if cli == "codex_app_server" {
@@ -2351,9 +2357,15 @@ fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_c
             "model_context_windows".into(),
             toml::Value::Table(toml::Table::from_iter([("sonnet".into(), 200_000.into())])),
         );
+        let claude_work = tempfile::tempdir().unwrap();
         let mut environment = base["llm_backends"]["antigravity"]["environment"].clone();
         environment["profile_dir"] = ".nekos/backends/claude_code".into();
-        environment["work_dir"] = "/tmp/nekos-isolated-claude-code".into();
+        environment["work_dir"] = claude_work
+            .path()
+            .join("claude-work")
+            .to_str()
+            .unwrap()
+            .into();
         table.insert("environment".into(), environment);
         let err = runtime_fixture
             .parse(&toml::to_string(&file).unwrap())

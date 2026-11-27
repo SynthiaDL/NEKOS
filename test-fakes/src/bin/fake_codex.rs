@@ -253,13 +253,10 @@ fn assert_zero_tool_config(params: &Value) {
         "/config/include_permissions_instructions",
         "/config/include_environment_context",
         "/config/include_apps_instructions",
-        "/config/tools/view_image",
         "/config/agents/enabled",
         "/config/apps/_default/enabled",
         "/config/skills/bundled/enabled",
         "/config/skills/include_instructions",
-        "/config/orchestrator_skills/enabled",
-        "/config/orchestrator_skills/include_instructions",
     ] {
         assert_eq!(
             params.pointer(path),
@@ -267,6 +264,14 @@ fn assert_zero_tool_config(params: &Value) {
             "{path} must be false"
         );
     }
+    assert_eq!(
+        params.pointer("/config/project_doc_max_bytes"),
+        Some(&json!(0))
+    );
+    assert_eq!(
+        params.pointer("/config/project_root_markers"),
+        Some(&json!([]))
+    );
     assert_eq!(
         params.pointer("/config/web_search"),
         Some(&json!("disabled"))

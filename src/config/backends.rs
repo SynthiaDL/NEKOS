@@ -357,15 +357,24 @@ impl LlmBackendsFile {
         base: &std::path::Path,
         mut key: impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
     ) -> Result<LlmBackendsConfig> {
-        for environment in [
-            self.claude_code.0.as_mut().map(|c| &mut c.environment),
-            self.antigravity.0.as_mut().map(|c| &mut c.environment),
-            self.codex_app_server.0.as_mut().map(|c| &mut c.environment),
+        for (backend, environment) in [
+            self.claude_code
+                .0
+                .as_mut()
+                .map(|c| ("claude-code", &mut c.environment)),
+            self.antigravity
+                .0
+                .as_mut()
+                .map(|c| ("antigravity", &mut c.environment)),
+            self.codex_app_server
+                .0
+                .as_mut()
+                .map(|c| ("codex-app-server", &mut c.environment)),
         ]
         .into_iter()
         .flatten()
         {
-            environment.resolve(base)?;
+            environment.resolve(base, backend)?;
         }
         let environments: Vec<_> = [
             self.claude_code.0.as_ref().map(|c| &c.environment),

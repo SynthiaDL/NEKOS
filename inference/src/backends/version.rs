@@ -1,7 +1,7 @@
 //! External CLI verified version ranges and non-blocking `--version` probing.
-use super::environment::PreparedEnvironment;
-use std::{fmt, process::Stdio, time::Duration};
-use tokio::sync::OnceCell;
+use super::environment::{BinaryRevision, PreparedEnvironment};
+use std::{fmt, process::Stdio, sync::RwLock, time::Duration};
+use tokio::sync::Mutex;
 
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -233,12 +233,51 @@ pub async fn probe_cli_version(
         .unwrap_or(CliVersionStatus::Unparseable { raw, range })
 }
 
-pub(super) async fn probe_once<'a>(
-    cell: &'a OnceCell<CliVersionStatus>,
-    environment: &PreparedEnvironment,
-    backend: &str,
-) -> &'a CliVersionStatus {
-    cell.get_or_init(|| async {
+#[derive(Default)]
+pub(super) struct VersionProbeCache {
+    probe_lock: Mutex<()>,
+    cached: RwLock<Option<(Option<BinaryRevision>, CliVersionStatus)>>,
+}
+
+impl VersionProbeCache {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn cached_status(&self) -> Option<CliVersionStatus> {
+        self.cached
+            .read()
+            .expect("version probe cache poisoned")
+            .as_ref()
+            .map(|(_, status)| status.clone())
+    }
+
+    pub(super) async fn probe_or_refresh(
+        &self,
+        environment: &PreparedEnvironment,
+        backend: &str,
+    ) -> CliVersionStatus {
+        let revision = environment.observe_binary_revision();
+        if let Some((cached_revision, status)) = self
+            .cached
+            .read()
+            .expect("version probe cache poisoned")
+            .as_ref()
+            && *cached_revision == revision
+        {
+            return status.clone();
+        }
+        let _guard = self.probe_lock.lock().await;
+        let revision = environment.observe_binary_revision();
+        if let Some((cached_revision, status)) = self
+            .cached
+            .read()
+            .expect("version probe cache poisoned")
+            .as_ref()
+            && *cached_revision == revision
+        {
+            return status.clone();
+        }
         let status = probe_cli_version(environment, backend).await;
         if !status.is_verified() {
             tracing::warn!(
@@ -247,9 +286,10 @@ pub(super) async fn probe_once<'a>(
                 "external CLI version is unverified or could not be probed"
             );
         }
+        *self.cached.write().expect("version probe cache poisoned") =
+            Some((revision, status.clone()));
         status
-    })
-    .await
+    }
 }
 
 pub(super) fn configuration_version_summary(
@@ -340,5 +380,50 @@ mod tests {
         assert!(unparseable.summary().contains(">=0.166.0, <0.167.0"));
 
         assert_eq!(evaluate_cli_version("openai", "1.0.0"), None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn version_probe_cache_refreshes_when_binary_changes_on_disk() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let bin_dir = root.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let cli = bin_dir.join("agy-stub");
+        std::fs::write(&cli, "#!/bin/sh\necho 1.5.16\n").unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let prepared = super::super::environment::CliEnvironment {
+            profile_dir: root.path().join("profile"),
+            work_dir: root.path().join("work"),
+            execution_path: vec![bin_dir, "/bin".into(), "/usr/bin".into()],
+            allowed_exceptions: vec![],
+        }
+        .prepare("agy-stub", "antigravity")
+        .unwrap();
+
+        let cache = VersionProbeCache::new();
+        assert!(cache.cached_status().is_none());
+
+        let first = cache.probe_or_refresh(&prepared, "antigravity").await;
+        assert_eq!(first.version_string().as_deref(), Some("1.5.16"));
+        assert_eq!(
+            cache.cached_status().and_then(|s| s.version_string()),
+            Some("1.5.16".into())
+        );
+
+        // Atomically replace binary with a new version (different inode/size).
+        let updated = root.path().join("bin/agy-stub.new");
+        std::fs::write(&updated, "#!/bin/sh\n# upgraded\necho 1.5.18\n").unwrap();
+        std::fs::set_permissions(&updated, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&updated, &cli).unwrap();
+
+        let second = cache.probe_or_refresh(&prepared, "antigravity").await;
+        assert_eq!(second.version_string().as_deref(), Some("1.5.18"));
+        assert_eq!(
+            cache.cached_status().and_then(|s| s.version_string()),
+            Some("1.5.18".into())
+        );
     }
 }

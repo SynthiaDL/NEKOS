@@ -17,7 +17,7 @@
 
 所有 CLI 后端子进程由 `inference` 统一构造，核心隔离契约：
 
-- **环境清空与目录隔离**：启动前清空继承环境，仅注入受管的专属 `HOME`、`XDG`、`TMPDIR`、显式 `PATH` 与平台最小 OS 白名单，不读取用户个人配置、项目 `AGENTS.md`/`CLAUDE.md` 或外部代理环境变量；工作目录须位于仓库外（祖先不得含 Git 仓库或个人/项目 CLI 配置），与同后端 profile 目录互不重叠，跨后端 profile 目录亦互不重叠，禁止符号链接/重解析点逃逸。
+- **环境清空与目录隔离**：启动前清空继承环境，仅注入受管的专属 `HOME`、`XDG`、`TMPDIR`、显式 `PATH` 与平台最小 OS 白名单，不读取用户个人配置、项目 `AGENTS.md`/`CLAUDE.md` 或外部代理环境变量；工作目录须位于 Git/VCS 仓库外且祖先不含对应后端会无界扫描或隐式加载的配置标记（如 `antigravity` 的 `.codeium.y*ml` 与非 Git VCS 根、`claude-code` 的 `.claude/skills`；常规 `$HOME` 根目录下的个人 `.claude`/`.codex`/`.gemini` 不会阻塞非 VCS 子目录），祖先检查在启动解析与新建子进程时执行（不在已运行常驻进程的每次 RPC 热路径重扫外部目录）；`work_dir` 与同后端 `profile_dir` 互不重叠，跨后端 `profile_dir` 亦互不重叠，禁止符号链接/重解析点逃逸。
 - **进程树隔离**：Unix 使用独立进程组（`process_group(0)`）；Windows 通过独立 crate [nekos-windows-isolation](../../../windows-isolation) 封装 Win32 Job Object（`KILL_ON_JOB_CLOSE` + `TerminateJobObject`、`CREATE_NEW_PROCESS_GROUP`、非交互加 `CREATE_NO_WINDOW`）与受保护 NTFS DACL，防止 `Ctrl+C` 误杀共享常驻进程或遗留孤儿进程树（核心 crate 维持 `unsafe_code = "forbid"`；Windows 真实 CLI 隔离待实测）。
 - **协议严格失败**：意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 均直接失败，不静默降级或替换模型。
 
@@ -37,13 +37,13 @@
 
 具体超时常量、错误变体与实现细节以 [inference/src/backends/](../../../inference/src/backends) 为准，这里仅记录影响运维与排障的特有边界：
 
-- **Codex app-server**：专属 `CODEX_HOME`（文件凭据存储），进程启动 `-c` 覆盖项与全部线程生命周期 RPC（`thread/start`、`thread/resume`、`thread/fork`）均施加完整零工具配置（含禁用 `skills.bundled` 与默认工具/技能/环境指令，防止多进程并发刷新系统技能缓存以及跨进程 `thread/resume` 回退到默认工具并破坏前缀缓存；`thread/resume` 同时传 `excludeTurns: true`）；`read_turn` 监听当前 `turnId` 的 `"error"` 通知，对不可恢复或长退避错误（限流、配额、鉴权、上下文超限等）立即失败。每个进程按请求 ID 定向投递响应，服务端请求单独处理。发送 `turn/start` 前先订阅通知，保留提前到达的正文、usage 与完成事件；订阅积压与管道关闭分别报告。开始请求可能已发出时，即使调用方离开，短命任务也会等待有时限的回复，拿到 turn ID 后向原进程发送中断。
+- **Codex app-server**：专属 `CODEX_HOME`（文件凭据存储）与 `GIT_CEILING_DIRECTORIES`（指向 `work_dir` 截断 Git 向上发现），进程启动 `-c` 覆盖项与全部线程生命周期 RPC（`thread/start`、`thread/resume`、`thread/fork`）均施加完整零工具与禁用项目发现配置（含 `project_root_markers = []`、`project_doc_max_bytes = 0`、禁用 `skills.bundled` 与默认工具/技能/环境指令，防止多进程并发刷新系统技能缓存、祖先 `.git` 触发项目配置/skill 加载以及跨进程 `thread/resume` 回退到默认工具并破坏前缀缓存；`thread/resume` 同时传 `excludeTurns: true`）；`read_turn` 监听当前 `turnId` 的 `"error"` 通知，对不可恢复或长退避错误（限流、配额、鉴权、上下文超限等）立即失败。每个进程按请求 ID 定向投递响应，服务端请求单独处理。发送 `turn/start` 前先订阅通知，保留提前到达的正文、usage 与完成事件；订阅积压与管道关闭分别报告。开始请求可能已发出时，即使调用方离开，短命任务也会等待有时限的回复，拿到 turn ID 后向原进程发送中断。
 - **Claude Code**：基于 `stream-json` 与 `StructuredOutput`，空工具且严格 MCP；仅支持专属 profile 内的本机 `claude.ai` 登录。缺失会话诊断严格匹配精确错误文本，避免误把其他 `"not found"` 当会话丢失；计量只取当次 `result.usage`，不重复累计跨会话统计。
 - **Antigravity**：基于 `stream-json` 与精简 Agent（仅保留结构化返回工具 `finish`，禁用业务工具/subagent/MCP）；校验前仅剥离上游泄漏的顶层 `toolAction`/`toolSummary`（若 schema 未显式声明）；上下文超过内联阈值时自动转文件承载；支持空闲期对缺失/失效的 `writer_draft` 历史会话做轻量 ACK 预热；计费用量按 step 去重累加，单步上下文占用取各 step 峰值。
 - **HTTP 后端（Gemini / OpenAI / OpenRouter / DeepSeek）**：统一禁用环境代理与系统 CA，按后端显式声明直连或代理 URL 并使用内置根证书与完整 TLS 校验；超时不自动重试，其他可重试错误受各后端独立 `max_attempts` 限制；OpenRouter 按功能固定 provider，不自动回退。
 
 ## 认证生命周期、可执行文件指纹与版本探测
 
-- **认证互斥与崩溃恢复**：`backend auth login|logout` 持有 profile 级跨进程独占锁，`status`/`inspect` 与受管启动持有共享锁。变更凭据前先原子写入 `authentication/state.json` 的 `pending = true` 并轮换 `identity`，仅在认证子进程正常退出且后代进程全部回收后才再次轮换并清除 `pending`。若中途崩溃或强杀，`pending` 会持续阻塞客户端准备与生成，直至重新完整执行一次 `login`/`logout` 恢复；认证变更后已有客户端立即失效，需重启 NEKOS。
-- **可执行文件身份**：客户端身份包含目标可执行文件的规范路径与平台元数据（Unix 为设备号/inode/纳秒 ctime，Windows 另含 XXH3-128 文件内容摘要），原地替换或升级 CLI 二进制会使旧客户端失效。
-- **Warn-only 版本探测**：CLI 后端首次使用时在受管环境内单次异步探测 `--version`，与 [version.rs](../../../inference/src/backends/version.rs) 维护的内置已验证 semver 范围比对；超出范围或解析失败仅记录 `tracing::warn!`，不硬阻塞运行，探测结果展示在 `backend inspect` / `:debug config` 并随阶段元数据落库供离线审计。
+- **认证互斥与崩溃恢复**：`backend auth login|logout` 持有 profile 级跨进程独占锁，`status`/`inspect` 与受管启动持有共享锁。变更凭据前先原子写入 `authentication/state.json` 的 `pending = true` 并轮换 `identity`，仅在认证子进程正常退出且后代进程全部回收后才再次轮换并清除 `pending`。若中途崩溃或强杀，`pending` 会持续阻塞客户端准备与生成，直至重新完整执行一次 `login`/`logout` 恢复；认证变更后已有客户端立即失效（含丢弃并发结果并拒绝复用旧进程和会话），需重启 NEKOS。
+- **可执行文件变更观测与平滑刷新**：认证轮换与二进制变更解耦。受管环境以轻量文件元数据（Unix 为规范目标路径/设备号/inode/大小/mtime，不含 `ctime`；Windows 为规范目标路径/大小/最后写入时间，不做热路径全文件哈希）观测磁盘二进制变化。后台自动更新或原地替换 CLI 可执行文件时，**不**中断运行中进程、**不**丢弃已完成响应、亦不作废会话缓存键（客户端身份绑定解析后的可执行文件路径而非易抖动文件元数据），而是记录 `tracing::warn!` 并自动刷新 `--version` 探测；后续新建子进程自然运行新二进制。
+- **Warn-only 版本探测**：CLI 后端首次使用及观测到磁盘二进制变化时，在受管环境内异步探测 `--version`，与 [version.rs](../../../inference/src/backends/version.rs) 维护的内置已验证 semver 范围比对；超出范围或解析失败仅记录 `tracing::warn!`，不硬阻塞运行，探测结果展示在 `backend inspect` / `:debug config` 并随阶段元数据落库供离线审计。

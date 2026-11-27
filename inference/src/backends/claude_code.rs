@@ -42,7 +42,7 @@ pub struct ClaudeTransport {
     context_limit: crate::ContextLimitPolicy,
     turn_timeout: Duration,
     authenticated: tokio::sync::OnceCell<()>,
-    version: tokio::sync::OnceCell<super::version::CliVersionStatus>,
+    version: super::version::VersionProbeCache,
 }
 #[derive(PartialEq, Eq)]
 struct WorkerSignature {
@@ -154,7 +154,7 @@ impl ClaudeTransport {
             turn_timeout: DEFAULT_TURN_TIMEOUT,
             workers: Mutex::default(),
             authenticated: tokio::sync::OnceCell::new(),
-            version: tokio::sync::OnceCell::new(),
+            version: super::version::VersionProbeCache::new(),
         })
     }
 
@@ -176,8 +176,8 @@ impl ClaudeTransport {
         &self.model
     }
 
-    async fn ensure_version_probed(&self) -> &super::version::CliVersionStatus {
-        super::version::probe_once(&self.version, &self.binary, BACKEND).await
+    async fn ensure_version_probed(&self) -> super::version::CliVersionStatus {
+        self.version.probe_or_refresh(&self.binary, BACKEND).await
     }
 
     async fn authenticate(&self) -> Result<()> {
@@ -406,7 +406,10 @@ impl crate::Backend for ClaudeTransport {
         Some(format!(
             "{}；{}；超时 {}s",
             self.binary.summary(),
-            super::version::configuration_version_summary(BACKEND, self.version.get()),
+            super::version::configuration_version_summary(
+                BACKEND,
+                self.version.cached_status().as_ref(),
+            ),
             self.turn_timeout.as_secs()
         ))
     }
