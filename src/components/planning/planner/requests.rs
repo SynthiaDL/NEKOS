@@ -312,7 +312,6 @@ impl WishGenerationPlan {
                 facet_id: self.target.facet.id,
                 preferred_partner: self.target.preferred_partner,
                 wish: generated.wish,
-                why_now: generated.why_now,
                 origin_turn: self.origin_turn,
                 status: WishStatus::Dormant,
                 surfaced_turn: None,

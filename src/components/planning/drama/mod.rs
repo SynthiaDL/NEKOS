@@ -132,7 +132,7 @@ pub struct InterventionAssessment {
     pub block_new_reason: Option<String>,
     pub facts: crate::components::planning::drama::events::FactReview,
     pub activity_turns: Vec<crate::components::planning::drama::activity::Turn>,
-    pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
+    pub required_actors: Vec<String>,
     #[serde(default)]
     pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
@@ -363,19 +363,12 @@ pub struct Review {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Exclusion {
-    pub facet_id: String,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct Eligibility {
     pub actor: String,
     /// Can act on her own initiative in the committed scene.
     pub available: bool,
-    /// Only explicit incompatibilities; not a model-selected shortlist.
-    pub exclusions: Vec<Exclusion>,
+    /// Only explicit incompatible facet IDs; not a model-selected shortlist.
+    pub exclusions: Vec<String>,
     /// Facets still driving the actor, not all facets ever observed.
     pub active_facets: Vec<ActiveFacet>,
     /// Legacy projection field for diagnostics. Final foreground
@@ -506,10 +499,7 @@ mod tests {
         duplicate.eligibility.push(duplicate.eligibility[0].clone());
         cases.push(duplicate);
         let mut exclusion = assessment;
-        exclusion.eligibility[0].exclusions.push(Exclusion {
-            facet_id: "unknown".into(),
-            reason: "invalid ID".into(),
-        });
+        exclusion.eligibility[0].exclusions.push("unknown".into());
         cases.push(exclusion);
         for invalid in cases {
             let mut state = DramaState {
@@ -793,7 +783,6 @@ mod tests {
         direction.opening = Some(crate::components::planning::drama::events::ComedyOpening {
             mode: crate::components::planning::drama::events::ComedyBeatMode::Closing,
             setup: "pick up rope".into(),
-            comic_mechanism: "takes rope way too seriously".into(),
             foil_or_ally: Some("b points out the obvious".into()),
             key_line: "this is a tactical rope".into(),
             new_details: vec![],
@@ -972,7 +961,6 @@ mod tests {
         let opening = |actor: &str| super::events::ComedyOpening {
             mode: super::events::ComedyBeatMode::Closing,
             setup: "start".into(),
-            comic_mechanism: "mechanism".into(),
             foil_or_ally: Some("foil".into()),
             key_line: "line".into(),
             new_details: vec![],
@@ -1560,7 +1548,6 @@ mod tests {
         direction.opening = Some(events::ComedyOpening {
             mode: events::ComedyBeatMode::Closing,
             setup: "begin".into(),
-            comic_mechanism: "mechanism".into(),
             foil_or_ally: Some("foil".into()),
             key_line: "line".into(),
             new_details: vec![],
@@ -1846,8 +1833,6 @@ mod tests {
                         ReactiveToneCategory::RoutineNeutral
                     },
                     hook_summary: (gate_verdict == Some(true)).then(|| "misheard tea order".into()),
-                    prohibition_reason: (gate_verdict != Some(true))
-                        .then(|| "routine scene".into()),
                 };
                 // Keep ordinary casting in cooldown so this fixture isolates reactive selection.
                 let (state, decision) = crate::planning_test_support::advance_with_reactive_gate(
@@ -1925,7 +1910,6 @@ mod tests {
             should_trigger: true,
             tone_category: ReactiveToneCategory::Riffable,
             hook_summary: Some("misheard tea order".into()),
-            prohibition_reason: None,
         };
         // Isolate creative priority from ordinary direction installation.
         let mut esc_state = DramaState {
@@ -2017,7 +2001,6 @@ mod tests {
         let opening = ComedyOpening {
             mode: ComedyBeatMode::Volley,
             setup: "s".into(),
-            comic_mechanism: "m".into(),
             foil_or_ally: Some("f".into()),
             key_line: "l".into(),
             new_details: vec![],
@@ -2120,7 +2103,6 @@ mod tests {
             facet_id: "f0".into(),
             preferred_partner: partner.map(str::to_owned),
             wish: format!("wish {id}"),
-            why_now: "because".into(),
             origin_turn: turn,
             status: WishStatus::Dormant,
             surfaced_turn: None,
@@ -2158,16 +2140,13 @@ mod tests {
                 EligibleWish {
                     id: "w_offscreen_partner".into(),
                     surface_mode: WishSurfaceMode::ActNow,
-                    reason: "offscreen partner".into(),
                 },
                 EligibleWish {
                     id: "w_player".into(),
                     surface_mode: WishSurfaceMode::ActNow,
-                    reason: "ok with player".into(),
                 },
             ],
             expired_wish_ids: vec![],
-            prohibition_reason: None,
         };
         let ctx = DramaAdvanceContext {
             config: &checked,

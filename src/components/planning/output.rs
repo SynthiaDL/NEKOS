@@ -56,12 +56,28 @@ pub struct WorldPlanningUpdate {
     pub appearances: Vec<AppearanceBatch>,
 }
 
+/// Writer-facing visible background change without internal `perception_basis` justification.
+#[derive(Serialize)]
+pub struct VisibleChangeBrief<'a> {
+    pub actor: &'a str,
+    pub observation: &'a str,
+}
+
+impl<'a> From<&'a super::background::Perceptible> for VisibleChangeBrief<'a> {
+    fn from(change: &'a super::background::Perceptible) -> Self {
+        Self {
+            actor: &change.actor,
+            observation: &change.observation,
+        }
+    }
+}
+
 /// Facts and dramatic opportunities intentionally made available to Writing.
 #[derive(Serialize)]
 pub struct WritingView<'a> {
     pub current_time: &'a str,
     pub foreground: &'a [String],
-    pub visible_changes: &'a [super::background::Perceptible],
+    pub visible_changes: Vec<VisibleChangeBrief<'a>>,
     pub drama_directions: Option<super::drama::brief::WriterBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relationship_characterization: Option<RelationshipView<'a>>,
@@ -71,7 +87,7 @@ pub struct WritingView<'a> {
     pub wish_proposal: Option<WishView<'a>>,
 }
 
-/// One turn's character wish proposal for Writing/Review, stripping internal `id`/`facet_id`/`why_now`.
+/// One turn's character wish proposal for Writing/Review, stripping internal `id`/`facet_id`.
 #[derive(Serialize)]
 pub struct WishView<'a> {
     pub owner: &'a str,
@@ -253,7 +269,12 @@ impl WorldInputs {
         WritingView {
             current_time: &self.background.target_time,
             foreground: &self.background.foreground,
-            visible_changes: &self.background.visible,
+            visible_changes: self
+                .background
+                .visible
+                .iter()
+                .map(VisibleChangeBrief::from)
+                .collect(),
             drama_directions: drama.map(|s| s.writer_projection(turn)),
             relationship_characterization: snapshot
                 .and_then(|s| s.relationships.selection_for_turn(turn))
@@ -402,7 +423,6 @@ mod repetition_tests {
                     opening: crate::components::planning::drama::events::ComedyOpening {
                         mode: crate::components::planning::drama::events::ComedyBeatMode::Closing,
                         setup: "起手".into(),
-                        comic_mechanism: "机制".into(),
                         foil_or_ally: Some("接招".into()),
                         key_line: "台词".into(),
                         new_details: vec![],
@@ -534,7 +554,6 @@ mod options_world_view_tests {
             opening: Some(ComedyOpening {
                 mode: ComedyBeatMode::Volley,
                 setup: "SECRET_OPENING_SETUP".into(),
-                comic_mechanism: "SECRET_COMIC_MECHANISM".into(),
                 foil_or_ally: Some("香草".into()),
                 key_line: "SECRET_KEY_LINE".into(),
                 new_details: vec!["SECRET_NEW_DETAIL".into()],
@@ -561,7 +580,6 @@ mod options_world_view_tests {
             ready_since: Some(2),
             payoff_backoff_until_turn: None,
             created_turn: 1,
-            reason: "SECRET_HOOK_REASON".into(),
         });
 
         drama.creative.selected_payoff = Some(SelectedPayoff {
@@ -581,7 +599,6 @@ mod options_world_view_tests {
             opening: ComedyOpening {
                 mode: ComedyBeatMode::Closing,
                 setup: "SECRET_BEAT_SETUP".into(),
-                comic_mechanism: "SECRET_BEAT_MECH".into(),
                 foil_or_ally: Some("巧克力".into()),
                 key_line: "SECRET_BEAT_LINE".into(),
                 new_details: vec![],

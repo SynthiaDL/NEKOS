@@ -89,13 +89,12 @@ fn validate_eligibility(
     }
     for e in eligibility {
         let mut excluded = BTreeSet::new();
-        for x in &e.exclusions {
-            if x.reason.trim().is_empty()
-                || !excluded.insert(&x.facet_id)
+        for facet_id in &e.exclusions {
+            if !excluded.insert(facet_id)
                 || !config
                     .facets()
                     .iter()
-                    .any(|f| f.id == x.facet_id && f.characters.contains(&e.actor))
+                    .any(|f| &f.id == facet_id && f.characters.contains(&e.actor))
             {
                 return Err(invalid("invalid facet exclusion"));
             }
@@ -136,20 +135,17 @@ pub(crate) fn validate_persona(
 }
 
 pub(crate) fn validate_required_actors(
-    entries: &[super::activity::RequiredActor],
+    entries: &[String],
     characters: &[String],
     player: &str,
 ) -> Result<BTreeSet<String>> {
     let mut required = BTreeSet::new();
-    for entry in entries {
-        if entry.actor == player
-            || !characters.contains(&entry.actor)
-            || !required.insert(entry.actor.clone())
-            || entry.reason.trim().is_empty()
+    for actor in entries {
+        if actor == player
+            || !characters.contains(actor)
+            || !required.insert(actor.clone())
         {
-            return Err(invalid(
-                "required actors need unique NPCs and concrete participation reasons",
-            ));
+            return Err(invalid("required actors need unique NPCs"));
         }
     }
     Ok(required)

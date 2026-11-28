@@ -68,7 +68,6 @@ fn hook_can_have_no_condition_checklist_and_be_invalidated_by_committed_change()
             id: state.hooks[0].id.clone(),
             status: HookStatus::Invalidated,
             evidence: vec![citation(2)],
-            reason: "the original play opportunity ended when everyone went home".into(),
         }],
         ..Default::default()
     };
@@ -107,7 +106,6 @@ fn invalidation_requires_committed_evidence_and_failure_preserves_hook() {
             id: state.hooks[0].id.clone(),
             status: HookStatus::Invalidated,
             evidence: vec![],
-            reason: "opportunity ended".into(),
         }],
         ..Default::default()
     };
@@ -172,7 +170,6 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
             id: id.clone(),
             status: HookStatus::Ready,
             evidence: vec![citation(1)],
-            reason: "has shell".into(),
         }],
         running_gag: None,
         reactive_performed: None,
@@ -252,7 +249,6 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         ready_since: Some(2),
         payoff_backoff_until_turn: None,
         created_turn: 1,
-        reason: "conditions met".into(),
     });
     {
         crate::planning_test_support::advance(
@@ -332,7 +328,6 @@ fn hook_deltas_preserve_establishment_and_recovery_still_needs_new_proof() {
             id,
             status: HookStatus::Ready,
             evidence: vec![],
-            reason: "time and conditions satisfied".into(),
         }],
         ..FactReview::default()
     };
@@ -495,7 +490,6 @@ fn empty_payoff_backoff_rotates_and_expires_on_schedule() {
             ready_since: Some(ready_since),
             payoff_backoff_until_turn: None,
             created_turn: 1,
-            reason: "ready".into(),
         });
     }
     assert_eq!(state.ready_hook(3).unwrap().id, "h1");
@@ -544,7 +538,6 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
         ready_since: Some(1),
         payoff_backoff_until_turn: None,
         created_turn: 1,
-        reason: "ready".into(),
     };
 
     // 1. ComedyEscalation > Payoff (does not drop active running_gag).
@@ -592,7 +585,6 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
         should_trigger: true,
         tone_category: ReactiveToneCategory::Riffable,
         hook_summary: Some("funny slip".into()),
-        prohibition_reason: None,
     };
     let (after_react, ()) = crate::planning_test_support::advance_with_reactive_gate(
         &s_react,

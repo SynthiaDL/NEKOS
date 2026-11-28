@@ -240,7 +240,6 @@ mod tests {
             ready_since: Some(3),
             payoff_backoff_until_turn: None,
             created_turn: 2,
-            reason: "ready".into(),
         });
         drama.creative.selected_payoff = Some(SelectedPayoff {
             hook_id: "hook".into(),

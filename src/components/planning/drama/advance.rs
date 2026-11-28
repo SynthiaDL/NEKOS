@@ -15,7 +15,7 @@ pub(crate) enum CreativeTarget {
     Payoff(String),
     ReactiveComedy {
         hook_summary: String,
-        required_actors: Vec<super::activity::RequiredActor>,
+        required_actors: Vec<String>,
         pending_requests: Vec<super::activity::PendingRequest>,
     },
     ComedyEscalation {

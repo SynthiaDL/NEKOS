@@ -231,7 +231,6 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         id: id.clone(),
         status: HookStatus::Ready,
         evidence: vec![cite(3)],
-        reason: "挂件已收好，可以展示".into(),
     }];
     runtime.run_turn(&session.id, "", "payoff").await.unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 2);
@@ -270,7 +269,6 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         id,
         status: HookStatus::Recovered,
         evidence: vec![cite(3), cite(4)],
-        reason: "已经实际展示".into(),
     }];
     runtime.run_turn(&session.id, "", "record").await.unwrap();
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())

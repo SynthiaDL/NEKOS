@@ -10,7 +10,7 @@
 
 1. **必须紧扣玩家本轮输入 `current_input` 与 `prior_beats`**：
    - 先判断 `current_input` 对上一拍的态度：是顺着接招、讨价还价、反驳挑衅，还是已经明显转移话题、冷处理或严肃叫停？
-   - **选择 `"drop"`**：若玩家已明确转移话题、严肃叫停、离开该情境或前提已失去抓手，不要强行把玩家拉回旧梗，选 `"drop"`，令 `opening = null`，并在 `drop_reason` 中简述放弃原因。
+   - **选择 `"drop"`**：若玩家已明确转移话题、严肃叫停、离开该情境或前提已失去抓手，不要强行把玩家拉回旧梗，选 `"drop"` 并令 `opening = null`。
    - **绝不原地踏步**：无论选择 `"escalate"` 还是 `"resolve"`，都必须承接 `current_input` 并在 `prior_beats` 之上推进实质新台阶，严禁换个措辞重复上一拍已经用过的同一句吓唬、同一个要求或同一个笑点。
 2. **两种截然不同的喜剧落点（`escalate` 传球 vs `resolve` 封顶）**：
    - **选 `"escalate"` 时（`opening.mode` 必须为 `"volley"`）**：
@@ -27,7 +27,6 @@
 - `opening`（`decision == "drop"` 时为 `null`，否则必填完整 `ComedyOpening` 对象）：
   - `mode`：`decision == "escalate"` 时必填 `"volley"`；`decision == "resolve"` 时必填 `"closing"`。
   - `setup`（≤45 字）：承接 `current_input` 的具体切入动作与反应。
-  - `comic_mechanism`（≤70 字，**仅供后台自检与审校，不展示给正文 Writer**）：说明本拍相比 `prior_beats` 升高的具体逻辑台阶，不写外部编剧评语。
   - `foil_or_ally`（`string | null`，≤45 字）：可选在场搭档垫话或互动支点（单人即可利落完成时填 `null`；严禁安排旁观者做“一语道破/强行圆场/找台阶”式场外解说）。
   - `key_line`（纯 spoken 台词文本，**严禁带角色名冒号或 `*动作*`**，绝不替 `player_character` 写台词）：
     - `escalate`（`mode == "volley"`）时：≤35 字，得寸进尺推高一档的核心歪理/要求台词；
@@ -37,7 +36,6 @@
   - `selection_actors`：**必须固定为空数组 `[]`**。
   - `unresolved`（≤45 字）：`escalate` 时写明抛回给玩家的待接动作敞口；`resolve` 时写明本拍圆满收束、交还日常节奏。
   - `gag_premise`：**必须固定为 `null`**（连续回沿用既有 `task.premise`，不在此处另立新前提）。
-- `drop_reason`：当 `decision == "drop"` 时必填非空白的一句话说明原因；当 `decision` 为 `"escalate"` 或 `"resolve"` 时必须为 `null`。
 
 ## 硬红线
 

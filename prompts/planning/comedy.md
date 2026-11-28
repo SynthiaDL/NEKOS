@@ -27,7 +27,6 @@
 
 - `mode`：`"closing"` 或 `"volley"`（`closing` ⇔ `gag_premise == null`；`volley` ⇔ `gag_premise != null` 且至少含一项 `multi_beat`）。
 - `setup`（不超过 45 字）：从刚刚发生的玩家言行或眼前可见事实自然切入，写清触发由头与起手动作/提问。
-- `comic_mechanism`（不超过 70 字，**仅供后台构思自检与审校，不会展示给正文 Writer**）：写清人物内部的错位推导逻辑；不写“谁拆穿、谁圆场、找台阶”等外部编剧评语。
 - `foil_or_ally`（`string | null`，不超过 45 字）：**按需使用，单人即可利落完成且无必需非玩家搭档时直接填 `null`**；严禁安排旁观角色做场外总结。涉及玩家时只描述可感知触发并留出接话余地，不预定玩家台词、行动、心理或决定。
 - `key_line`（纯 spoken 台词文本，**严禁带角色名冒号或 `*动作*`**，绝不替 `player_character` 写台词）：
   - `mode == "closing"` 时：≤30 字，铺垫/垫话**之后**在句末一锤定音的**收尾 Punchline**；

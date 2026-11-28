@@ -9,32 +9,27 @@ use serde_json::json;
 fn environment_gate_verdict_wire_validation_enforces_invariants() {
     let entry: EnvironmentGateVerdict = serde_json::from_value(json!({
         "trigger_kind": "entry",
-        "stage_context": "清晨开店迎客，店内尚未有客人。",
-        "prohibition_reason": null
+        "stage_context": "清晨开店迎客，店内尚未有客人。"
     }))
     .unwrap();
     assert_eq!(entry.trigger_kind, EnvironmentTriggerKind::Entry);
     assert!(entry.stage_context.is_some());
-    assert!(entry.prohibition_reason.is_none());
 
     let none: EnvironmentGateVerdict = serde_json::from_value(json!({
         "trigger_kind": "none",
-        "stage_context": null,
-        "prohibition_reason": "玩家已自行指定晴朗无风的早晨。"
+        "stage_context": null
     }))
     .unwrap();
     assert_eq!(none.trigger_kind, EnvironmentTriggerKind::None);
     assert!(none.stage_context.is_none());
-    assert!(none.prohibition_reason.is_some());
 
     // Invalid combinations and unknown fields are rejected.
     for bad in [
-        json!({"trigger_kind": "entry", "stage_context": null, "prohibition_reason": null}),
-        json!({"trigger_kind": "mid_scene", "stage_context": "   ", "prohibition_reason": null}),
-        json!({"trigger_kind": "entry", "stage_context": "ok", "prohibition_reason": "extra"}),
-        json!({"trigger_kind": "none", "stage_context": "unexpected", "prohibition_reason": "ok"}),
-        json!({"trigger_kind": "none", "stage_context": null, "prohibition_reason": ""}),
-        json!({"trigger_kind": "entry", "stage_context": "ok", "prohibition_reason": null, "extra": 1}),
+        json!({"trigger_kind": "entry", "stage_context": null}),
+        json!({"trigger_kind": "mid_scene", "stage_context": "   "}),
+        json!({"trigger_kind": "none", "stage_context": "unexpected"}),
+        json!({"trigger_kind": "entry", "stage_context": "ok", "prohibition_reason": null}),
+        json!({"trigger_kind": "entry", "stage_context": "ok", "extra": 1}),
     ] {
         assert!(
             serde_json::from_value::<EnvironmentGateVerdict>(bad.clone()).is_err(),

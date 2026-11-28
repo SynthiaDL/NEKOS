@@ -1476,7 +1476,6 @@ fn debug_drama_renders_comedy_opening_summary() {
             opening: Some(nekos::components::planning::drama::events::ComedyOpening {
                 mode: nekos::components::planning::drama::events::ComedyBeatMode::Closing,
                 setup: "把点心盒当成机密档案".into(),
-                comic_mechanism: "一本正经的歪理升级".into(),
                 foil_or_ally: Some("香草冷面拆穿".into()),
                 key_line: "“这是绝密文件。”".into(),
                 new_details: vec![],
@@ -1503,10 +1502,6 @@ fn debug_drama_renders_comedy_opening_summary() {
     );
     assert!(
         drama_summary.contains("触发由头：把点心盒当成机密档案"),
-        "{drama_summary}"
-    );
-    assert!(
-        drama_summary.contains("喜剧机制：一本正经的歪理升级"),
         "{drama_summary}"
     );
     assert!(
@@ -1588,8 +1583,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
         "environment": {
             "gate": {
                 "trigger_kind": "entry",
-                "stage_context": "清晨开店迎客",
-                "prohibition_reason": null
+                "stage_context": "清晨开店迎客"
             },
             "triggered": true,
             "departure_tier": "offbeat"
@@ -1652,7 +1646,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             backend: "antigravity".into(),
             model: "gemini-4-argon-low".into(),
             input: Some("{}".into()),
-            output: r#"{"trigger_kind":"entry","stage_context":"清晨开店","prohibition_reason":null}"#.into(),
+            output: r#"{"trigger_kind":"entry","stage_context":"清晨开店"}"#.into(),
             usage: Usage::ZERO,
             duration_ms: 10,
             request_attempts: 1,

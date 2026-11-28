@@ -340,7 +340,6 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         ready_since: None,
         payoff_backoff_until_turn: None,
         created_turn: 0,
-        reason: String::new(),
     });
     drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
         id: "beat-secret".into(),
@@ -348,7 +347,6 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         opening: ComedyOpening {
             mode: ComedyBeatMode::Volley,
             setup: "SECRET_REACTIVE_PREMISE".into(),
-            comic_mechanism: "SECRET_MECHANISM".into(),
             foil_or_ally: Some("香草".into()),
             key_line: "SECRET_SAMPLE_LINE".into(),
             new_details: vec![],

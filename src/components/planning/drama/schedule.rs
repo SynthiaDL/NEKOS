@@ -1,7 +1,7 @@
 use super::time::ReleaseScope;
 use super::{
     BTreeMap, BTreeSet, Candidate, ConfigChecked, DeparturePermission, DramaAdvanceContext,
-    DramaConfig, DramaState, Exclusion, InterventionAssessment, pick,
+    DramaConfig, DramaState, InterventionAssessment, pick,
 };
 impl DramaState {
     /// Minutes the activity started at `since` had run at the previous draw and now.
@@ -185,7 +185,6 @@ impl DramaState {
         &self,
         eligibility: &mut [Candidate],
         turn: usize,
-        reason: &str,
     ) {
         for entry in eligibility {
             let actor = entry.facts().actor.clone();
@@ -199,15 +198,8 @@ impl DramaState {
                 })
                 .filter(|s| s.actor == actor)
             {
-                if !entry
-                    .exclusions()
-                    .iter()
-                    .any(|e| e.facet_id == selection.facet.id)
-                {
-                    entry.exclude_facet(Exclusion {
-                        facet_id: selection.facet.id.clone(),
-                        reason: reason.into(),
-                    });
+                if !entry.exclusions().contains(&selection.facet.id) {
+                    entry.exclude_facet(selection.facet.id.clone());
                 }
             }
         }

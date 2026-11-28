@@ -26,4 +26,3 @@
 严格只返回符合请求 JSON Schema 的对象，不使用工具，不输出额外解释：
 - `trigger_kind`：`"entry"` | `"mid_scene"` | `"none"` 之一。
 - `stage_context`：当 `trigger_kind` 为 `"entry"` 或 `"mid_scene"` 时必填非空白的一句话，客观概括当前所处或即将展开的场所/时段背景（若角色此前仅表达过未经现场验证的主观印象或期待，须如实点明“仅为主观预期，尚无现场客观事实”）；当 `trigger_kind == "none"` 时必须为 `null`。
-- `prohibition_reason`：当 `trigger_kind == "none"` 时必填非空白的一句话，说明拦截理由；当 `trigger_kind != "none"` 时必须为 `null`。

@@ -172,7 +172,7 @@ pub struct RelationshipsResult {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InputConstraintsResult {
-    pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
+    pub required_actors: Vec<String>,
     #[serde(deserialize_with = "required_nullable")]
     #[schemars(required, schema_with = "nullable_schema::<String>")]
     pub events_block_new_reason: Option<String>,

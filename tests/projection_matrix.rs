@@ -10,13 +10,16 @@ use nekos::components::{
     planning::{
         RepetitionView,
         background::{BackgroundAction, BackgroundState, BackgroundUpdate, Perceptible},
+        characterization::Chosen,
         drama::{
-            Direction, DirectionCore, DramaState, ExitKind, RetiredDirection, Selection, Status,
-            events::*,
+            ActivityCoupling, Direction, DirectionCore, DramaState, ExitKind, RetiredDirection,
+            Selection, Status, events::*,
             realization::{Realization, Relationship, Scale},
         },
         output::WorldInputs,
-        proposals::{Proposal, catalog},
+        proposals::{
+            Proposal, ProposalContent, ProposalRejection, RejectionRecord, RejectionScope, catalog,
+        },
         relationship::Choice as RelationshipChoice,
         state::PlanningState,
     },
@@ -110,7 +113,58 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         });
     }
 
-    // Open hook and closed (recovered) hook.
+    // Active live direction (with characterization) & paused direction, plus weak activity coupling.
+    drama.activity_coupling = Some(ActivityCoupling {
+        current_step: "SECRET_WEAK_COUPLING_STEP".into(),
+        strong_coupling: false,
+    });
+    drama.directions.push(Direction {
+        core: DirectionCore {
+            id: "SECRET_LIVE_DIR_ID".into(),
+            selections: vec![Selection {
+                actor: "红豆".into(),
+                facet: facet.into(),
+                characterization: Some(Chosen {
+                    id: "SECRET_CHAR_ID".into(),
+                    characterization: "CHAR_INTENT_TEXT".into(),
+                }),
+                stays_in: None,
+                realization: Realization {
+                    scale: Scale::SingleBeat,
+                    relationship: Relationship::Solo,
+                },
+            }],
+            created_turn: 3,
+            created_at: "2026-09-03T12:05:00+09:00".into(),
+            status: Status::Pending,
+            evidence: vec![],
+            reason: "drawn".into(),
+        },
+        opening: None,
+    });
+    drama.directions.push(Direction {
+        core: DirectionCore {
+            id: "SECRET_PAUSED_DIR_ID".into(),
+            selections: vec![Selection {
+                actor: "椰子".into(),
+                facet: facet.into(),
+                characterization: None,
+                stays_in: None,
+                realization: Realization {
+                    scale: Scale::SingleBeat,
+                    relationship: Relationship::Solo,
+                },
+            }],
+            created_turn: 2,
+            created_at: "2026-09-03T12:00:00+09:00".into(),
+            status: Status::Paused,
+            evidence: vec![],
+            reason: "paused".into(),
+        },
+        opening: None,
+    });
+
+    // Open hook (unselected), proposed turn-3 setup, selected payoff hook, and closed (recovered) hook.
     drama.creative.hooks.push(Hook {
         id: "hk-open".into(),
         event_id: "ev-open".into(),
@@ -127,7 +181,50 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         ready_since: Some(3),
         payoff_backoff_until_turn: None,
         created_turn: 2,
-        reason: "ready".into(),
+    });
+    drama.creative.hooks.push(Hook {
+        id: "hk-proposed".into(),
+        event_id: "ev-closed".into(),
+        proposal: HookCandidate {
+            detail: "PROPOSED_SETUP_DETAIL".into(),
+            existing_evidence: None,
+            future_direction: "SECRET_SETUP_FUTURE".into(),
+            earliest_time: None,
+            required_conditions: vec!["SECRET_SETUP_REQ".into()],
+            invalidating_conditions: vec!["SECRET_SETUP_INV".into()],
+        },
+        status: HookStatus::Proposed,
+        evidence: vec![],
+        ready_since: None,
+        payoff_backoff_until_turn: None,
+        created_turn: 3,
+    });
+    drama.creative.hooks.push(Hook {
+        id: "hk-payoff".into(),
+        event_id: "ev-open".into(),
+        proposal: HookCandidate {
+            detail: "SELECTED_PAYOFF_DETAIL".into(),
+            existing_evidence: Some(Citation { turn: 2 }),
+            future_direction: "SECRET_PAYOFF_FUTURE".into(),
+            earliest_time: None,
+            required_conditions: vec!["SECRET_PAYOFF_REQ".into()],
+            invalidating_conditions: vec!["SECRET_PAYOFF_INV".into()],
+        },
+        status: HookStatus::Ready,
+        evidence: vec![Citation { turn: 2 }],
+        ready_since: Some(3),
+        payoff_backoff_until_turn: Some(2),
+        created_turn: 2,
+    });
+    drama.creative.selected_payoff = Some(SelectedPayoff {
+        hook_id: "hk-payoff".into(),
+        opening: Opening {
+            beginning: "PAYOFF_OPENING_BEGINNING".into(),
+            new_details: vec![],
+            actors: vec!["红豆".into()],
+            selection_actors: vec!["红豆".into()],
+            unresolved: "PAYOFF_OPENING_UNRESOLVED".into(),
+        },
     });
     drama.creative.hooks.push(Hook {
         id: "hk-closed".into(),
@@ -145,8 +242,55 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         ready_since: Some(2),
         payoff_backoff_until_turn: None,
         created_turn: 1,
-        reason: "recovered".into(),
     });
+    drama.creative.proposal_rejections = vec![
+        RejectionRecord {
+            turn: 1,
+            sources: vec!["audit:stale".into()],
+            rejection: ProposalRejection {
+                proposal_ref: "payoff:hk-closed:turn-1".into(),
+                scope: RejectionScope::CurrentProposal,
+                faulty_premise: "STALE_REJECTION_PREMISE".into(),
+                basis: "STALE_REJECTION_BASIS".into(),
+            },
+            original: Proposal {
+                reference: "payoff:hk-closed:turn-1".into(),
+                content: ProposalContent::Payoff {
+                    hook_id: "hk-closed".into(),
+                    opening: Opening {
+                        beginning: "old".into(),
+                        new_details: vec![],
+                        actors: vec!["巧克力".into()],
+                        selection_actors: vec!["巧克力".into()],
+                        unresolved: "old".into(),
+                    },
+                },
+            },
+        },
+        RejectionRecord {
+            turn: 3,
+            sources: vec!["SECRET_REJECTION_SOURCE".into()],
+            rejection: ProposalRejection {
+                proposal_ref: "payoff:hk-payoff:turn-3".into(),
+                scope: RejectionScope::CurrentProposal,
+                faulty_premise: "ACTIVE_REJECTION_PREMISE".into(),
+                basis: "ACTIVE_REJECTION_BASIS".into(),
+            },
+            original: Proposal {
+                reference: "payoff:hk-payoff:turn-3".into(),
+                content: ProposalContent::Payoff {
+                    hook_id: "hk-payoff".into(),
+                    opening: Opening {
+                        beginning: "old".into(),
+                        new_details: vec![],
+                        actors: vec!["红豆".into()],
+                        selection_actors: vec!["红豆".into()],
+                        unresolved: "old".into(),
+                    },
+                },
+            },
+        },
+    ];
 
     // Proposals (comedy beat, environment, wish).
     drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
@@ -157,7 +301,6 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         opening: ComedyOpening {
             mode: ComedyBeatMode::Closing,
             setup: "COMEDY_BEAT_SETUP".into(),
-            comic_mechanism: "SECRET_COMIC_MECH".into(),
             foil_or_ally: Some("椰子".into()),
             key_line: "COMEDY_KEY_LINE".into(),
             new_details: vec![],
@@ -181,7 +324,6 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         preferred_partner: Some("红豆".into()),
         facet_id: facet.id.clone(),
         wish: "WISH_PROPOSAL_TEXT".into(),
-        why_now: "SECRET_WISH_WHY_NOW".into(),
         origin_turn: 3,
         status: WishStatus::Dormant,
         surfaced_turn: None,
@@ -234,7 +376,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         visible: vec![Perceptible {
             actor: "巧克力".into(),
             observation: "VISIBLE_DEPARTURE_OBS".into(),
-            perception_basis: "起居空间内可见".into(),
+            perception_basis: "SECRET_PERCEPTION_BASIS".into(),
         }],
     })
     .with_timing("2026-09-03T12:00:00+09:00", "2026-09-03T12:05:00+09:00");
@@ -274,8 +416,9 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
 fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     let (state, inputs, story, draft) = rich_fixture();
     let turn = 3;
-    let proposals = catalog(state.drama.as_ref().unwrap(), turn);
-    let metadata = proposal_feedback_input(&proposals, &[]);
+    let drama = state.drama.as_ref().unwrap();
+    let proposals = catalog(drama, turn);
+    let metadata = proposal_feedback_input(&proposals, &drama.creative.proposal_rejections);
 
     let writer = render_writer_world_input(
         inputs.writing_view(Some(&state), turn),
@@ -369,8 +512,8 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             );
         }
     }
-    // Internal proposal metadata stay out of Writer, Repetition, Options, and world=none
-    // (Review's `proposal_catalog` intentionally carries proposal premises for rejection checks).
+    // Internal proposal & planner metadata stay out of Writer, Repetition, Options, and world=none
+    // (Review's world view and `proposal_catalog` intentionally carry full facts/premises for audits).
     for (name, payload) in [
         ("writer", &writer),
         ("audit(world=none)", &audit_without_world),
@@ -378,10 +521,31 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         ("options", &options),
     ] {
         for forbidden in [
-            "SECRET_COMIC_MECH",
             "SECRET_GAG_PREMISE",
-            "SECRET_WISH_WHY_NOW",
             "departure_tier",
+            "SECRET_PERCEPTION_BASIS",
+            "perception_basis",
+            "SECRET_SETUP_FUTURE",
+            "SECRET_SETUP_REQ",
+            "SECRET_SETUP_INV",
+            "SECRET_PAYOFF_FUTURE",
+            "SECRET_PAYOFF_REQ",
+            "SECRET_PAYOFF_INV",
+            "SECRET_CHAR_ID",
+            "SECRET_LIVE_DIR_ID",
+            "SECRET_PAUSED_DIR_ID",
+            "SECRET_WEAK_COUPLING_STEP",
+            "STALE_REJECTION_PREMISE",
+            "SECRET_REJECTION_SOURCE",
+            "payoff_backoff_until_turn",
+            "ready_since",
+            "invalidating_conditions",
+            "required_conditions",
+            "future_direction",
+            "selection_actors",
+            "source_direction",
+            "direction_id",
+            "proposal_ref",
         ] {
             assert!(
                 !payload.contains(forbidden),
@@ -395,16 +559,32 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
 
     // 2. Visibility matrix: (token, expected in [writer, audit(review), audit(none), repetition, options]).
     let matrix: &[(&str, [bool; 5])] = &[
-        // Offscreen private state: Review only (never Writer, Repetition, Options, or world=none).
+        // Offscreen private state & perception basis: Review only.
         ("OFFSCREEN_PRIVATE_ACTION", [false, true, false, false, false]),
-        // Turn-local visible departure: aligned across Writer, Review, and Repetition.
+        ("SECRET_PERCEPTION_BASIS", [false, true, false, false, false]),
+        // Turn-local visible departure observation: aligned across Writer, Review, and Repetition.
         ("VISIBLE_DEPARTURE_OBS", [true, true, false, true, false]),
         // Open & paused events: Writer, Review, Repetition, Options (not world=none).
         ("OPEN_EVENT_MATTER", [true, true, false, true, true]),
         ("PAUSED_EVENT_MATTER", [true, true, false, true, true]),
-        // Open hook & proposal catalog: Review only (Writer gets selected proposals, not raw hooks/catalog).
+        // Unselected open hook & full proposal catalog: Review only.
         ("OPEN_HOOK_DETAIL", [false, true, false, false, false]),
         ("proposal_catalog", [false, true, false, false, false]),
+        // Proposed setup & selected payoff expose detail/opening to Writer/Repetition,
+        // while future_direction / conditions stay Review-only.
+        ("PROPOSED_SETUP_DETAIL", [true, true, false, true, false]),
+        ("SECRET_SETUP_FUTURE", [false, true, false, false, false]),
+        ("SECRET_SETUP_INV", [false, true, false, false, false]),
+        ("SELECTED_PAYOFF_DETAIL", [true, true, false, true, false]),
+        ("PAYOFF_OPENING_BEGINNING", [true, true, false, true, false]),
+        ("SECRET_PAYOFF_FUTURE", [false, true, false, false, false]),
+        // Direction characterization text is visible, while internal IDs & weak coupling stay Review-only.
+        ("CHAR_INTENT_TEXT", [true, true, false, true, false]),
+        ("SECRET_CHAR_ID", [false, true, false, false, false]),
+        ("SECRET_WEAK_COUPLING_STEP", [false, true, false, false, false]),
+        // Rejection scoping: active/same-turn premise reaches Writer; stale turn-1 rejection stays Review-only.
+        ("ACTIVE_REJECTION_PREMISE", [true, true, false, true, false]),
+        ("STALE_REJECTION_PREMISE", [false, true, false, false, false]),
         // Active turn proposals: Writer, Review, Repetition (never Options or world=none).
         ("ENV_PROPOSAL_COND", [true, true, false, true, false]),
         ("WISH_PROPOSAL_TEXT", [true, true, false, true, false]),

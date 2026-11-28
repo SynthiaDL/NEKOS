@@ -61,6 +61,76 @@ impl Direction {
 }
 
 #[derive(Serialize)]
+pub struct FacetBrief<'a> {
+    description: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boundary: Option<&'a str>,
+}
+impl<'a> From<&'a SelectedFacet> for FacetBrief<'a> {
+    fn from(facet: &'a SelectedFacet) -> Self {
+        Self {
+            description: &facet.description,
+            boundary: facet.boundary.as_deref(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct WriterEventBrief<'a> {
+    actors: &'a [String],
+    cause: &'a str,
+    matter: &'a str,
+    changes: &'a [String],
+    unresolved: &'a [String],
+    player_dependency: Option<&'a str>,
+    status: EventStatus,
+}
+impl<'a> From<&'a ActualEvent> for WriterEventBrief<'a> {
+    fn from(event: &'a ActualEvent) -> Self {
+        Self {
+            actors: &event.actors,
+            cause: &event.cause,
+            matter: &event.matter,
+            changes: &event.changes,
+            unresolved: &event.unresolved,
+            player_dependency: event.player_dependency.as_deref(),
+            status: event.status,
+        }
+    }
+}
+
+/// Writer-facing hook premise without internal IDs, scheduler counters, future blueprints, or conditions.
+#[derive(Serialize)]
+pub struct HookDetailBrief<'a> {
+    detail: &'a str,
+}
+impl<'a> From<&'a Hook> for HookDetailBrief<'a> {
+    fn from(hook: &'a Hook) -> Self {
+        Self {
+            detail: &hook.proposal.detail,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct PayoffOpeningBrief<'a> {
+    beginning: &'a str,
+    new_details: &'a [String],
+    actors: &'a [String],
+    unresolved: &'a str,
+}
+impl<'a> From<&'a Opening> for PayoffOpeningBrief<'a> {
+    fn from(opening: &'a Opening) -> Self {
+        Self {
+            beginning: &opening.beginning,
+            new_details: &opening.new_details,
+            actors: &opening.actors,
+            unresolved: &opening.unresolved,
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub struct ComedyOpeningBrief<'a> {
     mode: crate::components::planning::drama::events::ComedyBeatMode,
     setup: &'a str,
@@ -68,7 +138,6 @@ pub struct ComedyOpeningBrief<'a> {
     key_line: &'a str,
     new_details: &'a [String],
     actors: &'a [String],
-    selection_actors: &'a [String],
     unresolved: &'a str,
 }
 impl<'a> From<&'a ComedyOpening> for ComedyOpeningBrief<'a> {
@@ -80,7 +149,6 @@ impl<'a> From<&'a ComedyOpening> for ComedyOpeningBrief<'a> {
             key_line: &o.key_line,
             new_details: &o.new_details,
             actors: &o.actors,
-            selection_actors: &o.selection_actors,
             unresolved: &o.unresolved,
         }
     }
@@ -99,17 +167,16 @@ pub struct ComedyBeatBrief<'a> {
 #[derive(Serialize)]
 pub struct ActorDirection<'a> {
     actor: &'a str,
-    direction_id: &'a str,
     new: bool,
-    facet: &'a SelectedFacet,
+    facet: FacetBrief<'a>,
     realization: &'a crate::components::planning::drama::realization::Realization,
-    characterization: Option<&'a crate::components::planning::characterization::Chosen>,
+    characterization: Option<&'a str>,
     stays_in: Option<&'a str>,
     opening: Option<ComedyOpeningBrief<'a>>,
 }
 #[derive(Serialize)]
 pub struct SuspendedDirection<'a> {
-    direction_id: &'a str,
+    actors: Vec<&'a str>,
     reason: &'static str,
 }
 #[derive(Serialize)]
@@ -120,17 +187,18 @@ pub struct ReplacedActor<'a> {
 #[derive(Serialize)]
 pub struct WriterBrief<'a> {
     directions_by_actor: Vec<ActorDirection<'a>>,
-    actual_events: Vec<&'a ActualEvent>,
-    paused_events: Vec<&'a ActualEvent>,
+    actual_events: Vec<WriterEventBrief<'a>>,
+    paused_events: Vec<WriterEventBrief<'a>>,
     suspended_directions: Vec<SuspendedDirection<'a>>,
     replaced_actors: Vec<ReplacedActor<'a>>,
-    optional_setups: Vec<&'a Hook>,
-    payoff: Option<&'a Hook>,
-    payoff_opening: Option<&'a Opening>,
+    optional_setups: Vec<HookDetailBrief<'a>>,
+    payoff: Option<HookDetailBrief<'a>>,
+    payoff_opening: Option<PayoffOpeningBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     comedy_beat: Option<ComedyBeatBrief<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     activity_coupling: Option<&'a ActivityCoupling>,
-    proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
+    proposal_rejections: Vec<crate::components::planning::proposals::WriterFeedbackView<'a>>,
     contract: &'static str,
 }
 impl DramaState {
@@ -138,40 +206,130 @@ impl DramaState {
         d.core.status == Status::Paused
     }
     pub fn writer_projection(&self, turn: usize) -> WriterBrief<'_> {
+        let mut active_owners = std::collections::BTreeSet::new();
+        for d in self.directions().filter(|d| !Self::suspended(d)) {
+            active_owners.insert(d.core.id.as_str());
+        }
+        for h in self.creative.proposed_setups_at(turn) {
+            active_owners.insert(h.id.as_str());
+        }
+        if let Some(p) = &self.creative.selected_payoff {
+            active_owners.insert(p.hook_id.as_str());
+        }
+        if let Some(b) = &self.creative.selected_comedy_beat {
+            active_owners.insert(b.id.as_str());
+            if let crate::components::planning::drama::events::StandaloneComedyKind::Escalation {
+                gag_id,
+            } = &b.kind
+            {
+                active_owners.insert(gag_id.as_str());
+            }
+        }
+        if let Some(env) = &self.creative.selected_environment {
+            active_owners.insert(env.id.as_str());
+        }
+        if let Some(wish) = &self.creative.selected_wish {
+            active_owners.insert(wish.wish_id.as_str());
+        }
+
         WriterBrief {
-            directions_by_actor: self.directions().filter(|d| !Self::suspended(d)).flat_map(|d| {
-                d.core.selections.iter().map(move |s| {
-                    let new = d.core.created_turn == turn;
-                    ActorDirection { actor: &s.actor, direction_id: &d.core.id, new,
-                        facet: &s.facet, realization: &s.realization, characterization: s.characterization.as_ref(),
-                        stays_in: if new { s.stays_in.as_deref() } else { None },
-                        opening: d
-                            .pending_opening()
-                            .filter(|o| o.selection_actors.contains(&s.actor))
-                            .map(ComedyOpeningBrief::from) }
+            directions_by_actor: self
+                .directions()
+                .filter(|d| !Self::suspended(d))
+                .flat_map(|d| {
+                    d.core.selections.iter().map(move |s| {
+                        let new = d.core.created_turn == turn;
+                        ActorDirection {
+                            actor: &s.actor,
+                            new,
+                            facet: FacetBrief::from(&s.facet),
+                            realization: &s.realization,
+                            characterization: s
+                                .characterization
+                                .as_ref()
+                                .map(|c| c.characterization.as_str()),
+                            stays_in: if new { s.stays_in.as_deref() } else { None },
+                            opening: d
+                                .pending_opening()
+                                .filter(|o| o.selection_actors.contains(&s.actor))
+                                .map(ComedyOpeningBrief::from),
+                        }
+                    })
                 })
-            }).collect(),
-            actual_events: self.creative.events.iter().filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting)).collect(),
-            paused_events: self.creative.events.iter().filter(|e| e.status == EventStatus::Paused).collect(),
-            suspended_directions: self.directions().filter(|d| Self::suspended(d)).map(|d| SuspendedDirection { direction_id: &d.core.id, reason: "本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。" }).collect(),
-            replaced_actors: self.replaced.iter().map(|r| ReplacedActor { actor: &r.actor, reason: "该角色旧的创作强调已由新方向取代；事实和具体请求沿事件账本保留，不要求交代去向或返回。" }).collect(),
-            optional_setups: self.creative.proposed_setups_at(turn).collect(),
-            payoff: self.creative.selected_payoff.as_ref().and_then(|p| self.creative.hooks.iter().find(|h| h.id == p.hook_id)),
-            payoff_opening: self.creative.selected_payoff.as_ref().map(|p| &p.opening),
-            comedy_beat: self.creative.selected_comedy_beat.as_ref().map(|b| ComedyBeatBrief {
-                kind: match b.kind {
-                    crate::components::planning::drama::events::StandaloneComedyKind::Reactive => "reactive",
-                    crate::components::planning::drama::events::StandaloneComedyKind::Escalation { .. } => "escalation",
-                },
-                mode: b.opening.mode,
-                setup: &b.opening.setup,
-                foil_or_ally: b.opening.foil_or_ally.as_deref(),
-                key_line: &b.opening.key_line,
-                new_details: &b.opening.new_details,
-                actors: &b.opening.actors,
-                unresolved: &b.opening.unresolved,
-            }),
-            activity_coupling: self.activity_coupling.as_ref(), proposal_rejections: crate::components::planning::proposals::feedback_input(&self.creative.proposal_rejections),
+                .collect(),
+            actual_events: self
+                .creative
+                .events
+                .iter()
+                .filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting))
+                .map(WriterEventBrief::from)
+                .collect(),
+            paused_events: self
+                .creative
+                .events
+                .iter()
+                .filter(|e| e.status == EventStatus::Paused)
+                .map(WriterEventBrief::from)
+                .collect(),
+            suspended_directions: self
+                .directions()
+                .filter(|d| Self::suspended(d))
+                .map(|d| SuspendedDirection {
+                    actors: d.core.selections.iter().map(|s| s.actor.as_str()).collect(),
+                    reason: "本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。",
+                })
+                .collect(),
+            replaced_actors: self
+                .replaced
+                .iter()
+                .map(|r| ReplacedActor {
+                    actor: &r.actor,
+                    reason: "该角色旧的创作强调已由新方向取代；事实和具体请求沿事件账本保留，不要求交代去向或返回。",
+                })
+                .collect(),
+            optional_setups: self
+                .creative
+                .proposed_setups_at(turn)
+                .map(HookDetailBrief::from)
+                .collect(),
+            payoff: self
+                .creative
+                .selected_payoff
+                .as_ref()
+                .and_then(|p| self.creative.hooks.iter().find(|h| h.id == p.hook_id))
+                .map(HookDetailBrief::from),
+            payoff_opening: self
+                .creative
+                .selected_payoff
+                .as_ref()
+                .map(|p| PayoffOpeningBrief::from(&p.opening)),
+            comedy_beat: self
+                .creative
+                .selected_comedy_beat
+                .as_ref()
+                .map(|b| ComedyBeatBrief {
+                    kind: match b.kind {
+                        crate::components::planning::drama::events::StandaloneComedyKind::Reactive => {
+                            "reactive"
+                        }
+                        crate::components::planning::drama::events::StandaloneComedyKind::Escalation {
+                            ..
+                        } => "escalation",
+                    },
+                    mode: b.opening.mode,
+                    setup: &b.opening.setup,
+                    foil_or_ally: b.opening.foil_or_ally.as_deref(),
+                    key_line: &b.opening.key_line,
+                    new_details: &b.opening.new_details,
+                    actors: &b.opening.actors,
+                    unresolved: &b.opening.unresolved,
+                }),
+            activity_coupling: self.activity_coupling.as_ref().filter(|a| a.strong_coupling),
+            proposal_rejections: crate::components::planning::proposals::writer_feedback_input(
+                &self.creative.proposal_rejections,
+                turn,
+                &active_owners,
+            ),
             contract: CONTRACT,
         }
     }
@@ -198,7 +356,6 @@ mod tests {
             opening: ComedyOpening {
                 mode: ComedyBeatMode::Closing,
                 setup: "escalate setup".into(),
-                comic_mechanism: "callback".into(),
                 foil_or_ally: None,
                 key_line: "line".into(),
                 new_details: vec![],
@@ -238,5 +395,256 @@ mod tests {
         assert!(value.get("running_gag").is_none());
         assert!(value.get("current_beat").is_none());
         assert!(value.get("prior_beats").is_none());
+    }
+
+    #[test]
+    fn writer_projection_strips_backend_hook_event_facet_coupling_and_stale_rejection_metadata() {
+        use crate::components::planning::{
+            characterization::Chosen,
+            drama::{
+                Direction, DirectionCore, Impact, SelectedFacet, Selection,
+                events::{
+                    ActualEvent, Citation, EventStatus, Hook, HookCandidate, HookStatus, Opening,
+                    SelectedPayoff,
+                },
+                realization::{Realization, Relationship, Scale},
+            },
+            proposals::{
+                Proposal, ProposalContent, ProposalRejection, RejectionRecord, RejectionScope,
+            },
+        };
+
+        let mut state = DramaState {
+            activity_coupling: Some(ActivityCoupling {
+                current_step: "WEAK_STEP_SHOULD_HIDE".into(),
+                strong_coupling: false,
+            }),
+            ..DramaState::default()
+        };
+        let facet = SelectedFacet {
+            id: "secret_facet_slug".into(),
+            characters: vec!["a".into(), "b".into(), "c".into()],
+            description: "FACET_DESC".into(),
+            boundary: Some("FACET_BOUNDARY".into()),
+            impact: Impact::SingleOrMultiBeat,
+        };
+        state.directions.push(Direction {
+            core: DirectionCore {
+                id: "secret-live-dir".into(),
+                selections: vec![Selection {
+                    actor: "a".into(),
+                    facet: facet.clone(),
+                    characterization: Some(Chosen {
+                        id: "secret:char:id".into(),
+                        characterization: "CHAR_TEXT".into(),
+                    }),
+                    stays_in: Some("客厅".into()),
+                    realization: Realization {
+                        scale: Scale::SingleBeat,
+                        relationship: Relationship::Solo,
+                    },
+                }],
+                created_turn: 4,
+                created_at: "2026-09-03T12:00:00+09:00".into(),
+                status: Status::Pending,
+                evidence: vec![],
+                reason: "drawn".into(),
+            },
+            opening: Some(ComedyOpening {
+                mode: ComedyBeatMode::Closing,
+                setup: "comedy setup".into(),
+                foil_or_ally: None,
+                key_line: "punchline".into(),
+                new_details: vec![],
+                actors: vec!["a".into()],
+                selection_actors: vec!["a".into()],
+                unresolved: "done".into(),
+                gag_premise: None,
+            }),
+        });
+        state.directions.push(Direction {
+            core: DirectionCore {
+                id: "secret-paused-dir".into(),
+                selections: vec![Selection {
+                    actor: "b".into(),
+                    facet,
+                    characterization: None,
+                    stays_in: None,
+                    realization: Realization {
+                        scale: Scale::SingleBeat,
+                        relationship: Relationship::Solo,
+                    },
+                }],
+                created_turn: 2,
+                created_at: "2026-09-03T11:50:00+09:00".into(),
+                status: Status::Paused,
+                evidence: vec![],
+                reason: "paused".into(),
+            },
+            opening: None,
+        });
+        state.creative.events.push(ActualEvent {
+            id: "secret_event_id".into(),
+            source_direction: Some("secret-source-dir".into()),
+            actors: vec!["a".into()],
+            cause: "EVENT_CAUSE".into(),
+            matter: "EVENT_MATTER".into(),
+            changes: vec!["EVENT_CHANGE".into()],
+            unresolved: vec!["EVENT_UNRESOLVED".into()],
+            player_dependency: None,
+            status: EventStatus::Active,
+            evidence: vec![Citation { turn: 2 }],
+        });
+        state.creative.hooks.push(Hook {
+            id: "hook-setup-4".into(),
+            event_id: "secret_event_id".into(),
+            proposal: HookCandidate {
+                detail: "SETUP_DETAIL".into(),
+                existing_evidence: None,
+                future_direction: "SECRET_SETUP_FUTURE".into(),
+                earliest_time: Some("2026-09-03T13:00:00+09:00".into()),
+                required_conditions: vec!["SECRET_SETUP_REQ".into()],
+                invalidating_conditions: vec!["SECRET_SETUP_INV".into()],
+            },
+            status: HookStatus::Proposed,
+            evidence: vec![],
+            ready_since: None,
+            payoff_backoff_until_turn: Some(9),
+            created_turn: 4,
+        });
+        state.creative.hooks.push(Hook {
+            id: "hook-payoff-2".into(),
+            event_id: "secret_event_id".into(),
+            proposal: HookCandidate {
+                detail: "PAYOFF_DETAIL".into(),
+                existing_evidence: Some(Citation { turn: 2 }),
+                future_direction: "SECRET_PAYOFF_FUTURE".into(),
+                earliest_time: None,
+                required_conditions: vec!["SECRET_PAYOFF_REQ".into()],
+                invalidating_conditions: vec!["SECRET_PAYOFF_INV".into()],
+            },
+            status: HookStatus::Ready,
+            evidence: vec![Citation { turn: 2 }],
+            ready_since: Some(3),
+            payoff_backoff_until_turn: Some(4),
+            created_turn: 2,
+        });
+        state.creative.selected_payoff = Some(SelectedPayoff {
+            hook_id: "hook-payoff-2".into(),
+            opening: Opening {
+                beginning: "PAYOFF_BEGINNING".into(),
+                new_details: vec!["PAYOFF_NEW_DETAIL".into()],
+                actors: vec!["a".into()],
+                selection_actors: vec!["a".into()],
+                unresolved: "PAYOFF_UNRESOLVED".into(),
+            },
+        });
+        state.creative.proposal_rejections = vec![
+            RejectionRecord {
+                turn: 1,
+                sources: vec!["audit:stale".into()],
+                rejection: ProposalRejection {
+                    proposal_ref: "payoff:dead-hook:turn-1".into(),
+                    scope: RejectionScope::CurrentProposal,
+                    faulty_premise: "STALE_PREMISE".into(),
+                    basis: "STALE_BASIS".into(),
+                },
+                original: Proposal {
+                    reference: "payoff:dead-hook:turn-1".into(),
+                    content: ProposalContent::Payoff {
+                        hook_id: "dead-hook".into(),
+                        opening: Opening {
+                            beginning: "old".into(),
+                            new_details: vec![],
+                            actors: vec!["a".into()],
+                            selection_actors: vec!["a".into()],
+                            unresolved: "old".into(),
+                        },
+                    },
+                },
+            },
+            RejectionRecord {
+                turn: 3,
+                sources: vec!["SECRET_AUDIT_SOURCE".into()],
+                rejection: ProposalRejection {
+                    proposal_ref: "payoff:hook-payoff-2:turn-3".into(),
+                    scope: RejectionScope::CurrentProposal,
+                    faulty_premise: "ACTIVE_HOOK_PREMISE".into(),
+                    basis: "ACTIVE_HOOK_BASIS".into(),
+                },
+                original: Proposal {
+                    reference: "payoff:hook-payoff-2:turn-3".into(),
+                    content: ProposalContent::Payoff {
+                        hook_id: "hook-payoff-2".into(),
+                        opening: Opening {
+                            beginning: "old".into(),
+                            new_details: vec![],
+                            actors: vec!["a".into()],
+                            selection_actors: vec!["a".into()],
+                            unresolved: "old".into(),
+                        },
+                    },
+                },
+            },
+        ];
+
+        let value = serde_json::to_value(state.writer_projection(4)).unwrap();
+        let text = value.to_string();
+
+        // Expected factual & creative guidance remains visible.
+        assert_eq!(value["directions_by_actor"][0]["facet"]["description"], "FACET_DESC");
+        assert_eq!(value["directions_by_actor"][0]["facet"]["boundary"], "FACET_BOUNDARY");
+        assert_eq!(value["directions_by_actor"][0]["characterization"], "CHAR_TEXT");
+        assert_eq!(value["suspended_directions"][0]["actors"], serde_json::json!(["b"]));
+        assert_eq!(value["optional_setups"], serde_json::json!([{"detail": "SETUP_DETAIL"}]));
+        assert_eq!(value["payoff"], serde_json::json!({"detail": "PAYOFF_DETAIL"}));
+        assert_eq!(value["payoff_opening"]["beginning"], "PAYOFF_BEGINNING");
+        assert_eq!(value["proposal_rejections"].as_array().unwrap().len(), 1);
+        assert_eq!(value["proposal_rejections"][0]["faulty_premise"], "ACTIVE_HOOK_PREMISE");
+        assert!(value.get("activity_coupling").is_none());
+
+        // Backend metadata, IDs, conditions, weak coupling, and stale rejections stay stripped.
+        for forbidden in [
+            "secret_facet_slug",
+            "secret:char:id",
+            "secret-live-dir",
+            "secret-paused-dir",
+            "secret_event_id",
+            "secret-source-dir",
+            "SECRET_SETUP_FUTURE",
+            "SECRET_SETUP_REQ",
+            "SECRET_SETUP_INV",
+            "SECRET_PAYOFF_FUTURE",
+            "SECRET_PAYOFF_REQ",
+            "SECRET_PAYOFF_INV",
+            "WEAK_STEP_SHOULD_HIDE",
+            "STALE_PREMISE",
+            "SECRET_AUDIT_SOURCE",
+            "payoff_backoff_until_turn",
+            "ready_since",
+            "invalidating_conditions",
+            "required_conditions",
+            "future_direction",
+            "selection_actors",
+            "source_direction",
+            "proposal_ref",
+            "direction_id",
+            "characters",
+            "impact",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "WriterBrief unexpectedly contains {forbidden}: {text}"
+            );
+        }
+
+        // Strong coupling IS projected when active.
+        state.activity_coupling.as_mut().unwrap().strong_coupling = true;
+        let strong_value = serde_json::to_value(state.writer_projection(4)).unwrap();
+        assert_eq!(strong_value["activity_coupling"]["strong_coupling"], true);
+        assert_eq!(
+            strong_value["activity_coupling"]["current_step"],
+            "WEAK_STEP_SHOULD_HIDE"
+        );
     }
 }

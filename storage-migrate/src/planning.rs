@@ -969,6 +969,100 @@ pub(super) fn migrate_v28_to_v29(mut world: Value) -> anyhow::Result<Value> {
     Ok(world)
 }
 
+fn strip_v29_comedy_mechanism(opening: &mut Value) -> anyhow::Result<()> {
+    let obj = opening
+        .as_object_mut()
+        .ok_or(anyhow::anyhow!("invalid historical Planning comedy opening"))?;
+    obj.remove("comic_mechanism");
+    Ok(())
+}
+
+pub(super) fn migrate_v29_to_v30(mut world: Value) -> anyhow::Result<Value> {
+    if let Some(drama) = world.get_mut("drama")
+        && !drama.is_null()
+    {
+        let drama = drama
+            .as_object_mut()
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
+        if let Some(directions) = drama.get_mut("directions").and_then(Value::as_array_mut) {
+            for direction in directions {
+                if let Some(opening) = direction
+                    .as_object_mut()
+                    .and_then(|d| d.get_mut("opening"))
+                    .filter(|v| !v.is_null())
+                {
+                    strip_v29_comedy_mechanism(opening)?;
+                }
+            }
+        }
+        if let Some(ended) = drama.get_mut("ended").and_then(Value::as_array_mut) {
+            for retired in ended {
+                if let Some(opening) = retired
+                    .as_object_mut()
+                    .and_then(|r| r.get_mut("direction"))
+                    .and_then(Value::as_object_mut)
+                    .and_then(|d| d.get_mut("opening"))
+                    .filter(|v| !v.is_null())
+                {
+                    strip_v29_comedy_mechanism(opening)?;
+                }
+            }
+        }
+        let creative = drama
+            .get_mut("creative")
+            .and_then(Value::as_object_mut)
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
+        if let Some(hooks) = creative.get_mut("hooks").and_then(Value::as_array_mut) {
+            for hook in hooks {
+                let obj = hook
+                    .as_object_mut()
+                    .ok_or(anyhow::anyhow!("invalid historical Planning hook"))?;
+                obj.remove("reason");
+            }
+        }
+        if let Some(wishes) = creative.get_mut("wishes").and_then(Value::as_array_mut) {
+            for wish in wishes {
+                let obj = wish
+                    .as_object_mut()
+                    .ok_or(anyhow::anyhow!("invalid historical Planning wish"))?;
+                obj.remove("why_now");
+            }
+        }
+        if let Some(opening) = creative
+            .get_mut("selected_comedy_beat")
+            .and_then(Value::as_object_mut)
+            .and_then(|b| b.get_mut("opening"))
+            .filter(|v| !v.is_null())
+        {
+            strip_v29_comedy_mechanism(opening)?;
+        }
+        if let Some(rejections) = creative
+            .get_mut("proposal_rejections")
+            .and_then(Value::as_array_mut)
+        {
+            for record in rejections {
+                if let Some(orig) = record
+                    .as_object_mut()
+                    .and_then(|r| r.get_mut("original"))
+                    .and_then(Value::as_object_mut)
+                {
+                    let is_comedy = matches!(
+                        orig.get("kind").and_then(Value::as_str),
+                        Some("opening" | "reactive_comedy" | "comedy_escalation")
+                    );
+                    if is_comedy
+                        && let Some(content) = orig.get_mut("content").filter(|v| !v.is_null())
+                    {
+                        strip_v29_comedy_mechanism(content)?;
+                    }
+                }
+            }
+        }
+    }
+    world["version"] = json!(30);
+    Ok(world)
+}
+
 fn validate_activity(activity: &Value) -> anyhow::Result<()> {
     let object = activity
         .as_object()
@@ -1053,7 +1147,7 @@ pub(super) fn migrate(
     reset: bool,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=29).contains(&version),
+        (16..=30).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1152,7 +1246,10 @@ pub(super) fn migrate(
     if version <= 28 {
         value = migrate_v28_to_v29(value)?;
     }
-    value["version"] = json!(29);
+    if version <= 29 {
+        value = migrate_v29_to_v30(value)?;
+    }
+    value["version"] = json!(30);
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -1237,13 +1334,71 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
                 && creative["wish_cooldown_remaining"].as_u64().is_some(),
             "invalid creative wish fields"
         );
+        if let Some(wishes) = creative.get("wishes").and_then(Value::as_array) {
+            for wish in wishes {
+                anyhow::ensure!(
+                    wish.get("why_now").is_none(),
+                    "legacy wish why_now must be migrated away"
+                );
+            }
+        }
         if let Some(hooks) = creative.get("hooks").and_then(Value::as_array) {
             for hook in hooks {
                 anyhow::ensure!(
                     hook.get("payoff_backoff_until_turn")
-                        .is_some_and(|v| v.is_null() || v.as_u64().is_some()),
-                    "invalid hook payoff_backoff_until_turn"
+                        .is_some_and(|v| v.is_null() || v.as_u64().is_some())
+                        && hook.get("reason").is_none(),
+                    "invalid current hook fields"
                 );
+            }
+        }
+        for direction in drama["directions"].as_array().unwrap() {
+            if let Some(opening) = direction.get("opening").filter(|v| !v.is_null()) {
+                anyhow::ensure!(
+                    opening.get("comic_mechanism").is_none(),
+                    "legacy comic_mechanism must be migrated away"
+                );
+            }
+        }
+        for retired in drama["ended"].as_array().unwrap() {
+            if let Some(opening) = retired
+                .get("direction")
+                .and_then(|d| d.get("opening"))
+                .filter(|v| !v.is_null())
+            {
+                anyhow::ensure!(
+                    opening.get("comic_mechanism").is_none(),
+                    "legacy comic_mechanism must be migrated away"
+                );
+            }
+        }
+        if let Some(opening) = creative
+            .get("selected_comedy_beat")
+            .and_then(|b| b.get("opening"))
+            .filter(|v| !v.is_null())
+        {
+            anyhow::ensure!(
+                opening.get("comic_mechanism").is_none(),
+                "legacy comic_mechanism must be migrated away"
+            );
+        }
+        if let Some(rejections) = creative
+            .get("proposal_rejections")
+            .and_then(Value::as_array)
+        {
+            for record in rejections {
+                if let Some(orig) = record.get("original")
+                    && matches!(
+                        orig.get("kind").and_then(Value::as_str),
+                        Some("opening" | "reactive_comedy" | "comedy_escalation")
+                    )
+                    && let Some(content) = orig.get("content")
+                {
+                    anyhow::ensure!(
+                        content.get("comic_mechanism").is_none(),
+                        "legacy comic_mechanism must be migrated away"
+                    );
+                }
             }
         }
         for turn in activities["turns"].as_array().unwrap() {

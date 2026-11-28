@@ -201,7 +201,6 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     let mut candidate = json!({
         "mode":"closing",
         "setup":"巧克力邀请香草一起挖沙。",
-        "comic_mechanism":"一本正经把挖沙当成筑城防线",
         "foil_or_ally":"香草配合递上小桶但冷面吐槽工程进度",
         "key_line":"这是战略级防御沙堡。",
         "new_details":[],

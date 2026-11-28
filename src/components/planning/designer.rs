@@ -58,7 +58,6 @@ pub enum EscalationDecision {
 pub struct ComedyEscalationOutput {
     pub decision: EscalationDecision,
     pub opening: Option<ComedyOpening>,
-    pub drop_reason: Option<String>,
 }
 
 impl ComedyEscalationOutput {
@@ -71,11 +70,9 @@ impl ComedyEscalationOutput {
         let required = schema["required"]
             .as_array_mut()
             .expect("ComedyEscalationOutput schema has required array");
-        for field in ["opening", "drop_reason"] {
-            let key = serde_json::Value::String(field.to_owned());
-            if !required.contains(&key) {
-                required.push(key);
-            }
+        let key = serde_json::Value::String("opening".to_owned());
+        if !required.contains(&key) {
+            required.push(key);
         }
         Ok(schema)
     }
@@ -233,12 +230,6 @@ pub(crate) fn validate_escalation_output(
     }
     match output.decision {
         EscalationDecision::Escalate | EscalationDecision::Resolve => {
-            if output.drop_reason.is_some() {
-                return Err(ComponentError::InvalidModelOutput(
-                    "escalate/resolve decision must have null drop_reason".into(),
-                )
-                .into());
-            }
             let opening = output.opening.as_ref().ok_or_else(|| {
                 ComponentError::InvalidModelOutput(
                     "escalate/resolve decision requires an opening".into(),
@@ -258,14 +249,9 @@ pub(crate) fn validate_escalation_output(
             }
         }
         EscalationDecision::Drop => {
-            if output.opening.is_some()
-                || output
-                    .drop_reason
-                    .as_ref()
-                    .is_none_or(|r| r.trim().is_empty())
-            {
+            if output.opening.is_some() {
                 return Err(ComponentError::InvalidModelOutput(
-                    "drop decision requires null opening and non-empty drop_reason".into(),
+                    "drop decision requires null opening".into(),
                 )
                 .into());
             }
@@ -405,7 +391,6 @@ mod tests {
         ComedyOpening {
             mode: ComedyBeatMode::Closing,
             setup: setup.into(),
-            comic_mechanism: "一本正经地把小事当成大事".into(),
             foil_or_ally: Some("香草冷静吐槽".into()),
             key_line: "这可是大事。".into(),
             new_details: vec![],

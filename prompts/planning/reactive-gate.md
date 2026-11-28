@@ -22,4 +22,3 @@
 - `should_trigger`：`true` 仅当 `tone_category == "riffable"` 且存在清晰支点；否则为 `false`。
 - `tone_category`：`"riffable"` | `"romantic_intimacy"` | `"quiet_comfort"` | `"serious_coordination"` | `"routine_neutral"` 之一。
 - `hook_summary`：当 `should_trigger == true` 时必填非空白的一句话（不超过 60 字），客观简述眼前发言或现场动作中的可接招支点；当 `should_trigger == false` 时必须为 `null`。
-- `prohibition_reason`：当 `should_trigger == false` 时必填非空白的一句话，简述拦截原因（例如 `"纯温存亲密互动，不宜插科打诨"`）；当 `should_trigger == true` 时必须为 `null`。

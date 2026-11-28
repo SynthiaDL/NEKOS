@@ -89,7 +89,7 @@ pub(crate) struct ComedyTask {
 #[derive(Clone, Serialize)]
 pub(crate) struct ReactiveComedyTask {
     pub hook_summary: String,
-    pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
+    pub required_actors: Vec<String>,
     pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
 #[derive(Clone, Serialize)]
@@ -345,7 +345,7 @@ pub(crate) struct RevisedOpening {
 }
 enum OpeningOutcome {
     Empty { mode: OpeningMode, owner_id: String },
-    EscalationDrop { gag_id: String, reason: String },
+    EscalationDrop { gag_id: String },
     Selected(Box<SelectedOpening>),
 }
 pub(crate) struct OpeningSelection {
@@ -942,10 +942,9 @@ impl<'a> CreativePlanning<'a> {
                 )?;
                 match result.decision {
                     super::designer::EscalationDecision::Drop => (
-                        json!({"phase":phase,"decision":"drop","reason":result.drop_reason}),
+                        json!({"phase":phase,"decision":"drop"}),
                         OpeningOutcome::EscalationDrop {
                             gag_id: task.gag_id.clone(),
-                            reason: result.drop_reason.expect("checked"),
                         },
                     ),
                     super::designer::EscalationDecision::Escalate
@@ -1233,7 +1232,7 @@ impl<'a> CreativePlanning<'a> {
                     mode: OpeningMode::ReactiveComedy | OpeningMode::EnvironmentDesign,
                     ..
                 } => {}
-                OpeningOutcome::EscalationDrop { gag_id, reason } => {
+                OpeningOutcome::EscalationDrop { gag_id } => {
                     let mut gag = self
                         .state
                         .creative
@@ -1249,7 +1248,7 @@ impl<'a> CreativePlanning<'a> {
                     gag.pending_resolution = false;
                     gag.status =
                         crate::components::planning::drama::events::RunningGagStatus::Dropped;
-                    gag.end_reason = Some(reason);
+                    gag.end_reason = Some("escalation_drop".into());
                     self.state.creative.ended_running_gags.push(gag);
                     self.state.creative.selected_comedy_beat = None;
                 }
@@ -1621,7 +1620,6 @@ mod tests {
         let original = ComedyOpening {
             mode: crate::components::planning::drama::events::ComedyBeatMode::Closing,
             setup: "first".into(),
-            comic_mechanism: "mechanism".into(),
             foil_or_ally: Some("foil".into()),
             key_line: "line".into(),
             new_details: vec![],
@@ -1720,7 +1718,6 @@ mod tests {
             ready_since: Some(1),
             payoff_backoff_until_turn: None,
             created_turn: 1,
-            reason: String::new(),
         }
     }
     fn settle(planner: &mut WorldPlanningSession) {
@@ -1855,7 +1852,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let foreground = vec!["巧克力".into()];
-        let comedy = json!({"mode":"closing","setup":"setup","comic_mechanism":"mechanism",
+        let comedy = json!({"mode":"closing","setup":"setup",
             "foil_or_ally":null,"key_line":"line","new_details":[],"actors":foreground,
             "selection_actors":[],"unresolved":"continue","gag_premise":null});
         let payoff = json!({"beginning":"begin","new_details":[],"actors":foreground,
@@ -1907,7 +1904,7 @@ mod tests {
                     },
                     foreground: foreground.clone(),
                 },
-                json!({"decision":"resolve","opening":comedy,"drop_reason":null}),
+                json!({"decision":"resolve","opening":comedy}),
             ),
             (
                 OpeningPlan::Payoff {
@@ -2093,7 +2090,6 @@ mod tests {
             candidates: vec![ComedyOpening {
                 mode: ComedyBeatMode::Volley,
                 setup: "setup".into(),
-                comic_mechanism: "mech".into(),
                 foil_or_ally: Some("foil".into()),
                 key_line: "line".into(),
                 new_details: vec![],
@@ -2130,7 +2126,7 @@ mod tests {
         let schema_blank = ComedyEscalationOutput::schema(&b3_blank).unwrap();
         let schema_required = schema_blank["required"].as_array().unwrap();
         assert!(schema_required.contains(&json!("opening")));
-        assert!(schema_required.contains(&json!("drop_reason")));
+        assert!(!schema_required.contains(&json!("drop_reason")));
         let enum_vals = schema_blank["properties"]["decision"]["enum"]
             .as_array()
             .unwrap();
@@ -2155,11 +2151,9 @@ mod tests {
         assert!(!past5);
         let escalate_out = ComedyEscalationOutput {
             decision: EscalationDecision::Escalate,
-            drop_reason: None,
             opening: Some(ComedyOpening {
                 mode: ComedyBeatMode::Volley,
                 setup: "s".into(),
-                comic_mechanism: "m".into(),
                 foil_or_ally: Some("f".into()),
                 key_line: "l".into(),
                 new_details: vec![],

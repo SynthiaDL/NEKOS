@@ -139,7 +139,6 @@ fn label(key: &str) -> &str {
         "opening" => "喜剧包袱核",
         "mode" => "模式",
         "setup" => "触发由头",
-        "comic_mechanism" => "喜剧机制",
         "foil_or_ally" => "接招/帮腔",
         "key_line" => "核心包袱句",
         "beginning" => "开场",
@@ -166,7 +165,6 @@ fn label(key: &str) -> &str {
         "should_trigger" => "是否触发",
         "tone_category" => "语境分类",
         "hook_summary" => "笑点支点",
-        "prohibition_reason" => "静默原因",
         "triggered" => "命中触发",
         "matter" => "事项",
         "changes" => "已发生变化",
@@ -207,7 +205,6 @@ fn label(key: &str) -> &str {
         "expired_wish_ids" => "判定过期愿望 ID",
         "surface_mode" => "浮现方式",
         "preferred_partner" => "倾向搭档",
-        "why_now" => "此时心境缘由",
         "origin_turn" => "生成轮次",
         "surfaced_turn" => "浮现轮次",
         "unperformed_attempts" => "未采纳次数",
@@ -256,7 +253,6 @@ fn translated(value: &str) -> &str {
         "explicit player rejection/prohibition" | "explicit_player_block" => "玩家明确拒绝或禁止",
         "direction capacity full" => "方向容量已满",
         "no cast actor has a legal counterpart in her scene" => "所选人物在所在场景均无合法对象",
-        "already in an effective direction" => "已在有效方向中",
         "entry" => "入场定调",
         "mid_scene" => "中途推进",
         "none" => "无",
@@ -282,6 +278,11 @@ fn translated(value: &str) -> &str {
         "filtered_out_by_foreground" => "终态在场校验过滤",
         "gate_not_run" => "门控未运行",
         "probability_roll" => "概率骰点未命中",
+        "closed_in_narrative" => "正文自然收束",
+        "resolved" => "已收束",
+        "hard_max_beats" => "达到上限拍数",
+        "unperformed" => "未在正文落地",
+        "escalation_drop" => "加码评估主动收手",
         _ => value,
     }
 }
@@ -297,6 +298,7 @@ fn scalar<'a>(value: &'a Value, key: &str) -> std::borrow::Cow<'a, str> {
                     | "exit"
                     | "skip"
                     | "reason"
+                    | "end_reason"
                     | "scale"
                     | "relation"
                     | "persona_facets"
@@ -421,7 +423,6 @@ fn direction(out: &mut String, d: &Direction, turn: usize) -> Result<()> {
         field(out, "喜剧包袱核", "", 2);
         field(out, "模式", mode_label, 3);
         field(out, "触发由头", &opening.setup, 3);
-        field(out, "喜剧机制", &opening.comic_mechanism, 3);
         field(
             out,
             "接招/帮腔",
@@ -599,7 +600,7 @@ fn write_comedy_summary(out: &mut String, s: &DramaState) {
             &format!(
                 "{} · {status_label}（{}）",
                 gag.id,
-                gag.end_reason.as_deref().unwrap_or("无原因")
+                gag.end_reason.as_deref().map_or("无原因", translated)
             ),
             1,
         );
@@ -773,7 +774,6 @@ fn write_wish_summary(out: &mut String, s: &DramaState) {
                 1,
             );
             field(out, "愿望内容", &w.wish, 2);
-            field(out, "心境缘由", &w.why_now, 2);
         }
     }
     let archived: Vec<_> = s
@@ -979,7 +979,7 @@ mod tests {
         s.creative.hooks.push(
             serde_json::from_value(json!({
                 "id":"h08", "event_id":"e17", "status":"established", "evidence":[],
-                "ready_since":null, "created_turn":24, "reason":"已出现",
+                "ready_since":null, "created_turn":24,
                 "proposal":{"detail":"留在桌上的便签", "existing_evidence":null,
                     "future_direction":"稍后询问便签的内容", "earliest_time":null,
                     "required_conditions":[], "invalidating_conditions":[]}
@@ -991,7 +991,7 @@ mod tests {
                 "cooldown_before":0, "cooldown_after":2, "probability":0.8, "roll":0.2,
                 "realizations":s.directions[0].core.selections,
                 "casting":{"draws":[{"actors":["巧克力"], "actor_weights":[1000], "actor_roll":42}]},
-                "filtered_eligibility":[{"actor":"香草", "exclusions":[{"facet_id":"quiet", "reason":"already in an effective direction"}]}]
+                "filtered_eligibility":[{"actor":"香草", "exclusions":["quiet"]}]
             }),
         );
         s
@@ -1039,7 +1039,7 @@ mod tests {
             "人物权重",
             "1000",
             "人物骰点",
-            "已在有效方向中",
+            "排除项：quiet",
             "最终选中表现",
         ] {
             assert!(text.contains(expected), "missing {expected}: {text}");
@@ -1167,7 +1167,6 @@ mod tests {
             facet_id: "cinnamon_1".into(),
             preferred_partner: Some("巧克力".into()),
             wish: "想拉巧克力玩蒙眼猜味小游戏".into(),
-            why_now: "午后点心刚好出炉".into(),
             origin_turn: 3,
             status: WishStatus::Surfaced,
             surfaced_turn: Some(4),

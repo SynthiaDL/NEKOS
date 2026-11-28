@@ -77,12 +77,6 @@ impl ActivityScene {
         }
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct RequiredActor {
-    pub actor: String,
-    pub reason: String,
-}
 /// An NPC's concrete request to another NPC in the latest committed turn, not yet answered.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

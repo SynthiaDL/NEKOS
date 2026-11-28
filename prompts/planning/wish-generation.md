@@ -31,6 +31,5 @@
 
 ## 输出规范
 
-严格只返回符合请求 JSON Schema 的对象（**不输出 `concrete_anchor`、`location_scope` 或额外解释**，不使用工具）：
+严格只返回符合请求 JSON Schema 的对象（**不输出 `concrete_anchor`、`location_scope`、`why_now` 或额外解释**，不使用工具）：
 - `wish`：不超过 55 个汉字的一句话，具体、生动且口语自然地写清 `owner` 惦记的心愿或小企划本身（不写后台标签与推理过程）。
-- `why_now`：一句话说明为何此刻结合当前时段、生活节奏与 `target.facet` 会生出这个念头（仅供后台构思与诊断，不会展示给正文 Writer）。

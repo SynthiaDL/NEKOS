@@ -18,14 +18,14 @@
 
 ## 必须拦截的情形（`eligible_wishes: []`）
 
-当当前回合处于以下任一状态时，**必须拦截全部愿望**（返回 `eligible_wishes: []`，并填写非空白 `prohibition_reason`）：
+当当前回合处于以下任一状态时，**必须拦截全部愿望**（返回 `eligible_wishes: []`）：
 - **强互动或吐槽拉扯**：玩家与角色正在高密度斗嘴、接梗搞笑、游戏对局或情绪往返碰撞，插入新愿望会切断喜剧或互动节奏；
 - **私密温存时刻**：现场正处于双人或局部亲密依偎、亲吻、哄睡或安静抚慰，插入不相干的新企划会破坏当下的亲昵氛围；
 - **严肃正事或低落安抚**：人物正在认真核对重要安排、处理严肃冲突或专注安慰低落情绪；
 - **紧迫或不可打断工序**：正处于读秒烹饪、集中招待客流等高度专注的紧耦合操作中，没有自然提起或起手的缝隙；
 - **玩家输入已锁定紧凑去向或明确拒岔**：`current_input` 已提出明确紧迫动作或要求专注眼前事项。
 
-若无上述拦截情形，但所有 `dormant_wishes` 均因发起人不在场或前提不相容而无一合格，同样返回 `eligible_wishes: []` 并在 `prohibition_reason` 简述原因。
+若无上述拦截情形，但所有 `dormant_wishes` 均因发起人不在场或前提不相容而无一合格，同样返回 `eligible_wishes: []`。
 
 ## 过期与已实现清理（`expired_wish_ids`）
 
@@ -38,6 +38,5 @@
 ## 输出要求
 
 严格只返回符合请求 JSON Schema 的对象，不使用工具，不输出额外解释：
-- `eligible_wishes`：合格愿望列表，每项为 `{ id, surface_mode, reason }`（`surface_mode` 为 `"act_now"` 或 `"mention_ahead"`，`reason` 简述为何当前适合以此模式浮现）。
+- `eligible_wishes`：合格愿望列表，每项为 `{ id, surface_mode }`（`surface_mode` 为 `"act_now"` 或 `"mention_ahead"`）。
 - `expired_wish_ids`：需清理的已实现或过时愿望 `id` 列表；没有则为空数组 `[]`。
-- `prohibition_reason`：当 `eligible_wishes` 为空时必填非空白的一句话说明拦截或无合适项原因；当 `eligible_wishes` 非空时必须为 `null`。

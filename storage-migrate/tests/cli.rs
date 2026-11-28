@@ -145,7 +145,7 @@ fn migration_keeps_consistent_original_backup_and_is_idempotent() {
                 |row| row.get(0)
             )
             .unwrap(),
-        29
+        30
     );
     drop(current);
     apply(&path).unwrap();
@@ -409,10 +409,10 @@ fn version_two_renames_planning_documents_preserving_payloads_and_tombstones() {
                 .exists([])
                 .unwrap()
         );
-        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=29"),[],|r|r.get(0)).unwrap();
+        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=30"),[],|r|r.get(0)).unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&payload).unwrap()["version"],
-            29
+            30
         );
     }
     assert!(db.prepare("SELECT 1 FROM initial_documents WHERE session_id='fork' AND kind='nekos.planning' AND payload_json IS NULL")
@@ -693,7 +693,7 @@ fn current_layout_old_payload_is_audited_then_explicitly_migrated() {
             |r| r.get(0)
         )
         .unwrap(),
-        29
+        30
     );
     assert_eq!(
         db.query_row::<i64, _, _>("SELECT count(*) FROM prepared_results", [], |r| r.get(0))
@@ -816,12 +816,12 @@ fn usage_statistics_are_preserved_and_last_bad_record_rolls_back() {
 #[test]
 fn future_mismatched_null_and_broken_graph_are_rejected() {
     for (version, payload) in [
-        (29, "{}"),
-        (28, "null"),
-        (28, "{\"version\":27,\"background\":{}}"),
+        (31, "{}"),
+        (30, "null"),
+        (30, "{\"version\":29,\"background\":{}}"),
         (
-            28,
-            "{\"version\":28,\"background\":{},\"relationships\":{}}",
+            30,
+            "{\"version\":30,\"background\":{},\"relationships\":{}}",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -1046,7 +1046,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
             |r| r.get(0)
         )
         .unwrap(),
-        29
+        30
     );
     let payload: String = db
         .query_row("SELECT payload_json FROM initial_documents", [], |r| {
@@ -1054,7 +1054,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 29);
+    assert_eq!(value["version"], 30);
     assert_eq!(value["drama"]["creative"]["wishes"], serde_json::json!([]));
     assert_eq!(
         value["drama"]["creative"]["selected_wish"],
@@ -1107,10 +1107,139 @@ fn migrates_planning_v28_to_v29_initializes_hook_backoff() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 29);
+    assert_eq!(value["version"], 30);
     assert_eq!(
         value["drama"]["creative"]["hooks"][0]["payoff_backoff_until_turn"],
         serde_json::Value::Null
+    );
+    assert!(value["drama"]["creative"]["hooks"][0].get("reason").is_none());
+}
+
+#[test]
+fn migrates_planning_v29_to_v30_strips_wish_why_now_and_hook_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v29.sqlite3");
+    let db = seed_current(&path);
+    let mut v29: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/planning/v29.json")).unwrap();
+    v29["drama"]["creative"]["hooks"] = serde_json::json!([{
+        "id": "hook-1",
+        "event_id": "ev-1",
+        "proposal": {
+            "detail": "d",
+            "existing_evidence": null,
+            "future_direction": "f",
+            "earliest_time": null,
+            "required_conditions": [],
+            "invalidating_conditions": []
+        },
+        "status": "ready",
+        "evidence": [],
+        "ready_since": 1,
+        "payoff_backoff_until_turn": null,
+        "created_turn": 1,
+        "reason": "legacy hook reason"
+    }]);
+    v29["drama"]["creative"]["wishes"] = serde_json::json!([{
+        "id": "wish-1",
+        "owner": "椰子",
+        "facet_id": "f1",
+        "preferred_partner": "红豆",
+        "wish": "一起喝热可可",
+        "why_now": "legacy why_now",
+        "origin_turn": 1,
+        "status": "dormant",
+        "surfaced_turn": null,
+        "unperformed_attempts": 0,
+        "closed_reason": null
+    }]);
+    let legacy_opening = serde_json::json!({
+        "mode": "closing",
+        "setup": "起手",
+        "comic_mechanism": "legacy mech",
+        "foil_or_ally": null,
+        "key_line": "台词",
+        "new_details": [],
+        "actors": ["椰子"],
+        "selection_actors": ["椰子"],
+        "unresolved": "收束",
+        "gag_premise": null
+    });
+    v29["drama"]["directions"] = serde_json::json!([{
+        "direction": {
+            "id": "d1",
+            "selections": [],
+            "created_turn": 1,
+            "created_at": "2026-01-01T00:00:00Z",
+            "status": "pending",
+            "evidence": [],
+            "reason": "r"
+        },
+        "opening": legacy_opening
+    }]);
+    v29["drama"]["ended"] = serde_json::json!([{
+        "direction": {
+            "direction": {
+                "id": "d0",
+                "selections": [],
+                "created_turn": 0,
+                "created_at": "2026-01-01T00:00:00Z",
+                "status": "completed",
+                "evidence": [],
+                "reason": "r"
+            },
+            "opening": legacy_opening
+        },
+        "exit": "completed",
+        "turn": 1,
+        "reason": "done"
+    }]);
+    v29["drama"]["creative"]["selected_comedy_beat"] = serde_json::json!({
+        "id": "beat-1",
+        "kind": "reactive",
+        "opening": legacy_opening
+    });
+    v29["drama"]["creative"]["proposal_rejections"] = serde_json::json!([{
+        "turn": 1,
+        "sources": ["audit"],
+        "rejection": {
+            "proposal_ref": "p1",
+            "scope": "current_proposal",
+            "faulty_premise": "bad",
+            "basis": "basis"
+        },
+        "original": {
+            "reference": "p1",
+            "kind": "opening",
+            "owner_id": "d1",
+            "content": legacy_opening
+        }
+    }]);
+    db.execute(
+        "INSERT INTO initial_documents VALUES('s','nekos.planning',29,?1)",
+        [serde_json::to_string(&v29).unwrap()],
+    )
+    .unwrap();
+    drop(db);
+
+    apply(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    let payload: String = db
+        .query_row("SELECT payload_json FROM initial_documents", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(value["version"], 30);
+    assert!(value["drama"]["creative"]["hooks"][0].get("reason").is_none());
+    assert!(value["drama"]["creative"]["wishes"][0].get("why_now").is_none());
+    assert!(value["drama"]["directions"][0]["opening"].get("comic_mechanism").is_none());
+    assert!(value["drama"]["ended"][0]["direction"]["opening"].get("comic_mechanism").is_none());
+    assert!(value["drama"]["creative"]["selected_comedy_beat"]["opening"].get("comic_mechanism").is_none());
+    assert!(value["drama"]["creative"]["proposal_rejections"][0]["original"]["content"].get("comic_mechanism").is_none());
+    assert_eq!(
+        value["drama"]["creative"]["wishes"][0]["wish"],
+        "一起喝热可可"
     );
 }
 

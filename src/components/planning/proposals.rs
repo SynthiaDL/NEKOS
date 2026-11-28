@@ -451,6 +451,41 @@ pub fn feedback_input(records: &[RejectionRecord]) -> Vec<FeedbackView<'_>> {
         .collect()
 }
 
+/// Writer-facing rejection feedback omits internal audit sources, proposal refs, and turn counters,
+/// and is scoped to same-turn revisions or entities still active in the Writer projection.
+#[derive(Debug, Clone, Serialize)]
+pub struct WriterFeedbackView<'a> {
+    scope: ScopeWire,
+    faulty_premise: &'a str,
+    basis: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    future_impact: Option<&'a str>,
+}
+pub fn writer_feedback_input<'a>(
+    records: &'a [RejectionRecord],
+    turn: usize,
+    active_owners: &std::collections::BTreeSet<&str>,
+) -> Vec<WriterFeedbackView<'a>> {
+    records
+        .iter()
+        .filter(|r| r.turn == turn || active_owners.contains(r.original.owner_id()))
+        .map(|r| {
+            let (scope, future_impact) = match &r.rejection.scope {
+                RejectionScope::CurrentProposal => (ScopeWire::CurrentProposal, None),
+                RejectionScope::FuturePlan { impact } => {
+                    (ScopeWire::FuturePlan, Some(impact.as_str()))
+                }
+            };
+            WriterFeedbackView {
+                scope,
+                faulty_premise: &r.rejection.faulty_premise,
+                basis: &r.rejection.basis,
+                future_impact,
+            }
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct HookView<'a> {
     id: &'a str,
@@ -460,7 +495,6 @@ pub struct HookView<'a> {
     evidence: &'a [crate::components::planning::drama::events::Citation],
     ready_since: Option<usize>,
     created_turn: usize,
-    reason: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     future_plan_disabled: Option<bool>,
 }
@@ -484,7 +518,6 @@ pub fn hook_projection(
         evidence: &h.evidence,
         ready_since: h.ready_since,
         created_turn: h.created_turn,
-        reason: &h.reason,
         future_plan_disabled: blocked.then_some(true),
         proposal: HookProposalView {
             detail: &h.proposal.detail,
@@ -620,7 +653,7 @@ mod wire_tests {
 
     #[test]
     fn proposal_wire_dispatches_content_by_kind() {
-        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"mode":"closing","setup":"begin","comic_mechanism":"mechanism","foil_or_ally":"foil","key_line":"line","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next","gag_premise":null}});
+        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"mode":"closing","setup":"begin","foil_or_ally":"foil","key_line":"line","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next","gag_premise":null}});
         let opening: Proposal = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(opening.owner_id(), "d");
         assert_eq!(serde_json::to_value(opening).unwrap(), wire);

@@ -26,7 +26,6 @@
 每个候选必须完整给出以下字段：
 - `mode`：`"closing"` 或 `"volley"`（必须与 `gag_premise` 是否为 `null` 严格一致：`closing` ⇔ `gag_premise == null`；`volley` ⇔ `gag_premise != null`）。
 - `setup`（不超过 45 字）：从 `current_input` 或眼前正在进行的动作自然切入，只写触发由头与起手动作/发问。
-- `comic_mechanism`（不超过 70 字，**仅供后台构思自检与审校，不会展示给正文 Writer**）：写清人物内部的错位推导逻辑；严禁写“谁拆穿、谁圆场、找台阶”之类的外部编剧评语。
 - `foil_or_ally`（`string | null`，不超过 45 字）：**按需使用，无需搭档时直接填 `null`！** 仅当确需一名同伴做“老实求证垫话”或双人错位合流/起哄时填写其具体互动方向，**严禁安排旁观角色做“一语道破/强行圆场”式的场外总结**；涉及 `player_character` 时只描述可感知触发并留出接话余地，绝不预定玩家台词、行动、表情、心理或决定。
 - `key_line`（纯 spoken 台词文本，**严禁带角色名冒号或 `*动作*`**，绝不替 `player_character` 写台词）：
   - `mode == "closing"` 时：≤30 字，铺垫/垫话**之后**在节拍高点一锤定音的**收尾 Punchline**；

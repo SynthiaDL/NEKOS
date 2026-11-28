@@ -96,7 +96,7 @@ pub(super) fn eligible_pool(
         if !e.can_initiate() {
             continue;
         }
-        let excluded: BTreeSet<_> = e.exclusions().iter().map(|x| &x.facet_id).collect();
+        let excluded: BTreeSet<_> = e.exclusions().iter().collect();
         let facets: Vec<_> = config
             .facets()
             .iter()
@@ -213,7 +213,7 @@ impl DramaState {
                 e.restrict_initiation();
             }
         }
-        self.exclude_effective_facets(&mut eligibility, turn, "already in an effective direction");
+        self.exclude_effective_facets(&mut eligibility, turn);
         trace.filtered_eligibility = Some(eligibility.iter().map(Candidate::projection).collect());
         if roll < probability {
             let overrides = self.diversity_weights(config, &eligibility);

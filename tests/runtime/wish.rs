@@ -40,16 +40,14 @@ async fn published_attempt(published: tokio::sync::oneshot::Receiver<String>) ->
 #[derive(Clone)]
 struct WishGenClient {
     wish: &'static str,
-    why_now: &'static str,
     calls: Arc<Mutex<Vec<Value>>>,
     gate: Option<(Arc<Barrier>, Arc<Barrier>)>,
 }
 
 impl WishGenClient {
-    fn immediate(wish: &'static str, why_now: &'static str) -> Self {
+    fn immediate(wish: &'static str) -> Self {
         Self {
             wish,
-            why_now,
             calls: Arc::new(Mutex::new(Vec::new())),
             gate: None,
         }
@@ -79,8 +77,7 @@ impl StructuredClient for WishGenClient {
                 release.wait().await;
             }
             Ok(output(json!({
-                "wish": self.wish,
-                "why_now": self.why_now
+                "wish": self.wish
             })))
         })
     }
@@ -126,24 +123,14 @@ impl StructuredClient for WishGateClient {
                 .map(|w| {
                     json!({
                         "id": w["id"],
-                        "surface_mode": self.mode,
-                        "reason": "当前气氛轻松，适合自然提起"
+                        "surface_mode": self.mode
                     })
                 })
                 .collect();
-            let verdict = if eligible.is_empty() {
-                json!({
-                    "eligible_wishes": [],
-                    "expired_wish_ids": [],
-                    "prohibition_reason": "当前无可用愿望"
-                })
-            } else {
-                json!({
-                    "eligible_wishes": eligible,
-                    "expired_wish_ids": [],
-                    "prohibition_reason": null
-                })
-            };
+            let verdict = json!({
+                "eligible_wishes": eligible,
+                "expired_wish_ids": []
+            });
             Ok(output(verdict))
         })
     }
@@ -260,10 +247,7 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
     let before_idle = planning_state(&storage, &session.boundary()).await.unwrap();
     assert!(before_idle.drama.as_ref().unwrap().creative.wishes.is_empty());
 
-    let wish_gen = Arc::new(WishGenClient::immediate(
-        "想拉大家在阳台试吃冰镇葡萄果冻",
-        "午后微热，正好顺口提议",
-    ));
+    let wish_gen = Arc::new(WishGenClient::immediate("想拉大家在阳台试吃冰镇葡萄果冻"));
     let wish_gate = Arc::new(WishGateClient::new("act_now"));
     let writer = FakeWriter::successful(2);
     let recorded_writes = writer.writes.clone();
@@ -385,7 +369,6 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
     let release = Arc::new(Barrier::new(2));
     let slow_gen = Arc::new(WishGenClient {
         wish: "跨回合后合入的待机愿望",
-        why_now: "上一轮未生成完，下一轮顺手接手",
         calls: Arc::new(Mutex::new(Vec::new())),
         gate: Some((entered.clone(), release.clone())),
     });
@@ -474,10 +457,7 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
     let earlier_fork = fork_at_validating_planning(&storage, &session.id, None)
         .await
         .unwrap();
-    let fast_gen = Arc::new(WishGenClient::immediate(
-        "祖先历史一致的分叉分支可继承愿望",
-        "在同一历史前缀上生成",
-    ));
+    let fast_gen = Arc::new(WishGenClient::immediate("祖先历史一致的分叉分支可继承愿望"));
     let runtime_fork = Arc::new(
         fixture_runtime(
             storage.clone(),
@@ -572,10 +552,7 @@ async fn wish_runtime_review_rejection_handles_current_proposal_and_future_plan(
             .unwrap();
         let session = warmup_drama(&runtime_fixture, &storage, &session).await;
 
-        let wish_gen = Arc::new(WishGenClient::immediate(
-            "想找姐姐一起烤蜂蜜小饼干",
-            "昨天刚买了新蜂蜜",
-        ));
+        let wish_gen = Arc::new(WishGenClient::immediate("想找姐姐一起烤蜂蜜小饼干"));
         let wish_gate = Arc::new(WishGateClient::new("act_now"));
         let writer = FakeWriter::new(vec![Ok(draft("初稿")), Ok(draft("返修终稿"))]);
         let recorded_writes = writer.writes.clone();

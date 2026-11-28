@@ -627,7 +627,6 @@ mod tests {
                     opening: ComedyOpening {
                         mode: ComedyBeatMode::Closing,
                         setup: "extra comment".into(),
-                        comic_mechanism: "mechanism".into(),
                         foil_or_ally: Some("foil".into()),
                         key_line: "line".into(),
                         new_details: vec![],
@@ -668,7 +667,7 @@ mod tests {
                     writing: WritingView {
                         current_time: &context.current_time,
                         foreground: &[],
-                        visible_changes: &[],
+                        visible_changes: vec![],
                         drama_directions: None,
                         relationship_characterization: None,
                         environment_proposal: None,

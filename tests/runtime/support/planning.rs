@@ -72,12 +72,6 @@ impl EndpointClient {
                     )),
                     closed_in_narrative: pending_resolution,
                     evidence: vec![nekos::components::planning::drama::events::Citation { turn }],
-                    reason: if pending_resolution {
-                        "resolved"
-                    } else {
-                        "performed"
-                    }
-                    .to_owned(),
                 },
             );
         }
@@ -124,8 +118,7 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
                 return Ok(output(serde_json::json!({
                     "should_trigger": true,
                     "tone_category": "riffable",
-                    "hook_summary": "misheard order",
-                    "prohibition_reason": null
+                    "hook_summary": "misheard order"
                 })));
             }
             if matches!(r.name.as_str(), "drama_persona" | "drama_characterizations") {
@@ -328,8 +321,7 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                     nekos::components::planning::designer::EscalationDecision::Drop => {
                         serde_json::json!({
                             "decision": "drop",
-                            "opening": null,
-                            "drop_reason": "dropped in fixture"
+                            "opening": null
                         })
                     }
                     nekos::components::planning::designer::EscalationDecision::Escalate
@@ -350,7 +342,6 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                             "opening": {
                                 "mode": mode,
                                 "setup": "升级开端：巧克力继续把小物当成重要线索",
-                                "comic_mechanism": "把误会进一步放大",
                                 "foil_or_ally": "香草无奈扶额",
                                 "key_line": "“这次绝对不会看错！”",
                                 "new_details": ["升级细节"],
@@ -358,8 +349,7 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                                 "selection_actors": [],
                                 "unresolved": "收尾反应",
                                 "gag_premise": null
-                            },
-                            "drop_reason": null
+                            }
                         })
                     }
                 }
@@ -387,7 +377,6 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                     (0..count).map(|n| serde_json::json!({
                         "mode": mode,
                         "setup":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),
-                        "comic_mechanism":format!("一本正经地把小物当成重要线索{n}"),
                         "foil_or_ally":"香草冷静吐槽她根本没收好东西",
                         "key_line":"“这可是今天最重要的发现！”",
                         "new_details":[format!("相容细节{n}")],

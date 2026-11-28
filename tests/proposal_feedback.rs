@@ -61,7 +61,6 @@ fn fixture() -> DramaState {
         ready_since: Some(3),
         payoff_backoff_until_turn: None,
         created_turn: 2,
-        reason: "记录已见".into(),
     });
     s.creative.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "approval".into(),
@@ -234,7 +233,6 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
             opening: Some(nekos::components::planning::drama::events::ComedyOpening {
                 mode: ComedyBeatMode::Closing,
                 setup: "setup".into(),
-                comic_mechanism: "mechanism".into(),
                 foil_or_ally: Some("foil".into()),
                 key_line: "line".into(),
                 new_details: vec![],
@@ -435,7 +433,6 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
         opening: Some(ComedyOpening {
             mode: ComedyBeatMode::Volley,
             setup: "把点心盒当成机密".into(),
-            comic_mechanism: "SECRET_COMIC_MECHANISM".into(),
             foil_or_ally: Some("香草冷面拆穿".into()),
             key_line: "这是机密点心！".into(),
             new_details: vec![],
@@ -453,7 +450,6 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
         opening: ComedyOpening {
             mode: ComedyBeatMode::Closing,
             setup: "加码收尾".into(),
-            comic_mechanism: "SECRET_BEAT_MECHANISM".into(),
             foil_or_ally: None,
             key_line: "直接封箱！".into(),
             new_details: vec![],
@@ -508,8 +504,6 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
     // 1. writer_world_input must NOT contain proposal_catalog, hidden internal fields, or duplicate proposal_rejections.
     assert!(!writer.contains("## 创作提案审查引用与否决反馈"));
     assert!(!writer.contains("proposal_catalog"));
-    assert!(!writer.contains("SECRET_COMIC_MECHANISM"));
-    assert!(!writer.contains("SECRET_BEAT_MECHANISM"));
     assert!(!writer.contains("SECRET_GAG_PREMISE"));
     assert!(!writer.contains("SECRET_GAG_ID"));
     assert!(!writer.contains("departure_tier"));
@@ -530,7 +524,6 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
     };
     let rep_json: serde_json::Value = serde_json::to_value(&rep_view).unwrap();
     let rep_text = rep_json.to_string();
-    assert!(!rep_text.contains("SECRET_COMIC_MECHANISM"));
     assert!(!rep_text.contains("SECRET_GAG_PREMISE"));
     let rep_proposals = rep_json["proposals"].as_array().unwrap();
     assert!(!rep_proposals.is_empty());

@@ -208,7 +208,6 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
                 ready_since: None,
                 payoff_backoff_until_turn: None,
                 created_turn: 1,
-                reason: "状态".into(),
             });
         }
     });
@@ -386,7 +385,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     assert_eq!(planner.state(), &before);
     assert!(planner.state().drama.as_ref().unwrap().last_trace.is_none());
     let invalid = RecognitionResult::decode(PlanningTask::InputConstraints, serde_json::json!({
-        "required_actors":[{"actor":"嘉祥","reason":"player must not be allocated"}],"events_block_new_reason":null,"relationships_block_new_reason":null,"rejected_hook_ids":[]
+        "required_actors":["嘉祥"],"events_block_new_reason":null,"relationships_block_new_reason":null,"rejected_hook_ids":[]
     })).unwrap();
     assert!(
         planner

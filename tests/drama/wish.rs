@@ -72,7 +72,6 @@ fn sample_wish(id: &str, owner: &str, partner: Option<&str>, origin_turn: usize)
         facet_id: "chocola_1".into(),
         preferred_partner: partner.map(str::to_owned),
         wish: "想拉大家一起试做草莓夹心曲奇".into(),
-        why_now: "昨天刚收到新模具，一直惦记着试试".into(),
         origin_turn,
         status: WishStatus::Dormant,
         surfaced_turn: None,
@@ -240,33 +239,29 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
 fn wish_gate_and_generation_wire_contracts_enforce_invariants() {
     let valid_eligible: WishGateVerdict = serde_json::from_value(json!({
         "eligible_wishes": [
-            { "id": "wish_1_1", "surface_mode": "act_now", "reason": "双方在场且气氛轻松" },
-            { "id": "wish_2_2", "surface_mode": "mention_ahead", "reason": "适合顺口约定" }
+            { "id": "wish_1_1", "surface_mode": "act_now" },
+            { "id": "wish_2_2", "surface_mode": "mention_ahead" }
         ],
-        "expired_wish_ids": ["wish_0_1"],
-        "prohibition_reason": null
+        "expired_wish_ids": ["wish_0_1"]
     }))
     .unwrap();
     assert_eq!(valid_eligible.eligible_wishes.len(), 2);
 
     let valid_empty: WishGateVerdict = serde_json::from_value(json!({
         "eligible_wishes": [],
-        "expired_wish_ids": ["wish_0_1"],
-        "prohibition_reason": "当前正在进行严肃对话"
+        "expired_wish_ids": ["wish_0_1"]
     }))
     .unwrap();
     assert!(valid_empty.eligible_wishes.is_empty());
 
     for bad in [
-        json!({"eligible_wishes": [], "expired_wish_ids": [], "prohibition_reason": null}),
-        json!({"eligible_wishes": [], "expired_wish_ids": [], "prohibition_reason": "   "}),
-        json!({"eligible_wishes": [{"id": "w1", "surface_mode": "act_now", "reason": "ok"}], "expired_wish_ids": [], "prohibition_reason": "extra"}),
-        json!({"eligible_wishes": [{"id": "w1", "surface_mode": "act_now", "reason": "ok"}, {"id": "w1", "surface_mode": "mention_ahead", "reason": "dup"}], "expired_wish_ids": [], "prohibition_reason": null}),
-        json!({"eligible_wishes": [{"id": "w1", "surface_mode": "act_now", "reason": "ok"}], "expired_wish_ids": ["w1"], "prohibition_reason": null}),
-        json!({"eligible_wishes": [], "expired_wish_ids": ["w1", "w1"], "prohibition_reason": "blocked"}),
-        json!({"eligible_wishes": [{"id": "", "surface_mode": "act_now", "reason": "ok"}], "expired_wish_ids": [], "prohibition_reason": null}),
-        json!({"eligible_wishes": [], "expired_wish_ids": ["   "], "prohibition_reason": "blocked"}),
-        json!({"eligible_wishes": [], "expired_wish_ids": [], "prohibition_reason": "ok", "extra": 1}),
+        json!({"eligible_wishes": [{"id": "w1", "surface_mode": "act_now"}, {"id": "w1", "surface_mode": "mention_ahead"}], "expired_wish_ids": []}),
+        json!({"eligible_wishes": [{"id": "w1", "surface_mode": "act_now"}], "expired_wish_ids": ["w1"]}),
+        json!({"eligible_wishes": [], "expired_wish_ids": ["w1", "w1"]}),
+        json!({"eligible_wishes": [{"id": "", "surface_mode": "act_now"}], "expired_wish_ids": []}),
+        json!({"eligible_wishes": [], "expired_wish_ids": ["   "]}),
+        json!({"eligible_wishes": [], "expired_wish_ids": [], "prohibition_reason": "legacy"}),
+        json!({"eligible_wishes": [], "expired_wish_ids": [], "extra": 1}),
     ] {
         assert!(
             serde_json::from_value::<WishGateVerdict>(bad.clone()).is_err(),
@@ -276,18 +271,18 @@ fn wish_gate_and_generation_wire_contracts_enforce_invariants() {
 
     let ok_55: String = "字".repeat(55);
     let parsed: WishGenerationOutput = serde_json::from_value(json!({
-        "wish": format!("  {ok_55}  "),
-        "why_now": "适合现在起意"
+        "wish": format!("  {ok_55}  ")
     }))
     .unwrap();
     assert_eq!(parsed.wish, ok_55);
 
     let too_long: String = "字".repeat(56);
     for bad in [
-        json!({"wish": "", "why_now": "ok"}),
-        json!({"wish": "ok", "why_now": "   "}),
-        json!({"wish": too_long, "why_now": "ok"}),
-        json!({"wish": "ok", "why_now": "ok", "extra": true}),
+        json!({"wish": ""}),
+        json!({"wish": "   "}),
+        json!({"wish": too_long}),
+        json!({"wish": "ok", "why_now": "legacy"}),
+        json!({"wish": "ok", "extra": true}),
     ] {
         assert!(
             serde_json::from_value::<WishGenerationOutput>(bad.clone()).is_err(),
@@ -545,15 +540,12 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
             eligible_wishes: vec![EligibleWish {
                 id: "w-realized".into(),
                 surface_mode: WishSurfaceMode::ActNow,
-                reason: "bad".into(),
             }],
             expired_wish_ids: vec![],
-            prohibition_reason: None,
         },
         WishGateVerdict {
             eligible_wishes: vec![],
             expired_wish_ids: vec!["unknown-id".into()],
-            prohibition_reason: Some("none".into()),
         },
     ] {
         assert!(
@@ -608,10 +600,8 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
                 eligible_wishes: vec![EligibleWish {
                     id: "w-act-missing-partner".into(),
                     surface_mode: WishSurfaceMode::ActNow,
-                    reason: "try act now".into(),
                 }],
                 expired_wish_ids: vec![],
-                prohibition_reason: None,
             }),
         ),
         |_| (),
@@ -651,10 +641,8 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
                 eligible_wishes: vec![EligibleWish {
                     id: "w-mention".into(),
                     surface_mode: WishSurfaceMode::MentionAhead,
-                    reason: "香草不在但可顺口提起".into(),
                 }],
                 expired_wish_ids: vec!["w-expired".into()],
-                prohibition_reason: None,
             }),
         ),
         |_| (),
@@ -702,10 +690,8 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
                 eligible_wishes: vec![EligibleWish {
                     id: "w-player".into(),
                     surface_mode: WishSurfaceMode::ActNow,
-                    reason: "嘉祥始终在场".into(),
                 }],
                 expired_wish_ids: vec![],
-                prohibition_reason: None,
             }),
         ),
         |_| (),
@@ -750,10 +736,8 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         eligible_wishes: vec![EligibleWish {
             id: "w-prio".into(),
             surface_mode: WishSurfaceMode::ActNow,
-            reason: "ok".into(),
         }],
         expired_wish_ids: vec![],
-        prohibition_reason: None,
     });
     let boundary = crate::planning_test_support::Boundary {
         config: &checked,
@@ -787,7 +771,6 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         ready_since: Some(1),
         payoff_backoff_until_turn: None,
         created_turn: 1,
-        reason: "ready".into(),
     });
     let (after_payoff, ()) = crate::planning_test_support::advance_with_gates(
         &s_payoff,
@@ -851,7 +834,6 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
             Some(EnvironmentGateVerdict {
                 trigger_kind: EnvironmentTriggerKind::Entry,
                 stage_context: Some("进店".into()),
-                prohibition_reason: None,
             }),
             wish_gate.clone(),
         ),
@@ -881,7 +863,6 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
                 should_trigger: true,
                 tone_category: ReactiveToneCategory::Riffable,
                 hook_summary: Some("可吐槽".into()),
-                prohibition_reason: None,
             }),
             None,
             wish_gate.clone(),

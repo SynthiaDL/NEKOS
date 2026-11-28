@@ -353,7 +353,6 @@ pub struct HookReview {
     pub id: String,
     pub status: HookStatus,
     pub evidence: Vec<Citation>,
-    pub reason: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -385,7 +384,6 @@ pub struct RunningGagReview {
     pub beat_summary: Option<String>,
     pub closed_in_narrative: bool,
     pub evidence: Vec<Citation>,
-    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
@@ -451,7 +449,6 @@ pub enum ComedyBeatMode {
 pub struct ComedyOpening {
     pub mode: ComedyBeatMode,
     pub setup: String,
-    pub comic_mechanism: String,
     pub foil_or_ally: Option<String>,
     pub key_line: String,
     pub new_details: Vec<String>,
@@ -467,7 +464,6 @@ pub struct ComedyOpening {
 struct ComedyOpeningWire {
     mode: ComedyBeatMode,
     setup: String,
-    comic_mechanism: String,
     foil_or_ally: Option<String>,
     key_line: String,
     new_details: Vec<String>,
@@ -481,7 +477,6 @@ impl TryFrom<ComedyOpeningWire> for ComedyOpening {
     type Error = String;
     fn try_from(w: ComedyOpeningWire) -> std::result::Result<Self, String> {
         if w.setup.trim().is_empty()
-            || w.comic_mechanism.trim().is_empty()
             || w.foil_or_ally.as_ref().is_some_and(|s| s.trim().is_empty())
             || w.key_line.trim().is_empty()
             || w.new_details.iter().any(|d| d.trim().is_empty())
@@ -493,7 +488,6 @@ impl TryFrom<ComedyOpeningWire> for ComedyOpening {
         Ok(Self {
             mode: w.mode,
             setup: w.setup,
-            comic_mechanism: w.comic_mechanism,
             foil_or_ally: w.foil_or_ally,
             key_line: w.key_line,
             new_details: w.new_details,
@@ -508,7 +502,6 @@ impl TryFrom<ComedyOpeningWire> for ComedyOpening {
 impl ComedyOpening {
     fn validate_core(&self, foreground: &[String]) -> bool {
         !self.setup.trim().is_empty()
-            && !self.comic_mechanism.trim().is_empty()
             && self
                 .foil_or_ally
                 .as_ref()
@@ -563,7 +556,6 @@ pub struct ReactiveGateVerdict {
     pub should_trigger: bool,
     pub tone_category: ReactiveToneCategory,
     pub hook_summary: Option<String>,
-    pub prohibition_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -573,7 +565,6 @@ struct ReactiveGateWire {
     should_trigger: bool,
     tone_category: ReactiveToneCategory,
     hook_summary: Option<String>,
-    prohibition_reason: Option<String>,
 }
 
 impl TryFrom<ReactiveGateWire> for ReactiveGateVerdict {
@@ -583,29 +574,16 @@ impl TryFrom<ReactiveGateWire> for ReactiveGateVerdict {
             return Err("reactive_gate should_trigger must match tone_category == riffable".into());
         }
         if w.should_trigger {
-            if w.hook_summary.as_ref().is_none_or(|s| s.trim().is_empty())
-                || w.prohibition_reason.is_some()
-            {
-                return Err(
-                    "reactive_gate trigger requires non-empty hook_summary and null prohibition_reason"
-                        .into(),
-                );
+            if w.hook_summary.as_ref().is_none_or(|s| s.trim().is_empty()) {
+                return Err("reactive_gate trigger requires non-empty hook_summary".into());
             }
-        } else if w.hook_summary.is_some()
-            || w.prohibition_reason
-                .as_ref()
-                .is_none_or(|s| s.trim().is_empty())
-        {
-            return Err(
-                "reactive_gate silence requires null hook_summary and non-empty prohibition_reason"
-                    .into(),
-            );
+        } else if w.hook_summary.is_some() {
+            return Err("reactive_gate silence requires null hook_summary".into());
         }
         Ok(Self {
             should_trigger: w.should_trigger,
             tone_category: w.tone_category,
             hook_summary: w.hook_summary,
-            prohibition_reason: w.prohibition_reason,
         })
     }
 }
@@ -619,7 +597,6 @@ impl Serialize for ReactiveGateVerdict {
             should_trigger: self.should_trigger,
             tone_category: self.tone_category,
             hook_summary: self.hook_summary.clone(),
-            prohibition_reason: self.prohibition_reason.clone(),
         }
         .serialize(serializer)
     }
@@ -650,7 +627,6 @@ pub enum EnvironmentTier {
 pub struct EnvironmentGateVerdict {
     pub trigger_kind: EnvironmentTriggerKind,
     pub stage_context: Option<String>,
-    pub prohibition_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -659,7 +635,6 @@ pub struct EnvironmentGateVerdict {
 struct EnvironmentGateWire {
     trigger_kind: EnvironmentTriggerKind,
     stage_context: Option<String>,
-    prohibition_reason: Option<String>,
 }
 
 impl TryFrom<EnvironmentGateWire> for EnvironmentGateVerdict {
@@ -667,32 +642,19 @@ impl TryFrom<EnvironmentGateWire> for EnvironmentGateVerdict {
     fn try_from(w: EnvironmentGateWire) -> std::result::Result<Self, String> {
         match w.trigger_kind {
             EnvironmentTriggerKind::None => {
-                if w.stage_context.is_some()
-                    || w.prohibition_reason
-                        .as_ref()
-                        .is_none_or(|s| s.trim().is_empty())
-                {
-                    return Err(
-                        "environment_gate none requires null stage_context and non-empty prohibition_reason"
-                            .into(),
-                    );
+                if w.stage_context.is_some() {
+                    return Err("environment_gate none requires null stage_context".into());
                 }
             }
             EnvironmentTriggerKind::Entry | EnvironmentTriggerKind::MidScene => {
-                if w.stage_context.as_ref().is_none_or(|s| s.trim().is_empty())
-                    || w.prohibition_reason.is_some()
-                {
-                    return Err(
-                        "environment_gate trigger requires non-empty stage_context and null prohibition_reason"
-                            .into(),
-                    );
+                if w.stage_context.as_ref().is_none_or(|s| s.trim().is_empty()) {
+                    return Err("environment_gate trigger requires non-empty stage_context".into());
                 }
             }
         }
         Ok(Self {
             trigger_kind: w.trigger_kind,
             stage_context: w.stage_context,
-            prohibition_reason: w.prohibition_reason,
         })
     }
 }
@@ -705,7 +667,6 @@ impl Serialize for EnvironmentGateVerdict {
         EnvironmentGateWire {
             trigger_kind: self.trigger_kind,
             stage_context: self.stage_context.clone(),
-            prohibition_reason: self.prohibition_reason.clone(),
         }
         .serialize(serializer)
     }
@@ -796,7 +757,6 @@ pub struct CharacterWish {
     pub facet_id: String,
     pub preferred_partner: Option<String>,
     pub wish: String,
-    pub why_now: String,
     pub origin_turn: usize,
     pub status: WishStatus,
     pub surfaced_turn: Option<usize>,
@@ -816,7 +776,6 @@ pub struct SelectedWish {
 pub struct EligibleWish {
     pub id: String,
     pub surface_mode: WishSurfaceMode,
-    pub reason: String,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -825,7 +784,6 @@ pub struct EligibleWish {
 pub struct WishGateVerdict {
     pub eligible_wishes: Vec<EligibleWish>,
     pub expired_wish_ids: Vec<String>,
-    pub prohibition_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -834,7 +792,6 @@ pub struct WishGateVerdict {
 struct WishGateWire {
     eligible_wishes: Vec<EligibleWish>,
     expired_wish_ids: Vec<String>,
-    prohibition_reason: Option<String>,
 }
 
 impl TryFrom<WishGateWire> for WishGateVerdict {
@@ -842,8 +799,8 @@ impl TryFrom<WishGateWire> for WishGateVerdict {
     fn try_from(w: WishGateWire) -> std::result::Result<Self, String> {
         let mut eligible_ids = BTreeSet::new();
         for item in &w.eligible_wishes {
-            if item.id.trim().is_empty() || item.reason.trim().is_empty() {
-                return Err("wish_gate eligible_wishes entries require non-empty id and reason".into());
+            if item.id.trim().is_empty() {
+                return Err("wish_gate eligible_wishes entries require non-empty id".into());
             }
             if !eligible_ids.insert(item.id.as_str()) {
                 return Err("wish_gate eligible_wishes must have unique ids".into());
@@ -861,22 +818,9 @@ impl TryFrom<WishGateWire> for WishGateVerdict {
                 return Err("wish_gate eligible_wishes and expired_wish_ids must not overlap".into());
             }
         }
-        if w.eligible_wishes.is_empty() {
-            if w.prohibition_reason
-                .as_ref()
-                .is_none_or(|s| s.trim().is_empty())
-            {
-                return Err(
-                    "wish_gate without eligible wishes requires non-empty prohibition_reason".into(),
-                );
-            }
-        } else if w.prohibition_reason.is_some() {
-            return Err("wish_gate with eligible wishes must have null prohibition_reason".into());
-        }
         Ok(Self {
             eligible_wishes: w.eligible_wishes,
             expired_wish_ids: w.expired_wish_ids,
-            prohibition_reason: w.prohibition_reason,
         })
     }
 }
@@ -889,7 +833,6 @@ impl Serialize for WishGateVerdict {
         WishGateWire {
             eligible_wishes: self.eligible_wishes.clone(),
             expired_wish_ids: self.expired_wish_ids.clone(),
-            prohibition_reason: self.prohibition_reason.clone(),
         }
         .serialize(serializer)
     }
@@ -900,7 +843,6 @@ impl Serialize for WishGateVerdict {
 #[schemars(with = "WishGenerationOutputWire")]
 pub struct WishGenerationOutput {
     pub wish: String,
-    pub why_now: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -908,22 +850,20 @@ pub struct WishGenerationOutput {
 #[schemars(rename = "WishGenerationOutput")]
 struct WishGenerationOutputWire {
     wish: String,
-    why_now: String,
 }
 
 impl TryFrom<WishGenerationOutputWire> for WishGenerationOutput {
     type Error = String;
     fn try_from(w: WishGenerationOutputWire) -> std::result::Result<Self, String> {
         let trimmed_wish = w.wish.trim();
-        if trimmed_wish.is_empty() || w.why_now.trim().is_empty() {
-            return Err("wish_generation requires non-empty wish and why_now".into());
+        if trimmed_wish.is_empty() {
+            return Err("wish_generation requires non-empty wish".into());
         }
         if trimmed_wish.chars().count() > 55 {
             return Err("wish_generation wish must be at most 55 characters".into());
         }
         Ok(Self {
             wish: trimmed_wish.to_owned(),
-            why_now: w.why_now.trim().to_owned(),
         })
     }
 }
@@ -935,7 +875,6 @@ impl Serialize for WishGenerationOutput {
     ) -> std::result::Result<S::Ok, S::Error> {
         WishGenerationOutputWire {
             wish: self.wish.clone(),
-            why_now: self.why_now.clone(),
         }
         .serialize(serializer)
     }
@@ -1050,7 +989,6 @@ pub struct Hook {
     pub ready_since: Option<usize>,
     pub payoff_backoff_until_turn: Option<usize>,
     pub created_turn: usize,
-    pub reason: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SelectedPayoff {
@@ -1363,7 +1301,6 @@ impl TryFrom<CreativeStateWire> for CreativeState {
                     .as_ref()
                     .is_some_and(|p| p.trim().is_empty())
                 || wish.wish.trim().is_empty()
-                || wish.why_now.trim().is_empty()
                 || wish.origin_turn == 0
             {
                 return Err("invalid character wish fields".into());
@@ -1636,9 +1573,6 @@ impl CreativeState {
             if !h.status.is_open() {
                 return Err(invalid("closed hook cannot be reviewed again"));
             }
-            if r.reason.trim().is_empty() {
-                return Err(invalid("hook review needs qualification reason"));
-            }
             if r.status == HookStatus::Invalidated && r.evidence.is_empty() {
                 return Err(invalid("hook invalidation needs committed evidence"));
             }
@@ -1686,7 +1620,6 @@ impl CreativeState {
                     h.evidence.push(citation.clone());
                 }
             }
-            h.reason.clone_from(&r.reason);
             if r.status == HookStatus::Ready {
                 h.ready_since.get_or_insert(turn);
             }
@@ -1714,8 +1647,8 @@ impl CreativeState {
         match (pending_gag, &review.running_gag) {
             (true, Some(r)) => {
                 let mut gag = self.running_gag.take().expect("checked");
-                if r.id != gag.id || r.reason.trim().is_empty() {
-                    return Err(invalid("running_gag review id mismatch or empty reason"));
+                if r.id != gag.id {
+                    return Err(invalid("running_gag review id mismatch"));
                 }
                 if r.performed {
                     let Some(summary) = r
@@ -1741,9 +1674,16 @@ impl CreativeState {
                         || gag.pending_resolution
                         || gag.current_beat >= hard_max_beats
                     {
+                        let end_reason = if r.closed_in_narrative {
+                            "closed_in_narrative"
+                        } else if gag.pending_resolution {
+                            "resolved"
+                        } else {
+                            "hard_max_beats"
+                        };
                         gag.pending_resolution = false;
                         gag.status = RunningGagStatus::Resolved;
-                        gag.end_reason = Some(r.reason.clone());
+                        gag.end_reason = Some(end_reason.into());
                         self.ended_running_gags.push(gag);
                     } else {
                         gag.status = RunningGagStatus::Active;
@@ -1759,7 +1699,7 @@ impl CreativeState {
                         gag.pending_beat_review = false;
                         gag.pending_resolution = false;
                         gag.status = RunningGagStatus::Dropped;
-                        gag.end_reason = Some(r.reason.clone());
+                        gag.end_reason = Some("unperformed".into());
                         self.ended_running_gags.push(gag);
                     }
                 }
@@ -1981,7 +1921,6 @@ impl CreativeState {
                     ready_since: None,
                     payoff_backoff_until_turn: None,
                     created_turn: turn,
-                    reason: "optional authored setup, not future fact".into(),
                 });
             }
             self.setup_attempted_event_ids.push(p.event_id.clone());
@@ -2085,12 +2024,11 @@ mod wire_tests {
     }
 
     #[test]
-    fn reactive_gate_verdict_enforces_tone_and_reason_invariants() {
+    fn reactive_gate_verdict_enforces_tone_and_hook_invariants() {
         let valid_trigger = json!({
             "should_trigger": true,
             "tone_category": "riffable",
-            "hook_summary": "misheard order",
-            "prohibition_reason": null
+            "hook_summary": "misheard order"
         });
         let verdict: ReactiveGateVerdict = serde_json::from_value(valid_trigger).unwrap();
         assert!(verdict.should_trigger);
@@ -2100,18 +2038,16 @@ mod wire_tests {
         let valid_block = json!({
             "should_trigger": false,
             "tone_category": "romantic_intimacy",
-            "hook_summary": null,
-            "prohibition_reason": "tender moment"
+            "hook_summary": null
         });
         assert!(serde_json::from_value::<ReactiveGateVerdict>(valid_block).is_ok());
 
         for invalid in [
-            json!({"should_trigger": true, "tone_category": "quiet_comfort", "hook_summary": "x", "prohibition_reason": null}),
-            json!({"should_trigger": true, "tone_category": "riffable", "hook_summary": "  ", "prohibition_reason": null}),
-            json!({"should_trigger": true, "tone_category": "riffable", "hook_summary": "x", "prohibition_reason": "extra"}),
-            json!({"should_trigger": false, "tone_category": "riffable", "hook_summary": null, "prohibition_reason": "x"}),
-            json!({"should_trigger": false, "tone_category": "routine_neutral", "hook_summary": "x", "prohibition_reason": "x"}),
-            json!({"should_trigger": false, "tone_category": "routine_neutral", "hook_summary": null, "prohibition_reason": ""}),
+            json!({"should_trigger": true, "tone_category": "quiet_comfort", "hook_summary": "x"}),
+            json!({"should_trigger": true, "tone_category": "riffable", "hook_summary": "  "}),
+            json!({"should_trigger": false, "tone_category": "riffable", "hook_summary": null}),
+            json!({"should_trigger": false, "tone_category": "routine_neutral", "hook_summary": "x"}),
+            json!({"should_trigger": false, "tone_category": "routine_neutral", "hook_summary": null, "prohibition_reason": "extra"}),
         ] {
             assert!(
                 serde_json::from_value::<ReactiveGateVerdict>(invalid).is_err(),
@@ -2169,7 +2105,6 @@ mod wire_tests {
                 beat_summary: None,
                 closed_in_narrative: false,
                 evidence: vec![],
-                reason: "not written".into(),
             }),
             ..Default::default()
         };
@@ -2215,7 +2150,6 @@ mod wire_tests {
                 beat_summary: Some("beat 1".into()),
                 closed_in_narrative: false,
                 evidence: vec![Citation { turn: 4 }],
-                reason: "performed".into(),
             }),
             ..Default::default()
         };
@@ -2244,7 +2178,6 @@ mod wire_tests {
                 beat_summary: Some("beat 2".into()),
                 closed_in_narrative: true,
                 evidence: vec![Citation { turn: 5 }],
-                reason: "closed".into(),
             }),
             ..Default::default()
         };
@@ -2272,7 +2205,6 @@ mod wire_tests {
         ComedyOpening {
             mode: ComedyBeatMode::Closing,
             setup: "巧克力把菜单看反了".into(),
-            comic_mechanism: "一本正经地照着反面点单".into(),
             foil_or_ally: Some("香草默默指正".into()),
             key_line: "“我要一份热冰沙！”".into(),
             new_details: vec!["菜单拿倒了".into()],
@@ -2299,10 +2231,14 @@ mod wire_tests {
         assert!(parsed_beat.is_closing());
         assert_eq!(serde_json::to_value(&parsed_beat).unwrap(), beat_wire);
 
-        // Unknown fields inside selected_comedy_beat must fail deserialization.
+        // Unknown fields (including legacy comic_mechanism) must fail deserialization.
         let mut with_unknown = beat_wire.clone();
         with_unknown["unexpected"] = json!(123);
         assert!(serde_json::from_value::<SelectedComedyBeat>(with_unknown).is_err());
+
+        let mut with_legacy_mech = beat_wire.clone();
+        with_legacy_mech["opening"]["comic_mechanism"] = json!("legacy");
+        assert!(serde_json::from_value::<SelectedComedyBeat>(with_legacy_mech).is_err());
 
         // Legacy closing_beat field on current SelectedComedyBeat must fail deserialization.
         let mut with_legacy_closing = beat_wire.clone();
