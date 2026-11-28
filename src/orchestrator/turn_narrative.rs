@@ -53,8 +53,6 @@ impl<'a> NarrativeTurn<'a> {
 }
 
 pub(super) struct TurnNarrativePipeline<'a, W, R> {
-    pub(super) writer_runtime: Option<&'a nekos_inference::Runtime>,
-    pub(super) revision_runtime: Option<&'a nekos_inference::Runtime>,
     pub(super) groups: &'a super::prewarm::ReviewGroups,
     pub(super) history: &'a [nekos_inference::types::ModelContent],
     pub(super) storage: &'a Storage,
@@ -63,8 +61,10 @@ pub(super) struct TurnNarrativePipeline<'a, W, R> {
     pub(super) audit_clients: &'a std::collections::BTreeMap<crate::components::review::AuditId, R>,
     pub(super) verification_client: &'a R,
     pub(super) revision_continuity_client: &'a R,
-    pub(super) expression_clients:
-        &'a std::collections::BTreeMap<String, Box<dyn StructuredClient>>,
+    pub(super) expression_clients: &'a std::collections::BTreeMap<
+        String,
+        super::clients::BoundClient<'a, dyn StructuredClient>,
+    >,
     pub(super) repetition_client: Option<&'a dyn StructuredClient>,
     pub(super) workflow: &'a super::config::CheckedWorkflowConfig,
     pub(super) writer: &'a CheckedWritingConfig,
@@ -118,12 +118,8 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         world_context: &ReviewWorldContext,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Drafted> {
-        let client = ScopedClient(
-            self.draft_client,
-            self.writer_runtime.map(Execution::History),
-        );
         let writing = Writing {
-            client: &client,
+            client: self.draft_client,
             config: self.writer,
             history: self.history,
         };
@@ -165,9 +161,8 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         {
             let mut state = RevisionState::new(requirements);
             let mut accepted = None;
-            let revision_client = ScopedClient(self.revision_client, self.revision_runtime.map(Execution::History));
             let revision_writing = Writing {
-                client: &revision_client,
+                client: self.revision_client,
                 config: self.revision_writer,
                 history: self.history,
             };
@@ -289,17 +284,13 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         let mut verification_calls = Vec::new();
         let mut continuity_calls = Vec::new();
         use crate::components::review::requests::ReviewBaseClientRef;
-        let verifier = ScopedClient(
+        let verifier = ForkClient(
             self.verification_client,
-            self.groups
-                .get(&ReviewBaseClientRef::Verification)
-                .map(Execution::Fork),
+            self.groups.get(&ReviewBaseClientRef::Verification),
         );
-        let continuity_client = ScopedClient(
+        let continuity_client = ForkClient(
             self.revision_continuity_client,
-            self.groups
-                .get(&ReviewBaseClientRef::RevisionContinuity)
-                .map(Execution::Fork),
+            self.groups.get(&ReviewBaseClientRef::RevisionContinuity),
         );
         let (verification, continuity) = futures::join!(
             auditing::verify(
@@ -405,13 +396,9 @@ fn log_writer_completion(
     );
 }
 
-enum Execution<'a> {
-    History(&'a nekos_inference::Runtime),
-    Fork(&'a nekos_inference::ForkGroup),
-}
-struct ScopedClient<'a, C>(&'a C, Option<Execution<'a>>);
+struct ForkClient<'a, C>(&'a C, Option<&'a nekos_inference::ForkGroup>);
 
-impl<C: StructuredClient> StructuredClient for ScopedClient<'_, C> {
+impl<C: StructuredClient> StructuredClient for ForkClient<'_, C> {
     fn effective_options(
         &self,
         options: nekos_inference::types::CallOptions,
@@ -438,22 +425,17 @@ impl<C: StructuredClient> StructuredClient for ScopedClient<'_, C> {
         nekos_inference::types::NativeOutput<serde_json::Value>,
     > {
         Box::pin(async move {
-            if let Some(execution) = &self.1 {
+            if let Some(group) = self.1 {
                 request.options = self.0.effective_options(request.options);
                 let context = request.take_logical_context()?;
-                return Ok(match execution {
-                    Execution::History(rt) => rt.execute(request, &context).await?,
-                    Execution::Fork(group) => {
-                        group
-                            .execute(
-                                self.0.runtime().expect("bound fork runtime"),
-                                request,
-                                &context,
-                            )
-                            .await?
-                    }
-                }
-                .into_native());
+                return Ok(group
+                    .execute(
+                        self.0.runtime().expect("bound fork runtime"),
+                        request,
+                        &context,
+                    )
+                    .await?
+                    .into_native());
             }
             self.0.complete_native(request).await
         })

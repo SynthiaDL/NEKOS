@@ -55,3 +55,65 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Clients<W, R
         runtimes
     }
 }
+
+/// Bind a component's configured request to the session that owns the physical lane.
+pub(super) struct BoundClient<'a, C: ?Sized> {
+    client: &'a C,
+    runtime: Option<nekos_inference::Runtime>,
+}
+impl<'a, C: StructuredClient + ?Sized> BoundClient<'a, C> {
+    pub(super) fn new(client: &'a C, lanes: &nekos_inference::SessionLanes) -> Self {
+        Self {
+            client,
+            runtime: client.runtime().map(|r| r.with_session(lanes)),
+        }
+    }
+}
+impl<C: StructuredClient + ?Sized> StructuredClient for BoundClient<'_, C> {
+    fn runtime(&self) -> Option<&nekos_inference::Runtime> {
+        self.runtime.as_ref()
+    }
+    fn model_name(&self) -> &str {
+        self.client.model_name()
+    }
+    fn backend_name(&self) -> &'static str {
+        self.client.backend_name()
+    }
+    fn cache_identity(&self) -> Option<String> {
+        self.client.cache_identity()
+    }
+    fn effective_options(
+        &self,
+        options: nekos_inference::types::CallOptions,
+    ) -> nekos_inference::types::CallOptions {
+        self.client.effective_options(options)
+    }
+    fn complete_native(
+        &self,
+        mut request: nekos_inference::types::StructuredRequest,
+    ) -> nekos_inference::types::CacheFuture<
+        '_,
+        nekos_inference::types::NativeOutput<serde_json::Value>,
+    > {
+        Box::pin(async move {
+            if let Some(rt) = &self.runtime {
+                request.options = self.client.effective_options(request.options);
+                let context = request.take_logical_context()?;
+                return Ok(rt.execute(request, &context).await?.into_native());
+            }
+            self.client.complete_native(request).await
+        })
+    }
+    fn complete(
+        &self,
+        request: nekos_inference::types::StructuredRequest,
+    ) -> nekos_inference::types::CacheFuture<
+        '_,
+        nekos_inference::types::ModelOutput<serde_json::Value>,
+    > {
+        if self.runtime.is_none() {
+            return self.client.complete(request);
+        }
+        Box::pin(async move { Ok(self.complete_native(request).await?.into_completion()) })
+    }
+}

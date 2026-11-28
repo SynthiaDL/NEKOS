@@ -610,7 +610,7 @@ impl nekos_inference::Backend for OptionsBackend {
         _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _context: &'a nekos_inference::LogicalContext,
         handle: Option<&'a str>,
-        events: &'a dyn nekos_inference::SessionEvents,
+        events: &'a mut dyn nekos_inference::SessionEvents,
         _delivery: &'a nekos_inference::Delivery<'a>,
     ) -> nekos_inference::BackendFuture<'a, nekos_inference::BackendResponse> {
         Box::pin(async move {

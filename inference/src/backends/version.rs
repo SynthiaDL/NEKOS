@@ -1,7 +1,7 @@
 //! External CLI `--version` probing and factual version reporting.
 use super::environment::{BinaryRevision, PreparedEnvironment};
-use std::{fmt, process::Stdio, sync::RwLock, time::Duration};
-use tokio::sync::Mutex;
+use std::{fmt, process::Stdio, sync::OnceLock, time::Duration};
+use tokio::sync::{mpsc, oneshot, watch};
 
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -153,21 +153,26 @@ pub async fn probe_cli_version(environment: &PreparedEnvironment) -> CliVersionS
     CliVersionStatus::from_raw(&raw)
 }
 
-#[derive(Default)]
+#[derive(Debug)]
 pub(super) struct VersionProbeCache {
-    probe_lock: Mutex<()>,
-    cached: RwLock<Option<(Option<BinaryRevision>, CliVersionStatus)>>,
+    initial: BinaryRevision,
+    refresh:
+        OnceLock<mpsc::UnboundedSender<(PreparedEnvironment, oneshot::Sender<CliVersionStatus>)>>,
+    cached: watch::Sender<Option<(Option<BinaryRevision>, CliVersionStatus)>>,
 }
 
 impl VersionProbeCache {
-    pub(super) fn new() -> Self {
-        Self::default()
+    pub(super) fn new(initial: BinaryRevision) -> Self {
+        Self {
+            initial,
+            refresh: OnceLock::new(),
+            cached: watch::channel(None).0,
+        }
     }
 
     pub(super) fn cached_status(&self) -> Option<CliVersionStatus> {
         self.cached
-            .read()
-            .expect("version probe cache poisoned")
+            .borrow()
             .as_ref()
             .map(|(_, status)| status.clone())
     }
@@ -175,40 +180,45 @@ impl VersionProbeCache {
     pub(super) async fn probe_or_refresh(
         &self,
         environment: &PreparedEnvironment,
-        backend: &str,
     ) -> CliVersionStatus {
         let revision = environment.observe_binary_revision();
-        if let Some((cached_revision, status)) = self
-            .cached
-            .read()
-            .expect("version probe cache poisoned")
-            .as_ref()
-            && *cached_revision == revision
+        if let Some((known, status)) = &*self.cached.borrow()
+            && *known == revision
         {
             return status.clone();
         }
-        let _guard = self.probe_lock.lock().await;
-        let revision = environment.observe_binary_revision();
-        if let Some((cached_revision, status)) = self
-            .cached
-            .read()
-            .expect("version probe cache poisoned")
-            .as_ref()
-            && *cached_revision == revision
-        {
-            return status.clone();
-        }
-        let status = probe_cli_version(environment).await;
-        if !status.is_detected() {
-            tracing::warn!(
-                backend,
-                status = %status.summary(),
-                "external CLI version could not be parsed or probed"
-            );
-        }
-        *self.cached.write().expect("version probe cache poisoned") =
-            Some((revision, status.clone()));
-        status
+        let commands = self.refresh.get_or_init(|| {
+            let (tx, mut rx) = mpsc::unbounded_channel::<(PreparedEnvironment, oneshot::Sender<CliVersionStatus>)>();
+            let cached = self.cached.clone();
+            let mut observed = self.initial.clone();
+            tokio::spawn(async move {
+                while let Some((env, reply)) = rx.recv().await {
+                    let revision = env.observe_binary_revision();
+                    if let Some((known,status)) = &*cached.borrow() && *known == revision {
+                        let _ = reply.send(status.clone());
+                        continue;
+                    }
+                    if let Some(new) = &revision && *new != observed {
+                        tracing::warn!(backend = %env.backend_name(), "external CLI binary changed; refreshing version");
+                        observed.clone_from(new);
+                    }
+                    let status = probe_cli_version(&env).await;
+                    if !status.is_detected() {
+                        tracing::warn!(backend = %env.backend_name(), status = %status.summary(), "CLI version probe failed");
+                    }
+                    cached.send_replace(Some((revision, status.clone())));
+                    let _ = reply.send(status);
+                }
+            });
+            tx
+        });
+        let (reply, result) = oneshot::channel();
+        let _ = commands.send((environment.clone(), reply));
+        result
+            .await
+            .unwrap_or_else(|_| CliVersionStatus::ProbeFailed {
+                error: "version probe stopped".into(),
+            })
     }
 }
 
@@ -273,22 +283,33 @@ mod tests {
         let bin_dir = root.path().join("bin");
         std::fs::create_dir_all(&bin_dir).unwrap();
         let cli = bin_dir.join("agy-stub");
-        std::fs::write(&cli, "#!/bin/sh\necho 1.5.16\n").unwrap();
+        std::fs::write(&cli, "#!/bin/sh\necho run >> \"$0.count\"\necho 1.5.16\n").unwrap();
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let prepared = super::super::environment::CliEnvironment {
             profile_dir: root.path().join("profile"),
             work_dir: root.path().join("work"),
-            execution_path: vec![bin_dir, "/bin".into(), "/usr/bin".into()],
+            execution_path: vec![bin_dir.clone(), "/bin".into(), "/usr/bin".into()],
             allowed_exceptions: vec![],
         }
         .prepare("agy-stub", "antigravity")
         .unwrap();
 
-        let cache = VersionProbeCache::new();
+        let cache = &prepared.version;
         assert!(cache.cached_status().is_none());
 
-        let first = cache.probe_or_refresh(&prepared, "antigravity").await;
+        let (first, also_first) = tokio::join!(
+            cache.probe_or_refresh(&prepared),
+            prepared.version.probe_or_refresh(&prepared)
+        );
+        assert_eq!(also_first, first);
+        assert_eq!(
+            std::fs::read_to_string(bin_dir.join("agy-stub.count"))
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
         assert_eq!(first.version_string().as_deref(), Some("1.5.16"));
         assert_eq!(
             cache.cached_status().and_then(|s| s.version_string()),
@@ -301,7 +322,7 @@ mod tests {
         std::fs::set_permissions(&updated, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::rename(&updated, &cli).unwrap();
 
-        let second = cache.probe_or_refresh(&prepared, "antigravity").await;
+        let second = cache.probe_or_refresh(&prepared).await;
         assert_eq!(second.version_string().as_deref(), Some("1.5.18"));
         assert_eq!(
             cache.cached_status().and_then(|s| s.version_string()),

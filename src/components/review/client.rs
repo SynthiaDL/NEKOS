@@ -217,7 +217,7 @@ mod task_contract_tests {
             request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
             _: &'a LogicalContext,
             _: Option<&'a str>,
-            _: &'a dyn SessionEvents,
+            _: &'a mut dyn SessionEvents,
             _delivery: &'a nekos_inference::Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             let request = request.request();

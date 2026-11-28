@@ -8,44 +8,64 @@ use crate::components::{
 use nekos_contracts::persistence::Boundary;
 use nekos_inference::types::ModelContent;
 use std::sync::Arc;
-use tokio::sync::Mutex;
 
 #[derive(Clone)]
 pub struct SessionSnapshot {
     pub story: Arc<StoryContext>,
     pub planning: Option<Arc<PlanningState>>,
     pub options: Option<CheckedStoredOptions>,
-    owner: std::sync::Weak<nekos_storage::SessionOwner>,
     pub(super) writer_history: Arc<Vec<ModelContent>>,
 }
 
 #[derive(Default)]
 pub(super) struct SessionStorageCache {
-    current: Mutex<Option<SessionSnapshot>>,
+    bindings: Option<Arc<()>>,
+    current: Option<SessionSnapshot>,
 }
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
-    pub async fn session_snapshot(&self, session: &str) -> Result<SessionSnapshot> {
-        let mut slot = self.session_cache.current.lock().await;
-        let owner = self.own_session(session)?;
-        let boundary = self.storage.boundary(session).await?;
-        if let Some(view) = slot
-            .as_mut()
-            .filter(|s| s.story.session.boundary() == boundary)
+    pub async fn foreground_snapshot(
+        &self,
+        session: &mut ForegroundSession,
+    ) -> Result<SessionSnapshot> {
+        session.checked_owner(&self.storage)?;
+        if session
+            .cache
+            .bindings
+            .as_ref()
+            .is_some_and(|id| !Arc::ptr_eq(id, &self.bindings_identity))
         {
-            // A different frontend may have replaced options at the same boundary
-            // while this runtime was between leases.
-            if !view.owner.ptr_eq(&Arc::downgrade(&owner)) {
-                view.options = options_storage::load_options(
-                    &self.storage,
-                    &boundary,
-                    &view.story.session.player_character,
-                )
-                .await?;
-                view.owner = Arc::downgrade(&owner);
-            }
+            // A library caller can hand its active session to a different set of
+            // model bindings. Both prepared calls and native replay depend on them.
+            session.drain_prewarm().await;
+            session.lanes.reset().await;
+            session.cache.current.take();
+        }
+        session.cache.bindings = Some(self.bindings_identity.clone());
+        let view = self.read_foreground_snapshot(session).await?;
+        session.cache.current = Some(view.clone());
+        Ok(view)
+    }
+
+    pub async fn read_foreground_snapshot(
+        &self,
+        session: &ForegroundSession,
+    ) -> Result<SessionSnapshot> {
+        session.checked_owner(&self.storage)?;
+        if let Some(view) = &session.cache.current
+            && session
+                .cache
+                .bindings
+                .as_ref()
+                .is_some_and(|id| Arc::ptr_eq(id, &self.bindings_identity))
+            && view.story.session.boundary() == self.storage.boundary(session.session_id()).await?
+        {
             return Ok(view.clone());
         }
+        self.session_snapshot(session.session_id()).await
+    }
+
+    pub async fn session_snapshot(&self, session: &str) -> Result<SessionSnapshot> {
         let story = context_storage::load_context(&self.storage, session).await?;
         let boundary = story.session.boundary();
         let planning = if self.planner_enabled() {
@@ -73,13 +93,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             "loaded committed session snapshot"
         );
         let view = SessionSnapshot {
-            owner: Arc::downgrade(&owner),
             story: Arc::new(story),
             planning,
             options,
             writer_history: Arc::new(writer_history),
         };
-        *slot = Some(view.clone());
         Ok(view)
     }
 
@@ -97,9 +115,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         foreground.checked_owner(&self.storage)?;
         if self.storage.get_session(session).await?.player_character != player {
             foreground.drain_prewarm().await;
+            foreground.lanes.reset().await;
         }
-        let session = foreground.session_id();
-        let mut slot = self.session_cache.current.lock().await;
+        let owner = foreground.checked_owner(&self.storage)?;
+        let session = owner.session_id();
+        let slot = &mut foreground.cache.current;
         let cached = slot.take_if(|view| view.story.session.id == session);
         self.storage.set_player_character(session, player).await?;
         if let Some(mut view) = cached {
@@ -123,12 +143,12 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
 impl SessionStorageCache {
     pub(super) async fn save_options(
-        &self,
+        &mut self,
         storage: &Storage,
         boundary: &Boundary,
         options: &CheckedStoredOptions,
     ) -> Result<()> {
-        let mut slot = self.current.lock().await;
+        let slot = &mut self.current;
         let cached = slot.take_if(|view| view.story.session.boundary() == *boundary);
         options_storage::save_options(storage, boundary, options).await?;
         if let Some(mut view) = cached {
@@ -139,13 +159,13 @@ impl SessionStorageCache {
     }
 
     pub(super) async fn commit(
-        &self,
+        &mut self,
         storage: &Storage,
         pending: PendingTurn,
         planning: Option<PlanningState>,
         draft_model: &str,
     ) -> Result<CompletedTurn> {
-        let mut slot = self.current.lock().await;
+        let slot = &mut self.current;
         let cached = slot.take_if(|view| view.story.session.boundary() == pending.expected);
         let native = (pending.writer_model == draft_model).then(|| pending.writer_response.clone());
         let (completed, inserted) = turn_storage::persist_turn(storage, pending, vec![]).await?;

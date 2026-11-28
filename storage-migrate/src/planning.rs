@@ -969,14 +969,6 @@ pub(super) fn migrate_v28_to_v29(mut world: Value) -> anyhow::Result<Value> {
     Ok(world)
 }
 
-fn strip_v29_comedy_mechanism(opening: &mut Value) -> anyhow::Result<()> {
-    let obj = opening
-        .as_object_mut()
-        .ok_or(anyhow::anyhow!("invalid historical Planning comedy opening"))?;
-    obj.remove("comic_mechanism");
-    Ok(())
-}
-
 pub(super) fn migrate_v29_to_v30(mut world: Value) -> anyhow::Result<Value> {
     if let Some(drama) = world.get_mut("drama")
         && !drama.is_null()
@@ -984,30 +976,6 @@ pub(super) fn migrate_v29_to_v30(mut world: Value) -> anyhow::Result<Value> {
         let drama = drama
             .as_object_mut()
             .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
-        if let Some(directions) = drama.get_mut("directions").and_then(Value::as_array_mut) {
-            for direction in directions {
-                if let Some(opening) = direction
-                    .as_object_mut()
-                    .and_then(|d| d.get_mut("opening"))
-                    .filter(|v| !v.is_null())
-                {
-                    strip_v29_comedy_mechanism(opening)?;
-                }
-            }
-        }
-        if let Some(ended) = drama.get_mut("ended").and_then(Value::as_array_mut) {
-            for retired in ended {
-                if let Some(opening) = retired
-                    .as_object_mut()
-                    .and_then(|r| r.get_mut("direction"))
-                    .and_then(Value::as_object_mut)
-                    .and_then(|d| d.get_mut("opening"))
-                    .filter(|v| !v.is_null())
-                {
-                    strip_v29_comedy_mechanism(opening)?;
-                }
-            }
-        }
         let creative = drama
             .get_mut("creative")
             .and_then(Value::as_object_mut)
@@ -1028,13 +996,61 @@ pub(super) fn migrate_v29_to_v30(mut world: Value) -> anyhow::Result<Value> {
                 obj.remove("why_now");
             }
         }
+    }
+    world["version"] = json!(30);
+    Ok(world)
+}
+
+fn strip_v30_comedy_mechanism(opening: &mut Value) -> anyhow::Result<()> {
+    let obj = opening
+        .as_object_mut()
+        .ok_or(anyhow::anyhow!("invalid historical Planning comedy opening"))?;
+    obj.remove("comic_mechanism");
+    Ok(())
+}
+
+pub(super) fn migrate_v30_to_v31(mut world: Value) -> anyhow::Result<Value> {
+    if let Some(drama) = world.get_mut("drama")
+        && !drama.is_null()
+    {
+        let drama = drama
+            .as_object_mut()
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
+        if let Some(directions) = drama.get_mut("directions").and_then(Value::as_array_mut) {
+            for direction in directions {
+                if let Some(opening) = direction
+                    .as_object_mut()
+                    .and_then(|d| d.get_mut("opening"))
+                    .filter(|v| !v.is_null())
+                {
+                    strip_v30_comedy_mechanism(opening)?;
+                }
+            }
+        }
+        if let Some(ended) = drama.get_mut("ended").and_then(Value::as_array_mut) {
+            for retired in ended {
+                if let Some(opening) = retired
+                    .as_object_mut()
+                    .and_then(|r| r.get_mut("direction"))
+                    .and_then(Value::as_object_mut)
+                    .and_then(|d| d.get_mut("opening"))
+                    .filter(|v| !v.is_null())
+                {
+                    strip_v30_comedy_mechanism(opening)?;
+                }
+            }
+        }
+        let creative = drama
+            .get_mut("creative")
+            .and_then(Value::as_object_mut)
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
         if let Some(opening) = creative
             .get_mut("selected_comedy_beat")
             .and_then(Value::as_object_mut)
             .and_then(|b| b.get_mut("opening"))
             .filter(|v| !v.is_null())
         {
-            strip_v29_comedy_mechanism(opening)?;
+            strip_v30_comedy_mechanism(opening)?;
         }
         if let Some(rejections) = creative
             .get_mut("proposal_rejections")
@@ -1053,13 +1069,13 @@ pub(super) fn migrate_v29_to_v30(mut world: Value) -> anyhow::Result<Value> {
                     if is_comedy
                         && let Some(content) = orig.get_mut("content").filter(|v| !v.is_null())
                     {
-                        strip_v29_comedy_mechanism(content)?;
+                        strip_v30_comedy_mechanism(content)?;
                     }
                 }
             }
         }
     }
-    world["version"] = json!(30);
+    world["version"] = json!(31);
     Ok(world)
 }
 
@@ -1147,7 +1163,7 @@ pub(super) fn migrate(
     reset: bool,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=30).contains(&version),
+        (16..=31).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1249,7 +1265,10 @@ pub(super) fn migrate(
     if version <= 29 {
         value = migrate_v29_to_v30(value)?;
     }
-    value["version"] = json!(30);
+    if version <= 30 {
+        value = migrate_v30_to_v31(value)?;
+    }
+    value["version"] = json!(31);
     validate_current(&value)?;
     Ok((value, was_reset))
 }

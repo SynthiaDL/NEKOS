@@ -60,8 +60,8 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             .map(|s| s.id);
         let (foreground, initial_warning) = match current_session_id {
             Some(id) => match runtime.open_foreground(&id) {
-                Ok(owner) => {
-                    runtime.session_snapshot(&id).await?;
+                Ok(mut owner) => {
+                    runtime.foreground_snapshot(&mut owner).await?;
                     (Some(owner), None)
                 }
                 Err(error)
@@ -105,10 +105,10 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         session: &nekos_contracts::persistence::Session,
         owner: std::sync::Arc<nekos_storage::SessionOwner>,
     ) -> Result<()> {
-        self.runtime.session_snapshot(&session.id).await?;
         debug_assert_eq!(session.id, owner.session_id());
         if self.current_session_id() != Some(owner.session_id()) {
             let mut target = ForegroundSession::claim(owner)?;
+            self.runtime.foreground_snapshot(&mut target).await?;
             if let Some(old) = &mut self.foreground {
                 old.transfer_wish(&mut target, self.runtime.storage())
                     .await?;
@@ -154,8 +154,15 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         ids
     }
 
+    async fn snapshot(&self, id: &str) -> Result<nekos::orchestrator::SessionSnapshot> {
+        if let Some(session) = self.foreground.as_ref().filter(|s| s.session_id() == id) {
+            self.runtime.read_foreground_snapshot(session).await
+        } else {
+            self.runtime.session_snapshot(id).await
+        }
+    }
     pub async fn session_echo(&self, session_id: &str) -> Result<SessionEcho> {
-        let snapshot = self.runtime.session_snapshot(session_id).await?;
+        let snapshot = self.snapshot(session_id).await?;
         let context = snapshot.story;
         let session = &context.session;
         let scene_title = if let Some(scene_id) = &session.scene_id {
@@ -200,7 +207,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         &self,
         boundary: &Boundary,
     ) -> Result<nekos::components::planning::state::PlanningState> {
-        let snapshot = self.runtime.session_snapshot(&boundary.session_id).await?;
+        let snapshot = self.snapshot(&boundary.session_id).await?;
         if let Some(state) = snapshot
             .planning
             .filter(|_| snapshot.story.session.boundary() == *boundary)
@@ -211,11 +218,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     }
 
     async fn context(&self) -> Result<std::sync::Arc<StoryContext>> {
-        Ok(self
-            .runtime
-            .session_snapshot(self.session_id()?)
-            .await?
-            .story)
+        Ok(self.snapshot(self.session_id()?).await?.story)
     }
 
     pub async fn execute_with(
@@ -305,7 +308,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             }
             Command::Choose { index, edit } => {
                 let session_id = self.session_id()?.to_owned();
-                let stored = self.runtime.session_snapshot(&session_id).await?.options;
+                let stored = self.snapshot(&session_id).await?.options;
                 let Some(stored) = stored else {
                     anyhow::bail!("当前边界没有可供选择的建议选项（可使用 :options 生成）");
                 };
@@ -420,11 +423,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 });
             }
             Command::DebugOptions { json } => {
-                let options = self
-                    .runtime
-                    .session_snapshot(self.session_id()?)
-                    .await?
-                    .options;
+                let options = self.snapshot(self.session_id()?).await?.options;
                 events.push(Event::DebugOptions { options, json });
             }
             Command::DebugPlanning(action) => {
@@ -636,7 +635,14 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     async fn load_session(&mut self, selector: String) -> Result<Event> {
         let sessions = self.runtime.storage().list_sessions().await?;
         let session = selector::resolve_identifier(&sessions, &selector, |s| &s.id)?;
-        let owner = self.runtime.own_session(&session.id)?;
+        let owner = match self
+            .foreground
+            .as_ref()
+            .filter(|s| s.session_id() == session.id)
+        {
+            Some(current) => current.owner().clone(),
+            None => self.runtime.own_session(&session.id)?,
+        };
         self.select_session(session, owner).await?;
         let echo = self.session_echo(&session.id).await.ok();
         Ok(Event::SessionLoaded {

@@ -817,7 +817,7 @@ impl crate::Backend for OpenAiClient {
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         context: &'a crate::LogicalContext,
         _handle: Option<&'a str>,
-        _events: &'a dyn crate::SessionEvents,
+        _events: &'a mut dyn crate::SessionEvents,
         delivery: &'a crate::Delivery<'a>,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         Box::pin(async move {

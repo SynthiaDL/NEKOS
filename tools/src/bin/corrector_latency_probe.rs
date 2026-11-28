@@ -45,6 +45,7 @@ async fn main() -> nekos::Result<()> {
             Ok((id.clone(), client))
         })
         .collect::<nekos::Result<std::collections::BTreeMap<_, _>>>()?;
+    let mut sessions = nekos_tools::ReplaySessions::default();
     for round in 1..=3 {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{round}.json")),
@@ -55,6 +56,10 @@ async fn main() -> nekos::Result<()> {
             fixture.current_time,
             fixture.scene_context,
         );
+        let clients = clients
+            .iter()
+            .map(|(id, c)| Ok((id.clone(), sessions.bind(c, &context.session.id)?)))
+            .collect::<nekos::Result<std::collections::BTreeMap<_, _>>>()?;
         let (_, world) = nekos_tools::world_inputs(&context, &fixture.state, None)?;
         let draft = fixture.draft.check(&context.session.player_character)?;
         let mut requests = Vec::new();
@@ -158,5 +163,6 @@ async fn main() -> nekos::Result<()> {
             }
         }
     }
+    sessions.close().await;
     Ok(())
 }

@@ -562,6 +562,12 @@ pub struct ConfiguredClient<C> {
     inner: C,
     defaults: CallOptions,
 }
+impl ConfiguredClient<crate::InferenceClient> {
+    #[must_use]
+    pub fn with_session(&self, session: &crate::SessionLanes) -> Self {
+        Self::new(self.inner.with_session(session), self.defaults.clone())
+    }
+}
 impl<C> ConfiguredClient<C> {
     pub fn new(inner: C, defaults: CallOptions) -> Self {
         Self { inner, defaults }

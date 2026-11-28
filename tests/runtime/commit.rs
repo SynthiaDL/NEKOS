@@ -7,6 +7,40 @@ use std::sync::Arc;
 use tokio::sync::Barrier;
 
 #[tokio::test]
+async fn foreground_cache_follows_the_active_runtime_bindings() {
+    let fixture = crate::common::RuntimeFixture::new();
+    let (_dir, storage) = database().await;
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let make = || {
+        fixture_runtime(
+            storage.clone(),
+            FakeWriter::successful(1),
+            FakeReviewClient::passing(1),
+            isolated_turn_prompts(&fixture),
+        )
+        .unwrap()
+    };
+    let first = make();
+    let second = make();
+    let mut foreground = first.open_foreground(&session.id).unwrap();
+    let original = first.foreground_snapshot(&mut foreground).await.unwrap();
+    let replacement = second.foreground_snapshot(&mut foreground).await.unwrap();
+    assert!(!Arc::ptr_eq(&original.story, &replacement.story));
+    let independent = first.read_foreground_snapshot(&foreground).await.unwrap();
+    assert!(!Arc::ptr_eq(&replacement.story, &independent.story));
+    assert!(Arc::ptr_eq(
+        &replacement.story,
+        &second
+            .read_foreground_snapshot(&foreground)
+            .await
+            .unwrap()
+            .story
+    ));
+}
+
+#[tokio::test]
 async fn successful_turn_atomically_commits_with_complete_logical_history() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
@@ -23,22 +57,39 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
     )
     .unwrap();
 
-    let before = runtime.session_snapshot(&session.id).await.unwrap();
+    let mut active = runtime.open_foreground(&session.id).unwrap();
+    let before = runtime.foreground_snapshot(&mut active).await.unwrap();
     assert!(Arc::ptr_eq(
         &before.story,
-        &runtime.session_snapshot(&session.id).await.unwrap().story
+        &runtime
+            .foreground_snapshot(&mut active)
+            .await
+            .unwrap()
+            .story
+    ));
+    let detached = runtime.session_snapshot(&session.id).await.unwrap();
+    assert!(!Arc::ptr_eq(&before.story, &detached.story));
+    assert!(Arc::ptr_eq(
+        &before.story,
+        &runtime
+            .foreground_snapshot(&mut active)
+            .await
+            .unwrap()
+            .story
     ));
     let first = runtime
-        .run_turn(&session.id, "嘉祥：我回来了。", "request-1")
+        .run_turn_in(&mut active, "嘉祥：我回来了。", "request-1", &|_| {}, None)
         .await
-        .unwrap();
+        .unwrap()
+        .turn;
     let second = runtime
-        .run_turn(&session.id, "嘉祥：下午好。", "request-2")
+        .run_turn_in(&mut active, "嘉祥：下午好。", "request-2", &|_| {}, None)
         .await
-        .unwrap();
+        .unwrap()
+        .turn;
     let context = load_context(&storage, &session.id).await.unwrap();
 
-    let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
+    let snapshot = runtime.foreground_snapshot(&mut active).await.unwrap();
     assert!(before.story.transcript.is_empty());
     assert_eq!(snapshot.story.transcript, context.transcript);
     assert_eq!(snapshot.story.current_time, context.current_time);

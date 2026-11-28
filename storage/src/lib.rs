@@ -14,7 +14,7 @@ mod documents;
 mod history;
 mod session_owner;
 mod sessions;
-pub use session_owner::{ForegroundOwner, SessionOwner, StandaloneUse};
+pub use session_owner::{ForegroundOwner, SessionOwner};
 
 #[derive(Clone)]
 pub struct Storage {

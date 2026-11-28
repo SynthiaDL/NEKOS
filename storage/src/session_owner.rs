@@ -1,43 +1,42 @@
 //! Exclusive process ownership of a session, shared with its outstanding workers.
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::HashSet,
     fs::File,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{Arc, Mutex},
 };
 
 use crate::{Error, Result, Storage};
 
-pub(super) type MemoryOwners = Arc<Mutex<HashMap<String, Weak<SessionOwner>>>>;
+pub(super) type MemoryOwners = Arc<Mutex<HashSet<String>>>;
 
-struct HeldLock {
-    file: File,
-    owner: Weak<SessionOwner>,
-}
-
-impl Drop for HeldLock {
-    fn drop(&mut self) {
-        // A concurrently spawned child may still have a duplicate descriptor
-        // between fork and exec. Release ownership before reopening this path.
-        let _ = self.file.unlock();
-    }
-}
-
-fn owners() -> &'static Mutex<HashMap<PathBuf, HeldLock>> {
-    static OWNERS: OnceLock<Mutex<HashMap<PathBuf, HeldLock>>> = OnceLock::new();
-    OWNERS.get_or_init(Mutex::default)
+#[derive(Debug)]
+enum DatabaseLease {
+    File { database: PathBuf, lock: File },
+    Memory(MemoryOwners),
 }
 
 #[derive(Debug)]
 pub struct SessionOwner {
     id: String,
-    lock_path: Option<PathBuf>,
-    access: std::sync::atomic::AtomicUsize,
+    database: DatabaseLease,
+    foreground: std::sync::atomic::AtomicBool,
 }
 
 impl SessionOwner {
     pub fn session_id(&self) -> &str {
         &self.id
+    }
+
+    pub fn check(&self, storage: &Storage, id: &str) -> Result<()> {
+        let same_database = match &self.database {
+            DatabaseLease::File { database, .. } => database == storage.path(),
+            DatabaseLease::Memory(owners) => Arc::ptr_eq(owners, &storage.memory_owners),
+        };
+        if self.id != id || !same_database {
+            return Err(Error::SessionOwnershipMismatch(id.to_owned()));
+        }
+        Ok(())
     }
 }
 
@@ -48,8 +47,8 @@ impl ForegroundOwner {
     pub fn claim(owner: Arc<SessionOwner>) -> Result<Self> {
         use std::sync::atomic::Ordering;
         if owner
-            .access
-            .compare_exchange(0, usize::MAX, Ordering::AcqRel, Ordering::Acquire)
+            .foreground
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
             return Err(Error::SessionBusy(owner.id.clone()));
@@ -62,41 +61,23 @@ impl ForegroundOwner {
 }
 impl Drop for ForegroundOwner {
     fn drop(&mut self) {
-        self.0.access.store(0, std::sync::atomic::Ordering::Release);
-    }
-}
-
-/// Registers a standalone native-history/base call for the lifetime of its backend lease.
-pub struct StandaloneUse(Arc<SessionOwner>);
-impl StandaloneUse {
-    pub fn claim(owner: Arc<SessionOwner>) -> Result<Self> {
-        use std::sync::atomic::Ordering;
-        owner
-            .access
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                count.checked_add(1).filter(|&next| next != usize::MAX)
-            })
-            .map_err(|_| Error::SessionBusy(owner.id.clone()))?;
-        Ok(Self(owner))
-    }
-}
-impl Drop for StandaloneUse {
-    fn drop(&mut self) {
         self.0
-            .access
-            .fetch_sub(1, std::sync::atomic::Ordering::Release);
+            .foreground
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 }
 
 impl Drop for SessionOwner {
     fn drop(&mut self) {
-        if let Some(path) = &self.lock_path {
-            let mut owners = owners().lock().expect("session owner mutex poisoned");
-            if owners
-                .get(path)
-                .is_some_and(|held| std::ptr::eq(held.owner.as_ptr(), self))
-            {
-                owners.remove(path);
+        match &self.database {
+            DatabaseLease::File { lock, .. } => {
+                let _ = lock.unlock();
+            }
+            DatabaseLease::Memory(owners) => {
+                owners
+                    .lock()
+                    .expect("memory owners poisoned")
+                    .remove(&self.id);
             }
         }
     }
@@ -105,20 +86,20 @@ impl Drop for SessionOwner {
 impl Storage {
     pub fn own_session(&self, id: &str) -> Result<Arc<SessionOwner>> {
         if self.path() == Path::new(":memory:") {
-            let mut owners = self.memory_owners.lock().expect("memory owners poisoned");
-            if let Some(owner) = owners.get(id).and_then(Weak::upgrade) {
-                return Ok(owner);
+            if !self
+                .memory_owners
+                .lock()
+                .expect("memory owners poisoned")
+                .insert(id.to_owned())
+            {
+                return Err(Error::SessionBusy(id.to_owned()));
             }
-            owners.retain(|_, owner| owner.strong_count() > 0);
-            let owner = Arc::new(SessionOwner {
-                id: id.into(),
-                lock_path: None,
-                access: 0.into(),
-            });
-            owners.insert(id.into(), Arc::downgrade(&owner));
-            return Ok(owner);
+            return Ok(Arc::new(SessionOwner {
+                id: id.to_owned(),
+                database: DatabaseLease::Memory(self.memory_owners.clone()),
+                foreground: false.into(),
+            }));
         }
-
         let mut path = self.path().as_os_str().to_owned();
         // Canonical session UUIDs fit directly in a portable filename. Replay
         // clients may supply long or filesystem-unsafe authority IDs.
@@ -135,58 +116,67 @@ impl Storage {
             ));
         }
         let path = PathBuf::from(path);
-        let mut owners = owners().lock().expect("session owner mutex poisoned");
-        let held = match owners.entry(path.clone()) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                let file = File::options()
-                    .read(true)
-                    .write(true)
-                    .create(true)
-                    .truncate(false)
-                    .open(&path)?;
-                match file.try_lock() {
-                    Ok(()) => {}
-                    Err(std::fs::TryLockError::WouldBlock) => {
-                        return Err(Error::SessionBusy(id.into()));
-                    }
-                    Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
-                }
-                entry.insert(HeldLock {
-                    file,
-                    owner: Weak::new(),
-                })
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(Error::SessionBusy(id.to_owned()));
             }
-        };
-        if let Some(owner) = held.owner.upgrade() {
-            return Ok(owner);
+            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
         }
-        // If the previous last reference is already dropping, transfer the open
-        // file in place. Its destructor checks identity before removing the entry.
-        let owner = Arc::new(SessionOwner {
-            id: id.into(),
-            lock_path: Some(path),
-            access: 0.into(),
-        });
-        held.owner = Arc::downgrade(&owner);
-        Ok(owner)
+        Ok(Arc::new(SessionOwner {
+            id: id.to_owned(),
+            database: DatabaseLease::File {
+                database: self.path().to_owned(),
+                lock: file,
+            },
+            foreground: false.into(),
+        }))
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn cloned_memory_database_shares_occupancy_until_the_last_lease_drops() {
+        let storage = Storage::open_in_memory().await.unwrap();
+        let peer = storage.clone();
+        let separate = Storage::open_in_memory().await.unwrap();
+        let owner = storage.own_session("session").unwrap();
+        let worker = owner.clone();
+        drop(owner);
+        assert!(matches!(
+            peer.own_session("session"),
+            Err(Error::SessionBusy(_))
+        ));
+        assert!(worker.check(&separate, "session").is_err());
+        separate.own_session("session").unwrap();
+        drop(worker);
+        peer.own_session("session").unwrap();
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn last_owner_unlocks_even_with_a_duplicated_descriptor() {
         let root = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
         std::fs::create_dir(&root).unwrap();
         let storage = Storage::open(root.join("db")).await.unwrap();
         let owner = storage.own_session("test").unwrap();
-        let duplicate = owners().lock().unwrap()[owner.lock_path.as_ref().unwrap()]
-            .file
-            .try_clone()
-            .unwrap();
+        let DatabaseLease::File { lock, .. } = &owner.database else {
+            unreachable!()
+        };
+        let duplicate = lock.try_clone().unwrap();
+        assert!(matches!(
+            storage.own_session("test"),
+            Err(Error::SessionBusy(_))
+        ));
         drop(owner);
         let next = storage.own_session("test").unwrap();
         drop((next, duplicate, storage));

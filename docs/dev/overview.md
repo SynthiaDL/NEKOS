@@ -118,7 +118,7 @@ flowchart TD
 | [src/components/scenes.rs](../../src/components/scenes.rs) / [turns/](../../src/components/turns) | 场景文件边界校验与导入；回合完成、时间合法性校验与历史查询 | [运行时与配置架构](architecture/runtime.md) |
 | [src/config/](../../src/config) | 五份 TOML 解析、凭据来源绑定、跨组件一致性校验与客户端 transport 准备 | [运行时与配置架构](architecture/runtime.md) |
 | [src/cli/](../../src/cli) | 启动装配、`backend inspect/auth`、四层解耦 REPL（`command`/`execute`/`terminal`/`selector`） | [CLI 契约与交互架构](architecture/cli.md) |
-| [inference/src/](../../inference/src) | 统一推理契约、CLI/HTTP 后端、物理会话锁、成本轮换、`ephemeral fork` 与隔离环境 | [模型后端](architecture/backends.md) |
+| [inference/src/](../../inference/src) | 统一推理契约、CLI/HTTP 后端、物理会话所有权、成本轮换、`ephemeral fork` 与隔离环境 | [模型后端](architecture/backends.md) |
 | [storage/src/](../../storage/src) | SQLite 持久化引擎、分支链读取、乐观并发提交、前台会话锁与非事实表 | [持久化与分支边界](architecture/persistence.md) |
 | [storage-migrate/](../../storage-migrate/README.md) | 离线显式数据库与业务文档升级工具 | [迁移工具说明](../../storage-migrate/README.md) |
 | [tools/](../../tools/README.md) | 离线探测、A/B 回放、`db_audit` 与 `evidence` 校验工具 | [工具说明](../../tools/README.md) |

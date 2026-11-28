@@ -490,7 +490,10 @@ async fn long_session_hydrates_once_through_options_and_commit() {
     let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
         .await
         .unwrap();
-    let original = runtime.session_snapshot(&session.id).await.unwrap();
+    let original = runtime
+        .read_foreground_snapshot(executor.foreground.as_ref().unwrap())
+        .await
+        .unwrap();
     assert_eq!(original.story.transcript.len(), 350);
     // Poison both historical codecs after eager loading. Any later full read
     // during prewarm, options, or the next turn will deterministically fail.
@@ -524,7 +527,10 @@ async fn long_session_hydrates_once_through_options_and_commit() {
     );
     let outcome = executor.execute(Command::Turn(FIRST_INPUT.into())).await;
     assert!(outcome.failure.is_none());
-    let new = runtime.session_snapshot(&session.id).await.unwrap();
+    let new = runtime
+        .read_foreground_snapshot(executor.foreground.as_ref().unwrap())
+        .await
+        .unwrap();
     db.execute(
         "UPDATE commit_documents SET version=2 WHERE turn_id='t1' AND kind='nekos.narrative'",
         [],

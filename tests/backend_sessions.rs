@@ -114,6 +114,7 @@ async fn native_scoped_snapshot_policy_and_isolation() {
         let storage = Storage::open(dir.path().join("db")).await.unwrap();
         let (backend, _fixture, _environment) = backend(kind);
         let rt = Runtime::new(backend, storage.clone());
+        let rt = rt.with_session(&rt.open_session("business-one").unwrap());
         let mut c = context("persona");
         c.fixed = vec![ModelContent::user_text("fixed canon")];
         c.history = vec![ModelContent::user_text("SELECTED HISTORY")];
@@ -146,6 +147,7 @@ async fn native_failures_discard_handle_and_next_request_rebuilds() {
         };
         let (backend, _fixture, _environment) = backend_with_control(kind, &control);
         let rt = Runtime::new(backend, storage.clone());
+        let rt = rt.with_session(&rt.open_session("business-one").unwrap());
         let mut c = context("persona");
         c.input = "first".into();
         assert!(rt.execute(request(), &c).await.is_err(), "{kind}");
@@ -172,6 +174,7 @@ async fn process_writer_reuses_revision_and_rebuilds_after_rollback() {
         };
         let (backend, _fixture, _environment) = backend_with_control(kind, &control);
         let rt = Runtime::new(backend, Storage::open(dir.path().join("db")).await.unwrap());
+        let rt = rt.with_session(&rt.open_session("business-one").unwrap());
         let mut c = context("writer");
         c.kind = nekos_inference::ContextKind::History;
         c.fixed = vec![ModelContent::user_text("CANON")];
@@ -233,6 +236,7 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
         };
         let (backend, _fixture, _environment) = backend_with_control(kind, &control);
         let rt = Runtime::new(backend, storage.clone());
+        let rt = rt.with_session(&rt.open_session(&session.id).unwrap());
         let mut c = context("persona");
         let authority = c.authority.as_mut().unwrap();
         authority.session_id = session.id.clone();
@@ -323,6 +327,7 @@ async fn claude_physical_input_is_separate_from_billing_and_used_for_rotation() 
     };
     let (backend, _fixture, _environment) = backend_with_control("claude", &control);
     let rt = Runtime::new(backend, s.clone());
+    let rt = rt.with_session(&rt.open_session("business-one").unwrap());
     let mut c = context("writer");
     c.kind = nekos_inference::ContextKind::History;
     c.input = "multi-step".into();
@@ -500,6 +505,7 @@ async fn cli_backends_populate_audit_metadata_on_cold_and_warm_calls() {
         let storage = Storage::open(dir.path().join("db")).await.unwrap();
         let (backend, _fixture, _environment) = backend(kind);
         let rt = Runtime::new(backend, storage);
+        let rt = rt.with_session(&rt.open_session("business-one").unwrap());
         let mut c = context(if kind == "codex" { "persona" } else { "writer" });
         if kind == "codex" {
             c.kind = nekos_inference::ContextKind::Snapshot;
@@ -598,6 +604,7 @@ async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revise
     let (backend, _fixture, _environment) = backend_with_control("agy", &control);
     let rt = Runtime::new(backend, storage.clone());
 
+    let rt = rt.with_session(&rt.open_session("business-one").unwrap());
     // Exceed Antigravity's 128 KB inline history limit so Turn 1 spills into the agent file.
     let long_history = "已提交的长对话历史。".repeat(12_000);
     let fixed = ModelContent::user_text("CANON");

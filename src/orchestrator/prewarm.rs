@@ -23,7 +23,7 @@ fn spawn_worker(
     session: &ForegroundSession,
     work: impl Future<Output = Result<()>> + Send + 'static,
 ) -> PrewarmWorker {
-    let owner = session.owner.clone();
+    let owner = session.lanes.clone();
     let task = session.tasks.spawn(async move {
         let _owner = owner;
         work.await
@@ -39,10 +39,10 @@ fn spawn_worker(
 }
 
 pub struct ForegroundSession {
-    owner: Arc<nekos_storage::ForegroundOwner>,
+    pub(super) cache: super::session_cache::SessionStorageCache,
     pub(super) groups: ReviewGroups,
     tasks: tokio_util::task::TaskTracker,
-    writer_retirement: tokio_util::task::TaskTracker,
+    pub(super) lanes: nekos_inference::SessionLanes,
     group_boundary: Option<Boundary>,
     group_tasks: tokio_util::task::TaskTracker,
     recognition: Option<PrewarmedRecognitions>,
@@ -54,10 +54,10 @@ pub struct ForegroundSession {
 impl ForegroundSession {
     pub fn claim(owner: Arc<nekos_storage::SessionOwner>) -> Result<Self> {
         Ok(Self {
-            owner: Arc::new(nekos_storage::ForegroundOwner::claim(owner)?),
+            cache: super::session_cache::SessionStorageCache::default(),
+            lanes: nekos_inference::SessionLanes::new(owner)?,
             groups: ReviewGroups::new(),
             tasks: tokio_util::task::TaskTracker::new(),
-            writer_retirement: tokio_util::task::TaskTracker::new(),
             group_boundary: None,
             group_tasks: tokio_util::task::TaskTracker::new(),
             recognition: None,
@@ -67,17 +67,14 @@ impl ForegroundSession {
         })
     }
     pub fn owner(&self) -> &Arc<nekos_storage::SessionOwner> {
-        self.owner.owner()
+        self.lanes.owner()
     }
     pub(super) fn checked_owner(
         &self,
         storage: &nekos_storage::Storage,
     ) -> Result<Arc<nekos_storage::SessionOwner>> {
-        let owner = storage.own_session(self.session_id())?;
-        if !Arc::ptr_eq(self.owner(), &owner) {
-            anyhow::bail!("foreground session belongs to another database");
-        }
-        Ok(owner)
+        self.owner().check(storage, self.session_id())?;
+        Ok(self.owner().clone())
     }
     pub fn session_id(&self) -> &str {
         self.owner().session_id()
@@ -92,14 +89,13 @@ impl ForegroundSession {
     }
     pub async fn close(mut self) {
         self.drain_prewarm().await;
+        self.lanes.close().await;
     }
     pub(super) async fn drain_prewarm(&mut self) {
         self.discard_prewarm();
         self.drain_groups().await;
         self.tasks.close();
         self.tasks.wait().await;
-        self.writer_retirement.close();
-        self.writer_retirement.wait().await;
     }
     pub(super) async fn drain_groups(&mut self) {
         self.groups.clear();
@@ -137,9 +133,6 @@ impl ForegroundSession {
             }
         }
         Ok(())
-    }
-    pub(super) fn writer_runtime(&self, rt: &nekos_inference::Runtime) -> nekos_inference::Runtime {
-        rt.foreground_history(self.owner.clone(), self.writer_retirement.clone())
     }
     pub(super) fn writer_worker(&mut self, boundary: &Boundary) -> Option<PrewarmWorker> {
         let writer = self.writer.as_ref()?;
@@ -297,7 +290,6 @@ impl PrewarmConclusion {
 }
 
 struct PrewarmAttempt {
-    _owner: Arc<nekos_storage::ForegroundOwner>,
     id: String,
     storage: nekos_storage::Storage,
     cleanup: nekos_inference::SessionReuseCleanupGuard,
@@ -449,7 +441,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 std::collections::btree_map::Entry::Vacant(entry) => entry.insert(rt.fork_group(
                     target.request,
                     target.context,
-                    session.owner.clone(),
+                    &session.lanes,
                     &session.group_tasks,
                 )?),
             };
@@ -472,7 +464,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let Some(config) = &self.planner else {
             return Ok(None);
         };
-        let snapshot = self.session_snapshot(session_id).await?;
+        let snapshot = self.foreground_snapshot(session).await?;
         let context = snapshot.story.clone();
         let boundary = context.session.boundary();
         if session
@@ -519,14 +511,13 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         }
         let (delivery, receipt) = oneshot::channel();
         let cleanup_tasks = session.tasks.clone();
-        let foreground = session.owner.clone();
         if self.storage.boundary(session_id).await? != boundary {
             return Ok(None);
         }
         let entry_boundary = boundary.clone();
         let runtime = self.clone();
+        let lanes = session.lanes.clone();
         let work = async move {
-            let worker_owner = owner;
             runtime
                 .storage
                 .start_attempt(CheckedGenerationAttempt::running(
@@ -540,16 +531,15 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             let cleanup = nekos_inference::SessionReuseCleanupGuard::new(
                 runtime.inference_runtimes().into_iter().cloned().collect(),
                 id.clone(),
-                worker_owner.clone(),
+                &lanes,
             );
-            let (cancelled, failure) = runtime.run_prewarm_calls(jobs, &id).await;
+            let (cancelled, failure) = runtime.run_prewarm_calls(jobs, &id, &lanes).await;
             let storage = runtime.storage.clone();
             drop(runtime);
             let attempt = PrewarmAttempt {
                 id,
                 cleanup,
                 storage,
-                _owner: foreground,
             };
             attempt
                 .deliver(failure, cancelled, delivery, cleanup_tasks)
@@ -571,17 +561,19 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         &self,
         jobs: Vec<(PlanningRequest, oneshot::Sender<Result<PreparedOutput>>)>,
         id: &str,
+        lanes: &nekos_inference::SessionLanes,
     ) -> (bool, Option<String>) {
         let mut trace = AttemptTrace::new(&self.storage, id, id);
         let mut pending: FuturesUnordered<_> = jobs
             .into_iter()
             .map(|(task, mut sender)| {
                 let client = &self.clients.planning[&task.task];
-                let call = PlanningCallExecutor {
-                    client,
-                    storage: &self.storage,
-                };
                 async move {
+                    let bound = super::clients::BoundClient::new(client, lanes);
+                    let call = PlanningCallExecutor {
+                        client: &bound,
+                        storage: &self.storage,
+                    };
                     let result = tokio::select! {
                         biased;
                         value = call.start(&task) => Some(value),
@@ -628,7 +620,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         session: &mut ForegroundSession,
     ) -> Result<Option<PrewarmWorker>> {
         session.checked_owner(&self.storage)?;
-        let snapshot = self.session_snapshot(session.session_id()).await?;
+        let snapshot = self.foreground_snapshot(session).await?;
         if snapshot.story.require_player().is_err() {
             return Ok(None);
         }
@@ -681,14 +673,13 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         session: &mut ForegroundSession,
     ) -> Result<Option<PrewarmWorker>> {
         let owner = session.checked_owner(&self.storage)?;
-        let session_id = owner.session_id();
         let Some(rt) = self.clients.draft.runtime() else {
             return Ok(None);
         };
         if !rt.backend().supports_history_prewarm() {
             return Ok(None);
         }
-        let snapshot = self.session_snapshot(session_id).await?;
+        let snapshot = self.foreground_snapshot(session).await?;
         let context = snapshot.story.clone();
         if context.require_player().is_err() {
             return Ok(None);
@@ -717,7 +708,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             drop(previous);
             let _ = worker.await;
         }
-        let rt = session.writer_runtime(rt);
+        let rt = rt.with_session(&session.lanes);
         let worker = spawn_worker(session, async move {
             let _owner = owner;
             match rt
@@ -766,7 +757,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         {
             return Ok(None);
         }
-        let snapshot = self.session_snapshot(session_id).await?;
+        let snapshot = self.foreground_snapshot(session).await?;
         let context = snapshot.story.clone();
         let boundary = context.session.boundary();
         if context.require_player().is_err() {
@@ -804,14 +795,13 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         plan.request.bind(planner.context(), &id, &id)?;
         let (delivery, receipt) = oneshot::channel();
         let cleanup_tasks = session.tasks.clone();
-        let foreground = session.owner.clone();
         if self.storage.boundary(session_id).await? != boundary {
             return Ok(None);
         }
         let (mut publish, ready) = oneshot::channel();
         let runtime = self.clone();
+        let lanes = session.lanes.clone();
         let work = async move {
-            let worker_owner = owner;
             enum CallOutcome {
                 Aborted,
                 TimedOut,
@@ -831,12 +821,13 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             let cleanup = nekos_inference::SessionReuseCleanupGuard::new(
                 client.runtime().into_iter().cloned().collect(),
                 id.clone(),
-                worker_owner.clone(),
+                &lanes,
             );
             let mut trace = AttemptTrace::new(&runtime.storage, &id, &id);
             let storage = runtime.storage.clone();
+            let bound = super::clients::BoundClient::new(client, &lanes);
             let call = PlanningCallExecutor {
-                client,
+                client: &bound,
                 storage: &runtime.storage,
             };
             let outcome = tokio::select! {
@@ -913,7 +904,6 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 id,
                 cleanup,
                 storage,
-                _owner: foreground,
             };
             attempt
                 .deliver(failure, cancelled, delivery, cleanup_tasks)

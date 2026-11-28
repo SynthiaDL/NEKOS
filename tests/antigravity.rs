@@ -73,6 +73,7 @@ fn evidence(dir: &std::path::Path) -> Vec<Value> {
 async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     let (dir, storage, session) = fixture().await;
     let (c, _cli_environment, fake_cli) = client(&storage, "audit", &ControlSpec::default());
+    let c = c.with_session(&c.runtime().open_session(&session).unwrap());
     let mut logical = context(&session, "expression_style", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{}",
@@ -436,7 +437,9 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
         ],
         ..Default::default()
     };
-    let (c, _cli_environment, _fake_cli) = client(&storage, "options", &control);
+    let (c, cli_environment, _fake_cli) = client(&storage, "options", &control);
+    let lanes = c.runtime().open_session(&session).unwrap();
+    let c = c.with_session(&lanes);
     let mut logical = context(&session, "options-1", "options");
     logical.fixed = vec![ModelContent::user_text("世界设定：都市日常。")];
     logical.history = (1..=160)
@@ -542,6 +545,16 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
     let agent_3 = row_3["agent"].as_str().unwrap();
     assert!(agent_3.contains("## NEKOS snapshot reference data"));
     assert!(agent_3.contains("第161轮：晚饭后散步。"));
+    let root = cli_environment.prepared().work_dir().to_owned();
+    let directories: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("inference-"))
+        .map(|e| e.path())
+        .collect();
+    assert!(!directories.is_empty());
+    lanes.close().await;
+    assert!(directories.iter().all(|path| !path.exists()));
 }
 
 #[tokio::test]

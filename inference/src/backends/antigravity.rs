@@ -16,7 +16,6 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines},
     process::{ChildStdin, ChildStdout},
-    sync::Mutex,
 };
 
 const BACKEND: &str = "antigravity";
@@ -53,28 +52,21 @@ pub struct AntigravityTransport {
     effort: String,
     context_limit: crate::ContextLimitPolicy,
     root: PathBuf,
-    workers: Mutex<crate::backends::cli::Workers<Worker>>,
-    version: super::version::VersionProbeCache,
+    invalidation: tokio::sync::watch::Sender<()>,
+    cleanup: tokio_util::task::TaskTracker,
     init_timeout: Duration,
     turn_timeout: Duration,
 }
-// A worker is removed from its slot while a turn is running. Cancellation
+// The invocation owns the worker while a turn is running. Cancellation
 // drops it (kill_on_drop), so a partially consumed stream is never reused.
-struct Worker {
-    child: super::environment::ManagedChild,
+pub(crate) struct Worker {
+    child: crate::backends::cli::WorkerProcess,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     conversation_id: String,
     signature: String,
     diagnostics: crate::backends::cli::StderrDiagnostics,
     reference_history: Option<Vec<ModelContent>>,
-    _directory: std::sync::Arc<crate::backends::cli::WorkingDirectory>,
-}
-
-impl crate::backends::cli::ConversationWorker for Worker {
-    fn conversation_id(&self) -> &str {
-        &self.conversation_id
-    }
 }
 
 fn structured_payload(mut value: Value, schema: &Value) -> Value {
@@ -150,8 +142,8 @@ impl AntigravityTransport {
             effort,
             context_limit,
             root,
-            workers: Mutex::default(),
-            version: super::version::VersionProbeCache::new(),
+            invalidation: tokio::sync::watch::channel(()).0,
+            cleanup: tokio_util::task::TaskTracker::new(),
             init_timeout: DEFAULT_INIT_TIMEOUT,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
         })
@@ -183,7 +175,7 @@ impl AntigravityTransport {
         &self.model
     }
     async fn ensure_version_probed(&self) -> super::version::CliVersionStatus {
-        self.version.probe_or_refresh(&self.binary, BACKEND).await
+        self.binary.version.probe_or_refresh(&self.binary).await
     }
     fn prepare_agent(
         environment: &PreparedEnvironment,
@@ -204,7 +196,6 @@ impl AntigravityTransport {
         request: GenerationRequest<'_>,
     ) -> Result<Generated<T>> {
         let GenerationRequest {
-            cwd,
             instructions,
             input,
             schema,
@@ -217,14 +208,14 @@ impl AntigravityTransport {
             append_turn_to_history,
         } = request;
         let cli_version = self.ensure_version_probed().await.version_string();
-        let worker_slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
-        let mut slot = worker_slot.lock().await;
-        let directory = crate::backends::cli::WorkingDirectory::acquire(cwd).await;
         let base_signature = serde_json::to_string(&(instructions, &schema, effort))?;
-        let mut cached = slot.take();
+        let generation = self.invalidation.subscribe();
+        let mut cached = hooks.take_worker().and_then(|w| match *w.process {
+            crate::CliProcess::Antigravity(worker) => Some(worker),
+            crate::CliProcess::Claude(_) => None,
+        });
         if let Some(worker) = cached.as_mut()
-            && ((hooks.is_some() && conversation.is_none())
-                || conversation.is_some_and(|id| id != worker.conversation_id)
+            && (conversation.is_none_or(|id| id != worker.conversation_id)
                 || worker.child.try_wait()?.is_some()
                 || (reference_history.is_some() && worker.signature != base_signature))
         {
@@ -313,14 +304,18 @@ impl AntigravityTransport {
         let mut worker = if let Some(worker) = cached {
             worker
         } else {
+            let cleanup = hooks
+                .worker_cleanup()
+                .unwrap_or_else(tokio_util::task::TaskTracker::new);
+            cleanup.close();
+            cleanup.wait().await;
             self.spawn_worker(WorkerPreparation {
-                cwd,
+                cleanup,
                 instructions: &agent_instructions,
                 schema: &schema,
                 conversation,
                 effort,
                 signature,
-                directory,
             })
             .await?
         };
@@ -338,7 +333,7 @@ impl AntigravityTransport {
                 sent_input: input_to_send,
                 schema: &schema,
                 conversation,
-                hooks,
+                hooks: &mut *hooks,
                 started,
                 retain_reference_response: reference_history.is_some(),
             })
@@ -396,8 +391,10 @@ impl AntigravityTransport {
             }
             worker.reference_history = Some(expected);
         }
-        crate::backends::cli::publish_worker(&self.workers, cwd, &worker_slot, &mut slot, worker)
-            .await;
+        hooks.return_worker(crate::LiveWorker {
+            process: Box::new(crate::CliProcess::Antigravity(worker)),
+            generation,
+        });
         Ok(Generated {
             output: ModelOutput {
                 value,
@@ -443,8 +440,13 @@ impl crate::Backend for AntigravityTransport {
         &self.model
     }
     fn invalidate_configuration(&self) -> crate::BackendFuture<'_, ()> {
-        Box::pin(async move {
-            *self.workers.lock().await = Default::default();
+        self.invalidation.send_replace(());
+        Box::pin(async { Ok(()) })
+    }
+    fn wait_for_cleanup(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async {
+            self.cleanup.close();
+            self.cleanup.wait().await;
             Ok(())
         })
     }
@@ -461,7 +463,9 @@ impl crate::Backend for AntigravityTransport {
         Some(format!(
             "{}；{}；启动超时 {}s / 生成超时 {}s",
             self.binary.summary(),
-            super::version::configuration_version_summary(self.version.cached_status().as_ref()),
+            super::version::configuration_version_summary(
+                self.binary.version.cached_status().as_ref()
+            ),
             self.init_timeout.as_secs(),
             self.turn_timeout.as_secs()
         ))
@@ -481,7 +485,7 @@ impl crate::Backend for AntigravityTransport {
         &'a self,
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         context: &'a crate::LogicalContext,
-        events: &'a dyn crate::SessionEvents,
+        events: &'a mut dyn crate::SessionEvents,
         delivery: &'a crate::Delivery<'a>,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         self.execute_generation(request, context, None, events, delivery, false)
@@ -491,16 +495,10 @@ impl crate::Backend for AntigravityTransport {
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         context: &'a crate::LogicalContext,
         handle: Option<&'a str>,
-        events: &'a dyn crate::SessionEvents,
+        events: &'a mut dyn crate::SessionEvents,
         delivery: &'a crate::Delivery<'a>,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         self.execute_generation(request, context, handle, events, delivery, true)
-    }
-    fn close<'a>(&'a self, handle: &'a str) -> crate::BackendFuture<'a, ()> {
-        Box::pin(async move {
-            crate::backends::cli::close_conversation(&self.workers, handle).await;
-            Ok(())
-        })
     }
 }
 
@@ -510,30 +508,24 @@ impl AntigravityTransport {
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         context: &'a crate::LogicalContext,
         handle: Option<&'a str>,
-        events: &'a dyn crate::SessionEvents,
+        events: &'a mut dyn crate::SessionEvents,
         delivery: &'a crate::Delivery<'a>,
         append_turn_to_history: bool,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         Box::pin(async move {
             self.binary.check_identity()?;
             let messages = delivery.inline_messages()?;
-            let identity = context
-                .authority
-                .is_some()
-                .then(|| crate::Backend::identity(self));
             let crate::backends::cli::PreparedCall {
                 effort,
                 history,
                 include_fixed,
                 instructions,
-                key,
                 schema,
                 wire_input,
             } = crate::backends::cli::prepare_call(
                 request,
                 context,
                 messages,
-                identity.as_deref(),
                 &crate::backends::cli::CallProfile {
                     backend: BACKEND,
                     display_name: "Antigravity",
@@ -542,24 +534,14 @@ impl AntigravityTransport {
                     fixed_reference: crate::backends::cli::FixedReference::Input,
                 },
             )?;
-            let cwd = crate::backends::cli::worker_directory(&self.root, key);
-            // Locate an existing live worker by its native handle, independent of context contents.
-            let cwd = if let Some(id) = handle {
-                crate::backends::cli::conversation_path(&self.workers, id)
-                    .await
-                    .unwrap_or(cwd)
-            } else {
-                cwd
-            };
             let result = tokio::time::timeout(
                 self.call_timeout(),
                 self.generate::<Value>(GenerationRequest {
-                    cwd: &cwd,
                     instructions: &instructions,
                     input: &wire_input,
                     schema,
                     conversation: handle,
-                    hooks: Some(events),
+                    hooks: events,
                     effort,
                     reference_history: history,
                     context,
@@ -597,12 +579,11 @@ async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
 }
 
 struct GenerationRequest<'a> {
-    cwd: &'a Path,
     instructions: &'a str,
     input: &'a str,
     schema: Value,
     conversation: Option<&'a str>,
-    hooks: Option<&'a dyn crate::SessionEvents>,
+    hooks: &'a mut dyn crate::SessionEvents,
     effort: &'a str,
     reference_history: Option<&'a [&'a ModelContent]>,
     context: &'a crate::LogicalContext,
@@ -610,36 +591,39 @@ struct GenerationRequest<'a> {
     append_turn_to_history: bool,
 }
 struct WorkerPreparation<'a> {
-    cwd: &'a Path,
+    cleanup: tokio_util::task::TaskTracker,
     instructions: &'a str,
     schema: &'a Value,
     conversation: Option<&'a str>,
     effort: &'a str,
     signature: String,
-    directory: std::sync::Arc<crate::backends::cli::WorkingDirectory>,
 }
 impl AntigravityTransport {
     async fn spawn_worker(&self, preparation: WorkerPreparation<'_>) -> Result<Worker> {
         let WorkerPreparation {
-            cwd,
+            cleanup,
             instructions,
             schema,
             conversation,
             effort,
             signature,
-            directory,
         } = preparation;
         let instructions = instructions.to_owned();
 
         let environment = self.binary.clone();
-        crate::backends::cli::prepare_files(directory.clone(), move |cwd| {
-            Self::prepare_agent(&environment, cwd, &instructions)
-        })
+        let (directory, ()) = crate::backends::cli::prepare_files(
+            {
+                let env = environment.clone();
+                move || env.create_worker_directory()
+            },
+            &cleanup,
+            move |cwd| Self::prepare_agent(&environment, cwd, &instructions),
+        )
         .await?;
         let encoded_schema = serde_json::to_string(&schema)?;
-        let mut child = self.binary.spawn(|command| {
+        let child = self.binary.spawn(|command| {
             command
-                .current_dir(cwd)
+                .current_dir(directory.path())
                 .args([
                     "--input-format",
                     "stream-json",
@@ -665,6 +649,12 @@ impl AntigravityTransport {
             }
             Ok(())
         })?;
+        let mut child = crate::backends::cli::WorkerProcess::new(
+            child,
+            directory,
+            self.cleanup.clone(),
+            cleanup,
+        );
         let stdin = child
             .stdin
             .take()
@@ -679,7 +669,6 @@ impl AntigravityTransport {
             .ok_or_else(|| Error::Antigravity("stderr unavailable".into()))?;
         let diagnostics = crate::backends::cli::StderrDiagnostics::spawn(stderr, BACKEND);
         Ok(Worker {
-            _directory: directory,
             child,
             stdin,
             lines: BufReader::new(stdout).lines(),
@@ -873,7 +862,7 @@ struct EventCollection<'a> {
     sent_input: &'a str,
     schema: &'a Value,
     conversation: Option<&'a str>,
-    hooks: Option<&'a dyn crate::SessionEvents>,
+    hooks: &'a mut dyn crate::SessionEvents,
     started: Instant,
     retain_reference_response: bool,
 }
@@ -895,9 +884,7 @@ impl AntigravityTransport {
         let resumed = state.initialized || conversation.is_some();
 
         if state.initialized {
-            if let Some(hooks) = hooks {
-                hooks.initialized(&state.conversation_id).await?;
-            }
+            hooks.initialized(&state.conversation_id).await?;
             send_input(&mut worker.stdin, sent_input).await?;
         } else {
             let init_deadline = tokio::time::Instant::now() + self.init_timeout;
@@ -920,9 +907,7 @@ impl AntigravityTransport {
                 match event.get("event").and_then(Value::as_str) {
                     Some("init") => {
                         state.validate_init(&event, &self.model, conversation)?;
-                        if let Some(hooks) = hooks {
-                            hooks.initialized(&state.conversation_id).await?;
-                        }
+                        hooks.initialized(&state.conversation_id).await?;
                         // Only a completed persistence hook permits sending the input.
                         state.initialized = true;
                         worker.conversation_id.clone_from(&state.conversation_id);

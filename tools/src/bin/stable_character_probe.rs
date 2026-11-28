@@ -82,6 +82,7 @@ async fn main() -> nekos::Result<()> {
             .instructions
             .push_str(&std::fs::read_to_string(path)?);
     }
+    let mut sessions = nekos_tools::ReplaySessions::default();
     let mut pending = FuturesUnordered::new();
     for name in &names {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
@@ -134,11 +135,13 @@ async fn main() -> nekos::Result<()> {
                 continue;
             }
             let client = client.as_ref().expect("call mode prepared its client");
+            let id = &context.session.id;
+            let client = sessions.bind(client, id)?;
             pending.push(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),
                     audit_task(
-                        client,
+                        &client,
                         request.task,
                         &request.instructions,
                         &request.context,
@@ -158,5 +161,6 @@ async fn main() -> nekos::Result<()> {
         println!("{} ok={}", out.display(), record["ok"]);
         std::fs::write(&out, serde_json::to_string_pretty(&record)?)?;
     }
+    sessions.close().await;
     Ok(())
 }

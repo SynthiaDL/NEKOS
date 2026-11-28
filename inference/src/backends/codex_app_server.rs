@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    sync::{Mutex, broadcast, mpsc, oneshot},
+    sync::{broadcast, mpsc, oneshot},
 };
 
 use crate::types::{ModelMetrics, ModelOutput};
@@ -109,66 +109,45 @@ fn zero_tool_cli_overrides() -> Vec<String> {
     overrides
 }
 
-/// The reader closes the table on EOF, including for concurrent registrations.
-type Pending = std::sync::Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>;
+enum Registration {
+    Register(u64, oneshot::Sender<Value>, oneshot::Sender<()>),
+    Cancel(u64),
+}
 
 struct PendingRequest<'a> {
-    table: &'a Pending,
+    commands: &'a mpsc::UnboundedSender<Registration>,
     id: u64,
 }
 impl Drop for PendingRequest<'_> {
     fn drop(&mut self) {
-        if let Some(table) = self.table.lock().expect("RPC table poisoned").as_mut() {
-            table.remove(&self.id);
-        }
+        let _ = self.commands.send(Registration::Cancel(self.id));
     }
 }
 
 struct Process {
     stdin: mpsc::Sender<RpcFrame>,
     events: broadcast::Sender<Arc<Value>>,
-    pending: Arc<Pending>,
-    child: Mutex<Option<super::environment::ManagedChild>>,
-    reader: tokio::task::JoinHandle<()>,
+    registrations: mpsc::UnboundedSender<Registration>,
+    exit: Option<tokio::task::JoinHandle<()>>,
+    executor: tokio::runtime::Handle,
     tasks: tokio_util::task::TaskTracker,
 }
-
-impl Process {
-    async fn is_running(&self) -> Result<bool> {
-        if self.stdin.is_closed() || self.reader.is_finished() {
-            return Ok(false);
-        }
-        let mut child = self.child.lock().await;
-        match child.as_mut() {
-            Some(child) => Ok(child.try_wait()?.is_none()),
-            None => Ok(false),
+impl Drop for Process {
+    fn drop(&mut self) {
+        if let Some(exit) = self.exit.take() {
+            self.tasks.spawn_on(
+                async move {
+                    let _ = exit.await;
+                },
+                &self.executor,
+            );
         }
     }
 }
 
-impl Drop for Process {
-    fn drop(&mut self) {
-        self.reader.abort();
-        if let Some(mut child) = self.child.get_mut().take() {
-            // Signal synchronously even if the runtime is shutting down. When it
-            // is still running, also wait for process exit to reap the child.
-            if let Err(error) = child.start_kill() {
-                tracing::warn!(%error, "app-server process cleanup failed");
-            }
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                self.tasks.spawn_on(
-                    async move {
-                        match tokio::time::timeout(CLEANUP_TIMEOUT, child.wait()).await {
-                            Ok(Ok(_)) => {}
-                            Ok(Err(error)) => tracing::warn!(%error, "app-server wait failed"),
-                            Err(_) => tracing::warn!("app-server cleanup deadline elapsed"),
-                        }
-                    },
-                    &runtime,
-                );
-            }
-        }
-    }
+enum ConnectionCommand {
+    Get(oneshot::Sender<Result<Arc<Process>>>),
+    Reset(oneshot::Sender<()>),
 }
 
 #[derive(Clone)]
@@ -178,8 +157,7 @@ struct Rpc {
     binary: PreparedEnvironment,
     tasks: tokio_util::task::TaskTracker,
     next_id: AtomicU64,
-    process: Mutex<Option<Arc<Process>>>,
-    version: super::version::VersionProbeCache,
+    connections: std::sync::OnceLock<mpsc::UnboundedSender<ConnectionCommand>>,
 }
 
 impl Rpc {
@@ -188,19 +166,66 @@ impl Rpc {
             binary,
             tasks: tokio_util::task::TaskTracker::new(),
             next_id: AtomicU64::new(1),
-            process: Mutex::new(None),
-            version: super::version::VersionProbeCache::new(),
+            connections: std::sync::OnceLock::new(),
         }
     }
 
-    async fn process(&self) -> Result<Arc<Process>> {
-        let mut slot = self.process.lock().await;
-        if let Some(process) = slot.as_ref()
-            && process.is_running().await?
-        {
-            return Ok(Arc::clone(process));
+    async fn process(self: &Arc<Self>) -> Result<Arc<Process>> {
+        let commands = self.connections.get_or_init(|| {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let owner = Arc::downgrade(self);
+            tokio::spawn(async move {
+                let mut current: Option<Arc<Process>> = None;
+                while let Some(command) = rx.recv().await {
+                    match command {
+                        ConnectionCommand::Reset(reply) => {
+                            current.take();
+                            let _ = reply.send(());
+                        }
+                        ConnectionCommand::Get(mut reply) => {
+                            if let Some(process) = &current
+                                && !process.registrations.is_closed()
+                                && !process.stdin.is_closed()
+                            {
+                                let _ = reply.send(Ok(process.clone()));
+                                continue;
+                            }
+                            current.take();
+                            let Some(rpc) = owner.upgrade() else { break };
+                            let result = tokio::select! {
+                                biased;
+                                () = reply.closed() => continue,
+                                result = rpc.connect() => result,
+                            };
+                            if let Ok(peer) = &result {
+                                current = Some(peer.clone());
+                            }
+                            let _ = reply.send(result);
+                        }
+                    }
+                }
+            });
+            tx
+        });
+        let (reply, ready) = oneshot::channel();
+        commands
+            .send(ConnectionCommand::Get(reply))
+            .map_err(|_| Error::AppServer("connection manager stopped".into()))?;
+        ready
+            .await
+            .map_err(|_| Error::AppServer("connection manager stopped".into()))?
+    }
+
+    async fn reset(&self) {
+        if let Some(commands) = self.connections.get() {
+            let (reply, done) = oneshot::channel();
+            if commands.send(ConnectionCommand::Reset(reply)).is_ok() {
+                let _ = done.await;
+            }
         }
-        *slot = None;
+    }
+
+    async fn connect(&self) -> Result<Arc<Process>> {
         let mut child = self.binary.spawn(|command| {
             configure_app_server(command);
             Ok(())
@@ -216,56 +241,21 @@ impl Rpc {
         let (events, _) = broadcast::channel(2048);
         let stdin = frame_writer(stdin);
         let approval_stdin = stdin.clone();
+        let responses = self.tasks.clone();
         let reader_events = events.clone();
-        let pending = Arc::new(Pending::new(Some(HashMap::new())));
-        let replies = pending.clone();
+        let (registrations, commands) = mpsc::unbounded_channel();
         let reader = tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                match serde_json::from_str::<Value>(&line) {
-                    Ok(value) => {
-                        if let (Some(id), Some(method)) = (
-                            value.get("id").cloned(),
-                            value.get("method").and_then(Value::as_str),
-                        ) && method.to_ascii_lowercase().contains("approval")
-                        {
-                            let result = if method == "item/permissions/requestApproval" {
-                                json!({"permissions":{"fileSystem":null,"network":null},"scope":"turn"})
-                            } else {
-                                json!({"decision":"decline"})
-                            };
-                            let _ = write_json(
-                                &approval_stdin,
-                                &json!({"jsonrpc":"2.0", "id":id, "result":result}),
-                            )
-                            .await;
-                        }
-                        if value.get("method").is_none() {
-                            if let Some(id) = value.get("id").and_then(Value::as_u64)
-                                && let Some(sender) = replies
-                                    .lock()
-                                    .expect("RPC table poisoned")
-                                    .as_mut()
-                                    .and_then(|table| table.remove(&id))
-                            {
-                                let _ = sender.send(value);
-                            }
-                        } else if value.get("id").is_none() {
-                            let _ = reader_events.send(Arc::new(value));
-                        }
-                    }
-                    Err(error) => tracing::warn!(%error, "ignored malformed app-server JSON line"),
-                }
+            route_replies(stdout, commands, approval_stdin, reader_events, responses).await;
+            if let Err(error) = child.terminate_tree().await {
+                tracing::warn!(%error, "Codex process reap failed");
             }
-            replies.lock().expect("RPC table poisoned").take();
-            let _ = reader_events.send(Arc::new(json!({"method":"nekos/eof"})));
         });
         let process = Arc::new(Process {
             stdin,
             events,
-            pending,
-            child: Mutex::new(Some(child)),
-            reader,
+            registrations,
+            exit: Some(reader),
+            executor: tokio::runtime::Handle::current(),
             tasks: self.tasks.clone(),
         });
         self.request_on(&process, "initialize", json!({
@@ -273,14 +263,11 @@ impl Rpc {
             "capabilities": {"experimentalApi": true}
         }), None).await?;
         self.notify_on(&process, "initialized", json!({})).await?;
-        // Keep the initialization lock until the peer is ready. Cancellation or
-        // failure drops this unpublished process, leaving the slot empty.
-        *slot = Some(Arc::clone(&process));
         Ok(process)
     }
 
     async fn request(
-        &self,
+        self: &Arc<Self>,
         method: &str,
         params: Value,
         policy: Option<(&str, crate::ContextLimitPolicy)>,
@@ -305,17 +292,18 @@ impl Rpc {
             tracing::debug!(rpc_method = method, "Codex RPC started");
             let id = self.next_id.fetch_add(1, Ordering::Relaxed);
             let (reply, receiver) = oneshot::channel();
+            let (ack, registered) = oneshot::channel();
             process
-                .pending
-                .lock()
-                .expect("RPC table poisoned")
-                .as_mut()
-                .ok_or_else(|| Error::AppServer("app-server stdout closed".into()))?
-                .insert(id, reply);
+                .registrations
+                .send(Registration::Register(id, reply, ack))
+                .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
             let _registration = PendingRequest {
-                table: &process.pending,
+                commands: &process.registrations,
                 id,
             };
+            registered
+                .await
+                .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
             let thread = params.get("threadId").and_then(Value::as_str);
             write_json(
                 &process.stdin,
@@ -385,6 +373,64 @@ fn app_server_command(binary: &PreparedEnvironment) -> Result<Command> {
     let mut command = binary.command()?;
     configure_app_server(&mut command);
     Ok(command)
+}
+
+async fn route_replies(
+    stdout: impl tokio::io::AsyncRead + Unpin,
+    mut commands: mpsc::UnboundedReceiver<Registration>,
+    approval_stdin: mpsc::Sender<RpcFrame>,
+    reader_events: broadcast::Sender<Arc<Value>>,
+    responses: tokio_util::task::TaskTracker,
+) {
+    let mut lines = BufReader::new(stdout).lines();
+    let mut replies = HashMap::new();
+    loop {
+        let line = tokio::select! {
+            command = commands.recv() => {
+                match command {
+                    Some(Registration::Register(id, sender, ack)) => { replies.insert(id, sender); let _ = ack.send(()); }
+                    Some(Registration::Cancel(id)) => { replies.remove(&id); }
+                    None => break,
+                }
+                continue;
+            }
+            line = lines.next_line() => match line { Ok(Some(line)) => line, _ => break },
+        };
+        match serde_json::from_str::<Value>(&line) {
+            Ok(value) => {
+                if let (Some(id), Some(method)) = (
+                    value.get("id").cloned(),
+                    value.get("method").and_then(Value::as_str),
+                ) && method.to_ascii_lowercase().contains("approval")
+                {
+                    let result = if method == "item/permissions/requestApproval" {
+                        json!({"permissions":{"fileSystem":null,"network":null},"scope":"turn"})
+                    } else {
+                        json!({"decision":"decline"})
+                    };
+                    let stdin = approval_stdin.clone();
+                    responses.spawn(async move {
+                        let _ =
+                            write_json(&stdin, &json!({"jsonrpc":"2.0","id":id,"result":result}))
+                                .await;
+                    });
+                }
+                if value.get("method").is_none() {
+                    if let Some(id) = value.get("id").and_then(Value::as_u64)
+                        && let Some(sender) = replies.remove(&id)
+                    {
+                        let _ = sender.send(value);
+                    }
+                } else if value.get("id").is_none() {
+                    let _ = reader_events.send(Arc::new(value));
+                }
+            }
+            Err(error) => tracing::warn!(%error, "ignored malformed app-server JSON line"),
+        }
+    }
+    commands.close();
+    drop(replies);
+    let _ = reader_events.send(Arc::new(json!({"method":"nekos/eof"})));
 }
 
 struct RpcFrame {
@@ -559,8 +605,9 @@ impl CodexTransport {
     }
     async fn ensure_version_probed(&self) -> super::version::CliVersionStatus {
         self.rpc
+            .binary
             .version
-            .probe_or_refresh(&self.rpc.binary, "codex-app-server")
+            .probe_or_refresh(&self.rpc.binary)
             .await
     }
     /// Native session lifecycle; canonical story synchronization belongs to the consumer.
@@ -875,7 +922,7 @@ impl crate::Backend for CodexTransport {
     fn shutdown(&self) -> crate::BackendFuture<'_, ()> {
         Box::pin(async {
             self.wait_for_cleanup().await?;
-            self.rpc.process.lock().await.take();
+            self.rpc.reset().await;
             self.wait_for_cleanup().await
         })
     }
@@ -893,7 +940,7 @@ impl crate::Backend for CodexTransport {
     }
     fn invalidate_configuration(&self) -> crate::BackendFuture<'_, ()> {
         Box::pin(async move {
-            self.rpc.process.lock().await.take();
+            self.rpc.reset().await;
             Ok(())
         })
     }
@@ -911,7 +958,7 @@ impl crate::Backend for CodexTransport {
             "{}；{}；超时 {}s",
             self.rpc.binary.summary(),
             super::version::configuration_version_summary(
-                self.rpc.version.cached_status().as_ref(),
+                self.rpc.binary.version.cached_status().as_ref(),
             ),
             self.turn_timeout.as_secs()
         ))
@@ -926,7 +973,7 @@ impl crate::Backend for CodexTransport {
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         context: &'a crate::LogicalContext,
         handle: Option<&'a str>,
-        events: &'a dyn crate::SessionEvents,
+        events: &'a mut dyn crate::SessionEvents,
         delivery: &'a crate::Delivery<'a>,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         let request = request.request();
@@ -1009,7 +1056,7 @@ impl crate::Backend for CodexTransport {
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         handle: Option<&'a str>,
         delta_text: &'a str,
-        events: &'a dyn crate::SessionEvents,
+        events: &'a mut dyn crate::SessionEvents,
     ) -> crate::BackendFuture<'a, ModelOutput<Value, String>> {
         let request = request.request();
         Box::pin(async move {
@@ -1135,7 +1182,8 @@ fn event_matches_turn(params: &Value, turn_id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{CodexTransport, bounded};
+    use super::{CodexTransport, Registration, bounded, route_replies};
+    use tokio::sync::{mpsc, oneshot};
     use serde_json::{Value, json};
     use std::time::Duration;
     use tokio::sync::broadcast;
@@ -1196,6 +1244,51 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn connection_routes_reversed_replies_and_releases_waiters_at_eof() {
+        use tokio::io::AsyncWriteExt;
+        let (stdout, mut peer) = tokio::io::duplex(256);
+        let (tx, commands) = mpsc::unbounded_channel();
+        let (frames, _stdin) = mpsc::channel(1);
+        let (events, _) = broadcast::channel(8);
+        let reader = tokio::spawn(route_replies(
+            stdout,
+            commands,
+            frames,
+            events,
+            tokio_util::task::TaskTracker::new(),
+        ));
+        let register = |id| {
+            let tx = tx.clone();
+            async move {
+                let (reply, receiver) = oneshot::channel();
+                let (ack, ready) = oneshot::channel();
+                tx.send(Registration::Register(id, reply, ack)).unwrap();
+                ready.await.unwrap();
+                receiver
+            }
+        };
+        let mut first = register(1).await;
+        let second = register(2).await;
+        peer.write_all(b"{\"id\":2,\"result\":\"second\"}\n")
+            .await
+            .unwrap();
+        assert_eq!(second.await.unwrap()["result"], "second");
+        assert!(matches!(
+            first.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        tx.send(Registration::Cancel(1)).unwrap();
+        let third = register(3).await;
+        assert!(first.await.is_err());
+        peer.write_all(b"{\"id\":1,\"result\":\"late\"}\n")
+            .await
+            .unwrap();
+        drop(peer);
+        assert!(third.await.is_err());
+        reader.await.unwrap();
     }
 
     #[tokio::test]

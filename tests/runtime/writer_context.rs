@@ -193,7 +193,7 @@ async fn draft_waits_for_its_registered_history_preparation() {
             &'a self,
             _: &'a Invocation<OptionsChecked>,
             _: &'a LogicalContext,
-            events: &'a dyn SessionEvents,
+            events: &'a mut dyn SessionEvents,
             _: &'a Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             Box::pin(async {
@@ -220,7 +220,7 @@ async fn draft_waits_for_its_registered_history_preparation() {
             _: &'a Invocation<OptionsChecked>,
             _: &'a LogicalContext,
             handle: Option<&'a str>,
-            _: &'a dyn SessionEvents,
+            _: &'a mut dyn SessionEvents,
             _: &'a Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             Box::pin(async move {

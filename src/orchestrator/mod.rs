@@ -91,6 +91,7 @@ pub struct OptionsExecution {
 pub struct TurnCancelled;
 
 pub struct Orchestrator<W, R, P> {
+    bindings_identity: std::sync::Arc<()>,
     clients: Clients<W, R, P>,
     storage: Storage,
     workflow: config::CheckedWorkflowConfig,
@@ -99,7 +100,6 @@ pub struct Orchestrator<W, R, P> {
     revision_writer: CheckedWritingConfig,
     review: CheckedReviewConfig,
     options: CheckedOptionsConfig,
-    session_cache: session_cache::SessionStorageCache,
 }
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
@@ -160,6 +160,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             runtime.register_prewarm_recorder(recorder.clone());
         }
         Self {
+            bindings_identity: std::sync::Arc::new(()),
             clients,
             storage,
             workflow,
@@ -168,7 +169,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             revision_writer,
             review,
             options,
-            session_cache: Default::default(),
         }
     }
     pub fn planner_enabled(&self) -> bool {
@@ -180,6 +180,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         task: crate::components::planning::PlanningTask,
         client: P,
     ) -> Self {
+        self.bindings_identity = std::sync::Arc::new(());
         self.clients.planning.insert(task, client);
         self
     }
@@ -235,14 +236,12 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<TurnExecution> {
-        self.run_turn_in(
-            &mut self.open_foreground(session_id)?,
-            input,
-            request_id,
-            progress,
-            cancel,
-        )
-        .await
+        let mut session = self.open_foreground(session_id)?;
+        let result = self
+            .run_turn_in(&mut session, input, request_id, progress, cancel)
+            .await;
+        session.close().await;
+        result
     }
 
     pub async fn run_turn_in(
@@ -264,7 +263,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     context_warnings: Vec::new(),
                 });
             }
-            let snapshot = self.session_snapshot(session_id).await?;
+            let snapshot = self.foreground_snapshot(session).await?;
             let initial_context = snapshot.story.clone();
             let attempt_id = Uuid::now_v7().to_string();
             let start_attempt = || self.storage.start_attempt(CheckedGenerationAttempt::running(
@@ -275,8 +274,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             self.prepare_groups(session, &initial_context).await?;
             let prewarm = session.take_recognition(&boundary);
             let writer_worker = session.writer_worker(&boundary);
-            let writer_runtime = self.clients.draft.runtime().map(|rt| session.writer_runtime(rt));
-            let revision_runtime = self.clients.revision.runtime().map(|rt| session.writer_runtime(rt));
             if self.storage.boundary(session_id).await? != boundary {
                 return Err(StorageError::ConcurrentTurnConflict.into());
             }
@@ -291,9 +288,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 "turn started"
             );
             let backend_session_cleanup = nekos_inference::SessionReuseCleanupGuard::new(
-                writer_runtime.iter().chain(revision_runtime.iter()).cloned().chain(self.inference_runtimes().into_iter().cloned()).collect(),
+                self.inference_runtimes().into_iter().cloned().collect(),
                 attempt_id.clone(),
-                owner.clone(),
+                &session.lanes,
             );
 
             let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
@@ -310,8 +307,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 prewarmed,
                 ready_wish,
                 writer_worker,
-                writer_runtime.as_ref(),
-                revision_runtime.as_ref(),
+                &session.lanes,
                 &session.groups,
                 progress,
                 &mut trace,
@@ -334,6 +330,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     drop(snapshot);
                     progress(TurnProgress::Committing);
                     self.commit_turn_artifacts(
+                        &mut session.cache,
                         context,
                         input,
                         request_id,
@@ -476,14 +473,12 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<OptionsExecution> {
-        self.run_options_in(
-            &mut self.open_foreground(session_id)?,
-            player_hint,
-            request_id,
-            progress,
-            cancel,
-        )
-        .await
+        let mut session = self.open_foreground(session_id)?;
+        let result = self
+            .run_options_in(&mut session, player_hint, request_id, progress, cancel)
+            .await;
+        session.close().await;
+        result
     }
 
     pub async fn run_options_in(
@@ -503,7 +498,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let client = self.clients.options.as_deref().ok_or_else(|| {
             ConfigError::InvalidConfiguration("enabled options requires its own client".into())
         })?;
-        let snapshot = self.session_snapshot(session_id).await?;
+        let bound = clients::BoundClient::new(client, &session.lanes);
+        let client = &bound;
+        let snapshot = self.foreground_snapshot(session).await?;
         let initial_context = &snapshot.story;
         initial_context.require_player()?;
         let planning_state = &snapshot.planning;
@@ -532,7 +529,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let backend_session_cleanup = nekos_inference::SessionReuseCleanupGuard::new(
             client.runtime().into_iter().cloned().collect(),
             attempt_id.clone(),
-            owner.clone(),
+            &session.lanes,
         );
         let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
 
@@ -614,6 +611,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             (None, Ok(option_set)) => {
                 let (_, context_warnings) = trace.into_parts();
                 self.persist_generated_options(
+                    &mut session.cache,
                     &initial_context,
                     player_hint,
                     &attempt_id,
@@ -662,6 +660,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
     async fn persist_generated_options(
         &self,
+        cache: &mut session_cache::SessionStorageCache,
         context: &StoryContext,
         player_hint: Option<&str>,
         attempt_id: &str,
@@ -677,7 +676,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             attempt_id.to_owned(),
             option_set,
         )?;
-        self.session_cache
+        cache
             .save_options(&self.storage, &boundary, &stored)
             .await?;
         Ok(stored)
@@ -693,17 +692,23 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         prewarmed: prewarm::PrewarmOutputs,
         prewarmed_wish: Option<crate::components::planning::drama::wish::ReadyWish>,
         writer_worker: Option<PrewarmWorker>,
-        writer_runtime: Option<&nekos_inference::Runtime>,
-        revision_runtime: Option<&nekos_inference::Runtime>,
+        lanes: &nekos_inference::SessionLanes,
         groups: &prewarm::ReviewGroups,
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         trace: &mut AttemptTrace<'_>,
     ) -> Result<GeneratedTurnArtifacts> {
+        let bind = |c| clients::BoundClient::new(c, lanes);
+        let planning_clients = self
+            .clients
+            .planning
+            .iter()
+            .map(|(&task, c)| (task, bind(c)))
+            .collect();
         let planning = PlanningPipeline {
             state: snapshot.planning.as_deref(),
             storage: &self.storage,
             config: self.planner.as_ref(),
-            clients: &self.clients.planning,
+            clients: &planning_clients,
             progress,
         };
         let (context, plan) = Box::pin(planning.plan_world(
@@ -719,19 +724,37 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         if let Some(worker) = writer_worker {
             let _ = worker.await;
         }
+        let audits = self
+            .clients
+            .audits
+            .iter()
+            .map(|(id, c)| (id.clone(), clients::BoundClient::new(c, lanes)))
+            .collect();
+        let expressions = self
+            .clients
+            .expression_tasks
+            .iter()
+            .map(|(id, c)| (id.clone(), clients::BoundClient::new(c.as_ref(), lanes)))
+            .collect();
+        let repetition = self
+            .clients
+            .repetition
+            .as_deref()
+            .map(|c| clients::BoundClient::new(c, lanes));
         let narrative = TurnNarrativePipeline {
             groups,
-            writer_runtime,
-            revision_runtime,
             history: &snapshot.writer_history,
             storage: &self.storage,
-            draft_client: &self.clients.draft,
-            revision_client: &self.clients.revision,
-            audit_clients: &self.clients.audits,
-            verification_client: &self.clients.verification,
-            revision_continuity_client: &self.clients.revision_continuity,
-            expression_clients: &self.clients.expression_tasks,
-            repetition_client: self.clients.repetition.as_deref(),
+            draft_client: &clients::BoundClient::new(&self.clients.draft, lanes),
+            revision_client: &clients::BoundClient::new(&self.clients.revision, lanes),
+            audit_clients: &audits,
+            verification_client: &clients::BoundClient::new(&self.clients.verification, lanes),
+            revision_continuity_client: &clients::BoundClient::new(
+                &self.clients.revision_continuity,
+                lanes,
+            ),
+            expression_clients: &expressions,
+            repetition_client: repetition.as_ref().map(|c| c as &dyn StructuredClient),
             workflow: &self.workflow,
             writer: &self.writer,
             revision_writer: &self.revision_writer,
@@ -773,6 +796,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
     async fn commit_turn_artifacts(
         &self,
+        cache: &mut session_cache::SessionStorageCache,
         context: std::sync::Arc<StoryContext>,
         input: &str,
         request_id: &str,
@@ -800,8 +824,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             writer_response: committed_writer_response.clone(),
         };
         drop(context);
-        let completed = self
-            .session_cache
+        let completed = cache
             .commit(
                 &self.storage,
                 pending,

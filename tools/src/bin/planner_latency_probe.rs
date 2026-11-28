@@ -165,6 +165,8 @@ async fn main() -> nekos::Result<()> {
     let probe_store = nekos_storage::Storage::open(args.output_dir.join("probe.sqlite3")).await?;
     let client = nekos::config::prepare_client(client_config, runtime.llm_backends())?
         .build_structured(&probe_store)?;
+    let lanes = nekos_inference::SessionLanes::new(probe_store.own_session(&context.session.id)?)?;
+    let client = client.with_session(&lanes);
     for index in 1..=args.repeats {
         if args.continuous && index > 1 {
             let last = context.transcript.last().ok_or_else(|| {
@@ -274,5 +276,6 @@ async fn main() -> nekos::Result<()> {
             artifact["schema_passed"], artifact["semantic_passed"], artifact["usage"]
         );
     }
+    lanes.close().await;
     Ok(())
 }

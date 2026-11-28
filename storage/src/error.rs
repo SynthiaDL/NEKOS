@@ -2,8 +2,10 @@
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("警告：会话 {0} 已由其他前台进程占用，请选择其他会话或稍后重新加载")]
+    #[error("警告：会话 {0} 已被占用，请选择其他会话或稍后重新加载")]
     SessionBusy(String),
+    #[error("存档租约与请求的数据库或会话不匹配（{0}）")]
+    SessionOwnershipMismatch(String),
     #[error("文件操作失败：{0}")]
     Io(#[from] std::io::Error),
     #[error("database error: {0}")]

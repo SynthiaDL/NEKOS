@@ -1,8 +1,8 @@
 //! A foreground-owned base with independent child creation and a single writer.
 use super::{
-    Authority, BackendResponse, ConversationLease, ConversationState, Error, LogicalContext,
-    Result, Runtime, StructuredRequest, attach_lane_to_context_error, check_backend_configuration,
-    types,
+    Authority, BackendResponse, ConversationLease, SessionLanes, ConversationState, Error,
+    LogicalContext, Result, Runtime, StructuredRequest, attach_lane_to_context_error,
+    check_backend_configuration, types,
 };
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -85,16 +85,12 @@ impl Runtime {
         &self,
         request: StructuredRequest,
         context: LogicalContext,
-        owner: Arc<nekos_storage::ForegroundOwner>,
+        session: &SessionLanes,
         tracker: &TaskTracker,
     ) -> Result<ForkGroup> {
         let request = Invocation::new(request).check()?;
         let scope = context.authority.as_ref().ok_or_else(closed)?;
-        if !Arc::ptr_eq(owner.owner(), &self.store.own_session(&scope.session_id)?) {
-            return Err(Error::InvalidConfiguration(
-                "base belongs to another foreground".into(),
-            ));
-        }
+        session.owner().check(&self.store, &scope.session_id)?;
         let (key, fingerprint, authority) = self.ephemeral_base_target(
             &request,
             scope,
@@ -109,17 +105,27 @@ impl Runtime {
         let mut isolated = self.clone();
         isolated.cleanup = TaskTracker::new();
         let sync_tasks = isolated.cleanup.clone();
-        let service = BaseService {
-            rt: isolated,
-            request,
-            context: group.context.clone(),
-            key,
-            fingerprint,
-            authority,
-            lease: Arc::new(ConversationLease::foreground(owner)),
-        };
+        let session = session.clone();
+        let context = group.context.clone();
         tracker.spawn(async move {
-            service.run(inbox).await;
+            let lease = tokio::select! {
+                biased;
+                () = session.stop.cancelled() => return,
+                result = session.lease(super::LaneKey::Base(key.clone()), &key) => match result {
+                    Ok(lease) => lease,
+                    Err(error) => { tracing::warn!(%error, "base lease unavailable"); return; }
+                },
+            };
+            let service = BaseService {
+                rt: isolated,
+                request,
+                context,
+                key,
+                fingerprint,
+                authority,
+                lease: Arc::new(lease),
+            };
+            service.run(inbox, &session.stop).await;
             sync_tasks.close();
             sync_tasks.wait().await;
         });
@@ -192,7 +198,11 @@ impl BaseService {
         }
     }
 
-    async fn run(self, mut inbox: mpsc::UnboundedReceiver<Command>) {
+    async fn run(
+        self,
+        mut inbox: mpsc::UnboundedReceiver<Command>,
+        stop: &tokio_util::sync::CancellationToken,
+    ) {
         let mut handle = None;
         let mut active = JoinSet::new();
         let mut retry = Vec::new();
@@ -231,8 +241,9 @@ impl BaseService {
                 break;
             }
             tokio::select! {
+                () = stop.cancelled(), if !closed => { closed = true; inbox.close(); retry.clear(); }
                 completed = active.join_next(), if !active.is_empty() => match completed {
-                    Some(Ok((request, reply, Err(error)))) if !rebuilt && self.rt.backend.missing_session(&error) => retry.push((request, reply)),
+                    Some(Ok((request, reply, Err(error)))) if !closed && !rebuilt && self.rt.backend.missing_session(&error) => retry.push((request, reply)),
                     Some(Ok((_, reply, result))) => {
                         if result.is_err() { uncertain = true; }
                         let _ = reply.send(result.map(|id| (id, rebuilt)));

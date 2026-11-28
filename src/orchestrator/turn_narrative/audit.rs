@@ -45,7 +45,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         let mut diagnostics = vec![];
         let mut failures = vec![];
         let result = async {
-            let client = self.expression_clients[&task.id].as_ref();
+            let client = &self.expression_clients[&task.id];
             let mut prepared = Prepared::new(
                 task,
                 client,
@@ -190,7 +190,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         let mut decisions = vec![];
         let mut first_expression_error = None;
         for (task, run) in expressions {
-            let client = self.expression_clients[&task.id].as_ref();
+            let client = &self.expression_clients[&task.id];
             for (stage, output) in run.outputs {
                 trace
                     .record_model_stage(&stage, client.backend_name(), client.model_name(), &output)
@@ -292,15 +292,13 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             .iter()
             .enumerate()
             .map(|(index, audit_config)| {
-                let client = super::ScopedClient(
+                let client = super::ForkClient(
                     &self.audit_clients[&audit_config.id],
-                    self.groups
-                        .get(
-                            &crate::components::review::requests::ReviewBaseClientRef::Audit(
-                                audit_config.id.clone(),
-                            ),
-                        )
-                        .map(super::Execution::Fork),
+                    self.groups.get(
+                        &crate::components::review::requests::ReviewBaseClientRef::Audit(
+                            audit_config.id.clone(),
+                        ),
+                    ),
                 );
                 async move {
                     tracing::info!(

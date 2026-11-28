@@ -6,14 +6,12 @@ use crate::types::{ModelContent, ModelMetrics, ModelOutput};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
-    path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines},
     process::{ChildStdin, ChildStdout},
-    sync::Mutex,
 };
 
 const BACKEND: &str = "claude-code";
@@ -37,12 +35,11 @@ pub struct ClaudeTransport {
     binary: PreparedEnvironment,
     model: String,
     effort: String,
-    root: PathBuf,
-    workers: Mutex<crate::backends::cli::Workers<Worker>>,
+    invalidation: tokio::sync::watch::Sender<()>,
+    cleanup: tokio_util::task::TaskTracker,
     context_limit: crate::ContextLimitPolicy,
     turn_timeout: Duration,
     authenticated: tokio::sync::OnceCell<()>,
-    version: super::version::VersionProbeCache,
 }
 #[derive(PartialEq, Eq)]
 struct WorkerSignature {
@@ -68,35 +65,17 @@ impl WorkerSignature {
             && self.error_tokens == error_tokens
     }
 }
-// A worker is removed from its slot while a turn is running. Cancellation
+// The invocation owns the worker while a turn is running. Cancellation
 // drops it (kill_on_drop), so a partially consumed stream is never reused.
-struct Worker {
-    child: super::environment::ManagedChild,
+pub(crate) struct Worker {
+    child: crate::backends::cli::WorkerProcess,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     conversation_id: String,
     signature: WorkerSignature,
     diagnostics: crate::backends::cli::StderrDiagnostics,
     reference_history: Option<Vec<ModelContent>>,
-    last_input_tokens: u64,
     resolved_model: Option<String>,
-    system_file: PathBuf,
-    directory: std::sync::Arc<crate::backends::cli::WorkingDirectory>,
-}
-
-impl crate::backends::cli::ConversationWorker for Worker {
-    fn conversation_id(&self) -> &str {
-        &self.conversation_id
-    }
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        crate::backends::cli::remove_file(
-            std::mem::take(&mut self.system_file),
-            self.directory.clone(),
-        );
-    }
 }
 
 fn parse_usage(v: &Value) -> Usage {
@@ -144,17 +123,15 @@ impl ClaudeTransport {
             ));
         }
         crate::backends::cli::validate_effort(&effort, "Claude Code")?;
-        let root = binary.work_dir().to_path_buf();
         Ok(Self {
-            root,
             binary,
             model,
             effort,
             context_limit,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
-            workers: Mutex::default(),
+            invalidation: tokio::sync::watch::channel(()).0,
+            cleanup: tokio_util::task::TaskTracker::new(),
             authenticated: tokio::sync::OnceCell::new(),
-            version: super::version::VersionProbeCache::new(),
         })
     }
 
@@ -177,7 +154,7 @@ impl ClaudeTransport {
     }
 
     async fn ensure_version_probed(&self) -> super::version::CliVersionStatus {
-        self.version.probe_or_refresh(&self.binary, BACKEND).await
+        self.binary.version.probe_or_refresh(&self.binary).await
     }
 
     async fn authenticate(&self) -> Result<()> {
@@ -208,7 +185,6 @@ impl ClaudeTransport {
         request: GenerationRequest<'_>,
     ) -> Result<Generated<T>> {
         let GenerationRequest {
-            cwd,
             instructions,
             input,
             schema,
@@ -219,11 +195,11 @@ impl ClaudeTransport {
         } = request;
         self.authenticate().await?;
         let cli_version = self.ensure_version_probed().await.version_string();
-        let worker_slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
-        let mut slot = worker_slot.lock().await;
-        let directory = crate::backends::cli::WorkingDirectory::acquire(cwd).await;
-        // Owning the worker outside the pool makes cancellation kill_on_drop.
-        let mut cached = slot.take();
+        let generation = self.invalidation.subscribe();
+        let mut cached = hooks.take_worker().and_then(|w| match *w.process {
+            crate::CliProcess::Claude(worker) => Some(worker),
+            crate::CliProcess::Antigravity(_) => None,
+        });
         if let Some(worker) = cached.as_mut()
             && (!worker.signature.matches(
                 &self.model,
@@ -231,11 +207,8 @@ impl ClaudeTransport {
                 &schema,
                 effort,
                 self.context_limit.error_tokens(),
-            ) || (hooks.is_some() && conversation.is_none())
-                || conversation.is_some_and(|id| id != worker.conversation_id)
+            ) || conversation.is_none_or(|id| id != worker.conversation_id)
                 || worker.child.try_wait()?.is_some()
-                || (hooks.is_none()
-                    && worker.last_input_tokens >= self.context_limit.error_tokens())
                 || reference_history.is_some_and(|history| {
                     worker.reference_history.as_ref().is_none_or(|previous| {
                         history.len() < previous.len()
@@ -263,8 +236,13 @@ impl ClaudeTransport {
         let mut worker = if let Some(worker) = cached {
             worker
         } else {
+            let cleanup = hooks
+                .worker_cleanup()
+                .unwrap_or_else(tokio_util::task::TaskTracker::new);
+            cleanup.close();
+            cleanup.wait().await;
             self.spawn_worker(WorkerPreparation {
-                cwd,
+                cleanup,
                 instructions,
                 schema: &schema,
                 conversation,
@@ -276,7 +254,6 @@ impl ClaudeTransport {
                     effort: effort.to_owned(),
                     error_tokens: self.context_limit.error_tokens(),
                 },
-                directory,
             })
             .await?
         };
@@ -288,7 +265,7 @@ impl ClaudeTransport {
             sent_input: &sent_input,
             schema: &schema,
             conversation,
-            hooks,
+            hooks: &mut *hooks,
         });
         let mut outcome = tokio::time::timeout(self.turn_timeout, read)
             .await
@@ -342,8 +319,10 @@ impl ClaudeTransport {
         tracing::debug!(backend = BACKEND, model = %self.model, session_id = %id,
             process_id = worker.child.id(), input_bytes = sent_input.len(),
             elapsed_ms = started.elapsed().as_millis(), "Claude structured result received");
-        crate::backends::cli::publish_worker(&self.workers, cwd, &worker_slot, &mut slot, worker)
-            .await;
+        hooks.return_worker(crate::LiveWorker {
+            process: Box::new(crate::CliProcess::Claude(worker)),
+            generation,
+        });
         Ok(Generated {
             output: ModelOutput {
                 value,
@@ -388,8 +367,13 @@ impl crate::Backend for ClaudeTransport {
         &self.model
     }
     fn invalidate_configuration(&self) -> crate::BackendFuture<'_, ()> {
-        Box::pin(async move {
-            *self.workers.lock().await = Default::default();
+        self.invalidation.send_replace(());
+        Box::pin(async { Ok(()) })
+    }
+    fn wait_for_cleanup(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async {
+            self.cleanup.close();
+            self.cleanup.wait().await;
             Ok(())
         })
     }
@@ -406,7 +390,9 @@ impl crate::Backend for ClaudeTransport {
         Some(format!(
             "{}；{}；超时 {}s",
             self.binary.summary(),
-            super::version::configuration_version_summary(self.version.cached_status().as_ref()),
+            super::version::configuration_version_summary(
+                self.binary.version.cached_status().as_ref()
+            ),
             self.turn_timeout.as_secs()
         ))
     }
@@ -424,20 +410,16 @@ impl crate::Backend for ClaudeTransport {
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         context: &'a crate::LogicalContext,
         handle: Option<&'a str>,
-        events: &'a dyn crate::SessionEvents,
+        events: &'a mut dyn crate::SessionEvents,
         delivery: &'a crate::Delivery<'a>,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         Box::pin(async move {
             self.binary.check_identity()?;
             let messages = delivery.inline_messages()?;
-            let stable_cwd = context.authority.is_some()
-                && (handle.is_some() || context.kind == crate::ContextKind::History);
-            let identity = stable_cwd.then(|| self.identity());
             let crate::backends::cli::PreparedCall {
                 effort,
                 history,
                 instructions,
-                key,
                 schema,
                 wire_input,
                 ..
@@ -445,7 +427,6 @@ impl crate::Backend for ClaudeTransport {
                 request,
                 context,
                 messages,
-                identity.as_deref(),
                 &crate::backends::cli::CallProfile {
                     backend: BACKEND,
                     display_name: "Claude Code",
@@ -454,24 +435,14 @@ impl crate::Backend for ClaudeTransport {
                     fixed_reference: crate::backends::cli::FixedReference::System,
                 },
             )?;
-            let cwd = crate::backends::cli::worker_directory(&self.root, key);
-            // Locate an existing live worker by its native handle, independent of context contents.
-            let cwd = if let Some(id) = handle {
-                crate::backends::cli::conversation_path(&self.workers, id)
-                    .await
-                    .unwrap_or(cwd)
-            } else {
-                cwd
-            };
             let result = tokio::time::timeout(
                 self.call_timeout(),
                 self.generate::<Value>(GenerationRequest {
-                    cwd: &cwd,
                     instructions: &instructions,
                     input: &wire_input,
                     schema,
                     conversation: handle,
-                    hooks: Some(events),
+                    hooks: events,
                     effort,
                     reference_history: history,
                 }),
@@ -485,12 +456,6 @@ impl crate::Backend for ClaudeTransport {
                 response: Some(response),
                 handle: Some(result.conversation_id),
             })
-        })
-    }
-    fn close<'a>(&'a self, handle: &'a str) -> crate::BackendFuture<'a, ()> {
-        Box::pin(async move {
-            crate::backends::cli::close_conversation(&self.workers, handle).await;
-            Ok(())
         })
     }
 }
@@ -511,49 +476,53 @@ async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
 }
 
 struct GenerationRequest<'a> {
-    cwd: &'a Path,
     instructions: &'a str,
     input: &'a str,
     schema: Value,
     conversation: Option<&'a str>,
-    hooks: Option<&'a dyn crate::SessionEvents>,
+    hooks: &'a mut dyn crate::SessionEvents,
     effort: &'a str,
     reference_history: Option<&'a [&'a ModelContent]>,
 }
 struct WorkerPreparation<'a> {
-    cwd: &'a Path,
+    cleanup: tokio_util::task::TaskTracker,
     instructions: &'a str,
     schema: &'a Value,
     conversation: Option<&'a str>,
     effort: &'a str,
     signature: WorkerSignature,
-    directory: std::sync::Arc<crate::backends::cli::WorkingDirectory>,
 }
 impl ClaudeTransport {
     async fn spawn_worker(&self, preparation: WorkerPreparation<'_>) -> Result<Worker> {
         let WorkerPreparation {
-            cwd,
+            cleanup,
             instructions,
             schema,
             conversation,
             effort,
             signature,
-            directory,
         } = preparation;
 
         let system = format!("{instructions}\n\n{OUTPUT_PROTOCOL}");
         let environment = self.binary.clone();
-        let system_file = crate::backends::cli::prepare_files(directory.clone(), move |cwd| {
-            let path = cwd.join(format!("system-{}.txt", uuid::Uuid::now_v7()));
-            environment.write_managed_file(&path, system.as_bytes())?;
-            Ok(path)
-        })
+        let (directory, system_file) = crate::backends::cli::prepare_files(
+            {
+                let env = environment.clone();
+                move || env.create_worker_directory()
+            },
+            &cleanup,
+            move |cwd| {
+                let path = cwd.join(format!("system-{}.txt", uuid::Uuid::now_v7()));
+                environment.write_managed_file(&path, system.as_bytes())?;
+                Ok(path)
+            },
+        )
         .await?;
         let id = conversation.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
         let encoded_schema = serde_json::to_string(&schema)?;
         let child = self.binary.spawn(|command| {
             command
-                .current_dir(cwd)
+                .current_dir(directory.path())
                 .args([
                     "-p",
                     "--safe-mode",
@@ -593,13 +562,13 @@ impl ClaudeTransport {
                 .stderr(Stdio::piped());
             Ok(())
         });
-        let mut child = match child {
-            Ok(child) => child,
-            Err(error) => {
-                crate::backends::cli::remove_file(system_file, directory.clone());
-                return Err(error);
-            }
-        };
+        let child = child?;
+        let mut child = crate::backends::cli::WorkerProcess::new(
+            child,
+            directory,
+            self.cleanup.clone(),
+            cleanup,
+        );
         let stdin = child
             .stdin
             .take()
@@ -614,7 +583,6 @@ impl ClaudeTransport {
             .ok_or_else(|| Error::ClaudeCode("stderr unavailable".into()))?;
         let diagnostics = crate::backends::cli::StderrDiagnostics::spawn(stderr, BACKEND);
         Ok(Worker {
-            directory,
             child,
             stdin,
             lines: BufReader::new(stdout).lines(),
@@ -622,9 +590,7 @@ impl ClaudeTransport {
             signature,
             diagnostics,
             reference_history: None,
-            last_input_tokens: 0,
             resolved_model: None,
-            system_file,
         })
     }
 }
@@ -635,7 +601,7 @@ struct EventCollection<'a> {
     sent_input: &'a str,
     schema: &'a Value,
     conversation: Option<&'a str>,
-    hooks: Option<&'a dyn crate::SessionEvents>,
+    hooks: &'a mut dyn crate::SessionEvents,
 }
 impl ClaudeTransport {
     async fn collect_events<T: DeserializeOwned>(
@@ -653,9 +619,7 @@ impl ClaudeTransport {
         let id = worker.conversation_id.clone();
 
         // Reserve/persist identity and in_flight before writing any input.
-        if let Some(hooks) = hooks {
-            hooks.initialized(&id).await?;
-        }
+        hooks.initialized(&id).await?;
         send_input(&mut worker.stdin, sent_input).await?;
         while let Some(line) = worker.lines.next_line().await? {
             let mut event: Value = serde_json::from_str(&line)
@@ -754,9 +718,6 @@ impl ClaudeTransport {
                                 .and_then(Value::as_u64)
                                 .map(|_| usage.input_tokens)
                         });
-                    if let Some(tokens) = physical_usage {
-                        worker.last_input_tokens = tokens;
-                    }
                     return Ok((
                         T::deserialize(value)?,
                         usage,

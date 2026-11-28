@@ -21,6 +21,12 @@ enum ReplayClient {
     ClaimLedger(nekos_inference::types::ConfiguredClient<nekos_inference::InferenceClient>),
 }
 impl ReplayClient {
+    fn with_session(&self, lanes: &nekos_inference::SessionLanes) -> Self {
+        match self {
+            Self::Production(c) => Self::Production(c.with_session(lanes)),
+            Self::ClaimLedger(c) => Self::ClaimLedger(c.with_session(lanes)),
+        }
+    }
     async fn audit(
         &self,
         request: &AuditRequest,
@@ -166,11 +172,17 @@ async fn run_all(
             .or_default()
             .push((name, fixture));
     }
-    let results: Vec<nekos::Result<()>> = futures::stream::iter(sessions.into_values())
-        .map(|attempts| async move {
+    let results: Vec<nekos::Result<()>> = futures::stream::iter(sessions.into_iter())
+        .map(|(id, attempts)| async move {
+            let lanes = client
+                .runtime()
+                .expect("prepared transport")
+                .open_session(&id)?;
+            let client = client.with_session(&lanes);
             for (name, fixture) in attempts {
-                run_attempt(client, prompts, &name, fixture, out).await?;
+                run_attempt(&client, prompts, &name, fixture, out).await?;
             }
+            lanes.close().await;
             Ok(())
         })
         .buffer_unordered(parallel)

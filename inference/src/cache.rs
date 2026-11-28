@@ -40,7 +40,9 @@ pub(crate) async fn prepare<'a>(
         instructions: &task.instructions,
         fixed: &context.fixed,
     });
-    let lock = crate::shared_locks().get(&authority.session_id, &key).await;
+    let lock = crate::prefix_cache_locks()
+        .get(&authority.session_id, &key)
+        .await;
     let _guard = lock.lock().await;
     if let Some(mut saved) = store.backend_prefix_cache(&key).await? {
         let expiry = OffsetDateTime::parse(&saved.expires_at, &Rfc3339)

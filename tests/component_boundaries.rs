@@ -51,7 +51,7 @@ impl Backend for ProbeBackend {
         _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _context: &'a LogicalContext,
         _handle: Option<&'a str>,
-        _events: &'a dyn SessionEvents,
+        _events: &'a mut dyn SessionEvents,
         _delivery: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async {

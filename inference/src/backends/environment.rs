@@ -2,7 +2,7 @@
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::process::Command;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -160,7 +160,7 @@ impl CliEnvironment {
         }));
         Ok(PreparedEnvironment {
             settings: checked,
-            observed_binary: Arc::new(Mutex::new(rev)),
+            version: Arc::new(super::version::VersionProbeCache::new(rev)),
             binary,
             backend: backend_name,
             profile_identity: state.identity,
@@ -174,7 +174,7 @@ impl CliEnvironment {
 pub struct PreparedEnvironment {
     settings: CliEnvironment,
     binary: PathBuf,
-    observed_binary: Arc<Mutex<BinaryRevision>>,
+    pub(super) version: Arc<super::version::VersionProbeCache>,
     backend: String,
     profile_identity: String,
     identity: String,
@@ -628,6 +628,14 @@ impl PreparedEnvironment {
         Ok(guards)
     }
 
+    /// Pin the authenticated working root while creating a new private worker directory.
+    pub(super) fn create_worker_directory(&self) -> std::io::Result<super::cli::WorkerDirectory> {
+        let _guards = self
+            .ensure_managed_subdir(&self.cwd)
+            .map_err(std::io::Error::other)?;
+        super::cli::WorkerDirectory::create(&self.cwd)
+    }
+
     pub(super) fn write_managed_file(&self, file: &Path, content: &[u8]) -> std::io::Result<()> {
         use std::io::Write;
         let parent = file
@@ -670,6 +678,9 @@ impl PreparedEnvironment {
             lock,
         })
     }
+    pub(super) fn backend_name(&self) -> &str {
+        &self.backend
+    }
     pub fn check_identity(&self) -> Result<()> {
         let authentication = self.settings.profile_dir.join("authentication");
         let _lock = authentication_lock(&authentication, false)?;
@@ -691,20 +702,6 @@ impl PreparedEnvironment {
                 return None;
             }
         };
-        let mut observed = self
-            .observed_binary
-            .lock()
-            .expect("binary revision lock poisoned");
-        if *observed != current {
-            tracing::warn!(
-                backend = %self.backend,
-                binary = %self.binary.display(),
-                previous_target = %observed.target.display(),
-                current_target = %current.target.display(),
-                "external CLI binary changed on disk; continuing without restart and refreshing version probe"
-            );
-            *observed = current.clone();
-        }
         Some(current)
     }
 
@@ -756,7 +753,6 @@ impl PreparedEnvironment {
         let authentication = self.settings.profile_dir.join("authentication");
         let _lock = authentication_lock(&authentication, false)?;
         self.validate_identity_under_authentication_lock(false)?;
-        let _ = self.observe_binary_revision();
         let mut command = self.build_command_inner()?;
         configure(&mut command)?;
         let cwd = command.as_std().get_current_dir().ok_or_else(|| {

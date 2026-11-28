@@ -202,3 +202,34 @@ mod client_override_tests {
         assert_eq!(model, "next-model");
     }
 }
+
+/// Frozen fixtures may interleave lanes of the same session. Keep their explicit
+/// owner alive across calls, then drain every process before exiting the probe.
+#[derive(Default)]
+pub struct ReplaySessions(std::collections::BTreeMap<String, nekos_inference::SessionLanes>);
+
+impl ReplaySessions {
+    pub fn bind(
+        &mut self,
+        client: &nekos_inference::types::ConfiguredClient<nekos_inference::InferenceClient>,
+        id: &str,
+    ) -> nekos::Result<nekos_inference::types::ConfiguredClient<nekos_inference::InferenceClient>>
+    {
+        use nekos_inference::types::StructuredClient;
+        let session = match self.0.entry(id.to_owned()) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
+                client
+                    .runtime()
+                    .expect("configured inference client")
+                    .open_session(id)?,
+            ),
+        };
+        Ok(client.with_session(session))
+    }
+    pub async fn close(self) {
+        for session in self.0.into_values() {
+            session.close().await;
+        }
+    }
+}

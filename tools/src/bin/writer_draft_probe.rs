@@ -247,16 +247,23 @@ async fn main() -> nekos::Result<()> {
         }
         fixture_settings.push((instructions, context.session.player_character));
     }
+    let mut sessions = nekos_tools::ReplaySessions::default();
     let mut pending = FuturesUnordered::new();
     for (out, logical, fixture_index) in pending_inputs {
         let (instructions, player) = &fixture_settings[fixture_index];
         let writer = writer
             .as_ref()
             .expect("calls are queued only with a writer");
+        let id = &logical
+            .authority
+            .as_ref()
+            .expect("writer authority")
+            .session_id;
+        let writer = sessions.bind(writer, id)?;
         pending.push(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),
-                    nekos::components::writing::client::write_context(writer, instructions,
+                    nekos::components::writing::client::write_context(&writer, instructions,
 &logical,
 nekos::components::writing::client::WriterOptions { thinking_enabled: thinking }),
                 )
@@ -279,5 +286,6 @@ nekos::components::writing::client::WriterOptions { thinking_enabled: thinking }
         println!("{} ok={}", out.display(), record["ok"]);
         std::fs::write(&out, serde_json::to_string_pretty(&record)?)?;
     }
+    sessions.close().await;
     Ok(())
 }

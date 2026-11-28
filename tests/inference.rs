@@ -51,7 +51,7 @@ impl Backend for Fake {
         r: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         c: &'a LogicalContext,
         h: Option<&'a str>,
-        events: &'a dyn SessionEvents,
+        events: &'a mut dyn SessionEvents,
         delivery: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
@@ -190,6 +190,7 @@ async fn delayed_cleanup_preserves_the_newer_invocation() {
         }),
         Storage::open_in_memory().await.unwrap(),
     );
+    let rt = rt.with_session(&rt.open_session("delayed-cleanup").unwrap());
     let old_context = context("delayed-cleanup", "audit", "old");
     let next_context = context("delayed-cleanup", "audit", "next");
     let first = rt.execute(request(), &old_context);
@@ -304,6 +305,7 @@ async fn cancelled_call_discards_durable_handle_and_rebuilds() {
     let dir = tempfile::tempdir().unwrap();
     let store = Storage::open(dir.path().join("db")).await.unwrap();
     let (rt, calls) = runtime("codex-app-server", store.clone());
+    let rt = rt.with_session(&rt.open_session("one").unwrap());
     let mut c = context("one", "audit", "a");
     c.input = "cancel".into();
     // Cancel only after the backend has persisted its handle and accepted the call.
@@ -394,6 +396,9 @@ async fn same_scope_serializes_and_distinct_lanes_overlap_across_managers() {
         let store = Storage::open(dir.path().join("db")).await.unwrap();
         let first_runtime = Runtime::new(backend.clone(), store.clone());
         let second_runtime = Runtime::new(backend, store);
+        let lanes = first_runtime.open_session("one").unwrap();
+        let first_runtime = first_runtime.with_session(&lanes);
+        let second_runtime = second_runtime.with_session(&lanes);
         let first_context = context("one", "audit", "a");
         let second_context = context("one", if same { "audit" } else { "persona" }, "a");
         let request = request();
@@ -563,7 +568,7 @@ impl Backend for CacheBackend {
         _r: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         c: &'a LogicalContext,
         _h: Option<&'a str>,
-        _e: &'a dyn SessionEvents,
+        _e: &'a mut dyn SessionEvents,
         delivery: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
@@ -642,6 +647,7 @@ async fn concurrent_schemas_share_one_remote_prefix_creation() {
         ..Default::default()
     });
     let rt = Runtime::new(backend.clone(), Storage::open_in_memory().await.unwrap());
+    let rt = rt.with_session(&rt.open_session("cache-race").unwrap());
     let mut ctx = context("cache-race", "writer", "a");
     ctx.kind = ContextKind::History;
     ctx.fixed.push(ModelContent::user_text("fixed"));
@@ -749,7 +755,7 @@ async fn attempt_cancellation_discards_completed_sibling_lanes() {
     drop(nekos_inference::SessionReuseCleanupGuard::new(
         vec![rt],
         "a".into(),
-        s.own_session("one").unwrap(),
+        &nekos_inference::SessionLanes::new(s.own_session("one").unwrap()).unwrap(),
     ));
     tokio::time::timeout(std::time::Duration::from_secs(1), async {
         loop {
@@ -887,7 +893,7 @@ async fn attempt_finish_commits_or_discards_sessions_before_returning() {
         nekos_inference::SessionReuseCleanupGuard::new(
             vec![runtime],
             "a".into(),
-            storage.own_session("one").unwrap(),
+            &nekos_inference::SessionLanes::new(storage.own_session("one").unwrap()).unwrap(),
         )
         .finish(completion)
         .await;
@@ -934,7 +940,7 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
     nekos_inference::SessionReuseCleanupGuard::new(
         vec![runtime.clone()],
         "opt-1".into(),
-        storage.own_session("one").unwrap(),
+        &nekos_inference::SessionLanes::new(storage.own_session("one").unwrap()).unwrap(),
     )
     .finish(AttemptCompletion::ReadOnlyCompleted)
     .await;
@@ -964,7 +970,7 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
     nekos_inference::SessionReuseCleanupGuard::new(
         vec![runtime.clone()],
         "opt-2".into(),
-        storage.own_session("one").unwrap(),
+        &nekos_inference::SessionLanes::new(storage.own_session("one").unwrap()).unwrap(),
     )
     .finish(AttemptCompletion::Aborted)
     .await;
@@ -997,7 +1003,7 @@ async fn cancelling_attempt_finish_keeps_cleanup_armed() {
     let guard = nekos_inference::SessionReuseCleanupGuard::new(
         vec![runtime],
         "a".into(),
-        storage.own_session("one").unwrap(),
+        &nekos_inference::SessionLanes::new(storage.own_session("one").unwrap()).unwrap(),
     );
     let task = tokio::spawn(guard.finish(AttemptCompletion::Aborted));
     tokio::time::timeout(
@@ -1081,7 +1087,7 @@ impl Backend for ForkBackend {
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _: &'a LogicalContext,
         _: Option<&'a str>,
-        _: &'a dyn SessionEvents,
+        _: &'a mut dyn SessionEvents,
         _: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async { unreachable!("ephemeral fork path should bypass generate") })
@@ -1091,7 +1097,7 @@ impl Backend for ForkBackend {
         request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         handle: Option<&'a str>,
         delta_text: &'a str,
-        events: &'a dyn SessionEvents,
+        events: &'a mut dyn SessionEvents,
     ) -> BackendFuture<'a, ModelOutput<Value, String>> {
         let schema_key = request.request().schema.to_string();
         Box::pin(async move {
@@ -1391,7 +1397,7 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
             _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
             _: &'a LogicalContext,
             _: Option<&'a str>,
-            _: &'a dyn SessionEvents,
+            _: &'a mut dyn SessionEvents,
             _: &'a nekos_inference::Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             Box::pin(async { unreachable!("ephemeral fork path should bypass generate") })
@@ -1401,7 +1407,7 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
             _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
             handle: Option<&'a str>,
             delta_text: &'a str,
-            events: &'a dyn SessionEvents,
+            events: &'a mut dyn SessionEvents,
         ) -> BackendFuture<'a, ModelOutput<Value, String>> {
             Box::pin(async move {
                 let id = match handle {
@@ -1586,7 +1592,7 @@ impl Backend for HistoryPrewarmBackend {
         &'a self,
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _: &'a LogicalContext,
-        events: &'a dyn SessionEvents,
+        events: &'a mut dyn SessionEvents,
         delivery: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
@@ -1623,7 +1629,7 @@ impl Backend for HistoryPrewarmBackend {
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         context: &'a LogicalContext,
         handle: Option<&'a str>,
-        _: &'a dyn SessionEvents,
+        _: &'a mut dyn SessionEvents,
         _: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
@@ -1846,14 +1852,13 @@ async fn foreground_forks_can_finish_out_of_order_and_drain_cancelled_rpc() {
         .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
         .await
         .unwrap();
-    let owner = Arc::new(
-        nekos_storage::ForegroundOwner::claim(store.own_session(&session.id).unwrap()).unwrap(),
-    );
+    let owner =
+        nekos_inference::SessionLanes::new(store.own_session(&session.id).unwrap()).unwrap();
     let tracker = tokio_util::task::TaskTracker::new();
     let rt = Runtime::new(backend.clone(), store);
     let context = fork_context(&session.id);
     let group = rt
-        .fork_group(request(), context.clone(), owner, &tracker)
+        .fork_group(request(), context.clone(), &owner, &tracker)
         .unwrap();
     let bypass = rt.execute(request(), &context).await;
     assert!(matches!(bypass, Err(InferenceError::Storage(nekos_storage::Error::SessionBusy(_)))));
@@ -1883,12 +1888,18 @@ async fn foreground_forks_can_finish_out_of_order_and_drain_cancelled_rpc() {
 async fn foreground_rebuilds_a_missing_parent_once_and_retires_an_uncertain_parent() {
     let backend = Arc::new(ForkBackend::default());
     let store = Storage::open_in_memory().await.unwrap();
-    let session = store.create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![]).await.unwrap();
-    let owner = Arc::new(nekos_storage::ForegroundOwner::claim(store.own_session(&session.id).unwrap()).unwrap());
+    let session = store
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+        .await
+        .unwrap();
+    let owner =
+        nekos_inference::SessionLanes::new(store.own_session(&session.id).unwrap()).unwrap();
     let tracker = tokio_util::task::TaskTracker::new();
     let rt = Runtime::new(backend.clone(), store.clone());
     let ctx = fork_context(&session.id);
-    let group = rt.fork_group(request(), ctx.clone(), owner, &tracker).unwrap();
+    let group = rt
+        .fork_group(request(), ctx.clone(), &owner, &tracker)
+        .unwrap();
     group.warm().await.unwrap();
     backend.reject_first_base.store(true, Ordering::SeqCst);
     let (left, right) = tokio::join!(group.execute(&rt, request(), &ctx), group.execute(&rt, request(), &ctx));
@@ -1913,6 +1924,7 @@ async fn base_advance_waits_for_fork_ack_but_overlaps_child_generation() {
     let mut advanced = context.clone();
     advanced.history.push(ModelContent::user_text("next"));
     let rt = Runtime::new(backend.clone(), Storage::open_in_memory().await.unwrap());
+    let rt = rt.with_session(&rt.open_session("fork-order").unwrap());
     backend.block_fork.store(true, Ordering::SeqCst);
     backend.block_generate.store(true, Ordering::SeqCst);
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -1943,6 +1955,7 @@ async fn cancelled_base_sync_retires_handle_before_next_owner() {
         let backend = Arc::new(ForkBackend::default());
         let storage = Storage::open_in_memory().await.unwrap();
         let rt = Runtime::new(backend.clone(), storage.clone());
+        let rt = rt.with_session(&rt.open_session("cancel-base").unwrap());
         let mut context = fork_context("cancel-base");
         if !cold {
             rt.execute(request(), &context).await.unwrap();
@@ -2035,6 +2048,7 @@ async fn queued_base_prewarm_rechecks_head_after_fork_releases_lease() {
         .unwrap();
     let backend = Arc::new(ForkBackend::default());
     let rt = Runtime::new(backend.clone(), storage.clone());
+    let rt = rt.with_session(&rt.open_session(&session.id).unwrap());
     let ctx = fork_context(&session.id);
     let cancelled = tokio_util::sync::CancellationToken::new();
     backend.block_fork.store(true, Ordering::SeqCst);
@@ -2111,7 +2125,7 @@ impl Backend for ContextLimitBackend {
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _: &'a LogicalContext,
         handle: Option<&'a str>,
-        events: &'a dyn SessionEvents,
+        events: &'a mut dyn SessionEvents,
         _: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
@@ -2302,7 +2316,7 @@ impl Backend for ContextForkBackend {
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _: &'a LogicalContext,
         _: Option<&'a str>,
-        _: &'a dyn SessionEvents,
+        _: &'a mut dyn SessionEvents,
         _: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async { unreachable!("ephemeral fork path should bypass generate") })
@@ -2312,7 +2326,7 @@ impl Backend for ContextForkBackend {
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         handle: Option<&'a str>,
         delta_text: &'a str,
-        events: &'a dyn SessionEvents,
+        events: &'a mut dyn SessionEvents,
     ) -> BackendFuture<'a, ModelOutput<Value, String>> {
         Box::pin(async move {
             let id = if let Some(existing) = handle {
