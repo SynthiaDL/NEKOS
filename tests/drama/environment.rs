@@ -8,28 +8,24 @@ use serde_json::json;
 #[test]
 fn environment_gate_verdict_wire_validation_enforces_invariants() {
     let entry: EnvironmentGateVerdict = serde_json::from_value(json!({
-        "trigger_kind": "entry",
-        "stage_context": "清晨开店迎客，店内尚未有客人。"
+        "trigger_kind": "entry"
     }))
     .unwrap();
     assert_eq!(entry.trigger_kind, EnvironmentTriggerKind::Entry);
-    assert!(entry.stage_context.is_some());
 
     let none: EnvironmentGateVerdict = serde_json::from_value(json!({
-        "trigger_kind": "none",
-        "stage_context": null
+        "trigger_kind": "none"
     }))
     .unwrap();
     assert_eq!(none.trigger_kind, EnvironmentTriggerKind::None);
-    assert!(none.stage_context.is_none());
 
-    // Invalid combinations and unknown fields are rejected.
+    // Invalid trigger kinds and legacy/unknown fields are rejected.
     for bad in [
-        json!({"trigger_kind": "entry", "stage_context": null}),
-        json!({"trigger_kind": "mid_scene", "stage_context": "   "}),
-        json!({"trigger_kind": "none", "stage_context": "unexpected"}),
-        json!({"trigger_kind": "entry", "stage_context": "ok", "prohibition_reason": null}),
-        json!({"trigger_kind": "entry", "stage_context": "ok", "extra": 1}),
+        json!({"trigger_kind": "unknown"}),
+        json!({"trigger_kind": "entry", "stage_context": "清晨开店迎客"}),
+        json!({"trigger_kind": "none", "stage_context": null}),
+        json!({"trigger_kind": "entry", "prohibition_reason": null}),
+        json!({"trigger_kind": "entry", "extra": 1}),
     ] {
         assert!(
             serde_json::from_value::<EnvironmentGateVerdict>(bad.clone()).is_err(),

@@ -88,7 +88,6 @@ pub(crate) struct ComedyTask {
 }
 #[derive(Clone, Serialize)]
 pub(crate) struct ReactiveComedyTask {
-    pub hook_summary: String,
     pub required_actors: Vec<String>,
     pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
@@ -108,7 +107,6 @@ pub(crate) struct ComedyEscalationTask {
 pub(crate) struct EnvironmentDesignTask {
     trigger_kind: crate::components::planning::drama::events::EnvironmentTriggerKind,
     departure_tier: crate::components::planning::drama::events::EnvironmentTier,
-    stage_context: String,
     recent_realized_environments:
         Vec<crate::components::planning::drama::events::RealizedEnvironment>,
 }
@@ -439,15 +437,12 @@ fn prepare_opening_plan(
             }))
         }
         Some(super::drama::CreativeTarget::ReactiveComedy {
-            hook_summary,
             required_actors,
             pending_requests,
         }) => {
-            state.creative.opening_trace =
-                Some(json!({"phase":"reactive_comedy","hook_summary":hook_summary}));
+            state.creative.opening_trace = Some(json!({"phase":"reactive_comedy"}));
             Ok(Some(OpeningPlan::ReactiveComedy {
                 task: ReactiveComedyTask {
-                    hook_summary: hook_summary.clone(),
                     required_actors: required_actors.clone(),
                     pending_requests: pending_requests.clone(),
                 },
@@ -497,19 +492,16 @@ fn prepare_opening_plan(
         Some(super::drama::CreativeTarget::Environment {
             trigger_kind,
             departure_tier,
-            stage_context,
         }) => {
             state.creative.opening_trace = Some(json!({
                 "phase": "environment_design",
                 "trigger_kind": trigger_kind,
                 "departure_tier": departure_tier,
-                "stage_context": stage_context,
             }));
             Ok(Some(OpeningPlan::EnvironmentDesign {
                 task: EnvironmentDesignTask {
                     trigger_kind: *trigger_kind,
                     departure_tier: *departure_tier,
-                    stage_context: stage_context.clone(),
                     recent_realized_environments: state
                         .creative
                         .recent_realized_environments
@@ -1881,7 +1873,6 @@ mod tests {
             (
                 OpeningPlan::ReactiveComedy {
                     task: ReactiveComedyTask {
-                        hook_summary: "hook".into(),
                         required_actors: vec![],
                         pending_requests: vec![],
                     },
@@ -1918,7 +1909,6 @@ mod tests {
                     task: EnvironmentDesignTask {
                         trigger_kind: EnvironmentTriggerKind::MidScene,
                         departure_tier: EnvironmentTier::Everyday,
-                        stage_context: "context".into(),
                         recent_realized_environments: vec![],
                     },
                     foreground,

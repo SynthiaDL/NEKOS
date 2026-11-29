@@ -1832,7 +1832,6 @@ mod tests {
                     } else {
                         ReactiveToneCategory::RoutineNeutral
                     },
-                    hook_summary: (gate_verdict == Some(true)).then(|| "misheard tea order".into()),
                 };
                 // Keep ordinary casting in cooldown so this fixture isolates reactive selection.
                 let (state, decision) = crate::planning_test_support::advance_with_reactive_gate(
@@ -1909,7 +1908,6 @@ mod tests {
         let gate_yes = ReactiveGateVerdict {
             should_trigger: true,
             tone_category: ReactiveToneCategory::Riffable,
-            hook_summary: Some("misheard tea order".into()),
         };
         // Isolate creative priority from ordinary direction installation.
         let mut esc_state = DramaState {

@@ -14,7 +14,6 @@ pub(crate) enum CreativeTarget {
     },
     Payoff(String),
     ReactiveComedy {
-        hook_summary: String,
         required_actors: Vec<String>,
         pending_requests: Vec<super::activity::PendingRequest>,
     },
@@ -24,7 +23,6 @@ pub(crate) enum CreativeTarget {
     Environment {
         trigger_kind: super::events::EnvironmentTriggerKind,
         departure_tier: super::events::EnvironmentTier,
-        stage_context: String,
     },
     WishSurface {
         wish_id: String,
@@ -356,7 +354,6 @@ impl DramaState {
             skip: (!triggered).then(|| "probability_roll".into()),
         });
         triggered.then(|| CreativeTarget::ReactiveComedy {
-            hook_summary: gate.hook_summary.clone().expect("checked"),
             required_actors: assessment.required_actors.clone(),
             pending_requests: assessment.pending_requests.clone(),
         })
@@ -481,7 +478,6 @@ impl DramaState {
         Some(CreativeTarget::Environment {
             trigger_kind: gate.trigger_kind,
             departure_tier,
-            stage_context: gate.stage_context.clone().expect("checked"),
         })
     }
 

@@ -584,7 +584,6 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
     let gate = ReactiveGateVerdict {
         should_trigger: true,
         tone_category: ReactiveToneCategory::Riffable,
-        hook_summary: Some("funny slip".into()),
     };
     let (after_react, ()) = crate::planning_test_support::advance_with_reactive_gate(
         &s_react,

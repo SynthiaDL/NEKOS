@@ -555,7 +555,6 @@ pub enum ReactiveToneCategory {
 pub struct ReactiveGateVerdict {
     pub should_trigger: bool,
     pub tone_category: ReactiveToneCategory,
-    pub hook_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -564,7 +563,6 @@ pub struct ReactiveGateVerdict {
 struct ReactiveGateWire {
     should_trigger: bool,
     tone_category: ReactiveToneCategory,
-    hook_summary: Option<String>,
 }
 
 impl TryFrom<ReactiveGateWire> for ReactiveGateVerdict {
@@ -573,17 +571,9 @@ impl TryFrom<ReactiveGateWire> for ReactiveGateVerdict {
         if w.should_trigger != (w.tone_category == ReactiveToneCategory::Riffable) {
             return Err("reactive_gate should_trigger must match tone_category == riffable".into());
         }
-        if w.should_trigger {
-            if w.hook_summary.as_ref().is_none_or(|s| s.trim().is_empty()) {
-                return Err("reactive_gate trigger requires non-empty hook_summary".into());
-            }
-        } else if w.hook_summary.is_some() {
-            return Err("reactive_gate silence requires null hook_summary".into());
-        }
         Ok(Self {
             should_trigger: w.should_trigger,
             tone_category: w.tone_category,
-            hook_summary: w.hook_summary,
         })
     }
 }
@@ -596,7 +586,6 @@ impl Serialize for ReactiveGateVerdict {
         ReactiveGateWire {
             should_trigger: self.should_trigger,
             tone_category: self.tone_category,
-            hook_summary: self.hook_summary.clone(),
         }
         .serialize(serializer)
     }
@@ -621,55 +610,10 @@ pub enum EnvironmentTier {
     Offbeat,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(try_from = "EnvironmentGateWire")]
-#[schemars(with = "EnvironmentGateWire")]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct EnvironmentGateVerdict {
     pub trigger_kind: EnvironmentTriggerKind,
-    pub stage_context: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "EnvironmentGateVerdict")]
-struct EnvironmentGateWire {
-    trigger_kind: EnvironmentTriggerKind,
-    stage_context: Option<String>,
-}
-
-impl TryFrom<EnvironmentGateWire> for EnvironmentGateVerdict {
-    type Error = String;
-    fn try_from(w: EnvironmentGateWire) -> std::result::Result<Self, String> {
-        match w.trigger_kind {
-            EnvironmentTriggerKind::None => {
-                if w.stage_context.is_some() {
-                    return Err("environment_gate none requires null stage_context".into());
-                }
-            }
-            EnvironmentTriggerKind::Entry | EnvironmentTriggerKind::MidScene => {
-                if w.stage_context.as_ref().is_none_or(|s| s.trim().is_empty()) {
-                    return Err("environment_gate trigger requires non-empty stage_context".into());
-                }
-            }
-        }
-        Ok(Self {
-            trigger_kind: w.trigger_kind,
-            stage_context: w.stage_context,
-        })
-    }
-}
-
-impl Serialize for EnvironmentGateVerdict {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        EnvironmentGateWire {
-            trigger_kind: self.trigger_kind,
-            stage_context: self.stage_context.clone(),
-        }
-        .serialize(serializer)
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -2027,27 +1971,24 @@ mod wire_tests {
     fn reactive_gate_verdict_enforces_tone_and_hook_invariants() {
         let valid_trigger = json!({
             "should_trigger": true,
-            "tone_category": "riffable",
-            "hook_summary": "misheard order"
+            "tone_category": "riffable"
         });
         let verdict: ReactiveGateVerdict = serde_json::from_value(valid_trigger).unwrap();
         assert!(verdict.should_trigger);
         assert_eq!(verdict.tone_category, ReactiveToneCategory::Riffable);
-        assert_eq!(verdict.hook_summary.as_deref(), Some("misheard order"));
 
         let valid_block = json!({
             "should_trigger": false,
-            "tone_category": "romantic_intimacy",
-            "hook_summary": null
+            "tone_category": "romantic_intimacy"
         });
         assert!(serde_json::from_value::<ReactiveGateVerdict>(valid_block).is_ok());
 
         for invalid in [
-            json!({"should_trigger": true, "tone_category": "quiet_comfort", "hook_summary": "x"}),
-            json!({"should_trigger": true, "tone_category": "riffable", "hook_summary": "  "}),
-            json!({"should_trigger": false, "tone_category": "riffable", "hook_summary": null}),
-            json!({"should_trigger": false, "tone_category": "routine_neutral", "hook_summary": "x"}),
-            json!({"should_trigger": false, "tone_category": "routine_neutral", "hook_summary": null, "prohibition_reason": "extra"}),
+            json!({"should_trigger": true, "tone_category": "quiet_comfort"}),
+            json!({"should_trigger": false, "tone_category": "riffable"}),
+            json!({"should_trigger": true, "tone_category": "riffable", "hook_summary": "legacy"}),
+            json!({"should_trigger": false, "tone_category": "routine_neutral", "hook_summary": null}),
+            json!({"should_trigger": false, "tone_category": "routine_neutral", "prohibition_reason": "extra"}),
         ] {
             assert!(
                 serde_json::from_value::<ReactiveGateVerdict>(invalid).is_err(),

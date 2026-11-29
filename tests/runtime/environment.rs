@@ -68,17 +68,9 @@ impl StructuredClient for EnvGateClient {
             } else {
                 self.trigger_kind
             };
-            let verdict = if kind == "none" {
-                json!({
-                    "trigger_kind": "none",
-                    "stage_context": null
-                })
-            } else {
-                json!({
-                    "trigger_kind": kind,
-                    "stage_context": "清晨开店迎客，店内尚未有客人。"
-                })
-            };
+            let verdict = json!({
+                "trigger_kind": kind
+            });
             Ok(output(verdict))
         })
     }

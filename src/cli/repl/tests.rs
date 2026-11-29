@@ -1582,8 +1582,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
         "skip": "environment intervention takes priority",
         "environment": {
             "gate": {
-                "trigger_kind": "entry",
-                "stage_context": "清晨开店迎客"
+                "trigger_kind": "entry"
             },
             "triggered": true,
             "departure_tier": "offbeat"
@@ -1646,7 +1645,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             backend: "antigravity".into(),
             model: "gemini-4-argon-low".into(),
             input: Some("{}".into()),
-            output: r#"{"trigger_kind":"entry","stage_context":"清晨开店"}"#.into(),
+            output: r#"{"trigger_kind":"entry"}"#.into(),
             usage: Usage::ZERO,
             duration_ms: 10,
             request_attempts: 1,

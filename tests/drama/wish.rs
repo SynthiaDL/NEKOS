@@ -833,7 +833,6 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
             None,
             Some(EnvironmentGateVerdict {
                 trigger_kind: EnvironmentTriggerKind::Entry,
-                stage_context: Some("进店".into()),
             }),
             wish_gate.clone(),
         ),
@@ -862,7 +861,6 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
             Some(ReactiveGateVerdict {
                 should_trigger: true,
                 tone_category: ReactiveToneCategory::Riffable,
-                hook_summary: Some("可吐槽".into()),
             }),
             None,
             wish_gate.clone(),

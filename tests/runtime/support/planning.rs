@@ -117,8 +117,7 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             if r.name == "drama_reactive_gate" {
                 return Ok(output(serde_json::json!({
                     "should_trigger": true,
-                    "tone_category": "riffable",
-                    "hook_summary": "misheard order"
+                    "tone_category": "riffable"
                 })));
             }
             if matches!(r.name.as_str(), "drama_persona" | "drama_characterizations") {
