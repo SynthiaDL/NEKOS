@@ -502,10 +502,8 @@ pub struct HookView<'a> {
 struct HookProposalView<'a> {
     detail: &'a str,
     existing_evidence: &'a Option<crate::components::planning::drama::events::Citation>,
-    future_direction: Option<&'a str>,
+    trigger_window: Option<&'a str>,
     earliest_time: &'a Option<String>,
-    required_conditions: &'a [String],
-    invalidating_conditions: &'a [String],
 }
 pub fn hook_projection(
     h: &crate::components::planning::drama::events::Hook,
@@ -522,18 +520,8 @@ pub fn hook_projection(
         proposal: HookProposalView {
             detail: &h.proposal.detail,
             existing_evidence: &h.proposal.existing_evidence,
-            future_direction: (!blocked).then_some(h.proposal.future_direction.as_str()),
+            trigger_window: (!blocked).then_some(h.proposal.trigger_window.as_str()),
             earliest_time: &h.proposal.earliest_time,
-            required_conditions: if blocked {
-                &[]
-            } else {
-                &h.proposal.required_conditions
-            },
-            invalidating_conditions: if blocked {
-                &[]
-            } else {
-                &h.proposal.invalidating_conditions
-            },
         },
     }
 }

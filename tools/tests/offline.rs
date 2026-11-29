@@ -420,7 +420,7 @@ fn comedy_count_does_not_change_setup_or_payoff_requests() {
                 wire["committed_turns"] = json!([]);
             }
             DesignerPhase::Payoff => {
-                wire["task"] = json!({"id":"hook","event_id":"event","proposal":{"detail":"detail","existing_evidence":null,"future_direction":"future","earliest_time":null,"required_conditions":[],"invalidating_conditions":[]},"status":"ready","evidence":[],"ready_since":1,"created_turn":1,"reason":"ready"});
+                wire["task"] = json!({"id":"hook","event_id":"event","proposal":{"detail":"detail","existing_evidence":null,"trigger_window":"when ready","earliest_time":null},"status":"ready","evidence":[],"ready_since":1,"created_turn":1});
             }
         }
         let input: nekos_tools::designer::DesignerInput = serde_json::from_value(wire).unwrap();

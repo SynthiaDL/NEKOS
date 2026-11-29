@@ -198,10 +198,8 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
                 proposal: HookCandidate {
                     detail: "细节".into(),
                     existing_evidence: None,
-                    future_direction: "方向".into(),
+                    trigger_window: "合适时机".into(),
                     earliest_time: None,
-                    required_conditions: vec!["条件".into()],
-                    invalidating_conditions: vec![],
                 },
                 status,
                 evidence: vec![],

@@ -145,7 +145,7 @@ fn migration_keeps_consistent_original_backup_and_is_idempotent() {
                 |row| row.get(0)
             )
             .unwrap(),
-        31
+        32
     );
     drop(current);
     apply(&path).unwrap();
@@ -409,10 +409,10 @@ fn version_two_renames_planning_documents_preserving_payloads_and_tombstones() {
                 .exists([])
                 .unwrap()
         );
-        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=31"),[],|r|r.get(0)).unwrap();
+        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=32"),[],|r|r.get(0)).unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&payload).unwrap()["version"],
-            31
+            32
         );
     }
     assert!(db.prepare("SELECT 1 FROM initial_documents WHERE session_id='fork' AND kind='nekos.planning' AND payload_json IS NULL")
@@ -693,7 +693,7 @@ fn current_layout_old_payload_is_audited_then_explicitly_migrated() {
             |r| r.get(0)
         )
         .unwrap(),
-        31
+        32
     );
     assert_eq!(
         db.query_row::<i64, _, _>("SELECT count(*) FROM prepared_results", [], |r| r.get(0))
@@ -816,12 +816,12 @@ fn usage_statistics_are_preserved_and_last_bad_record_rolls_back() {
 #[test]
 fn future_mismatched_null_and_broken_graph_are_rejected() {
     for (version, payload) in [
-        (32, "{}"),
-        (31, "null"),
-        (31, "{\"version\":30,\"background\":{}}"),
+        (33, "{}"),
+        (32, "null"),
+        (32, "{\"version\":31,\"background\":{}}"),
         (
-            31,
-            "{\"version\":31,\"background\":{},\"relationships\":{}}",
+            32,
+            "{\"version\":32,\"background\":{},\"relationships\":{}}",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -1046,7 +1046,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
             |r| r.get(0)
         )
         .unwrap(),
-        31
+        32
     );
     let payload: String = db
         .query_row("SELECT payload_json FROM initial_documents", [], |r| {
@@ -1054,7 +1054,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 31);
+    assert_eq!(value["version"], 32);
     assert_eq!(value["drama"]["creative"]["wishes"], serde_json::json!([]));
     assert_eq!(
         value["drama"]["creative"]["selected_wish"],
@@ -1107,7 +1107,7 @@ fn migrates_planning_v28_to_v29_initializes_hook_backoff() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 31);
+    assert_eq!(value["version"], 32);
     assert_eq!(
         value["drama"]["creative"]["hooks"][0]["payoff_backoff_until_turn"],
         serde_json::Value::Null
@@ -1230,7 +1230,7 @@ fn migrates_planning_v29_to_v30_strips_wish_why_now_and_hook_reason() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 31);
+    assert_eq!(value["version"], 32);
     assert!(value["drama"]["creative"]["hooks"][0].get("reason").is_none());
     assert!(value["drama"]["creative"]["wishes"][0].get("why_now").is_none());
     assert!(value["drama"]["directions"][0]["opening"].get("comic_mechanism").is_none());
@@ -1300,12 +1300,116 @@ fn migrates_planning_v30_to_v31_strips_comic_mechanism() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 31);
+    assert_eq!(value["version"], 32);
     assert!(
         value["drama"]["ended"][0]["direction"]["opening"]
             .get("comic_mechanism")
             .is_none()
     );
+}
+
+#[test]
+fn migrates_planning_v31_to_v32_replaces_hook_condition_fields_with_trigger_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v31.sqlite3");
+    let db = seed_current(&path);
+    let mut v31: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/planning/v31.json")).unwrap();
+    v31["drama"]["creative"]["hooks"] = serde_json::json!([
+        {
+            "id": "hook-req",
+            "event_id": "ev-1",
+            "proposal": {
+                "detail": "茶几上的红黄猫头杯垫",
+                "existing_evidence": {"turn": 1},
+                "future_direction": "椰子拿给枫和桂看",
+                "earliest_time": null,
+                "required_conditions": ["枫与桂走出卧室", "回到二楼客厅"],
+                "invalidating_conditions": ["杯垫已收起"]
+            },
+            "status": "established",
+            "evidence": [{"turn": 1}],
+            "ready_since": null,
+            "payoff_backoff_until_turn": null,
+            "created_turn": 1
+        },
+        {
+            "id": "hook-fallback",
+            "event_id": "ev-2",
+            "proposal": {
+                "detail": "歪了一点的猫耳发箍",
+                "existing_evidence": null,
+                "future_direction": "饭后收拾餐桌时提醒扶正",
+                "earliest_time": null,
+                "required_conditions": [],
+                "invalidating_conditions": []
+            },
+            "status": "established",
+            "evidence": [],
+            "ready_since": null,
+            "payoff_backoff_until_turn": null,
+            "created_turn": 2
+        }
+    ]);
+    v31["drama"]["creative"]["proposal_rejections"] = serde_json::json!([
+        {
+            "turn": 3,
+            "sources": ["audit"],
+            "rejection": {
+                "proposal_ref": "setup:hook-req:turn-3",
+                "scope": "current_proposal",
+                "faulty_premise": "premise",
+                "basis": "basis",
+                "future_impact": null
+            },
+            "original": {
+                "reference": "setup:hook-req:turn-3",
+                "kind": "setup",
+                "owner_id": "hook-req",
+                "content": {
+                    "detail": "被拒伏笔",
+                    "existing_evidence": null,
+                    "future_direction": "原未来方向",
+                    "earliest_time": null,
+                    "required_conditions": ["次日清晨"],
+                    "invalidating_conditions": ["次日取消"]
+                }
+            }
+        }
+    ]);
+    db.execute(
+        "INSERT INTO initial_documents VALUES('s','nekos.planning',31,?1)",
+        [serde_json::to_string(&v31).unwrap()],
+    )
+    .unwrap();
+    drop(db);
+
+    let before = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(before.legacy_records, 1);
+    assert!(before.issues.is_empty(), "{:?}", before.issues);
+    apply(&path).unwrap();
+    let after = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(after.legacy_records, 0);
+    assert!(after.issues.is_empty(), "{:?}", after.issues);
+    let db = Connection::open(&path).unwrap();
+    let payload: String = db
+        .query_row("SELECT payload_json FROM initial_documents", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(value["version"], 32);
+    let hooks = value["drama"]["creative"]["hooks"].as_array().unwrap();
+    assert_eq!(hooks[0]["proposal"]["trigger_window"], "枫与桂走出卧室；回到二楼客厅");
+    assert!(hooks[0]["proposal"].get("future_direction").is_none());
+    assert!(hooks[0]["proposal"].get("required_conditions").is_none());
+    assert!(hooks[0]["proposal"].get("invalidating_conditions").is_none());
+    assert_eq!(hooks[1]["proposal"]["trigger_window"], "饭后收拾餐桌时提醒扶正");
+    let rej_content = &value["drama"]["creative"]["proposal_rejections"][0]["original"]["content"];
+    assert_eq!(rej_content["trigger_window"], "次日清晨");
+    assert!(rej_content.get("future_direction").is_none());
+    assert!(rej_content.get("required_conditions").is_none());
+    assert!(rej_content.get("invalidating_conditions").is_none());
 }
 
 #[test]

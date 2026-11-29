@@ -891,10 +891,8 @@ impl ComedyReview {
 pub struct HookCandidate {
     pub detail: String,
     pub existing_evidence: Option<Citation>,
-    pub future_direction: String,
+    pub trigger_window: String,
     pub earliest_time: Option<String>,
-    pub required_conditions: Vec<String>,
-    pub invalidating_conditions: Vec<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1834,8 +1832,7 @@ impl CreativeState {
                 .filter(|c| {
                     details.insert(c.detail.trim())
                         && !c.detail.trim().is_empty()
-                        && !c.future_direction.trim().is_empty()
-                        && c.required_conditions.iter().all(|s| !s.trim().is_empty())
+                        && !c.trigger_window.trim().is_empty()
                         && c.earliest_time
                             .as_ref()
                             .is_none_or(|t| timestamp(t).is_ok())

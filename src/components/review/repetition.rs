@@ -644,10 +644,8 @@ mod tests {
                     candidate: HookCandidate {
                         detail: "detail".into(),
                         existing_evidence: None,
-                        future_direction: "later".into(),
+                        trigger_window: "later".into(),
                         earliest_time: None,
-                        required_conditions: vec![],
-                        invalidating_conditions: vec![],
                     },
                 },
             },

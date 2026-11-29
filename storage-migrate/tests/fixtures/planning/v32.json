@@ -1,0 +1,55 @@
+{
+  "version": 32,
+  "through_time": null,
+  "observed_through_turn_id": null,
+  "background": {
+    "actors": {},
+    "foreground": []
+  },
+  "drama": {
+    "activity_coupling": null,
+    "activities": {
+      "turns": [],
+      "through": 0
+    },
+    "creative": {
+      "proposal_rejections": [],
+      "events": [],
+      "hooks": [],
+      "setup_attempted": [],
+      "selected_payoff": null,
+      "payoff_opening": null,
+      "opening_trace": null,
+      "selected_comedy_beat": null,
+      "pending_reactive_review": false,
+      "running_gag": null,
+      "ended_running_gags": [],
+      "environment_pressure": 0.0,
+      "environment_cooldown_remaining": 0,
+      "selected_environment": null,
+      "pending_environment_review": null,
+      "recent_realized_environments": [],
+      "wishes": [],
+      "selected_wish": null,
+      "wish_pressure": 0.0,
+      "wish_cooldown_remaining": 0,
+      "last_wish_generation_turn": null
+    },
+    "appearances": [],
+    "appearances_through": 0,
+    "pressure": 0.0,
+    "cooldown_remaining": 0,
+    "directions": [],
+    "decided_at": null,
+    "replaced": [],
+    "ended": [],
+    "last_trace": null
+  },
+  "relationships": {
+    "through": 0,
+    "last_advanced_turn": 0,
+    "groups": {},
+    "choice": null,
+    "trace": null
+  }
+}

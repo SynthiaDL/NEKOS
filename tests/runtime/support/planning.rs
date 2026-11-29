@@ -309,8 +309,7 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
             }
             let value = if input["phase"] == "setups" {
                 serde_json::json!({"events": input["task"].as_array().unwrap().iter().map(|e| serde_json::json!({"event_id":e["id"],"candidates":[{
-                    "detail":"巧克力收好贝壳挂件", "existing_evidence":null, "future_direction":"向大家展示挂件", "earliest_time":null,
-                    "required_conditions":["挂件已收好"], "invalidating_conditions":["挂件丢失"]
+                    "detail":"巧克力收好贝壳挂件", "existing_evidence":null, "trigger_window":"众人闲下来聊起海边纪念品时", "earliest_time":null
                 }]})).collect::<Vec<_>>()})
             } else if input["phase"] == "comedy_escalation" {
                 let decision = self

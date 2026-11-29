@@ -415,11 +415,9 @@ mod tests {
             "task":{
                 "id":"tea-hook", "event_id":"tea-event", "created_turn":1,
                 "status":"ready", "evidence":[{"turn":1}], "ready_since":1,
-                "reason":"红茶糖已在桌上",
                 "proposal":{
                     "detail":"桌上的红茶糖", "existing_evidence":{"turn":1},
-                    "future_direction":"取糖品尝", "earliest_time":null,
-                    "required_conditions":[], "invalidating_conditions":[]
+                    "trigger_window":"众人喝茶歇息时", "earliest_time":null
                 }
             }
         }))

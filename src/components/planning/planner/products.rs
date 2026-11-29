@@ -230,10 +230,8 @@ mod tests {
             proposal: HookCandidate {
                 detail: "established detail".into(),
                 existing_evidence: None,
-                future_direction: "future opportunity".into(),
+                trigger_window: "future opportunity".into(),
                 earliest_time: None,
-                required_conditions: vec![],
-                invalidating_conditions: vec![],
             },
             status: HookStatus::Ready,
             evidence: vec![Citation { turn: 2 }],

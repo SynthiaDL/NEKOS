@@ -1585,7 +1585,7 @@ mod tests {
                 .check_output(json!({"events":[{"event_id":"event","candidates":[]}]}))
                 .is_ok()
         );
-        let prepared = creative.prepare_setups(checked::<HookProposals>(json!({"events":[{"event_id":"event","candidates":[{"detail":"a note","existing_evidence":null,"future_direction":"read the note later","earliest_time":null,"required_conditions":[],"invalidating_conditions":[]}]}]}))).unwrap();
+        let prepared = creative.prepare_setups(checked::<HookProposals>(json!({"events":[{"event_id":"event","candidates":[{"detail":"a note","existing_evidence":null,"trigger_window":"later when tidying up","earliest_time":null}]}]}))).unwrap();
         assert!(creative.state.creative.hooks.is_empty());
         let duplicate = PreparedSetups {
             origin: prepared.origin,
@@ -1700,10 +1700,8 @@ mod tests {
             proposal: HookCandidate {
                 detail: "existing detail".into(),
                 existing_evidence: None,
-                future_direction: "future".into(),
+                trigger_window: "when the time comes".into(),
                 earliest_time: None,
-                required_conditions: vec![],
-                invalidating_conditions: vec![],
             },
             status: HookStatus::Ready,
             evidence: vec![],

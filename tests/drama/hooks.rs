@@ -19,10 +19,8 @@ fn hook_candidates(existing: Option<Citation>) -> HookProposals {
             candidates: vec![HookCandidate {
                 detail: "shell".into(),
                 existing_evidence: existing,
-                future_direction: "make a necklace".into(),
+                trigger_window: "later when sorting keepsakes".into(),
                 earliest_time: Some("2026-10-05T10:00:00Z".into()),
-                required_conditions: vec!["shell retained".into()],
-                invalidating_conditions: vec!["shell lost".into()],
             }],
         }],
     }
@@ -46,19 +44,21 @@ fn setup_generation_is_once_per_actual_close_and_does_not_establish_new_details(
 }
 
 #[test]
-fn hook_can_have_no_condition_checklist_and_be_invalidated_by_committed_change() {
+fn hook_can_be_invalidated_by_committed_change_and_rejects_blank_trigger_window() {
     let mut state = CreativeState {
         events: vec![event(EventStatus::Completed)],
         ..Default::default()
     };
     let committed = vec![(1, "ball shell"), (2, "finished playing and went home")];
-    let mut proposals = hook_candidates(Some(citation(1)));
-    proposals.events[0].candidates[0]
-        .required_conditions
-        .clear();
-    proposals.events[0].candidates[0]
-        .invalidating_conditions
-        .clear();
+    let mut blank = hook_candidates(Some(citation(1)));
+    blank.events[0].candidates[0].trigger_window = "   ".into();
+    let mut blank_state = state.clone();
+    blank_state
+        .accept_hooks(&blank, &committed, 5, "seed", 2)
+        .unwrap();
+    assert!(blank_state.hooks.is_empty());
+
+    let proposals = hook_candidates(Some(citation(1)));
     state
         .accept_hooks(&proposals, &committed, 5, "seed", 2)
         .unwrap();

@@ -171,16 +171,13 @@ fn label(key: &str) -> &str {
         "player_dependency" => "玩家依赖",
         "proposal" => "伏笔提案",
         "detail" => "细节",
-        "future_direction" => "未来回收方向",
         "earliest_time" => "最早时间",
-        "required_conditions" => "所需条件",
-        "invalidating_conditions" => "失效条件",
         "existing_evidence" => "已有证据",
         "ready_since" => "可回收起始轮",
         "event_id" => "事件 ID",
         "persona_facets" => "侧面重复度",
         "environment" => "外生环境抽选",
-        "trigger_kind" => "触发时机",
+        "trigger_kind" | "trigger_window" => "触发时机",
         "departure_tier" => "偏离度档位",
         "condition" => "现场实况",
         "sensory_details" => "感官锚点",
@@ -445,7 +442,7 @@ fn hook_line(out: &mut String, h: &Hook) -> Result<()> {
         1,
     );
     field(out, "细节", &h.proposal.detail, 2);
-    field(out, "未来回收方向", &h.proposal.future_direction, 2);
+    field(out, "触发时机", &h.proposal.trigger_window, 2);
     Ok(())
 }
 
@@ -979,8 +976,7 @@ mod tests {
                 "id":"h08", "event_id":"e17", "status":"established", "evidence":[],
                 "ready_since":null, "created_turn":24,
                 "proposal":{"detail":"留在桌上的便签", "existing_evidence":null,
-                    "future_direction":"稍后询问便签的内容", "earliest_time":null,
-                    "required_conditions":[], "invalidating_conditions":[]}
+                    "trigger_window":"稍后回到桌边时", "earliest_time":null}
             }))
             .unwrap(),
         );
@@ -1079,7 +1075,7 @@ mod tests {
             ("d23", "表现规模限制"),
             ("recent", "表现已完成"),
             ("e17", "已经提出请求"),
-            ("h08", "所需条件"),
+            ("h08", "触发时机"),
         ] {
             assert!(detail(&s, id).unwrap().contains(expected));
         }

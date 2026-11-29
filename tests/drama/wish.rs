@@ -761,10 +761,8 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         proposal: HookCandidate {
             detail: "detail".into(),
             existing_evidence: None,
-            future_direction: "dir".into(),
+            trigger_window: "when ready".into(),
             earliest_time: None,
-            required_conditions: vec![],
-            invalidating_conditions: vec![],
         },
         status: HookStatus::Ready,
         evidence: vec![],

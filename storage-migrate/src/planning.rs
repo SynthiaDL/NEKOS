@@ -1079,6 +1079,100 @@ pub(super) fn migrate_v30_to_v31(mut world: Value) -> anyhow::Result<Value> {
     Ok(world)
 }
 
+fn migrate_v31_hook_proposal(proposal: &mut Value) -> anyhow::Result<()> {
+    let obj = proposal
+        .as_object_mut()
+        .ok_or(anyhow::anyhow!("invalid historical Planning hook proposal"))?;
+    let required: Vec<String> = obj
+        .remove("required_conditions")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| {
+            v.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .collect();
+    let future_direction = obj
+        .remove("future_direction")
+        .and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
+        .unwrap_or_default();
+    obj.remove("invalidating_conditions");
+    let trigger_window = if !required.is_empty() {
+        required.join("；")
+    } else if !future_direction.is_empty() {
+        future_direction
+    } else {
+        obj.get("trigger_window")
+            .and_then(Value::as_str)
+            .map_or("", str::trim)
+            .to_owned()
+    };
+    anyhow::ensure!(
+        !trigger_window.is_empty(),
+        "historical Planning hook proposal missing trigger_window source"
+    );
+    obj.insert("trigger_window".into(), json!(trigger_window));
+    Ok(())
+}
+
+pub(super) fn migrate_v31_to_v32(mut world: Value) -> anyhow::Result<Value> {
+    if let Some(drama) = world.get_mut("drama")
+        && !drama.is_null()
+    {
+        let creative = drama
+            .as_object_mut()
+            .and_then(|d| d.get_mut("creative"))
+            .and_then(Value::as_object_mut)
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
+        if let Some(hooks) = creative.get_mut("hooks").and_then(Value::as_array_mut) {
+            for hook in hooks {
+                let proposal = hook
+                    .as_object_mut()
+                    .and_then(|h| h.get_mut("proposal"))
+                    .ok_or(anyhow::anyhow!("invalid historical Planning hook"))?;
+                migrate_v31_hook_proposal(proposal)?;
+            }
+        }
+        if let Some(rejections) = creative
+            .get_mut("proposal_rejections")
+            .and_then(Value::as_array_mut)
+        {
+            for record in rejections {
+                if let Some(orig) = record
+                    .as_object_mut()
+                    .and_then(|r| r.get_mut("original"))
+                    .and_then(Value::as_object_mut)
+                    && orig.get("kind").and_then(Value::as_str) == Some("setup")
+                    && let Some(content) = orig.get_mut("content").filter(|v| !v.is_null())
+                {
+                    migrate_v31_hook_proposal(content)?;
+                }
+            }
+        }
+    }
+    world["version"] = json!(32);
+    Ok(world)
+}
+
+fn validate_current_hook_proposal(proposal: &Value) -> anyhow::Result<()> {
+    let obj = proposal
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("invalid current hook proposal"))?;
+    anyhow::ensure!(
+        obj.get("trigger_window")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+            && obj.get("future_direction").is_none()
+            && obj.get("required_conditions").is_none()
+            && obj.get("invalidating_conditions").is_none(),
+        "legacy hook proposal fields must be migrated to trigger_window"
+    );
+    Ok(())
+}
+
 fn validate_activity(activity: &Value) -> anyhow::Result<()> {
     let object = activity
         .as_object()
@@ -1163,7 +1257,7 @@ pub(super) fn migrate(
     reset: bool,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=31).contains(&version),
+        (16..=32).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1268,7 +1362,10 @@ pub(super) fn migrate(
     if version <= 30 {
         value = migrate_v30_to_v31(value)?;
     }
-    value["version"] = json!(31);
+    if version <= 31 {
+        value = migrate_v31_to_v32(value)?;
+    }
+    value["version"] = json!(32);
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -1369,6 +1466,10 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
                         && hook.get("reason").is_none(),
                     "invalid current hook fields"
                 );
+                let proposal = hook
+                    .get("proposal")
+                    .ok_or_else(|| anyhow::anyhow!("missing current hook proposal"))?;
+                validate_current_hook_proposal(proposal)?;
             }
         }
         for direction in drama["directions"].as_array().unwrap() {
@@ -1407,16 +1508,19 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
         {
             for record in rejections {
                 if let Some(orig) = record.get("original")
-                    && matches!(
-                        orig.get("kind").and_then(Value::as_str),
-                        Some("opening" | "reactive_comedy" | "comedy_escalation")
-                    )
                     && let Some(content) = orig.get("content")
                 {
-                    anyhow::ensure!(
-                        content.get("comic_mechanism").is_none(),
-                        "legacy comic_mechanism must be migrated away"
-                    );
+                    if matches!(
+                        orig.get("kind").and_then(Value::as_str),
+                        Some("opening" | "reactive_comedy" | "comedy_escalation")
+                    ) {
+                        anyhow::ensure!(
+                            content.get("comic_mechanism").is_none(),
+                            "legacy comic_mechanism must be migrated away"
+                        );
+                    } else if orig.get("kind").and_then(Value::as_str) == Some("setup") {
+                        validate_current_hook_proposal(content)?;
+                    }
                 }
             }
         }

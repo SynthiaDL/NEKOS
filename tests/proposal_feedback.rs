@@ -51,10 +51,8 @@ fn fixture() -> DramaState {
         proposal: HookCandidate {
             detail: "配方背面有红豆当年的批准记录".into(),
             existing_evidence: None,
-            future_direction: "用批准记录揭穿红豆对嘉祥的抱怨".into(),
+            trigger_window: "翻到配方背面时".into(),
             earliest_time: None,
-            required_conditions: vec!["翻到背面".into()],
-            invalidating_conditions: vec![],
         },
         status: HookStatus::Ready,
         evidence: vec![Citation { turn: 2 }],
@@ -153,7 +151,7 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
             .unwrap(),
     )
     .unwrap();
-    assert!(view["drama"]["creative"]["hooks"][0]["proposal"]["future_direction"].is_null());
+    assert!(view["drama"]["creative"]["hooks"][0]["proposal"]["trigger_window"].is_null());
     assert!(!writer.contains("红豆如何认错"));
     assert!(writer.contains("clock"));
     assert!(authority.contains("配方背面有红豆当年的批准记录"));
