@@ -257,19 +257,6 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         ready: Some(barrier.clone()),
         ..Default::default()
     };
-    planner.facts.lock().unwrap().events =
-        vec![nekos::components::planning::drama::events::ActualEvent {
-            id: "closed-shell".into(),
-            source_direction: None,
-            actors: vec!["巧克力".into()],
-            cause: "发现贝壳".into(),
-            matter: "收好贝壳".into(),
-            changes: vec!["挂件收好了".into()],
-            unresolved: vec![],
-            player_dependency: None,
-            status: nekos::components::planning::drama::events::EventStatus::Completed,
-            evidence: vec![nekos::components::planning::drama::events::Citation { turn: 3 }],
-        }];
     let strong = Arc::new(AtomicBool::new(true));
     let creator = CreativeClient::default();
     let client = CouplingClient {
@@ -336,7 +323,6 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         }
         assert!(direction.opening.is_none());
     }
-    assert_eq!(state.creative.closed_unattempted().len(), 1);
     assert!(inputs.lock().unwrap()[0].contains("\"strong_coupling\":true"));
     let attempt = storage
         .attempts(&session.id)
@@ -374,14 +360,6 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
             .drama
             .unwrap()
             .strongly_coupled()
-    );
-    assert!(
-        creator
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|c| c["phase"] == "setups")
     );
 }
 

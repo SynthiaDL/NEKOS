@@ -29,7 +29,7 @@ fn active_facet_citations_must_belong_to_the_committed_branch() {
         "background":{"target_time":"2026-01-01T00:00:00Z","foreground":characters,"updates":[],"visible":[]},
         "drama":{"reviews":[],"eligibility":characters.iter().map(|a|serde_json::json!({"actor":a,"available":true,
                 "exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-            "block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"required_actors":[],"activity_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"activities":[],"scenes":[]})).collect::<Vec<_>>()},
+            "block_new_reason":null,"facts":{"hooks":[]},"required_actors":[],"activity_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"activities":[],"scenes":[]})).collect::<Vec<_>>()},
         "appearances":(1..=3).map(|turn|serde_json::json!({"turn":turn,"facets":[]})).collect::<Vec<_>>()
     })).unwrap();
     let original = planner.state().clone();
@@ -79,10 +79,9 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
             })
             .collect(),
     };
-    let mut task = PlanningRequest {
-        task: PlanningTask::Events,
-        committed_turns: vec![2],
-        request: StructuredRequest {
+    let mut task = PlanningRequest::new(
+        PlanningTask::Events,
+        StructuredRequest {
             logical_context: None,
             name: "renamed_persona_replay".into(),
             instructions: "instructions".into(),
@@ -90,7 +89,8 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
             schema: serde_json::json!({}),
             options: CallOptions::default(),
         },
-    };
+        vec![2],
+    );
     task.bind(&context, "attempt", "request").unwrap();
     let authority = task
         .request

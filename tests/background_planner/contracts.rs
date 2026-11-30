@@ -74,11 +74,11 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
 fn obsolete_configuration_versions_and_fields_are_rejected() {
     let source = std::fs::read_to_string("planning.toml").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17] {
+    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17] {
         let path = dir.path().join("planning.toml");
         std::fs::write(
             &path,
-            source.replacen("version = 12", &format!("version = {version}"), 1),
+            source.replacen("version = 13", &format!("version = {version}"), 1),
         )
         .unwrap();
         let error = anyhow::Error::new(
@@ -108,7 +108,7 @@ fn parallel_schemas_omit_redundant_evidence_text() {
     assert!(background.schema["properties"].get("drama").is_none());
     for task in planner.recognition_tasks().unwrap() {
         if task.task == nekos::components::planning::PlanningTask::Events {
-            let output = serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}});
+            let output = serde_json::json!({"reviews":[],"facts":{"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}});
             jsonschema::validate(&task.request.schema, &output).unwrap();
         }
         let properties = task.request.schema["properties"].as_object().unwrap();
@@ -156,6 +156,11 @@ fn parallel_schemas_omit_redundant_evidence_text() {
         }
     }
     let input: serde_json::Value = serde_json::from_str(&background.input.text()).unwrap();
+    assert_eq!(input["protocol"], "background-v17");
+    assert!(input.get("scene").is_none());
+    assert!(input.get("committed_turns").is_none());
+    assert!(input["background"].get("actual_events").is_none());
+    assert!(input["background"].get("paused_events").is_none());
     assert!(input["drama"].get("catalog").is_none());
 }
 
@@ -237,4 +242,69 @@ fn checked_planning_prompts_render_the_session_player_character() {
             fixture.context().session.player_character
         )
     );
+}
+
+#[test]
+fn background_task_binds_configured_history_window_and_ephemeral_base_scope() {
+    use nekos::components::context::{EphemeralBaseScope, HistorySelection, TranscriptTurn};
+    use nekos::components::planning::WorldPlanningSession;
+    use nekos::components::planning::config::{BackgroundContextConfig, CheckedPlanningConfig};
+    use nekos_contracts::persistence::ArchivedTurn;
+    use nekos_inference::ContextKind;
+
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    let config =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let transcript: Vec<_> = (1..=3)
+        .map(|turn| TranscriptTurn {
+            turn: ArchivedTurn {
+                id: format!("t-{turn}"),
+                session_id: "session".into(),
+                parent_turn_id: (turn > 1).then(|| format!("t-{}", turn - 1)),
+                request_id: format!("r-{turn}"),
+                turn_sequence: turn,
+                user_input: format!("u{turn}"),
+                end_time: format!("2026-01-01T00:0{turn}:00Z"),
+            },
+            narrative: format!("turn-{turn} narrative"),
+        })
+        .collect();
+
+    // 1. Default full history + shared base_scope ("background_full")
+    let planner = super::support::planner_with_history(true, transcript.clone());
+    let mut task = planner.background_task().unwrap();
+    assert_eq!(task.committed_turns, vec![1, 2, 3]);
+    task.bind(planner.context(), "att", "req").unwrap();
+    let logical = task.request.logical_context.as_ref().unwrap();
+    assert_eq!(logical.kind, ContextKind::Snapshot);
+    assert_eq!(
+        logical.base_scope.as_deref(),
+        Some("[\"background_full\",\"full\"]")
+    );
+    assert_eq!(logical.history.len(), 3);
+
+    // 2. Sliding recent window + base_scope = none
+    let mut planning = config.planner.clone().unwrap();
+    planning.background = BackgroundContextConfig {
+        history_window: HistorySelection::Recent { turns: 1 },
+        ephemeral_base_scope: EphemeralBaseScope::None,
+    };
+    let checked = CheckedPlanningConfig::new(planning, config.drama_designer.clone()).unwrap();
+    let session = WorldPlanningSession::new(
+        planner.state().clone(),
+        &checked,
+        planner.context().clone(),
+        "continue".into(),
+        "root".into(),
+    )
+    .unwrap();
+    let mut recent = session.background_task().unwrap();
+    assert_eq!(recent.committed_turns, vec![3]);
+    recent.bind(session.context(), "att2", "req2").unwrap();
+    let recent_logical = recent.request.logical_context.as_ref().unwrap();
+    assert_eq!(recent_logical.kind, ContextKind::Snapshot);
+    assert_eq!(recent_logical.base_scope, None);
+    assert_eq!(recent_logical.history.len(), 1);
+    recent.committed_turns = vec![1];
+    assert!(recent.bind(session.context(), "att2", "req2").is_err());
 }

@@ -433,7 +433,7 @@ mod options_world_view_tests {
         drama::{
             Appearance, AppearanceBatch, Direction, DirectionCore, Facet, Selection, Status,
             events::{
-                ActualEvent, Citation, ComedyBeatMode, ComedyOpening, EventStatus, Hook,
+                ComedyBeatMode, ComedyOpening, Hook,
                 HookCandidate, HookStatus, Opening, RunningGag, RunningGagOrigin, RunningGagStatus,
                 SelectedComedyBeat, SelectedPayoff, StandaloneComedyKind,
             },
@@ -511,7 +511,6 @@ mod options_world_view_tests {
 
         drama.creative.hooks.push(Hook {
             id: "SECRET_HOOK_ID".into(),
-            event_id: "evt-1".into(),
             proposal: HookCandidate {
                 detail: "SECRET_HOOK_DETAIL".into(),
                 existing_evidence: None,
@@ -523,6 +522,7 @@ mod options_world_view_tests {
             ready_since: Some(2),
             payoff_backoff_until_turn: None,
             created_turn: 1,
+            created_at: "2026-09-03T08:00:00+09:00".into(),
         });
 
         drama.creative.selected_payoff = Some(SelectedPayoff {
@@ -589,69 +589,6 @@ mod options_world_view_tests {
                 },
             },
         });
-
-        drama.creative.events.extend([
-            ActualEvent {
-                id: "evt-old".into(),
-                source_direction: Some("SECRET_SRC_DIR_OLD".into()),
-                actors: vec!["巧克力".into()],
-                cause: "SECRET_EVENT_CAUSE".into(),
-                matter: "清点早间存货".into(),
-                changes: vec!["SECRET_EVENT_CHANGE".into()],
-                unresolved: vec![],
-                player_dependency: Some("SECRET_PLAYER_DEP".into()),
-                status: EventStatus::Active,
-                evidence: vec![Citation { turn: 1 }],
-            },
-            ActualEvent {
-                id: "evt-new".into(),
-                source_direction: Some("SECRET_SRC_DIR_NEW".into()),
-                actors: vec!["香草".into()],
-                cause: "SECRET_EVENT_CAUSE_2".into(),
-                matter: "询问今天新蛋糕的试吃安排".into(),
-                changes: vec![],
-                unresolved: vec!["等嘉祥决定先试哪种蛋糕".into()],
-                player_dependency: Some("SECRET_PLAYER_DEP_2".into()),
-                status: EventStatus::Waiting,
-                evidence: vec![Citation { turn: 2 }],
-            },
-            ActualEvent {
-                id: "evt-paused-old".into(),
-                source_direction: None,
-                actors: vec!["巧克力".into()],
-                cause: "cause".into(),
-                matter: "旧的搁置打扫".into(),
-                changes: vec![],
-                unresolved: vec![],
-                player_dependency: None,
-                status: EventStatus::Paused,
-                evidence: vec![Citation { turn: 1 }],
-            },
-            ActualEvent {
-                id: "evt-paused-new".into(),
-                source_direction: None,
-                actors: vec!["香草".into()],
-                cause: "cause".into(),
-                matter: "收起订购表单".into(),
-                changes: vec![],
-                unresolved: vec!["待确认草莓粉库存".into()],
-                player_dependency: None,
-                status: EventStatus::Paused,
-                evidence: vec![Citation { turn: 2 }],
-            },
-            ActualEvent {
-                id: "evt-completed".into(),
-                source_direction: None,
-                actors: vec!["巧克力".into()],
-                cause: "cause".into(),
-                matter: "已完成事项".into(),
-                changes: vec![],
-                unresolved: vec![],
-                player_dependency: None,
-                status: EventStatus::Completed,
-                evidence: vec![Citation { turn: 1 }],
-            },
-        ]);
 
         let view = state.options_view();
         let json_value = serde_json::to_value(&view).unwrap();

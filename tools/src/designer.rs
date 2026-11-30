@@ -4,7 +4,6 @@ use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::designer::{
     OpeningConstraints, valid_comedy_opening_indices, valid_payoff_opening_indices,
 };
-use nekos::components::planning::drama::events::ActualEvent;
 use nekos::components::planning::drama::events::ComedyOpenings;
 use nekos::components::planning::drama::events::CreativePlanningConfig;
 use nekos::components::planning::drama::events::CreativeState;
@@ -83,10 +82,9 @@ pub fn designer_request(
         })?
         .into(),
         schema: match &payload.state {
-            PhaseChecked::Setups { events } => HookProposals::schema(
-                &events.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
-                config.candidate_count,
-            )?,
+            PhaseChecked::Setups { target_turns } => {
+                HookProposals::schema(target_turns, config.candidate_count)?
+            }
             PhaseChecked::Comedy { .. } => ComedyOpenings::schema(config.candidate_count)?,
             PhaseChecked::Payoff { .. } => Openings::schema(config.candidate_count)?,
         },
@@ -134,7 +132,7 @@ pub enum PhaseChecked {
         constraints: OpeningConstraints,
     },
     Setups {
-        events: Vec<ActualEvent>,
+        target_turns: Vec<usize>,
     },
 }
 pub trait DesignerPayload {
@@ -150,7 +148,7 @@ impl DesignerPayload for PhaseChecked {
         Ok(match self {
             Self::Comedy { task, .. } => serde_json::to_value(task)?,
             Self::Payoff { hook, .. } => serde_json::to_value(hook)?,
-            Self::Setups { events, .. } => serde_json::to_value(events)?,
+            Self::Setups { target_turns } => serde_json::to_value(target_turns)?,
         })
     }
 }
@@ -219,7 +217,7 @@ pub struct DesignerTurn {
 pub enum DesignerTask {
     Comedy(ComedyTask),
     Payoff(Box<nekos::components::planning::drama::events::Hook>),
-    Setups(Vec<ActualEvent>),
+    Setups(Vec<usize>),
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ComedyTask {
@@ -274,7 +272,7 @@ impl DesignerInput {
                     ComponentError::InvalidModelOutput("missing payoff constraints".into())
                 })?,
             },
-            DesignerTask::Setups(events) => PhaseChecked::Setups { events },
+            DesignerTask::Setups(target_turns) => PhaseChecked::Setups { target_turns },
         };
         Ok(DesignerInput {
             player_character: self.player_character,
@@ -343,7 +341,7 @@ pub fn validate_designer_output(
                 serde_json::json!({"valid_indices": valid_payoff_opening_indices(&result, constraints, candidate_count)?}),
             )
         }
-        PhaseChecked::Setups { events } => {
+        PhaseChecked::Setups { target_turns } => {
             let committed = input
                 .committed_turns
                 .as_ref()
@@ -352,16 +350,21 @@ pub fn validate_designer_output(
                 .map(|t| (t.turn, t.narrative.as_str()))
                 .collect::<Vec<_>>();
             let turn = committed.iter().map(|(turn, _)| *turn).max().unwrap_or(0) + 1;
-            let mut state = CreativeState {
-                events: events.clone(),
-                ..Default::default()
-            };
+            let at = input
+                .reference
+                .get("committed_time")
+                .and_then(|v| v.as_str())
+                .filter(|s| nekos::components::turns::time::timestamp(s).is_ok())
+                .unwrap_or("1970-01-01T00:00:00Z");
+            let mut state = CreativeState::default();
             state.accept_hooks(
                 &raw.decode()?,
+                target_turns,
                 &committed,
                 candidate_count,
                 &serde_json::to_string(input)?,
                 turn,
+                at,
             )?;
             Ok(serde_json::json!({"setup_contract":true,"hooks":state.hooks}))
         }
@@ -374,15 +377,14 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn setup_request_schema_uses_task_ids_only() {
+    fn setup_request_schema_binds_existing_evidence_to_target_turns() {
         let input: DesignerInput = serde_json::from_value(json!({
-            "player_character":"嘉祥", "committed_turns":[],
-            "extra_reference":[{"id":"active-snack-invitation"}],
-            "task":[{
-                "id":"old-outing", "source_direction":null, "actors":["椰子"],
-                "cause":"outing", "matter":"ended", "changes":[], "unresolved":[],
-                "player_dependency":null, "status":"completed", "evidence":[]
-            }]
+            "player_character":"嘉祥",
+            "committed_turns":[
+                {"turn":1, "narrative":"一楼桌角留着一只瓷杯。"},
+                {"turn":2, "narrative":"香草顺手把草莓贴纸塞进口袋。"}
+            ],
+            "task":[2]
         }))
         .unwrap();
         let checked = input.check(DesignerPhase::Setups).unwrap();
@@ -394,17 +396,35 @@ mod tests {
         let request = designer_request(config.event_designer(), &checked).unwrap();
         assert!(
             request
-                .check_output(json!({"events":[{"event_id":"old-outing","candidates":[]}]}))
+                .check_output(json!({"candidates":[{
+                    "detail":"香草口袋里的草莓贴纸",
+                    "existing_evidence":{"turn":2},
+                    "trigger_window":"稍后香草掏口袋时",
+                    "earliest_time":null
+                }]}))
                 .is_ok()
         );
         assert!(
             request
-                .check_output(
-                    json!({"events":[{"event_id":"active-snack-invitation","candidates":[]}]})
-                )
+                .check_output(json!({"candidates":[{
+                    "detail":"桌上刚放好的点心袋",
+                    "existing_evidence":null,
+                    "trigger_window":"稍后路过餐桌时",
+                    "earliest_time":null
+                }]}))
+                .is_ok()
+        );
+        assert!(
+            request
+                .check_output(json!({"candidates":[{
+                    "detail":"旧回合的一楼瓷杯",
+                    "existing_evidence":{"turn":1},
+                    "trigger_window":"稍后回到一楼时",
+                    "earliest_time":null
+                }]}))
                 .is_err()
         );
-        assert!(request.check_output(json!({"events":[]})).is_err());
+        assert!(request.check_output(json!({"candidates":[]})).is_ok());
     }
 
     #[test]
@@ -413,7 +433,7 @@ mod tests {
             "player_character":"嘉祥", "foreground":["香草"],
             "committed_turns":[{"turn":1,"narrative":"桌上留着一盒红茶糖。"}],
             "task":{
-                "id":"tea-hook", "event_id":"tea-event", "created_turn":1,
+                "id":"tea-hook", "created_turn":1, "created_at":"2026-10-19T10:00:00Z",
                 "status":"ready", "evidence":[{"turn":1}], "ready_since":1,
                 "proposal":{
                     "detail":"桌上的红茶糖", "existing_evidence":{"turn":1},

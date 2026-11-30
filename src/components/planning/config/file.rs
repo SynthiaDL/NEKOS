@@ -51,10 +51,17 @@ impl RawRelationships {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawBackgroundContext {
+    history_window: crate::components::context::HistorySelection,
+    ephemeral_base_scope: crate::components::context::EphemeralBaseScope,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawPlanner {
     enabled: bool,
     characters: Vec<String>,
     instructions_files: BTreeMap<PlanningTask, Vec<PathBuf>>,
+    background: RawBackgroundContext,
     input_windows: BTreeMap<PlanningTask, usize>,
 }
 #[derive(Clone, Deserialize)]
@@ -77,9 +84,9 @@ struct RawDrama {
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 12 {
+        if file.version != 13 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v12 is supported",
+                "unsupported planning config version {}; only v13 is supported",
                 file.version
             )));
         }
@@ -219,9 +226,19 @@ fn planner(
         })?;
         loaded.insert(task, instructions(base, files)?);
     }
+    if raw.input_windows.contains_key(&PlanningTask::Background) {
+        return Err(Error::InvalidConfiguration(
+            "planner.input_windows.background is retired; configure planner.background instead"
+                .into(),
+        ));
+    }
     let config = PlanningConfig::from_data(super::PlanningConfigData {
         instructions: loaded,
         characters: raw.characters,
+        background: super::BackgroundContextConfig {
+            history_window: raw.background.history_window,
+            ephemeral_base_scope: raw.background.ephemeral_base_scope,
+        },
         input_windows: raw.input_windows,
         relationships,
     });
@@ -308,6 +325,15 @@ struct RawEnvironment {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawSetups {
+    candidate_count: usize,
+    max_active_hooks: usize,
+    history_window: usize,
+    timeout_seconds: u64,
+    instructions_files: Vec<PathBuf>,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawPayoff {
     candidate_count: usize,
     history_window: usize,
@@ -322,7 +348,7 @@ struct RawDesigner {
     comedy_review_enabled: bool,
     facet_comedy: crate::components::planning::drama::events::FacetComedyConfig,
     comedy: RawCreative,
-    setups: RawCreative,
+    setups: RawSetups,
     payoff: RawPayoff,
     comedy_review: RawComedyStep,
     comedy_revision: RawComedyStep,
@@ -451,6 +477,18 @@ fn wish(
         partner_selection: r.partner_selection.clone(),
     })
 }
+fn setups(
+    base: &Path,
+    r: &RawSetups,
+) -> Result<crate::components::planning::drama::events::SetupsConfig> {
+    Ok(crate::components::planning::drama::events::SetupsConfig {
+        candidate_count: r.candidate_count,
+        max_active_hooks: r.max_active_hooks,
+        history_window: r.history_window,
+        timeout_seconds: r.timeout_seconds,
+        instructions: instructions(base, &r.instructions_files)?,
+    })
+}
 fn payoff(
     base: &Path,
     r: &RawPayoff,
@@ -473,7 +511,7 @@ fn designer(
             comedy_review_enabled: r.comedy_review_enabled,
             facet_comedy: r.facet_comedy.clone(),
             comedy: creative(base, &r.comedy)?,
-            setups: creative(base, &r.setups)?,
+            setups: setups(base, &r.setups)?,
             payoff: payoff(base, &r.payoff)?,
             comedy_review: comedy_step(base, &r.comedy_review)?,
             comedy_revision: comedy_step(base, &r.comedy_revision)?,
@@ -582,8 +620,17 @@ mod tests {
             .resolve(Path::new(env!("CARGO_MANIFEST_DIR")))
             .unwrap();
         let planner = planner.unwrap();
+        assert_eq!(
+            planner.background.history_window,
+            crate::components::context::HistorySelection::Full
+        );
+        assert_eq!(
+            planner.background.ephemeral_base_scope.as_option(),
+            Some("background_full")
+        );
         assert_eq!(planner.input_windows[&PlanningTask::WishGate], 6);
         let drama = drama.unwrap();
+        assert_eq!(drama.event_designer().setups.max_active_hooks, 30);
         assert!(drama.event_designer().wish.enabled);
         assert!(drama.facets().iter().any(|f| f.wish_eligible));
     }

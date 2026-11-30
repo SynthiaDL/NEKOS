@@ -9,10 +9,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub struct CreativeView<'a> {
     pub proposal_rejections: Vec<FeedbackView<'a>>,
-    pub events: Vec<&'a events::ActualEvent>,
     pub hooks: Vec<HookView<'a>>,
-    #[serde(rename = "setup_attempted")]
-    pub setup_attempted_event_ids: &'a [String],
     #[serde(rename = "selected_payoff")]
     pub selected_payoff_hook_id: Option<&'a String>,
     pub payoff_opening: Option<&'a events::Opening>,
@@ -22,18 +19,12 @@ impl<'a> CreativeView<'a> {
         let c = &state.creative;
         Self {
             proposal_rejections: feedback_input(&c.proposal_rejections),
-            events: c
-                .events
-                .iter()
-                .filter(|e| !live_only || e.status.is_open())
-                .collect(),
             hooks: c
                 .hooks
                 .iter()
                 .filter(|h| !live_only || h.status.is_open())
                 .map(|h| hook_projection(h, c.hook_plan_blocked(&h.id)))
                 .collect(),
-            setup_attempted_event_ids: &c.setup_attempted_event_ids,
             selected_payoff_hook_id: c.selected_payoff.as_ref().map(|p| &p.hook_id),
             payoff_opening: c.selected_payoff.as_ref().map(|p| &p.opening),
         }
@@ -138,34 +129,36 @@ mod tests {
                 reason: "archival reason".into(),
             });
         }
-        state.creative.events.push(events::ActualEvent {
-            id: "event".into(),
-            source_direction: Some("referenced".into()),
-            actors: vec!["巧克力".into()],
-            cause: "cause".into(),
-            matter: "matter".into(),
-            changes: vec!["persistent result".into()],
-            unresolved: vec!["promise".into()],
-            player_dependency: None,
-            status: events::EventStatus::Active,
-            evidence: vec![],
+        state.creative.hooks.push(events::Hook {
+            id: "hook-open".into(),
+            proposal: events::HookCandidate {
+                detail: "open detail".into(),
+                existing_evidence: Some(events::Citation { turn: 1 }),
+                trigger_window: "later".into(),
+                earliest_time: None,
+            },
+            status: events::HookStatus::Established,
+            evidence: vec![events::Citation { turn: 1 }],
+            ready_since: None,
+            payoff_backoff_until_turn: None,
+            created_turn: 2,
+            created_at: "2026-09-06T08:05:00+09:00".into(),
         });
-        state.creative.events.push(events::ActualEvent {
-            id: "closed-event".into(),
-            source_direction: Some("unreferenced".into()),
-            actors: vec!["香草".into()],
-            cause: "old cause".into(),
-            matter: "old matter".into(),
-            changes: vec![],
-            unresolved: vec![],
-            player_dependency: None,
-            status: events::EventStatus::Completed,
-            evidence: vec![],
+        state.creative.hooks.push(events::Hook {
+            id: "hook-closed".into(),
+            proposal: events::HookCandidate {
+                detail: "closed detail".into(),
+                existing_evidence: Some(events::Citation { turn: 1 }),
+                trigger_window: "done".into(),
+                earliest_time: None,
+            },
+            status: events::HookStatus::Recovered,
+            evidence: vec![events::Citation { turn: 1 }, events::Citation { turn: 2 }],
+            ready_since: Some(2),
+            payoff_backoff_until_turn: None,
+            created_turn: 2,
+            created_at: "2026-09-06T08:05:00+09:00".into(),
         });
-        state
-            .creative
-            .setup_attempted_event_ids
-            .push("event".into());
         let archived = serde_json::to_value(&state).unwrap();
         let review = serde_json::to_value(state.review_model_view()).unwrap();
         assert!(review["creative"].get("events").is_none());
@@ -185,10 +178,11 @@ mod tests {
         assert!(review["creative"].get("proposal_rejections").is_none());
         assert_eq!(serde_json::to_value(&state).unwrap(), archived);
         let planner = serde_json::to_value(CreativeView::new(&state, true)).unwrap();
+        assert_eq!(planner["hooks"].as_array().unwrap().len(), 1);
+        assert_eq!(planner["hooks"][0]["id"], "hook-open");
         assert_eq!(
-            planner["events"],
-            serde_json::json!([archived["creative"]["events"][0].clone()])
+            planner["hooks"][0]["created_at"],
+            "2026-09-06T08:05:00+09:00"
         );
-        assert_eq!(planner["setup_attempted"], serde_json::json!(["event"]));
     }
 }

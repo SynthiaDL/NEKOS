@@ -2,8 +2,8 @@ use crate::common::{StartupFixture, checked_planning, load_config};
 use nekos::components::planning::PlanningTask;
 use nekos::components::planning::background::BackgroundAction;
 use nekos::components::planning::drama::events::{
-    ActualEvent, ComedyBeatMode, ComedyOpening, EventStatus, Hook, HookCandidate, HookStatus,
-    RunningGag, RunningGagOrigin, RunningGagStatus, SelectedComedyBeat, StandaloneComedyKind,
+    ComedyBeatMode, ComedyOpening, Hook, HookCandidate, HookStatus, RunningGag, RunningGagOrigin,
+    RunningGagStatus, SelectedComedyBeat, StandaloneComedyKind,
 };
 use nekos::components::planning::drama::{Direction, DirectionCore, Status as DirectionStatus};
 use nekos::components::planning::persistence::{planning_document, planning_state};
@@ -312,21 +312,8 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         },
         opening: None,
     });
-    drama.creative.events.push(ActualEvent {
-        id: "ev-actual".into(),
-        source_direction: None,
-        actors: vec!["嘉祥".into(), "香草".into()],
-        cause: "开始营业准备".into(),
-        matter: "烤箱预热中".into(),
-        changes: vec![],
-        unresolved: vec!["确认是否需要加烤盘".into()],
-        player_dependency: None,
-        status: EventStatus::Paused,
-        evidence: vec![],
-    });
     drama.creative.hooks.push(Hook {
         id: "hook-secret".into(),
-        event_id: "ev-actual".into(),
         proposal: HookCandidate {
             detail: "SECRET_HOOK_PREMISE".into(),
             existing_evidence: None,
@@ -338,6 +325,7 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         ready_since: None,
         payoff_backoff_until_turn: None,
         created_turn: 0,
+        created_at: "2026-09-03T12:00:00+09:00".into(),
     });
     drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
         id: "beat-secret".into(),

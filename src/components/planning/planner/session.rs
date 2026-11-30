@@ -34,6 +34,7 @@ pub struct WorldPlanningSession<'cfg> {
     pub(super) state: PlanningState,
     pub(super) boundary: PlanningBoundaryId,
     pub(super) characters: Vec<String>,
+    pub(super) background: crate::components::planning::config::BackgroundContextConfig,
     pub(super) input_windows: std::collections::BTreeMap<PlanningTask, usize>,
     pub(super) instructions: crate::components::planning::config::PlanningInstructions,
     pub(super) config: Option<
@@ -90,6 +91,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             state,
             boundary: PlanningBoundaryId::new(),
             characters: planning.characters.clone(),
+            background: planning.background.clone(),
             input_windows: planning.input_windows.clone(),
             instructions: planning
                 .instructions
@@ -150,6 +152,38 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         drama.creative.last_wish_generation_turn = Some(wish.origin_turn);
         drama.creative.wishes.push(wish);
         self.wish_seed_trace = seed_trace;
+        Ok(())
+    }
+
+    pub(crate) fn merge_prewarmed_setup(
+        &mut self,
+        ready: super::requests::ReadySetup,
+    ) -> Result<()> {
+        if !self.drama_enabled() {
+            return Ok(());
+        }
+        let config = self.drama_config()?;
+        let setups_cfg = &config.event_designer().setups;
+        let turn = self.context.next_turn_number();
+        let drama = self
+            .state
+            .drama
+            .as_mut()
+            .ok_or_else(|| invalid("missing drama state"))?;
+        if drama
+            .creative
+            .last_setup_turn
+            .is_some_and(|last| ready.scanned_turn <= last)
+        {
+            return Ok(());
+        }
+        if ready.hook.is_some() && !drama.creative.has_setup_capacity(setups_cfg) {
+            drama.creative.last_setup_turn = Some(ready.scanned_turn);
+            return Ok(());
+        }
+        drama
+            .creative
+            .accept_prewarmed_setup(ready.scanned_turn, &ready.scanned_at, ready.hook, turn)?;
         Ok(())
     }
 

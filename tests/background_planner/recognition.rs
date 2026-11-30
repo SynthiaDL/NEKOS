@@ -159,33 +159,12 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
 
 #[test]
 fn recognition_filters_archives_without_deleting_history_or_designer_context() {
-    use nekos::components::planning::drama::events::ActualEvent;
-    use nekos::components::planning::drama::events::EventStatus;
     use nekos::components::planning::drama::events::Hook;
     use nekos::components::planning::drama::events::HookCandidate;
     use nekos::components::planning::drama::events::HookStatus;
     let mut planner = planner_with_drama(true);
     super::support::edit_initial_state(&mut planner, |initial| {
         let creative = &mut initial.drama.as_mut().unwrap().creative;
-        for &status in EventStatus::VARIANTS {
-            let id = serde_json::to_value(status)
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .to_owned();
-            creative.events.push(ActualEvent {
-                id,
-                source_direction: None,
-                actors: vec!["巧克力".into()],
-                cause: "起因".into(),
-                matter: "事项".into(),
-                changes: vec![],
-                unresolved: vec![],
-                player_dependency: None,
-                status,
-                evidence: vec![],
-            });
-        }
         for &status in HookStatus::VARIANTS {
             let id = serde_json::to_value(status)
                 .unwrap()
@@ -194,7 +173,6 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
                 .to_owned();
             creative.hooks.push(Hook {
                 id,
-                event_id: "completed".into(),
                 proposal: HookCandidate {
                     detail: "细节".into(),
                     existing_evidence: None,
@@ -206,6 +184,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
                 ready_since: None,
                 payoff_backoff_until_turn: None,
                 created_turn: 1,
+                created_at: "2026-01-01T00:00:00Z".into(),
             });
         }
     });
@@ -217,16 +196,14 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
         .unwrap();
     let input: serde_json::Value = serde_json::from_str(&recognition.request.input.text()).unwrap();
     let creative = &input["drama"]["state"]["creative"];
-    let ids = |field: &str| {
-        creative[field]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|entry| entry["id"].as_str().unwrap())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(ids("events"), vec!["active", "paused", "waiting"]);
-    assert_eq!(ids("hooks"), vec!["proposed", "established", "ready"]);
+    assert!(creative.get("events").is_none());
+    let hooks = creative["hooks"].as_array().unwrap();
+    let ids: Vec<_> = hooks
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["proposed", "established", "ready"]);
+    assert!(hooks.iter().all(|h| h["created_at"] == "2026-01-01T00:00:00Z"));
     assert_eq!(*planner.state(), before);
     assert_eq!(
         planner
@@ -235,9 +212,9 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
             .as_ref()
             .unwrap()
             .creative
-            .events
+            .hooks
             .len(),
-        6
+        HookStatus::VARIANTS.len()
     );
 }
 
@@ -257,7 +234,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
     };
     let persona = json!({"appearances":[],"eligibility":characters.iter().map(|actor| json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()});
     let interaction = json!({"activity_turns":[],"pending_requests":[]});
-    let events = json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]}});
+    let events = json!({"reviews":[],"facts":{"hooks":[]}});
     let input_constraints = json!({"required_actors":[],"events_block_new_reason":"no new direction","relationships_block_new_reason":null,"rejected_hook_ids":[]});
     let parts = vec![
         RecognitionResult::decode(PlanningTask::Persona, persona.clone()).unwrap(),
@@ -396,7 +373,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
         serde_json::json!({"activity_turns":[],"pending_requests":[]}),
     )
     .unwrap();
-    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}})).unwrap();
+    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}})).unwrap();
     let constraints = RecognitionResult::decode(PlanningTask::InputConstraints, serde_json::json!({"required_actors":[],"events_block_new_reason":null,"relationships_block_new_reason":null,"rejected_hook_ids":[]})).unwrap();
     let validated = [&persona, &interaction, &events, &constraints]
         .into_iter()

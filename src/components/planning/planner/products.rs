@@ -212,21 +212,8 @@ mod tests {
     fn feedback_updates_views_and_commit_without_modifying_original_plan_or_facts() {
         let mut plan = plan(NOW);
         let drama = plan.snapshot.drama.as_mut().unwrap();
-        drama.creative.events.push(ActualEvent {
-            id: "event".into(),
-            source_direction: None,
-            actors: vec!["a".into()],
-            cause: "established cause".into(),
-            matter: "established fact".into(),
-            changes: vec![],
-            unresolved: vec![],
-            player_dependency: None,
-            status: EventStatus::Completed,
-            evidence: vec![Citation { turn: 1 }],
-        });
         drama.creative.hooks.push(Hook {
             id: "hook".into(),
-            event_id: "event".into(),
             proposal: HookCandidate {
                 detail: "established detail".into(),
                 existing_evidence: None,
@@ -238,6 +225,7 @@ mod tests {
             ready_since: Some(3),
             payoff_backoff_until_turn: None,
             created_turn: 2,
+            created_at: NOW.into(),
         });
         drama.creative.selected_payoff = Some(SelectedPayoff {
             hook_id: "hook".into(),
@@ -278,7 +266,6 @@ mod tests {
         let committed: PlanningState = document.decode(PlanningState::VERSION).unwrap();
         let creative = &committed.drama.unwrap().creative;
         let before = &original.drama.unwrap().creative;
-        assert_eq!(creative.events, before.events);
         assert_eq!(creative.hooks, before.hooks);
         assert!(creative.selected_payoff.is_none());
         assert_eq!(creative.proposal_rejections.len(), 1);

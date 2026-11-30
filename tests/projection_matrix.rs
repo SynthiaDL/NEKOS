@@ -45,45 +45,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
 
     let mut drama = DramaState::default();
 
-    // Open, paused, and closed events.
-    drama.creative.events.push(ActualEvent {
-        id: "ev-open".into(),
-        source_direction: Some("retired-open-dir".into()),
-        actors: vec!["红豆".into()],
-        cause: "open cause".into(),
-        matter: "OPEN_EVENT_MATTER".into(),
-        changes: vec!["open change".into()],
-        unresolved: vec!["open unresolved".into()],
-        player_dependency: None,
-        status: EventStatus::Active,
-        evidence: vec![Citation { turn: 2 }],
-    });
-    drama.creative.events.push(ActualEvent {
-        id: "ev-paused".into(),
-        source_direction: None,
-        actors: vec!["椰子".into()],
-        cause: "paused cause".into(),
-        matter: "PAUSED_EVENT_MATTER".into(),
-        changes: vec![],
-        unresolved: vec![],
-        player_dependency: None,
-        status: EventStatus::Paused,
-        evidence: vec![Citation { turn: 2 }],
-    });
-    drama.creative.events.push(ActualEvent {
-        id: "ev-closed".into(),
-        source_direction: Some("retired-closed-dir".into()),
-        actors: vec!["巧克力".into()],
-        cause: "closed cause".into(),
-        matter: "CLOSED_EVENT_MATTER".into(),
-        changes: vec!["closed change".into()],
-        unresolved: vec![],
-        player_dependency: None,
-        status: EventStatus::Completed,
-        evidence: vec![Citation { turn: 1 }],
-    });
-
-    // Retired directions: one referenced by an open event, one only by a closed event.
+    // Retired directions.
     for (id, turn) in [("retired-open-dir", 2), ("retired-closed-dir", 1)] {
         drama.ended.push(RetiredDirection {
             direction: Direction {
@@ -167,7 +129,6 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
     // Open hook (unselected), proposed turn-3 setup, selected payoff hook, and closed (recovered) hook.
     drama.creative.hooks.push(Hook {
         id: "hk-open".into(),
-        event_id: "ev-open".into(),
         proposal: HookCandidate {
             detail: "OPEN_HOOK_DETAIL".into(),
             existing_evidence: None,
@@ -179,10 +140,10 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         ready_since: Some(3),
         payoff_backoff_until_turn: None,
         created_turn: 2,
+        created_at: "2026-09-03T12:00:00+09:00".into(),
     });
     drama.creative.hooks.push(Hook {
         id: "hk-proposed".into(),
-        event_id: "ev-closed".into(),
         proposal: HookCandidate {
             detail: "PROPOSED_SETUP_DETAIL".into(),
             existing_evidence: None,
@@ -194,10 +155,10 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         ready_since: None,
         payoff_backoff_until_turn: None,
         created_turn: 3,
+        created_at: "2026-09-03T12:05:00+09:00".into(),
     });
     drama.creative.hooks.push(Hook {
         id: "hk-payoff".into(),
-        event_id: "ev-open".into(),
         proposal: HookCandidate {
             detail: "SELECTED_PAYOFF_DETAIL".into(),
             existing_evidence: Some(Citation { turn: 2 }),
@@ -209,6 +170,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         ready_since: Some(3),
         payoff_backoff_until_turn: Some(2),
         created_turn: 2,
+        created_at: "2026-09-03T12:00:00+09:00".into(),
     });
     drama.creative.selected_payoff = Some(SelectedPayoff {
         hook_id: "hk-payoff".into(),
@@ -222,7 +184,6 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
     });
     drama.creative.hooks.push(Hook {
         id: "hk-closed".into(),
-        event_id: "ev-closed".into(),
         proposal: HookCandidate {
             detail: "CLOSED_HOOK_DETAIL".into(),
             existing_evidence: None,
@@ -234,6 +195,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         ready_since: Some(2),
         payoff_backoff_until_turn: None,
         created_turn: 1,
+        created_at: "2026-09-03T11:55:00+09:00".into(),
     });
     drama.creative.proposal_rejections = vec![
         RejectionRecord {

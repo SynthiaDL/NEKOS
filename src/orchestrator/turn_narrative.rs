@@ -396,7 +396,7 @@ fn log_writer_completion(
     );
 }
 
-struct ForkClient<'a, C>(&'a C, Option<&'a nekos_inference::ForkGroup>);
+pub(super) struct ForkClient<'a, C>(pub(super) &'a C, pub(super) Option<&'a nekos_inference::ForkGroup>);
 
 impl<C: StructuredClient> StructuredClient for ForkClient<'_, C> {
     fn effective_options(

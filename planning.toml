@@ -1,4 +1,4 @@
-version = 12
+version = 13
 
 [planner]
 enabled = true
@@ -16,8 +16,11 @@ environment_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planni
 wish_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/wish-gate.md"]
 input_constraints = ["prompts/planning/input-constraints.md"]
 
+[planner.background]
+history_window = "full"
+ephemeral_base_scope = "background_full"
+
 [planner.input_windows]
-background = 8
 persona = 8
 interaction = 0
 events = 0
@@ -95,6 +98,7 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plan
 
 [drama_designer.event_designer.setups]
 candidate_count = 5
+max_active_hooks = 30
 history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/setups.md"]

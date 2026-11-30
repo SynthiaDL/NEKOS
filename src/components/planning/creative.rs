@@ -12,7 +12,6 @@ use crate::components::planning::drama::DramaState;
 use crate::components::planning::drama::events::ComedyOpening;
 use crate::components::planning::drama::events::ComedyOpenings;
 use crate::components::planning::drama::events::ComedyReview;
-use crate::components::planning::drama::events::HookProposals;
 use crate::components::planning::drama::events::Opening;
 use crate::components::planning::drama::events::Openings;
 use crate::components::prompt::render_player_character;
@@ -191,7 +190,6 @@ impl Serialize for OpeningPlan {
 }
 #[derive(Clone, Copy)]
 enum CreativeRequest<'a> {
-    Setups(&'a [&'a crate::components::planning::drama::events::ActualEvent]),
     Generate(&'a OpeningPlan),
     Review(&'a SelectedOpening),
     Revise {
@@ -202,7 +200,6 @@ enum CreativeRequest<'a> {
 impl<'a> CreativeRequest<'a> {
     fn facet_comedy(self) -> Option<&'a FacetComedyDraws> {
         match self {
-            Self::Setups(_) => None,
             Self::Generate(plan) => plan.comedy(),
             Self::Review(selected) | Self::Revise { selected, .. } => selected.facet_comedy(),
         }
@@ -232,24 +229,17 @@ struct CreativeInput<'a, T> {
 pub(crate) struct CreativePlanning<'a> {
     origin: PlanningBoundaryId,
     preparation: CreativePreparationId,
-    setups_applied: bool,
     state: DramaState,
     config: &'a DramaConfig<ConfigChecked>,
     context: &'a StoryContext,
     seed: String,
     input: String,
-    foreground: Vec<String>,
     visible_changes: Option<Vec<crate::components::planning::background::Perceptible>>,
     through_time: Option<String>,
     turn: usize,
     attempt: &'a str,
     request_id: &'a str,
     opening: Option<OpeningPlan>,
-}
-/// A successfully prepared hook transition; application does not repeat validation or draws.
-pub(crate) struct PreparedSetups {
-    origin: CreativePreparationId,
-    state: crate::components::planning::drama::events::CreativeState,
 }
 #[derive(Clone)]
 enum SelectedContent {
@@ -559,19 +549,16 @@ impl<'a> CreativePlanning<'a> {
             context.session.last_turn_id.as_deref(),
             input,
         )?;
-        let settled_foreground = foreground.clone();
         let mut state = state.clone();
         let opening = prepare_opening_plan(decision, config, input, foreground, &mut state)?;
         Ok(Some(Self {
             origin: planner.boundary_id(),
             preparation: CreativePreparationId::new(),
-            setups_applied: false,
             state,
             config,
             context,
             seed,
             input: input.to_owned(),
-            foreground: settled_foreground,
             visible_changes: planner.visible_changes().map(<[_]>::to_vec),
             through_time: planner.state().through_time.clone(),
             turn,
@@ -588,12 +575,6 @@ impl<'a> CreativePlanning<'a> {
                 history_window: ed.comedy.history_window,
                 timeout_seconds: ed.comedy.timeout_seconds,
                 instructions: &ed.comedy.instructions,
-            },
-            PlanningTask::Setups => CreativeStepSettings {
-                candidate_count: Some(ed.setups.candidate_count),
-                history_window: ed.setups.history_window,
-                timeout_seconds: ed.setups.timeout_seconds,
-                instructions: &ed.setups.instructions,
             },
             PlanningTask::Payoff => CreativeStepSettings {
                 candidate_count: Some(ed.payoff.candidate_count),
@@ -639,16 +620,6 @@ impl<'a> CreativePlanning<'a> {
     }
     fn output_schema(&self, kind: PlanningTask) -> Result<Value> {
         Ok(match kind {
-            PlanningTask::Setups => HookProposals::schema(
-                &self
-                    .state
-                    .creative
-                    .closed_unattempted()
-                    .iter()
-                    .map(|e| e.id.as_str())
-                    .collect::<Vec<_>>(),
-                self.config.event_designer().setups.candidate_count,
-            )?,
             PlanningTask::ComedyReview => {
                 serde_json::to_value(schemars::schema_for!(ComedyReview))?
             }
@@ -697,13 +668,6 @@ impl<'a> CreativePlanning<'a> {
     }
     fn task(&self, request: CreativeRequest<'_>) -> Result<PlanningRequest> {
         let (kind, task_payload, foreground, selected_opening, diagnosis) = match request {
-            CreativeRequest::Setups(events) => (
-                PlanningTask::Setups,
-                serde_json::to_value(events)?,
-                self.foreground.as_slice(),
-                None,
-                None,
-            ),
             CreativeRequest::Generate(plan) => (
                 plan.mode().task(),
                 serde_json::to_value(plan)?,
@@ -770,7 +734,6 @@ impl<'a> CreativePlanning<'a> {
             ),
             candidate_count,
             phase: match kind {
-                PlanningTask::Setups => "setups",
                 PlanningTask::Payoff => "payoff",
                 PlanningTask::ComedyRevision => "revision",
                 PlanningTask::ReactiveComedy => "reactive_comedy",
@@ -784,10 +747,9 @@ impl<'a> CreativePlanning<'a> {
             diagnosis,
         };
         let schema = self.output_schema(kind)?;
-        let mut task = PlanningRequest {
-            task: kind,
-            committed_turns: selected.iter().map(|t| t.turn.turn_sequence).collect(),
-            request: StructuredRequest {
+        let mut task = PlanningRequest::new(
+            kind,
+            StructuredRequest {
                 logical_context: None,
                 name: kind.label().into(),
                 instructions: render_player_character(
@@ -798,40 +760,10 @@ impl<'a> CreativePlanning<'a> {
                 input: serde_json::to_string(&payload)?.into(),
                 schema,
             },
-        };
+            selected.iter().map(|t| t.turn.turn_sequence).collect(),
+        );
         task.bind(self.context, self.attempt, self.request_id)?;
         Ok(task)
-    }
-    pub(crate) fn setup_task(&self) -> Result<Option<PlanningRequest>> {
-        let closed = self.state.creative.closed_unattempted();
-        if closed.is_empty() {
-            return Ok(None);
-        }
-        self.task(CreativeRequest::Setups(&closed)).map(Some)
-    }
-    pub(crate) fn prepare_setups(&self, raw: SchemaValue<SchemaChecked>) -> Result<PreparedSetups> {
-        let value: HookProposals = raw.decode()?;
-        let mut next = self.state.creative.clone();
-        next.accept_hooks(
-            &value,
-            &self.context.committed_evidence()?,
-            self.config.event_designer().setups.candidate_count,
-            &self.seed,
-            self.turn,
-        )?;
-        Ok(PreparedSetups {
-            origin: self.preparation,
-            state: next,
-        })
-    }
-    pub(crate) fn accept_setups(&mut self, prepared: PreparedSetups) -> Result<()> {
-        same_origin(&prepared.origin, &self.preparation)?;
-        if self.setups_applied {
-            return Err(ComponentError::InvalidModelOutput("setups already applied".into()).into());
-        }
-        self.state.creative = prepared.state;
-        self.setups_applied = true;
-        Ok(())
     }
     pub(crate) fn choose(&self, raw: SchemaValue<SchemaChecked>) -> Result<OpeningSelection> {
         let plan = self
@@ -1405,9 +1337,7 @@ mod tests {
         .unwrap()
     }
 
-    use crate::components::planning::drama::events::ActualEvent;
     use crate::components::planning::drama::events::Citation;
-    use crate::components::planning::drama::events::EventStatus;
     use nekos_contracts::persistence::Session;
 
     fn empty_context() -> StoryContext {
@@ -1524,90 +1454,6 @@ mod tests {
     }
 
     #[test]
-    fn setup_prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
-        let config = crate::components::planning::config::file::load_drama_config(
-            std::path::Path::new("planning.toml"),
-        )
-        .unwrap()
-        .unwrap();
-        let context = empty_context();
-        let mut state = DramaState::default();
-        state.creative.events.push(ActualEvent {
-            id: "event".into(),
-            source_direction: None,
-            actors: vec!["巧克力".into()],
-            cause: "earlier action".into(),
-            matter: "finished task".into(),
-            changes: vec![],
-            unresolved: vec![],
-            player_dependency: None,
-            status: EventStatus::Completed,
-            evidence: vec![Citation { turn: 1 }],
-        });
-        let mut creative = CreativePlanning {
-            origin: PlanningBoundaryId::new(),
-            preparation: CreativePreparationId::new(),
-            setups_applied: false,
-            state,
-            config: &config,
-            context: &context,
-            seed: "seed".into(),
-            input: String::new(),
-            foreground: vec![],
-            visible_changes: None,
-            through_time: None,
-            turn: 2,
-            attempt: "attempt",
-            request_id: "request",
-            opening: None,
-        };
-        // Active events are ignored by setups; only closed unattempted events enter the task batch.
-        for index in 0..3 {
-            let mut recent = creative.state.creative.events[0].clone();
-            recent.id = format!("active-{index}");
-            recent.status = EventStatus::Active;
-            recent.evidence = vec![Citation { turn: index + 2 }];
-            creative.state.creative.events.push(recent);
-        }
-        let setup_request = creative.setup_task().unwrap().unwrap();
-        let payload: Value = serde_json::from_str(&setup_request.request.input.text()).unwrap();
-        assert_eq!(payload["task"][0]["id"], "event");
-        assert!(payload.get("recent_events").is_none());
-        assert!(
-            setup_request
-                .request
-                .check_output(json!({"events":[{"event_id":"active-0","candidates":[]}]}))
-                .is_err()
-        );
-        assert!(
-            setup_request
-                .request
-                .check_output(json!({"events":[{"event_id":"event","candidates":[]}]}))
-                .is_ok()
-        );
-        let prepared = creative.prepare_setups(checked::<HookProposals>(json!({"events":[{"event_id":"event","candidates":[{"detail":"a note","existing_evidence":null,"trigger_window":"later when tidying up","earliest_time":null}]}]}))).unwrap();
-        assert!(creative.state.creative.hooks.is_empty());
-        let duplicate = PreparedSetups {
-            origin: prepared.origin,
-            state: prepared.state.clone(),
-        };
-        let foreign = PreparedSetups {
-            origin: CreativePreparationId::new(),
-            state: prepared.state.clone(),
-        };
-        let before = creative.state.clone();
-        assert!(creative.accept_setups(foreign).is_err());
-        assert_eq!(creative.state, before);
-        creative.accept_setups(prepared).unwrap();
-        let after = creative.state.clone();
-        assert!(creative.accept_setups(duplicate).is_err());
-        assert_eq!(creative.state, after);
-        assert_eq!(creative.state.creative.setup_attempted_event_ids, ["event"]);
-        assert_eq!(creative.state.creative.hooks.len(), 1);
-        assert_eq!(creative.state.creative.hooks[0].proposal.detail, "a note");
-    }
-
-    #[test]
     fn payoff_task_unions_older_hook_evidence_turns_with_history_window() {
         use crate::components::context::TranscriptTurn;
         use crate::components::planning::drama::events::{Hook, HookCandidate, HookStatus};
@@ -1652,7 +1498,6 @@ mod tests {
         let recent_turn = total_turns - 1;
         let hook = Hook {
             id: "old-hook".into(),
-            event_id: "old-event".into(),
             proposal: HookCandidate {
                 detail: "early setup detail".into(),
                 existing_evidence: Some(Citation { turn: 1 }),
@@ -1668,17 +1513,16 @@ mod tests {
             ready_since: Some(3),
             payoff_backoff_until_turn: None,
             created_turn: 2,
+            created_at: "2026-10-01T12:02:00Z".into(),
         };
         let creative = CreativePlanning {
             origin: PlanningBoundaryId::new(),
             preparation: CreativePreparationId::new(),
-            setups_applied: false,
             state: DramaState::default(),
             config: &config,
             context: &context,
             seed: "seed".into(),
             input: "continue".into(),
-            foreground: vec!["巧克力".into()],
             visible_changes: None,
             through_time: None,
             turn: total_turns + 1,
@@ -1805,7 +1649,6 @@ mod tests {
         use crate::components::planning::drama::events::HookStatus;
         crate::components::planning::drama::events::Hook {
             id: "ready".into(),
-            event_id: "event".into(),
             proposal: HookCandidate {
                 detail: "existing detail".into(),
                 existing_evidence: None,
@@ -1817,6 +1660,7 @@ mod tests {
             ready_since: Some(1),
             payoff_backoff_until_turn: None,
             created_turn: 1,
+            created_at: "2026-10-01T12:00:00Z".into(),
         }
     }
     fn settle(planner: &mut WorldPlanningSession) {

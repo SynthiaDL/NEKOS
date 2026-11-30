@@ -317,7 +317,7 @@ fn v22_to_v23_clears_legacy_openings_and_opening_rejections_only() {
     assert_eq!(drama.directions[0].core.id, "live-1");
     assert!(drama.ended[0].direction.opening.is_none());
     assert_eq!(drama.ended[0].direction.core.id, "ended-1");
-    assert_eq!(drama.creative.events.len(), 1);
+    assert!(drama.creative.last_setup_turn.is_none());
     assert_eq!(drama.creative.proposal_rejections.len(), 1);
     assert_eq!(
         drama.creative.proposal_rejections[0].original.reference,
@@ -491,9 +491,14 @@ fn v17_and_v18_archive_deployed_directions_without_fabricating_evidence() {
         assert_eq!(drama.activities.recognized_through_turn, 3);
         assert!(drama.activities.turns.is_empty());
         let saved = serde_json::to_value(&decoded).unwrap();
-        // Later versions add explicit creative state; existing historical fields survive.
+        // Later versions add explicit creative state and remove actual-event ledgers;
+        // surviving historical fields are preserved.
         for (key, value) in creative.as_object().unwrap() {
-            assert_eq!(&saved["drama"]["creative"][key], value);
+            if matches!(key.as_str(), "events" | "setup_attempted") {
+                assert!(saved["drama"]["creative"].get(key).is_none());
+            } else {
+                assert_eq!(&saved["drama"]["creative"][key], value);
+            }
         }
         assert!(saved["drama"].get("protected_actors").is_none());
         assert_eq!(PlanningState::decode(&saved.to_string()).unwrap(), decoded);

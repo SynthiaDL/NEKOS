@@ -3,7 +3,9 @@ use super::{Orchestrator, trace::AttemptTrace};
 use crate::Result;
 use crate::components::planning::drama::wish::ReadyWish;
 use crate::components::planning::prepared::{OutputOrigin, PlanningCallExecutor, PreparedOutput};
-use crate::components::planning::{PlanningRequest, PlanningTask, WorldPlanningSession};
+use crate::components::planning::{
+    PlanningRequest, PlanningTask, ReadySetup, WorldPlanningSession,
+};
 use crate::components::review::requests::{ReviewBaseClientRef, review_base_prewarm_targets};
 use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use nekos_contracts::persistence::Boundary;
@@ -41,12 +43,14 @@ fn spawn_worker(
 pub struct ForegroundSession {
     pub(super) cache: super::session_cache::SessionStorageCache,
     pub(super) groups: ReviewGroups,
+    pub(super) background_group: Option<nekos_inference::ForkGroup>,
     tasks: tokio_util::task::TaskTracker,
     pub(super) lanes: nekos_inference::SessionLanes,
     group_boundary: Option<Boundary>,
     group_tasks: tokio_util::task::TaskTracker,
     recognition: Option<PrewarmedRecognitions>,
     wishes: Option<PrewarmedWish>,
+    setups: Option<PrewarmedSetup>,
     review: Option<NativePrewarm>,
     writer: Option<NativePrewarm>,
 }
@@ -57,11 +61,13 @@ impl ForegroundSession {
             cache: super::session_cache::SessionStorageCache::default(),
             lanes: nekos_inference::SessionLanes::new(owner)?,
             groups: ReviewGroups::new(),
+            background_group: None,
             tasks: tokio_util::task::TaskTracker::new(),
             group_boundary: None,
             group_tasks: tokio_util::task::TaskTracker::new(),
             recognition: None,
             wishes: None,
+            setups: None,
             review: None,
             writer: None,
         })
@@ -82,7 +88,9 @@ impl ForegroundSession {
     fn discard_prewarm(&mut self) {
         self.recognition.take();
         self.wishes.take();
+        self.setups.take();
         self.groups.clear();
+        self.background_group = None;
         self.group_boundary = None;
         self.review.take();
         self.writer.take();
@@ -99,6 +107,7 @@ impl ForegroundSession {
     }
     pub(super) async fn drain_groups(&mut self) {
         self.groups.clear();
+        self.background_group = None;
         self.group_boundary = None;
         self.review.take();
         self.group_tasks.close();
@@ -163,6 +172,11 @@ impl ForegroundSession {
         }
         self.wishes.take();
         None
+    }
+    pub(super) fn take_setup(&mut self, boundary: &Boundary) -> Option<PrewarmedSetup> {
+        self.setups
+            .take()
+            .filter(|entry| entry.boundary == *boundary)
     }
 }
 pub(super) struct PrewarmedRecognitions {
@@ -270,6 +284,14 @@ impl PrewarmedWish {
             WishState::Pending(_) => unreachable!("into_ready called before Ready"),
         }
     }
+}
+
+pub(super) type SetupReceiver = oneshot::Receiver<Result<ReadySetup>>;
+
+pub(super) struct PrewarmedSetup {
+    boundary: Boundary,
+    pub(super) result: SetupReceiver,
+    pub(super) lifecycle: PrewarmLifecycle,
 }
 
 pub(super) type PrewarmOutputs = std::collections::BTreeMap<PlanningTask, PrewarmReceiver>;
@@ -446,6 +468,31 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 )?),
             };
             session.groups.insert(target.client, group.clone());
+        }
+        if let Some(planner) = &self.planner
+            && let Some((request, logical)) = planner
+                .background_base_prewarm_target(context, &uuid::Uuid::now_v7().to_string())?
+            && let Some(client) = self.clients.planning.get(&PlanningTask::Background)
+            && let Some(rt) = client
+                .runtime()
+                .filter(|rt| rt.backend().supports_ephemeral_fork())
+        {
+            let key = (
+                rt.backend().name(),
+                rt.backend().model().to_owned(),
+                rt.identity(),
+                logical.base_scope.clone(),
+                request.instructions.clone(),
+                request.schema.to_string(),
+            );
+            let group =
+                match bases.entry(key) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
+                        rt.fork_group(request, logical, &session.lanes, &session.group_tasks)?,
+                    ),
+                };
+            session.background_group = Some(group.clone());
         }
         session.group_boundary = Some(boundary);
         Ok(())
@@ -626,7 +673,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         }
         self.prepare_groups(session, &snapshot.story).await?;
         let boundary = snapshot.story.session.boundary();
-        if session.groups.is_empty()
+        if (session.groups.is_empty() && session.background_group.is_none())
             || session
                 .review
                 .as_ref()
@@ -636,7 +683,11 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         }
         let mut requests = FuturesUnordered::new();
         let mut seen = std::collections::BTreeSet::new();
-        for group in session.groups.values() {
+        for group in session
+            .groups
+            .values()
+            .chain(session.background_group.iter())
+        {
             if seen.insert(group.key()) {
                 let group = group.clone();
                 requests.push(async move { group.warm().await });
@@ -919,6 +970,144 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 worker: worker.clone(),
             },
         ));
+        Ok(Some(worker))
+    }
+
+    /// Scan the latest committed turn for optional setup hooks in idle prewarm while hook pool has capacity.
+    pub async fn prewarm_setups(
+        self: &Arc<Self>,
+        session: &mut ForegroundSession,
+        on_published: impl FnOnce(&str) + Send + 'static,
+    ) -> Result<Option<PrewarmWorker>> {
+        let owner = session.checked_owner(&self.storage)?;
+        let session_id = owner.session_id();
+        let Some(config) = &self.planner else {
+            return Ok(None);
+        };
+        if config.drama().is_none() || !self.clients.planning.contains_key(&PlanningTask::Setups) {
+            return Ok(None);
+        }
+        let snapshot = self.foreground_snapshot(session).await?;
+        let context = snapshot.story.clone();
+        let boundary = context.session.boundary();
+        if context.require_player().is_err() || context.transcript.is_empty() {
+            return Ok(None);
+        }
+        if session
+            .setups
+            .as_ref()
+            .is_some_and(|entry| entry.boundary == boundary)
+        {
+            return Ok(None);
+        }
+        session.setups.take();
+        let root = self.storage.root_session_id(session_id).await?;
+        let seed = context.session.branch_sampling_key(&root);
+        let planner = WorldPlanningSession::new(
+            snapshot
+                .planning
+                .as_deref()
+                .expect("enabled planner has loaded state")
+                .clone(),
+            config,
+            context,
+            String::new(),
+            seed,
+        )?;
+        let Some(mut plan) = planner.setup_generation_plan()? else {
+            return Ok(None);
+        };
+        let id = uuid::Uuid::now_v7().to_string();
+        plan.request.bind(planner.context(), &id, &id)?;
+        let (delivery, receipt) = oneshot::channel();
+        let cleanup_tasks = session.tasks.clone();
+        if self.storage.boundary(session_id).await? != boundary {
+            return Ok(None);
+        }
+        let (mut publish, ready) = oneshot::channel();
+        let runtime = self.clone();
+        let lanes = session.lanes.clone();
+        let attempt_boundary = boundary.clone();
+        let work = async move {
+            runtime
+                .storage
+                .start_attempt(CheckedGenerationAttempt::running(
+                    id.clone(),
+                    attempt_boundary.session_id,
+                    id.clone(),
+                    attempt_boundary.head,
+                    AttemptKind::Prewarm,
+                ))
+                .await?;
+            let client = &runtime.clients.planning[&PlanningTask::Setups];
+            let cleanup = nekos_inference::SessionReuseCleanupGuard::new(
+                client.runtime().into_iter().cloned().collect(),
+                id.clone(),
+                &lanes,
+            );
+            let mut trace = AttemptTrace::new(&runtime.storage, &id, &id);
+            let storage = runtime.storage.clone();
+            let bound = super::clients::BoundClient::new(client, &lanes);
+            let call = PlanningCallExecutor {
+                client: &bound,
+                storage: &runtime.storage,
+            };
+            let mut events = Vec::new();
+            let outcome = tokio::select! {
+                biased;
+                () = publish.closed() => None,
+                result = tokio::time::timeout(
+                    std::time::Duration::from_secs(plan.timeout_seconds),
+                    call.execute(&plan.request, &mut events, |raw| plan.accept_checked(raw)),
+                ) => Some(match result {
+                    Ok(result) => result,
+                    Err(_) => Err(nekos_inference::Error::RequestTimeout(format!(
+                        "{} exceeded {}s", plan.request.request.name, plan.timeout_seconds
+                    )).into()),
+                }),
+            };
+            let cancelled = outcome.is_none();
+            let recorded = super::planning::record_events(client, events, &mut trace).await;
+            let result = trace
+                .capture(
+                    &plan.request.request.name,
+                    recorded.and_then(|()| outcome.transpose()),
+                )
+                .await;
+            let failure = match result {
+                Ok(Some(setup)) => {
+                    if publish.send(Ok(setup)).is_ok() {
+                        on_published(&id);
+                    }
+                    None
+                }
+                Ok(None) => None,
+                Err(err) => {
+                    let failure = format!("{err:#}");
+                    let _ = publish.send(Err(err));
+                    Some(failure)
+                }
+            };
+            drop(runtime);
+            let attempt = PrewarmAttempt {
+                id,
+                storage,
+                cleanup,
+            };
+            attempt
+                .deliver(failure, cancelled, delivery, cleanup_tasks)
+                .await
+        };
+        let worker = spawn_worker(session, work);
+        session.setups = Some(PrewarmedSetup {
+            boundary,
+            result: ready,
+            lifecycle: PrewarmLifecycle {
+                receipt,
+                tasks: session.tasks.clone(),
+                worker: worker.clone(),
+            },
+        });
         Ok(Some(worker))
     }
 }

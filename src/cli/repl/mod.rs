@@ -85,6 +85,16 @@ async fn run_loop<
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "wish generation prewarm unavailable"),
             }
+            match runtime
+                .prewarm_setups(session, |attempt_id| {
+                    tracing::info!(%attempt_id, "setup prewarm ready for adoption");
+                })
+                .await
+            {
+                Ok(Some(worker)) => workers.push(worker),
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%error, "setup prewarm unavailable"),
+            }
             match runtime.prewarm_review_bases(session).await {
                 Ok(Some(worker)) => workers.push(worker),
                 Ok(None) => {}

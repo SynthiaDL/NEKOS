@@ -3,7 +3,7 @@ use crate::planning;
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default)]
 pub struct DataInspection {
@@ -35,6 +35,8 @@ fn document_payload(
     version: u32,
     payload: &str,
     turn: Option<usize>,
+    turn_times: &BTreeMap<usize, String>,
+    fallback_time: Option<&str>,
 ) -> Result<(u32, String, bool)> {
     let mut value: Value = serde_json::from_str(payload)?;
     if !kind.starts_with("nekos.") {
@@ -44,10 +46,10 @@ fn document_payload(
     let mut reset = false;
     let current = match kind {
         "nekos.planning" => {
-            let migrated = planning::migrate(value, version, turn, true)?;
+            let migrated = planning::migrate(value, version, turn, turn_times, fallback_time, true)?;
             value = migrated.0;
             reset = migrated.1;
-            32
+            33
         }
         "nekos.narrative" => {
             ensure!(
@@ -193,11 +195,51 @@ fn same_payload(a: &str, b: &str) -> bool {
     serde_json::from_str::<Value>(a).ok() == serde_json::from_str::<Value>(b).ok()
 }
 
+fn branch_turn_times(
+    turns: &BTreeMap<String, (Option<String>, usize, String)>,
+    turn_id: &str,
+) -> BTreeMap<usize, String> {
+    let mut out = BTreeMap::new();
+    let mut cur = Some(turn_id);
+    for _ in 0..=turns.len() {
+        let Some(id) = cur else { break };
+        let Some((parent, seq, end_time)) = turns.get(id) else {
+            break;
+        };
+        out.entry(*seq).or_insert_with(|| end_time.clone());
+        cur = parent.as_deref();
+    }
+    out
+}
+
 fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
     let mut plan = Plan {
         clear_caches: invalidate,
         ..Plan::default()
     };
+    let mut turns_map: BTreeMap<String, (Option<String>, usize, String)> = BTreeMap::new();
+    {
+        let mut q = db.prepare("SELECT id, parent_turn_id, turn_sequence, end_time FROM turns")?;
+        for row in q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, usize>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })? {
+            let (id, parent, seq, end_time) = row?;
+            turns_map.insert(id, (parent, seq, end_time));
+        }
+    }
+    let mut session_times: BTreeMap<String, String> = BTreeMap::new();
+    {
+        let mut q = db.prepare("SELECT id, initial_time FROM sessions")?;
+        for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, initial_time) = row?;
+            session_times.insert(id, initial_time);
+        }
+    }
     let mut has_boundary_dependent_planning = false;
     for (table, column) in [
         ("initial_documents", "session_id"),
@@ -221,18 +263,25 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             if !kind.starts_with("nekos.") {
                 plan.inspection.opaque_documents.push(location.clone());
             }
-            let turn = if table == "commit_documents" {
-                Some(db.query_row(
+            let (turn, turn_times, fallback_time) = if table == "commit_documents" {
+                let seq = db.query_row(
                     "SELECT turn_sequence FROM turns WHERE id=?1",
                     [&owner],
                     |r| r.get::<_, usize>(0),
-                )?)
+                )?;
+                let times = branch_turn_times(&turns_map, &owner);
+                let fallback = turns_map.get(&owner).map(|t| t.2.as_str());
+                (Some(seq), times, fallback)
             } else {
-                None
+                (
+                    None,
+                    BTreeMap::new(),
+                    session_times.get(&owner).map(String::as_str),
+                )
             };
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
-                    "nekos.planning" if (16..=32).contains(&version) => 32,
+                    "nekos.planning" if (16..=33).contains(&version) => 33,
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
                     "nekos.response.writer" | "nekos.options" | "nekos.expression-tasks"
                         if version == 1 =>
@@ -262,7 +311,15 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             };
             has_boundary_dependent_planning |=
                 kind == "nekos.planning" && (16..=18).contains(&version);
-            match document_payload(&kind, version, &payload, turn).with_context(|| location.clone())
+            match document_payload(
+                &kind,
+                version,
+                &payload,
+                turn,
+                &turn_times,
+                fallback_time,
+            )
+            .with_context(|| location.clone())
             {
                 Ok((current, converted, reset)) => {
                     if reset {
@@ -294,7 +351,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
     // Explicit documents were already converted at their own boundary. Materialize
     // only sparse descendants that inherit a boundary-dependent legacy source.
     if has_boundary_dependent_planning {
-        materialize_inherited_planning(db, &mut plan)?;
+        materialize_inherited_planning(db, &turns_map, &mut plan)?;
     }
     for table in ["turns", "generation_stages"] {
         let columns = if table == "turns" {
@@ -349,7 +406,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
         if !kind.starts_with("nekos.") {
             plan.inspection.opaque_documents.push(location.clone());
         }
-        match document_payload(&kind, version, &payload, None) {
+        match document_payload(&kind, version, &payload, None, &BTreeMap::new(), None) {
             Ok((current, converted, _))
                 if current != version || !same_payload(&payload, &converted) =>
             {
@@ -414,7 +471,11 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
     Ok(plan)
 }
 
-fn materialize_inherited_planning(db: &Connection, plan: &mut Plan) -> Result<()> {
+fn materialize_inherited_planning(
+    db: &Connection,
+    turns_map: &BTreeMap<String, (Option<String>, usize, String)>,
+    plan: &mut Plan,
+) -> Result<()> {
     // Propagate the nearest physical commit (including tombstones) once per edge.
     // Without such a commit, each turn falls back to its own session's initial state.
     let mut stmt = db.prepare(
@@ -441,7 +502,16 @@ fn materialize_inherited_planning(db: &Connection, plan: &mut Plan) -> Result<()
         let version = row.get(2)?;
         let payload: String = row.get(3)?;
         let location = format!("commit_documents/{id}/nekos.planning");
-        match document_payload("nekos.planning", version, &payload, Some(number)) {
+        let times = branch_turn_times(turns_map, &id);
+        let fallback = turns_map.get(&id).map(|t| t.2.as_str());
+        match document_payload(
+            "nekos.planning",
+            version,
+            &payload,
+            Some(number),
+            &times,
+            fallback,
+        ) {
             Ok((current, converted, reset)) => {
                 if reset {
                     plan.inspection.reset_required.push(location.clone());

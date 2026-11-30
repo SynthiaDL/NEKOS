@@ -63,6 +63,10 @@ fn config() -> CheckedPlanningConfig {
     };
     let config = PlanningConfig::from_data(crate::components::planning::config::PlanningConfigData {
         characters: vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()],
+        background: crate::components::planning::config::BackgroundContextConfig {
+            history_window: crate::components::context::HistorySelection::Full,
+            ephemeral_base_scope: crate::components::context::EphemeralBaseScope::None,
+        },
         instructions: PlanningTask::VARIANTS
             .iter()
             .copied()
@@ -809,8 +813,14 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             enabled: false,
             probability: 0.25,
         },
-        comedy: task.clone(),
-        setups: task,
+        comedy: task,
+        setups: crate::components::planning::drama::events::SetupsConfig {
+            candidate_count: 5,
+            max_active_hooks: 30,
+            history_window: 8,
+            timeout_seconds: 180,
+            instructions: "fixture setups instructions".into(),
+        },
         payoff: PayoffConfig {
             candidate_count: 5,
             history_window: 8,

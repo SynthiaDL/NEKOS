@@ -1054,6 +1054,17 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
         }
     }
     if config.planner_enabled {
+        if let Some(bg) = &config.background_context {
+            let bg_window = match bg.history_window {
+                nekos::components::context::HistorySelection::Full => "full".to_owned(),
+                nekos::components::context::HistorySelection::Recent { turns } => turns.to_string(),
+            };
+            writeln!(
+                out,
+                "背景更新上下文: 历史窗口={}, base={}",
+                bg_window, bg.ephemeral_base_scope
+            )?;
+        }
         writeln!(out, "规划任务绑定:")?;
         for task in &config.planning_tasks {
             writeln!(
@@ -1092,6 +1103,13 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             out,
             "连续回加码: 启用={}, 软上限={}, 硬上限={}",
             ce.enabled, ce.soft_beats, ce.hard_max_beats
+        )?;
+    }
+    if let Some(setups) = &config.setups {
+        writeln!(
+            out,
+            "伏笔设定: 候选数={}, 活跃上限={}, 历史窗口={}",
+            setups.candidate_count, setups.max_active_hooks, setups.history_window
         )?;
     }
     if let Some(po) = &config.payoff {
@@ -1295,12 +1313,7 @@ pub(super) fn render_planning(
             }
             if let Some(drama) = &state.drama {
                 let active_activities = drama.activities.current_activities().count();
-                let open_events = drama
-                    .creative
-                    .events
-                    .iter()
-                    .filter(|e| e.status.is_open())
-                    .count();
+                let active_hooks = drama.creative.active_hook_count();
                 let ready_established_hooks = drama
                     .creative
                     .hooks
@@ -1316,9 +1329,9 @@ pub(super) fn render_planning(
                 writeln!(out, "活跃活动数: {active_activities}")?;
                 writeln!(
                     out,
-                    "Drama: 方向数={}, 开放事件数={}, 就绪/已确立钩子数={}",
+                    "Drama: 方向数={}, 活跃伏笔数={}, 就绪/已确立钩子数={}",
                     drama.directions().count(),
-                    open_events,
+                    active_hooks,
                     ready_established_hooks
                 )?;
             } else {

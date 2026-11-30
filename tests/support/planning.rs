@@ -162,6 +162,10 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
     Ok(CheckedPlanningConfig::new(
         PlanningConfig::from_data(nekos::components::planning::config::PlanningConfigData {
             characters,
+            background: nekos::components::planning::config::BackgroundContextConfig {
+                history_window: nekos::components::context::HistorySelection::Full,
+                ephemeral_base_scope: nekos::components::context::EphemeralBaseScope::None,
+            },
             relationships: nekos::components::planning::relationship::Config {
                 enabled: false,
                 base_probability: 0.0,
@@ -184,7 +188,6 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
             .map(|task| (task, "fixture instructions".into()))
             .collect(),
             input_windows: [
-                (PlanningTask::Background, 8),
                 (PlanningTask::Persona, 8),
                 (PlanningTask::Interaction, 8),
                 (PlanningTask::Events, 8),

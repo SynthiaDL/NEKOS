@@ -1,4 +1,4 @@
-//! Actual events and provisional setups are not creative-direction slots or world facts.
+//! Provisional setups, hooks, comedy beats, environment beats, and character wishes.
 use crate::components::error::Error;
 use crate::components::error::Result;
 use crate::components::planning::drama::pick;
@@ -17,6 +17,35 @@ pub struct CreativeTaskConfig {
     pub history_window: usize,
     pub timeout_seconds: u64,
     pub instructions: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SetupsConfig {
+    pub candidate_count: usize,
+    pub max_active_hooks: usize,
+    pub history_window: usize,
+    pub timeout_seconds: u64,
+    pub instructions: String,
+}
+impl SetupsConfig {
+    pub(crate) fn validate(&self) -> Result<()> {
+        if self.candidate_count == 0 || self.candidate_count > 20 {
+            return Err(invalid("setups.candidate_count must be in 1..=20"));
+        }
+        if self.max_active_hooks == 0 || self.max_active_hooks > 200 {
+            return Err(invalid("setups.max_active_hooks must be in 1..=200"));
+        }
+        if self.history_window == 0 || self.history_window > 1000 {
+            return Err(invalid("setups.history_window must be in 1..=1000"));
+        }
+        if self.timeout_seconds == 0 {
+            return Err(invalid("setups.timeout_seconds must be >= 1"));
+        }
+        if self.instructions.trim().is_empty() {
+            return Err(invalid("setups.instructions must not be empty"));
+        }
+        Ok(())
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -259,7 +288,7 @@ pub struct CreativePlanningConfig {
     pub comedy_review_enabled: bool,
     pub facet_comedy: FacetComedyConfig,
     pub comedy: CreativeTaskConfig,
-    pub setups: CreativeTaskConfig,
+    pub setups: SetupsConfig,
     pub payoff: PayoffConfig,
     pub comedy_review: ComedyStepConfig,
     pub comedy_revision: ComedyStepConfig,
@@ -275,48 +304,14 @@ pub struct Citation {
 }
 impl Citation {
     pub fn validate(&self, committed: &[(usize, &str)]) -> Result<()> {
-        if !committed.iter().any(|(n, _)| *n == self.turn) {
+        self.validate_turns(committed.iter().map(|(turn, _)| *turn))
+    }
+    fn validate_turns(&self, mut committed: impl Iterator<Item = usize>) -> Result<()> {
+        if !committed.any(|turn| turn == self.turn) {
             return Err(invalid("evidence needs a committed turn on this branch"));
         }
         Ok(())
     }
-}
-#[derive(
-    strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum EventStatus {
-    Active,
-    Paused,
-    Waiting,
-    Completed,
-    Interrupted,
-    Invalidated,
-}
-impl EventStatus {
-    pub fn is_open(self) -> bool {
-        matches!(self, Self::Active | Self::Paused | Self::Waiting)
-    }
-
-    pub fn allows_setup_generation(self) -> bool {
-        matches!(self, Self::Completed | Self::Interrupted)
-    }
-}
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ActualEvent {
-    pub id: String,
-    pub source_direction: Option<String>,
-    pub actors: Vec<String>,
-    pub cause: String,
-    pub matter: String,
-    pub changes: Vec<String>,
-    /// Concrete unanswered requests, intentions or commitments, not unfinished activity labels.
-    /// An active or paused activity may have no outstanding request.
-    pub unresolved: Vec<String>,
-    pub player_dependency: Option<String>,
-    pub status: EventStatus,
-    pub evidence: Vec<Citation>,
 }
 #[derive(
     strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
@@ -343,28 +338,6 @@ pub struct HookReview {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct EventUpdate {
-    pub id: String,
-    pub status: EventStatus,
-    pub changes: Vec<String>,
-    pub unresolved: Vec<String>,
-    pub player_dependency: Option<String>,
-    pub evidence: Vec<Citation>,
-}
-impl From<ActualEvent> for EventUpdate {
-    fn from(e: ActualEvent) -> Self {
-        Self {
-            id: e.id,
-            status: e.status,
-            changes: e.changes,
-            unresolved: e.unresolved,
-            player_dependency: e.player_dependency,
-            evidence: e.evidence,
-        }
-    }
-}
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct RunningGagReview {
     pub id: String,
     pub performed: bool,
@@ -376,9 +349,6 @@ pub struct RunningGagReview {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct FactReview {
-    /// Newly created actual events only.
-    pub events: Vec<ActualEvent>,
-    pub event_updates: Vec<EventUpdate>,
     pub hooks: Vec<HookReview>,
     pub running_gag: Option<RunningGagReview>,
     pub reactive_performed: Option<bool>,
@@ -746,7 +716,9 @@ impl TryFrom<WishGateWire> for WishGateVerdict {
                 return Err("wish_gate expired_wish_ids must have unique ids".into());
             }
             if eligible_ids.contains(id.as_str()) {
-                return Err("wish_gate eligible_wishes and expired_wish_ids must not overlap".into());
+                return Err(
+                    "wish_gate eligible_wishes and expired_wish_ids must not overlap".into(),
+                );
             }
         }
         Ok(Self {
@@ -883,41 +855,84 @@ pub struct HookCandidate {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct EventHooks {
-    pub event_id: String,
-    pub candidates: Vec<HookCandidate>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct HookProposals {
-    pub events: Vec<EventHooks>,
+    pub candidates: Vec<HookCandidate>,
 }
 
 impl HookProposals {
-    /// Bind output IDs and cardinality to the exact setup batch.
-    pub fn schema(event_ids: &[&str], candidate_count: usize) -> Result<serde_json::Value> {
+    /// Bind evidence turn choices and candidate cardinality to the scanned target turn batch.
+    pub fn schema(target_turns: &[usize], candidate_count: usize) -> Result<serde_json::Value> {
         let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
-        schema["properties"]["events"]["minItems"] = event_ids.len().into();
-        schema["properties"]["events"]["maxItems"] = event_ids.len().into();
-        if !event_ids.is_empty() {
-            schema["$defs"]["EventHooks"]["properties"]["event_id"]["enum"] =
-                serde_json::json!(event_ids);
+        schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
+        if !target_turns.is_empty() {
+            schema["$defs"]["Citation"]["properties"]["turn"]["enum"] =
+                serde_json::json!(target_turns);
         }
-        schema["$defs"]["EventHooks"]["properties"]["candidates"]["maxItems"] =
-            candidate_count.into();
         Ok(schema)
+    }
+
+    pub fn sample(
+        &self,
+        target_turns: &[usize],
+        committed: impl Iterator<Item = usize> + Clone,
+        count: usize,
+        seed: &str,
+        scanned_turn: usize,
+    ) -> Result<Option<HookCandidate>> {
+        if self.candidates.len() > count {
+            return Err(invalid(&format!(
+                "setup candidate limit exceeded: maximum={count}; got={}",
+                self.candidates.len()
+            )));
+        }
+        let target_set: BTreeSet<usize> = target_turns.iter().copied().collect();
+        let mut details = BTreeSet::new();
+        let mut valid = Vec::new();
+        for c in &self.candidates {
+            if c.detail.trim().is_empty() || c.trigger_window.trim().is_empty() {
+                continue;
+            }
+            if let Some(earliest) = &c.earliest_time
+                && timestamp(earliest).is_err()
+            {
+                return Err(invalid(
+                    "setup candidate earliest_time must be valid RFC3339",
+                ));
+            }
+            if let Some(cite) = &c.existing_evidence {
+                cite.validate_turns(committed.clone())?;
+                if !target_set.is_empty() && !target_set.contains(&cite.turn) {
+                    return Err(invalid(&format!(
+                        "setup existing_evidence.turn {} must belong to target_turns {:?}",
+                        cite.turn, target_turns
+                    )));
+                }
+            }
+            if details.insert(c.detail.trim()) {
+                valid.push(c);
+            }
+        }
+        if valid.is_empty() {
+            return Ok(None);
+        }
+        let (index, _) = pick(
+            seed,
+            &format!("setup-turn-{scanned_turn}"),
+            &vec![1; valid.len()],
+        );
+        Ok(Some(valid[index].clone()))
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Hook {
     pub id: String,
-    pub event_id: String,
     pub proposal: HookCandidate,
     pub status: HookStatus,
     pub evidence: Vec<Citation>,
     pub ready_since: Option<usize>,
     pub payoff_backoff_until_turn: Option<usize>,
     pub created_turn: usize,
+    pub created_at: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SelectedPayoff {
@@ -1111,9 +1126,8 @@ impl TryFrom<RunningGagWire> for RunningGag {
 #[serde(try_from = "CreativeStateWire")]
 pub struct CreativeState {
     pub proposal_rejections: Vec<crate::components::planning::proposals::RejectionRecord>,
-    pub events: Vec<ActualEvent>,
     pub hooks: Vec<Hook>,
-    pub setup_attempted_event_ids: Vec<String>,
+    pub last_setup_turn: Option<usize>,
     pub selected_payoff: Option<SelectedPayoff>,
     pub opening_trace: Option<serde_json::Value>,
     pub selected_comedy_beat: Option<SelectedComedyBeat>,
@@ -1135,10 +1149,8 @@ pub struct CreativeState {
 #[serde(deny_unknown_fields)]
 struct CreativeStateWire {
     proposal_rejections: Vec<crate::components::planning::proposals::RejectionRecord>,
-    events: Vec<ActualEvent>,
     hooks: Vec<Hook>,
-    #[serde(rename = "setup_attempted")]
-    setup_attempted_event_ids: Vec<String>,
+    last_setup_turn: Option<usize>,
     selected_payoff: Option<String>,
     payoff_opening: Option<Opening>,
     opening_trace: Option<serde_json::Value>,
@@ -1237,12 +1249,16 @@ impl TryFrom<CreativeStateWire> for CreativeState {
             match wish.status {
                 WishStatus::Dormant => {
                     if wish.surfaced_turn.is_some() || wish.closed_reason.is_some() {
-                        return Err("dormant wish cannot have surfaced_turn or closed_reason".into());
+                        return Err(
+                            "dormant wish cannot have surfaced_turn or closed_reason".into()
+                        );
                     }
                 }
                 WishStatus::Surfaced => {
                     if wish.surfaced_turn.is_none() || wish.closed_reason.is_some() {
-                        return Err("surfaced wish requires surfaced_turn and null closed_reason".into());
+                        return Err(
+                            "surfaced wish requires surfaced_turn and null closed_reason".into(),
+                        );
                     }
                 }
                 WishStatus::Realized => {
@@ -1263,9 +1279,11 @@ impl TryFrom<CreativeStateWire> for CreativeState {
         }
         match &w.selected_wish {
             Some(selected) => {
-                if !w.wishes.iter().any(|wish| {
-                    wish.id == selected.wish_id && wish.status == WishStatus::Surfaced
-                }) {
+                if !w
+                    .wishes
+                    .iter()
+                    .any(|wish| wish.id == selected.wish_id && wish.status == WishStatus::Surfaced)
+                {
                     return Err("selected_wish must reference a surfaced wish".into());
                 }
                 if w.wishes
@@ -1288,9 +1306,8 @@ impl TryFrom<CreativeStateWire> for CreativeState {
         }
         Ok(Self {
             proposal_rejections: w.proposal_rejections,
-            events: w.events,
             hooks: w.hooks,
-            setup_attempted_event_ids: w.setup_attempted_event_ids,
+            last_setup_turn: w.last_setup_turn,
             selected_payoff,
             opening_trace: w.opening_trace,
             selected_comedy_beat: w.selected_comedy_beat,
@@ -1312,6 +1329,14 @@ impl TryFrom<CreativeStateWire> for CreativeState {
 }
 
 impl CreativeState {
+    pub fn active_hook_count(&self) -> usize {
+        self.hooks.iter().filter(|h| h.status.is_open()).count()
+    }
+
+    pub fn has_setup_capacity(&self, config: &SetupsConfig) -> bool {
+        self.active_hook_count() < config.max_active_hooks
+    }
+
     pub(crate) fn has_wish_capacity(&self, config: &WishConfig) -> bool {
         let dormant = self
             .wishes
@@ -1326,18 +1351,16 @@ impl CreativeState {
         &mut self,
         review: &FactReview,
         committed: &[(usize, &str)],
-        characters: &[String],
         at: &str,
         turn: usize,
     ) -> Result<()> {
-        self.reconcile_with(review, committed, characters, at, turn, 5, 2, 8)
+        self.reconcile_with(review, committed, at, turn, 5, 2, 8)
     }
     #[allow(clippy::too_many_arguments)]
     pub fn reconcile_with(
         &mut self,
         review: &FactReview,
         committed: &[(usize, &str)],
-        characters: &[String],
         at: &str,
         turn: usize,
         hard_max_beats: usize,
@@ -1347,7 +1370,6 @@ impl CreativeState {
         *self = self.clone().reconciled(
             review,
             committed,
-            characters,
             at,
             turn,
             hard_max_beats,
@@ -1363,7 +1385,6 @@ impl CreativeState {
         mut self,
         review: &FactReview,
         committed: &[(usize, &str)],
-        characters: &[String],
         at: &str,
         turn: usize,
         hard_max_beats: usize,
@@ -1372,7 +1393,6 @@ impl CreativeState {
         wish_surface_cooldown_turns: usize,
         wish_max_unperformed_attempts: usize,
     ) -> Result<Self> {
-        self.update_event_ledger(review, committed, characters)?;
         self.update_hooks(review, committed, at, turn)?;
         self.update_comedy_state(review, committed, hard_max_beats)?;
         self.update_environment_state(
@@ -1387,100 +1407,6 @@ impl CreativeState {
         )?;
         self.clear_turn_selection();
         Ok(self)
-    }
-    fn update_event_ledger(
-        &mut self,
-        review: &FactReview,
-        committed: &[(usize, &str)],
-        characters: &[String],
-    ) -> Result<()> {
-        let ids: BTreeSet<_> = review
-            .events
-            .iter()
-            .map(|e| &e.id)
-            .chain(review.event_updates.iter().map(|e| &e.id))
-            .collect();
-        if ids.len() != review.events.len() + review.event_updates.len() {
-            return Err(invalid("duplicate actual event creation/update"));
-        }
-        for e in &review.events {
-            if e.id.trim().is_empty()
-                || e.cause.trim().is_empty()
-                || e.matter.trim().is_empty()
-                || e.evidence.is_empty()
-                || e.actors.is_empty()
-                || !crate::components::has_unique_elements(&e.actors)
-                || e.actors.iter().any(|a| !characters.contains(a))
-                || (e.status == EventStatus::Waiting && e.unresolved.is_empty())
-                || (e.status == EventStatus::Waiting
-                    && e.player_dependency
-                        .as_ref()
-                        .is_none_or(|s| s.trim().is_empty()))
-            {
-                return Err(invalid(
-                    "actual event needs actors, cause, concrete matter and evidence; waiting needs a concrete player dependency",
-                ));
-            }
-            if !e.status.is_open() && e.player_dependency.is_some() {
-                return Err(invalid("closed actual event cannot have player_dependency"));
-            }
-            for cite in &e.evidence {
-                cite.validate(committed)?;
-            }
-            if self.events.iter().any(|old| old.id == e.id) {
-                return Err(invalid("existing actual event needs an incremental update"));
-            }
-            self.events.push(e.clone());
-        }
-        for update in &review.event_updates {
-            let old = self
-                .events
-                .iter_mut()
-                .find(|e| e.id == update.id)
-                .ok_or_else(|| invalid("update references unknown actual event"))?;
-            let mut merged = old.clone();
-            merged.status = update.status;
-            merged.unresolved.clone_from(&update.unresolved);
-            merged
-                .player_dependency
-                .clone_from(&update.player_dependency);
-            for change in &update.changes {
-                if change.trim().is_empty() {
-                    return Err(invalid("empty event change"));
-                }
-                if !merged.changes.contains(change) {
-                    merged.changes.push(change.clone());
-                }
-            }
-            for citation in &update.evidence {
-                citation.validate(committed)?;
-                if !merged.evidence.contains(citation) {
-                    merged.evidence.push(citation.clone());
-                }
-            }
-            if !old.status.is_open() && old != &merged {
-                return Err(invalid("cannot reopen or rewrite a closed actual event"));
-            }
-            if old != &merged && update.evidence.is_empty() {
-                return Err(invalid("changed actual event needs committed evidence"));
-            }
-            if !merged.status.is_open() && merged.player_dependency.is_some() {
-                return Err(invalid("closed actual event cannot have player_dependency"));
-            }
-            if merged.status == EventStatus::Waiting
-                && (merged.unresolved.is_empty()
-                    || merged
-                        .player_dependency
-                        .as_ref()
-                        .is_none_or(|s| s.trim().is_empty()))
-            {
-                return Err(invalid(
-                    "waiting event needs a concrete unresolved player dependency",
-                ));
-            }
-            *old = merged;
-        }
-        Ok(())
     }
     fn update_hooks(
         &mut self,
@@ -1551,6 +1477,12 @@ impl CreativeState {
             }
             if r.status == HookStatus::Ready {
                 h.ready_since.get_or_insert(turn);
+            }
+        }
+        // Expire any proposed optional_setup from an earlier turn that was not planted in prose.
+        for hook in &mut self.hooks {
+            if hook.status == HookStatus::Proposed && hook.created_turn < turn {
+                hook.status = HookStatus::Invalidated;
             }
         }
         Ok(())
@@ -1704,8 +1636,7 @@ impl CreativeState {
                     wish.unperformed_attempts += 1;
                     if wish.unperformed_attempts >= wish_max_unperformed_attempts {
                         wish.status = WishStatus::Expired;
-                        wish.closed_reason =
-                            Some("多次浮现均未在正文中采纳，自动过期".into());
+                        wish.closed_reason = Some("多次浮现均未在正文中采纳，自动过期".into());
                     } else {
                         wish.status = WishStatus::Dormant;
                     }
@@ -1753,102 +1684,59 @@ impl CreativeState {
             hook.payoff_backoff_until_turn = Some(turn.saturating_add(backoff_turns));
         }
     }
-    pub fn closed_unattempted(&self) -> Vec<&ActualEvent> {
-        self.events
-            .iter()
-            .filter(|e| {
-                e.status.allows_setup_generation()
-                    && !self.setup_attempted_event_ids.contains(&e.id)
-            })
-            .collect()
+    pub fn accept_prewarmed_setup(
+        &mut self,
+        scanned_turn: usize,
+        scanned_at: &str,
+        proposal: Option<HookCandidate>,
+        turn: usize,
+    ) -> Result<()> {
+        if let Some(proposal) = proposal {
+            timestamp(scanned_at)?;
+            let evidence: Vec<_> = proposal.existing_evidence.clone().into_iter().collect();
+            let id = format!("hook-t{scanned_turn}-{turn}");
+            if self.hooks.iter().any(|h| h.id == id) {
+                return Err(invalid("duplicate prewarmed setup hook id"));
+            }
+            self.hooks.push(Hook {
+                id,
+                status: if evidence.is_empty() {
+                    HookStatus::Proposed
+                } else {
+                    HookStatus::Established
+                },
+                evidence,
+                proposal,
+                ready_since: None,
+                payoff_backoff_until_turn: None,
+                created_turn: turn,
+                created_at: scanned_at.to_owned(),
+            });
+        }
+        self.last_setup_turn = Some(scanned_turn);
+        Ok(())
     }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn accept_hooks(
         &mut self,
         proposals: &HookProposals,
+        target_turns: &[usize],
         committed: &[(usize, &str)],
         count: usize,
         seed: &str,
         turn: usize,
+        at: &str,
     ) -> Result<()> {
-        let expected: BTreeSet<_> = self
-            .closed_unattempted()
-            .iter()
-            .map(|e| e.id.as_str())
-            .collect();
-        let actual: BTreeSet<_> = proposals
-            .events
-            .iter()
-            .map(|e| e.event_id.as_str())
-            .collect();
-        if actual != expected || actual.len() != proposals.events.len() {
-            let mut observed_ids = BTreeSet::new();
-            let duplicates: BTreeSet<_> = proposals
-                .events
-                .iter()
-                .filter_map(|e| {
-                    (!observed_ids.insert(e.event_id.as_str())).then_some(e.event_id.as_str())
-                })
-                .collect();
-            return Err(invalid(&format!(
-                "setup event coverage mismatch: expected={expected:?}; missing={:?}; unexpected={:?}; duplicates={duplicates:?}. Return one entry per task event, with candidates=[] when no useful setup exists",
-                expected.difference(&actual).collect::<Vec<_>>(),
-                actual.difference(&expected).collect::<Vec<_>>()
-            )));
-        }
-        let excessive: Vec<_> = proposals
-            .events
-            .iter()
-            .filter(|e| e.candidates.len() > count)
-            .map(|e| (e.event_id.as_str(), e.candidates.len()))
-            .collect();
-        if !excessive.is_empty() {
-            return Err(invalid(&format!(
-                "setup candidate limit exceeded: maximum={count}; event candidate counts={excessive:?}"
-            )));
-        }
-        for p in &proposals.events {
-            let mut details = BTreeSet::new();
-            let valid: Vec<_> = p
-                .candidates
-                .iter()
-                .filter(|c| {
-                    details.insert(c.detail.trim())
-                        && !c.detail.trim().is_empty()
-                        && !c.trigger_window.trim().is_empty()
-                        && c.earliest_time
-                            .as_ref()
-                            .is_none_or(|t| timestamp(t).is_ok())
-                        && c.existing_evidence
-                            .as_ref()
-                            .is_none_or(|c| c.validate(committed).is_ok())
-                })
-                .collect();
-            if !valid.is_empty() {
-                let (index, _) = pick(
-                    seed,
-                    &format!("setup-{}", p.event_id),
-                    &vec![1; valid.len()],
-                );
-                let proposal = valid[index].clone();
-                let evidence: Vec<_> = proposal.existing_evidence.clone().into_iter().collect();
-                self.hooks.push(Hook {
-                    id: format!("hook-{}-{turn}", p.event_id),
-                    event_id: p.event_id.clone(),
-                    status: if evidence.is_empty() {
-                        HookStatus::Proposed
-                    } else {
-                        HookStatus::Established
-                    },
-                    evidence,
-                    proposal,
-                    ready_since: None,
-                    payoff_backoff_until_turn: None,
-                    created_turn: turn,
-                });
-            }
-            self.setup_attempted_event_ids.push(p.event_id.clone());
-        }
-        Ok(())
+        let scanned_turn = target_turns.iter().copied().max().unwrap_or(turn);
+        let picked = proposals.sample(
+            target_turns,
+            committed.iter().map(|(turn, _)| *turn),
+            count,
+            seed,
+            scanned_turn,
+        )?;
+        self.accept_prewarmed_setup(scanned_turn, at, picked, turn)
     }
 }
 
@@ -1871,11 +1759,10 @@ impl Serialize for CreativeState {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("CreativeStateWire", 21)?;
+        let mut state = serializer.serialize_struct("CreativeStateWire", 20)?;
         state.serialize_field("proposal_rejections", &self.proposal_rejections)?;
-        state.serialize_field("events", &self.events)?;
         state.serialize_field("hooks", &self.hooks)?;
-        state.serialize_field("setup_attempted", &self.setup_attempted_event_ids)?;
+        state.serialize_field("last_setup_turn", &self.last_setup_turn)?;
         state.serialize_field(
             "selected_payoff",
             &self.selected_payoff.as_ref().map(|p| &p.hook_id),
@@ -1978,7 +1865,6 @@ mod wire_tests {
 
     #[test]
     fn reconcile_with_clears_reactive_review_and_discards_unperformed_proposed_gag() {
-        let chars = vec!["a".to_owned(), "b".to_owned()];
         let mut state = CreativeState {
             pending_reactive_review: true,
             ..Default::default()
@@ -1988,7 +1874,7 @@ mod wire_tests {
             ..Default::default()
         };
         state
-            .reconcile_with(&review, &[], &chars, "2026-01-01T00:00:00Z", 1, 5, 2, 8)
+            .reconcile_with(&review, &[], "2026-01-01T00:00:00Z", 1, 5, 2, 8)
             .unwrap();
         assert!(!state.pending_reactive_review);
 
@@ -1996,7 +1882,6 @@ mod wire_tests {
             .reconcile_with(
                 &FactReview::default(),
                 &[],
-                &chars,
                 "2026-01-01T00:01:00Z",
                 2,
                 5,
@@ -2029,16 +1914,7 @@ mod wire_tests {
             ..Default::default()
         };
         state
-            .reconcile_with(
-                &review_fail,
-                &[],
-                &chars,
-                "2026-01-01T00:02:00Z",
-                3,
-                5,
-                2,
-                8,
-            )
+            .reconcile_with(&review_fail, &[], "2026-01-01T00:02:00Z", 3, 5, 2, 8)
             .unwrap();
         assert!(state.running_gag.is_none());
         assert!(state.ended_running_gags.is_empty());
@@ -2046,7 +1922,6 @@ mod wire_tests {
 
     #[test]
     fn reconcile_with_advances_and_resolves_running_gag() {
-        let chars = vec!["a".to_owned(), "b".to_owned()];
         let mut state = CreativeState {
             running_gag: Some(RunningGag {
                 id: "gag-2".into(),
@@ -2077,7 +1952,6 @@ mod wire_tests {
             .reconcile_with(
                 &beat1,
                 &[(4, "she delivered quoted beat 1")],
-                &chars,
                 "2026-01-01T00:03:00Z",
                 4,
                 5,
@@ -2105,7 +1979,6 @@ mod wire_tests {
             .reconcile_with(
                 &beat2_close,
                 &[(5, "she delivered quoted beat 2")],
-                &chars,
                 "2026-01-01T00:04:00Z",
                 5,
                 5,
@@ -2118,6 +1991,65 @@ mod wire_tests {
         assert_eq!(
             state.ended_running_gags[0].status,
             RunningGagStatus::Resolved
+        );
+    }
+
+    #[test]
+    fn unpromoted_proposed_hooks_expire_on_next_turn_and_setup_schema_binds_target_turns() {
+        let mut state = CreativeState::default();
+        let proposals = HookProposals {
+            candidates: vec![HookCandidate {
+                detail: "碗底还剩蜜香蛋奶液".into(),
+                existing_evidence: None,
+                trigger_window: "下轮收拾料理台时".into(),
+                earliest_time: None,
+            }],
+        };
+        state
+            .accept_hooks(
+                &proposals,
+                &[12],
+                &[(12, "narrative")],
+                5,
+                "seed",
+                13,
+                "2026-09-04T06:28:00+09:00",
+            )
+            .unwrap();
+        assert_eq!(state.last_setup_turn, Some(12));
+        assert_eq!(state.hooks.len(), 1);
+        assert_eq!(state.hooks[0].status, HookStatus::Proposed);
+        assert_eq!(state.hooks[0].created_at, "2026-09-04T06:28:00+09:00");
+
+        // Turn 14 review omits the unplanted proposed hook -> auto-invalidated.
+        state
+            .reconcile(
+                &FactReview::default(),
+                &[(13, "turn 13 did not plant it")],
+                "2026-09-04T06:30:00+09:00",
+                14,
+            )
+            .unwrap();
+        assert_eq!(state.hooks[0].status, HookStatus::Invalidated);
+        assert_eq!(state.active_hook_count(), 0);
+
+        // Out-of-target existing_evidence must be rejected.
+        let schema = HookProposals::schema(&[14], 5).unwrap();
+        assert_eq!(
+            schema["$defs"]["Citation"]["properties"]["turn"]["enum"],
+            json!([14])
+        );
+        let bad = HookProposals {
+            candidates: vec![HookCandidate {
+                detail: "older turn detail".into(),
+                existing_evidence: Some(Citation { turn: 12 }),
+                trigger_window: "later".into(),
+                earliest_time: None,
+            }],
+        };
+        assert!(
+            bad.sample(&[14], [12, 14].into_iter(), 5, "seed", 14)
+                .is_err()
         );
     }
 

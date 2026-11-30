@@ -4,7 +4,7 @@ use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::output::WorldPlanningUpdate;
 
 #[test]
-fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
+fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::context::TranscriptTurn;
     use nekos::components::planning::drama::Direction;
@@ -16,11 +16,11 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     use nekos::components::planning::drama::ReviewStatus;
     use nekos::components::planning::drama::Selection;
     use nekos::components::planning::drama::Status;
-    use nekos::components::planning::drama::events::ActualEvent;
     use nekos::components::planning::drama::events::Citation;
-    use nekos::components::planning::drama::events::EventStatus;
-    use nekos::components::planning::drama::events::EventUpdate;
     use nekos::components::planning::drama::events::FactReview;
+    use nekos::components::planning::drama::events::Hook;
+    use nekos::components::planning::drama::events::HookCandidate;
+    use nekos::components::planning::drama::events::HookStatus;
     use nekos::components::planning::drama::realization::Realization;
     use nekos::components::planning::drama::realization::Relation;
     use nekos::components::planning::drama::realization::Scale;
@@ -83,30 +83,39 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
                 evidence: vec![],
                 reason: String::new(),
             },
-
             opening: None,
         });
-        state.creative.events.push(ActualEvent {
-            id: "game".into(),
-            source_direction: Some("game-direction".into()),
-            actors: vec!["巧克力".into(), "香草".into()],
-            cause: "晃动流苏".into(),
-            matter: "玩流苏".into(),
-            changes: vec![],
-            unresolved: vec!["巧克力请求交换持绳角色，香草尚未回应。".into()],
-            player_dependency: None,
-            status: EventStatus::Active,
+        state.creative.hooks.push(Hook {
+            id: "hook-unplanted".into(),
+            proposal: HookCandidate {
+                detail: "落在地毯边的小铃铛".into(),
+                existing_evidence: None,
+                trigger_window: "稍后弯腰收拾地毯时".into(),
+                earliest_time: None,
+            },
+            status: HookStatus::Proposed,
+            evidence: vec![],
+            ready_since: None,
+            payoff_backoff_until_turn: None,
+            created_turn: 1,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        });
+        state.creative.hooks.push(Hook {
+            id: "hook-kept".into(),
+            proposal: HookCandidate {
+                detail: "沙发扶手上的流苏".into(),
+                existing_evidence: Some(Citation { turn: 1 }),
+                trigger_window: "香草吃完葡萄回到沙发边时".into(),
+                earliest_time: None,
+            },
+            status: HookStatus::Established,
             evidence: vec![Citation { turn: 1 }],
+            ready_since: None,
+            payoff_backoff_until_turn: None,
+            created_turn: 1,
+            created_at: "2026-01-01T00:00:00Z".into(),
         });
     });
-    let update = EventUpdate {
-        id: "game".into(),
-        status: EventStatus::Paused,
-        changes: vec!["香草交回流苏并暂离吃葡萄。".into()],
-        unresolved: vec!["巧克力请求交换持绳角色，香草尚未回应。".into()],
-        player_dependency: None,
-        evidence: vec![Citation { turn: 2 }],
-    };
     let output = WorldPlanningUpdate {
         background: BackgroundUpdate {
             target_time: "2026-01-01T00:00:00Z".into(),
@@ -155,10 +164,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
                 },
             ],
             required_actors: vec![],
-            facts: FactReview {
-                event_updates: vec![update],
-                ..Default::default()
-            },
+            facts: FactReview::default(),
         }),
     };
     let mut inconsistent = output.clone();
@@ -170,67 +176,24 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     let state = planner.state().drama.as_ref().unwrap();
     assert!(state.directions.is_empty());
     assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
-    assert_eq!(state.creative.events[0].status, EventStatus::Paused);
-    assert_eq!(
-        state.creative.events[0].unresolved[0],
-        "巧克力请求交换持绳角色，香草尚未回应。"
-    );
+    assert_eq!(state.creative.hooks[0].status, HookStatus::Invalidated);
+    assert_eq!(state.creative.hooks[1].status, HookStatus::Established);
     let brief = serde_json::to_value(state.writer_projection(planner.context().next_turn_number()))
         .unwrap();
     assert!(brief.get("paused_events").is_none());
     assert!(brief.get("actual_events").is_none());
 
-    // A later actual role swap resumes the same event, even though its creative
-    // direction is archived; no allocation or new event is needed.
-    let mut resumed_state = planner.state().clone();
-    resumed_state.observed_through_turn_id = Some("t2".into());
-    let mut transcript = vec![];
-    for (n, narrative) in ["玩流苏。", "交回绳子吃葡萄。", "香草拿起流苏，巧克力扑抓。"]
-        .into_iter()
-        .enumerate()
-    {
-        transcript.push(TranscriptTurn {
-            turn: ArchivedTurn {
-                id: format!("t{}", n + 1),
-                session_id: "session".into(),
-                parent_turn_id: None,
-                request_id: format!("r{n}"),
-                turn_sequence: (n + 1) as u64,
-                user_input: String::new(),
-                end_time: "2026-01-01T00:00:00Z".into(),
-            },
-            narrative: narrative.into(),
-        });
-    }
-    let mut next = planner_with_history(true, transcript);
-    super::support::edit_initial_state(&mut next, |initial| *initial = resumed_state);
-    let mut resume = output;
-    resume.appearances = vec![nekos::components::planning::drama::AppearanceBatch {
-        turn: 3,
-        facets: vec![],
-    }];
-    let assessment = resume.drama.as_mut().unwrap();
-    assessment.reviews.clear();
-    assessment.activity_turns = vec![nekos::components::planning::drama::activity::Turn {
-        turn: 3,
-        scenes: vec![],
-        activities: vec![],
-    }];
-    let update = &mut assessment.facts.event_updates[0];
-    update.status = EventStatus::Active;
-    update.unresolved.clear();
-    update.changes = vec!["香草持绳，巧克力扑抓，角色交换已落实。".into()];
-    update.evidence = vec![Citation { turn: 3 }];
-    crate::typestate::accept_world(&mut next, resume.clone()).unwrap();
-    let state = next.state().drama.as_ref().unwrap();
-    assert!(state.directions.is_empty());
-    assert_eq!(state.creative.events.len(), 1);
-    assert_eq!(state.creative.events[0].status, EventStatus::Active);
-    assert!(state.creative.events[0].unresolved.is_empty());
-    let requests = next.recognition_tasks().unwrap();
+    let requests = planner.recognition_tasks().unwrap();
     let events_request = requests
         .iter()
         .find(|r| r.task == PlanningTask::Events)
         .unwrap();
-    assert!(events_request.request.schema.to_string().contains("paused"));
+    let events_input: serde_json::Value =
+        serde_json::from_str(&events_request.request.input.text()).unwrap();
+    let hooks = events_input["drama"]["state"]["creative"]["hooks"]
+        .as_array()
+        .unwrap();
+    assert_eq!(hooks.len(), 1);
+    assert_eq!(hooks[0]["id"], "hook-kept");
+    assert_eq!(hooks[0]["created_at"], "2026-01-01T00:00:00Z");
 }

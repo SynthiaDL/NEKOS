@@ -1295,6 +1295,10 @@ fn debug_state_and_config_and_planning_render_details() {
             },
         }],
         planner_enabled: true,
+        background_context: Some(nekos::orchestrator::DebugBackgroundContextConfig {
+            history_window: nekos::components::context::HistorySelection::Full,
+            ephemeral_base_scope: "background_full".into(),
+        }),
         planning_tasks: vec![DebugTaskBinding {
             id: "background".into(),
             enabled: false,
@@ -1328,6 +1332,11 @@ fn debug_state_and_config_and_planning_render_details() {
             enabled: true,
             soft_beats: 3,
             hard_max_beats: 5,
+        }),
+        setups: Some(nekos::orchestrator::DebugSetupsConfig {
+            candidate_count: 5,
+            max_active_hooks: 30,
+            history_window: 8,
         }),
         payoff: Some(nekos::orchestrator::DebugPayoffConfig {
             candidate_count: 5,

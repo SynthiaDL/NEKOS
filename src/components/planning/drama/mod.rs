@@ -746,39 +746,15 @@ mod tests {
             directions: vec![direction],
             ..Default::default()
         };
-        state
-            .creative
-            .events
-            .push(crate::components::planning::drama::events::ActualEvent {
-                id: "game".into(),
-                source_direction: Some("playing".into()),
-                actors: vec!["a".into()],
-                cause: "rope".into(),
-                matter: "playing".into(),
-                changes: vec![],
-                unresolved: vec!["request to swap roles".into()],
-                player_dependency: None,
-                status: crate::components::planning::drama::events::EventStatus::Paused,
-                evidence: vec![crate::components::planning::drama::events::Citation { turn: 1 }],
-            });
         review_intervention(&state, &mut assessment);
         assessment.reviews[0].status = ReviewStatus::Interrupted;
         assessment.block_new_reason = Some("test: no new allocation".into());
         advance_intervention(&mut state, &config, &assessment, &actors, 2, 0.0).unwrap();
         assert!(state.directions.is_empty());
         assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
-        assert_eq!(
-            state.creative.events[0].status,
-            crate::components::planning::drama::events::EventStatus::Paused
-        );
-        assert_eq!(
-            state.creative.events[0].unresolved[0],
-            "request to swap roles"
-        );
         let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
         assert!(brief.get("actual_events").is_none());
         assert!(brief.get("paused_events").is_none());
-        assert!(state.creative.closed_unattempted().is_empty());
     }
 
     #[test]
@@ -1096,31 +1072,14 @@ mod tests {
         assert!(state.directions.is_empty());
         assert_eq!(state.ended[0].exit, ExitKind::Superseded);
         state.directions.push(test_direction(&c, "b", "long"));
-        state.creative.events.push(events::ActualEvent {
-            id: "long-event".into(),
-            source_direction: Some("long".into()),
-            actors: vec!["b".into()],
-            cause: "committed request".into(),
-            matter: "waiting for the player".into(),
-            changes: vec![],
-            unresolved: vec!["player answer".into()],
-            player_dependency: Some("player answer".into()),
-            status: events::EventStatus::Waiting,
-            evidence: vec![events::Citation { turn: 1 }],
-        });
         review_intervention(&state, &mut a);
         a.reviews[0].status = ReviewStatus::Completed;
         a.reviews[0].evidence[0].realized = true;
         a.reviews[0].evidence[0].turn = Some(1);
-        // Performance hands off the proposal while the actual request remains waiting.
         a.block_new_reason = Some("no new direction".into());
         advance_intervention(&mut state, &c, &a, &actors, 100, 10000.0).unwrap();
         assert!(state.directions.is_empty());
         assert_eq!(state.ended.last().unwrap().exit, ExitKind::Completed);
-        assert_eq!(
-            state.creative.events[0].status,
-            events::EventStatus::Waiting
-        );
     }
 
     #[test]
@@ -1186,7 +1145,7 @@ mod tests {
     -> crate::components::planning::drama::events::CreativePlanningConfig {
         use crate::components::planning::drama::events::{
             ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
-            EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig,
+            EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig, SetupsConfig,
         };
         let step = ComedyStepConfig {
             history_window: 8,
@@ -1205,8 +1164,14 @@ mod tests {
                 enabled: false,
                 probability: 0.25,
             },
-            comedy: task.clone(),
-            setups: task,
+            comedy: task,
+            setups: SetupsConfig {
+                candidate_count: 5,
+                max_active_hooks: 30,
+                history_window: 8,
+                timeout_seconds: 180,
+                instructions: "fixture setups instructions".into(),
+            },
             payoff: PayoffConfig {
                 candidate_count: 5,
                 history_window: 8,
@@ -1502,18 +1467,6 @@ mod tests {
         state
             .directions
             .push(test_direction(&config, "a", "cumulative"));
-        state.creative.events.push(events::ActualEvent {
-            id: "cumulative-event".into(),
-            source_direction: Some("cumulative".into()),
-            actors: vec!["a".into()],
-            cause: "committed action".into(),
-            matter: "ongoing interaction".into(),
-            changes: vec![],
-            unresolved: vec![],
-            player_dependency: None,
-            status: events::EventStatus::Active,
-            evidence: vec![events::Citation { turn: 1 }],
-        });
         review_intervention(&state, &mut assessment);
         let mut duplicate = assessment.clone();
         let evidence = duplicate.reviews[0].evidence[0].clone();
@@ -2076,7 +2029,7 @@ mod tests {
     #[test]
     fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
         use crate::components::planning::drama::events::{
-            ActualEvent, CharacterWish, EligibleWish, FactReview, WishGateVerdict, WishStatus,
+            CharacterWish, EligibleWish, FactReview, WishGateVerdict, WishStatus,
             WishSurfaceMode,
         };
         use crate::components::planning::proposals::{
@@ -2234,8 +2187,6 @@ mod tests {
                 .creative
                 .reconciled(
                     &FactReview {
-                        events: Vec::<ActualEvent>::new(),
-                        event_updates: vec![],
                         hooks: vec![],
                         running_gag: None,
                         reactive_performed: None,
@@ -2243,7 +2194,6 @@ mod tests {
                         wish_performed: Some(false),
                     },
                     &[],
-                    &actors,
                     NOW,
                     12,
                     5,
@@ -2268,8 +2218,6 @@ mod tests {
             .creative
             .reconciled(
                 &FactReview {
-                    events: Vec::<ActualEvent>::new(),
-                    event_updates: vec![],
                     hooks: vec![],
                     running_gag: None,
                     reactive_performed: None,
@@ -2277,7 +2225,6 @@ mod tests {
                     wish_performed: Some(true),
                 },
                 &[],
-                &actors,
                 NOW,
                 14,
                 5,

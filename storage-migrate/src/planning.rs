@@ -1,6 +1,7 @@
 //! Offline historical Planning projections. No runtime or model dependencies.
 //! Current business semantics remain owned and validated by the Planning component.
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 fn resolve_committed_turn(
     drama: Option<&serde_json::Map<String, Value>>,
@@ -1157,6 +1158,70 @@ pub(super) fn migrate_v31_to_v32(mut world: Value) -> anyhow::Result<Value> {
     Ok(world)
 }
 
+fn valid_rfc3339(s: &str) -> bool {
+    time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).is_ok()
+}
+
+/// Remove retired `ActualEvent` ledger and `setup_attempted` bookkeeping, move hooks to `created_at`
+/// without `event_id`, and initialize `last_setup_turn`.
+pub(super) fn migrate_v32_to_v33(
+    mut world: Value,
+    committed_turn: Option<usize>,
+    turn_times: &BTreeMap<usize, String>,
+    fallback_time: Option<&str>,
+) -> anyhow::Result<Value> {
+    let through_time = world
+        .get("through_time")
+        .and_then(Value::as_str)
+        .filter(|s| valid_rfc3339(s))
+        .map(str::to_owned);
+    let fallback = fallback_time.filter(|s| valid_rfc3339(s));
+    if let Some(drama) = world.get_mut("drama")
+        && !drama.is_null()
+    {
+        let creative = drama
+            .as_object_mut()
+            .and_then(|d| d.get_mut("creative"))
+            .and_then(Value::as_object_mut)
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
+        creative.remove("events");
+        creative.remove("setup_attempted");
+        let last_setup_turn = committed_turn.filter(|&t| t > 0);
+        creative.insert("last_setup_turn".into(), json!(last_setup_turn));
+        if let Some(hooks) = creative.get_mut("hooks").and_then(Value::as_array_mut) {
+            for hook in hooks {
+                let obj = hook
+                    .as_object_mut()
+                    .ok_or(anyhow::anyhow!("invalid historical Planning hook"))?;
+                obj.remove("event_id");
+                let created_turn = obj
+                    .get("created_turn")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok());
+                let created_at = created_turn
+                    .and_then(|ct| {
+                        turn_times
+                            .get(&ct)
+                            .filter(|s| valid_rfc3339(s))
+                            .or_else(|| {
+                                ct.checked_sub(1)
+                                    .and_then(|prev| turn_times.get(&prev))
+                                    .filter(|s| valid_rfc3339(s))
+                            })
+                            .map(String::as_str)
+                    })
+                    .or(through_time.as_deref())
+                    .or(fallback)
+                    .unwrap_or("1970-01-01T00:00:00Z")
+                    .to_owned();
+                obj.insert("created_at".into(), json!(created_at));
+            }
+        }
+    }
+    world["version"] = json!(33);
+    Ok(world)
+}
+
 fn validate_current_hook_proposal(proposal: &Value) -> anyhow::Result<()> {
     let obj = proposal
         .as_object()
@@ -1254,10 +1319,12 @@ pub(super) fn migrate(
     mut value: Value,
     version: u32,
     turn: Option<usize>,
+    turn_times: &BTreeMap<usize, String>,
+    fallback_time: Option<&str>,
     reset: bool,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=32).contains(&version),
+        (16..=33).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1365,7 +1432,10 @@ pub(super) fn migrate(
     if version <= 31 {
         value = migrate_v31_to_v32(value)?;
     }
-    value["version"] = json!(32);
+    if version <= 32 {
+        value = migrate_v32_to_v33(value, turn, turn_times, fallback_time)?;
+    }
+    value["version"] = json!(33);
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -1445,6 +1515,14 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
         );
         let creative = &drama["creative"];
         anyhow::ensure!(
+            creative.get("events").is_none()
+                && creative.get("setup_attempted").is_none()
+                && creative
+                    .get("last_setup_turn")
+                    .is_some_and(|v| v.is_null() || v.as_u64().is_some()),
+            "invalid current creative setup/event fields"
+        );
+        anyhow::ensure!(
             creative["wishes"].is_array()
                 && creative["wish_pressure"].as_f64().is_some()
                 && creative["wish_cooldown_remaining"].as_u64().is_some(),
@@ -1461,8 +1539,14 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
         if let Some(hooks) = creative.get("hooks").and_then(Value::as_array) {
             for hook in hooks {
                 anyhow::ensure!(
-                    hook.get("payoff_backoff_until_turn")
-                        .is_some_and(|v| v.is_null() || v.as_u64().is_some())
+                    hook.get("event_id").is_none()
+                        && hook
+                            .get("created_at")
+                            .and_then(Value::as_str)
+                            .is_some_and(valid_rfc3339)
+                        && hook
+                            .get("payoff_backoff_until_turn")
+                            .is_some_and(|v| v.is_null() || v.as_u64().is_some())
                         && hook.get("reason").is_none(),
                     "invalid current hook fields"
                 );

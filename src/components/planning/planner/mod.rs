@@ -19,6 +19,7 @@ pub use assembly::{
     UpdatePending, UpdateReady, WorldUpdate,
 };
 pub use products::{PlanReview, PlannedWorld, PlanningCommit};
+pub use requests::{ReadySetup, SetupGenerationPlan};
 pub use session::WorldPlanningSession;
 pub(crate) mod requests;
 

@@ -53,7 +53,18 @@ fn corrected(
         instruction,
     })?;
     let mut repair = request.clone();
-    repair.input = serde_json::to_string(&payload)?.into();
+    let encoded = serde_json::to_string(&payload)?;
+    repair.input = match request.input {
+        nekos_inference::types::CallInput::Parts(_) => {
+            nekos_inference::types::CallInput::Parts(vec![
+                nekos_inference::types::InputPart::cached(encoded),
+            ])
+        }
+        nekos_inference::types::CallInput::Text(_) => encoded.into(),
+    };
+    if let Some(ctx) = repair.logical_context.as_mut() {
+        ctx.input = repair.input.clone();
+    }
     Ok(repair)
 }
 pub(crate) struct PreparedOutput {
@@ -249,10 +260,9 @@ mod tests {
         accepted: bool,
     }
     fn task() -> PlanningRequest {
-        PlanningRequest {
-            task: PlanningTask::Comedy,
-            committed_turns: vec![],
-            request: StructuredRequest {
+        PlanningRequest::new(
+            PlanningTask::Comedy,
+            StructuredRequest {
                 logical_context: None,
                 name: "model_output_replay".into(),
                 instructions: "instructions".into(),
@@ -260,7 +270,8 @@ mod tests {
                 schema: serde_json::json!({"type":"object","properties":{"accepted":{"type":"boolean"}},"required":["accepted"]}),
                 options: CallOptions::default(),
             },
-        }
+            vec![],
+        )
     }
     // The mapped domain value deliberately has no Deserialize implementation.
     struct Accepted;

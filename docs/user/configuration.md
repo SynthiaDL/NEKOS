@@ -42,7 +42,7 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 | **1. 文笔与创意核心** | `draft`、`revision`、`planning.comedy`、`planning.reactive_comedy`、`planning.comedy_escalation`、`planning.environment_design`、`planning.wish_generation`、`planning.comedy_revision` | 直接决定正文质感、角色口吻、笑点灵气与小企划的有趣程度 | **把最好的文笔模型用在这里**。其中 `wish_generation` 在空闲期后台运行，几乎不增加你等待的体感延迟；`comedy_revision` 仅在开启前置喜剧审校时生效。 |
 | **2. 逻辑与审校守门** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`、`planning.comedy_review`（默认关闭） | 决定时间线是否合理、是否替玩家说话、是否穿帮、是否复读 | 偏好**规则遵循强、长上下文稳定**的模型（如 `codex-app-server` + `gpt-6.1-sol`）。多路审校并发执行，用支持共享长历史基线的后端性价比最高。 |
 | **3. 世界状态识别** | `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships`、`input_constraints` | 决定系统对“谁在场、谁在忙什么、哪件事完结了”的理解准不准 | 需稳定输出结构化判断。其中 `persona`、`interaction`、`events`、`relationships` 会在你打字时提前运行。如果本轮采用的识别任务失败，界面会报告该错误，可以输入 `:retry` 重试。 |
-| **4. 轻量门控与辅助** | `planning.coupling`、`reactive_gate`、`environment_gate`、`wish_gate`、`planning.setups`、`planning.payoff`、`options` | 主要是快速判断“这轮适不适合插话/出环境/收伏笔”或生成候选选项 | **最适合换快且便宜的小模型**，能明显缩短每轮主路径等待时间且对文笔影响最小。 |
+| **4. 轻量门控与辅助** | `planning.coupling`、`reactive_gate`、`environment_gate`、`wish_gate`、`planning.setups`、`planning.payoff`、`options` | 主要是快速判断“这轮适不适合插话/出环境/收伏笔”、后台扫描新伏笔或生成候选选项 | **最适合换快且便宜的小模型**；其中 `planning.setups` 在回合提交后的空闲期异步扫描最新正文，下一轮会先并行识别世界状态，再等待该次扫描完成，其余门控改用小模型能明显缩短体感延迟且对文笔影响最小。 |
 
 ### 如何把多模型收束为“单 API Key”配置
 
@@ -67,9 +67,9 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 - **`[workflow].max_revision_rounds`**（[runtime.toml](../../runtime.toml)）：默认 `3`。
   - 降到 `1`：只允许返修一次，极大降低极端长尾耗时，适合轻量闲聊；
   - 保持 `2–3`：连续性、人设与去重质量最稳，适合长篇主线。
-- **审校历史窗口 `history_window`**（[review.toml](../../review.toml)）：
-  - `"full"` 能防跨几十轮的长期设定穿帮，但若不用支持共享基线的后端（如纯 HTTP API），长会话输入费用会随回合线性增长；如果预算敏感，可将非核心审校改为滑窗数字（如 `8` 或 `12`），只保留 `continuity_reality` 和 `provenance_authority` 为 `"full"`。
-  - 注意：若将原先设置了共享基线（如 `ephemeral_base_scope = "review_full"`）的审校改为滑窗数字，**必须同步把它的 `ephemeral_base_scope` 改为 `"none"`**，避免在 `codex-app-server` 下与全量审校争抢同一个共享基线而导致每轮互相失效重建。
+- **审校与背景更新的历史窗口 `history_window`**（[review.toml](../../review.toml) / [planning.toml](../../planning.toml)）：
+  - `"full"` 能防跨几十轮的长期设定穿帮与在场/时间线漂移，但若不用支持共享基线的后端（如纯 HTTP API），长会话输入费用会随回合线性增长；如果预算敏感，可将非核心审校或 `[planner.background]` 改为滑窗数字（如 `8` 或 `12`），只保留 `continuity_reality` 和 `provenance_authority` 为 `"full"`。
+  - 注意：若将原先设置了共享基线（如 `ephemeral_base_scope = "review_full"` 或 `"background_full"`）的任务改为滑窗数字，**必须同步把它的 `ephemeral_base_scope` 改为 `"none"`**，避免在 `codex-app-server` 下与全量任务争抢同一个共享基线而导致每轮互相失效重建。
   - 注意：`[[audits]]` 中必须**恰好保留一项** `task = "continuity"`（它负责计算本轮经过的剧情时间）。
 - **关闭单项辅助能力**（各自有显式 `enabled` 开关）：
   - `review.toml` → `[repetition].enabled`：关闭可省一次大窗口调用，但长游玩中角色互动桥段会更容易套路化；
@@ -90,8 +90,9 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 - **多人组合与搭档倾向**：
   - `cast_size_weights`（`single` / `pair` / `trio`）决定单人行动、两人互动、三人小团体的比例；
   - `counterpart_selection.mode` 可选等权（`uniform`）或核心搭档偏置（`core_partner_bias`，在场人多时适当提高指定搭档的互动概率，防止固定搭档在人海里永远碰不到一起）。
-- **喜剧、环境与角色愿望的戏份**：
+- **喜剧、伏笔、环境与角色愿望的戏份**：
   - 喜欢轻松吐槽：调高 `facet_comedy.probability`、`reactive_comedy.probability`，或适当放宽 `comedy_escalation` 的 `soft_beats` / `hard_max_beats`；
+  - 控制长线伏笔池规模：调整 `setups.max_active_hooks` 控制活跃伏笔数量上限（满池时空闲期自动暂停新增伏笔扫描，待回收或失效后恢复）；
   - 喜欢场景小插曲与奇趣事件：调整 `environment` 的 `entry_probability`、`offbeat_probability` 与 `cooldown_turns`；
   - 喜欢角色自己琢磨长线小企划：调整 `wish` 的 `target_pool_size`、`surface_cooldown_turns` 与 `probability_divisor`。
 - **可复现性（`sampling_seed`）**：

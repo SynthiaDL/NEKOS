@@ -245,7 +245,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     let world = planning_state(&storage, &current.boundary()).await.unwrap();
     let state = world.drama.as_ref().unwrap();
     assert_eq!(state.creative.proposal_rejections.len(), 1);
-    assert!(state.creative.events.is_empty());
+    assert!(state.creative.hooks.is_empty());
     assert!(state.directions.iter().all(|d| d.opening.is_none()));
     let nekos::components::planning::proposals::ProposalContent::Opening { opening, .. } =
         &state.creative.proposal_rejections[0].original.content

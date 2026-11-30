@@ -54,11 +54,10 @@ impl PlanningTask {
         }
     }
 
-    /// Uses `planner.input_windows`; designer tasks own separate history settings.
+    /// Uses `planner.input_windows`; background and designer tasks own separate history settings.
     pub fn uses_input_window(self) -> bool {
         match self {
-            Self::Background
-            | Self::Persona
+            Self::Persona
             | Self::Interaction
             | Self::Events
             | Self::Characterizations
@@ -68,7 +67,8 @@ impl PlanningTask {
             | Self::EnvironmentGate
             | Self::WishGate
             | Self::InputConstraints => true,
-            Self::Setups
+            Self::Background
+            | Self::Setups
             | Self::Comedy
             | Self::Payoff
             | Self::ComedyReview

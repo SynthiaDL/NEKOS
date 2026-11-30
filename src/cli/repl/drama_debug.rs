@@ -3,8 +3,8 @@ use nekos::Result;
 use nekos::components::planning::drama::Direction;
 use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::drama::events::{
-    ComedyBeatMode, EnvironmentTier, EnvironmentTriggerKind, EventStatus, Hook, HookStatus,
-    WishStatus, WishSurfaceMode,
+    ComedyBeatMode, EnvironmentTier, EnvironmentTriggerKind, Hook, HookStatus, WishStatus,
+    WishSurfaceMode,
 };
 use serde_json::{Value, json};
 use strum::VariantArray;
@@ -174,7 +174,7 @@ fn label(key: &str) -> &str {
         "earliest_time" => "最早时间",
         "existing_evidence" => "已有证据",
         "ready_since" => "可回收起始轮",
-        "event_id" => "事件 ID",
+        "last_setup_turn" => "上次伏笔扫描轮次",
         "persona_facets" => "侧面重复度",
         "environment" => "外生环境抽选",
         "trigger_kind" | "trigger_window" => "触发时机",
@@ -435,9 +435,10 @@ fn hook_line(out: &mut String, h: &Hook) -> Result<()> {
         out,
         &h.id,
         &format!(
-            "{} · 事件 {}",
+            "{} · 第 {} 轮（{}）",
             scalar(&serde_json::to_value(h.status)?, "status"),
-            h.event_id
+            h.created_turn,
+            h.created_at
         ),
         1,
     );
@@ -457,54 +458,21 @@ fn summary(s: &DramaState, turn: usize) -> Result<String> {
     for d in s.directions() {
         direction(&mut out, d, turn)?;
     }
-    out.push_str("\n实际事件（未结束）\n");
-    let events: Vec<_> = s
-        .creative
-        .events
-        .iter()
-        .filter(|e| e.status.is_open())
-        .collect();
-    if events.is_empty() {
-        field(&mut out, "事件", "无", 1);
-    }
-    for e in events {
-        field(
-            &mut out,
-            &e.id,
-            &format!(
-                "{} · {}",
-                scalar(&serde_json::to_value(e.status)?, "status"),
-                e.actors.join("、")
-            ),
-            1,
-        );
-        field(&mut out, "事项", &e.matter, 2);
-        tree(&mut out, "unresolved", &json!(e.unresolved), 2);
-        field(
-            &mut out,
-            "玩家依赖",
-            e.player_dependency.as_deref().unwrap_or("无"),
-            2,
-        );
-    }
-    out.push_str("\n实际事件（已结束统计）\n");
-    for &status in EventStatus::VARIANTS {
-        if !status.is_open() {
-            let count = s
-                .creative
-                .events
-                .iter()
-                .filter(|e| e.status == status)
-                .count();
-            field(
-                &mut out,
-                translated(serde_json::to_value(status)?.as_str().unwrap_or("")),
-                &count.to_string(),
-                1,
-            );
-        }
-    }
     out.push_str("\n伏笔\n");
+    field(
+        &mut out,
+        "活跃伏笔数",
+        &s.creative.active_hook_count().to_string(),
+        1,
+    );
+    field(
+        &mut out,
+        "上次伏笔扫描轮次",
+        &s.creative
+            .last_setup_turn
+            .map_or_else(|| "无".into(), |t| format!("第 {t} 轮")),
+        1,
+    );
     for &status in HookStatus::VARIANTS {
         let count = s
             .creative
@@ -896,8 +864,6 @@ fn detail(s: &DramaState, id: &str) -> Result<String> {
         Some(serde_json::to_value(d)?)
     } else if let Some(r) = s.ended.iter().find(|r| r.direction.core.id == id) {
         Some(serde_json::to_value(r)?)
-    } else if let Some(e) = s.creative.events.iter().find(|e| e.id == id) {
-        Some(serde_json::to_value(e)?)
     } else if let Some(h) = s.creative.hooks.iter().find(|h| h.id == id) {
         Some(serde_json::to_value(h)?)
     } else if let Some(g) = s.creative.running_gag.as_ref().filter(|g| g.id == id) {
@@ -937,8 +903,6 @@ mod tests {
     use crate::cli::repl::command::DramaAction;
     use nekos::components::planning::drama::ExitKind;
     use nekos::components::planning::drama::RetiredDirection;
-    use nekos::components::planning::drama::events::ActualEvent;
-    use nekos::components::planning::drama::events::EventStatus;
 
     fn fixture() -> DramaState {
         let direction: Direction = serde_json::from_value(json!({
@@ -959,22 +923,11 @@ mod tests {
         .unwrap();
         let mut s = DramaState::default();
         s.directions.push(direction);
-        s.creative.events.push(ActualEvent {
-            id: "e17".into(),
-            source_direction: Some("d23".into()),
-            actors: vec!["巧克力".into()],
-            cause: "争取任务".into(),
-            matter: "分配工作".into(),
-            changes: vec!["已经提出请求".into()],
-            unresolved: vec!["由谁负责".into()],
-            player_dependency: Some("嘉祥作出决定".into()),
-            status: EventStatus::Active,
-            evidence: vec![],
-        });
+        s.creative.last_setup_turn = Some(24);
         s.creative.hooks.push(
             serde_json::from_value(json!({
-                "id":"h08", "event_id":"e17", "status":"established", "evidence":[],
-                "ready_since":null, "created_turn":24,
+                "id":"h08", "status":"established", "evidence":[],
+                "ready_since":null, "created_turn":24, "created_at":"2026-10-19T10:40:00Z",
                 "proposal":{"detail":"留在桌上的便签", "existing_evidence":null,
                     "trigger_window":"稍后回到桌边时", "earliest_time":null}
             }))
@@ -992,7 +945,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_separates_plans_facts_and_hooks_without_dumping_configuration() {
+    fn summary_separates_plans_and_hooks_without_dumping_configuration() {
         let s = fixture();
         let text = format(Some(&s), 24, None).unwrap();
         for expected in [
@@ -1003,11 +956,9 @@ mod tests {
             "争取关注",
             "主动展示刚完成的工作",
             "第 24 轮",
-            "实际事件（未结束）",
-            "分配工作",
-            "由谁负责",
-            "嘉祥作出决定",
-            "h08",
+            "活跃伏笔数：1",
+            "上次伏笔扫描轮次：第 24 轮",
+            "h08：已成立 · 第 24 轮（2026-10-19T10:40:00Z）",
             "留在桌上的便签",
         ] {
             assert!(text.contains(expected), "missing {expected}: {text}");
@@ -1017,6 +968,7 @@ mod tests {
             "人物权重",
             "筛选后资格",
             "established_interaction",
+            "实际事件",
         ] {
             assert!(!text.contains(hidden), "summary exposed {hidden}");
         }
@@ -1074,7 +1026,6 @@ mod tests {
         for (id, expected) in [
             ("d23", "表现规模限制"),
             ("recent", "表现已完成"),
-            ("e17", "已经提出请求"),
             ("h08", "触发时机"),
         ] {
             assert!(detail(&s, id).unwrap().contains(expected));
@@ -1123,27 +1074,25 @@ mod tests {
     }
 
     #[test]
-    fn invalidated_event_renders_chinese_in_summary_and_detail() {
+    fn invalidated_hook_renders_chinese_in_summary_and_detail() {
         let mut s = fixture();
-        s.creative.events.push(ActualEvent {
-            id: "e18".into(),
-            source_direction: None,
-            actors: vec!["香草".into()],
-            cause: "午睡".into(),
-            matter: "十二点叫醒".into(),
-            changes: vec!["已到下午且自行醒来".into()],
-            unresolved: vec![],
-            player_dependency: None,
-            status: EventStatus::Invalidated,
-            evidence: vec![],
-        });
+        s.creative.hooks.push(
+            serde_json::from_value(json!({
+                "id":"h09", "status":"invalidated", "evidence":[],
+                "ready_since":null, "created_turn":18, "created_at":"2026-10-19T09:00:00Z",
+                "proposal":{"detail":"十二点前叫醒午睡的香草", "existing_evidence":null,
+                    "trigger_window":"中午十二点前", "earliest_time":null}
+            }))
+            .unwrap(),
+        );
         let text = format(Some(&s), 24, None).unwrap();
-        assert!(text.contains("实际事件（已结束统计）"));
-        assert!(text.contains("已失效：1"));
-        assert!(!text.contains("e18：已失效"));
-        let shown = detail(&s, "e18").unwrap();
-        assert!(shown.contains("状态：已失效"));
-        assert!(shown.contains("十二点叫醒"));
+        assert!(text.contains("活跃伏笔数：1"), "{text}");
+        assert!(text.contains("已失效：1"), "{text}");
+        assert!(!text.contains("h09：已失效"), "{text}");
+        let shown = detail(&s, "h09").unwrap();
+        assert!(shown.contains("状态：已失效"), "{shown}");
+        assert!(shown.contains("创建时间：2026-10-19T09:00:00Z"), "{shown}");
+        assert!(shown.contains("十二点前叫醒午睡的香草"), "{shown}");
     }
 
     #[test]

@@ -30,7 +30,7 @@ fn background(actors: &[String]) -> Background {
 }
 
 #[test]
-fn future_rejection_keeps_event_source_resolvable() {
+fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable() {
     use nekos::components::planning::proposals::*;
     let settings = settings();
     let actors = &settings.planner().characters;
@@ -69,17 +69,20 @@ fn future_rejection_keeps_event_source_resolvable() {
     };
     let mut drama = DramaState::default();
     drama.directions = vec![direction];
-    drama.creative.events.push(ActualEvent {
-        id: "event".into(),
-        source_direction: Some("direction".into()),
-        actors: vec![actor],
-        cause: "cause".into(),
-        matter: "ongoing fact".into(),
-        changes: vec![],
-        unresolved: vec![],
-        player_dependency: None,
-        status: EventStatus::Active,
+    drama.creative.hooks.push(Hook {
+        id: "hook-1".into(),
+        proposal: HookCandidate {
+            detail: "ongoing detail".into(),
+            existing_evidence: Some(Citation { turn: 1 }),
+            trigger_window: "when revisited".into(),
+            earliest_time: None,
+        },
+        status: HookStatus::Established,
         evidence: vec![Citation { turn: 1 }],
+        ready_since: None,
+        payoff_backoff_until_turn: None,
+        created_turn: 1,
+        created_at: NOW.into(),
     });
     let catalog = ProposalCatalog::new(catalog(&drama, 2));
     let rejected = Rejections::new(vec![ProposalRejection {
@@ -95,7 +98,7 @@ fn future_rejection_keeps_event_source_resolvable() {
     let mut records = vec![];
     rejected.merge_into(&mut records, "audit", 2);
     apply(&mut drama, &records);
-    assert_eq!(drama.creative.events.len(), 1);
+    assert_eq!(drama.creative.hooks.len(), 1);
     assert_eq!(drama.directions.len(), 1);
     assert!(drama.directions[0].opening.is_none());
     let selection = &drama.directions[0].core.selections[0];
@@ -126,12 +129,9 @@ fn future_rejection_keeps_event_source_resolvable() {
     let value = nekos::components::planning::EventsResult {
         reviews,
         facts: FactReview {
-            event_updates: vec![EventUpdate {
-                id: "event".into(),
-                status: EventStatus::Paused,
-                changes: vec!["paused".into()],
-                unresolved: vec![],
-                player_dependency: None,
+            hooks: vec![HookReview {
+                id: "hook-1".into(),
+                status: HookStatus::Ready,
                 evidence: vec![Citation { turn: 2 }],
             }],
             ..Default::default()
@@ -140,7 +140,7 @@ fn future_rejection_keeps_event_source_resolvable() {
     let result = planner.check_recognition(Recognition::new(RecognitionResult::Events(value)), &bg);
     assert!(
         result.is_ok(),
-        "existing event should remain updatable: {}",
+        "existing hook should remain updatable: {}",
         result.err().unwrap()
     );
 }

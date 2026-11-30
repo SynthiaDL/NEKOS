@@ -52,12 +52,12 @@ flowchart BT
 
 ```mermaid
 flowchart TD
-    idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水\n按需独立记录同步调用：Codex 共享基线 + Antigravity 初稿历史会话"]
+    idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水 + 伏笔扫描（Setups）\n按需独立记录同步调用：Codex 共享基线（Review / Background）+ Antigravity 初稿历史会话"]
     input["玩家输入台词或 :continue\n（前台进程持有 .session-ID.lock）"]
     b1["Batch-1 并发识别与门控（plan_world）\n复用预热或并发执行后验识别 + 并发执行 Background / Coupling\nReactiveGate / EnvironmentGate / WishGate / InputConstraints"]
-    local["本地确定性推进与七级互斥调度\n验证结果 → 推进活动许可/事件状态 → 按唯一优先级调度\nComedyEscalation > ReactiveComedy > 高压普通抽签\n> Payoff > Environment > WishSurface > 普通抽签"]
+    local["本地确定性推进与七级互斥调度\n验证结果 → 推进活动许可与伏笔状态 → 等待并合入同边界的预热伏笔 → 按唯一优先级调度\nComedyEscalation > ReactiveComedy > 高压普通抽签\n> Payoff > Environment > WishSurface > 普通抽签"]
     char_rel["按需延迟特质落定与关系抽签\n串行 Characterizations（仅普通选角命中适用特质候选时）\n→ 本地确定性抽签 finalize_relationship_characterization"]
-    b2["Batch-2 并发创作（design_creative，按需）\n至多一项主创作目标（喜剧/Payoff/环境）与 Setups 并发生成\n（WishSurface 零延迟直投；喜剧若开启前置审校则串行 ComedyReview/Revision）"]
+    b2["Batch-2 按需创作（design_creative）\n至多一项主创作目标（喜剧/Payoff/环境）\n（WishSurface 零延迟直投；喜剧若开启前置审校则串行 ComedyReview/Revision）"]
     draft["正文初稿（Writing::draft）\n仅接收授权后的 WriterWorldView"]
     rev["并发审校与辅助检查\nAudits（含唯一 continuity）+ Repetition + ExpressionTasks"]
     check{"初稿是否需要返修？"}
@@ -93,11 +93,11 @@ flowchart TD
 | `AttemptKind` / `AttemptStatus` | 一次执行尝试的诊断记录，类型分 `Turn` / `Options` / `Prewarm`，状态分 `Running` / `Completed` / `Duplicate` / `Failed` / `Cancelled`。 |
 | `AttemptTrace` / `TurnProgress` | 结构化阶段追踪（动态输入、完整 `Usage`、本地抽签/门控诊断）与终端无关的实时进度事件。 |
 | `History` vs `Snapshot` Lane | 物理会话的两种逻辑上下文模式：`History` 增量承接已提交对话历史（Writer）；`Snapshot` 面向只读快照请求（规划、审校、Options）。 |
-| `ephemeral fork` | Codex `app-server` 对长历史 `Snapshot` 审校的优化：按 `(session, base_scope, instructions 指纹, schema 指纹)` 维护热基线并派生短命子线程。 |
+| `ephemeral fork` | Codex `app-server` 对长历史 `Snapshot` 任务（审校项与 `Background`）的优化：按 `(session, base_scope, instructions 指纹, schema 指纹)` 维护热基线并派生短命子线程。 |
 | `Native Response` / `Thought Signature` | 模型原生回复对象与思考签名，仅同后端同模型链复用（`thought_signatures` 仅在同一 attempt 返修内按配置保留，提交时剥离）；跨模型/跨后端返修只传可见文本，提交时归属终稿产出模型。 |
-| `Direction` vs `ActualEvent` | `Direction` 是给 Writer 的待演出提案（演出后退入历史）；`ActualEvent` 是依据已提交正文确认的不可逆事实（关闭后分 `completed`/`interrupted`/`invalidated`）。 |
-| `Hook`（`Setups` / `Payoff`） | 仅从新关闭的 `Completed \| Interrupted` 事件衍生的伏笔，由后续回合 `Payoff` 回收（支持空候选退避）。 |
-| `Character Wish` | 待机人物愿望：空闲期低频蓄水生成具象小企划，线上由 `WishGate` 门控并零额外延迟直投 Writer，落地后转为常规 `ActualEvent`。 |
+| `Direction` | 给 Writer 的待演出提案，演出或退出后转入历史记账；所有事实识别直接以已提交正文为准，不再维护独立事件账本。 |
+| `Hook`（`Setups` / `Payoff`） | 提交后空闲预热扫描最新已提交正文产生的伏笔（带 `created_at` 与活跃池上限），由 `Events` 维护生命周期并在后续回合由 `Payoff` 回收（支持空候选退避）。 |
+| `Character Wish` | 待机人物愿望：空闲期低频蓄水生成具象小企划，线上由 `WishGate` 门控并零额外延迟直投 Writer，落地后汇入正文与后续伏笔闭环。 |
 | `Facet` / `Characterization` / `RelationshipGroup` | `Facet` 是普通选角抽中的角色侧面；`Characterization` 是选角后的 `actor-local` 表现层；`RelationshipGroup` 是不占方向容量的独立关系机会累计与单轮取向。 |
 | `RunningGag` | 独立于 `Direction` 生命周期的跨轮连续笑点，由 `ComedyEscalation` 阶梯推进至软/硬上限后收束。 |
 | `ExpressionTasks` | 模型专属表达控制：模型只做台词特征识别与原文取证，程序按规则模式决策（`always` 命中即修；`frequency` 按发言回合滑窗统计并抽签）注入禁止修复或返修护栏。 |

@@ -381,7 +381,7 @@ fn ordinary_allocations_wait_for_post_draw_characterizations() {
         trio: 0,
     };
     let chars = vec!["红豆".into(), "椰子".into()];
-    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"activity_turns":[],"required_actors":[]})).unwrap();
+    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"hooks":[]},"activity_turns":[],"required_actors":[]})).unwrap();
     let mut ordinary = DramaState::default();
     {
         crate::planning_test_support::advance(
@@ -602,8 +602,7 @@ fn run_two_phase_round_with_committed(
         }),
         RecognitionResult::Events(EventsResult {
             reviews: vec![],
-            facts: serde_json::from_value(json!({"events":[],"event_updates":[],"hooks":[]}))
-                .unwrap(),
+            facts: serde_json::from_value(json!({"hooks":[]})).unwrap(),
         }),
         RecognitionResult::InputConstraints(nekos::components::planning::InputConstraintsResult {
             required_actors: vec![],
@@ -1164,8 +1163,7 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
                 "evidence": []
             }]))
             .unwrap(),
-            facts: serde_json::from_value(json!({"events":[],"event_updates":[],"hooks":[]}))
-                .unwrap(),
+            facts: serde_json::from_value(json!({"hooks":[]})).unwrap(),
         }),
         RecognitionResult::Relationships(nekos::components::planning::RelationshipsResult {
             opportunities: vec![],

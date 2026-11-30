@@ -239,6 +239,7 @@ async fn explicit_v19_migration_preserves_gameplay_and_resets_only_legacy_pressu
     let mut expected = PlanningState::default();
     let drama = expected.drama.as_mut().unwrap();
     drama.cooldown_remaining = 2;
+    drama.creative.last_setup_turn = Some(1);
     drama.appearances_through_turn = 42;
     drama
         .appearances

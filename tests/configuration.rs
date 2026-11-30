@@ -799,7 +799,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
     let source = include_str!("../planning.toml").replace("\r\n", "\n");
-    let obsolete_version = source.replacen("version = 12", "version = 11", 1);
+    let obsolete_version = source.replacen("version = 13", "version = 12", 1);
     assert_ne!(obsolete_version, source);
     assert!(
         crate::common::config_with_source(
@@ -1207,21 +1207,64 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
 
 #[test]
 fn planning_windows_are_explicit_and_owned_by_planning() {
+    use nekos::components::context::{EphemeralBaseScope, HistorySelection};
     use nekos::components::planning::config::file::PlanningConfigFile;
     let source = include_str!("../planning.toml");
-    let planning = PlanningConfigFile::parse(source)
+    let (planning, drama) = PlanningConfigFile::parse(source)
+        .unwrap()
+        .resolve(Path::new("."))
+        .unwrap();
+    let planning = planning.unwrap();
+    assert_eq!(planning.background.history_window, HistorySelection::Full);
+    assert_eq!(
+        planning.background.ephemeral_base_scope,
+        EphemeralBaseScope::Shared("background_full".into())
+    );
+    assert!(!planning.input_windows.contains_key(&PlanningTask::Background));
+    assert_eq!(planning.input_windows[&PlanningTask::Events], 0);
+    assert_eq!(planning.input_windows[&PlanningTask::Persona], 8);
+    assert_eq!(drama.unwrap().event_designer().setups.max_active_hooks, 30);
+
+    // Missing [planner.background] is rejected.
+    let mut missing_bg: toml::Value = toml::from_str(source).unwrap();
+    missing_bg["planner"]
+        .as_table_mut()
+        .unwrap()
+        .remove("background");
+    assert!(PlanningConfigFile::parse(&toml::to_string(&missing_bg).unwrap()).is_err());
+
+    // Retired planner.input_windows.background is rejected.
+    let mut retired_bg: toml::Value = toml::from_str(source).unwrap();
+    retired_bg["planner"]["input_windows"]
+        .as_table_mut()
+        .unwrap()
+        .insert("background".into(), toml::Value::Integer(8));
+    let retired_err = PlanningConfigFile::parse(&toml::to_string(&retired_bg).unwrap())
         .unwrap()
         .planner(Path::new("."))
-        .unwrap()
-        .unwrap();
-    assert_eq!(planning.input_windows[&PlanningTask::Background], 8);
+        .unwrap_err();
+    assert!(
+        retired_err.to_string().contains("retired"),
+        "{retired_err}"
+    );
+
+    // Missing required task window is rejected.
     let mut edited: toml::Value = toml::from_str(source).unwrap();
     edited["planner"]["input_windows"]
         .as_table_mut()
         .unwrap()
-        .remove("background");
+        .remove("events");
     let missing = PlanningConfigFile::parse(&toml::to_string(&edited).unwrap()).unwrap();
     assert!(missing.planner(Path::new(".")).is_err());
+
+    // Invalid setups.max_active_hooks = 0 is rejected.
+    let zero_hooks = source.replacen("max_active_hooks = 30", "max_active_hooks = 0", 1);
+    assert!(
+        PlanningConfigFile::parse(&zero_hooks)
+            .and_then(|f| f.resolve_checked(Path::new(".")))
+            .is_err()
+    );
+
     let old_owner = source.replace("[planner.input_windows]", "[drama_designer.input_windows]");
     assert!(PlanningConfigFile::parse(&old_owner).is_err());
 }
@@ -1956,7 +1999,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 12", "version = 11", 1);
+    let obsolete_planning = planning_source.replacen("version = 13", "version = 12", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -2074,7 +2117,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 12", "version = 11", 1);
+    let obsolete_planning = planning_source.replacen("version = 13", "version = 12", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -2197,9 +2240,9 @@ fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs
         PlanningConfigFile::parse(source).and_then(|file| file.resolve_checked(Path::new(".")))
     };
     assert!(resolve(source).is_ok());
-    for version in [0, 7, 8, 9, 10, 11] {
+    for version in [0, 7, 8, 9, 10, 11, 12] {
         assert!(
-            resolve(&source.replacen("version = 12", &format!("version = {version}"), 1)).is_err()
+            resolve(&source.replacen("version = 13", &format!("version = {version}"), 1)).is_err()
         );
     }
     for (from, to) in [

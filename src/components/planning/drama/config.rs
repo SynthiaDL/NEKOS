@@ -248,12 +248,12 @@ impl DramaConfigData {
                 Ok(())
             }
         };
-        for c in [&self.event_designer.comedy, &self.event_designer.setups] {
-            if c.candidate_count == 0 || c.candidate_count > 20 {
-                return Err(invalid("invalid event designer function configuration"));
-            }
-            check_step(c.history_window, c.timeout_seconds, &c.instructions)?;
+        let c = &self.event_designer.comedy;
+        if c.candidate_count == 0 || c.candidate_count > 20 {
+            return Err(invalid("invalid event designer function configuration"));
         }
+        check_step(c.history_window, c.timeout_seconds, &c.instructions)?;
+        self.event_designer.setups.validate()?;
         for step in [
             &self.event_designer.comedy_review,
             &self.event_designer.comedy_revision,

@@ -489,12 +489,12 @@ pub fn writer_feedback_input<'a>(
 #[derive(Debug, Clone, Serialize)]
 pub struct HookView<'a> {
     id: &'a str,
-    event_id: &'a str,
     proposal: HookProposalView<'a>,
     status: HookStatus,
     evidence: &'a [crate::components::planning::drama::events::Citation],
     ready_since: Option<usize>,
     created_turn: usize,
+    created_at: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     future_plan_disabled: Option<bool>,
 }
@@ -511,11 +511,11 @@ pub fn hook_projection(
 ) -> HookView<'_> {
     HookView {
         id: &h.id,
-        event_id: &h.event_id,
         status: h.status,
         evidence: &h.evidence,
         ready_since: h.ready_since,
         created_turn: h.created_turn,
+        created_at: &h.created_at,
         future_plan_disabled: blocked.then_some(true),
         proposal: HookProposalView {
             detail: &h.proposal.detail,

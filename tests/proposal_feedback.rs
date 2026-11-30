@@ -33,21 +33,8 @@ fn render_inputs(
 
 fn fixture() -> DramaState {
     let mut s = DramaState::default();
-    s.creative.events.push(ActualEvent {
-        id: "recipe".into(),
-        source_direction: None,
-        actors: vec!["红豆".into()],
-        cause: "嘉祥旧配方的批注".into(),
-        matter: "红豆不满当面认可私下批评".into(),
-        changes: vec![],
-        unresolved: vec![],
-        player_dependency: None,
-        status: EventStatus::Completed,
-        evidence: vec![Citation { turn: 1 }],
-    });
     s.creative.hooks.push(Hook {
         id: "approval".into(),
-        event_id: "recipe".into(),
         proposal: HookCandidate {
             detail: "配方背面有红豆当年的批准记录".into(),
             existing_evidence: None,
@@ -59,6 +46,7 @@ fn fixture() -> DramaState {
         ready_since: Some(3),
         payoff_backoff_until_turn: None,
         created_turn: 2,
+        created_at: "2026-09-03T12:00:00+09:00".into(),
     });
     s.creative.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "approval".into(),
@@ -98,7 +86,6 @@ fn rejected_payoff_preserves_real_facts_and_another_recovery_opportunity() {
     assert!(s.creative.selected_payoff.is_none());
     assert!(s.creative.selected_payoff.is_none());
     assert_eq!(s.creative.ready_hook(4).unwrap().id, "approval");
-    assert_eq!(s.creative.events, before.creative.events);
     assert_eq!(s.creative.hooks, before.creative.hooks);
     apply(&mut s, &records);
     assert_eq!(s.creative.proposal_rejections.len(), 1);
@@ -121,7 +108,6 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     apply(&mut s, &records);
     assert!(s.creative.ready_hook(4).is_none());
     assert_eq!(s.creative.hooks, before.creative.hooks);
-    assert_eq!(s.creative.events, before.creative.events);
     let world = PlanningState {
         drama: Some(s),
         ..Default::default()
@@ -158,7 +144,7 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     assert!(!authority.contains("\"original\""));
 }
 #[test]
-fn setup_rejection_does_not_cancel_parent_event_and_is_hidden_from_writer() {
+fn setup_rejection_is_hidden_from_writer_and_preserves_hook_history() {
     let mut s = fixture();
     s.creative.hooks[0].status = HookStatus::Proposed;
     s.creative.selected_payoff = None;
@@ -167,7 +153,7 @@ fn setup_rejection_does_not_cancel_parent_event_and_is_hidden_from_writer() {
     let mut records = vec![];
     merge_rejections(&mut records, &catalog(&s, 2), &[r], "audit", 2).unwrap();
     apply(&mut s, &records);
-    assert_eq!(s.creative.events.len(), 1);
+    assert_eq!(s.creative.hooks.len(), 1);
     assert!(
         serde_json::to_value(s.writer_projection(2)).unwrap()["optional_setups"]
             .as_array()
@@ -216,7 +202,7 @@ fn current_saved_state_requires_feedback_while_review_wire_allows_no_rejections(
 }
 
 #[test]
-fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
+fn opening_rejection_removes_only_creative_plan_and_preserves_hooks() {
     use nekos::components::planning::drama::Direction;
     use nekos::components::planning::drama::DirectionCore;
     use nekos::components::planning::drama::Status;
@@ -249,14 +235,13 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
                 reason: String::new(),
             },
         });
-        s.creative.events[0].source_direction = Some("recipe-direction".into());
-        let before = s.creative.events.clone();
+        let before = s.creative.hooks.clone();
         let mut r = rejection(scope.clone());
         r.proposal_ref = "opening:recipe-direction:turn-3".into();
         let mut records = vec![];
         merge_rejections(&mut records, &catalog(&s, 3), &[r], "audit", 3).unwrap();
         apply(&mut s, &records);
-        assert_eq!(s.creative.events, before);
+        assert_eq!(s.creative.hooks, before);
         assert!(s.directions.iter().all(|d| d.opening.is_none()));
         assert_eq!(s.directions.len(), 1);
         assert!(s.ended.is_empty());

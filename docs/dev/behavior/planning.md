@@ -4,9 +4,9 @@ Planning 依据已提交历史与本轮输入，维护世界事实、活动许�
 
 ## 识别与事实边界
 
-- **后验识别 vs 本轮门控**：`Persona`、`Interaction`、`Events`、`Relationships` 与 `Characterizations` 严格只看已提交历史，未提交的玩家本轮输入不作为已发生事件的证据（前四项可在交互式空闲期提前预热）。`Background`、`Coupling`、`ReactiveGate`、`EnvironmentGate`、`WishGate` 与 `InputConstraints` 读取本轮输入，处理在场变化、必须回应对象（`required_actors`）、新介入禁止理由与被玩家明确拒绝的待回收伏笔。
-- **方向是提案，事件是事实**：`Direction` 是给 Writer 的待演出提案，`ActualEvent` 是依据已提交正文确认的内部事件账本（供 `Setups` 派生伏笔及 `Background` 跳时参照；不再作为摘要投影给 Writer、Review、Repetition、Options、`Interaction`、`Characterizations`、`WishGeneration` 或 Batch-2 创作任务，后者直接以已提交对话历史为准）。方向演出后转入历史记账不再持续施压；单个 NPC 至多属于一个 live direction（含作为必要 counterpart 的占位），总活跃发起人数受 `max_direction_actors` 限制。
-- **正交且不可逆的事件关闭**：已关闭事件区分 `completed`（兑现/自然收束）、`interrupted`（被拒绝/打断）与 `invalidated`（前提随时间或场景转移过期）；事件关闭后不可重开、改写，也不再挂 `player_dependency`。
+- **后验识别 vs 本轮门控**：`Persona`、`Interaction`、`Events`、`Relationships` 与 `Characterizations` 严格只看已提交历史，未提交的玩家本轮输入不作为已发生事件的证据（前四项可在交互式空闲期提前预热）。`Background`、`Coupling`、`ReactiveGate`、`EnvironmentGate`、`WishGate` 与 `InputConstraints` 读取本轮输入，处理在场变化、必须回应对象（`required_actors`）、新介入禁止理由与被玩家明确拒绝的待回收伏笔。其中 `Background` 按独立配置的历史窗口与可选共享基线（`ephemeral_base_scope`）直接读取已提交对话历史，不再维护单独的内部事件账本。
+- **方向是提案，正文是唯一事实源**：`Direction` 是给 Writer 的待演出提案，演出后转入历史记账不再持续施压；单个 NPC 至多属于一个 live direction（含作为必要 counterpart 的占位），总活跃发起人数受 `max_direction_actors` 限制。系统不再维护单独的 `ActualEvent` 内部事件账本，所有下游（包括 `Background`、`Setups`、`Events`、`Payoff`、审校与 Writer）均直接以已提交正文历史为事实依据。
+- **精简后的 `Events` 核验与伏笔生命周期**：`Events` 专注于针对已提交正文的 `T+1` 轻量核验，包括活跃 `Direction` 的证据与退出状态、`Hook` 的确立/就绪/回收/失效判定（携带每条伏笔的 `created_at` 与当前已提交时间对照，便于及时判定因时空转移或状态不可逆变化而失去兑现前提的旧伏笔失效），以及上一轮反应式吐槽、连续笑点、外生环境与愿望的落地核验。上一轮提案态（`Proposed`）但未被正文写出的伏笔会在下一轮核验时自动失效，不占用活跃伏笔池容量。
 
 ## 活动许可、普通选角与降重
 
@@ -27,13 +27,13 @@ Planning 依据已提交历史与本轮输入，维护世界事实、活动许�
 
 `ComedyEscalation` > `ReactiveComedy` > `高压普通抽签（含 FacetComedy）` > `Payoff` > `Environment` > `WishSurface` > `普通抽签（含 FacetComedy）`
 
-- **Setups 与 Payoff**：`Setups` 仅针对新关闭的 `Completed | Interrupted` 事件（不含 `Invalidated`）生成伏笔，可与当轮主创作目标基于同一设计前快照并发运行，但新生成的 hook 不能在同轮立即回收。`Payoff` 构造上下文时将自身 `history_window` 与该 hook 引用的原始已提交回合（`evidence` 与 `existing_evidence`）按时间顺序去重合并，确保较早伏笔保留原文依据；回收就绪 hook 时允许返回空候选，若返回空候选，对应 hook 进入退避期，防止单个难以落地的 hook 连续空转阻塞调度。当普通抽签压力达到高压阈值时，普通抽签优先于 `Payoff`（且普通 `Payoff` 触发时仍照常累加普通压力），防止 ready hook 长期存在导致普通选角饿死。
+- **Setups（提交后空闲预热）与 Payoff**：`Setups` 与 `ActualEvent` 解耦，改为在回合提交后的空闲预热阶段异步运行：仅当当前活跃伏笔数低于上限且最新已提交回合尚未扫描时触发，直接扫描最新已提交正文（`target_turns`），允许引用本轮已有具体细节（schema 与语义校验严格绑定 `existing_evidence.turn ∈ target_turns` 防止倒挖旧回合）或提出可自然落地的 `new_detail`（`existing_evidence = null`，进入 `Proposed` 态供下轮 Writer 选写），并在下一兼容回合的 `Events` 核验之后原子合入、避免新伏笔同轮立即回收。`Payoff` 构造上下文时将自身 `history_window` 与该 hook 引用的原始已提交回合（`evidence` 与 `existing_evidence`）按时间顺序去重合并，确保较早伏笔保留原文依据；回收就绪 hook 时允许返回空候选，若返回空候选，对应 hook 进入退避期，防止单个难以落地的 hook 连续空转阻塞调度。当普通抽签压力达到高压阈值时，普通抽签优先于 `Payoff`（且普通 `Payoff` 触发时仍照常累加普通压力），防止 ready hook 长期存在导致普通选角饿死。
 - **Facet 喜剧**：目录中标记 `comedy_eligible = true` 的新选中侧面参与独立喜剧抽签；命中且属于泛化对象池且无人物特质的槽位自动解锁为 `Solo`，避免盲抽旁观者顶掉其原有方向。多命中合并生成一批候选并等权抽一条；默认关闭前置喜剧审校，由初稿后审校/终验把关。
 - **反应式吐槽与连续笑点（`RunningGag`）**：无活跃连续笑点时由 `ReactiveGate` 门控并按概率触发单轮反应式吐槽（不建 `Direction`、不占方向容量）。带 `volley` 敞口且具笑点前提的反应式吐槽或 `multi_beat` 喜剧可立项 `RunningGag`（`single_beat` 强制 `closing` 当拍收束），独立于方向生命周期跨轮阶梯加码；`T+1` 由 `Events` 核验是否实际演出，达到弹性软上限后非玩家主动续接不再加码，达到硬上限仅允许收束或放弃。
 - **环境多样性（Environment）**：`EnvironmentGate` 区分场景初入（`Entry`，不受冷却与压力约束）与场中变化（`MidScene`，走压力与冷却曲线），命中后抽定日常/奇趣偏离档位并生成极简现场状况与感官锚点；命中环境变化时跳过本轮普通选角，不修改普通压力，并在 `T+1` 核验后才记入防重滑窗与冷却。
-- **待机人物愿望（Character Wish）**：将“空闲期低频蓄水”与“线上动态浮现”解耦（设计取舍见[愿望决策记录](../decisions/character-wish-proposal.md)）。空闲期当待机池未满且冷却允许时，本地先确定性抽定 `(owner, facet, preferred_partner)` 再由后台生成一条具体小企划并暂存内存，待兼容回合原子入池；线上由 `WishGate` 区分现场起手（`ActNow`，要求发起者与搭档均在场）与顺口预约（`MentionAhead`，仅要求发起者在场）并清理已过期愿望；压力抽中后直接投影给 Writer（零 Batch-2 创意延迟），`T+1` 核验落地后即转为 `Realized` 交棒给常规 `ActualEvent → Setup → Payoff` 闭环，未落地则退回待机池直至达到未采纳上限过期。
+- **待机人物愿望（Character Wish）**：将“空闲期低频蓄水”与“线上动态浮现”解耦（设计取舍见[愿望决策记录](../decisions/character-wish-proposal.md)）。空闲期当待机池未满且冷却允许时，本地先确定性抽定 `(owner, facet, preferred_partner)` 再由后台生成一条具体小企划并暂存内存，待兼容回合原子入池；线上由 `WishGate` 区分现场起手（`ActNow`，要求发起者与搭档均在场）与顺口预约（`MentionAhead`，仅要求发起者在场）并清理已过期愿望；压力抽中后直接投影给 Writer（零 Batch-2 创意延迟），`T+1` 核验落地后即转为 `Realized` 并自然汇入已提交正文与后续 `Setups → Payoff` 伏笔闭环，未落地则退回待机池直至达到未采纳上限过期。
 
 ## 拒绝反馈与信息隔离
 
-- **提案否决**：审校与终验可引用本轮提案（含喜剧、环境与愿望）提出 `CurrentProposal`（仅放弃本轮表现）或 `FuturePlan`（记录未来约束或永久使对应愿望/连续笑点退出）否决。返修时移除被拒提案并注入必修前提，绝不重抽或重调创意模型；拒绝表现不删除真实事件或合法 hook。
-- **元信息隔离**：内部规划字段、目录标识、抽签权重、偏离档位、事件账本摘要、退役方向索引、伏笔触发时机、感知依据及过期提案否决均严禁投影为正文或台词动机；审校、Writer、重复修正与 Options 各自只见其业务所需的最小投影，具体可见性矩阵以 [tests/projection_matrix.rs](../../../tests/projection_matrix.rs) 为准。
+- **提案否决**：审校与终验可引用本轮提案（含喜剧、环境与愿望）提出 `CurrentProposal`（仅放弃本轮表现）或 `FuturePlan`（记录未来约束或永久使对应愿望/连续笑点退出）否决。返修时移除被拒提案并注入必修前提，绝不重抽或重调创意模型；拒绝表现不删除已提交历史或合法 hook。
+- **元信息隔离**：内部规划字段、目录标识、抽签权重、偏离档位、退役方向索引、伏笔触发时机、感知依据及过期提案否决均严禁投影为正文或台词动机；审校、Writer、重复修正与 Options 各自只见其业务所需的最小投影，具体可见性矩阵以 [tests/projection_matrix.rs](../../../tests/projection_matrix.rs) 为准。

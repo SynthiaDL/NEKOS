@@ -1,10 +1,11 @@
 //! Task semantics are independent of diagnostic names and inference lanes.
 use crate::Result;
-use crate::components::context::StoryContext;
+use crate::components::context::{StoryContext, TurnContext};
 use crate::components::error::Error as ComponentError;
+use crate::components::planning::config::BackgroundContextConfig;
 use nekos_inference::Authority;
 use nekos_inference::LogicalContext;
-use nekos_inference::types::StructuredRequest;
+use nekos_inference::types::{CallInput, InputPart, StructuredRequest};
 use serde::{Deserialize, Serialize};
 
 pub use crate::components::planning::task::PlanningTask;
@@ -15,9 +16,53 @@ pub struct PlanningRequest {
     pub request: StructuredRequest,
     /// Selected by the component before rendering. Never recovered from prompt text.
     pub committed_turns: Vec<u64>,
+    snapshot_binding: Option<BackgroundContextConfig>,
 }
 impl PlanningRequest {
+    pub fn new(task: PlanningTask, request: StructuredRequest, committed_turns: Vec<u64>) -> Self {
+        Self {
+            task,
+            request,
+            committed_turns,
+            snapshot_binding: None,
+        }
+    }
+    pub(crate) fn with_snapshot_binding(mut self, binding: BackgroundContextConfig) -> Self {
+        self.snapshot_binding = Some(binding);
+        self
+    }
     pub fn bind(&mut self, context: &StoryContext, attempt: &str, request_id: &str) -> Result<()> {
+        if let Some(binding) = &self.snapshot_binding {
+            let expected = binding.history_window.select(&context.transcript);
+            if !self.committed_turns.is_sorted_by(|a, b| a < b)
+                || self
+                    .committed_turns
+                    .iter()
+                    .copied()
+                    .ne(expected.iter().map(|entry| entry.turn.turn_sequence))
+            {
+                return Err(ComponentError::InvalidModelOutput(
+                    "background history selection differs from this boundary's configured window"
+                        .into(),
+                )
+                .into());
+            }
+            let input_text = self.request.input.text().into_owned();
+            let input = CallInput::Parts(vec![InputPart::cached(input_text)]);
+            self.request.input = input.clone();
+            let turn = TurnContext::new(context, "", request_id, attempt);
+            let logical = match binding.ephemeral_base_scope.as_option() {
+                Some(scope) => turn.snapshot_with_base_scope(
+                    &self.request.name,
+                    binding.history_window,
+                    scope,
+                    input,
+                ),
+                None => turn.snapshot(&self.request.name, binding.history_window, input),
+            };
+            self.request.logical_context = Some(logical);
+            return Ok(());
+        }
         let selected: std::collections::BTreeSet<_> =
             self.committed_turns.iter().copied().collect();
         if selected.len() != self.committed_turns.len()

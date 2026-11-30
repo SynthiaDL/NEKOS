@@ -1,14 +1,25 @@
 //! Runtime settings owned by planning capabilities.
 pub mod file;
 use super::PlanningTask;
+use crate::components::context::{EphemeralBaseScope, HistorySelection, StoryContext, TurnContext};
+use crate::components::prompt::render_player_character;
 use nekos_contracts::state::Unchecked;
+use nekos_inference::LogicalContext;
+use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
 use std::collections::BTreeMap;
 pub type PlanningInstructions = BTreeMap<PlanningTask, String>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundContextConfig {
+    pub history_window: HistorySelection,
+    pub ephemeral_base_scope: EphemeralBaseScope,
+}
 
 #[derive(Debug, Clone)]
 pub struct PlanningConfigData {
     pub instructions: PlanningInstructions,
     pub characters: Vec<String>,
+    pub background: BackgroundContextConfig,
     pub input_windows: BTreeMap<PlanningTask, usize>,
     pub relationships: super::relationship::Config,
 }
@@ -111,6 +122,11 @@ impl PlanningConfig {
             return Err(crate::config::Error::InvalidConfiguration(
                 "relationship group actor must belong to planner.characters and differ from counterpart"
                     .into(),
+            ));
+        }
+        if !self.data.background.history_window.is_valid() {
+            return Err(crate::config::Error::InvalidConfiguration(
+                "planner.background.history_window must be \"full\" or in 1..=1000".into(),
             ));
         }
         for task in PlanningTask::VARIANTS
@@ -241,6 +257,40 @@ impl PlanningConfig<ConfigChecked> {
 
     pub fn enabled(&self, task: PlanningTask) -> bool {
         planning_enabled(Some(self), self.state.drama.as_ref(), task)
+    }
+
+    /// Build the ephemeral-base prewarm target for `background_update` when configured with a scope.
+    pub(crate) fn background_base_prewarm_target(
+        &self,
+        context: &StoryContext,
+        request_id: &str,
+    ) -> crate::Result<Option<(StructuredRequest, LogicalContext)>> {
+        let Some(scope) = self.data.background.ephemeral_base_scope.as_option() else {
+            return Ok(None);
+        };
+        let instructions = render_player_character(
+            &self.data.instructions[&PlanningTask::Background],
+            &context.session.player_character,
+        );
+        let turn = TurnContext::new(context, "", request_id, request_id);
+        let logical = turn.snapshot_with_base_scope(
+            PlanningTask::Background.label(),
+            self.data.background.history_window,
+            scope,
+            CallInput::Text(String::new()),
+        );
+        let schema = serde_json::to_value(schemars::schema_for!(
+            super::background::BackgroundUpdate
+        ))?;
+        let request = StructuredRequest {
+            logical_context: Some(logical.clone()),
+            name: PlanningTask::Background.label().into(),
+            instructions,
+            input: CallInput::Text(String::new()),
+            schema,
+            options: CallOptions::default(),
+        };
+        Ok(Some((request, logical)))
     }
 }
 

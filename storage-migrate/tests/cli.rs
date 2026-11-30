@@ -145,7 +145,7 @@ fn migration_keeps_consistent_original_backup_and_is_idempotent() {
                 |row| row.get(0)
             )
             .unwrap(),
-        32
+        33
     );
     drop(current);
     apply(&path).unwrap();
@@ -409,10 +409,10 @@ fn version_two_renames_planning_documents_preserving_payloads_and_tombstones() {
                 .exists([])
                 .unwrap()
         );
-        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=32"),[],|r|r.get(0)).unwrap();
+        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=33"),[],|r|r.get(0)).unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&payload).unwrap()["version"],
-            32
+            33
         );
     }
     assert!(db.prepare("SELECT 1 FROM initial_documents WHERE session_id='fork' AND kind='nekos.planning' AND payload_json IS NULL")
@@ -693,7 +693,7 @@ fn current_layout_old_payload_is_audited_then_explicitly_migrated() {
             |r| r.get(0)
         )
         .unwrap(),
-        32
+        33
     );
     assert_eq!(
         db.query_row::<i64, _, _>("SELECT count(*) FROM prepared_results", [], |r| r.get(0))
@@ -816,12 +816,12 @@ fn usage_statistics_are_preserved_and_last_bad_record_rolls_back() {
 #[test]
 fn future_mismatched_null_and_broken_graph_are_rejected() {
     for (version, payload) in [
-        (33, "{}"),
-        (32, "null"),
-        (32, "{\"version\":31,\"background\":{}}"),
+        (34, "{}"),
+        (33, "null"),
+        (33, "{\"version\":32,\"background\":{}}"),
         (
-            32,
-            "{\"version\":32,\"background\":{},\"relationships\":{}}",
+            33,
+            "{\"version\":33,\"background\":{},\"relationships\":{}}",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -1046,7 +1046,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
             |r| r.get(0)
         )
         .unwrap(),
-        32
+        33
     );
     let payload: String = db
         .query_row("SELECT payload_json FROM initial_documents", [], |r| {
@@ -1054,7 +1054,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 32);
+    assert_eq!(value["version"], 33);
     assert_eq!(value["drama"]["creative"]["wishes"], serde_json::json!([]));
     assert_eq!(
         value["drama"]["creative"]["selected_wish"],
@@ -1107,7 +1107,7 @@ fn migrates_planning_v28_to_v29_initializes_hook_backoff() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 32);
+    assert_eq!(value["version"], 33);
     assert_eq!(
         value["drama"]["creative"]["hooks"][0]["payoff_backoff_until_turn"],
         serde_json::Value::Null
@@ -1230,7 +1230,7 @@ fn migrates_planning_v29_to_v30_strips_wish_why_now_and_hook_reason() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 32);
+    assert_eq!(value["version"], 33);
     assert!(value["drama"]["creative"]["hooks"][0].get("reason").is_none());
     assert!(value["drama"]["creative"]["wishes"][0].get("why_now").is_none());
     assert!(value["drama"]["directions"][0]["opening"].get("comic_mechanism").is_none());
@@ -1300,7 +1300,7 @@ fn migrates_planning_v30_to_v31_strips_comic_mechanism() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 32);
+    assert_eq!(value["version"], 33);
     assert!(
         value["drama"]["ended"][0]["direction"]["opening"]
             .get("comic_mechanism")
@@ -1398,18 +1398,120 @@ fn migrates_planning_v31_to_v32_replaces_hook_condition_fields_with_trigger_wind
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 32);
+    assert_eq!(value["version"], 33);
     let hooks = value["drama"]["creative"]["hooks"].as_array().unwrap();
     assert_eq!(hooks[0]["proposal"]["trigger_window"], "枫与桂走出卧室；回到二楼客厅");
     assert!(hooks[0]["proposal"].get("future_direction").is_none());
     assert!(hooks[0]["proposal"].get("required_conditions").is_none());
     assert!(hooks[0]["proposal"].get("invalidating_conditions").is_none());
+    assert!(hooks[0].get("event_id").is_none());
+    assert_eq!(hooks[0]["created_at"], "2026-10-01T00:00:00Z");
     assert_eq!(hooks[1]["proposal"]["trigger_window"], "饭后收拾餐桌时提醒扶正");
+    assert!(hooks[1].get("event_id").is_none());
+    assert_eq!(hooks[1]["created_at"], "2026-10-01T00:00:00Z");
     let rej_content = &value["drama"]["creative"]["proposal_rejections"][0]["original"]["content"];
     assert_eq!(rej_content["trigger_window"], "次日清晨");
     assert!(rej_content.get("future_direction").is_none());
     assert!(rej_content.get("required_conditions").is_none());
     assert!(rej_content.get("invalidating_conditions").is_none());
+}
+
+#[test]
+fn migrates_planning_v32_to_v33_removes_actual_events_and_backfills_hook_created_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v32.sqlite3");
+    let db = seed_current(&path);
+    db.execute_batch(
+        "INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json)
+           VALUES('t1','s',NULL,'r1',1,'u1','2026-10-19T08:15:00Z','[]');
+         INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json)
+           VALUES('t2','s','t1','r2',2,'u2','2026-10-19T09:30:00Z','[]');
+         UPDATE session_last_turns SET last_turn_id='t2' WHERE session_id='s';",
+    )
+    .unwrap();
+    let mut v32: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/planning/v32.json")).unwrap();
+    v32["drama"]["creative"]["events"] = serde_json::json!([{
+        "id": "e1",
+        "source_direction": null,
+        "actors": ["香草"],
+        "cause": "c",
+        "matter": "m",
+        "changes": [],
+        "unresolved": [],
+        "player_dependency": null,
+        "status": "active",
+        "evidence": []
+    }]);
+    v32["drama"]["creative"]["setup_attempted"] = serde_json::json!(["e1"]);
+    v32["drama"]["creative"]["hooks"] = serde_json::json!([
+        {
+            "id": "h1",
+            "event_id": "e1",
+            "proposal": {
+                "detail": "发箍歪了",
+                "existing_evidence": {"turn": 1},
+                "trigger_window": "照镜子时",
+                "earliest_time": null
+            },
+            "status": "established",
+            "evidence": [{"turn": 1}],
+            "ready_since": null,
+            "payoff_backoff_until_turn": null,
+            "created_turn": 1
+        },
+        {
+            "id": "h2",
+            "event_id": "e1",
+            "proposal": {
+                "detail": "新细节",
+                "existing_evidence": null,
+                "trigger_window": "稍后回房时",
+                "earliest_time": null
+            },
+            "status": "established",
+            "evidence": [{"turn": 2}],
+            "ready_since": null,
+            "payoff_backoff_until_turn": null,
+            "created_turn": 99
+        }
+    ]);
+    v32["drama"]["through_time"] = serde_json::json!("2026-10-19T09:30:00Z");
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t2','nekos.planning',32,?1)",
+        [serde_json::to_string(&v32).unwrap()],
+    )
+    .unwrap();
+    drop(db);
+
+    let before = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(before.legacy_records, 1);
+    assert!(before.issues.is_empty(), "{:?}", before.issues);
+    apply(&path).unwrap();
+    let after = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(after.legacy_records, 0);
+    assert!(after.issues.is_empty(), "{:?}", after.issues);
+
+    let db = Connection::open(&path).unwrap();
+    let (version, payload): (u32, String) = db
+        .query_row(
+            "SELECT version, payload_json FROM commit_documents WHERE turn_id='t2' AND kind='nekos.planning'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(version, 33);
+    let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(value["version"], 33);
+    let creative = &value["drama"]["creative"];
+    assert!(creative.get("events").is_none());
+    assert!(creative.get("setup_attempted").is_none());
+    assert_eq!(creative["last_setup_turn"], serde_json::json!(2));
+    let hooks = creative["hooks"].as_array().unwrap();
+    assert!(hooks[0].get("event_id").is_none());
+    assert_eq!(hooks[0]["created_at"], "2026-10-19T08:15:00Z");
+    assert!(hooks[1].get("event_id").is_none());
+    assert_eq!(hooks[1]["created_at"], "2026-10-19T09:30:00Z");
 }
 
 #[test]

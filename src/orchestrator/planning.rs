@@ -20,6 +20,7 @@ pub(super) struct PlanningPipeline<'a, P> {
     pub(super) state: Option<&'a PlanningState>,
     pub(super) config: Option<&'a crate::components::planning::config::CheckedPlanningConfig>,
     pub(super) clients: &'a std::collections::BTreeMap<PlanningTask, P>,
+    pub(super) background_group: Option<&'a nekos_inference::ForkGroup>,
     pub(super) progress: &'a (dyn Fn(super::TurnProgress) + Send + Sync),
 }
 struct RecognizedWorld {
@@ -41,6 +42,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             storage: self.storage,
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn plan_world(
         &self,
         context: std::sync::Arc<StoryContext>,
@@ -49,6 +51,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         trace: &mut AttemptTrace<'_>,
         prewarmed: PrewarmOutputs,
         prewarmed_wish: Option<crate::components::planning::drama::wish::ReadyWish>,
+        prewarmed_setup: Option<super::prewarm::SetupReceiver>,
     ) -> Result<(std::sync::Arc<StoryContext>, Option<PlannedWorld>)> {
         let Some(planning_config) = self.config else {
             return Ok((context, None));
@@ -80,6 +83,13 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         planner
             .prepare_recognitions(background, results)?
             .apply(&mut planner)?;
+        if let Some(result) = prewarmed_setup {
+            (self.progress)(super::TurnProgress::SetupAdoption);
+            let setup = result.await.map_err(|_| {
+                anyhow::anyhow!("setup prewarm stopped before delivering its result")
+            })??;
+            planner.merge_prewarmed_setup(setup)?;
+        }
         if let Some(mut drawn) = deferred
             .map(|template| template.narrow(&planner))
             .transpose()?
@@ -93,7 +103,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             let raw = call.start(&drawn.task).await?;
             let mut events = Vec::new();
             let result = drawn.recognize(&call, raw, &mut events).await;
-            self.record_events(&drawn.task, events, trace).await?;
+            record_events(self.client(&drawn.task), events, trace).await?;
             planner.apply_draw_characterizations(result?)?;
         }
         planner.finalize_relationship_characterization()?;
@@ -158,14 +168,19 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             task.bind(context, &attempt_id, &request_id)?;
         }
         let recognizing = Recognizing { planner };
+        let background_client =
+            super::turn_narrative::ForkClient(self.client(&background_task), self.background_group);
         let background = async {
-            let call = self.call(&background_task);
+            let call = PlanningCallExecutor {
+                client: &background_client,
+                storage: self.storage,
+            };
             let raw = call.start(&background_task).await?;
             let mut events = Vec::new();
             let result = recognizing
                 .background(&call, &background_task, raw, &mut events)
                 .await;
-            self.record_events(&background_task, events, trace).await?;
+            record_events(self.client(&background_task), events, trace).await?;
             result
         };
         let recognition = futures::future::join_all(tasks.iter().map(|task| {
@@ -185,8 +200,8 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             Err(error) => {
                 for (task, raw) in tasks.iter().zip(raw) {
                     if let Ok(raw) = trace.capture(&task.request.name, raw).await {
-                        self.record_events(
-                            task,
+                        record_events(
+                            self.client(task),
                             vec![CallEvent::Output {
                                 label: format!("{}_unapplied", task.request.name),
                                 origin: raw.origin,
@@ -212,7 +227,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
                 }
                 Err(error) => Err(error),
             };
-            self.record_events(&task, events, trace).await?;
+            record_events(self.client(&task), events, trace).await?;
             match trace.capture(&task.request.name, result).await {
                 Ok(value) => results.push(value),
                 Err(error) => {
@@ -231,46 +246,44 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             deferred,
         })
     }
-    async fn record_events(
-        &self,
-        task: &PlanningRequest,
-        events: Vec<CallEvent>,
-        trace: &mut AttemptTrace<'_>,
-    ) -> Result<()> {
-        let client = self.client(task);
-        for event in events {
-            match event {
-                CallEvent::Output {
-                    label,
-                    origin,
-                    output,
-                } => {
-                    let (backend, model) = match origin {
-                        OutputOrigin::Model => (client.backend_name(), client.model_name()),
-                        OutputOrigin::PreparedReplay => ("local", "prepared_cache"),
-                        OutputOrigin::PrewarmReplay => {
-                            trace
-                                .record_prewarmed_stage(
-                                    &label,
-                                    client.backend_name(),
-                                    client.model_name(),
-                                    output,
-                                )
-                                .await?;
-                            continue;
-                        }
-                    };
-                    trace
-                        .record_model_stage(&label, backend, model, &output)
-                        .await?;
-                }
-                CallEvent::Validation { label, error } => {
-                    trace
-                        .record_stage(&label, "local", "validator", error, ModelMetrics::default())
-                        .await?;
-                }
+}
+pub(super) async fn record_events(
+    client: &impl StructuredClient,
+    events: Vec<CallEvent>,
+    trace: &mut AttemptTrace<'_>,
+) -> Result<()> {
+    for event in events {
+        match event {
+            CallEvent::Output {
+                label,
+                origin,
+                output,
+            } => {
+                let (backend, model) = match origin {
+                    OutputOrigin::Model => (client.backend_name(), client.model_name()),
+                    OutputOrigin::PreparedReplay => ("local", "prepared_cache"),
+                    OutputOrigin::PrewarmReplay => {
+                        trace
+                            .record_prewarmed_stage(
+                                &label,
+                                client.backend_name(),
+                                client.model_name(),
+                                output,
+                            )
+                            .await?;
+                        continue;
+                    }
+                };
+                trace
+                    .record_model_stage(&label, backend, model, &output)
+                    .await?;
+            }
+            CallEvent::Validation { label, error } => {
+                trace
+                    .record_stage(&label, "local", "validator", error, ModelMetrics::default())
+                    .await?;
             }
         }
-        Ok(())
     }
+    Ok(())
 }

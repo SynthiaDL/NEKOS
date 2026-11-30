@@ -10,9 +10,9 @@ pub mod recognition;
 mod tasks;
 pub use output::{OptionsWorldView, RepetitionView, ReviewView, WritingView};
 pub use planner::{
-    Background, BackgroundChecked, PlanReview, PlannedWorld, PlanningCommit, Recognition,
-    RecognitionChecked, RecognitionPending, UpdatePending, UpdateReady, WorldPlanningSession,
-    WorldUpdate,
+    Background, BackgroundChecked, PlanReview, PlannedWorld, PlanningCommit, ReadySetup,
+    Recognition, RecognitionChecked, RecognitionPending, SetupGenerationPlan, UpdatePending,
+    UpdateReady, WorldPlanningSession, WorldUpdate,
 };
 pub use recognition::{CharacterizationTemplate, DrawCharacterizations, DrawChecked, DrawVerdicts};
 pub use tasks::{

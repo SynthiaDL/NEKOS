@@ -27,7 +27,7 @@ Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管�
 
 ## Codex `ephemeral fork` 共享基线与设计取舍
 
-针对长历史 `Snapshot` 审校（在 `review.toml` 声明 `ephemeral_base_scope` 与 `task_instructions_files`），`codex-app-server` 按 `(session_id, base_scope, instructions 指纹, schema 指纹)` 维护共享 `base thread`，每次审校用 `thread/fork`（`ephemeral: true`、`excludeTurns: true`、零工具配置）派生短命子线程，只发送本轮动态输入与专项指令：
+针对长历史 `Snapshot` 任务（在 `review.toml` 或 `planning.toml` 声明 `ephemeral_base_scope`，覆盖长历史审校与 `Background` 背景更新），`codex-app-server` 按 `(session_id, base_scope, instructions 指纹, schema 指纹)` 维护共享 `base thread`，每次调用用 `thread/fork`（`ephemeral: true`、`excludeTurns: true`、零工具配置）派生短命子线程，只发送本轮动态输入与专项指令：
 
 - **为何用轻量 `turn/start` ACK 同步，而非 `thread/inject_items`**：在 `codex-cli 0.171.0`（`gpt-6.1-sol`）133k+ 长历史实测中，`thread/inject_items` 注入的历史在 fork 尾部更换专项指令时历史缓存命中率为 **0%**；而通过常规 `turn/start` 轻量 ACK（`effort = "low"`）增量同步 `base thread` 后，同轮不同专项 fork 与跨轮 `+1 turn` 均稳定达到 **97%–99.8%** 历史缓存命中，且不向 `base thread` 污染审校结论或旧初稿。
 - **为何按 `outputSchema` 分组维护独立基线**：上游切换 `outputSchema` 会打断前缀缓存，但非连续性审校与连续性审校拥有不同的业务输出契约（是否暴露 `elapsed_minutes`）。将 schema 指纹纳入基线键既守住业务边界，又让同 schema 任务（如 `AuditWire` 家族含 `verification` 的语义映射；`ContinuityAuditWire` 家族）自动共享热基线。

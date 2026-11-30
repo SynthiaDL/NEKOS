@@ -111,7 +111,6 @@ fn events_environment_performed_updates_cooldown_and_dedup_window() {
             .reconcile_with(
                 &bad_missing,
                 &[(1, "text")],
-                &[],
                 "2026-10-01T12:00:00Z",
                 2,
                 5,
@@ -130,7 +129,6 @@ fn events_environment_performed_updates_cooldown_and_dedup_window() {
         .reconcile_with(
             &performed,
             &[(1, "text")],
-            &[],
             "2026-10-01T12:00:00Z",
             2,
             5,
@@ -155,7 +153,6 @@ fn events_environment_performed_updates_cooldown_and_dedup_window() {
             .reconcile_with(
                 &performed,
                 &[(turn, "text")],
-                &[],
                 "2026-10-01T12:05:00Z",
                 turn + 1,
                 5,
@@ -191,7 +188,6 @@ fn events_environment_performed_updates_cooldown_and_dedup_window() {
         .reconcile_with(
             &skipped,
             &[(4, "text")],
-            &[],
             "2026-10-01T12:10:00Z",
             5,
             5,
@@ -208,7 +204,6 @@ fn events_environment_performed_updates_cooldown_and_dedup_window() {
             .reconcile_with(
                 &performed,
                 &[(5, "text")],
-                &[],
                 "2026-10-01T12:15:00Z",
                 6,
                 5,

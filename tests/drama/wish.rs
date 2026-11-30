@@ -99,7 +99,7 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
     );
 
     // Obsolete planning version is rejected.
-    let obsolete_planning = planning_source.replacen("version = 12", "version = 11", 1);
+    let obsolete_planning = planning_source.replacen("version = 13", "version = 12", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -442,7 +442,6 @@ fn pending_wish_reserves_capacity_for_its_return() {
                 ..Default::default()
             },
             &[(2, "大家聊了天气")],
-            &["巧克力".into()],
             "2026-10-01T12:10:00Z",
             3,
         )
@@ -757,7 +756,6 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
     s_payoff.creative.hooks.push(Hook {
         id: "hook-ready".into(),
-        event_id: "ev-1".into(),
         proposal: HookCandidate {
             detail: "detail".into(),
             existing_evidence: None,
@@ -769,6 +767,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         ready_since: Some(1),
         payoff_backoff_until_turn: None,
         created_turn: 1,
+        created_at: "2026-10-01T12:00:00Z".into(),
     });
     let (after_payoff, ()) = crate::planning_test_support::advance_with_gates(
         &s_payoff,
@@ -1049,7 +1048,6 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
                     ..Default::default()
                 },
                 &[(3, "text")],
-                &["巧克力".into()],
                 "2026-10-01T12:10:00Z",
                 4,
                 5,
@@ -1067,7 +1065,6 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
                 ..Default::default()
             },
             &[(3, "text")],
-            &["巧克力".into()],
             "2026-10-01T12:10:00Z",
             4,
             5,
@@ -1090,7 +1087,6 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
                     ..Default::default()
                 },
                 &[(4, "text")],
-                &["巧克力".into()],
                 "2026-10-01T12:15:00Z",
                 5,
                 5,
@@ -1109,7 +1105,6 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
                 ..Default::default()
             },
             &[(3, "text")],
-            &["巧克力".into()],
             "2026-10-01T12:10:00Z",
             4,
             5,
@@ -1136,7 +1131,6 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
                 ..Default::default()
             },
             &[(4, "text")],
-            &["巧克力".into()],
             "2026-10-01T12:15:00Z",
             5,
             5,

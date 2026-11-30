@@ -362,7 +362,7 @@ mod tests {
             drama::{
                 Direction, DirectionCore, Impact, SelectedFacet, Selection,
                 events::{
-                    ActualEvent, Citation, EventStatus, Hook, HookCandidate, HookStatus, Opening,
+                    Citation, Hook, HookCandidate, HookStatus, Opening,
                     SelectedPayoff,
                 },
                 realization::{Realization, Relationship, Scale},
@@ -441,21 +441,8 @@ mod tests {
             },
             opening: None,
         });
-        state.creative.events.push(ActualEvent {
-            id: "secret_event_id".into(),
-            source_direction: Some("secret-source-dir".into()),
-            actors: vec!["a".into()],
-            cause: "EVENT_CAUSE".into(),
-            matter: "EVENT_MATTER".into(),
-            changes: vec!["EVENT_CHANGE".into()],
-            unresolved: vec!["EVENT_UNRESOLVED".into()],
-            player_dependency: None,
-            status: EventStatus::Active,
-            evidence: vec![Citation { turn: 2 }],
-        });
         state.creative.hooks.push(Hook {
             id: "hook-setup-4".into(),
-            event_id: "secret_event_id".into(),
             proposal: HookCandidate {
                 detail: "SETUP_DETAIL".into(),
                 existing_evidence: None,
@@ -467,10 +454,10 @@ mod tests {
             ready_since: None,
             payoff_backoff_until_turn: Some(9),
             created_turn: 4,
+            created_at: "2026-09-03T11:55:00+09:00".into(),
         });
         state.creative.hooks.push(Hook {
             id: "hook-payoff-2".into(),
-            event_id: "secret_event_id".into(),
             proposal: HookCandidate {
                 detail: "PAYOFF_DETAIL".into(),
                 existing_evidence: Some(Citation { turn: 2 }),
@@ -482,6 +469,7 @@ mod tests {
             ready_since: Some(3),
             payoff_backoff_until_turn: Some(4),
             created_turn: 2,
+            created_at: "2026-09-03T11:50:00+09:00".into(),
         });
         state.creative.selected_payoff = Some(SelectedPayoff {
             hook_id: "hook-payoff-2".into(),

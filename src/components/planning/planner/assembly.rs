@@ -267,42 +267,52 @@ impl<'a> PreparedAdvance<'a> {
 impl WorldPlanningSession<'_> {
     pub fn background_task(&self) -> Result<PlanningRequest> {
         let request = self.background_request()?;
-        Ok(PlanningRequest {
-            task: PlanningTask::Background,
-            request,
-            committed_turns: self.recent_turns(PlanningTask::Background),
-        })
+        let committed_turns = self
+            .background
+            .history_window
+            .select(&self.context.transcript)
+            .iter()
+            .map(|t| t.turn.turn_sequence)
+            .collect();
+        Ok(
+            PlanningRequest::new(PlanningTask::Background, request, committed_turns)
+                .with_snapshot_binding(self.background.clone()),
+        )
     }
     pub fn coupling_task(&self) -> Result<Option<PlanningRequest>> {
-        Ok(self.coupling_request()?.map(|request| PlanningRequest {
-            task: PlanningTask::Coupling,
-            request,
-            committed_turns: self.recent_turns(PlanningTask::Coupling),
+        Ok(self.coupling_request()?.map(|request| {
+            PlanningRequest::new(
+                PlanningTask::Coupling,
+                request,
+                self.recent_turns(PlanningTask::Coupling),
+            )
         }))
     }
     pub fn reactive_gate_task(&self) -> Result<Option<PlanningRequest>> {
-        Ok(self
-            .reactive_gate_request()?
-            .map(|request| PlanningRequest {
-                task: PlanningTask::ReactiveGate,
+        Ok(self.reactive_gate_request()?.map(|request| {
+            PlanningRequest::new(
+                PlanningTask::ReactiveGate,
                 request,
-                committed_turns: self.recent_turns(PlanningTask::ReactiveGate),
-            }))
+                self.recent_turns(PlanningTask::ReactiveGate),
+            )
+        }))
     }
     pub fn environment_gate_task(&self) -> Result<Option<PlanningRequest>> {
-        Ok(self
-            .environment_gate_request()?
-            .map(|request| PlanningRequest {
-                task: PlanningTask::EnvironmentGate,
+        Ok(self.environment_gate_request()?.map(|request| {
+            PlanningRequest::new(
+                PlanningTask::EnvironmentGate,
                 request,
-                committed_turns: self.recent_turns(PlanningTask::EnvironmentGate),
-            }))
+                self.recent_turns(PlanningTask::EnvironmentGate),
+            )
+        }))
     }
     pub fn wish_gate_task(&self) -> Result<Option<PlanningRequest>> {
-        Ok(self.wish_gate_request()?.map(|request| PlanningRequest {
-            task: PlanningTask::WishGate,
-            request,
-            committed_turns: self.recent_turns(PlanningTask::WishGate),
+        Ok(self.wish_gate_request()?.map(|request| {
+            PlanningRequest::new(
+                PlanningTask::WishGate,
+                request,
+                self.recent_turns(PlanningTask::WishGate),
+            )
         }))
     }
     pub(super) fn recent_turns(&self, task: PlanningTask) -> Vec<u64> {
@@ -621,17 +631,13 @@ impl WorldPlanningSession<'_> {
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?;
         let committed = self.context.committed_evidence()?;
-        let player = &self.context.session.player_character;
         let turn = self.context.next_turn_number();
 
         let creative = state.creative.clone();
-        let mut characters = self.characters.clone();
-        characters.push(player.clone());
         let event_designer = self.drama_config()?.event_designer();
         let creative = creative.reconciled(
             &value.facts,
             &committed,
-            &characters,
             &background.target_time,
             turn,
             event_designer.comedy_escalation.hard_max_beats,
@@ -673,22 +679,6 @@ impl WorldPlanningSession<'_> {
                 crate::components::planning::drama::DirectionReview::new(review.clone())
                     .check(&direction.core, turn)?,
             );
-        }
-        for event in creative.events.iter().filter(|e| {
-            value.facts.events.iter().any(|n| n.id == e.id)
-                || value.facts.event_updates.iter().any(|n| n.id == e.id)
-        }) {
-            if let Some(id) = &event.source_direction {
-                let source = state
-                    .directions()
-                    .map(|d| &d.core)
-                    .chain(state.ended.iter().map(|d| &d.direction.core))
-                    .find(|e| &e.id == id)
-                    .ok_or_else(|| invalid("event cites an unknown creative direction"))?;
-                if event.evidence.iter().any(|e| e.turn < source.created_turn) {
-                    return Err(invalid("event predates its claimed creative direction"));
-                }
-            }
         }
         Ok(CheckedRecognition::Events {
             value,
