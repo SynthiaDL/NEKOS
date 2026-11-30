@@ -2,6 +2,7 @@ use super::config::*;
 use super::policy::*;
 use super::*;
 use crate::components::context::HistorySelection;
+use crate::components::context::StoryContext;
 
 fn task() -> TaskConfig {
     TaskConfig::new(TaskConfigData {
@@ -71,6 +72,44 @@ fn group(id: &str, probability_step: f64) -> Group {
 fn config_scope() -> StoryContext {
     serde_json::from_value(json!({"session":{"id":"s","player_character":"嘉祥","scene_id":null,"fork_origin":null,"last_turn_id":null,"context_revision":0},"current_time":"now","scene_context":"scene","transcript":[]})).unwrap()
 }
+#[test]
+fn historical_request_uses_the_sample_boundary_and_only_its_preceding_window() {
+    let mut story = config_scope();
+    story.transcript = (1..=4)
+        .map(|n| {
+            serde_json::from_value(json!({
+        "turn": {"id":format!("t{n}"), "session_id":"s", "parent_turn_id":null,
+            "request_id":format!("r{n}"), "turn_sequence":n, "user_input":format!("input{n}"),
+            "end_time":format!("time{n}")},
+        "narrative":format!("红豆：第{n}轮")
+    })).unwrap()
+        })
+        .collect();
+    story.session.last_turn_id = Some("t4".into());
+    let checked = task().check().unwrap();
+    let scope = TurnContext::new(&story, "next", "request", "attempt");
+    let req = request(
+        &checked,
+        &scope,
+        &story.transcript[2].narrative,
+        "",
+        BTreeMap::new(),
+        RequestTarget::Historical {
+            turn_id: "t3".into(),
+            history_index: 2,
+        },
+    )
+    .unwrap();
+    let authority = req.context.authority.unwrap();
+    assert_eq!(authority.parent_turn_id.as_deref(), Some("t3"));
+    assert_eq!(authority.committed_turn_ids, ["t2", "t3"]);
+    let payload: serde_json::Value = serde_json::from_str(&req.context.input.text()).unwrap();
+    assert_eq!(payload["data"]["time"], "time3");
+    assert_eq!(payload["data"]["input"], "input3");
+    assert_eq!(payload["data"]["history"].as_array().unwrap().len(), 1);
+    assert_eq!(payload["data"]["history"][0]["turn_id"], "t2");
+}
+
 #[test]
 fn speech_counts_one_actor_turn_excludes_actions_player_and_silence() {
     let mut t = task();

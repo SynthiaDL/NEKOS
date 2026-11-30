@@ -979,18 +979,19 @@ impl WorldPlanningSession<'_> {
             .drama
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?;
-        let metric_window = self.recent_turns(PlanningTask::Characterizations);
         let context = self.context();
+        let recent = crate::components::context::recent_slice(
+            &context.transcript,
+            self.input_window(PlanningTask::Characterizations),
+        );
         Ok(CharacterizationSnapshot {
             instructions: self.instructions[&PlanningTask::Characterizations].clone(),
             committed_time: context.current_time.clone(),
             scene: context.scene_context.clone(),
             player_character: context.session.player_character.clone(),
             characters: self.characters().to_vec(),
-            committed_turns: context
-                .transcript
+            committed_turns: recent
                 .iter()
-                .filter(|t| metric_window.contains(&t.turn.turn_sequence))
                 .map(|t| CharacterizationTurn {
                     turn: t.turn.turn_sequence,
                     user_input: t.turn.user_input.clone(),
@@ -999,7 +1000,10 @@ impl WorldPlanningSession<'_> {
                 .collect(),
             foreground: self.state().background.foreground.clone(),
             enabled: self.drama_enabled(),
-            metric_window,
+            metric_window: recent
+                .iter()
+                .map(|entry| entry.turn.turn_sequence)
+                .collect(),
             directions: state.directions.clone(),
         })
     }

@@ -827,20 +827,16 @@ impl WorldPlanningSession<'_> {
                 .ok_or_else(|| invalid("missing drama state; use :new"))?;
             // A turn begins when the previous one ended; the first turn's start is unknown.
             let transcript = &self.context.transcript;
-            state.activities.stamp(
-                &|turn| {
-                    transcript
-                        .iter()
-                        .find(|t| t.turn.turn_sequence.checked_add(1) == u64::try_from(turn).ok())
-                        .map(|t| t.turn.end_time.clone())
-                },
-                &|turn| {
-                    transcript
-                        .iter()
-                        .find(|t| u64::try_from(turn).ok() == Some(t.turn.turn_sequence))
-                        .map(|t| t.turn.end_time.clone())
-                },
-            );
+            let end_time = |turn: usize| {
+                let number = u64::try_from(turn).ok()?;
+                let i = transcript
+                    .binary_search_by_key(&number, |t| t.turn.turn_sequence)
+                    .ok()?;
+                Some(transcript[i].turn.end_time.clone())
+            };
+            state
+                .activities
+                .stamp(&|turn| turn.checked_sub(1).and_then(end_time), &end_time);
             let minutes = (timestamp(&output.background.target_time)?
                 - timestamp(&self.drama_start_time)?)
             .as_seconds_f64()

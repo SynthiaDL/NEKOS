@@ -30,12 +30,12 @@ struct Plan {
     materialized_documents: usize,
 }
 
-fn document_payload(
+fn document_payload<'a>(
     kind: &str,
     version: u32,
     payload: &str,
     turn: Option<usize>,
-    turn_times: &BTreeMap<usize, String>,
+    turn_time: &dyn Fn(usize) -> Option<&'a str>,
     fallback_time: Option<&str>,
 ) -> Result<(u32, String, bool)> {
     let mut value: Value = serde_json::from_str(payload)?;
@@ -46,7 +46,7 @@ fn document_payload(
     let mut reset = false;
     let current = match kind {
         "nekos.planning" => {
-            let migrated = planning::migrate(value, version, turn, turn_times, fallback_time, true)?;
+            let migrated = planning::migrate(value, version, turn, turn_time, fallback_time, true)?;
             value = migrated.0;
             reset = migrated.1;
             33
@@ -195,21 +195,81 @@ fn same_payload(a: &str, b: &str) -> bool {
     serde_json::from_str::<Value>(a).ok() == serde_json::from_str::<Value>(b).ok()
 }
 
-fn branch_turn_times(
-    turns: &BTreeMap<String, (Option<String>, usize, String)>,
-    turn_id: &str,
-) -> BTreeMap<usize, String> {
-    let mut out = BTreeMap::new();
-    let mut cur = Some(turn_id);
-    for _ in 0..=turns.len() {
-        let Some(id) = cur else { break };
-        let Some((parent, seq, end_time)) = turns.get(id) else {
-            break;
-        };
-        out.entry(*seq).or_insert_with(|| end_time.clone());
-        cur = parent.as_deref();
+struct TurnMetadata {
+    parent: Option<String>,
+    number: usize,
+    time: String,
+}
+
+struct Subtree<'a> {
+    start: usize,
+    end: usize,
+    time: &'a str,
+}
+
+struct BranchTimes<'a> {
+    positions: BTreeMap<&'a str, usize>,
+    by_number: BTreeMap<usize, Vec<Subtree<'a>>>,
+}
+
+impl<'a> BranchTimes<'a> {
+    fn new(turns: &'a BTreeMap<String, TurnMetadata>) -> Self {
+        enum Visit<'a> {
+            Enter(&'a str),
+            Leave(usize),
+        }
+        let mut children = BTreeMap::<&str, Vec<&str>>::new();
+        let mut visits = Vec::new();
+        for (id, turn) in turns {
+            if let Some(parent) = &turn.parent {
+                children.entry(parent).or_default().push(id);
+            } else {
+                visits.push(Visit::Enter(id));
+            }
+        }
+        let mut positions = BTreeMap::new();
+        let mut by_number = BTreeMap::<usize, Vec<Subtree>>::new();
+        // A preorder interval covers exactly one subtree. The validated graph
+        // has increasing sequence numbers, so intervals for a number never nest.
+        while let Some(visit) = visits.pop() {
+            match visit {
+                Visit::Enter(id) => {
+                    let turn = &turns[id];
+                    let start = positions.len();
+                    positions.insert(id, start);
+                    by_number.entry(turn.number).or_default().push(Subtree {
+                        start,
+                        end: start,
+                        time: &turn.time,
+                    });
+                    visits.push(Visit::Leave(turn.number));
+                    if let Some(descendants) = children.get(id) {
+                        visits.extend(descendants.iter().map(|child| Visit::Enter(child)));
+                    }
+                }
+                Visit::Leave(number) => {
+                    by_number
+                        .get_mut(&number)
+                        .expect("entered number")
+                        .last_mut()
+                        .expect("entered subtree")
+                        .end = positions.len();
+                }
+            }
+        }
+        Self {
+            positions,
+            by_number,
+        }
     }
-    out
+
+    fn at(&self, head: &str, number: usize) -> Option<&'a str> {
+        let position = *self.positions.get(head)?;
+        let ranges = self.by_number.get(&number)?;
+        let i = ranges.partition_point(|range| range.start <= position);
+        let ancestor = ranges.get(i.checked_sub(1)?)?;
+        (position < ancestor.end).then_some(ancestor.time)
+    }
 }
 
 fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
@@ -217,7 +277,21 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
         clear_caches: invalidate,
         ..Plan::default()
     };
-    let mut turns_map: BTreeMap<String, (Option<String>, usize, String)> = BTreeMap::new();
+    // Strictly increasing parent sequence both rejects broken links and proves acyclicity.
+    let invalid_graph: bool = db.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM turns t LEFT JOIN turns p ON p.id=t.parent_turn_id
+            WHERE t.turn_sequence<=0 OR (t.parent_turn_id IS NOT NULL
+              AND (p.id IS NULL OR p.turn_sequence>=t.turn_sequence))
+        )",
+        [],
+        |row| row.get(0),
+    )?;
+    ensure!(
+        !invalid_graph,
+        "invalid turn graph: missing parent or non-increasing/cyclic sequence"
+    );
+    let mut turns_map = BTreeMap::new();
     {
         let mut q = db.prepare("SELECT id, parent_turn_id, turn_sequence, end_time FROM turns")?;
         for row in q.query_map([], |r| {
@@ -229,9 +303,18 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             ))
         })? {
             let (id, parent, seq, end_time) = row?;
-            turns_map.insert(id, (parent, seq, end_time));
+            turns_map.insert(
+                id,
+                TurnMetadata {
+                    parent,
+                    number: seq,
+                    time: end_time,
+                },
+            );
         }
     }
+    let branch_times = std::cell::LazyCell::new(|| BranchTimes::new(&turns_map));
+    let turn_time = |head: &str, number| branch_times.at(head, number);
     let mut session_times: BTreeMap<String, String> = BTreeMap::new();
     {
         let mut q = db.prepare("SELECT id, initial_time FROM sessions")?;
@@ -263,22 +346,19 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             if !kind.starts_with("nekos.") {
                 plan.inspection.opaque_documents.push(location.clone());
             }
-            let (turn, turn_times, fallback_time) = if table == "commit_documents" {
-                let seq = db.query_row(
-                    "SELECT turn_sequence FROM turns WHERE id=?1",
-                    [&owner],
-                    |r| r.get::<_, usize>(0),
-                )?;
-                let times = branch_turn_times(&turns_map, &owner);
-                let fallback = turns_map.get(&owner).map(|t| t.2.as_str());
-                (Some(seq), times, fallback)
-            } else {
-                (
-                    None,
-                    BTreeMap::new(),
-                    session_times.get(&owner).map(String::as_str),
+            let committed = if table == "commit_documents" {
+                Some(
+                    turns_map
+                        .get(&owner)
+                        .context("commit document references a missing turn")?,
                 )
+            } else {
+                None
             };
+            let turn = committed.map(|t| t.number);
+            let fallback_time = committed
+                .map(|t| t.time.as_str())
+                .or_else(|| session_times.get(&owner).map(String::as_str));
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
                     "nekos.planning" if (16..=33).contains(&version) => 33,
@@ -316,7 +396,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                 version,
                 &payload,
                 turn,
-                &turn_times,
+                &|number| committed.and_then(|_| turn_time(&owner, number)),
                 fallback_time,
             )
             .with_context(|| location.clone())
@@ -342,16 +422,10 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             }
         }
     }
-    // Strictly increasing parent sequence both rejects broken links and proves acyclicity.
-    let invalid_graph:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM turns t LEFT JOIN turns p ON p.id=t.parent_turn_id WHERE t.turn_sequence<=0 OR (t.parent_turn_id IS NOT NULL AND (p.id IS NULL OR p.turn_sequence>=t.turn_sequence)))",[],|r|r.get(0))?;
-    ensure!(
-        !invalid_graph,
-        "invalid turn graph: missing parent or non-increasing/cyclic sequence"
-    );
     // Explicit documents were already converted at their own boundary. Materialize
     // only sparse descendants that inherit a boundary-dependent legacy source.
     if has_boundary_dependent_planning {
-        materialize_inherited_planning(db, &turns_map, &mut plan)?;
+        materialize_inherited_planning(db, &turns_map, &turn_time, &mut plan)?;
     }
     for table in ["turns", "generation_stages"] {
         let columns = if table == "turns" {
@@ -406,7 +480,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
         if !kind.starts_with("nekos.") {
             plan.inspection.opaque_documents.push(location.clone());
         }
-        match document_payload(&kind, version, &payload, None, &BTreeMap::new(), None) {
+        match document_payload(&kind, version, &payload, None, &|_| None, None) {
             Ok((current, converted, _))
                 if current != version || !same_payload(&payload, &converted) =>
             {
@@ -471,9 +545,10 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
     Ok(plan)
 }
 
-fn materialize_inherited_planning(
+fn materialize_inherited_planning<'a>(
     db: &Connection,
-    turns_map: &BTreeMap<String, (Option<String>, usize, String)>,
+    turns_map: &BTreeMap<String, TurnMetadata>,
+    turn_time: &dyn Fn(&str, usize) -> Option<&'a str>,
     plan: &mut Plan,
 ) -> Result<()> {
     // Propagate the nearest physical commit (including tombstones) once per edge.
@@ -502,14 +577,13 @@ fn materialize_inherited_planning(
         let version = row.get(2)?;
         let payload: String = row.get(3)?;
         let location = format!("commit_documents/{id}/nekos.planning");
-        let times = branch_turn_times(turns_map, &id);
-        let fallback = turns_map.get(&id).map(|t| t.2.as_str());
+        let fallback = turns_map.get(&id).map(|t| t.time.as_str());
         match document_payload(
             "nekos.planning",
             version,
             &payload,
             Some(number),
-            &times,
+            &|number| turn_time(&id, number),
             fallback,
         ) {
             Ok((current, converted, reset)) => {
@@ -680,4 +754,48 @@ fn validate_conversation(record: &Value) -> Result<()> {
         "invalid authority committed turns"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branch_times_only_resolves_ancestors_of_the_document() {
+        let turns = [
+            ("root", None, 1),
+            ("left", Some("root"), 2),
+            ("left-tip", Some("left"), 5),
+            ("right", Some("root"), 2),
+            ("right-tip", Some("right"), 4),
+            ("other-root", None, 1),
+        ]
+        .into_iter()
+        .map(|(id, parent, number)| {
+            (
+                id.to_owned(),
+                TurnMetadata {
+                    parent: parent.map(str::to_owned),
+                    number,
+                    time: id.to_owned(),
+                },
+            )
+        })
+        .collect();
+        let times = BranchTimes::new(&turns);
+        for head in turns.keys() {
+            for number in 0..=6 {
+                let expected = std::iter::successors(turns.get(head), |turn| {
+                    turn.parent.as_ref().and_then(|id| turns.get(id))
+                })
+                .find(|turn| turn.number == number)
+                .map(|turn| turn.time.as_str());
+                assert_eq!(
+                    times.at(head, number),
+                    expected,
+                    "head={head}, number={number}"
+                );
+            }
+        }
+    }
 }

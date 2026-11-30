@@ -5,10 +5,7 @@ pub mod persistence;
 pub mod policy;
 use crate::{
     Result,
-    components::{
-        context::{StoryContext, TurnContext},
-        error::Error,
-    },
+    components::{context::TurnContext, error::Error},
 };
 use config::{TaskChecked, TaskConfig, WorldMode};
 use nekos_inference::{
@@ -162,10 +159,19 @@ fn request(
             ),
         })
         .collect();
-    let recent = crate::components::context::recent_slice(
-        &scope.context.transcript,
-        task.context.recent_turns,
-    );
+    let (prior, time, input) = match &target {
+        RequestTarget::Candidate => (
+            scope.context.transcript.as_slice(),
+            scope.context.current_time.as_str(),
+            scope.input,
+        ),
+        RequestTarget::Historical { history_index, .. } => {
+            let (prior, selected) = scope.context.transcript.split_at(*history_index);
+            let turn = &selected[0].turn;
+            (prior, turn.end_time.as_str(), turn.user_input.as_str())
+        }
+    };
+    let recent = crate::components::context::recent_slice(prior, task.context.recent_turns);
     let history: Vec<_> = recent
         .iter()
         .map(|t| HistoryEntry {
@@ -184,8 +190,8 @@ fn request(
             .then_some(scope.context.scene_context.as_str()),
         world: (task.context.world == WorldMode::Review).then_some(world),
         history,
-        time: &scope.context.current_time,
-        input: scope.input,
+        time,
+        input,
         speech: &speech,
         candidate: task.context.include_target_narrative.then_some(narrative),
     };
@@ -204,16 +210,20 @@ fn request(
     let ids = recent
         .iter()
         .map(|t| t.turn.id.clone())
-        .chain(historical_turn_id)
+        .chain(historical_turn_id.iter().cloned())
         .collect();
+    let mut authority = crate::components::context::authority_for_turn_ids(
+        scope.context,
+        scope.attempt_id,
+        scope.request_id,
+        &lane,
+        ids,
+    );
+    if let Some(head) = historical_turn_id {
+        authority.parent_turn_id = Some(head);
+    }
     let context = LogicalContext {
-        authority: Some(crate::components::context::authority_for_turn_ids(
-            scope.context,
-            scope.attempt_id,
-            scope.request_id,
-            &lane,
-            ids,
-        )),
+        authority: Some(authority),
         kind: ContextKind::Snapshot,
         base_scope: None,
         input_binding: InputBinding::Whole,
@@ -381,33 +391,19 @@ impl Prepared {
         };
         for (i, expected) in selection {
             let target = &scope.context.transcript[i];
-            let mut session = scope.context.session.clone();
-            session.last_turn_id = Some(target.turn.id.clone());
-            let historical = StoryContext {
-                session,
-                current_time: target.turn.end_time.clone(),
-                scene_context: scope.context.scene_context.clone(),
-                transcript: scope.context.transcript[..i].to_vec(),
-            };
             let historical_world = if task.context.world == WorldMode::Review {
-                let state = crate::components::planning::persistence::planning_state(
-                    storage,
-                    &historical.session.boundary(),
-                )
-                .await?;
+                let mut boundary = scope.context.session.boundary();
+                boundary.head = Some(target.turn.id.clone());
+                let state =
+                    crate::components::planning::persistence::planning_state(storage, &boundary)
+                        .await?;
                 serde_json::to_string(&state.review_view(i + 1, &[]))?
             } else {
                 String::new()
             };
-            let hscope = TurnContext::new(
-                &historical,
-                &target.turn.user_input,
-                scope.request_id,
-                scope.attempt_id,
-            );
             let req = request(
                 task,
-                &hscope,
+                scope,
                 &target.narrative,
                 &historical_world,
                 expected,

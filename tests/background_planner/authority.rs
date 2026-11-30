@@ -89,7 +89,7 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
             schema: serde_json::json!({}),
             options: CallOptions::default(),
         },
-        vec![2],
+        vec![3, 1],
     );
     task.bind(&context, "attempt", "request").unwrap();
     let authority = task
@@ -100,7 +100,7 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
         .authority
         .as_ref()
         .unwrap();
-    assert_eq!(authority.committed_turn_ids, vec!["turn-2"]);
+    assert_eq!(authority.committed_turn_ids, vec!["turn-1", "turn-3"]);
     assert_eq!(authority.parent_turn_id.as_deref(), Some("turn-3"));
     assert_eq!(authority.context_revision, 7);
     assert_eq!(authority.lane, "renamed_persona_replay");

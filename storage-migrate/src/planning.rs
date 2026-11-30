@@ -1,7 +1,6 @@
 //! Offline historical Planning projections. No runtime or model dependencies.
 //! Current business semantics remain owned and validated by the Planning component.
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 
 fn resolve_committed_turn(
     drama: Option<&serde_json::Map<String, Value>>,
@@ -1164,10 +1163,10 @@ fn valid_rfc3339(s: &str) -> bool {
 
 /// Remove retired `ActualEvent` ledger and `setup_attempted` bookkeeping, move hooks to `created_at`
 /// without `event_id`, and initialize `last_setup_turn`.
-pub(super) fn migrate_v32_to_v33(
+pub(super) fn migrate_v32_to_v33<'a>(
     mut world: Value,
     committed_turn: Option<usize>,
-    turn_times: &BTreeMap<usize, String>,
+    turn_time: &dyn Fn(usize) -> Option<&'a str>,
     fallback_time: Option<&str>,
 ) -> anyhow::Result<Value> {
     let through_time = world
@@ -1200,15 +1199,11 @@ pub(super) fn migrate_v32_to_v33(
                     .and_then(|n| usize::try_from(n).ok());
                 let created_at = created_turn
                     .and_then(|ct| {
-                        turn_times
-                            .get(&ct)
-                            .filter(|s| valid_rfc3339(s))
-                            .or_else(|| {
-                                ct.checked_sub(1)
-                                    .and_then(|prev| turn_times.get(&prev))
-                                    .filter(|s| valid_rfc3339(s))
-                            })
-                            .map(String::as_str)
+                        turn_time(ct).filter(|s| valid_rfc3339(s)).or_else(|| {
+                            ct.checked_sub(1)
+                                .and_then(turn_time)
+                                .filter(|s| valid_rfc3339(s))
+                        })
                     })
                     .or(through_time.as_deref())
                     .or(fallback)
@@ -1315,11 +1310,11 @@ fn validate_activity(activity: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) fn migrate(
+pub(super) fn migrate<'a>(
     mut value: Value,
     version: u32,
     turn: Option<usize>,
-    turn_times: &BTreeMap<usize, String>,
+    turn_time: &dyn Fn(usize) -> Option<&'a str>,
     fallback_time: Option<&str>,
     reset: bool,
 ) -> anyhow::Result<(Value, bool)> {
@@ -1433,7 +1428,7 @@ pub(super) fn migrate(
         value = migrate_v31_to_v32(value)?;
     }
     if version <= 32 {
-        value = migrate_v32_to_v33(value, turn, turn_times, fallback_time)?;
+        value = migrate_v32_to_v33(value, turn, turn_time, fallback_time)?;
     }
     value["version"] = json!(33);
     validate_current(&value)?;

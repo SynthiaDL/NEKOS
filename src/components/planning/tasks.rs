@@ -63,16 +63,15 @@ impl PlanningRequest {
             self.request.logical_context = Some(logical);
             return Ok(());
         }
-        let selected: std::collections::BTreeSet<_> =
+        let mut remaining: std::collections::HashSet<_> =
             self.committed_turns.iter().copied().collect();
-        if selected.len() != self.committed_turns.len()
-            || selected.iter().any(|turn| {
-                !context
-                    .transcript
-                    .iter()
-                    .any(|entry| entry.turn.turn_sequence == *turn)
-            })
-        {
+        let committed_turn_ids: Vec<_> = context
+            .transcript
+            .iter()
+            .filter(|entry| remaining.remove(&entry.turn.turn_sequence))
+            .map(|entry| entry.turn.id.clone())
+            .collect();
+        if committed_turn_ids.len() != self.committed_turns.len() {
             return Err(ComponentError::InvalidModelOutput(
                 "planning history selection must contain unique committed turns from this boundary"
                     .into(),
@@ -86,12 +85,7 @@ impl PlanningRequest {
             parent_turn_id: context.session.last_turn_id.clone(),
             attempt_id: Some(attempt.into()),
             request_id: request_id.into(),
-            committed_turn_ids: context
-                .transcript
-                .iter()
-                .filter(|t| self.committed_turns.contains(&t.turn.turn_sequence))
-                .map(|t| t.turn.id.clone())
-                .collect(),
+            committed_turn_ids,
         };
         self.request.logical_context = Some(LogicalContext::json_snapshot(
             &self.request.input,
