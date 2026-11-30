@@ -19,15 +19,13 @@ pub(super) fn run(
         }
         let storage = Storage::open(database).await?;
         let player_character = prepared.player_character().clone();
-        let runtime = Orchestrator::from_startup(storage, prepared)?;
-        runtime.probe_cli_versions().await;
+        let runtime = std::sync::Arc::new(Orchestrator::from_startup(storage, prepared)?);
+        let probe_runtime = runtime.clone();
+        let _version_probe = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            probe_runtime.probe_cli_versions().await;
+        }));
         let scenes_dir = config_dir.join("scenes");
-        Box::pin(super::repl::run(
-            std::sync::Arc::new(runtime),
-            &player_character,
-            scenes_dir,
-        ))
-        .await
+        Box::pin(super::repl::run(runtime, &player_character, scenes_dir)).await
     })
 }
 
