@@ -237,41 +237,28 @@ impl DramaConfigData {
         self.event_designer.environment.validate()?;
         self.event_designer.wish.validate()?;
         self.event_designer.payoff.validate()?;
-        let check_step =
-            |recent_events: usize, history_window: usize, timeout: u64, instructions: &str| {
-                if recent_events == 0
-                    || recent_events > 1000
-                    || history_window == 0
-                    || history_window > 1000
-                    || timeout == 0
-                    || instructions.trim().is_empty()
-                {
-                    Err(invalid("invalid event designer function configuration"))
-                } else {
-                    Ok(())
-                }
-            };
+        let check_step = |history_window: usize, timeout: u64, instructions: &str| {
+            if history_window == 0
+                || history_window > 1000
+                || timeout == 0
+                || instructions.trim().is_empty()
+            {
+                Err(invalid("invalid event designer function configuration"))
+            } else {
+                Ok(())
+            }
+        };
         for c in [&self.event_designer.comedy, &self.event_designer.setups] {
             if c.candidate_count == 0 || c.candidate_count > 20 {
                 return Err(invalid("invalid event designer function configuration"));
             }
-            check_step(
-                c.recent_events,
-                c.history_window,
-                c.timeout_seconds,
-                &c.instructions,
-            )?;
+            check_step(c.history_window, c.timeout_seconds, &c.instructions)?;
         }
         for step in [
             &self.event_designer.comedy_review,
             &self.event_designer.comedy_revision,
         ] {
-            check_step(
-                step.recent_events,
-                step.history_window,
-                step.timeout_seconds,
-                &step.instructions,
-            )?;
+            check_step(step.history_window, step.timeout_seconds, &step.instructions)?;
         }
         self.intervention.validate()?;
         let gate = &self.intervention.activity_coupling;

@@ -210,36 +210,12 @@ impl<'a> From<&'a super::relationship::Choice> for RelationshipView<'a> {
     }
 }
 
-/// Observable committed event summary for advisory player options, free of internal direction IDs.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct OptionsEventView<'a> {
-    pub id: &'a str,
-    pub matter: &'a str,
-    pub actors: &'a [String],
-    pub status: super::drama::events::EventStatus,
-    pub unresolved: &'a [String],
-}
-
-impl<'a> From<&'a super::drama::events::ActualEvent> for OptionsEventView<'a> {
-    fn from(event: &'a super::drama::events::ActualEvent) -> Self {
-        Self {
-            id: &event.id,
-            matter: &event.matter,
-            actors: &event.actors,
-            status: event.status,
-            unresolved: &event.unresolved,
-        }
-    }
-}
-
 /// Read-only observable world projection for `Options` generation.
-/// Strictly excludes off-screen private locations, uncommitted directions, openings,
-/// running gags, hooks, payoffs, proposal rejections, and internal pressures/counters.
+/// Strictly excludes off-screen private locations, event ledger summaries, uncommitted directions,
+/// openings, running gags, hooks, payoffs, proposal rejections, and internal pressures/counters.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct OptionsWorldView<'a> {
     pub foreground: &'a [String],
-    pub actual_events: Vec<OptionsEventView<'a>>,
-    pub paused_events: Vec<OptionsEventView<'a>>,
 }
 
 /// Authoritative facts and provisional proposals intentionally made available to Review.
@@ -312,38 +288,9 @@ impl super::state::PlanningState {
         }
     }
 
-    pub fn options_view(&self, recent_events: usize) -> OptionsWorldView<'_> {
-        use super::drama::events::EventStatus;
-        use crate::components::context::recent_slice;
-
-        let (actual_events, paused_events) = if recent_events == 0 {
-            (Vec::new(), Vec::new())
-        } else if let Some(drama) = self.drama.as_ref() {
-            let actual: Vec<_> = drama
-                .creative
-                .events
-                .iter()
-                .filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting))
-                .map(OptionsEventView::from)
-                .collect();
-            let paused: Vec<_> = drama
-                .creative
-                .events
-                .iter()
-                .filter(|e| e.status == EventStatus::Paused)
-                .map(OptionsEventView::from)
-                .collect();
-            (
-                recent_slice(&actual, recent_events).to_vec(),
-                recent_slice(&paused, recent_events).to_vec(),
-            )
-        } else {
-            (Vec::new(), Vec::new())
-        };
+    pub fn options_view(&self) -> OptionsWorldView<'_> {
         OptionsWorldView {
             foreground: &self.background.foreground,
-            actual_events,
-            paused_events,
         }
     }
 }
@@ -706,37 +653,21 @@ mod options_world_view_tests {
             },
         ]);
 
-        let view = state.options_view(1);
+        let view = state.options_view();
         let json_value = serde_json::to_value(&view).unwrap();
         let serialized = serde_json::to_string(&json_value).unwrap();
 
         assert_eq!(
-            json_value["foreground"],
-            serde_json::json!(["巧克力", "香草"])
-        );
-        assert_eq!(
-            json_value["actual_events"],
-            serde_json::json!([{
-                "id": "evt-new",
-                "matter": "询问今天新蛋糕的试吃安排",
-                "actors": ["香草"],
-                "status": "waiting",
-                "unresolved": ["等嘉祥决定先试哪种蛋糕"]
-            }])
-        );
-        assert_eq!(
-            json_value["paused_events"],
-            serde_json::json!([{
-                "id": "evt-paused-new",
-                "matter": "收起订购表单",
-                "actors": ["香草"],
-                "status": "paused",
-                "unresolved": ["待确认草莓粉库存"]
-            }])
+            json_value,
+            serde_json::json!({
+                "foreground": ["巧克力", "香草"],
+            })
         );
 
         for forbidden_key in [
             "actors",
+            "actual_events",
+            "paused_events",
             "location",
             "directions",
             "opening",
@@ -756,13 +687,10 @@ mod options_world_view_tests {
             "changes",
             "player_dependency",
         ] {
-            // Note: `actors` exists inside each event object, so check top-level keys separately.
-            if forbidden_key != "actors" {
-                assert!(
-                    !serialized.contains(&format!("\"{forbidden_key}\"")),
-                    "forbidden key {forbidden_key} leaked into {serialized}"
-                );
-            }
+            assert!(
+                !serialized.contains(&format!("\"{forbidden_key}\"")),
+                "forbidden key {forbidden_key} leaked into {serialized}"
+            );
             assert!(
                 json_value.get(forbidden_key).is_none(),
                 "top-level key {forbidden_key} leaked"
@@ -796,21 +724,17 @@ mod options_world_view_tests {
             "SECRET_EVENT_CHANGE",
             "SECRET_PLAYER_DEP",
             "evt-old",
+            "evt-new",
             "evt-paused-old",
+            "evt-paused-new",
             "evt-completed",
+            "询问今天新蛋糕的试吃安排",
+            "收起订购表单",
         ] {
             assert!(
                 !serialized.contains(secret),
                 "secret {secret} leaked into {serialized}"
             );
         }
-
-        let zero_view = serde_json::to_value(state.options_view(0)).unwrap();
-        assert_eq!(
-            zero_view["foreground"],
-            serde_json::json!(["巧克力", "香草"])
-        );
-        assert_eq!(zero_view["actual_events"], serde_json::json!([]));
-        assert_eq!(zero_view["paused_events"], serde_json::json!([]));
     }
 }

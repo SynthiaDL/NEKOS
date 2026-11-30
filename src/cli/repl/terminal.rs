@@ -1180,11 +1180,10 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(binding) = &config.options.binding {
         writeln!(
             out,
-            "建议选项: 启用={}, 数量={}, 历史窗口={}, 近期事件={}, thinking={}, 纠错预算={}, 绑定={}:{}",
+            "建议选项: 启用={}, 数量={}, 历史窗口={}, thinking={}, 纠错预算={}, 绑定={}:{}",
             config.options.enabled,
             config.options.option_count,
             history_window,
-            config.options.recent_events,
             config.options.thinking_enabled,
             config.options.protocol_repair_attempts,
             binding.backend,
@@ -1193,11 +1192,10 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     } else {
         writeln!(
             out,
-            "建议选项: 启用={}, 数量={}, 历史窗口={}, 近期事件={}, thinking={}, 纠错预算={}",
+            "建议选项: 启用={}, 数量={}, 历史窗口={}, thinking={}, 纠错预算={}",
             config.options.enabled,
             config.options.option_count,
             history_window,
-            config.options.recent_events,
             config.options.thinking_enabled,
             config.options.protocol_repair_attempts
         )?;

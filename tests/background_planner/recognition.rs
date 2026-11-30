@@ -138,7 +138,7 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
         );
         assert_eq!(
             input["drama"].get("state").is_some(),
-            kind != PlanningTask::Persona
+            kind == PlanningTask::Events
         );
         assert_eq!(
             request.request.instructions.contains("### 方向反馈"),
@@ -235,7 +235,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
             .as_ref()
             .unwrap()
             .creative
-            .recent(8)
+            .events
             .len(),
         6
     );

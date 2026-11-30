@@ -110,14 +110,6 @@ struct EventCreative<'a> {
     pending_wish_beat: Option<PendingWishView<'a>>,
 }
 #[derive(Serialize)]
-struct InteractionState<'a> {
-    creative: InteractionCreative<'a>,
-}
-#[derive(Serialize)]
-struct InteractionCreative<'a> {
-    events: Vec<&'a ActualEvent>,
-}
-#[derive(Serialize)]
 struct PreviousScene<'a> {
     index: usize,
     matter: &'a str,
@@ -161,7 +153,6 @@ struct InteractionInput<'a> {
     enabled: bool,
     activity_turns: Vec<TurnRef>,
     previous_scenes: Option<PreviousScenes<'a>>,
-    state: InteractionState<'a>,
 }
 #[derive(Serialize)]
 struct EventInput<'a> {
@@ -172,7 +163,6 @@ struct EventInput<'a> {
 #[derive(Serialize)]
 struct CharacterizationContext<'a> {
     directions: Vec<DirectionBrief<'a>>,
-    events: Vec<&'a ActualEvent>,
 }
 #[derive(Serialize)]
 struct CandidateView<'a> {
@@ -280,7 +270,6 @@ struct WishGenerationInput<'a> {
     current_time: &'a str,
     player_character: &'a str,
     committed_turns: Vec<CommittedTurn<'a>>,
-    recent_events: Vec<&'a ActualEvent>,
     active_hooks: Vec<ActiveHookSummary<'a>>,
     recent_wishes: Vec<RecentWishView<'a>>,
     target: &'a crate::components::planning::drama::wish::WishSeedTarget,
@@ -350,7 +339,6 @@ pub(crate) struct CharacterizationSnapshot {
     enabled: bool,
     metric_window: Vec<u64>,
     directions: Vec<crate::components::planning::drama::Direction>,
-    events: Vec<ActualEvent>,
 }
 struct CharacterizationTurn {
     turn: u64,
@@ -390,7 +378,6 @@ impl CharacterizationSnapshot {
                         .collect(),
                     characterization_context: CharacterizationContext {
                         directions: self.directions.iter().map(|d| d.projection()).collect(),
-                        events: self.events.iter().collect(),
                     },
                 },
             },
@@ -731,7 +718,6 @@ impl WorldPlanningSession<'_> {
                     .iter()
                     .map(CommittedTurn::from)
                     .collect(),
-                recent_events: drama.creative.recent(wish_cfg.recent_events),
                 active_hooks,
                 recent_wishes,
                 target: &target,
@@ -864,13 +850,6 @@ impl WorldPlanningSession<'_> {
             enabled: self.drama_enabled(),
             metric_window,
             directions: state.directions.clone(),
-            events: state
-                .creative
-                .events
-                .iter()
-                .filter(|e| e.status.is_open())
-                .cloned()
-                .collect(),
         })
     }
     /// Render the offered pool for isolated probes. Runtime narrows a deferred template first.
@@ -964,16 +943,6 @@ impl WorldPlanningSession<'_> {
                         })
                         .collect(),
                 }),
-                state: InteractionState {
-                    creative: InteractionCreative {
-                        events: state
-                            .creative
-                            .events
-                            .iter()
-                            .filter(|e| e.status.is_open())
-                            .collect(),
-                    },
-                },
             },
             turns,
             rules,

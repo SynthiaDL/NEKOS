@@ -534,9 +534,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
 
         progress(TurnProgress::OptionsGeneration);
-        let world_view = planning_state
-            .as_ref()
-            .map(|state| state.options_view(self.options.recent_events));
+        let world_view = planning_state.as_deref().map(crate::components::planning::state::PlanningState::options_view);
         let turn_ctx = crate::components::context::TurnContext::new(
             &initial_context,
             "",
@@ -1121,7 +1119,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 enabled: self.options.enabled,
                 option_count: self.options.option_count,
                 history_window: self.options.history_window,
-                recent_events: self.options.recent_events,
                 thinking_enabled: self.options.thinking_enabled,
                 protocol_repair_attempts: self.options.protocol_repair_attempts,
                 binding: self
@@ -1176,7 +1173,6 @@ pub struct DebugOptionsConfig {
     pub enabled: bool,
     pub option_count: usize,
     pub history_window: crate::components::context::HistorySelection,
-    pub recent_events: usize,
     pub thinking_enabled: bool,
     pub protocol_repair_attempts: usize,
     pub binding: Option<DebugModelBinding>,

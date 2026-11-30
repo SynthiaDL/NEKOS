@@ -767,12 +767,17 @@ mod tests {
         advance_intervention(&mut state, &config, &assessment, &actors, 2, 0.0).unwrap();
         assert!(state.directions.is_empty());
         assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
-        let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
-        assert_eq!(brief["actual_events"], serde_json::json!([]));
         assert_eq!(
-            brief["paused_events"][0]["unresolved"][0],
+            state.creative.events[0].status,
+            crate::components::planning::drama::events::EventStatus::Paused
+        );
+        assert_eq!(
+            state.creative.events[0].unresolved[0],
             "request to swap roles"
         );
+        let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
+        assert!(brief.get("actual_events").is_none());
+        assert!(brief.get("paused_events").is_none());
         assert!(state.creative.closed_unattempted().is_empty());
     }
 
@@ -1184,14 +1189,12 @@ mod tests {
             EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig,
         };
         let step = ComedyStepConfig {
-            recent_events: 8,
             history_window: 8,
             timeout_seconds: 180,
             instructions: "fixture step instructions".into(),
         };
         let task = CreativeTaskConfig {
             candidate_count: 5,
-            recent_events: 8,
             history_window: 8,
             timeout_seconds: 180,
             instructions: "fixture creative instructions".into(),
@@ -1206,7 +1209,6 @@ mod tests {
             setups: task,
             payoff: PayoffConfig {
                 candidate_count: 5,
-                recent_events: 8,
                 history_window: 8,
                 timeout_seconds: 180,
                 empty_backoff_turns: 3,
@@ -1219,7 +1221,6 @@ mod tests {
                 enabled: false,
                 probability: 1.0,
                 candidate_count: 3,
-                recent_events: 8,
                 history_window: 8,
                 timeout_seconds: 180,
                 instructions: "reactive fixture".into(),
@@ -1228,7 +1229,6 @@ mod tests {
                 enabled: false,
                 soft_beats: 3,
                 hard_max_beats: 5,
-                recent_events: 8,
                 history_window: 8,
                 timeout_seconds: 180,
                 instructions: "escalation fixture".into(),
@@ -1244,7 +1244,6 @@ mod tests {
                 cooldown_turns: 2,
                 dedup_window: 8,
                 candidate_count: 4,
-                recent_events: 8,
                 history_window: 8,
                 timeout_seconds: 180,
                 instructions: "environment fixture".into(),
@@ -1262,7 +1261,6 @@ mod tests {
                 minute_cap: 30.0,
                 minutes_per_pressure: 10.0,
                 probability_divisor: 16.0,
-                recent_events: 8,
                 history_window: 8,
                 timeout_seconds: 180,
                 instructions: "wish fixture".into(),

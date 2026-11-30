@@ -793,14 +793,12 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
         EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig,
     };
     let step = ComedyStepConfig {
-        recent_events: 8,
         history_window: 8,
         timeout_seconds: 180,
         instructions: "fixture step instructions".into(),
     };
     let task = CreativeTaskConfig {
         candidate_count: 5,
-        recent_events: 8,
         history_window: 8,
         timeout_seconds: 180,
         instructions: "fixture creative instructions".into(),
@@ -815,7 +813,6 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
         setups: task,
         payoff: PayoffConfig {
             candidate_count: 5,
-            recent_events: 8,
             history_window: 8,
             timeout_seconds: 180,
             empty_backoff_turns: 3,
@@ -828,7 +825,6 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             enabled: false,
             probability: 1.0,
             candidate_count: 3,
-            recent_events: 8,
             history_window: 8,
             timeout_seconds: 180,
             instructions: "reactive fixture".into(),
@@ -837,7 +833,6 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             enabled: false,
             soft_beats: 3,
             hard_max_beats: 5,
-            recent_events: 8,
             history_window: 8,
             timeout_seconds: 180,
             instructions: "escalation fixture".into(),
@@ -853,7 +848,6 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             cooldown_turns: 2,
             dedup_window: 8,
             candidate_count: 4,
-            recent_events: 8,
             history_window: 8,
             timeout_seconds: 180,
             instructions: "environment fixture".into(),
@@ -871,7 +865,6 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             minute_cap: 30.0,
             minutes_per_pressure: 10.0,
             probability_divisor: 16.0,
-            recent_events: 8,
             history_window: 8,
             timeout_seconds: 180,
             instructions: "wish fixture".into(),

@@ -8,7 +8,7 @@ mod planner;
 pub(crate) mod prepared;
 pub mod recognition;
 mod tasks;
-pub use output::{OptionsEventView, OptionsWorldView, RepetitionView, ReviewView, WritingView};
+pub use output::{OptionsWorldView, RepetitionView, ReviewView, WritingView};
 pub use planner::{
     Background, BackgroundChecked, PlanReview, PlannedWorld, PlanningCommit, Recognition,
     RecognitionChecked, RecognitionPending, UpdatePending, UpdateReady, WorldPlanningSession,

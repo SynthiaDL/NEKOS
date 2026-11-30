@@ -1,4 +1,4 @@
-version = 11
+version = 12
 
 [planner]
 enabled = true
@@ -89,21 +89,18 @@ probability = 0.25
 
 [drama_designer.event_designer.comedy]
 candidate_count = 3
-recent_events = 8
 history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy.md"]
 
 [drama_designer.event_designer.setups]
 candidate_count = 5
-recent_events = 8
 history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/setups.md"]
 
 [drama_designer.event_designer.payoff]
 candidate_count = 5
-recent_events = 8
 history_window = 8
 timeout_seconds = 180
 empty_backoff_turns = 3
@@ -111,13 +108,11 @@ ordinary_priority_pressure = 6.0
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/payoff.md"]
 
 [drama_designer.event_designer.comedy_review]
-recent_events = 8
 history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-review.md"]
 
 [drama_designer.event_designer.comedy_revision]
-recent_events = 8
 history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-revision.md"]
@@ -126,7 +121,6 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plan
 enabled = true
 probability = 1.0
 candidate_count = 1
-recent_events = 8
 history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/reactive-comedy.md"]
@@ -135,7 +129,6 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plan
 enabled = true
 soft_beats = 3
 hard_max_beats = 5
-recent_events = 8
 history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-escalation.md"]
@@ -151,7 +144,6 @@ probability_divisor = 16.0
 cooldown_turns = 2
 dedup_window = 8
 candidate_count = 4
-recent_events = 8
 history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/environment-design.md"]
@@ -169,8 +161,7 @@ turn_pressure = 1.0
 minute_cap = 30.0
 minutes_per_pressure = 10.0
 probability_divisor = 12.0
-recent_events = 8
-history_window = 8
+history_window = 20
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/wish-generation.md"]
 

@@ -1,5 +1,5 @@
 //! Explicit model and sampling projections; archival and diagnostic data stay out.
-use super::{ActivityCoupling, Direction, DramaState, ExitKind, Replacement, events};
+use super::{ActivityCoupling, Direction, DramaState, Replacement, events};
 use crate::components::planning::proposals::FeedbackView;
 use crate::components::planning::proposals::HookView;
 use crate::components::planning::proposals::feedback_input;
@@ -40,28 +40,12 @@ impl<'a> CreativeView<'a> {
     }
 }
 
-/// Review needs event facts and proposals, not setup-generation bookkeeping.
+/// Review needs active proposals and hooks, not event ledger summaries or setup-generation bookkeeping.
 #[derive(Serialize)]
 struct ReviewCreativeView<'a> {
-    events: Vec<&'a events::ActualEvent>,
     hooks: Vec<HookView<'a>>,
     selected_payoff: Option<&'a String>,
     payoff_opening: Option<&'a events::Opening>,
-}
-
-/// A retired direction is only an identity reference, never an active instruction.
-#[derive(Serialize)]
-struct RetiredDirectionReference<'a> {
-    id: &'a str,
-    exit: &'a ExitKind,
-    turn: usize,
-    selections: Vec<RetiredSelectionReference<'a>>,
-}
-
-#[derive(Serialize)]
-struct RetiredSelectionReference<'a> {
-    actor: &'a str,
-    facet_id: &'a str,
 }
 
 #[derive(Serialize)]
@@ -71,47 +55,20 @@ pub struct StateView<'a> {
     creative: ReviewCreativeView<'a>,
     directions: &'a Vec<Direction>,
     replaced: &'a Vec<Replacement>,
-    retired_direction_references: Vec<RetiredDirectionReference<'a>>,
 }
 impl DramaState {
     pub fn review_model_view(&self) -> StateView<'_> {
         let creative = CreativeView::new(self, true);
-        let referenced: std::collections::BTreeSet<_> = creative
-            .events
-            .iter()
-            .filter_map(|event| event.source_direction.as_deref())
-            .collect();
         StateView {
             activity_coupling: &self.activity_coupling,
             activities: &self.activities,
             creative: ReviewCreativeView {
-                events: creative.events,
                 hooks: creative.hooks,
                 selected_payoff: creative.selected_payoff_hook_id,
                 payoff_opening: creative.payoff_opening,
             },
             directions: &self.directions,
             replaced: &self.replaced,
-            retired_direction_references: self
-                .ended
-                .iter()
-                .filter(|retired| referenced.contains(retired.direction.core.id.as_str()))
-                .map(|retired| RetiredDirectionReference {
-                    id: &retired.direction.core.id,
-                    exit: &retired.exit,
-                    turn: retired.turn,
-                    selections: retired
-                        .direction
-                        .core
-                        .selections
-                        .iter()
-                        .map(|selection| RetiredSelectionReference {
-                            actor: &selection.actor,
-                            facet_id: &selection.facet.id,
-                        })
-                        .collect(),
-                })
-                .collect(),
         }
     }
 }
@@ -137,7 +94,7 @@ pub fn sampling_seed(root: &str, boundary: Option<&str>, input: &str) -> crate::
 mod tests {
     use super::*;
     use crate::components::planning::drama::{
-        DirectionCore, Facet, RetiredDirection, Selection, Status,
+        DirectionCore, ExitKind, Facet, RetiredDirection, Selection, Status,
         realization::{Realization, Relationship, Scale},
     };
 
@@ -211,18 +168,9 @@ mod tests {
             .push("event".into());
         let archived = serde_json::to_value(&state).unwrap();
         let review = serde_json::to_value(state.review_model_view()).unwrap();
-        assert_eq!(
-            review["creative"]["events"],
-            serde_json::json!([archived["creative"]["events"][0].clone()])
-        );
+        assert!(review["creative"].get("events").is_none());
         assert_eq!(review["directions"], archived["directions"]);
-        assert_eq!(
-            review["retired_direction_references"],
-            serde_json::json!([{
-                "id": "referenced", "exit": "completed", "turn": 3,
-                "selections": [{"actor": "巧克力", "facet_id": facets[0].id}]
-            }])
-        );
+        assert!(review.get("retired_direction_references").is_none());
         for field in [
             "ended",
             "appearances",
@@ -237,6 +185,10 @@ mod tests {
         assert!(review["creative"].get("proposal_rejections").is_none());
         assert_eq!(serde_json::to_value(&state).unwrap(), archived);
         let planner = serde_json::to_value(CreativeView::new(&state, true)).unwrap();
+        assert_eq!(
+            planner["events"],
+            serde_json::json!([archived["creative"]["events"][0].clone()])
+        );
         assert_eq!(planner["setup_attempted"], serde_json::json!(["event"]));
     }
 }

@@ -217,7 +217,6 @@ struct CreativeInput<'a, T> {
     candidate_count: Option<usize>,
     foreground: &'a [String],
     visible_changes: &'a Option<Vec<crate::components::planning::background::Perceptible>>,
-    recent_events: Vec<&'a crate::components::planning::drama::events::ActualEvent>,
     proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
     committed_turns: Vec<super::planner::requests::CommittedTurn<'a>>,
     current_time: &'a Option<String>,
@@ -286,7 +285,6 @@ enum SelectedContent {
 
 struct CreativeStepSettings<'a> {
     candidate_count: Option<usize>,
-    recent_events: usize,
     history_window: usize,
     timeout_seconds: u64,
     instructions: &'a str,
@@ -587,56 +585,48 @@ impl<'a> CreativePlanning<'a> {
         match task {
             PlanningTask::Comedy => CreativeStepSettings {
                 candidate_count: Some(ed.comedy.candidate_count),
-                recent_events: ed.comedy.recent_events,
                 history_window: ed.comedy.history_window,
                 timeout_seconds: ed.comedy.timeout_seconds,
                 instructions: &ed.comedy.instructions,
             },
             PlanningTask::Setups => CreativeStepSettings {
                 candidate_count: Some(ed.setups.candidate_count),
-                recent_events: ed.setups.recent_events,
                 history_window: ed.setups.history_window,
                 timeout_seconds: ed.setups.timeout_seconds,
                 instructions: &ed.setups.instructions,
             },
             PlanningTask::Payoff => CreativeStepSettings {
                 candidate_count: Some(ed.payoff.candidate_count),
-                recent_events: ed.payoff.recent_events,
                 history_window: ed.payoff.history_window,
                 timeout_seconds: ed.payoff.timeout_seconds,
                 instructions: &ed.payoff.instructions,
             },
             PlanningTask::ComedyReview => CreativeStepSettings {
                 candidate_count: None,
-                recent_events: ed.comedy_review.recent_events,
                 history_window: ed.comedy_review.history_window,
                 timeout_seconds: ed.comedy_review.timeout_seconds,
                 instructions: &ed.comedy_review.instructions,
             },
             PlanningTask::ComedyRevision => CreativeStepSettings {
                 candidate_count: Some(1),
-                recent_events: ed.comedy_revision.recent_events,
                 history_window: ed.comedy_revision.history_window,
                 timeout_seconds: ed.comedy_revision.timeout_seconds,
                 instructions: &ed.comedy_revision.instructions,
             },
             PlanningTask::ReactiveComedy => CreativeStepSettings {
                 candidate_count: Some(ed.reactive_comedy.candidate_count),
-                recent_events: ed.reactive_comedy.recent_events,
                 history_window: ed.reactive_comedy.history_window,
                 timeout_seconds: ed.reactive_comedy.timeout_seconds,
                 instructions: &ed.reactive_comedy.instructions,
             },
             PlanningTask::ComedyEscalation => CreativeStepSettings {
                 candidate_count: None,
-                recent_events: ed.comedy_escalation.recent_events,
                 history_window: ed.comedy_escalation.history_window,
                 timeout_seconds: ed.comedy_escalation.timeout_seconds,
                 instructions: &ed.comedy_escalation.instructions,
             },
             PlanningTask::EnvironmentDesign => CreativeStepSettings {
                 candidate_count: Some(ed.environment.candidate_count),
-                recent_events: ed.environment.recent_events,
                 history_window: ed.environment.history_window,
                 timeout_seconds: ed.environment.timeout_seconds,
                 instructions: &ed.environment.instructions,
@@ -741,15 +731,32 @@ impl<'a> CreativePlanning<'a> {
         };
         let CreativeStepSettings {
             candidate_count,
-            recent_events,
             history_window,
             instructions,
             ..
         } = self.step_settings(kind);
-        let selected: Vec<_> =
+        let mut selected_turns: BTreeSet<u64> =
             crate::components::context::recent_slice(&self.context.transcript, history_window)
                 .iter()
+                .map(|t| t.turn.turn_sequence)
                 .collect();
+        if let CreativeRequest::Generate(OpeningPlan::Payoff { hook, .. }) = request {
+            for citation in hook
+                .evidence
+                .iter()
+                .chain(hook.proposal.existing_evidence.iter())
+            {
+                if let Ok(turn) = u64::try_from(citation.turn) {
+                    selected_turns.insert(turn);
+                }
+            }
+        }
+        let selected: Vec<_> = self
+            .context
+            .transcript
+            .iter()
+            .filter(|t| selected_turns.contains(&t.turn.turn_sequence))
+            .collect();
         let payload = CreativeInput {
             scene: &self.context.scene_context,
             current_time: &self.through_time,
@@ -758,7 +765,6 @@ impl<'a> CreativePlanning<'a> {
             player_character: &self.context.session.player_character,
             current_input: &self.input,
             committed_turns: selected.iter().map(|t| (*t).into()).collect(),
-            recent_events: self.state.creative.recent(recent_events),
             proposal_rejections: crate::components::planning::proposals::feedback_input(
                 &self.state.creative.proposal_rejections,
             ),
@@ -1555,8 +1561,8 @@ mod tests {
             request_id: "request",
             opening: None,
         };
-        // A long-running completed event may be older than the reference window.
-        for index in 0..=config.event_designer().setups.recent_events {
+        // Active events are ignored by setups; only closed unattempted events enter the task batch.
+        for index in 0..3 {
             let mut recent = creative.state.creative.events[0].clone();
             recent.id = format!("active-{index}");
             recent.status = EventStatus::Active;
@@ -1566,13 +1572,7 @@ mod tests {
         let setup_request = creative.setup_task().unwrap().unwrap();
         let payload: Value = serde_json::from_str(&setup_request.request.input.text()).unwrap();
         assert_eq!(payload["task"][0]["id"], "event");
-        assert!(
-            payload["recent_events"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|e| e["id"] != "event")
-        );
+        assert!(payload.get("recent_events").is_none());
         assert!(
             setup_request
                 .request
@@ -1605,6 +1605,115 @@ mod tests {
         assert_eq!(creative.state.creative.setup_attempted_event_ids, ["event"]);
         assert_eq!(creative.state.creative.hooks.len(), 1);
         assert_eq!(creative.state.creative.hooks[0].proposal.detail, "a note");
+    }
+
+    #[test]
+    fn payoff_task_unions_older_hook_evidence_turns_with_history_window() {
+        use crate::components::context::TranscriptTurn;
+        use crate::components::planning::drama::events::{Hook, HookCandidate, HookStatus};
+        use nekos_contracts::persistence::ArchivedTurn;
+
+        let config = crate::components::planning::config::file::load_drama_config(
+            std::path::Path::new("planning.toml"),
+        )
+        .unwrap()
+        .unwrap();
+        let history_window = config.event_designer().payoff.history_window;
+        let total_turns = history_window + 4;
+        let transcript: Vec<TranscriptTurn> = (1..=total_turns)
+            .map(|n| TranscriptTurn {
+                turn: ArchivedTurn {
+                    id: format!("turn-{n}"),
+                    session_id: "session".into(),
+                    parent_turn_id: (n > 1).then(|| format!("turn-{}", n - 1)),
+                    request_id: format!("req-{n}"),
+                    turn_sequence: n as u64,
+                    user_input: format!("input-{n}"),
+                    end_time: "2026-10-01T12:00:00Z".into(),
+                },
+                narrative: format!("narrative-{n}"),
+            })
+            .collect();
+        let context = StoryContext {
+            session: Session {
+                id: "session".into(),
+                player_character: "嘉祥".into(),
+                last_turn_id: Some(format!("turn-{total_turns}")),
+                context_revision: 0,
+                scene_id: None,
+                fork_origin: None,
+            },
+            transcript,
+            current_time: "2026-10-01T12:30:00Z".into(),
+            scene_context: String::new(),
+        };
+        // Cite turn 1 (existing_evidence), turn 2 (evidence, duplicated), and a recent turn
+        // inside history_window to verify union, deduplication, and chronological ordering.
+        let recent_turn = total_turns - 1;
+        let hook = Hook {
+            id: "old-hook".into(),
+            event_id: "old-event".into(),
+            proposal: HookCandidate {
+                detail: "early setup detail".into(),
+                existing_evidence: Some(Citation { turn: 1 }),
+                trigger_window: "later".into(),
+                earliest_time: None,
+            },
+            status: HookStatus::Ready,
+            evidence: vec![
+                Citation { turn: 2 },
+                Citation { turn: 2 },
+                Citation { turn: recent_turn },
+            ],
+            ready_since: Some(3),
+            payoff_backoff_until_turn: None,
+            created_turn: 2,
+        };
+        let creative = CreativePlanning {
+            origin: PlanningBoundaryId::new(),
+            preparation: CreativePreparationId::new(),
+            setups_applied: false,
+            state: DramaState::default(),
+            config: &config,
+            context: &context,
+            seed: "seed".into(),
+            input: "continue".into(),
+            foreground: vec!["巧克力".into()],
+            visible_changes: None,
+            through_time: None,
+            turn: total_turns + 1,
+            attempt: "attempt",
+            request_id: "request",
+            opening: Some(OpeningPlan::Payoff {
+                hook,
+                foreground: vec!["巧克力".into()],
+            }),
+        };
+
+        let task = creative.opening_task().unwrap().unwrap();
+        let mut expected: Vec<u64> = vec![1, 2];
+        expected.extend(((total_turns - history_window + 1) as u64)..=(total_turns as u64));
+        assert_eq!(task.committed_turns, expected);
+
+        let payload: Value = serde_json::from_str(&task.request.input.text()).unwrap();
+        assert!(payload.get("recent_events").is_none());
+        let payload_turns: Vec<u64> = payload["committed_turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["turn"].as_u64().unwrap())
+            .collect();
+        assert_eq!(payload_turns, expected);
+        let authority = task
+            .request
+            .logical_context
+            .as_ref()
+            .unwrap()
+            .authority
+            .as_ref()
+            .unwrap();
+        let expected_ids: Vec<String> = expected.iter().map(|n| format!("turn-{n}")).collect();
+        assert_eq!(authority.committed_turn_ids, expected_ids);
     }
 
     #[test]

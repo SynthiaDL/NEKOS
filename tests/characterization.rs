@@ -476,7 +476,11 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
                 input["drama"]["characterization_context"]["directions"][0]["direction"]["id"],
                 "continuing"
             );
-            assert!(input["drama"]["characterization_context"]["events"].is_array());
+            assert!(
+                input["drama"]["characterization_context"]
+                    .get("events")
+                    .is_none()
+            );
             assert_eq!(
                 request.request.schema["properties"]["characterizations"]["items"]["type"],
                 "string"

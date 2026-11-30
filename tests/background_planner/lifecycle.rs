@@ -170,13 +170,15 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     let state = planner.state().drama.as_ref().unwrap();
     assert!(state.directions.is_empty());
     assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
-    let brief = serde_json::to_value(state.writer_projection(planner.context().next_turn_number()))
-        .unwrap();
+    assert_eq!(state.creative.events[0].status, EventStatus::Paused);
     assert_eq!(
-        brief["paused_events"][0]["unresolved"][0],
+        state.creative.events[0].unresolved[0],
         "巧克力请求交换持绳角色，香草尚未回应。"
     );
-    assert_eq!(brief["actual_events"], serde_json::json!([]));
+    let brief = serde_json::to_value(state.writer_projection(planner.context().next_turn_number()))
+        .unwrap();
+    assert!(brief.get("paused_events").is_none());
+    assert!(brief.get("actual_events").is_none());
 
     // A later actual role swap resumes the same event, even though its creative
     // direction is archived; no allocation or new event is needed.

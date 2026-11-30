@@ -288,7 +288,7 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         .await
         .unwrap();
 
-    // Seed PlanningState with foreground, actual_events, and hidden spoiler fields.
+    // Seed PlanningState with foreground and hidden spoiler/event fields.
     let mut state = planning_state(&storage, &session.boundary()).await.unwrap();
     state.background.foreground = vec!["香草".into()];
     state.background.actors.insert(
@@ -413,9 +413,12 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
     assert_eq!(reqs.len(), 1);
     let input_str = reqs[0].input.text();
     assert!(input_str.contains("香草"), "{input_str}");
-    assert!(input_str.contains("烤箱预热中"), "{input_str}");
-    assert!(input_str.contains("确认是否需要加烤盘"), "{input_str}");
     for forbidden in [
+        "actual_events",
+        "paused_events",
+        "ev-actual",
+        "烤箱预热中",
+        "确认是否需要加烤盘",
         "SECRET_OFFSCREEN_ATTIC",
         "SECRET_ACTION",
         "dir-secret",

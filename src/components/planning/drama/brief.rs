@@ -1,8 +1,6 @@
 //! Model projections exclude sampling pools and legacy progress fields by construction.
 use super::{ActivityCoupling, Direction, DramaState, Evidence, SelectedFacet, Serialize, Status};
-use crate::components::planning::drama::events::ActualEvent;
 use crate::components::planning::drama::events::ComedyOpening;
-use crate::components::planning::drama::events::EventStatus;
 use crate::components::planning::drama::events::Hook;
 use crate::components::planning::drama::events::Opening;
 
@@ -71,30 +69,6 @@ impl<'a> From<&'a SelectedFacet> for FacetBrief<'a> {
         Self {
             description: &facet.description,
             boundary: facet.boundary.as_deref(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-pub struct WriterEventBrief<'a> {
-    actors: &'a [String],
-    cause: &'a str,
-    matter: &'a str,
-    changes: &'a [String],
-    unresolved: &'a [String],
-    player_dependency: Option<&'a str>,
-    status: EventStatus,
-}
-impl<'a> From<&'a ActualEvent> for WriterEventBrief<'a> {
-    fn from(event: &'a ActualEvent) -> Self {
-        Self {
-            actors: &event.actors,
-            cause: &event.cause,
-            matter: &event.matter,
-            changes: &event.changes,
-            unresolved: &event.unresolved,
-            player_dependency: event.player_dependency.as_deref(),
-            status: event.status,
         }
     }
 }
@@ -187,8 +161,6 @@ pub struct ReplacedActor<'a> {
 #[derive(Serialize)]
 pub struct WriterBrief<'a> {
     directions_by_actor: Vec<ActorDirection<'a>>,
-    actual_events: Vec<WriterEventBrief<'a>>,
-    paused_events: Vec<WriterEventBrief<'a>>,
     suspended_directions: Vec<SuspendedDirection<'a>>,
     replaced_actors: Vec<ReplacedActor<'a>>,
     optional_setups: Vec<HookDetailBrief<'a>>,
@@ -257,26 +229,12 @@ impl DramaState {
                     })
                 })
                 .collect(),
-            actual_events: self
-                .creative
-                .events
-                .iter()
-                .filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting))
-                .map(WriterEventBrief::from)
-                .collect(),
-            paused_events: self
-                .creative
-                .events
-                .iter()
-                .filter(|e| e.status == EventStatus::Paused)
-                .map(WriterEventBrief::from)
-                .collect(),
             suspended_directions: self
                 .directions()
                 .filter(|d| Self::suspended(d))
                 .map(|d| SuspendedDirection {
                     actors: d.core.selections.iter().map(|s| s.actor.as_str()).collect(),
-                    reason: "本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。",
+                    reason: "本轮旧创作强调暂停；已提交正文事实与具体请求继续有效，不要求宣告恢复。",
                 })
                 .collect(),
             replaced_actors: self
@@ -284,7 +242,7 @@ impl DramaState {
                 .iter()
                 .map(|r| ReplacedActor {
                     actor: &r.actor,
-                    reason: "该角色旧的创作强调已由新方向取代；事实和具体请求沿事件账本保留，不要求交代去向或返回。",
+                    reason: "该角色旧的创作强调已由新方向取代；已提交正文事实与具体请求继续有效，不要求交代去向或返回。",
                 })
                 .collect(),
             optional_setups: self
@@ -335,7 +293,7 @@ impl DramaState {
     }
 }
 
-const CONTRACT: &str = "内部字段、标签、抽签与约束理由仅用于指导生成，不得进入旁白、台词或选项，也不作为剧情内的行动原因。先承接玩家。directions_by_actor 按人物列出当前创作强调，每人至多一项，new=true 为本轮新增。本轮新增强调至少让一个选中侧面产生可辨认的行动或互动，不只宣告意愿；有 stays_in 的人物留在指定场合中表现，不借新强调离开该场合开展别处的活动；它不锁定座位或姿势，场合内转身、靠近、起身或换位仍按实际空间、行动条件和玩家边界判断；不要求全员兑现或完成。single_beat 的行动和具体往返必须在本 beat 内收束，不得以该侧面开启新的跨 beat 待办、约定或事件。首次展开的 multi_beat 建立实际跨 beat 活动或有具体后续事项的事件；旧开端不重复履行。paused_events 只保留暂停事实与真实请求，不要求恢复；suspended_directions 与 replaced_actors 不承担本轮创作要求，不为保留旧活动新增返回安排或交代去向。不用机械轮数规定结束。旧方向里的 single_beat 侧面不再承担创作要求。未列出的人物可以参与。旧方向不必重演，退出创作要求不撤销事实、愿望和承诺；真实冲突时事实、人设和玩家边界优先，不伪造落实。";
+const CONTRACT: &str = "内部字段、标签、抽签与约束理由仅用于指导生成，不得进入旁白、台词或选项，也不作为剧情内的行动原因。先承接玩家。directions_by_actor 按人物列出当前创作强调，每人至多一项，new=true 为本轮新增。本轮新增强调至少让一个选中侧面产生可辨认的行动或互动，不只宣告意愿；有 stays_in 的人物留在指定场合中表现，不借新强调离开该场合开展别处的活动；它不锁定座位或姿势，场合内转身、靠近、起身或换位仍按实际空间、行动条件和玩家边界判断；不要求全员兑现或完成。single_beat 的行动和具体往返必须在本 beat 内收束，不得以该侧面开启新的跨 beat 待办、约定或事件。首次展开的 multi_beat 建立实际跨 beat 活动或有具体后续事项的事件；旧开端不重复履行。suspended_directions 与 replaced_actors 不承担本轮创作要求，不为保留旧活动新增返回安排或交代去向。不用机械轮数规定结束。旧方向里的 single_beat 侧面不再承担创作要求。未列出的人物可以参与。旧方向不必重演，退出创作要求不撤销已提交正文中的事实、具体请求、愿望和承诺；真实冲突时事实、人设和玩家边界优先，不伪造落实。";
 
 #[cfg(test)]
 mod tests {
@@ -598,8 +556,10 @@ mod tests {
         assert_eq!(value["proposal_rejections"].as_array().unwrap().len(), 1);
         assert_eq!(value["proposal_rejections"][0]["faulty_premise"], "ACTIVE_HOOK_PREMISE");
         assert!(value.get("activity_coupling").is_none());
+        assert!(value.get("actual_events").is_none());
+        assert!(value.get("paused_events").is_none());
 
-        // Backend metadata, IDs, conditions, weak coupling, and stale rejections stay stripped.
+        // Backend metadata, event ledger summaries, IDs, conditions, weak coupling, and stale rejections stay stripped.
         for forbidden in [
             "secret_facet_slug",
             "secret:char:id",
@@ -607,6 +567,12 @@ mod tests {
             "secret-paused-dir",
             "secret_event_id",
             "secret-source-dir",
+            "EVENT_CAUSE",
+            "EVENT_MATTER",
+            "EVENT_CHANGE",
+            "EVENT_UNRESOLVED",
+            "actual_events",
+            "paused_events",
             "SECRET_SETUP_TRIGGER",
             "SECRET_PAYOFF_TRIGGER",
             "WEAK_STEP_SHOULD_HIDE",

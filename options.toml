@@ -1,8 +1,7 @@
-version = 1
+version = 2
 enabled = true
 option_count = 3
 history_window = "full"
-recent_events = 8
 thinking_enabled = true
 protocol_repair_attempts = 1
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-options.md"]

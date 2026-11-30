@@ -1376,7 +1376,6 @@ fn debug_state_and_config_and_planning_render_details() {
             enabled: true,
             option_count: 3,
             history_window: nekos::components::context::HistorySelection::Full,
-            recent_events: 8,
             thinking_enabled: true,
             protocol_repair_attempts: 1,
             binding: Some(DebugModelBinding {
@@ -1412,7 +1411,7 @@ fn debug_state_and_config_and_planning_render_details() {
         "{config_str}"
     );
     assert!(
-        config_str.contains("建议选项: 启用=true, 数量=3, 历史窗口=full, 近期事件=8, thinking=true, 纠错预算=1, 绑定=opt_backend:opt_model"),
+        config_str.contains("建议选项: 启用=true, 数量=3, 历史窗口=full, thinking=true, 纠错预算=1, 绑定=opt_backend:opt_model"),
         "{config_str}"
     );
     assert!(

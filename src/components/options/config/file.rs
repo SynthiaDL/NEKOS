@@ -15,7 +15,6 @@ pub struct OptionsConfigFile {
     enabled: bool,
     option_count: usize,
     history_window: HistorySelection,
-    recent_events: usize,
     thinking_enabled: bool,
     protocol_repair_attempts: usize,
     instructions_files: Vec<PathBuf>,
@@ -24,9 +23,9 @@ pub struct OptionsConfigFile {
 impl OptionsConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 1 {
+        if file.version != 2 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported options config version {}; only v1 is supported",
+                "unsupported options config version {}; only v2 is supported",
                 file.version
             )));
         }
@@ -44,7 +43,6 @@ impl OptionsConfigFile {
             enabled: self.enabled,
             option_count: self.option_count,
             history_window: self.history_window,
-            recent_events: self.recent_events,
             thinking_enabled: self.thinking_enabled,
             protocol_repair_attempts: self.protocol_repair_attempts,
             instructions,

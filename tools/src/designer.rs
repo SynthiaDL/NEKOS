@@ -374,10 +374,10 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn setup_request_schema_uses_task_ids_not_recent_reference_events() {
+    fn setup_request_schema_uses_task_ids_only() {
         let input: DesignerInput = serde_json::from_value(json!({
             "player_character":"嘉祥", "committed_turns":[],
-            "recent_events":[{"id":"active-snack-invitation"}],
+            "extra_reference":[{"id":"active-snack-invitation"}],
             "task":[{
                 "id":"old-outing", "source_direction":null, "actors":["椰子"],
                 "cause":"outing", "matter":"ended", "changes":[], "unresolved":[],

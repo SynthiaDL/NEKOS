@@ -99,7 +99,7 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
     );
 
     // Obsolete planning version is rejected.
-    let obsolete_planning = planning_source.replacen("version = 11", "version = 10", 1);
+    let obsolete_planning = planning_source.replacen("version = 12", "version = 11", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -969,7 +969,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
     assert!(r_prop.get("facet_id").is_none());
     assert!(r_prop.get("why_now").is_none());
 
-    let options_json = serde_json::to_string(&world.options_view(8)).unwrap();
+    let options_json = serde_json::to_string(&world.options_view()).unwrap();
     assert!(!options_json.contains("wish_3_1"));
     assert!(!options_json.contains("草莓夹心曲奇"));
 

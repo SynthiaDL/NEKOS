@@ -287,7 +287,6 @@ mod tests {
             enabled: true,
             option_count: 3,
             history_window: HistorySelection::Recent { turns: 2 },
-            recent_events: 8,
             thinking_enabled,
             protocol_repair_attempts,
             instructions: "扮演 {{PLAYER_CHARACTER}} 的参谋。".into(),
@@ -358,7 +357,7 @@ mod tests {
         let turn = TurnContext::new(&ctx, "", "req-opt", "att-opt");
         let mut planning = PlanningState::default();
         planning.background.foreground = vec!["香草".into()];
-        let world = planning.options_view(8);
+        let world = planning.options_view();
 
         let result = generate_options(
             &client,

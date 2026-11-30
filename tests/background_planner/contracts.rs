@@ -74,11 +74,11 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
 fn obsolete_configuration_versions_and_fields_are_rejected() {
     let source = std::fs::read_to_string("planning.toml").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17] {
+    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17] {
         let path = dir.path().join("planning.toml");
         std::fs::write(
             &path,
-            source.replacen("version = 11", &format!("version = {version}"), 1),
+            source.replacen("version = 12", &format!("version = {version}"), 1),
         )
         .unwrap();
         let error = anyhow::Error::new(

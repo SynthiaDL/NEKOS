@@ -480,9 +480,9 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     })
     .unwrap();
 
-    let options = serde_json::to_string(&state.options_view(8)).unwrap();
+    let options = serde_json::to_string(&state.options_view()).unwrap();
 
-    // 1. Closed historical events/hooks and internal planner secrets must NOT leak anywhere.
+    // 1. Event ledger summaries, closed hooks, retired directions, and internal planner secrets must NOT leak anywhere.
     for (name, payload) in [
         ("writer", &writer),
         ("review", &review_world),
@@ -494,7 +494,11 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         for forbidden in [
             "CLOSED_EVENT_MATTER",
             "CLOSED_HOOK_DETAIL",
+            "retired-open-dir",
             "retired-closed-dir",
+            "retired_direction_references",
+            "actual_events",
+            "paused_events",
             "SECRET_REL_GROUP",
             "SECRET_REL_CANDIDATE",
         ] {
@@ -550,9 +554,9 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         ("SECRET_PERCEPTION_BASIS", [false, true, false, false, false]),
         // Turn-local visible departure observation: aligned across Writer, Review, and Repetition.
         ("VISIBLE_DEPARTURE_OBS", [true, true, false, true, false]),
-        // Open & paused events: Writer, Review, Repetition, Options (not world=none).
-        ("OPEN_EVENT_MATTER", [true, true, false, true, true]),
-        ("PAUSED_EVENT_MATTER", [true, true, false, true, true]),
+        // Event ledger summaries: excluded from all downstream model projections.
+        ("OPEN_EVENT_MATTER", [false, false, false, false, false]),
+        ("PAUSED_EVENT_MATTER", [false, false, false, false, false]),
         // Unselected open hook & full proposal catalog: Review only.
         ("OPEN_HOOK_DETAIL", [false, true, false, false, false]),
         ("proposal_catalog", [false, true, false, false, false]),
@@ -596,6 +600,7 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         }
     }
 
-    // 3. Retired direction referenced by an open event is preserved in ReviewView.
-    assert!(review_world.contains("retired-open-dir"));
+    // 3. ReviewView no longer projects event ledger summaries or retired direction references.
+    assert!(!review_world.contains("retired-open-dir"));
+    assert!(!review_world.contains("retired_direction_references"));
 }

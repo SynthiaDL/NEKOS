@@ -264,7 +264,7 @@ async fn environment_entry_triggers_reconciles_and_projects_views_across_sqlite_
     assert_eq!(drama_t0.creative.environment_cooldown_remaining, 0);
 
     // OptionsWorldView excludes uncommitted selected_environment; RepetitionView includes its reference.
-    let options_world = state_t0.options_view(8);
+    let options_world = state_t0.options_view();
     let options_json = serde_json::to_string(&options_world).unwrap();
     assert!(!options_json.contains(&selected.condition));
     let proposals = proposals::catalog(drama_t0, selected.source_turn);

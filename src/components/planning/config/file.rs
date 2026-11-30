@@ -77,9 +77,9 @@ struct RawDrama {
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 11 {
+        if file.version != 12 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v11 is supported",
+                "unsupported planning config version {}; only v12 is supported",
                 file.version
             )));
         }
@@ -258,7 +258,6 @@ fn checked_drama(
 #[serde(deny_unknown_fields)]
 struct RawCreative {
     candidate_count: usize,
-    recent_events: usize,
     history_window: usize,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
@@ -266,7 +265,6 @@ struct RawCreative {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawComedyStep {
-    recent_events: usize,
     history_window: usize,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
@@ -277,7 +275,6 @@ struct RawReactiveComedy {
     enabled: bool,
     probability: f64,
     candidate_count: usize,
-    recent_events: usize,
     history_window: usize,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
@@ -288,7 +285,6 @@ struct RawComedyEscalation {
     enabled: bool,
     soft_beats: usize,
     hard_max_beats: usize,
-    recent_events: usize,
     history_window: usize,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
@@ -306,7 +302,6 @@ struct RawEnvironment {
     cooldown_turns: usize,
     dedup_window: usize,
     candidate_count: usize,
-    recent_events: usize,
     history_window: usize,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
@@ -315,7 +310,6 @@ struct RawEnvironment {
 #[serde(deny_unknown_fields)]
 struct RawPayoff {
     candidate_count: usize,
-    recent_events: usize,
     history_window: usize,
     timeout_seconds: u64,
     empty_backoff_turns: usize,
@@ -352,7 +346,6 @@ struct RawWish {
     minute_cap: f64,
     minutes_per_pressure: f64,
     probability_divisor: f64,
-    recent_events: usize,
     history_window: usize,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
@@ -365,7 +358,6 @@ fn creative(
     Ok(
         crate::components::planning::drama::events::CreativeTaskConfig {
             candidate_count: r.candidate_count,
-            recent_events: r.recent_events,
             history_window: r.history_window,
             timeout_seconds: r.timeout_seconds,
             instructions: instructions(base, &r.instructions_files)?,
@@ -378,7 +370,6 @@ fn comedy_step(
 ) -> Result<crate::components::planning::drama::events::ComedyStepConfig> {
     Ok(
         crate::components::planning::drama::events::ComedyStepConfig {
-            recent_events: r.recent_events,
             history_window: r.history_window,
             timeout_seconds: r.timeout_seconds,
             instructions: instructions(base, &r.instructions_files)?,
@@ -394,7 +385,6 @@ fn reactive_comedy(
             enabled: r.enabled,
             probability: r.probability,
             candidate_count: r.candidate_count,
-            recent_events: r.recent_events,
             history_window: r.history_window,
             timeout_seconds: r.timeout_seconds,
             instructions: instructions(base, &r.instructions_files)?,
@@ -410,7 +400,6 @@ fn comedy_escalation(
             enabled: r.enabled,
             soft_beats: r.soft_beats,
             hard_max_beats: r.hard_max_beats,
-            recent_events: r.recent_events,
             history_window: r.history_window,
             timeout_seconds: r.timeout_seconds,
             instructions: instructions(base, &r.instructions_files)?,
@@ -433,7 +422,6 @@ fn environment(
             cooldown_turns: r.cooldown_turns,
             dedup_window: r.dedup_window,
             candidate_count: r.candidate_count,
-            recent_events: r.recent_events,
             history_window: r.history_window,
             timeout_seconds: r.timeout_seconds,
             instructions: instructions(base, &r.instructions_files)?,
@@ -457,7 +445,6 @@ fn wish(
         minute_cap: r.minute_cap,
         minutes_per_pressure: r.minutes_per_pressure,
         probability_divisor: r.probability_divisor,
-        recent_events: r.recent_events,
         history_window: r.history_window,
         timeout_seconds: r.timeout_seconds,
         instructions: instructions(base, &r.instructions_files)?,
@@ -470,7 +457,6 @@ fn payoff(
 ) -> Result<crate::components::planning::drama::events::PayoffConfig> {
     Ok(crate::components::planning::drama::events::PayoffConfig {
         candidate_count: r.candidate_count,
-        recent_events: r.recent_events,
         history_window: r.history_window,
         timeout_seconds: r.timeout_seconds,
         empty_backoff_turns: r.empty_backoff_turns,

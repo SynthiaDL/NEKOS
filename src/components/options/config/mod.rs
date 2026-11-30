@@ -13,7 +13,6 @@ pub struct OptionsConfigData {
     pub enabled: bool,
     pub option_count: usize,
     pub history_window: HistorySelection,
-    pub recent_events: usize,
     pub thinking_enabled: bool,
     pub protocol_repair_attempts: usize,
     pub instructions: String,
@@ -133,7 +132,6 @@ mod tests {
         assert!(checked.enabled);
         assert_eq!(checked.option_count, 3);
         assert_eq!(checked.history_window, HistorySelection::Full);
-        assert_eq!(checked.recent_events, 8);
         assert!(checked.thinking_enabled);
         assert_eq!(checked.protocol_repair_attempts, 1);
         assert!(checked.instructions.contains("{{PLAYER_CHARACTER}}"));
@@ -148,8 +146,17 @@ mod tests {
         let err = file::OptionsConfigFile::parse(&with_unknown).err().unwrap();
         assert!(err.to_string().contains("extra_field"));
 
+        let with_legacy_recent_events = format!(
+            "{}\nrecent_events = 8\n",
+            include_str!("../../../../options.toml")
+        );
+        let err = file::OptionsConfigFile::parse(&with_legacy_recent_events)
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("recent_events"));
+
         let wrong_version =
-            include_str!("../../../../options.toml").replace("version = 1", "version = 2");
+            include_str!("../../../../options.toml").replace("version = 2", "version = 1");
         let err = file::OptionsConfigFile::parse(&wrong_version)
             .err()
             .unwrap();

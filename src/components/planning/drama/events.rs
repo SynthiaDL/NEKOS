@@ -14,7 +14,6 @@ fn invalid(s: &str) -> Error {
 #[serde(deny_unknown_fields)]
 pub struct CreativeTaskConfig {
     pub candidate_count: usize,
-    pub recent_events: usize,
     pub history_window: usize,
     pub timeout_seconds: u64,
     pub instructions: String,
@@ -23,7 +22,6 @@ pub struct CreativeTaskConfig {
 #[serde(deny_unknown_fields)]
 pub struct PayoffConfig {
     pub candidate_count: usize,
-    pub recent_events: usize,
     pub history_window: usize,
     pub timeout_seconds: u64,
     pub empty_backoff_turns: usize,
@@ -34,9 +32,6 @@ impl PayoffConfig {
     pub(crate) fn validate(&self) -> Result<()> {
         if self.candidate_count == 0 || self.candidate_count > 20 {
             return Err(invalid("payoff.candidate_count must be in 1..=20"));
-        }
-        if self.recent_events == 0 || self.recent_events > 1000 {
-            return Err(invalid("payoff.recent_events must be in 1..=1000"));
         }
         if self.history_window == 0 || self.history_window > 1000 {
             return Err(invalid("payoff.history_window must be in 1..=1000"));
@@ -58,7 +53,6 @@ impl PayoffConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ComedyStepConfig {
-    pub recent_events: usize,
     pub history_window: usize,
     pub timeout_seconds: u64,
     pub instructions: String,
@@ -85,7 +79,6 @@ pub struct ReactiveComedyConfig {
     pub enabled: bool,
     pub probability: f64,
     pub candidate_count: usize,
-    pub recent_events: usize,
     pub history_window: usize,
     pub timeout_seconds: u64,
     pub instructions: String,
@@ -112,7 +105,6 @@ pub struct ComedyEscalationConfig {
     pub enabled: bool,
     pub soft_beats: usize,
     pub hard_max_beats: usize,
-    pub recent_events: usize,
     pub history_window: usize,
     pub timeout_seconds: u64,
     pub instructions: String,
@@ -146,7 +138,6 @@ pub struct EnvironmentConfig {
     pub cooldown_turns: usize,
     pub dedup_window: usize,
     pub candidate_count: usize,
-    pub recent_events: usize,
     pub history_window: usize,
     pub timeout_seconds: u64,
     pub instructions: String,
@@ -212,7 +203,6 @@ pub struct WishConfig {
     pub minute_cap: f64,
     pub minutes_per_pressure: f64,
     pub probability_divisor: f64,
-    pub recent_events: usize,
     pub history_window: usize,
     pub timeout_seconds: u64,
     pub instructions: String,
@@ -250,9 +240,6 @@ impl WishConfig {
         }
         if !self.probability_divisor.is_finite() || self.probability_divisor <= 0.0 {
             return Err(invalid("wish.probability_divisor must be finite and > 0.0"));
-        }
-        if self.recent_events == 0 || self.recent_events > 1000 {
-            return Err(invalid("wish.recent_events must be in 1..=1000"));
         }
         if self.history_window == 0 || self.history_window > 1000 {
             return Err(invalid("wish.history_window must be in 1..=1000"));
@@ -907,7 +894,7 @@ pub struct HookProposals {
 }
 
 impl HookProposals {
-    /// Bind output IDs and cardinality to the exact setup batch, not recent reference events.
+    /// Bind output IDs and cardinality to the exact setup batch.
     pub fn schema(event_ids: &[&str], candidate_count: usize) -> Result<serde_json::Value> {
         let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
         schema["properties"]["events"]["minItems"] = event_ids.len().into();
@@ -1775,11 +1762,6 @@ impl CreativeState {
             })
             .collect()
     }
-    pub fn recent(&self, limit: usize) -> Vec<&ActualEvent> {
-        let mut events: Vec<_> = self.events.iter().collect();
-        events.sort_by_key(|e| e.evidence.iter().map(|c| c.turn).min());
-        events.into_iter().rev().take(limit).collect()
-    }
     pub fn accept_hooks(
         &mut self,
         proposals: &HookProposals,
@@ -1808,7 +1790,7 @@ impl CreativeState {
                 })
                 .collect();
             return Err(invalid(&format!(
-                "setup event coverage mismatch: expected={expected:?}; missing={:?}; unexpected={:?}; duplicates={duplicates:?}. Return one entry per task event, with candidates=[] when no useful setup exists; recent_events is reference only",
+                "setup event coverage mismatch: expected={expected:?}; missing={:?}; unexpected={:?}; duplicates={duplicates:?}. Return one entry per task event, with candidates=[] when no useful setup exists",
                 expected.difference(&actual).collect::<Vec<_>>(),
                 actual.difference(&expected).collect::<Vec<_>>()
             )));

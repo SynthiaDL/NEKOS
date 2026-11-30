@@ -5,7 +5,7 @@
 输入包含：
 - `trigger_kind`：`"entry"`（新场所首次展开 / 新日常大时段定调）或 `"mid_scene"`（停留期中途推进）
 - `departure_tier`：`"everyday"`（日常有机分化档）或 `"offbeat"`（罕见反常长尾档）
-- `candidate_count`、`current_time`、`player_character`、`foreground`、`scene`、`committed_turns`、`recent_events`、`current_input`、`recent_realized_environments` 与 `proposal_rejections`。
+- `candidate_count`、`current_time`、`player_character`、`foreground`、`scene`、`committed_turns`、`current_input`、`recent_realized_environments` 与 `proposal_rejections`。
 
 严格只返回符合请求 JSON Schema 的对象（`candidates` 数组，数量为 `0` 至 `candidate_count`），不使用工具，不输出评分或额外解释。
 
