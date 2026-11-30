@@ -26,15 +26,15 @@
 - `decision`：`"escalate"` | `"resolve"` | `"drop"`（必须属于 `task.allowed_decisions`）。
 - `opening`（`decision == "drop"` 时为 `null`，否则必填完整 `ComedyOpening` 对象）：
   - `mode`：`decision == "escalate"` 时必填 `"volley"`；`decision == "resolve"` 时必填 `"closing"`。
-  - `setup`（≤45 字）：承接 `current_input` 的具体切入动作与反应。
-  - `foil_or_ally`（`string | null`，≤45 字）：可选在场搭档垫话或互动支点（单人即可利落完成时填 `null`；严禁安排旁观者做“一语道破/强行圆场/找台阶”式场外解说）。
+  - `setup`（**≤22 字极简触发节拍**）：只写明「谁承接 `current_input` 如何起手」（**严禁写细腻神态修饰、完整转述台词或“面不改色/一本正经/淡定”等元标签**，把具体表演留给正文）。
+  - `foil_or_ally`（`string | null`，**≤22 字极简垫话节拍**）：单人即可利落完成时填 `null`；仅点明「哪名同伴从什么角度垫话或起哄」（**严禁转述完整台词、严禁神态元标签、严禁与 `setup` 重复写同一人、严禁场外总结**）。
   - `key_line`（纯 spoken 台词文本，**严禁带角色名冒号或 `*动作*`**，绝不替 `player_character` 写台词）：
     - `escalate`（`mode == "volley"`）时：≤35 字，得寸进尺推高一档的核心歪理/要求台词；
     - `resolve`（`mode == "closing"`）时：≤30 字，铺垫到位后在句末一锤定音的收官 Topper Punchline。
-  - `new_details`：相容微细节（无需时填 `[]`），不捏造前史。
+  - `new_details`：仅列 `setup` 未涵盖的极简相容微细节（每条 ≤16 字，无需时填 `[]`），不捏造前史。
   - `actors`：非空且去重，必须全部属于 `foreground`，且至少包含 1 名来自 `task.actors` 的在场角色；严禁召来离屏人物。
   - `selection_actors`：**必须固定为空数组 `[]`**。
-  - `unresolved`（≤45 字）：`escalate` 时写明抛回给玩家的待接动作敞口；`resolve` 时写明本拍圆满收束、交还日常节奏。
+  - `unresolved`（极简非散文落点）：`escalate` 时 **≤22 字**写明抛回给玩家的待接动作/提问敞口；`resolve` 时 **≤12 字**极简收束锚点（如「抖完自然收束」，**严禁写“大家笑成一团、恢复轻松节奏”式模板收尾旁白**）。
   - `gag_premise`：**必须固定为 `null`**（连续回沿用既有 `task.premise`，不在此处另立新前提）。
 
 ## 硬红线
