@@ -19,6 +19,7 @@ use nekos::components::{
         output::WorldInputs,
         proposals::{
             Proposal, ProposalContent, ProposalRejection, RejectionRecord, RejectionScope, catalog,
+            review_feedback_view,
         },
         relationship::Choice as RelationshipChoice,
         state::PlanningState,
@@ -27,12 +28,15 @@ use nekos::components::{
         AuditId,
         client::AuditTask,
         config::{AuditConfig, AuditWorldMode, EphemeralBaseScope},
-        inputs::{proposal_feedback_input, render_world_input as render_review_world_input},
+        inputs::{
+            proposal_feedback_input, render_continuity_timing_input,
+            render_world_input as render_review_world_input,
+        },
         requests::{AuditInput, audit_request},
     },
     writing::{
         CheckedTurnDraft, TurnDraft,
-        inputs::{TurnTiming, render_world_input as render_writer_world_input},
+        inputs::render_world_input as render_writer_world_input,
     },
 };
 use nekos_contracts::persistence::{ArchivedTurn, Session};
@@ -222,16 +226,16 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
             },
         },
         RejectionRecord {
-            turn: 3,
+            turn: 2,
             sources: vec!["SECRET_REJECTION_SOURCE".into()],
             rejection: ProposalRejection {
-                proposal_ref: "payoff:hk-payoff:turn-3".into(),
+                proposal_ref: "payoff:hk-payoff:turn-2".into(),
                 scope: RejectionScope::CurrentProposal,
                 faulty_premise: "ACTIVE_REJECTION_PREMISE".into(),
                 basis: "ACTIVE_REJECTION_BASIS".into(),
             },
             original: Proposal {
-                reference: "payoff:hk-payoff:turn-3".into(),
+                reference: "payoff:hk-payoff:turn-2".into(),
                 content: ProposalContent::Payoff {
                     hook_id: "hk-payoff".into(),
                     opening: Opening {
@@ -372,22 +376,20 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     let turn = 3;
     let drama = state.drama.as_ref().unwrap();
     let proposals = catalog(drama, turn);
-    let metadata = proposal_feedback_input(&proposals, &drama.creative.proposal_rejections);
+    let metadata = proposal_feedback_input(&review_feedback_view(
+        &proposals,
+        &drama.creative.proposal_rejections,
+        Some(&state),
+        turn,
+    ));
 
-    let writer = render_writer_world_input(
-        inputs.writing_view(Some(&state), turn),
-        inputs.timing().map(|t| TurnTiming {
-            previous_time: t.previous_time(),
-            narrative_start: t.narrative_start(),
-        }),
-    )
-    .unwrap();
+    let writer = render_writer_world_input(inputs.writing_view(Some(&state), turn)).unwrap();
 
     let review_view = state.review_view(turn, &inputs.background().visible);
-    let review_world =
-        render_review_world_input(Some(&inputs), Some(&review_view)).unwrap() + &metadata;
+    let review_world = render_review_world_input(Some(&review_view)).unwrap() + &metadata;
+    let continuity_timing = render_continuity_timing_input(inputs.timing());
 
-    let audit_with_world = audit_request(
+    let audit_continuity = audit_request(
         &AuditConfig {
             id: AuditId::new("continuity_reality").unwrap(),
             task: AuditTask::Continuity,
@@ -402,6 +404,32 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             user_input: "嘉祥：好。",
             draft: &draft,
             world_context_text: &review_world,
+            continuity_timing_text: &continuity_timing,
+            attempt_id: "att-1",
+            request_id: "req-3",
+        },
+    )
+    .context
+    .input
+    .text()
+    .into_owned();
+
+    let audit_general_with_world = audit_request(
+        &AuditConfig {
+            id: AuditId::new("provenance_authority").unwrap(),
+            task: AuditTask::General,
+            instructions: "check".into(),
+            task_instructions: String::new(),
+            history: HistorySelection::Full,
+            world: AuditWorldMode::Review,
+            ephemeral_base_scope: EphemeralBaseScope::Shared("review_full".into()),
+        },
+        AuditInput {
+            context: &story,
+            user_input: "嘉祥：好。",
+            draft: &draft,
+            world_context_text: &review_world,
+            continuity_timing_text: &continuity_timing,
             attempt_id: "att-1",
             request_id: "req-3",
         },
@@ -426,6 +454,7 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             user_input: "嘉祥：好。",
             draft: &draft,
             world_context_text: &review_world,
+            continuity_timing_text: &continuity_timing,
             attempt_id: "att-1",
             request_id: "req-3",
         },
@@ -436,7 +465,7 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     .into_owned();
 
     let repetition = serde_json::to_string(&RepetitionView {
-        writing: inputs.writing_view(Some(&state), turn),
+        writing: state.repetition_writing_view(turn),
         proposals: proposals.iter().map(Proposal::reference_view).collect(),
         active_running_gag: None,
     })
@@ -444,11 +473,12 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
 
     let options = serde_json::to_string(&state.options_view()).unwrap();
 
-    // 1. Event ledger summaries, closed hooks, retired directions, and internal planner secrets must NOT leak anywhere.
+    // 1. Event ledger summaries, closed/unselected hooks, activities, retired directions, and internal planner secrets must NOT leak anywhere.
     for (name, payload) in [
         ("writer", &writer),
         ("review", &review_world),
-        ("audit(world=review)", &audit_with_world),
+        ("audit(continuity)", &audit_continuity),
+        ("audit(general,world=review)", &audit_general_with_world),
         ("audit(world=none)", &audit_without_world),
         ("repetition", &repetition),
         ("options", &options),
@@ -456,6 +486,8 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         for forbidden in [
             "CLOSED_EVENT_MATTER",
             "CLOSED_HOOK_DETAIL",
+            "OPEN_HOOK_DETAIL",
+            "OPEN_HOOK_TRIGGER",
             "retired-open-dir",
             "retired-closed-dir",
             "retired_direction_references",
@@ -463,6 +495,19 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             "paused_events",
             "SECRET_REL_GROUP",
             "SECRET_REL_CANDIDATE",
+            "SECRET_GAG_PREMISE",
+            "departure_tier",
+            "SECRET_CHAR_ID",
+            "STALE_REJECTION_PREMISE",
+            "SECRET_REJECTION_SOURCE",
+            "SECRET_PAYOFF_TRIGGER",
+            "payoff_backoff_until_turn",
+            "ready_since",
+            "selection_actors",
+            "observed_through_turn_id",
+            "\"activities\"",
+            "unperformed_attempts",
+            "closed_reason",
         ] {
             assert!(
                 !payload.contains(forbidden),
@@ -470,8 +515,7 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             );
         }
     }
-    // Internal proposal & planner metadata stay out of Writer, Repetition, Options, and world=none
-    // (Review's world view and `proposal_catalog` intentionally carry full facts/premises for audits).
+    // Internal proposal & planner metadata stay out of Writer, Repetition, Options, and world=none.
     for (name, payload) in [
         ("writer", &writer),
         ("audit(world=none)", &audit_without_world),
@@ -479,22 +523,13 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         ("options", &options),
     ] {
         for forbidden in [
-            "SECRET_GAG_PREMISE",
-            "departure_tier",
             "SECRET_PERCEPTION_BASIS",
             "perception_basis",
             "SECRET_SETUP_TRIGGER",
-            "SECRET_PAYOFF_TRIGGER",
-            "SECRET_CHAR_ID",
             "SECRET_LIVE_DIR_ID",
             "SECRET_PAUSED_DIR_ID",
             "SECRET_WEAK_COUPLING_STEP",
-            "STALE_REJECTION_PREMISE",
-            "SECRET_REJECTION_SOURCE",
-            "payoff_backoff_until_turn",
-            "ready_since",
             "trigger_window",
-            "selection_actors",
             "source_direction",
             "direction_id",
             "proposal_ref",
@@ -509,34 +544,75 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     assert!(!options.contains("SECRET_GAG_ID"));
     assert!(!audit_without_world.contains("SECRET_GAG_ID"));
 
-    // 2. Visibility matrix: (token, expected in [writer, audit(review), audit(none), repetition, options]).
+    // Writer prose contracts stay in Writer's WritingView and are stripped from Review and Repetition.
+    for contract_snippet in [
+        "本轮环境提案是外部客观现场素材",
+        "wish 是极简意图便签而非台词稿",
+        "本轮独立关系角色化是创作取向",
+    ] {
+        assert!(writer.contains(contract_snippet), "Writer must keep {contract_snippet}");
+        assert!(!review_world.contains(contract_snippet), "Review must strip {contract_snippet}");
+        assert!(!repetition.contains(contract_snippet), "Repetition must strip {contract_snippet}");
+    }
+    assert!(!writer.contains("## 本轮计时契约"));
+    assert!(!writer.contains("\"current_time\""));
+    assert!(!repetition.contains("\"contract\""));
+    assert!(!repetition.contains("\"current_time\""));
+    assert!(!repetition.contains("\"visible_changes\""));
+    assert!(!repetition.contains("\"foreground\""));
+
+    // Timing contract is scoped strictly to Continuity audits, never General audits or Writer.
+    assert!(audit_continuity.contains("## 本轮计时契约"));
+    assert!(!audit_general_with_world.contains("## 本轮计时契约"));
+    assert!(!audit_without_world.contains("## 本轮计时契约"));
+
+    // Review deduplicates BackgroundState.actors (actor name only as map key) and omits empty anchor header.
+    let review_json: serde_json::Value = serde_json::from_str(
+        review_world
+            .lines()
+            .find(|l| l.starts_with('{'))
+            .expect("review JSON"),
+    )
+    .unwrap();
+    assert!(review_json.get("version").is_none());
+    assert!(review_json.get("through_time").is_none());
+    assert!(review_json.get("environment_proposal").is_none());
+    assert!(review_json.get("wish_proposal").is_none());
+    assert!(review_json["background"]["actors"]["巧克力"].get("actor").is_none());
+    assert_eq!(
+        review_json["background"]["actors"]["巧克力"]["action"],
+        "OFFSCREEN_PRIVATE_ACTION"
+    );
+    assert!(!audit_continuity.contains("## 缓存锚点后的对话记录"));
+    assert!(!audit_general_with_world.contains("## 缓存锚点后的对话记录"));
+
+    // 2. Visibility matrix: (token, expected in [writer, audit(continuity), audit(none), repetition, options]).
     let matrix: &[(&str, [bool; 5])] = &[
         // Offscreen private state & perception basis: Review only.
         ("OFFSCREEN_PRIVATE_ACTION", [false, true, false, false, false]),
         ("SECRET_PERCEPTION_BASIS", [false, true, false, false, false]),
-        // Turn-local visible departure observation: aligned across Writer, Review, and Repetition.
-        ("VISIBLE_DEPARTURE_OBS", [true, true, false, true, false]),
+        // Turn-local visible departure observation: Writer & Review (stripped from Repetition).
+        ("VISIBLE_DEPARTURE_OBS", [true, true, false, false, false]),
         // Event ledger summaries: excluded from all downstream model projections.
         ("OPEN_EVENT_MATTER", [false, false, false, false, false]),
         ("PAUSED_EVENT_MATTER", [false, false, false, false, false]),
-        // Unselected open hook & full proposal catalog: Review only.
-        ("OPEN_HOOK_DETAIL", [false, true, false, false, false]),
+        // Unselected open hook excluded everywhere; proposal catalog is Review only.
+        ("OPEN_HOOK_DETAIL", [false, false, false, false, false]),
         ("proposal_catalog", [false, true, false, false, false]),
-        // Proposed setup & selected payoff expose detail/opening to Writer/Repetition,
-        // while trigger_window stays Review-only.
+        // Proposed setup & selected payoff expose detail/opening to Writer/Repetition/Review,
+        // while setup trigger_window stays in Review's proposal_catalog only.
         ("PROPOSED_SETUP_DETAIL", [true, true, false, true, false]),
         ("SECRET_SETUP_TRIGGER", [false, true, false, false, false]),
         ("SELECTED_PAYOFF_DETAIL", [true, true, false, true, false]),
         ("PAYOFF_OPENING_BEGINNING", [true, true, false, true, false]),
-        ("SECRET_PAYOFF_TRIGGER", [false, true, false, false, false]),
-        // Direction characterization text is visible, while internal IDs & weak coupling stay Review-only.
+        ("SECRET_PAYOFF_TRIGGER", [false, false, false, false, false]),
+        // Direction characterization text is visible; weak coupling stays Review-only; char ID excluded everywhere.
         ("CHAR_INTENT_TEXT", [true, true, false, true, false]),
-        ("SECRET_CHAR_ID", [false, true, false, false, false]),
         ("SECRET_WEAK_COUPLING_STEP", [false, true, false, false, false]),
-        // Rejection scoping: active/same-turn premise reaches Writer; stale turn-1 rejection stays Review-only.
+        // Rejection scoping: active/same-turn premise reaches Writer/Review/Repetition; stale turn-1 rejection excluded everywhere.
         ("ACTIVE_REJECTION_PREMISE", [true, true, false, true, false]),
-        ("STALE_REJECTION_PREMISE", [false, true, false, false, false]),
-        // Active turn proposals: Writer, Review, Repetition (never Options or world=none).
+        ("STALE_REJECTION_PREMISE", [false, false, false, false, false]),
+        // Active turn proposals: Writer, Review (via proposal_catalog), Repetition (never Options or world=none).
         ("ENV_PROPOSAL_COND", [true, true, false, true, false]),
         ("WISH_PROPOSAL_TEXT", [true, true, false, true, false]),
         ("REL_CHAR_TEXT", [true, true, false, true, false]),
@@ -546,7 +622,7 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
 
     let views = [
         ("writer", &writer),
-        ("audit(world=review)", &audit_with_world),
+        ("audit(continuity)", &audit_continuity),
         ("audit(world=none)", &audit_without_world),
         ("repetition", &repetition),
         ("options", &options),

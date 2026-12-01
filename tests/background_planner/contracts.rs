@@ -23,7 +23,7 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
         assert_eq!(entry["description"], facet.description);
         assert_eq!(entry["characters"], serde_json::json!(facet.characters));
         assert_eq!(entry["boundary"], serde_json::json!(facet.boundary));
-        assert_eq!(entry["impact"], serde_json::json!(facet.impact));
+        assert!(entry.get("impact").is_none());
         assert!(entry.get("profiles").is_none());
         assert!(entry.get("planner_interruptible").is_none());
     }
@@ -156,12 +156,14 @@ fn parallel_schemas_omit_redundant_evidence_text() {
         }
     }
     let input: serde_json::Value = serde_json::from_str(&background.input.text()).unwrap();
-    assert_eq!(input["protocol"], "background-v17");
+    assert!(input.get("protocol").is_none());
+    assert!(input.get("phase").is_none());
+    assert!(input.get("player_character").is_none());
     assert!(input.get("scene").is_none());
     assert!(input.get("committed_turns").is_none());
     assert!(input["background"].get("actual_events").is_none());
     assert!(input["background"].get("paused_events").is_none());
-    assert!(input["drama"].get("catalog").is_none());
+    assert!(input.get("drama").is_none());
 }
 
 #[test]

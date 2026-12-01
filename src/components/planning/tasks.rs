@@ -91,8 +91,6 @@ impl PlanningRequest {
             &self.request.input,
             Some(authority),
             &[
-                "protocol",
-                "phase",
                 "characters",
                 "player_character",
                 "scene",

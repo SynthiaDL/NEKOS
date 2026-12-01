@@ -281,7 +281,10 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
     let input: Value = serde_json::from_str(&requests[0]).unwrap();
     assert_eq!(input["current"]["user_input"], user_input);
     assert_eq!(input["current"]["narrative"], fragment);
-    assert_eq!(input["recent_history"][0]["user_input"], "先喝一口茶");
+    assert!(input.get("recent_history").is_none());
+    assert!(input.get("replay_history").is_none());
+    assert_eq!(input["recent_from_turn"], 1);
+    assert_eq!(input["history"][0]["user_input"], "先喝一口茶");
     assert_eq!(
         input["policy"],
         serde_json::json!({"recent_window":8,"focus_window":4,"replay_window":16})
@@ -289,6 +292,7 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
     let draft_requests = draft_requests.lock().unwrap();
     assert_eq!(draft_requests.len(), 3);
     assert!(draft_requests[1].contains("## [repetition]"));
+    assert!(draft_requests[1].contains("## 重复修正的局部授权"));
     assert!(draft_requests[1].contains("玩家明确要求以及尚待回应的请求"));
     assert!(draft_requests[2].contains("茶仍是红茶，不是咖啡。"));
     let verifications = verifications.lock().unwrap();
@@ -299,6 +303,7 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
         assert!(authorized.contains("压缩同样的夸奖笑点"));
         assert!(authorized.contains("软约束残留不判失败"));
         assert!(authorized.contains("玩家控制权"));
+        assert!(!input.contains("## 重复修正的局部授权"));
     }
 }
 

@@ -84,6 +84,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
             "candidate": "现在"
         }]})
     );
+    let mut first_conversation = None;
     for index in 0..2 {
         let capture = dir.path().join(format!("evidence-{index}"));
         fake_cli.update_control(&ControlSpec {
@@ -106,8 +107,30 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         .await
         .unwrap();
         let rows = evidence(&capture);
-        let request = format!("{} {}", rows[0]["input"], rows[0]["agent"]);
-        assert!(request.contains("recent-turn"));
+        let sent = rows[0]["input"].as_str().unwrap();
+        let agent = rows[0]["agent"].as_str().unwrap();
+        let request = format!("{sent} {agent}");
+        if index == 0 {
+            first_conversation = Some(rows[0]["conversation"].clone());
+            assert!(!sent.contains("[NEKOS_REQUEST"));
+        } else {
+            assert_eq!(first_conversation.as_ref(), Some(&rows[0]["conversation"]));
+            assert!(sent.contains(
+                "[NEKOS_REQUEST rev=0 turns=1]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n"
+            ));
+        }
+        assert!(!sent.contains("expression_style"));
+        for forbidden in [
+            "[NEKOS_AUTHORITY",
+            session.as_str(),
+            "audit:stable_character",
+            "recent-turn",
+        ] {
+            assert!(
+                !request.contains(forbidden),
+                "unexpected authority token {forbidden:?} in wire payload"
+            );
+        }
         assert!(request.contains("independent per-rule speech window"));
         assert!(request.contains("do not expand any character audit's authority"));
         assert!(request.contains("旧发言"));
@@ -466,21 +489,28 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
     });
     let tail_1 = "{\"current_time\":\"16:00\",\"scene\":\"客厅练琴\"}";
     logical.input = tail_1.into();
-    c.complete(StructuredRequest {
-        logical_context: Some(logical.clone()),
-        options: nekos_inference::types::CallOptions::default(),
-        name: "options".into(),
-        instructions: "options instructions".into(),
-        input: tail_1.into(),
-        schema: schema.clone(),
-    })
-    .await
-    .unwrap();
+    let out_1 = c
+        .complete(StructuredRequest {
+            logical_context: Some(logical.clone()),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: tail_1.into(),
+            schema: schema.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_1.metrics.session_reused, Some(false));
 
     let row_1 = evidence(&capture_1).remove(0);
     let sent_1 = row_1["input"].as_str().unwrap();
     assert!(sent_1.len() < 128_000);
-    assert!(sent_1.contains("[NEKOS_AUTHORITY"));
+    assert_eq!(sent_1, tail_1);
+    assert!(!sent_1.contains("[NEKOS_AUTHORITY"));
+    assert!(!sent_1.contains("[NEKOS_REQUEST"));
+    for forbidden in [session.as_str(), "options-1", "recent-turn"] {
+        assert!(!sent_1.contains(forbidden));
+    }
     assert!(sent_1.contains("客厅练琴"));
     assert!(sent_1.contains("\"current_time\":\"16:00\""));
     assert!(!sent_1.contains("休假安排"));
@@ -496,21 +526,38 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
         authority.request_id = "options-2".into();
     }
     logical.input = tail_2.into();
-    c.complete(StructuredRequest {
-        logical_context: Some(logical.clone()),
-        options: nekos_inference::types::CallOptions::default(),
-        name: "options".into(),
-        instructions: "options instructions".into(),
-        input: tail_2.into(),
-        schema: schema.clone(),
-    })
-    .await
-    .unwrap();
+    let out_2 = c
+        .complete(StructuredRequest {
+            logical_context: Some(logical.clone()),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: tail_2.into(),
+            schema: schema.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_2.metrics.session_reused, Some(true));
 
     let row_2 = evidence(&capture_2).remove(0);
     assert_eq!(row_1["conversation"], row_2["conversation"]);
     let sent_2 = row_2["input"].as_str().unwrap();
     assert!(sent_2.len() < 128_000);
+    assert_eq!(
+        sent_2,
+        format!(
+            "[NEKOS_REQUEST rev=0 turns=1]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n{tail_2}"
+        )
+    );
+    for forbidden in [
+        "[NEKOS_AUTHORITY",
+        session.as_str(),
+        "options-1",
+        "options-2",
+        "recent-turn",
+    ] {
+        assert!(!sent_2.contains(forbidden));
+    }
     assert!(sent_2.contains("\"current_time\":\"16:00\""));
     assert!(sent_2.contains("客厅练琴"));
 
@@ -525,21 +572,29 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
         authority.committed_turn_ids = vec!["turn-161".into()];
     }
     logical.input = tail_3.into();
-    c.complete(StructuredRequest {
-        logical_context: Some(logical),
-        options: nekos_inference::types::CallOptions::default(),
-        name: "options".into(),
-        instructions: "options instructions".into(),
-        input: tail_3.into(),
-        schema,
-    })
-    .await
-    .unwrap();
+    let out_3 = c
+        .complete(StructuredRequest {
+            logical_context: Some(logical),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: tail_3.into(),
+            schema,
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_3.metrics.session_reused, Some(false));
 
     let row_3 = evidence(&capture_3).remove(0);
     assert_ne!(row_1["conversation"], row_3["conversation"]);
     let sent_3 = row_3["input"].as_str().unwrap();
     assert!(sent_3.len() < 128_000);
+    assert_eq!(sent_3, tail_3);
+    assert!(!sent_3.contains("[NEKOS_AUTHORITY"));
+    assert!(!sent_3.contains("[NEKOS_REQUEST"));
+    for forbidden in [session.as_str(), "options-3", "turn-161"] {
+        assert!(!sent_3.contains(forbidden));
+    }
     assert!(sent_3.contains("晚饭后散步"));
     assert!(!sent_3.contains("休假安排"));
     let agent_3 = row_3["agent"].as_str().unwrap();
@@ -584,4 +639,139 @@ async fn oversized_snapshot_current_input_fails_before_cli_truncation() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("safe inline limit"));
+}
+
+#[tokio::test]
+async fn spilled_snapshot_without_cached_worker_rebuilds_without_request_anchor() {
+    use nekos_inference::types::{StructuredClient, StructuredRequest};
+    let (dir, storage, session) = fixture().await;
+    let capture_1 = dir.path().join("spilled-1");
+    let capture_2 = dir.path().join("spilled-2");
+    let capture_3 = dir.path().join("spilled-3");
+    let control = ControlSpec {
+        turns: vec![
+            TurnControl {
+                evidence_dir: Some(capture_1.clone()),
+                ..Default::default()
+            },
+            TurnControl {
+                evidence_dir: Some(capture_2.clone()),
+                ..Default::default()
+            },
+            TurnControl {
+                evidence_dir: Some(capture_3.clone()),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let (base_client, _cli_environment, _fake_cli) = client(&storage, "options", &control);
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"greeting": {"type": "string"}},
+        "required": ["greeting"],
+        "additionalProperties": false
+    });
+
+    let mut logical = context(&session, "req-1", "options");
+    if let Some(authority) = logical.authority.as_mut() {
+        authority.attempt_id = None;
+        authority.context_revision = 4;
+        authority.parent_turn_id = Some("parent-uuid-4".into());
+        authority.committed_turn_ids = vec!["turn-uuid-1".into(), "turn-uuid-2".into()];
+    }
+    logical.history = (1..=160)
+        .map(|turn| ModelContent::user_text(format!("第{turn}轮：{}", "背景设定。".repeat(80))))
+        .collect();
+    assert!(logical.wire_input().len() > 128_000);
+
+    // Call 1: cold spilled snapshot.
+    let tail_1 = "{\"step\":1}";
+    logical.input = tail_1.into();
+    let lanes_1 = base_client.runtime().open_session(&session).unwrap();
+    let out_1 = base_client
+        .with_session(&lanes_1)
+        .complete(StructuredRequest {
+            logical_context: Some(logical.clone()),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: tail_1.into(),
+            schema: schema.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_1.metrics.session_reused, Some(false));
+    let row_1 = evidence(&capture_1).remove(0);
+    assert_eq!(row_1["input"].as_str().unwrap(), tail_1);
+    lanes_1.close().await;
+
+    // Call 2: DB still has the saved conversation handle for the same boundary,
+    // but the cached worker is gone; spill forces a cold conversation with no anchor.
+    let tail_2 = "{\"step\":2}";
+    if let Some(authority) = logical.authority.as_mut() {
+        authority.request_id = "req-2".into();
+    }
+    logical.input = tail_2.into();
+    let lanes_2 = base_client.runtime().open_session(&session).unwrap();
+    let c2 = base_client.with_session(&lanes_2);
+    let out_2 = c2
+        .complete(StructuredRequest {
+            logical_context: Some(logical.clone()),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: tail_2.into(),
+            schema: schema.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_2.metrics.session_reused, Some(false));
+    let row_2 = evidence(&capture_2).remove(0);
+    assert_ne!(row_1["conversation"], row_2["conversation"]);
+    let sent_2 = row_2["input"].as_str().unwrap();
+    assert_eq!(sent_2, tail_2);
+    assert!(!sent_2.contains("[NEKOS_REQUEST"));
+    assert!(!sent_2.contains("[NEKOS_AUTHORITY"));
+
+    // Call 3: reuses the live spilled worker from Call 2 and emits the UUID-free anchor.
+    let tail_3 = "{\"step\":3}";
+    if let Some(authority) = logical.authority.as_mut() {
+        authority.request_id = "req-3".into();
+    }
+    logical.input = tail_3.into();
+    let out_3 = c2
+        .complete(StructuredRequest {
+            logical_context: Some(logical),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: tail_3.into(),
+            schema,
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_3.metrics.session_reused, Some(true));
+    let row_3 = evidence(&capture_3).remove(0);
+    assert_eq!(row_2["conversation"], row_3["conversation"]);
+    let sent_3 = row_3["input"].as_str().unwrap();
+    assert_eq!(
+        sent_3,
+        format!(
+            "[NEKOS_REQUEST rev=4 turns=2]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n{tail_3}"
+        )
+    );
+    for forbidden in [
+        "[NEKOS_AUTHORITY",
+        session.as_str(),
+        "parent-uuid-4",
+        "req-1",
+        "req-2",
+        "req-3",
+        "turn-uuid-1",
+        "turn-uuid-2",
+    ] {
+        assert!(!sent_3.contains(forbidden));
+    }
+    lanes_2.close().await;
 }

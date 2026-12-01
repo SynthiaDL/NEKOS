@@ -131,7 +131,8 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
             fields
         );
         let input: serde_json::Value = serde_json::from_str(&request.request.input.text()).unwrap();
-        assert_eq!(input["phase"], kind.label());
+        assert!(input.get("phase").is_none());
+        assert!(input.get("protocol").is_none());
         assert_eq!(
             input["drama"].get("catalog").is_some(),
             kind == PlanningTask::Persona

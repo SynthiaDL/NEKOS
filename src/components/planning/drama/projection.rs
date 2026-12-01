@@ -1,10 +1,14 @@
 //! Explicit model and sampling projections; archival and diagnostic data stay out.
-use super::{ActivityCoupling, Direction, DramaState, Replacement, events};
+use super::{ActivityCoupling, DramaState, Replacement, Status, brief::FacetBrief, events};
 use crate::components::planning::proposals::FeedbackView;
 use crate::components::planning::proposals::HookView;
 use crate::components::planning::proposals::feedback_input;
 use crate::components::planning::proposals::hook_projection;
 use serde::Serialize;
+
+fn is_empty_slice<T>(slice: &[T]) -> bool {
+    slice.is_empty()
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CreativeView<'a> {
@@ -31,34 +35,99 @@ impl<'a> CreativeView<'a> {
     }
 }
 
-/// Review needs active proposals and hooks, not event ledger summaries or setup-generation bookkeeping.
+/// Minimal premise & evidence for the single payoff hook selected this turn.
 #[derive(Serialize)]
-struct ReviewCreativeView<'a> {
-    hooks: Vec<HookView<'a>>,
-    selected_payoff: Option<&'a String>,
-    payoff_opening: Option<&'a events::Opening>,
+pub struct ReviewSelectedPayoffView<'a> {
+    pub hook_id: &'a str,
+    pub detail: &'a str,
+    #[serde(skip_serializing_if = "is_empty_slice")]
+    pub evidence: &'a [events::Citation],
 }
 
+/// Slim direction selection for Review (strips facet.id/characters/impact and characterization.id).
+#[derive(Serialize)]
+pub struct ReviewSelectionView<'a> {
+    pub actor: &'a str,
+    pub facet: FacetBrief<'a>,
+    pub realization: &'a super::realization::Realization,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub characterization: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stays_in: Option<&'a str>,
+}
+
+/// Slim direction for Review (omits archival `created_at`/`evidence`/`reason` and opening, which lives in `proposal_catalog`).
+#[derive(Serialize)]
+pub struct ReviewDirectionView<'a> {
+    pub id: &'a str,
+    pub selections: Vec<ReviewSelectionView<'a>>,
+    pub created_turn: usize,
+    pub status: &'a Status,
+}
+
+/// Review projection of drama state: excludes open hook pool, activity tables, and proposal duplicates.
 #[derive(Serialize)]
 pub struct StateView<'a> {
-    activity_coupling: &'a Option<ActivityCoupling>,
-    activities: &'a crate::components::planning::drama::activity::State,
-    creative: ReviewCreativeView<'a>,
-    directions: &'a Vec<Direction>,
-    replaced: &'a Vec<Replacement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity_coupling: Option<&'a ActivityCoupling>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected_payoff: Option<ReviewSelectedPayoffView<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    directions: Vec<ReviewDirectionView<'a>>,
+    #[serde(skip_serializing_if = "is_empty_slice")]
+    replaced: &'a [Replacement],
 }
+
+impl StateView<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.activity_coupling.is_none()
+            && self.selected_payoff.is_none()
+            && self.directions.is_empty()
+            && self.replaced.is_empty()
+    }
+}
+
 impl DramaState {
     pub fn review_model_view(&self) -> StateView<'_> {
-        let creative = CreativeView::new(self, true);
+        let selected_payoff = self.creative.selected_payoff.as_ref().and_then(|sel| {
+            self.creative
+                .hooks
+                .iter()
+                .find(|h| h.id == sel.hook_id)
+                .map(|h| ReviewSelectedPayoffView {
+                    hook_id: &h.id,
+                    detail: &h.proposal.detail,
+                    evidence: &h.evidence,
+                })
+        });
+        let directions = self
+            .directions
+            .iter()
+            .map(|d| ReviewDirectionView {
+                id: &d.core.id,
+                selections: d
+                    .core
+                    .selections
+                    .iter()
+                    .map(|s| ReviewSelectionView {
+                        actor: &s.actor,
+                        facet: FacetBrief::from(&s.facet),
+                        realization: &s.realization,
+                        characterization: s
+                            .characterization
+                            .as_ref()
+                            .map(|c| c.characterization.as_str()),
+                        stays_in: s.stays_in.as_deref(),
+                    })
+                    .collect(),
+                created_turn: d.core.created_turn,
+                status: &d.core.status,
+            })
+            .collect();
         StateView {
-            activity_coupling: &self.activity_coupling,
-            activities: &self.activities,
-            creative: ReviewCreativeView {
-                hooks: creative.hooks,
-                selected_payoff: creative.selected_payoff_hook_id,
-                payoff_opening: creative.payoff_opening,
-            },
-            directions: &self.directions,
+            activity_coupling: self.activity_coupling.as_ref(),
+            selected_payoff,
+            directions,
             replaced: &self.replaced,
         }
     }
@@ -85,7 +154,7 @@ pub fn sampling_seed(root: &str, boundary: Option<&str>, input: &str) -> crate::
 mod tests {
     use super::*;
     use crate::components::planning::drama::{
-        DirectionCore, ExitKind, Facet, RetiredDirection, Selection, Status,
+        Direction, DirectionCore, ExitKind, Facet, RetiredDirection, Selection, Status,
         realization::{Realization, Relationship, Scale},
     };
 
@@ -161,8 +230,16 @@ mod tests {
         });
         let archived = serde_json::to_value(&state).unwrap();
         let review = serde_json::to_value(state.review_model_view()).unwrap();
-        assert!(review["creative"].get("events").is_none());
-        assert_eq!(review["directions"], archived["directions"]);
+        assert!(review.get("activities").is_none());
+        assert!(review.get("creative").is_none());
+        assert!(review.get("selected_payoff").is_none());
+        assert_eq!(review["directions"][0]["id"], "referenced");
+        assert!(review["directions"][0].get("created_at").is_none());
+        assert!(review["directions"][0].get("evidence").is_none());
+        assert!(review["directions"][0].get("reason").is_none());
+        assert!(review["directions"][0].get("opening").is_none());
+        assert!(review["directions"][0]["selections"][0]["facet"].get("characters").is_none());
+        assert!(review["directions"][0]["selections"][0]["facet"].get("impact").is_none());
         assert!(review.get("retired_direction_references").is_none());
         for field in [
             "ended",
@@ -171,11 +248,11 @@ mod tests {
             "pressure",
             "cooldown_remaining",
             "decided_at",
+            "hooks",
+            "activities",
         ] {
             assert!(review.get(field).is_none(), "{field}");
         }
-        assert!(review["creative"].get("setup_attempted").is_none());
-        assert!(review["creative"].get("proposal_rejections").is_none());
         assert_eq!(serde_json::to_value(&state).unwrap(), archived);
         let planner = serde_json::to_value(CreativeView::new(&state, true)).unwrap();
         assert_eq!(planner["hooks"].as_array().unwrap().len(), 1);

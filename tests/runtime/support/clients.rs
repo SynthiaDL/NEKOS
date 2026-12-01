@@ -263,6 +263,7 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
                 enabled: false,
                 actors: vec!["巧克力".into(), "香草".into()],
                 instructions: "repetition instructions".into(),
+                revision_guidance: "## 重复修正的局部授权\n局部重复修正说明。".into(),
                 recent_window: 8,
                 focus_window: 4,
                 replay_window: 16,

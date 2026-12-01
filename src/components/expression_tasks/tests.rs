@@ -104,10 +104,34 @@ fn historical_request_uses_the_sample_boundary_and_only_its_preceding_window() {
     assert_eq!(authority.parent_turn_id.as_deref(), Some("t3"));
     assert_eq!(authority.committed_turn_ids, ["t2", "t3"]);
     let payload: serde_json::Value = serde_json::from_str(&req.context.input.text()).unwrap();
+    assert!(payload.get("target").is_none());
+    assert!(payload["data"].get("player").is_none());
+    assert!(payload["data"].get("scene").is_none());
+    assert!(payload["data"].get("world").is_none());
     assert_eq!(payload["data"]["time"], "time3");
     assert_eq!(payload["data"]["input"], "input3");
     assert_eq!(payload["data"]["history"].as_array().unwrap().len(), 1);
-    assert_eq!(payload["data"]["history"][0]["turn_id"], "t2");
+    assert!(payload["data"]["history"][0].get("turn_id").is_none());
+    assert_eq!(payload["data"]["history"][0]["time"], "time2");
+    assert!(payload["data"]["rules"].as_array().unwrap().is_empty());
+    assert!(payload["data"]["speech"].as_object().unwrap().is_empty());
+
+    let mut only_azuki = BTreeMap::new();
+    only_azuki.insert("arbitrary-rule".into(), BTreeSet::from(["红豆".into()]));
+    let filtered = request(
+        &checked,
+        &scope,
+        "红豆：台词一\n香草：台词二",
+        "",
+        only_azuki,
+        RequestTarget::Candidate,
+    )
+    .unwrap();
+    let filtered_payload: serde_json::Value =
+        serde_json::from_str(&filtered.context.input.text()).unwrap();
+    assert_eq!(filtered_payload["data"]["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered_payload["data"]["speech"]["红豆"], "台词一");
+    assert!(filtered_payload["data"]["speech"].get("香草").is_none());
 }
 
 #[test]

@@ -1,7 +1,7 @@
 # 多拍连续回加码与收束（comedy_escalation）
 
-你负责推进一个正在进行中的多拍喜剧连续回（`RunningGag`，`phase = "comedy_escalation"`）。输入中的 `task` 提供：
-- `gag_id`、`origin`、`premise`（核心荒唐规则/对峙前提）、`actors`（核心发起与接招角色）、`current_beat`（已由终稿确认演出的拍数）与 `prior_beats`（历拍已演出的摘要列表）；
+你负责推进一个正在进行中的多拍喜剧连续回（`RunningGag`）。输入中的 `task` 提供：
+- `premise`（核心荒唐规则/对峙前提）、`actors`（核心发起与接招角色）与 `prior_beats`（历拍已演出的摘要列表）；
 - `next_beat`：即将规划的拍数序号；
 - `past_soft_horizon`：布尔值，表示是否已达到或越过软收束线；
 - `allowed_decisions`：本轮 Schema 允许的决策集合（`"escalate"` | `"resolve"` | `"drop"` 的子集）。

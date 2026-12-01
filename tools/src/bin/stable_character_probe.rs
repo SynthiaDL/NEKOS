@@ -96,7 +96,7 @@ async fn main() -> nekos::Result<()> {
         );
         let state =
             nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
-        let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
+        let worlds = nekos_tools::world_inputs(&context, &state, None)?;
         let current_input = fixture.current_input;
         let draft = fixture.draft.check(&context.session.player_character)?;
 
@@ -112,7 +112,8 @@ async fn main() -> nekos::Result<()> {
                     context: &context,
                     user_input: &current_input,
                     draft: &draft,
-                    world_context_text: &world,
+                    world_context_text: &worlds.review,
+                    continuity_timing_text: &worlds.continuity_timing,
                     attempt_id: &attempt,
                     request_id: &attempt,
                 },

@@ -80,28 +80,94 @@ impl FacetComedyDraws {
 }
 
 /// Only generation input. The installed direction retains every selected facet.
-#[derive(Clone, Serialize)]
+#[derive(Clone)]
 pub(crate) struct ComedyTask {
     direction_id: String,
     selections: Vec<crate::components::planning::drama::Selection>,
 }
+
+#[derive(Serialize)]
+struct ComedySelectionView<'a> {
+    actor: &'a str,
+    facet: crate::components::planning::drama::brief::FacetBrief<'a>,
+    realization: &'a crate::components::planning::drama::realization::Realization,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    characterization: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stays_in: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct ComedyTaskView<'a> {
+    selections: Vec<ComedySelectionView<'a>>,
+}
+
+impl ComedyTask {
+    fn view(&self) -> ComedyTaskView<'_> {
+        ComedyTaskView {
+            selections: self
+                .selections
+                .iter()
+                .map(|s| ComedySelectionView {
+                    actor: &s.actor,
+                    facet: crate::components::planning::drama::brief::FacetBrief::from(&s.facet),
+                    realization: &s.realization,
+                    characterization: s
+                        .characterization
+                        .as_ref()
+                        .map(|c| c.characterization.as_str()),
+                    stays_in: s.stays_in.as_deref(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct PayoffHookView<'a> {
+    detail: &'a str,
+    trigger_window: &'a str,
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct ReactiveComedyTask {
     pub required_actors: Vec<String>,
     pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone)]
 pub(crate) struct ComedyEscalationTask {
     gag_id: String,
-    origin: crate::components::planning::drama::events::RunningGagOrigin,
     premise: String,
     actors: Vec<String>,
-    current_beat: usize,
     next_beat: usize,
     prior_beats: Vec<String>,
     past_soft_horizon: bool,
     allowed_decisions: Vec<super::designer::EscalationDecision>,
 }
+
+#[derive(Serialize)]
+struct ComedyEscalationTaskView<'a> {
+    premise: &'a str,
+    actors: &'a [String],
+    next_beat: usize,
+    prior_beats: &'a [String],
+    past_soft_horizon: bool,
+    allowed_decisions: &'a [super::designer::EscalationDecision],
+}
+
+impl ComedyEscalationTask {
+    fn view(&self) -> ComedyEscalationTaskView<'_> {
+        ComedyEscalationTaskView {
+            premise: &self.premise,
+            actors: &self.actors,
+            next_beat: self.next_beat,
+            prior_beats: &self.prior_beats,
+            past_soft_horizon: self.past_soft_horizon,
+            allowed_decisions: &self.allowed_decisions,
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct EnvironmentDesignTask {
     trigger_kind: crate::components::planning::drama::events::EnvironmentTriggerKind,
@@ -180,10 +246,14 @@ impl Serialize for OpeningPlan {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         match self {
-            Self::Comedy { task, .. } => task.serialize(serializer),
-            Self::Payoff { hook, .. } => hook.serialize(serializer),
+            Self::Comedy { task, .. } => task.view().serialize(serializer),
+            Self::Payoff { hook, .. } => PayoffHookView {
+                detail: &hook.proposal.detail,
+                trigger_window: &hook.proposal.trigger_window,
+            }
+            .serialize(serializer),
             Self::ReactiveComedy { task, .. } => task.serialize(serializer),
-            Self::ComedyEscalation { task, .. } => task.serialize(serializer),
+            Self::ComedyEscalation { task, .. } => task.view().serialize(serializer),
             Self::EnvironmentDesign { task, .. } => task.serialize(serializer),
         }
     }
@@ -197,30 +267,22 @@ enum CreativeRequest<'a> {
         diagnosis: &'a ComedyReview,
     },
 }
-impl<'a> CreativeRequest<'a> {
-    fn facet_comedy(self) -> Option<&'a FacetComedyDraws> {
-        match self {
-            Self::Generate(plan) => plan.comedy(),
-            Self::Review(selected) | Self::Revise { selected, .. } => selected.facet_comedy(),
-        }
-    }
-}
 #[derive(Serialize)]
 struct CreativeInput<'a, T> {
-    phase: &'static str,
     scene: &'a str,
     player_character: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     candidate_count: Option<usize>,
     foreground: &'a [String],
-    visible_changes: &'a Option<Vec<crate::components::planning::background::Perceptible>>,
-    proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    visible_changes: Vec<crate::components::planning::output::VisibleChangeBrief<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    proposal_rejections: Vec<crate::components::planning::proposals::ReviewFeedbackView<'a>>,
     committed_turns: Vec<super::planner::requests::CommittedTurn<'a>>,
-    current_time: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_time: Option<&'a str>,
     current_input: &'a str,
     task: &'a T,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    facet_comedy: Option<&'a FacetComedyDraws>,
     #[serde(skip_serializing_if = "Option::is_none")]
     selected_opening: Option<&'a ComedyOpening>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,7 +308,6 @@ enum SelectedContent {
     Comedy {
         task: ComedyTask,
         constraints: super::designer::OpeningConstraints,
-        comedy: FacetComedyDraws,
         allow_gag_premise: bool,
         opening: ComedyOpening,
     },
@@ -295,16 +356,6 @@ impl SelectedOpening {
         }
     }
 
-    fn facet_comedy(&self) -> Option<&FacetComedyDraws> {
-        match &self.content {
-            SelectedContent::Comedy { comedy, .. } => Some(comedy),
-            SelectedContent::ReactiveComedy { .. }
-            | SelectedContent::Escalation { .. }
-            | SelectedContent::Payoff { .. }
-            | SelectedContent::Environment { .. } => None,
-        }
-    }
-
     fn foreground(&self) -> &[String] {
         match &self.content {
             SelectedContent::Comedy { constraints, .. } => &constraints.foreground,
@@ -317,10 +368,13 @@ impl SelectedOpening {
 
     fn task_payload(&self) -> Result<Value> {
         Ok(match &self.content {
-            SelectedContent::Comedy { task, .. } => serde_json::to_value(task)?,
+            SelectedContent::Comedy { task, .. } => serde_json::to_value(task.view())?,
             SelectedContent::ReactiveComedy { task, .. } => serde_json::to_value(task)?,
-            SelectedContent::Escalation { task, .. } => serde_json::to_value(task)?,
-            SelectedContent::Payoff { hook, .. } => serde_json::to_value(hook)?,
+            SelectedContent::Escalation { task, .. } => serde_json::to_value(task.view())?,
+            SelectedContent::Payoff { hook, .. } => serde_json::to_value(PayoffHookView {
+                detail: &hook.proposal.detail,
+                trigger_window: &hook.proposal.trigger_window,
+            })?,
             SelectedContent::Environment { task, .. } => serde_json::to_value(task)?,
         })
     }
@@ -465,10 +519,8 @@ fn prepare_opening_plan(
             Ok(Some(OpeningPlan::ComedyEscalation {
                 task: ComedyEscalationTask {
                     gag_id: gag.id.clone(),
-                    origin: gag.origin,
                     premise: gag.premise.clone(),
                     actors: gag.actors.clone(),
-                    current_beat: gag.current_beat,
                     next_beat,
                     prior_beats: gag.prior_beats.clone(),
                     past_soft_horizon,
@@ -721,28 +773,29 @@ impl<'a> CreativePlanning<'a> {
             .iter()
             .filter(|t| selected_turns.contains(&t.turn.turn_sequence))
             .collect();
+        let visible_changes = self
+            .visible_changes
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(crate::components::planning::output::VisibleChangeBrief::from)
+            .collect();
         let payload = CreativeInput {
             scene: &self.context.scene_context,
-            current_time: &self.through_time,
+            current_time: self.through_time.as_deref(),
             foreground,
-            visible_changes: &self.visible_changes,
+            visible_changes,
             player_character: &self.context.session.player_character,
             current_input: &self.input,
             committed_turns: selected.iter().map(|t| (*t).into()).collect(),
-            proposal_rejections: crate::components::planning::proposals::feedback_input(
-                &self.state.creative.proposal_rejections,
-            ),
+            proposal_rejections:
+                crate::components::planning::proposals::scoped_planning_feedback_input(
+                    &self.state.creative.proposal_rejections,
+                    &self.state,
+                    self.turn,
+                ),
             candidate_count,
-            phase: match kind {
-                PlanningTask::Payoff => "payoff",
-                PlanningTask::ComedyRevision => "revision",
-                PlanningTask::ReactiveComedy => "reactive_comedy",
-                PlanningTask::ComedyEscalation => "comedy_escalation",
-                PlanningTask::EnvironmentDesign => "environment_design",
-                _ => "comedy",
-            },
             task: &task_payload,
-            facet_comedy: request.facet_comedy(),
             selected_opening,
             diagnosis,
         };
@@ -777,7 +830,7 @@ impl<'a> CreativePlanning<'a> {
                 task,
                 constraints,
                 allow_gag_premise,
-                comedy,
+                ..
             } => {
                 let mut result: ComedyOpenings = raw.decode()?;
                 let valid = super::designer::valid_comedy_opening_indices(
@@ -795,7 +848,6 @@ impl<'a> CreativePlanning<'a> {
                     |opening| SelectedContent::Comedy {
                         task: task.clone(),
                         constraints: constraints.clone(),
-                        comedy: comedy.clone(),
                         allow_gag_premise: *allow_gag_premise,
                         opening,
                     },
@@ -1578,14 +1630,6 @@ mod tests {
             revision: OpeningRevisionId::new(),
             content: SelectedContent::Comedy {
                 allow_gag_premise: true,
-                comedy: FacetComedyDraws::prepare_eligible(
-                    &crate::components::planning::drama::events::FacetComedyConfig {
-                        enabled: true,
-                        probability: 0.25,
-                    },
-                    "test",
-                    &[],
-                ),
                 task: ComedyTask {
                     direction_id: "fixture".into(),
                     selections: vec![],
@@ -1788,7 +1832,7 @@ mod tests {
     fn selected_variants_preserve_generation_task_and_review_projection() {
         use super::super::designer::EscalationDecision;
         use crate::components::planning::drama::events::{
-            EnvironmentTier, EnvironmentTriggerKind, RunningGagOrigin,
+            EnvironmentTier, EnvironmentTriggerKind,
         };
         let planner = settled_planner(true);
         let mut creative = CreativePlanning::new(&planner, "root", "attempt", "request")
@@ -1835,10 +1879,8 @@ mod tests {
                 OpeningPlan::ComedyEscalation {
                     task: ComedyEscalationTask {
                         gag_id: "gag".into(),
-                        origin: RunningGagOrigin::ReactiveComedy,
                         premise: "premise".into(),
                         actors: foreground.clone(),
-                        current_beat: 1,
                         next_beat: 2,
                         prior_beats: vec!["first beat".into()],
                         past_soft_horizon: false,
@@ -1870,10 +1912,11 @@ mod tests {
         for (plan, raw) in plans {
             let expected_task = serde_json::to_value(&plan).unwrap();
             let expected_foreground = plan.foreground().to_vec();
-            let expected_comedy = plan.comedy().cloned();
             creative.opening = Some(plan);
             let request = creative.opening_task().unwrap().unwrap();
             let generation: Value = serde_json::from_str(&request.request.input.text()).unwrap();
+            assert!(generation.get("facet_comedy").is_none());
+            assert!(generation.get("phase").is_none());
             let selection = creative
                 .choose(request.request.check_output(raw).unwrap())
                 .unwrap();
@@ -1882,11 +1925,11 @@ mod tests {
             };
             assert_eq!(selected.task_payload().unwrap(), expected_task);
             assert_eq!(selected.foreground(), expected_foreground);
-            assert_eq!(selected.facet_comedy(), expected_comedy.as_ref());
             if selected.comedy_opening().is_some() {
                 let request = creative.task(CreativeRequest::Review(&selected)).unwrap();
                 let review: Value = serde_json::from_str(&request.request.input.text()).unwrap();
-                for field in ["task", "foreground", "facet_comedy"] {
+                assert!(review.get("facet_comedy").is_none());
+                for field in ["task", "foreground"] {
                     assert_eq!(review[field], generation[field], "{field}");
                 }
                 assert_eq!(

@@ -29,21 +29,13 @@ async fn background_override_routes_repairs_independently_from_drama() {
         .await
         .unwrap();
     let background_calls = background.calls.lock().unwrap();
+    let background_names = background.call_names.lock().unwrap();
     assert_eq!(background_calls.len(), 2);
-    assert!(
-        background_calls
-            .iter()
-            .all(|s| serde_json::from_str::<serde_json::Value>(s).unwrap()["phase"] == "update")
-    );
+    assert!(background_names.iter().all(|name| name == "background_update"));
     assert!(background_calls[1].contains("protocol_correction"));
-    let recognition_calls = recognition.calls.lock().unwrap();
-    assert_eq!(recognition_calls.len(), 3);
-    assert!(recognition_calls.iter().all(|call| {
-        serde_json::from_str::<serde_json::Value>(call).unwrap()["phase"]
-            .as_str()
-            .unwrap()
-            .starts_with("drama_")
-    }));
+    let recognition_names = recognition.call_names.lock().unwrap();
+    assert_eq!(recognition_names.len(), 3);
+    assert!(recognition_names.iter().all(|name| name.starts_with("drama_")));
 }
 
 #[tokio::test]
@@ -75,32 +67,35 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
         .run_turn(&session.id, "继续", "assessment-routing")
         .await
         .unwrap();
-    let phases = |client: &EndpointClient| -> Vec<serde_json::Value> {
+    let recorded_calls = |client: &EndpointClient| -> Vec<(String, serde_json::Value)> {
+        let names = client.call_names.lock().unwrap();
         client
             .calls
             .lock()
             .unwrap()
             .iter()
-            .map(|call| serde_json::from_str::<serde_json::Value>(call).unwrap())
+            .zip(names.iter())
+            .map(|(call, name)| (name.clone(), serde_json::from_str(call).unwrap()))
             .collect()
     };
-    let calls = phases(&interaction);
+    let calls = recorded_calls(&interaction);
     assert_eq!(calls.len(), 2);
     assert!(
         calls
             .iter()
-            .all(|call| matches!(call["phase"].as_str(), Some("update" | "drama_interaction")))
+            .all(|(name, _)| matches!(name.as_str(), "background_update" | "drama_interaction"))
     );
-    let calls = phases(&assessment);
+    let calls = recorded_calls(&assessment);
     assert_eq!(calls.len(), 3);
-    assert!(calls.iter().all(|call| matches!(
-        call["phase"].as_str(),
-        Some("drama_persona" | "drama_events")
-    )));
     assert!(
         calls
             .iter()
-            .any(|call| call["phase"] == "drama_persona"
+            .all(|(name, _)| matches!(name.as_str(), "drama_persona" | "drama_events"))
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|(name, call)| name == "drama_persona"
                 && call.get("protocol_correction").is_some())
     );
     let stages = storage
@@ -166,32 +161,34 @@ async fn persona_override_routes_only_persona_and_its_repairs() {
         .run_turn(&session.id, "继续", "persona-routing")
         .await
         .unwrap();
-    let phases = |client: &EndpointClient| -> Vec<serde_json::Value> {
+    let recorded_calls = |client: &EndpointClient| -> Vec<(String, serde_json::Value)> {
+        let names = client.call_names.lock().unwrap();
         client
             .calls
             .lock()
             .unwrap()
             .iter()
-            .map(|call| serde_json::from_str::<serde_json::Value>(call).unwrap())
+            .zip(names.iter())
+            .map(|(call, name)| (name.clone(), serde_json::from_str(call).unwrap()))
             .collect()
     };
-    let calls = phases(&interaction);
+    let calls = recorded_calls(&interaction);
     assert_eq!(calls.len(), 2);
     assert!(
         calls
             .iter()
-            .all(|call| matches!(call["phase"].as_str(), Some("update" | "drama_interaction")))
+            .all(|(name, _)| matches!(name.as_str(), "background_update" | "drama_interaction"))
     );
-    let calls = phases(&assessment);
+    let calls = recorded_calls(&assessment);
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0]["phase"], "drama_events");
-    let calls = phases(&persona);
+    assert_eq!(calls[0].0, "drama_events");
+    let calls = recorded_calls(&persona);
     assert_eq!(calls.len(), 2);
-    assert!(calls.iter().all(|call| call["phase"] == "drama_persona"));
+    assert!(calls.iter().all(|(name, _)| name == "drama_persona"));
     assert!(
         calls
             .iter()
-            .any(|call| call.get("protocol_correction").is_some())
+            .any(|(_, call)| call.get("protocol_correction").is_some())
     );
     let stages = storage
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)

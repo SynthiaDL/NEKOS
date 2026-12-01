@@ -44,10 +44,15 @@ impl<'a> NarrativeTurn<'a> {
     fn turn(&self) -> TurnContext<'a> {
         TurnContext::new(self.context, self.input, self.request_id, self.attempt_id)
     }
-    fn writing<'b>(&'b self, world_input: &'b str) -> WritingInput<'b> {
+    fn writing<'b>(
+        &'b self,
+        world_input: &'b str,
+        timing: Option<crate::components::writing::inputs::TurnTiming<'b>>,
+    ) -> WritingInput<'b> {
         WritingInput {
             turn: self.turn(),
             world_input,
+            timing,
         }
     }
 }
@@ -123,7 +128,10 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             config: self.writer,
             history: self.history,
         };
-        let mut session = writing.prepare(&scope.writing(&world_context.writer_world_input));
+        let mut session = writing.prepare(&scope.writing(
+            &world_context.writer_world_input,
+            world_context.writer_timing(),
+        ));
         let turn = scope.turn();
         let output = trace
             .capture("writer_draft", writing.draft(&turn, &session).await)
@@ -173,7 +181,10 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 });
                 let written = revision_writing
                     .revise(
-                        &scope.writing(&world_context.writer_world_input),
+                        &scope.writing(
+                            &world_context.writer_world_input,
+                            world_context.writer_timing(),
+                        ),
                         &RevisionInput {
                             candidate: state.candidate(&draft.output.value),
                             repair: &state.repair(),

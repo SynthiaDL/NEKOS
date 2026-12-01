@@ -11,7 +11,7 @@
 
 ## 伏笔与待核验节拍 facts
 
-输入 state.creative 提供未回收、未失效伏笔（每条含 `created_at`、`created_turn`、`proposal`、`status`、`evidence`）；已归档记录由程序保留并校验，不因输入省略而重新创建。
+输入 state.creative 提供未回收、未失效伏笔（每条含 `id`、`status`、`created_at`、`detail`，以及可选的 `trigger_window`、`earliest_time`、`evidence`、`future_plan_disabled`）；已归档记录由程序保留并校验，不因输入省略而重新创建。
 
 `facts={hooks,running_gag,reactive_performed,environment_performed,wish_performed}`。`hooks` 只输出状态或证据发生变化的未回收/未失效伏笔，没有变化时为空数组；省略表示保留，不表示结束或删除。
 

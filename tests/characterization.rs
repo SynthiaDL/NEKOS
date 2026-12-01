@@ -473,7 +473,7 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
                 .collect();
             assert_eq!(turns, (23..=30).collect::<Vec<_>>());
             assert_eq!(
-                input["drama"]["characterization_context"]["directions"][0]["direction"]["id"],
+                input["drama"]["characterization_context"]["directions"][0]["id"],
                 "continuing"
             );
             assert!(

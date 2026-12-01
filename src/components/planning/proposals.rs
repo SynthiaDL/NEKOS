@@ -526,6 +526,226 @@ pub fn hook_projection(
     }
 }
 
+fn is_empty_slice<T>(slice: &[T]) -> bool {
+    slice.is_empty()
+}
+
+/// Review-facing rejection feedback omits internal audit `sources`, archived `original`, and `turn`.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewFeedbackView<'a> {
+    proposal_ref: &'a str,
+    scope: ScopeWire,
+    faulty_premise: &'a str,
+    basis: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    future_impact: Option<&'a str>,
+}
+
+impl<'a> From<&'a RejectionRecord> for ReviewFeedbackView<'a> {
+    fn from(r: &'a RejectionRecord) -> Self {
+        let (scope, future_impact) = match &r.rejection.scope {
+            RejectionScope::CurrentProposal => (ScopeWire::CurrentProposal, None),
+            RejectionScope::FuturePlan { impact } => (ScopeWire::FuturePlan, Some(impact.as_str())),
+        };
+        Self {
+            proposal_ref: &r.rejection.proposal_ref,
+            scope,
+            faulty_premise: &r.rejection.faulty_premise,
+            basis: &r.rejection.basis,
+            future_impact,
+        }
+    }
+}
+
+pub fn review_feedback_input(records: &[RejectionRecord]) -> Vec<ReviewFeedbackView<'_>> {
+    records.iter().map(ReviewFeedbackView::from).collect()
+}
+
+pub fn scoped_review_feedback_input<'a>(
+    records: &'a [RejectionRecord],
+    turn: usize,
+    active_owners: &std::collections::BTreeSet<&str>,
+) -> Vec<ReviewFeedbackView<'a>> {
+    records
+        .iter()
+        .filter(|r| r.turn == turn || active_owners.contains(r.original.owner_id()))
+        .map(ReviewFeedbackView::from)
+        .collect()
+}
+
+/// Planning-facing rejection feedback drops expired `current_proposal` rejections for dead/closed
+/// entities and strips internal `sources`/`turn`, keeping same-turn, active-owner, and still-open
+/// `future_plan` rejections.
+pub fn scoped_planning_feedback_input<'a>(
+    records: &'a [RejectionRecord],
+    state: &'a DramaState,
+    turn: usize,
+) -> Vec<ReviewFeedbackView<'a>> {
+    let mut live_owners = std::collections::BTreeSet::new();
+    for d in state.directions() {
+        live_owners.insert(d.core.id.as_str());
+    }
+    for h in &state.creative.hooks {
+        if h.status.is_open() {
+            live_owners.insert(h.id.as_str());
+        }
+    }
+    if let Some(p) = &state.creative.selected_payoff {
+        live_owners.insert(p.hook_id.as_str());
+    }
+    if let Some(b) = &state.creative.selected_comedy_beat {
+        live_owners.insert(b.id.as_str());
+        if let crate::components::planning::drama::events::StandaloneComedyKind::Escalation {
+            gag_id,
+        } = &b.kind
+        {
+            live_owners.insert(gag_id.as_str());
+        }
+    }
+    if let Some(g) = &state.creative.running_gag
+        && g.status == crate::components::planning::drama::events::RunningGagStatus::Active
+    {
+        live_owners.insert(g.id.as_str());
+    }
+    if let Some(env) = &state.creative.selected_environment {
+        live_owners.insert(env.id.as_str());
+    }
+    for w in &state.creative.wishes {
+        if matches!(
+            w.status,
+            crate::components::planning::drama::events::WishStatus::Dormant
+                | crate::components::planning::drama::events::WishStatus::Surfaced
+        ) {
+            live_owners.insert(w.id.as_str());
+        }
+    }
+    if let Some(sel) = &state.creative.selected_wish {
+        live_owners.insert(sel.wish_id.as_str());
+    }
+    records
+        .iter()
+        .filter(|r| {
+            r.turn == turn
+                || live_owners.contains(r.original.owner_id())
+                || (r.rejection.scope.is_future()
+                    && matches!(
+                        r.original.kind(),
+                        ProposalKind::Environment | ProposalKind::ReactiveComedy
+                    ))
+        })
+        .map(ReviewFeedbackView::from)
+        .collect()
+}
+
+/// Slim Review-facing proposal content without Writer prose contracts or internal scheduler metadata.
+#[derive(Serialize)]
+struct ReviewComedyOpening<'a> {
+    mode: crate::components::planning::drama::events::ComedyBeatMode,
+    setup: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    foil_or_ally: Option<&'a str>,
+    key_line: &'a str,
+    #[serde(skip_serializing_if = "is_empty_slice")]
+    new_details: &'a [String],
+    actors: &'a [String],
+    unresolved: &'a str,
+}
+
+#[derive(Serialize)]
+struct ReviewPayoffOpening<'a> {
+    beginning: &'a str,
+    #[serde(skip_serializing_if = "is_empty_slice")]
+    new_details: &'a [String],
+    actors: &'a [String],
+    unresolved: &'a str,
+}
+
+#[derive(Serialize)]
+struct ReviewSetupCandidate<'a> {
+    detail: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    existing_evidence: Option<&'a crate::components::planning::drama::events::Citation>,
+    trigger_window: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    earliest_time: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct ReviewEnvironmentProposal<'a> {
+    trigger_kind: crate::components::planning::drama::events::EnvironmentTriggerKind,
+    condition: &'a str,
+    #[serde(skip_serializing_if = "is_empty_slice")]
+    sensory_details: &'a [String],
+}
+
+#[derive(Serialize)]
+struct ReviewWishProposal<'a> {
+    owner: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preferred_partner: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    surface_mode: Option<crate::components::planning::drama::events::WishSurfaceMode>,
+    wish: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ReviewProposalContent<'a> {
+    ComedyOpening(ReviewComedyOpening<'a>),
+    Payoff(ReviewPayoffOpening<'a>),
+    Setup(ReviewSetupCandidate<'a>),
+    Environment(ReviewEnvironmentProposal<'a>),
+    Wish(ReviewWishProposal<'a>),
+}
+
+impl<'a> ReviewProposalContent<'a> {
+    fn from_proposal(
+        content: &'a ProposalContent,
+        wish_surface_mode: Option<crate::components::planning::drama::events::WishSurfaceMode>,
+    ) -> Self {
+        match content {
+            ProposalContent::Opening { opening, .. }
+            | ProposalContent::ReactiveComedy { opening, .. }
+            | ProposalContent::ComedyEscalation { opening, .. } => {
+                Self::ComedyOpening(ReviewComedyOpening {
+                    mode: opening.mode,
+                    setup: &opening.setup,
+                    foil_or_ally: opening.foil_or_ally.as_deref(),
+                    key_line: &opening.key_line,
+                    new_details: &opening.new_details,
+                    actors: &opening.actors,
+                    unresolved: &opening.unresolved,
+                })
+            }
+            ProposalContent::Payoff { opening, .. } => Self::Payoff(ReviewPayoffOpening {
+                beginning: &opening.beginning,
+                new_details: &opening.new_details,
+                actors: &opening.actors,
+                unresolved: &opening.unresolved,
+            }),
+            ProposalContent::Setup { candidate, .. } => Self::Setup(ReviewSetupCandidate {
+                detail: &candidate.detail,
+                existing_evidence: candidate.existing_evidence.as_ref(),
+                trigger_window: &candidate.trigger_window,
+                earliest_time: candidate.earliest_time.as_deref(),
+            }),
+            ProposalContent::Environment { proposal, .. } => {
+                Self::Environment(ReviewEnvironmentProposal {
+                    trigger_kind: proposal.trigger_kind,
+                    condition: &proposal.condition,
+                    sensory_details: &proposal.sensory_details,
+                })
+            }
+            ProposalContent::Wish { wish, .. } => Self::Wish(ReviewWishProposal {
+                owner: &wish.owner,
+                preferred_partner: wish.preferred_partner.as_deref(),
+                surface_mode: wish_surface_mode,
+                wish: &wish.wish,
+            }),
+        }
+    }
+}
+
 /// Rejected proposals retain identity, but never become active creative instructions again.
 #[derive(Serialize)]
 pub struct ActiveProposalView<'a> {
@@ -533,13 +753,14 @@ pub struct ActiveProposalView<'a> {
     kind: ProposalKind,
     owner_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    content: Option<&'a ProposalContent>,
+    content: Option<ReviewProposalContent<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rejected: Option<bool>,
 }
 pub fn active_catalog<'a>(
     proposals: &'a [Proposal],
     records: &[RejectionRecord],
+    wish_surface_mode: Option<crate::components::planning::drama::events::WishSurfaceMode>,
 ) -> Vec<ActiveProposalView<'a>> {
     proposals
         .iter()
@@ -551,11 +772,51 @@ pub fn active_catalog<'a>(
                 reference: &p.reference,
                 kind: p.kind(),
                 owner_id: p.owner_id(),
-                content: (!rejected).then_some(&p.content),
+                content: (!rejected)
+                    .then(|| ReviewProposalContent::from_proposal(&p.content, wish_surface_mode)),
                 rejected: rejected.then_some(true),
             }
         })
         .collect()
+}
+
+/// Single-source-of-truth Review payload for rejectable proposals and scoped rejection feedback.
+#[derive(Serialize)]
+pub struct ProposalFeedbackView<'a> {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub proposal_catalog: Vec<ActiveProposalView<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub proposal_rejections: Vec<ReviewFeedbackView<'a>>,
+}
+
+impl ProposalFeedbackView<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.proposal_catalog.is_empty() && self.proposal_rejections.is_empty()
+    }
+}
+
+pub fn review_feedback_view<'a>(
+    proposals: &'a [Proposal],
+    records: &'a [RejectionRecord],
+    state: Option<&'a super::state::PlanningState>,
+    turn: usize,
+) -> ProposalFeedbackView<'a> {
+    let mut active_owners: std::collections::BTreeSet<&str> =
+        proposals.iter().map(Proposal::owner_id).collect();
+    let wish_surface_mode = state.and_then(|s| s.drama.as_ref()).and_then(|drama| {
+        for d in drama.directions() {
+            active_owners.insert(d.core.id.as_str());
+        }
+        drama
+            .creative
+            .selected_wish
+            .as_ref()
+            .map(|sel| sel.surface_mode)
+    });
+    ProposalFeedbackView {
+        proposal_catalog: active_catalog(proposals, records, wish_surface_mode),
+        proposal_rejections: scoped_review_feedback_input(records, turn, &active_owners),
+    }
 }
 
 impl Serialize for ProposalRejection {

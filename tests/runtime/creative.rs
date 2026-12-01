@@ -251,7 +251,8 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
             .any(|s| s.stage == "drama_setups" && s.input.is_some())
     );
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
-    assert_eq!(creator.calls.lock().unwrap()[0]["phase"], "setups");
+    assert_eq!(creator.call_names.lock().unwrap()[0], "drama_setups");
+    assert!(creator.calls.lock().unwrap()[0].get("phase").is_none());
     assert_eq!(
         creator.calls.lock().unwrap()[0]["target_turns"],
         serde_json::json!([1])
@@ -280,7 +281,8 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         .await
         .unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 2);
-    assert_eq!(creator.calls.lock().unwrap()[1]["phase"], "payoff");
+    assert_eq!(creator.call_names.lock().unwrap()[1], "drama_payoff");
+    assert!(creator.calls.lock().unwrap()[1].get("phase").is_none());
     assert!(
         creator
             .calls
@@ -641,7 +643,7 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
         .unwrap();
     let calls = creator.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 1); // A no-hit preparation cannot suppress the new hit.
-    assert_eq!(calls[0]["facet_comedy"]["requested"], true);
+    assert!(calls[0].get("facet_comedy").is_none());
     let before_writer = first_inputs.lock().unwrap()[0].clone();
     let after_writer = inputs.lock().unwrap()[0].clone();
     assert!(!before_writer.contains("相容细节"));
@@ -651,8 +653,8 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
         .await
         .unwrap();
     assert_eq!(
-        committed.drama.unwrap().creative.opening_trace.unwrap()["facet_comedy"],
-        calls[0]["facet_comedy"]
+        committed.drama.unwrap().creative.opening_trace.unwrap()["facet_comedy"]["requested"],
+        true
     );
 }
 

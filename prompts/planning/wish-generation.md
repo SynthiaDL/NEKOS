@@ -4,11 +4,11 @@
 
 ## 输入内容
 
-- `target`：`{ owner, facet: { id, description }, preferred_partner }`（由程序事先确定，不得改换人物、切面或搭档）：
+- `target`：`{ owner, facet: { description }, preferred_partner? }`（由程序事先确定，不得改换人物、切面或搭档）：
   - `owner`：产生这条愿望的角色（非玩家）；
-  - `facet`：本次构思所依据的性格与生活切面 `{ id, description }`；
-  - `preferred_partner`：希望一同参与或分享的对象（可为同伴或 `{{PLAYER_CHARACTER}}`）；若为 `null`，表示这是 `owner` 自己想做的独自心愿。
-- `scene`、`current_time`、`committed_turns`（近期已提交正文，**不含本回合玩家尚未提交的新输入**）、`active_hooks` 与 `recent_wishes`。
+  - `facet`：本次构思所依据的性格与生活切面 `{ description }`；
+  - `preferred_partner`（可选，缺失时表示独自心愿）：希望一同参与或分享的对象（可为同伴或 `{{PLAYER_CHARACTER}}`）。
+- `scene`、`current_time`、`committed_turns`（近期已提交正文，**不含本回合玩家尚未提交的新输入**）、可选 `active_hooks`（活跃伏笔摘要字符串列表）与可选 `recent_wishes`（近期愿望 `{ owner, preferred_partner?, wish }`）。
 
 ## 构思原则
 

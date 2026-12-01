@@ -25,6 +25,7 @@ pub struct RepetitionConfig {
     pub enabled: bool,
     pub actors: Vec<String>,
     pub instructions: String,
+    pub revision_guidance: String,
     pub recent_window: usize,
     pub focus_window: usize,
     pub replay_window: usize,
@@ -39,6 +40,11 @@ impl RepetitionConfig {
         if self.instructions.trim().is_empty() {
             return Err(crate::config::Error::InvalidConfiguration(
                 "repetition requires independent instructions".into(),
+            ));
+        }
+        if self.revision_guidance.trim().is_empty() {
+            return Err(crate::config::Error::InvalidConfiguration(
+                "repetition requires nonempty revision_guidance".into(),
             ));
         }
         if self.focus_window == 0
@@ -92,15 +98,12 @@ pub fn prepare(
     #[derive(Serialize)]
     struct TurnView<'a> {
         turn: u64,
-        turn_id: &'a str,
-        time: &'a str,
         user_input: &'a str,
         narrative: &'a str,
     }
     #[derive(Serialize)]
     struct CurrentView<'a> {
         turn: u64,
-        time: &'a str,
         user_input: &'a str,
         narrative: &'a str,
     }
@@ -108,9 +111,11 @@ pub fn prepare(
     struct Payload<'a> {
         policy: PolicyView,
         actors: &'a [String],
+        #[serde(skip_serializing_if = "Option::is_none")]
         planner_context: Option<&'a RepetitionView<'a>>,
-        replay_history: Vec<TurnView<'a>>,
-        recent_history: Vec<TurnView<'a>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        recent_from_turn: Option<u64>,
+        history: Vec<TurnView<'a>>,
         current: CurrentView<'a>,
     }
     fn turns(entries: &[crate::components::context::TranscriptTurn]) -> Vec<TurnView<'_>> {
@@ -118,8 +123,6 @@ pub fn prepare(
             .iter()
             .map(|t| TurnView {
                 turn: t.turn.turn_sequence,
-                turn_id: &t.turn.id,
-                time: &t.turn.end_time,
                 user_input: &t.turn.user_input,
                 narrative: &t.narrative,
             })
@@ -158,11 +161,10 @@ pub fn prepare(
         },
         actors: &actors,
         planner_context: input.planner_context.as_ref(),
-        replay_history: turns(replay),
-        recent_history: turns(recent),
+        recent_from_turn: recent.first().map(|t| t.turn.turn_sequence),
+        history: turns(replay),
         current: CurrentView {
             turn: input.context.next_turn_sequence(),
-            time: &input.context.current_time,
             user_input: input.user_input,
             narrative: &input.draft.narrative,
         },
@@ -185,7 +187,7 @@ pub fn prepare(
             base_scope: None,
             fixed: vec![ModelContent::user_text(context_cache_prefix(input.context))],
             history: vec![],
-            input: CallInput::Text(serde_json::to_string_pretty(&payload)?),
+            input: CallInput::Text(serde_json::to_string(&payload)?),
         },
         actors: actors.into_iter().collect(),
         recent_turns: recent.iter().map(|t| t.turn.turn_sequence).collect(),
@@ -252,7 +254,7 @@ impl RepetitionAssessment {
     pub fn requires_revision(&self) -> bool {
         !self.result.feedback.is_empty()
     }
-    pub(crate) fn finding(&self) -> super::requirements::Finding {
+    pub(crate) fn finding(&self, revision_guidance: &str) -> super::requirements::Finding {
         let mut review = String::from(
             "只调整以下当前未提交片段，保留有效方向、已提交事实、玩家未回应请求、必要承接及首次选择后果。若去重必须取消有效方向，保留方向。允许省略重复片段并处理依赖它的回应，不设计替代事件，不重抽规划。\n",
         );
@@ -263,7 +265,10 @@ impl RepetitionAssessment {
                 serde_json::to_string(feedback).expect("feedback is serializable")
             );
         }
+        let guidance = (self.requires_revision() && !revision_guidance.trim().is_empty())
+            .then(|| revision_guidance.trim().to_owned());
         super::requirements::Finding::adjustment("repetition", self.requires_revision(), review)
+            .with_repair_guidance(guidance)
     }
 }
 
@@ -417,6 +422,7 @@ mod tests {
             enabled: true,
             actors: vec!["npc".into()],
             instructions: "for {{PLAYER_CHARACTER}}".into(),
+            revision_guidance: "## 重复修正的局部授权\n局部授权说明".into(),
             recent_window: 8,
             focus_window: 4,
             replay_window: 16,
@@ -490,17 +496,24 @@ mod tests {
     #[test]
     fn request_exposes_independent_windows_with_explicit_committed_identity() {
         let request = request(&context());
-        let input: serde_json::Value = serde_json::from_str(&request.context.input.text()).unwrap();
-        assert_eq!(input["recent_history"][0]["turn"], 13);
-        assert_eq!(input["recent_history"].as_array().unwrap().len(), 8);
-        assert_eq!(input["replay_history"][0]["turn"], 5);
-        assert_eq!(input["replay_history"].as_array().unwrap().len(), 16);
+        let raw_text = request.context.input.text();
+        assert!(!raw_text.contains('\n'), "repetition payload must be compact JSON");
+        let input: serde_json::Value = serde_json::from_str(&raw_text).unwrap();
+        assert!(input.get("recent_history").is_none());
+        assert!(input.get("replay_history").is_none());
+        assert_eq!(input["recent_from_turn"], 13);
+        assert_eq!(input["history"][0]["turn"], 5);
+        assert_eq!(input["history"].as_array().unwrap().len(), 16);
+        assert!(input["history"][0].get("turn_id").is_none());
+        assert!(input["history"][0].get("time").is_none());
+        assert_eq!(input["policy"]["recent_window"], 8);
         assert_eq!(input["policy"]["focus_window"], 4);
         assert_eq!(input["policy"]["replay_window"], 16);
         assert_eq!(input["current"]["turn"], 21);
+        assert!(input["current"].get("time").is_none());
         assert!(input["current"].get("elapsed_minutes").is_none());
         assert!(input["current"].get("options").is_none());
-        assert!(input["planner_context"].is_null());
+        assert!(input.get("planner_context").is_none());
         assert_eq!(request.instructions, "for player");
         assert_eq!(
             request.context.authority.unwrap().committed_turn_ids,
@@ -614,7 +627,6 @@ mod tests {
     #[test]
     fn opening_edit_authority_uses_typed_pending_proposals_not_reference_spelling() {
         use crate::components::planning::{
-            WritingView,
             drama::events::{ComedyBeatMode, ComedyOpening, HookCandidate},
             proposals::{Proposal, ProposalContent},
         };
@@ -662,15 +674,7 @@ mod tests {
                 .check("player")
                 .unwrap(),
                 planner_context: Some(RepetitionView {
-                    writing: WritingView {
-                        current_time: &context.current_time,
-                        foreground: &[],
-                        visible_changes: vec![],
-                        drama_directions: None,
-                        relationship_characterization: None,
-                        environment_proposal: None,
-                        wish_proposal: None,
-                    },
+                    writing: None,
                     proposals: proposals.iter().map(Proposal::reference_view).collect(),
                     active_running_gag: None,
                 }),
@@ -690,7 +694,7 @@ mod tests {
     #[test]
     fn feedback_authorizes_adjustment_without_enforcing_aesthetic_goal_in_verification() {
         let assessment = request(&context()).accept(result()).unwrap();
-        let finding = assessment.finding();
+        let finding = assessment.finding("## 重复修正的局部授权\n局部授权细则");
         assert_eq!(
             finding.scope,
             super::super::requirements::RequirementScope::AuthorizedAdjustment
@@ -703,11 +707,16 @@ mod tests {
         assert!(!required.contains("extra comment"));
         assert!(authorized.contains("extra comment"));
         assert!(authorized.contains("软约束残留不判失败"));
-        assert!(
-            requirements
-                .repair()
-                .contains("若去重必须取消有效方向，保留方向")
-        );
+        assert!(!verification.contains("## 重复修正的局部授权"));
+        let repair = requirements.repair();
+        assert!(repair.contains("若去重必须取消有效方向，保留方向"));
+        assert!(repair.contains("## 重复修正的局部授权"));
+        assert!(repair.contains("局部授权细则"));
+
+        let clear = request(&context())
+            .accept(RepetitionResult { feedback: vec![] })
+            .unwrap();
+        assert!(clear.finding("## 重复修正的局部授权").repair_guidance.is_none());
     }
     #[test]
     fn runtime_player_character_is_excluded_from_repetition_actors() {

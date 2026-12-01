@@ -21,6 +21,7 @@ pub struct AuditInput<'a> {
     pub user_input: &'a str,
     pub draft: &'a CheckedTurnDraft,
     pub world_context_text: &'a str,
+    pub continuity_timing_text: &'a str,
     pub attempt_id: &'a str,
     pub request_id: &'a str,
 }
@@ -29,12 +30,14 @@ impl<'a> AuditInput<'a> {
         turn: &TurnContext<'a>,
         draft: &'a CheckedTurnDraft,
         world_context_text: &'a str,
+        continuity_timing_text: &'a str,
     ) -> Self {
         Self {
             context: turn.context,
             user_input: turn.input,
             draft,
             world_context_text,
+            continuity_timing_text,
             attempt_id: turn.attempt_id,
             request_id: turn.request_id,
         }
@@ -57,8 +60,17 @@ pub struct AuditRequest {
 pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest {
     let turn = input.turn();
     let world = match audit.world {
-        AuditWorldMode::Review => input.world_context_text,
-        AuditWorldMode::None => "",
+        AuditWorldMode::Review => {
+            if audit.task == AuditTask::Continuity && !input.continuity_timing_text.is_empty() {
+                std::borrow::Cow::Owned(format!(
+                    "{}{}",
+                    input.world_context_text, input.continuity_timing_text
+                ))
+            } else {
+                std::borrow::Cow::Borrowed(input.world_context_text)
+            }
+        }
+        AuditWorldMode::None => std::borrow::Cow::Borrowed(""),
     };
     let mut shared = if audit.history == HistorySelection::Full {
         review_shared_input(
@@ -66,10 +78,10 @@ pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest
             input.context.transcript.len(),
             input.user_input,
             input.draft,
-            world,
+            &world,
         )
     } else {
-        candidate_input(&turn, world, input.draft)
+        candidate_input(&turn, &world, input.draft)
     };
     append_task_instructions(
         &mut shared,
@@ -91,12 +103,20 @@ pub(crate) fn continuity_request(
     input: AuditInput<'_>,
 ) -> AuditRequest {
     let turn = input.turn();
+    let world = if input.continuity_timing_text.is_empty() {
+        std::borrow::Cow::Borrowed(input.world_context_text)
+    } else {
+        std::borrow::Cow::Owned(format!(
+            "{}{}",
+            input.world_context_text, input.continuity_timing_text
+        ))
+    };
     let mut shared = review_shared_input(
         input.context,
         input.context.transcript.len(),
         input.user_input,
         input.draft,
-        input.world_context_text,
+        &world,
     );
     append_task_instructions(
         &mut shared,
@@ -140,10 +160,13 @@ fn request_with_shared(
     }
 }
 fn candidate_input(turn: &TurnContext<'_>, world: &str, draft: &CheckedTurnDraft) -> String {
-    format!(
-        "{world}{}",
-        review_candidate_input(turn.context, turn.input, draft)
-    )
+    let world = world.trim_start_matches('\n');
+    let candidate = review_candidate_input(turn.context, turn.input, draft);
+    if world.is_empty() {
+        candidate
+    } else {
+        format!("{world}\n\n{candidate}")
+    }
 }
 
 #[derive(Clone, PartialOrd, Ord, PartialEq, Eq)]
@@ -284,6 +307,7 @@ mod tests {
                 user_input: "new-input",
                 draft: &draft,
                 world_context_text: "world",
+                continuity_timing_text: "\n\n## 本轮计时契约\ntiming-only",
                 attempt_id: "a",
                 request_id: "r",
             },
@@ -302,7 +326,28 @@ mod tests {
         let input = request.context.input.text();
         assert!(input.contains("candidate"));
         assert!(input.contains("world"));
+        assert!(input.contains("## 本轮计时契约"));
         assert!(!input.contains("elapsed_minutes"));
+
+        let general = AuditConfig {
+            task: AuditTask::General,
+            ..config.clone()
+        };
+        let general_req = audit_request(
+            &general,
+            AuditInput {
+                context: &context,
+                user_input: "new-input",
+                draft: &draft,
+                world_context_text: "world",
+                continuity_timing_text: "\n\n## 本轮计时契约\ntiming-only",
+                attempt_id: "a",
+                request_id: "r",
+            },
+        );
+        let general_input = general_req.context.input.text();
+        assert!(general_input.contains("world"));
+        assert!(!general_input.contains("## 本轮计时契约"));
 
         let no_world = AuditConfig {
             world: AuditWorldMode::None,
@@ -315,6 +360,7 @@ mod tests {
                 user_input: "new-input",
                 draft: &draft,
                 world_context_text: "world-only-payload",
+                continuity_timing_text: "\n\n## 本轮计时契约\ntiming-only",
                 attempt_id: "a",
                 request_id: "r",
             },
@@ -322,9 +368,10 @@ mod tests {
         let stripped_input = stripped.context.input.text();
         assert!(stripped_input.contains("candidate"));
         assert!(!stripped_input.contains("world-only-payload"));
+        assert!(!stripped_input.contains("## 本轮计时契约"));
     }
     #[test]
-    fn revision_continuity_keeps_boundary_prefix_even_with_recent_history() {
+    fn revision_continuity_keeps_world_and_timing_without_empty_anchor_header() {
         let context = context();
         let draft = crate::components::writing::TurnDraft::new(77, "candidate".into())
             .check("player")
@@ -342,17 +389,15 @@ mod tests {
                 user_input: "new-input",
                 draft: &draft,
                 world_context_text: "world",
+                continuity_timing_text: "\n\n## 本轮计时契约\ntiming-only",
                 attempt_id: "a",
                 request_id: "r",
             },
         );
-        assert!(
-            request
-                .context
-                .input
-                .text()
-                .starts_with("## 缓存锚点后的对话记录\n\n（无）\n")
-        );
+        let text = request.context.input.text();
+        assert!(!text.contains("## 缓存锚点后的对话记录"));
+        assert!(text.starts_with("world"));
+        assert!(text.contains("## 本轮计时契约"));
         assert_eq!(
             request.context.authority.unwrap().committed_turn_ids,
             ["t2"]

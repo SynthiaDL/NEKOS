@@ -299,7 +299,6 @@ pub(crate) struct PreparedCall<'a> {
     pub include_fixed: bool,
     pub instructions: String,
     pub schema: Value,
-    pub wire_input: String,
 }
 
 /// Prepare the shared inference contract without interpreting provider events or usage.
@@ -347,7 +346,6 @@ pub(crate) fn prepare_call<'a>(
         include_fixed,
         instructions,
         schema,
-        wire_input: context.wire_input_with_fixed(include_fixed),
     })
 }
 
@@ -355,7 +353,7 @@ pub(crate) fn prepare_call<'a>(
 mod tests {
     #[test]
     fn fixed_selection_preserves_snapshot_wire_rendering() {
-        use crate::{ContextKind, InputBinding, LogicalContext, types::ModelContent};
+        use crate::{Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent};
         let mut context = LogicalContext {
             input_binding: InputBinding::Whole,
             authority: None,
@@ -367,10 +365,39 @@ mod tests {
         };
         let full = context.wire_input();
         assert!(full.contains("native fixed reference"));
-        let selected = context.wire_input_with_fixed(false);
+        let selected = context.wire_input_for_session(false, false);
         assert_eq!(selected, "committed history\n\ncurrent input");
         context.fixed.clear();
         assert_eq!(selected, context.wire_input());
+
+        context.authority = Some(Authority {
+            session_id: "sess-uuid".into(),
+            lane: "audit".into(),
+            context_revision: 1,
+            parent_turn_id: Some("parent-uuid".into()),
+            attempt_id: Some("attempt-uuid".into()),
+            request_id: "request-uuid".into(),
+            committed_turn_ids: vec!["turn-uuid".into()],
+        });
+        assert_eq!(
+            context.wire_input_for_session(false, false),
+            "committed history\n\ncurrent input"
+        );
+        let reused = context.wire_input_for_session(false, true);
+        assert_eq!(
+            reused,
+            "committed history\n\n[NEKOS_REQUEST rev=1 turns=1]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\ncurrent input"
+        );
+        for secret in [
+            "sess-uuid",
+            "parent-uuid",
+            "attempt-uuid",
+            "request-uuid",
+            "turn-uuid",
+            "[NEKOS_AUTHORITY",
+        ] {
+            assert!(!reused.contains(secret));
+        }
     }
 
     #[tokio::test]

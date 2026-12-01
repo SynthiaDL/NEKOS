@@ -18,6 +18,7 @@ pub(crate) struct EndpointClient {
     pub(crate) model: Option<&'static str>,
     pub(crate) ready: Option<Arc<Barrier>>,
     pub(crate) calls: Arc<Mutex<Vec<String>>>,
+    pub(crate) call_names: Arc<Mutex<Vec<String>>>,
     pub(crate) invalid: bool,
     pub(crate) malformed: bool,
     pub(crate) invalid_component: Option<&'static str>,
@@ -68,7 +69,7 @@ impl EndpointClient {
                     performed: true,
                     beat_summary: Some(format!(
                         "beat {}",
-                        gag["current_beat"].as_u64().unwrap_or(0) + 1
+                        gag["prior_beats"].as_array().map_or(0, Vec::len) + 1
                     )),
                     closed_in_narrative: pending_resolution,
                     evidence: vec![nekos::components::planning::drama::events::Citation { turn }],
@@ -108,6 +109,7 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             }
             let mut calls = self.calls.lock().unwrap();
             calls.push(r.input.text().into_owned());
+            self.call_names.lock().unwrap().push(r.name.clone());
             let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
             if (self.malformed || self.invalid_component == Some(r.name.as_str()))
                 && (self.persistent_invalid || input.get("protocol_correction").is_none())
@@ -271,6 +273,7 @@ pub(crate) async fn warmup_drama(
 pub(crate) struct CreativeClient {
     pub(crate) ready: Option<Arc<Barrier>>,
     pub(crate) calls: Arc<Mutex<Vec<serde_json::Value>>>,
+    pub(crate) call_names: Arc<Mutex<Vec<String>>>,
     pub(crate) empty: bool,
     pub(crate) slow: bool,
     pub(crate) gag_premise: Option<&'static str>,
@@ -301,17 +304,18 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
         Box::pin(async move {
             let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
             self.calls.lock().unwrap().push(input.clone());
+            self.call_names.lock().unwrap().push(r.name.clone());
             if let Some(ready) = &self.ready {
                 ready.wait().await;
             }
             if self.slow {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
-            let value = if input["phase"] == "setups" {
+            let value = if r.name == "drama_setups" {
                 serde_json::json!({"candidates": if self.empty { vec![] } else { vec![serde_json::json!({
                     "detail":"巧克力收好贝壳挂件", "existing_evidence":null, "trigger_window":"众人闲下来聊起海边纪念品时", "earliest_time":null
                 })] }})
-            } else if input["phase"] == "comedy_escalation" {
+            } else if r.name == "drama_comedy_escalation" {
                 let decision = self
                     .escalation_decision
                     .unwrap_or(nekos::components::planning::designer::EscalationDecision::Resolve);
@@ -358,12 +362,12 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                     .flatten()
                     .map(|s| s["actor"].clone())
                     .collect();
-                if input["phase"] == "payoff" {
+                if r.name == "drama_payoff" {
                     selected = vec![serde_json::json!("巧克力")];
                 }
                 let count = usize::try_from(input["candidate_count"].as_u64().unwrap_or(3))
                     .expect("candidate_count fits in usize");
-                serde_json::json!({"candidates": if self.empty { vec![] } else if input["phase"] == "payoff" {
+                serde_json::json!({"candidates": if self.empty { vec![] } else if r.name == "drama_payoff" {
                     (0..count).map(|n| serde_json::json!({"beginning":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),"new_details":[format!("相容细节{n}")],
                         "actors":input["foreground"],"selection_actors":selected,"unresolved":"尚待展开的行动"})).collect::<Vec<_>>()
                 } else {

@@ -11,21 +11,16 @@ fn render_inputs(
     records: &[RejectionRecord],
     turn: usize,
 ) -> nekos::Result<(String, String)> {
-    let metadata = nekos::components::review::inputs::proposal_feedback_input(proposals, records);
+    let metadata = nekos::components::review::inputs::proposal_feedback_input(
+        &review_feedback_view(proposals, records, snapshot, turn),
+    );
     let writer = match inputs {
         Some(inputs) => nekos::components::writing::inputs::render_world_input(
             inputs.writing_view(snapshot, turn),
-            inputs
-                .timing()
-                .map(|t| nekos::components::writing::inputs::TurnTiming {
-                    previous_time: t.previous_time(),
-                    narrative_start: t.narrative_start(),
-                }),
         )?,
         None => String::new(),
     };
     let authority = nekos::components::review::inputs::render_world_input(
-        inputs,
         snapshot.map(|state| state.review_view(turn, &[])).as_ref(),
     )?;
     Ok((writer, authority + &metadata))
@@ -130,6 +125,14 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
         3,
     )
     .unwrap();
+    let planner_view = serde_json::to_value(
+        nekos::components::planning::drama::projection::CreativeView::new(
+            world.drama.as_ref().unwrap(),
+            true,
+        ),
+    )
+    .unwrap();
+    assert!(planner_view["hooks"][0]["proposal"]["trigger_window"].is_null());
     let view: serde_json::Value = serde_json::from_str(
         authority
             .lines()
@@ -137,11 +140,12 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
             .unwrap(),
     )
     .unwrap();
-    assert!(view["drama"]["creative"]["hooks"][0]["proposal"]["trigger_window"].is_null());
+    assert!(view.get("drama").is_none());
     assert!(!writer.contains("红豆如何认错"));
-    assert!(writer.contains("clock"));
-    assert!(authority.contains("配方背面有红豆当年的批准记录"));
+    assert!(!writer.contains("## 本轮计时契约"));
+    assert!(authority.contains("红豆批准配方就不能抱怨嘉祥当面认可私下批评"));
     assert!(!authority.contains("\"original\""));
+    assert!(!authority.contains("\"sources\""));
 }
 #[test]
 fn setup_rejection_is_hidden_from_writer_and_preserves_hook_history() {
@@ -155,10 +159,10 @@ fn setup_rejection_is_hidden_from_writer_and_preserves_hook_history() {
     apply(&mut s, &records);
     assert_eq!(s.creative.hooks.len(), 1);
     assert!(
-        serde_json::to_value(s.writer_projection(2)).unwrap()["optional_setups"]
-            .as_array()
+        serde_json::to_value(s.writer_projection(2))
             .unwrap()
-            .is_empty()
+            .get("optional_setups")
+            .is_none()
     );
     // A later independently established detail is allowed to survive.
     s.creative.hooks[0].status = HookStatus::Established;
@@ -498,7 +502,7 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
 
     // 3. RepetitionView JSON contains proposals[].reference without duplicating proposal content.
     let rep_view = RepetitionView {
-        writing: inputs.writing_view(Some(&world), 3),
+        writing: world.repetition_writing_view(3),
         proposals: next_proposals
             .iter()
             .map(Proposal::reference_view)

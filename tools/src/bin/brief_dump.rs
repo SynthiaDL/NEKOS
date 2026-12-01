@@ -11,6 +11,7 @@ struct Row {
 }
 #[derive(Deserialize)]
 struct Brief {
+    #[serde(default)]
     directions_by_actor: Vec<Direction>,
 }
 #[derive(Deserialize)]
@@ -21,7 +22,7 @@ struct Direction {
 }
 #[derive(Deserialize)]
 struct Facet {
-    id: String,
+    description: String,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -38,7 +39,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 brief
                     .directions_by_actor
                     .into_iter()
-                    .map(|d| serde_json::json!({"actor":d.actor,"facet":d.facet.id,"new":d.new}))
+                    .map(|d| {
+                        serde_json::json!({"actor":d.actor,"facet":d.facet.description,"new":d.new})
+                    })
                     .collect::<Vec<_>>()
             }
             None => vec![],

@@ -27,6 +27,7 @@ use nekos_inference::{
 pub(crate) struct WritingInput<'a> {
     pub(crate) turn: TurnContext<'a>,
     pub(crate) world_input: &'a str,
+    pub(crate) timing: Option<self::inputs::TurnTiming<'a>>,
 }
 /// Candidate and explicit repair instructions supplied by the workflow.
 pub(crate) struct RevisionInput<'a> {
@@ -43,6 +44,7 @@ pub(crate) struct WritingSession {
     pub(crate) history_model: String,
     pub(crate) history_backend: &'static str,
     pub(crate) draft_input: String,
+    pub(crate) last_world_input: String,
 }
 pub(crate) struct Written {
     pub(crate) output: WriterOutput<CheckedTurnDraft>,
@@ -56,6 +58,7 @@ impl<W: StructuredClient> Writing<'_, W> {
             scope.context,
             scope.input,
             input.world_input,
+            input.timing,
             self.config,
         );
         WritingSession {
@@ -63,6 +66,7 @@ impl<W: StructuredClient> Writing<'_, W> {
             history_backend: self.client.backend_name(),
             history,
             draft_input: text,
+            last_world_input: input.world_input.to_owned(),
         }
     }
     pub(crate) async fn draft(
@@ -146,9 +150,9 @@ impl<W: StructuredClient> Writing<'_, W> {
         session: &mut WritingSession,
     ) -> Result<Written> {
         let scope = &writing_input.turn;
-        if session.history_model != self.client.model_name()
-            || session.history_backend != self.client.backend_name()
-        {
+        let same_session = session.history_model == self.client.model_name()
+            && session.history_backend == self.client.backend_name();
+        if !same_session {
             transfer_history(&mut session.history)?;
             session.history_model = self.client.model_name().into();
             session.history_backend = self.client.backend_name();
@@ -158,15 +162,30 @@ impl<W: StructuredClient> Writing<'_, W> {
                 message.clear_thought_signatures();
             }
         }
+        let mut input = if same_session {
+            let updated_world = (writing_input.world_input != session.last_world_input)
+                .then_some(writing_input.world_input);
+            if updated_world.is_some() {
+                session.last_world_input = writing_input.world_input.to_owned();
+            }
+            self::requests::writer_revision_continuation_input(
+                revision.repair,
+                updated_world,
+                self.config,
+            )
+        } else {
+            session.last_world_input = writing_input.world_input.to_owned();
+            self::requests::writer_revision_turn_input(
+                scope.context,
+                scope.input,
+                revision.candidate,
+                revision.repair,
+                writing_input.world_input,
+                writing_input.timing,
+                self.config,
+            )
+        };
         let history = &mut session.history;
-        let mut input = self::requests::writer_revision_turn_input(
-            scope.context,
-            scope.input,
-            revision.candidate,
-            revision.repair,
-            writing_input.world_input,
-            self.config,
-        );
         let output = client::write_context(
             self.client,
             &crate::components::prompt::render_player_character(

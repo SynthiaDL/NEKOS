@@ -72,9 +72,15 @@ async fn revision_is_written_once_and_verified_before_commit() {
                 .iter()
                 .all(|input| !input.contains("## 本轮独立表达签"))
         );
+        assert!(write_inputs[1].contains("针对你上一轮刚输出的待修订稿"));
         assert!(write_inputs[1].contains("## [audit_0]"));
         assert!(write_inputs[1].contains("需要修复。"));
         assert!(!write_inputs[1].contains("## [audit_1]"));
+        assert!(!write_inputs[1].contains("依系统指令生成下一互动拍"));
+        assert!(!write_inputs[1].contains("## 当前时间"));
+        assert!(!write_inputs[1].contains("## 本轮用户输入"));
+        assert!(!write_inputs[1].contains("### 待修订稿"));
+        assert!(!write_inputs[1].contains("## 重复修正的局部授权"));
     }
     {
         let histories = histories.lock().unwrap();
@@ -507,6 +513,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             instructions: Arc::default(),
         };
         let revision_history = revision_writer.inner.histories.clone();
+        let revision_writes = revision_writer.inner.writes.clone();
         let revision_instructions = revision_writer.instructions.clone();
         let original = FakeReviewClient::passing(1);
         original.audits.lock().unwrap()[0]
@@ -564,6 +571,17 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             *revision_instructions.lock().unwrap(),
             vec!["revision instructions only"]
         );
+        let rev_input = revision_writes.lock().unwrap()[0].clone();
+        assert!(!rev_input.contains("依系统指令生成下一互动拍"));
+        if draft_model == revision_model {
+            assert!(rev_input.contains("针对你上一轮刚输出的待修订稿"));
+            assert!(!rev_input.contains("### 待修订稿"));
+            assert!(!rev_input.contains("## 当前时间"));
+        } else {
+            assert!(rev_input.contains("### 待修订稿"));
+            assert!(rev_input.contains("## 当前时间"));
+            assert!(rev_input.contains("## 本轮用户输入"));
+        }
         assert!(
             revision_history.lock().unwrap()[0]
                 .iter()

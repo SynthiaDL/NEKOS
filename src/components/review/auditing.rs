@@ -93,7 +93,12 @@ pub(crate) async fn audit<R: StructuredClient>(
 ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
     let request = audit_request(
         config,
-        AuditInput::from_turn(turn, draft, &world_context.review_world_input),
+        AuditInput::from_turn(
+            turn,
+            draft,
+            &world_context.review_world_input,
+            &world_context.continuity_timing_input,
+        ),
     );
     checked_audit(client, world_context.proposals(), request, previous).await
 }
@@ -107,7 +112,12 @@ pub(crate) async fn check_revision_continuity<R: StructuredClient>(
 ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
     let request = continuity_request(
         config,
-        AuditInput::from_turn(turn, draft, &world_context.review_world_input),
+        AuditInput::from_turn(
+            turn,
+            draft,
+            &world_context.review_world_input,
+            &world_context.continuity_timing_input,
+        ),
     );
     checked_audit(client, world_context.proposals(), request, previous).await
 }
@@ -168,6 +178,7 @@ pub(crate) async fn verify<R: StructuredClient>(
 pub(crate) fn decide_capabilities(
     expression_tasks: Vec<crate::components::expression_tasks::policy::Decision>,
     repetition: Option<super::repetition::RepetitionAssessment>,
+    repetition_revision_guidance: &str,
 ) -> LocalDecisions {
     let mut findings = Vec::new();
     let mut notes = Vec::new();
@@ -183,7 +194,7 @@ pub(crate) fn decide_capabilities(
     }
     let repetition_present = repetition.is_some();
     if let Some(repetition) = repetition {
-        findings.push(repetition.finding());
+        findings.push(repetition.finding(repetition_revision_guidance));
     }
     LocalDecisions {
         repetition_present,

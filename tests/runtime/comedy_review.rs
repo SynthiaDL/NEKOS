@@ -261,13 +261,20 @@ async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
             assert_eq!(reviews.len(), 1);
             assert_eq!(calls[0]["task"]["selections"].as_array().unwrap().len(), 2);
             assert_eq!(calls[0]["task"], reviews[0]["task"]);
-            assert_eq!(calls[0]["facet_comedy"], reviews[0]["facet_comedy"]);
+            assert!(calls[0].get("facet_comedy").is_none());
+            assert!(reviews[0].get("facet_comedy").is_none());
             let opening = state.directions[0].opening.as_ref().unwrap();
             assert_eq!(opening.selection_actors.len(), 2);
             assert!(opening.actors.iter().any(|a| a == "嘉祥"));
             // Same parent and configured seed, but a threshold between the two fixed rolls:
             // exactly one facet gets a hook; both directions must still reach Writer.
-            let rolls = calls[0]["facet_comedy"]["facets"].as_array().unwrap();
+            let rolls = state
+                .creative
+                .opening_trace
+                .as_ref()
+                .unwrap()["facet_comedy"]["facets"]
+                .as_array()
+                .unwrap();
             let threshold = rolls[0]["roll"]
                 .as_f64()
                 .unwrap()
@@ -309,7 +316,8 @@ async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
             let brief = serde_json::to_value(partial_state.writer_projection(4)).unwrap();
             let actors = brief["directions_by_actor"].as_array().unwrap();
             assert_eq!(actors.len(), 2);
-            assert_eq!(actors.iter().filter(|a| !a["opening"].is_null()).count(), 1);
+            assert!(actors.iter().all(|a| a.get("opening").is_none()));
+            assert_eq!(brief["direction_openings"].as_array().unwrap().len(), 1);
         }
     }
 }
@@ -378,16 +386,15 @@ async fn selected_comedy_review_and_revision_replay_after_writer_failure() {
         reviewer.calls.lock().unwrap()[0]["selected_opening"],
         creator.revisions.lock().unwrap()[0]["selected_opening"]
     );
-    let comedy = creator.creator.calls.lock().unwrap()[0]["facet_comedy"].clone();
-    assert_eq!(comedy["requested"], true);
-    assert_eq!(reviewer.calls.lock().unwrap()[0]["facet_comedy"], comedy);
-    assert_eq!(creator.revisions.lock().unwrap()[0]["facet_comedy"], comedy);
+    assert!(creator.creator.calls.lock().unwrap()[0].get("facet_comedy").is_none());
+    assert!(reviewer.calls.lock().unwrap()[0].get("facet_comedy").is_none());
+    assert!(creator.revisions.lock().unwrap()[0].get("facet_comedy").is_none());
     let committed = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();
     assert_eq!(
-        committed.drama.unwrap().creative.opening_trace.unwrap()["facet_comedy"],
-        comedy
+        committed.drama.unwrap().creative.opening_trace.unwrap()["facet_comedy"]["requested"],
+        true
     );
     assert!(inputs.lock().unwrap()[0].contains("原事项暂缓"));
     assert!(!inputs.lock().unwrap()[0].contains("原事项状态悬空"));

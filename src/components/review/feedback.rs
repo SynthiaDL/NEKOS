@@ -9,6 +9,7 @@ pub(crate) struct ReviewWorldContext {
     plan: crate::components::planning::PlanReview,
     pub(crate) writer_world_input: String,
     pub(crate) review_world_input: String,
+    pub(crate) continuity_timing_input: String,
     pub(crate) expression_world_input: String,
 }
 impl ReviewWorldContext {
@@ -21,10 +22,21 @@ impl ReviewWorldContext {
             plan,
             writer_world_input: String::new(),
             review_world_input: String::new(),
+            continuity_timing_input: String::new(),
             expression_world_input: String::new(),
         };
         world_context.refresh()?;
         Ok(world_context)
+    }
+    pub(crate) fn writer_timing(
+        &self,
+    ) -> Option<crate::components::writing::inputs::TurnTiming<'_>> {
+        self.plan.inputs().and_then(|i| i.timing()).map(|t| {
+            crate::components::writing::inputs::TurnTiming {
+                previous_time: t.previous_time(),
+                narrative_start: t.narrative_start(),
+            }
+        })
     }
     pub(crate) fn merge(
         &mut self,
@@ -47,18 +59,9 @@ impl ReviewWorldContext {
     }
     pub(crate) fn refresh(&mut self) -> Result<()> {
         self.plan.refresh();
-        let metadata =
-            super::inputs::proposal_feedback_input(self.plan.proposals(), self.plan.rejections());
+        let metadata = super::inputs::proposal_feedback_input(&self.plan.proposal_feedback_view());
         self.writer_world_input = match self.plan.writing_view() {
-            Some(view) => crate::components::writing::inputs::render_world_input(
-                view,
-                self.plan.inputs().and_then(|i| i.timing()).map(|t| {
-                    crate::components::writing::inputs::TurnTiming {
-                        previous_time: t.previous_time(),
-                        narrative_start: t.narrative_start(),
-                    }
-                }),
-            )?,
+            Some(view) => crate::components::writing::inputs::render_world_input(view)?,
             None => String::new(),
         };
         let review_view = self.plan.review_view();
@@ -67,9 +70,11 @@ impl ReviewWorldContext {
             .map(serde_json::to_string)
             .transpose()?
             .unwrap_or_default();
+        self.continuity_timing_input = super::inputs::render_continuity_timing_input(
+            self.plan.inputs().and_then(|i| i.timing()),
+        );
         self.review_world_input =
-            super::inputs::render_world_input(self.plan.inputs(), review_view.as_ref())?
-                + &metadata;
+            super::inputs::render_world_input(review_view.as_ref())? + &metadata;
         Ok(())
     }
     pub(crate) fn new_rejections(&self) -> &[RejectionRecord] {
@@ -101,7 +106,7 @@ mod tests {
     }
 
     #[test]
-    fn writer_world_input_excludes_proposal_feedback_metadata_while_review_keeps_it() {
+    fn empty_proposal_feedback_section_is_omitted_for_both_writer_and_review() {
         let ctx = ReviewWorldContext::new(None, 1).unwrap();
         assert!(
             !ctx.writer_world_input
@@ -109,9 +114,9 @@ mod tests {
         );
         assert!(!ctx.writer_world_input.contains("proposal_catalog"));
         assert!(
-            ctx.review_world_input
+            !ctx.review_world_input
                 .contains("## 创作提案审查引用与否决反馈")
         );
-        assert!(ctx.review_world_input.contains("proposal_catalog"));
+        assert!(!ctx.review_world_input.contains("proposal_catalog"));
     }
 }

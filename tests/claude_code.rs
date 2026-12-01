@@ -164,8 +164,21 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         .await
         .unwrap();
         let rows = evidence(&capture);
+        let sent = rows[0]["input"].as_str().unwrap();
         let request = format!("{} {}", rows[0]["input"], rows[0]["agent"]);
-        assert!(request.contains("recent-turn"));
+        assert!(!sent.contains("[NEKOS_REQUEST"));
+        assert!(!sent.contains("expression_style"));
+        for forbidden in [
+            "[NEKOS_AUTHORITY",
+            session.as_str(),
+            "audit:stable_character",
+            "recent-turn",
+        ] {
+            assert!(
+                !request.contains(forbidden),
+                "unexpected authority token {forbidden:?} in wire payload"
+            );
+        }
         assert!(request.contains("independent per-rule speech window"));
         assert!(request.contains("do not expand any character audit's authority"));
         assert!(request.contains("旧发言"));

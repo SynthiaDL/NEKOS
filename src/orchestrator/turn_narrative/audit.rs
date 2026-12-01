@@ -165,7 +165,15 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
 
         // Preserve error precedence after diagnostics: audits, expressions, repetition.
         let audits = audits?;
-        let decisions = decide_capabilities(expressions.decisions?, repetition?.map(|o| o.value));
+        let repetition_guidance = crate::components::prompt::render_player_character(
+            &self.review.repetition.revision_guidance,
+            &scope.context.session.player_character,
+        );
+        let decisions = decide_capabilities(
+            expressions.decisions?,
+            repetition?.map(|o| o.value),
+            &repetition_guidance,
+        );
         let report = ReviewReport::conclude(
             audits,
             self.review,

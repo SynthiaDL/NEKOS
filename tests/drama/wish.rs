@@ -962,11 +962,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
     assert!(w_prop.get("why_now").is_none());
 
     let review_json = serde_json::to_value(world.review_view(3, &[])).unwrap();
-    let r_prop = &review_json["wish_proposal"];
-    assert_eq!(r_prop["owner"], "巧克力");
-    assert!(r_prop.get("id").is_none());
-    assert!(r_prop.get("facet_id").is_none());
-    assert!(r_prop.get("why_now").is_none());
+    assert!(review_json.get("wish_proposal").is_none());
 
     let options_json = serde_json::to_string(&world.options_view()).unwrap();
     assert!(!options_json.contains("wish_3_1"));
@@ -976,8 +972,23 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
     assert_eq!(catalog_items.len(), 1);
     assert_eq!(catalog_items[0].reference, "wish:wish_3_1:turn-3");
     assert_eq!(catalog_items[0].kind(), ProposalKind::Wish);
+    let feedback_json = serde_json::to_value(proposals::review_feedback_view(
+        &catalog_items,
+        &drama.creative.proposal_rejections,
+        Some(&world),
+        3,
+    ))
+    .unwrap();
+    let r_prop = &feedback_json["proposal_catalog"][0]["content"];
+    assert_eq!(r_prop["owner"], "巧克力");
+    assert_eq!(r_prop["preferred_partner"], "香草");
+    assert_eq!(r_prop["surface_mode"], "act_now");
+    assert!(r_prop.get("id").is_none());
+    assert!(r_prop.get("facet_id").is_none());
+    assert!(r_prop.get("why_now").is_none());
+    assert!(r_prop.get("contract").is_none());
     let rep_view = RepetitionView {
-        writing: inputs.writing_view(Some(&world), 3),
+        writing: world.repetition_writing_view(3),
         proposals: catalog_items
             .iter()
             .map(proposals::Proposal::reference_view)

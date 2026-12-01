@@ -52,10 +52,11 @@ impl GenerateOptionsError {
 
 #[derive(Serialize)]
 struct OptionsInput<'a> {
-    player_character: &'a str,
     option_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
     world: Option<&'a OptionsWorldView<'a>>,
     current_time: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
     player_hint: Option<&'a str>,
 }
 
@@ -108,7 +109,6 @@ pub async fn generate_options(
 
     let base_input = OptionsInput {
         current_time: &turn.context.current_time,
-        player_character,
         option_count: config.option_count,
         player_hint,
         world,
@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(lc.authority.as_ref().unwrap().lane, "options");
         let input_json: Value = serde_json::from_str(&req.input.text()).unwrap();
         assert_eq!(input_json["current_time"], "2026-09-03T12:05:00+09:00");
-        assert_eq!(input_json["player_character"], "嘉祥");
+        assert!(input_json.get("player_character").is_none());
         assert_eq!(input_json["option_count"], 3);
         assert_eq!(input_json["player_hint"], "问问店里的准备情况");
         assert_eq!(
@@ -426,8 +426,9 @@ mod tests {
         assert_eq!(reqs.len(), 2);
         assert_eq!(reqs[1].options.thinking_enabled, Some(true));
         let repair_json: Value = serde_json::from_str(&reqs[1].input.text()).unwrap();
-        assert_eq!(repair_json["player_hint"], Value::Null);
-        assert_eq!(repair_json["world"], Value::Null);
+        assert!(repair_json.get("player_hint").is_none());
+        assert!(repair_json.get("world").is_none());
+        assert!(repair_json.get("player_character").is_none());
         assert_eq!(
             repair_json["protocol_correction"]["rejected_output"],
             bad_npc

@@ -23,6 +23,7 @@ pub(crate) struct Finding {
     pub scope: RequirementScope,
     pub requires_revision: bool,
     pub review: String,
+    pub repair_guidance: Option<String>,
     pub rejections: Option<Rejections<RejectionsChecked>>,
 }
 impl Finding {
@@ -36,6 +37,7 @@ impl Finding {
             scope: RequirementScope::Required,
             requires_revision: audit.requires_revision,
             review: audit.review,
+            repair_guidance: None,
             rejections: Some(rejections),
         }
     }
@@ -45,8 +47,13 @@ impl Finding {
             scope: RequirementScope::AuthorizedAdjustment,
             requires_revision,
             review,
+            repair_guidance: None,
             rejections: None,
         }
+    }
+    pub(crate) fn with_repair_guidance(mut self, guidance: Option<String>) -> Self {
+        self.repair_guidance = guidance;
+        self
     }
 }
 
@@ -75,6 +82,16 @@ impl RepairRequirements {
             text.push_str(note);
         }
         text.push_str(&rejection_requirements(&self.rejections));
+        for guidance in self
+            .findings
+            .iter()
+            .filter(|f| f.requires_revision)
+            .filter_map(|f| f.repair_guidance.as_deref())
+            .filter(|g| !g.trim().is_empty())
+        {
+            text.push_str("\n\n");
+            text.push_str(guidance.trim());
+        }
         text
     }
     pub(crate) fn verification(&self) -> String {
@@ -126,9 +143,9 @@ fn rejection_requirements(records: &[RejectionRecord]) -> String {
     }
     format!(
         "\n必须消除以下被否决提案的错误前提，保留既定事实与相容内容，不按原提案恢复。终验检查实际消除错误，不要求逐字落实建议：\n{}",
-        serde_json::to_string(&crate::components::planning::proposals::feedback_input(
-            records
-        ))
+        serde_json::to_string(
+            &crate::components::planning::proposals::review_feedback_input(records)
+        )
         .expect("feedback is serializable")
     )
 }
@@ -242,6 +259,7 @@ mod tests {
             scope,
             requires_revision: true,
             review: review.into(),
+            repair_guidance: None,
             rejections: None,
         }
     }

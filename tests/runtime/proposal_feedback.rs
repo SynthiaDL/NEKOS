@@ -235,11 +235,16 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         .find(|v| v.get("drama_directions").is_some())
         .unwrap();
     assert!(
+        revised["drama_directions"]
+            .get("direction_openings")
+            .is_none()
+    );
+    assert!(
         revised["drama_directions"]["directions_by_actor"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|d| d["opening"].is_null())
+            .all(|d| d.get("opening").is_none())
     );
     let current = storage.get_session(&session.id).await.unwrap();
     let world = planning_state(&storage, &current.boundary()).await.unwrap();

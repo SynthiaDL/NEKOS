@@ -361,7 +361,24 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
             serde_json::from_str(&std::fs::read_to_string(capture.join("request.json")).unwrap())
                 .unwrap();
         let request = value.to_string();
-        assert!(request.contains("recent-turn"));
+        if index == 0 {
+            assert!(!request.contains("[NEKOS_REQUEST"));
+        } else {
+            assert!(request.contains(
+                "[NEKOS_REQUEST rev=0 turns=1]\\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\\n"
+            ));
+        }
+        for forbidden in [
+            "[NEKOS_AUTHORITY",
+            session.id.as_str(),
+            "audit:stable_character",
+            "recent-turn",
+        ] {
+            assert!(
+                !request.contains(forbidden),
+                "unexpected authority token {forbidden:?} in wire payload"
+            );
+        }
         assert!(request.contains("independent per-rule speech window"));
         assert!(request.contains("do not expand any character audit's authority"));
         assert!(request.contains("旧发言"));

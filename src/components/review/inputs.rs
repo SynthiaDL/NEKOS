@@ -1,15 +1,25 @@
 //! Prompt rendering for narrative generation, auditing and proposal feedback.
 use crate::Result;
 use crate::components::context::append_transcript;
-use crate::components::planning::proposals::Proposal;
-use crate::components::planning::proposals::RejectionRecord;
-use crate::components::planning::proposals::active_catalog;
-use crate::components::planning::proposals::feedback_input;
-use serde_json::json;
+use crate::components::planning::proposals::ProposalFeedbackView;
 use std::fmt::Write as _;
 
 use crate::components::context::StoryContext;
 use crate::components::writing::CheckedTurnDraft;
+
+fn append_section(output: &mut String, section: &str) {
+    let trimmed = section.trim_start_matches('\n');
+    if trimmed.is_empty() {
+        return;
+    }
+    if !output.is_empty() {
+        if !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push('\n');
+    }
+    output.push_str(trimmed);
+}
 
 pub fn review_context_input(
     context: &StoryContext,
@@ -17,14 +27,17 @@ pub fn review_context_input(
     user_input: &str,
     world: &str,
 ) -> String {
-    let mut output = String::from("## 缓存锚点后的对话记录\n");
-    append_transcript(&mut output, &context.transcript[after..]);
-    output.push_str(world);
-    let _ = write!(
-        output,
-        "\n\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}",
+    let mut output = String::new();
+    if after < context.transcript.len() {
+        output.push_str("## 缓存锚点后的对话记录\n");
+        append_transcript(&mut output, &context.transcript[after..]);
+    }
+    append_section(&mut output, world);
+    let tail = format!(
+        "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}",
         context.current_time, user_input
     );
+    append_section(&mut output, &tail);
     output
 }
 
@@ -35,10 +48,13 @@ pub fn review_shared_input(
     draft: &CheckedTurnDraft,
     world: &str,
 ) -> String {
-    let mut output = String::from("## 缓存锚点后的对话记录\n");
-    append_transcript(&mut output, &context.transcript[after..]);
-    output.push_str(world);
-    output.push_str(&review_candidate_input(context, user_input, draft));
+    let mut output = String::new();
+    if after < context.transcript.len() {
+        output.push_str("## 缓存锚点后的对话记录\n");
+        append_transcript(&mut output, &context.transcript[after..]);
+    }
+    append_section(&mut output, world);
+    append_section(&mut output, &review_candidate_input(context, user_input, draft));
     output
 }
 
@@ -51,7 +67,7 @@ pub fn review_candidate_input(
     let draft = draft.to_prompt_json();
     let _ = write!(
         output,
-        "\n\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## Writer 候选\n\n<draft>\n{draft}\n</draft>",
+        "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## Writer 候选\n\n<draft>\n{draft}\n</draft>",
         context.current_time, user_input
     );
     output
@@ -70,37 +86,55 @@ pub fn verification_input(
     previous: &CheckedTurnDraft,
     revised: &CheckedTurnDraft,
 ) -> String {
-    let original = original.to_prompt_json();
-    let previous = previous.to_prompt_json();
-    let revised = revised.to_prompt_json();
-    format!(
-        "## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original}\n</original_draft>\n\n## 本轮返修前稿\n\n<previous_draft>\n{previous}\n</previous_draft>\n\n## 修订稿\n\n<draft>\n{revised}\n</draft>"
-    )
+    let original_json = original.to_prompt_json();
+    let revised_json = revised.to_prompt_json();
+    if previous.narrative == original.narrative {
+        format!(
+            "## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original_json}\n</original_draft>\n\n## 修订稿\n\n<draft>\n{revised_json}\n</draft>"
+        )
+    } else {
+        let previous_json = previous.to_prompt_json();
+        format!(
+            "## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original_json}\n</original_draft>\n\n## 本轮返修前稿\n\n<previous_draft>\n{previous_json}\n</previous_draft>\n\n## 修订稿\n\n<draft>\n{revised_json}\n</draft>"
+        )
+    }
 }
 
-/// Review's authoritative world projection; planning supplies typed data only.
+/// Review's authoritative world projection (without timing contract, which is continuity-only).
 pub fn render_world_input(
-    inputs: Option<&crate::components::planning::output::WorldInputs>,
     state: Option<&crate::components::planning::ReviewView<'_>>,
 ) -> Result<String> {
-    match inputs {
-        Some(inputs) => {
-            let timing=inputs.timing().map_or_else(String::new, |t|format!("\n\n## 本轮计时契约\n上一提交时间：{}。Planner 已结算至：{}。正文计时起点（narrative_start_time）：{}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。",t.previous_time(),t.narrative_start(),t.narrative_start()));
-            Ok(format!(
-                "\n\n## 世界状态（background 是已结算事实；已提交对话历史与终稿证据是已发生事件的权威依据；drama 中方向、opening、proposed 伏笔及触发时机，以及 relationship_characterization 都是创作取向，不是事实或玩家承诺。方向退出不证明互动、愿望或承诺已结束。独立关系取向不要求换人、转移活动或对方配合，不能用它证明终稿已经落实。离屏事实不得因此让玩家或角色全知）\n{}{}",
-                serde_json::to_string(&state)?,
-                timing
-            ))
-        }
+    match state {
+        Some(view) => Ok(format!(
+            "\n\n## 世界状态（background 是已结算事实；已提交对话历史与终稿证据是已发生事件的权威依据；drama 中方向、selected_payoff 以及 relationship_characterization 都是创作取向，不是事实或玩家承诺。方向退出不证明互动、愿望或承诺已结束。独立关系取向不要求换人、转移活动或对方配合，不能用它证明终稿已经落实。离屏事实不得因此让玩家或角色全知）\n{}",
+            serde_json::to_string(view)?
+        )),
         None => Ok(String::new()),
     }
 }
-/// Explicit review feedback supplied to each consumer after applying tentative changes.
-pub fn proposal_feedback_input(proposals: &[Proposal], records: &[RejectionRecord]) -> String {
-    let active_catalog = active_catalog(proposals, records);
+
+/// Timing contract scoped strictly to continuity audits (`continuity_reality` and `revision_continuity`).
+pub fn render_continuity_timing_input(
+    timing: Option<&crate::components::planning::output::TimingContract>,
+) -> String {
+    timing.map_or_else(String::new, |t| {
+        format!(
+            "\n\n## 本轮计时契约\n上一提交时间：{}。Planner 已结算至：{}。正文计时起点（narrative_start_time）：{}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。",
+            t.previous_time(),
+            t.narrative_start(),
+            t.narrative_start()
+        )
+    })
+}
+
+/// Explicit review feedback supplied after applying tentative changes; omitted when both catalog and rejections are empty.
+pub fn proposal_feedback_input(feedback: &ProposalFeedbackView<'_>) -> String {
+    if feedback.is_empty() {
+        return String::new();
+    }
     format!(
         "\n\n## 创作提案审查引用与否决反馈\n{}\n被否决的是创作指令及错误前提，不撤销已发生事实。不得为兑现提案恢复错误前提；允许保留相容内容。",
-        json!({"proposal_catalog":active_catalog,"proposal_rejections":feedback_input(records)})
+        serde_json::to_string(feedback).expect("proposal feedback is serializable")
     )
 }
 
@@ -193,6 +227,12 @@ mod tests {
         assert!(!input.contains("elapsed_minutes"));
         assert!(!input.contains("终验任务"));
         assert!(input.contains("大家都拍得特别可爱呢"));
+
+        let round1 = verification_input("只修复手机位置。", &original, &original, &revised);
+        assert!(round1.contains("## 最初 Writer 候选"));
+        assert!(!round1.contains("## 本轮返修前稿"));
+        assert!(!round1.contains("<previous_draft>"));
+        assert!(round1.contains("## 修订稿"));
     }
 
     #[test]
@@ -260,9 +300,22 @@ mod tests {
         );
         assert!(prefix.contains("嘉祥：我回来了。"));
         assert!(!input.contains("嘉祥：我回来了。"));
+        assert!(!input.contains("## 缓存锚点后的对话记录"));
         assert!(input.contains("巧克力：蛋糕！"));
         assert!(input.find("## 世界状态").unwrap() < input.find("## 当前时间").unwrap());
         assert!(input.find("## 当前时间").unwrap() < input.find("## Writer 候选").unwrap());
+
+        let with_tail = review_shared_input(
+            &context,
+            0,
+            "嘉祥：午饭吃什么？",
+            &TurnDraft::new(1, "巧克力：蛋糕！".into())
+                .check("嘉祥")
+                .unwrap(),
+            "\n\n## 世界状态\n{}",
+        );
+        assert!(with_tail.starts_with("## 缓存锚点后的对话记录\n"));
+        assert!(with_tail.contains("嘉祥：我回来了。"));
     }
 
     #[test]

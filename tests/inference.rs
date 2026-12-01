@@ -2499,3 +2499,188 @@ async fn missing_usage_preserves_last_measured_input_on_the_same_session() {
         .unwrap();
     assert_eq!(rows[0].last_input_tokens, Some(100));
 }
+
+#[test]
+fn snapshot_wire_input_omits_authority_uuids_and_anchors_only_reused_sessions() {
+    let authority = Authority {
+        session_id: "01960000-0000-7000-8000-000000000010".into(),
+        lane: "audit:continuity".into(),
+        context_revision: 5,
+        parent_turn_id: Some("01960000-0000-7000-8000-000000000011".into()),
+        attempt_id: Some("01960000-0000-7000-8000-000000000012".into()),
+        request_id: "01960000-0000-7000-8000-000000000013".into(),
+        committed_turn_ids: vec![
+            "01960000-0000-7000-8000-000000000014".into(),
+            "01960000-0000-7000-8000-000000000015".into(),
+            "01960000-0000-7000-8000-000000000016".into(),
+        ],
+    };
+    let mut ctx = LogicalContext::snapshot("payload".into(), Some(authority.clone()));
+    ctx.fixed = vec![ModelContent::user_text("fixed-section")];
+    ctx.history = vec![ModelContent::user_text("history-section")];
+
+    let cold = ctx.wire_input();
+    assert_eq!(cold, ctx.wire_input_for_session(true, false));
+    assert_eq!(cold, "fixed-section\n\nhistory-section\n\npayload");
+    assert!(!cold.contains("[NEKOS_REQUEST"));
+    assert!(!cold.contains("[NEKOS_AUTHORITY"));
+
+    let reused = ctx.wire_input_for_session(true, true);
+    let expected_anchor = "[NEKOS_REQUEST rev=5 turns=3]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n";
+    assert_eq!(
+        reused,
+        format!("fixed-section\n\nhistory-section\n\n{expected_anchor}payload")
+    );
+    assert!(!reused.contains("[NEKOS_AUTHORITY"));
+
+    for wire in [&cold, &reused] {
+        assert!(!wire.contains(&authority.session_id));
+        assert!(!wire.contains(&authority.request_id));
+        assert!(!wire.contains(authority.parent_turn_id.as_deref().unwrap()));
+        assert!(!wire.contains(authority.attempt_id.as_deref().unwrap()));
+        for turn_id in &authority.committed_turn_ids {
+            assert!(!wire.contains(turn_id));
+        }
+    }
+
+    ctx.authority = None;
+    assert_eq!(
+        ctx.wire_input_for_session(true, true),
+        "fixed-section\n\nhistory-section\n\npayload"
+    );
+}
+
+#[tokio::test]
+async fn runtime_session_reuse_anchors_wire_input_while_persisting_full_authority() {
+    struct WireRecordingBackend {
+        sent: Arc<Mutex<Vec<(bool, String)>>>,
+    }
+
+    impl Backend for WireRecordingBackend {
+        fn name(&self) -> &'static str {
+            "codex-app-server"
+        }
+        fn model(&self) -> &'static str {
+            "fixture"
+        }
+        fn identity(&self) -> String {
+            "wire-recording-fixture".into()
+        }
+        fn policy(&self) -> SessionPolicy {
+            SessionPolicy::new(
+                true,
+                nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+                None,
+            )
+        }
+        fn generate<'a>(
+            &'a self,
+            _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+            context: &'a LogicalContext,
+            handle: Option<&'a str>,
+            events: &'a mut dyn SessionEvents,
+            _delivery: &'a nekos_inference::Delivery<'a>,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async move {
+                let session_reused = handle.is_some();
+                let wire = context.wire_input_for_session(true, session_reused);
+                self.sent.lock().unwrap().push((session_reused, wire));
+                let thread = handle.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
+                events.initialized(&thread).await?;
+                Ok(BackendResponse {
+                    physical_input_tokens: Some(100),
+                    response: None,
+                    handle: Some(thread),
+                    output: ModelOutput {
+                        value: json!({"answer": "ok", "messages": []}),
+                        usage: Usage {
+                            input_tokens: 100,
+                            ..Usage::ZERO
+                        },
+                        metrics: ModelMetrics {
+                            session_reused: Some(session_reused),
+                            ..ModelMetrics::default()
+                        },
+                        input: None,
+                        context: (),
+                    },
+                })
+            })
+        }
+    }
+
+    let storage = Storage::open_in_memory().await.unwrap();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let rt = Runtime::new(
+        Arc::new(WireRecordingBackend { sent: sent.clone() }),
+        storage.clone(),
+    );
+
+    let session_uuid = "01960000-0000-7000-8000-000000000101";
+    let parent_uuid = "01960000-0000-7000-8000-000000000102";
+    let attempt_uuid = "01960000-0000-7000-8000-000000000103";
+    let req_1_uuid = "01960000-0000-7000-8000-000000000104";
+    let req_2_uuid = "01960000-0000-7000-8000-000000000105";
+    let turn_1_uuid = "01960000-0000-7000-8000-000000000106";
+    let turn_2_uuid = "01960000-0000-7000-8000-000000000107";
+
+    let mut ctx = LogicalContext::snapshot(
+        "current".into(),
+        Some(Authority {
+            session_id: session_uuid.into(),
+            lane: "persona".into(),
+            context_revision: 2,
+            parent_turn_id: Some(parent_uuid.into()),
+            attempt_id: Some(attempt_uuid.into()),
+            request_id: req_1_uuid.into(),
+            committed_turn_ids: vec![turn_1_uuid.into(), turn_2_uuid.into()],
+        }),
+    );
+
+    // Call 1: cold fresh snapshot session.
+    rt.execute(request(), &ctx).await.unwrap();
+    // Call 2: reused snapshot session within same boundary and attempt.
+    ctx.authority.as_mut().unwrap().request_id = req_2_uuid.into();
+    rt.execute(request(), &ctx).await.unwrap();
+    // Call 3: revision change forces a fresh cold session.
+    ctx.authority.as_mut().unwrap().context_revision = 3;
+    rt.execute(request(), &ctx).await.unwrap();
+
+    let recorded = sent.lock().unwrap();
+    assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[0], (false, "current".into()));
+    assert_eq!(
+        recorded[1],
+        (
+            true,
+            "[NEKOS_REQUEST rev=2 turns=2]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\ncurrent".into()
+        )
+    );
+    assert_eq!(recorded[2], (false, "current".into()));
+    for (_, wire) in recorded.iter() {
+        for secret in [
+            "[NEKOS_AUTHORITY",
+            session_uuid,
+            parent_uuid,
+            attempt_uuid,
+            req_1_uuid,
+            req_2_uuid,
+            turn_1_uuid,
+            turn_2_uuid,
+        ] {
+            assert!(!wire.contains(secret));
+        }
+    }
+
+    let rows = storage
+        .backend_conversations_for_session(session_uuid)
+        .await
+        .unwrap();
+    assert!(rows.iter().any(|row| {
+        row.authority.session_id == session_uuid
+            && row.authority.parent_turn_id.as_deref() == Some(parent_uuid)
+            && row.authority.attempt_id.as_deref() == Some(attempt_uuid)
+            && row.authority.request_id == req_2_uuid
+            && row.authority.committed_turn_ids == vec![turn_1_uuid, turn_2_uuid]
+    }));
+}

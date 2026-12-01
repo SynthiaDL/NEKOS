@@ -60,7 +60,7 @@ async fn main() -> nekos::Result<()> {
             .iter()
             .map(|(id, c)| Ok((id.clone(), sessions.bind(c, &context.session.id)?)))
             .collect::<nekos::Result<std::collections::BTreeMap<_, _>>>()?;
-        let (_, world) = nekos_tools::world_inputs(&context, &fixture.state, None)?;
+        let worlds = nekos_tools::world_inputs(&context, &fixture.state, None)?;
         let draft = fixture.draft.check(&context.session.player_character)?;
         let mut requests = Vec::new();
         for audit in &prompts.audits {
@@ -71,7 +71,8 @@ async fn main() -> nekos::Result<()> {
                     context: &context,
                     user_input: &fixture.current_input,
                     draft: &draft,
-                    world_context_text: &world,
+                    world_context_text: &worlds.review,
+                    continuity_timing_text: &worlds.continuity_timing,
                     attempt_id: &attempt,
                     request_id: &attempt,
                 },

@@ -268,7 +268,8 @@ fn persona_export_is_a_persona_contract() {
         serde_json::from_slice(&std::fs::read(dir.path().join("input.json")).unwrap()).unwrap();
     let schema: Value =
         serde_json::from_slice(&std::fs::read(dir.path().join("schema.json")).unwrap()).unwrap();
-    assert_eq!(input["phase"], "drama_persona");
+    assert!(input.get("phase").is_none());
+    assert!(input["drama"].get("catalog").is_some());
     assert!(schema["properties"].get("appearances").is_some());
     assert!(schema["properties"].get("characterizations").is_none());
 }
@@ -486,13 +487,38 @@ fn world_inputs_excludes_proposal_feedback_from_writer_while_preserving_review()
         current_time: "2026-10-20T12:00:00Z".into(),
         scene_context: String::new(),
     };
-    let state = nekos::components::planning::state::PlanningState {
+    let mut state = nekos::components::planning::state::PlanningState {
         through_time: Some("2026-10-20T12:00:00Z".into()),
         ..Default::default()
     };
-    let (writer, review) = nekos_tools::world_inputs(&context, &state, None).unwrap();
-    assert!(!writer.contains("## 创作提案审查引用与否决反馈"));
-    assert!(!writer.contains("proposal_catalog"));
-    assert!(review.contains("## 创作提案审查引用与否决反馈"));
-    assert!(review.contains("proposal_catalog"));
+    let empty_worlds = nekos_tools::world_inputs(&context, &state, None).unwrap();
+    assert!(!empty_worlds.writer.contains("## 创作提案审查引用与否决反馈"));
+    assert!(!empty_worlds.writer.contains("proposal_catalog"));
+    assert!(!empty_worlds.review.contains("## 创作提案审查引用与否决反馈"));
+    assert!(!empty_worlds.review.contains("proposal_catalog"));
+    assert!(empty_worlds.continuity_timing.contains("## 本轮计时契约"));
+    assert!(!empty_worlds.review.contains("## 本轮计时契约"));
+
+    state
+        .drama
+        .as_mut()
+        .unwrap()
+        .creative
+        .selected_environment = Some(
+        nekos::components::planning::drama::events::SelectedEnvironmentProposal {
+            id: "env-1".into(),
+            trigger_kind:
+                nekos::components::planning::drama::events::EnvironmentTriggerKind::Entry,
+            departure_tier:
+                nekos::components::planning::drama::events::EnvironmentTier::Everyday,
+            condition: "微风吹过窗台".into(),
+            sensory_details: vec!["风铃轻响".into()],
+            source_turn: 1,
+        },
+    );
+    let active_worlds = nekos_tools::world_inputs(&context, &state, None).unwrap();
+    assert!(!active_worlds.writer.contains("## 创作提案审查引用与否决反馈"));
+    assert!(!active_worlds.writer.contains("proposal_catalog"));
+    assert!(active_worlds.review.contains("## 创作提案审查引用与否决反馈"));
+    assert!(active_worlds.review.contains("proposal_catalog"));
 }

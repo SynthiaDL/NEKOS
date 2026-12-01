@@ -12,6 +12,41 @@ pub struct BackgroundState {
     pub foreground: Vec<String>,
 }
 
+/// Model-facing background actor state without duplicating the actor name inside map values.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ActorStateView<'a> {
+    pub location: &'a str,
+    pub action: &'a str,
+}
+
+/// Model-facing projection of `BackgroundState` (omits redundant nested `actor` keys).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct BackgroundStateView<'a> {
+    pub actors: BTreeMap<&'a str, ActorStateView<'a>>,
+    pub foreground: &'a [String],
+}
+
+impl BackgroundState {
+    pub fn view(&self) -> BackgroundStateView<'_> {
+        BackgroundStateView {
+            actors: self
+                .actors
+                .iter()
+                .map(|(name, action)| {
+                    (
+                        name.as_str(),
+                        ActorStateView {
+                            location: &action.location,
+                            action: &action.action,
+                        },
+                    )
+                })
+                .collect(),
+            foreground: &self.foreground,
+        }
+    }
+}
+
 pub fn pair_in_scene(foreground: &[String], player: &str, actor: &str, counterpart: &str) -> bool {
     foreground.iter().any(|a| a == actor)
         && (counterpart == player || foreground.iter().any(|a| a == counterpart))

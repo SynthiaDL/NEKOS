@@ -125,7 +125,11 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
         nekos::components::turns::time::timestamp(&turn.end_time).unwrap(),
         nekos::components::turns::time::timestamp("2026-09-03T14:01:00+09:00").unwrap()
     );
-    assert!(writes.lock().unwrap()[0].contains("narrative_start_time"));
+    assert!(
+        writes.lock().unwrap()[0]
+            .contains("2026-09-03T14:00:00+09:00（由 2026-09-03T12:00:00+09:00 跳时至此）")
+    );
+    assert!(!writes.lock().unwrap()[0].contains("## 本轮计时契约"));
     let stages = storage
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
         .await
@@ -436,9 +440,12 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
         .iter()
         .map(|s| serde_json::from_str(s).unwrap())
         .collect();
-    let checks: Vec<_> = calls
+    let names = planner.call_names.lock().unwrap().clone();
+    let checks: Vec<_> = names
         .iter()
-        .filter(|c| c["phase"] == "drama_characterizations")
+        .zip(&calls)
+        .filter(|(name, _)| name.as_str() == "drama_characterizations")
+        .map(|(_, c)| c)
         .collect();
     assert_eq!(checks.len(), 1);
     let candidates = checks[0]["drama"]["characterization_candidates"]

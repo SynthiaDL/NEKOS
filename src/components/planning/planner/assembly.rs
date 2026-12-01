@@ -472,14 +472,14 @@ impl WorldPlanningSession<'_> {
                     let mut seen_hooks = BTreeSet::new();
                     for id in &value.rejected_hook_ids {
                         if !seen_hooks.insert(id)
-                            || !state
-                                .creative
-                                .hooks
-                                .iter()
-                                .any(|h| &h.id == id && h.status.is_open())
+                            || !state.creative.hooks.iter().any(|h| {
+                                &h.id == id
+                                    && h.status
+                                        == crate::components::planning::drama::events::HookStatus::Ready
+                            })
                         {
                             return Err(invalid(
-                                "rejected hook id must uniquely reference an open hook",
+                                "rejected hook id must uniquely reference a ready hook",
                             ));
                         }
                     }

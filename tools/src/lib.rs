@@ -7,10 +7,12 @@ use nekos::Result;
 use nekos::components::context::{StoryContext, TranscriptTurn};
 use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::output::WorldInputs;
-use nekos::components::planning::proposals::catalog;
+use nekos::components::planning::proposals::{catalog, review_feedback_view};
 use nekos::components::planning::state::PlanningState;
-use nekos::components::review::inputs::proposal_feedback_input;
-use nekos::components::review::inputs::render_world_input as review_world_input;
+use nekos::components::review::inputs::{
+    proposal_feedback_input, render_continuity_timing_input,
+    render_world_input as review_world_input,
+};
 use nekos::components::writing::inputs::{TurnTiming, render_world_input as writer_world_input};
 use nekos::config::Error as ConfigError;
 use nekos_contracts::persistence::{ArchivedTurn, Session};
@@ -42,12 +44,30 @@ pub fn story_context(
     }
 }
 
+pub struct RenderedWorldInputs {
+    pub writer: String,
+    pub review: String,
+    pub continuity_timing: String,
+    pub timing: Option<(String, String)>,
+}
+
+impl RenderedWorldInputs {
+    pub fn writer_timing(&self) -> Option<TurnTiming<'_>> {
+        self.timing
+            .as_ref()
+            .map(|(previous_time, narrative_start)| TurnTiming {
+                previous_time,
+                narrative_start,
+            })
+    }
+}
+
 /// Use the production projections and rejection filtering at this frozen boundary.
 pub fn world_inputs(
     context: &StoryContext,
     state: &PlanningState,
     background: Option<&BackgroundUpdate>,
-) -> Result<(String, String)> {
+) -> Result<RenderedWorldInputs> {
     let background = background.cloned().unwrap_or_else(|| BackgroundUpdate {
         target_time: state
             .through_time
@@ -72,17 +92,19 @@ pub fn world_inputs(
         .as_ref()
         .map(|s| s.creative.proposal_rejections.as_slice())
         .unwrap_or_default();
-    let timing = inputs.timing().map(|timing| TurnTiming {
-        previous_time: timing.previous_time(),
-        narrative_start: timing.narrative_start(),
-    });
-    let writer = writer_world_input(inputs.writing_view(Some(state), turn), timing)?;
-    let review = review_world_input(
-        Some(&inputs),
-        Some(&state.review_view(turn, &inputs.background().visible)),
-    )?;
-    let feedback = proposal_feedback_input(&proposals, records);
-    Ok((writer, review + &feedback))
+    let timing = inputs
+        .timing()
+        .map(|timing| (timing.previous_time().to_owned(), timing.narrative_start().to_owned()));
+    let writer = writer_world_input(inputs.writing_view(Some(state), turn))?;
+    let review = review_world_input(Some(&state.review_view(turn, &inputs.background().visible)))?;
+    let continuity_timing = render_continuity_timing_input(inputs.timing());
+    let feedback = proposal_feedback_input(&review_feedback_view(&proposals, records, Some(state), turn));
+    Ok(RenderedWorldInputs {
+        writer,
+        review: review + &feedback,
+        continuity_timing,
+        timing,
+    })
 }
 
 /// Production function settings are selected explicitly; experiment controls stay in the tool.

@@ -7,7 +7,7 @@ retain_attempt_thought_signatures = true
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-background-writer.md"]
 
 [revision]
-turn_reminder_file = "prompts/nekopara-revision-turn-reminder.md"
+turn_reminder_file = "prompts/nekopara-writer-turn-reminder.md"
 thinking_enabled = true
 retain_attempt_thought_signatures = true
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-background-writer.md"]

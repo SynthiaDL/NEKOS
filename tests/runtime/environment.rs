@@ -6,9 +6,7 @@ use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::PlanningTask;
 use nekos::components::planning::RepetitionView;
-use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::drama::events::{EnvironmentTier, EnvironmentTriggerKind};
-use nekos::components::planning::output::WorldInputs;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::proposals::{self, ProposalRejection, RejectionScope};
 use nekos::components::review::types::{AuditResult, VerificationResult};
@@ -268,14 +266,8 @@ async fn environment_entry_triggers_reconciles_and_projects_views_across_sqlite_
     let options_json = serde_json::to_string(&options_world).unwrap();
     assert!(!options_json.contains(&selected.condition));
     let proposals = proposals::catalog(drama_t0, selected.source_turn);
-    let world_inputs = WorldInputs::from_background(BackgroundUpdate {
-        target_time: "2026-09-03T12:00:00+09:00".into(),
-        foreground: vec!["巧克力".into()],
-        visible: vec![],
-        updates: vec![],
-    });
     let rep_view = RepetitionView {
-        writing: world_inputs.writing_view(Some(&state_t0), selected.source_turn),
+        writing: state_t0.repetition_writing_view(selected.source_turn),
         proposals: proposals
             .iter()
             .map(proposals::Proposal::reference_view)

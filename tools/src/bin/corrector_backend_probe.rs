@@ -88,7 +88,7 @@ async fn run_attempt(
     );
     let state: nekos::components::planning::state::PlanningState =
         nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
-    let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
+    let worlds = nekos_tools::world_inputs(&context, &state, None)?;
     let draft = fixture.draft.check(&context.session.player_character)?;
     let attempt_id = format!("probe-{}", fixture.attempt.id);
     let wall = Instant::now();
@@ -103,7 +103,8 @@ async fn run_attempt(
                     context: &context,
                     user_input: &fixture.current_input,
                     draft: &draft,
-                    world_context_text: &world,
+                    world_context_text: &worlds.review,
+                    continuity_timing_text: &worlds.continuity_timing,
                     attempt_id: &attempt_id,
                     request_id: &attempt_id,
                 },

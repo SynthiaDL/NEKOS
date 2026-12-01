@@ -776,14 +776,12 @@ mod tests {
             directions: vec![direction],
             ..Default::default()
         };
-        assert_eq!(
-            serde_json::to_value(state.writer_projection(2)).unwrap()["directions_by_actor"][0]["opening"]
-                ["setup"],
-            "pick up rope"
-        );
+        let pending_brief = serde_json::to_value(state.writer_projection(2)).unwrap();
+        assert!(pending_brief["directions_by_actor"][0].get("opening").is_none());
+        assert_eq!(pending_brief["direction_openings"][0]["setup"], "pick up rope");
         state.directions[0].core.status = Status::Active;
         let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
-        assert!(brief["directions_by_actor"][0]["opening"].is_null());
+        assert!(brief.get("direction_openings").is_none());
         assert!(
             brief["directions_by_actor"][0]
                 .get("established_interaction")
@@ -1448,9 +1446,11 @@ mod tests {
             state.allocation_budget(&checked).remaining(),
             checked.intervention().max_direction_actors
         );
-        assert_eq!(
-            serde_json::to_value(state.writer_projection(2)).unwrap()["directions_by_actor"],
-            serde_json::json!([])
+        assert!(
+            serde_json::to_value(state.writer_projection(2))
+                .unwrap()
+                .get("directions_by_actor")
+                .is_none()
         );
     }
 

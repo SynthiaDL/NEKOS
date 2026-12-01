@@ -127,6 +127,7 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
     .unwrap()
     .unwrap();
     let calls = planner.calls.lock().unwrap();
+    let names = planner.call_names.lock().unwrap();
     assert_eq!(calls.len(), 5);
     assert_eq!(
         calls
@@ -136,14 +137,7 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
         1
     );
     assert_eq!(
-        calls
-            .iter()
-            .filter(|c| {
-                serde_json::from_str::<serde_json::Value>(c).unwrap()["phase"]
-                    .as_str()
-                    .is_some_and(|p| p.starts_with("drama_"))
-            })
-            .count(),
+        names.iter().filter(|name| name.starts_with("drama_")).count(),
         3
     );
 }
@@ -177,15 +171,17 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
     .unwrap();
     {
         let calls = planner.calls.lock().unwrap();
+        let names = planner.call_names.lock().unwrap();
         assert_eq!(calls.len(), 5);
-        let repairs: Vec<serde_json::Value> = calls
+        let repairs: Vec<(&str, serde_json::Value)> = names
             .iter()
-            .map(|s| serde_json::from_str(s).unwrap())
-            .filter(|v: &serde_json::Value| v.get("protocol_correction").is_some())
+            .zip(calls.iter())
+            .map(|(name, s)| (name.as_str(), serde_json::from_str(s).unwrap()))
+            .filter(|(_, v): &(&str, serde_json::Value)| v.get("protocol_correction").is_some())
             .collect();
         assert_eq!(repairs.len(), 1);
-        assert_eq!(repairs[0]["phase"], "drama_interaction");
-        assert!(repairs[0]["drama"].get("catalog").is_none());
+        assert_eq!(repairs[0].0, "drama_interaction");
+        assert!(repairs[0].1["drama"].get("catalog").is_none());
     }
     let stages = storage
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
@@ -260,11 +256,9 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
         .await
         .unwrap();
     let calls = retry.calls.lock().unwrap();
+    let names = retry.call_names.lock().unwrap();
     assert_eq!(calls.len(), 1);
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&calls[0]).unwrap()["phase"],
-        "drama_interaction"
-    );
+    assert_eq!(names[0], "drama_interaction");
 }
 
 #[tokio::test]
@@ -394,29 +388,30 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
         .iter()
         .map(|v| serde_json::from_str(v).unwrap())
         .collect();
+    let names = persona.call_names.lock().unwrap().clone();
     assert_eq!(
-        calls
+        names
             .iter()
-            .filter(|v| v["phase"] == "drama_persona")
+            .filter(|name| name.as_str() == "drama_persona")
             .count(),
         3
     );
     assert_eq!(
-        calls
+        names
             .iter()
-            .filter(|v| v["phase"] == "drama_characterizations")
+            .filter(|name| name.as_str() == "drama_characterizations")
             .count(),
         0
     );
-    for call in &calls {
+    for (name, call) in names.iter().zip(&calls) {
         assert!(call.get("current_input").is_none());
         assert_eq!(
             call["drama"].get("catalog").is_some(),
-            call["phase"] == "drama_persona"
+            name == "drama_persona"
         );
         assert_eq!(
             call["drama"].get("characterization_candidates").is_some(),
-            call["phase"] == "drama_characterizations"
+            name == "drama_characterizations"
         );
     }
     let retry = EndpointClient {
@@ -445,11 +440,9 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
         .unwrap();
     {
         let calls = retry.calls.lock().unwrap();
+        let names = retry.call_names.lock().unwrap();
         assert_eq!(calls.len(), 1);
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&calls[0]).unwrap()["phase"],
-            "drama_persona"
-        );
+        assert_eq!(names[0], "drama_persona");
     }
     let attempts = storage.attempts(&session.id).await.unwrap();
     let attempt = attempts
@@ -530,10 +523,12 @@ async fn background_only_workflow_commits_without_drama_clients() {
     assert!(world.drama.is_none());
     assert_eq!(writer.writes.lock().unwrap().len(), 1);
     let calls = background.calls.lock().unwrap();
+    let names = background.call_names.lock().unwrap();
     assert_eq!(calls.len(), 1);
+    assert_eq!(names[0], "background_update");
     let input: serde_json::Value = serde_json::from_str(&calls[0]).unwrap();
-    assert_eq!(input["phase"], "update");
-    assert!(input["drama"]["state"]["directions"].is_null());
+    assert!(input.get("phase").is_none());
+    assert!(input.get("directions").is_none());
 }
 
 struct RecognitionBackend(EndpointClient);

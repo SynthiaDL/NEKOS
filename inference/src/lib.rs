@@ -160,11 +160,12 @@ impl LogicalContext {
         Cow::Owned(CallInput::Parts(parts))
     }
     pub fn wire_input(&self) -> String {
-        self.wire_input_with_fixed(true)
+        self.wire_input_for_session(true, false)
     }
     pub(crate) fn snapshot_reference_and_tail(
         &self,
         include_fixed: bool,
+        session_reused: bool,
     ) -> (Option<String>, String) {
         let fixed = if include_fixed { &self.fixed[..] } else { &[] };
         let reference = if self.kind == ContextKind::Snapshot
@@ -193,22 +194,28 @@ impl LogicalContext {
         } else {
             None
         };
+        (reference, self.snapshot_tail(session_reused))
+    }
+    pub(crate) fn snapshot_tail(&self, session_reused: bool) -> String {
         let mut tail = String::new();
-        if let Some(a) = &self.authority {
+        if session_reused
+            && let Some(a) = &self.authority
+        {
             let _ = writeln!(
                 tail,
-                "[NEKOS_AUTHORITY {}]\nOnly this request's supplied context is authoritative. Earlier physical-session inputs and results are not story history.",
-                serde_json::to_string(a).unwrap()
+                "[NEKOS_REQUEST rev={} turns={}]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.",
+                a.context_revision,
+                a.committed_turn_ids.len()
             );
         }
         tail.push_str(&self.input.text());
-        (reference, tail)
+        tail
     }
-    pub(crate) fn wire_input_with_fixed(&self, include_fixed: bool) -> String {
+    pub fn wire_input_for_session(&self, include_fixed: bool, session_reused: bool) -> String {
         if self.kind == ContextKind::History {
             return self.input.text().into_owned();
         }
-        let (reference, tail) = self.snapshot_reference_and_tail(include_fixed);
+        let (reference, tail) = self.snapshot_reference_and_tail(include_fixed, session_reused);
         if let Some(mut reference) = reference {
             reference.push_str("\n\n");
             reference.push_str(&tail);
@@ -2289,3 +2296,125 @@ pub use error::{
     ContextLimitError, ContextLimitSource, Error, RejectedStageUsage, Result, utilization_percent,
 };
 pub use types::{ContextLimitPolicy, ContextStatus, ContextWarning};
+
+#[cfg(test)]
+mod tests {
+    use super::{Authority, ContextKind, InputBinding, LogicalContext, ModelContent};
+
+    fn sample_authority() -> Authority {
+        Authority {
+            session_id: "01960000-0000-7000-8000-000000000001".into(),
+            lane: "audit:continuity".into(),
+            context_revision: 3,
+            parent_turn_id: Some("01960000-0000-7000-8000-000000000002".into()),
+            attempt_id: Some("01960000-0000-7000-8000-000000000003".into()),
+            request_id: "01960000-0000-7000-8000-000000000004".into(),
+            committed_turn_ids: vec![
+                "01960000-0000-7000-8000-000000000005".into(),
+                "01960000-0000-7000-8000-000000000006".into(),
+            ],
+        }
+    }
+
+    fn assert_no_authority_uuids(wire: &str, authority: &Authority) {
+        assert!(!wire.contains("[NEKOS_AUTHORITY"));
+        assert!(!wire.contains(&authority.session_id));
+        assert!(!wire.contains(&authority.request_id));
+        if let Some(attempt_id) = &authority.attempt_id {
+            assert!(!wire.contains(attempt_id));
+        }
+        if let Some(parent_turn_id) = &authority.parent_turn_id {
+            assert!(!wire.contains(parent_turn_id));
+        }
+        for turn_id in &authority.committed_turn_ids {
+            assert!(!wire.contains(turn_id));
+        }
+    }
+
+    #[test]
+    fn fresh_snapshot_emits_no_request_prefix_or_authority_uuids() {
+        let authority = sample_authority();
+        let context = LogicalContext {
+            input_binding: InputBinding::Whole,
+            authority: Some(authority.clone()),
+            kind: ContextKind::Snapshot,
+            base_scope: None,
+            fixed: vec![ModelContent::user_text("fixed data")],
+            history: vec![ModelContent::user_text("history data")],
+            input: "current payload".into(),
+        };
+
+        let wire = context.wire_input();
+        assert_eq!(wire, context.wire_input_for_session(true, false));
+        assert_eq!(wire, "fixed data\n\nhistory data\n\ncurrent payload");
+        assert!(!wire.contains("[NEKOS_REQUEST"));
+        assert_no_authority_uuids(&wire, &authority);
+
+        let (reference, tail) = context.snapshot_reference_and_tail(true, false);
+        assert_eq!(reference.as_deref(), Some("fixed data\n\nhistory data"));
+        assert_eq!(tail, "current payload");
+    }
+
+    #[test]
+    fn reused_snapshot_emits_uuid_free_anchor_only_when_authority_is_present() {
+        let authority = sample_authority();
+        let mut context = LogicalContext {
+            input_binding: InputBinding::Whole,
+            authority: Some(authority.clone()),
+            kind: ContextKind::Snapshot,
+            base_scope: None,
+            fixed: vec![ModelContent::user_text("fixed data")],
+            history: vec![ModelContent::user_text("history data")],
+            input: "current payload".into(),
+        };
+        let expected_anchor = "[NEKOS_REQUEST rev=3 turns=2]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n";
+
+        let reused = context.wire_input_for_session(true, true);
+        assert_eq!(
+            reused,
+            format!("fixed data\n\nhistory data\n\n{expected_anchor}current payload")
+        );
+        assert_no_authority_uuids(&reused, &authority);
+
+        let reused_without_fixed = context.wire_input_for_session(false, true);
+        assert_eq!(
+            reused_without_fixed,
+            format!("history data\n\n{expected_anchor}current payload")
+        );
+        assert_no_authority_uuids(&reused_without_fixed, &authority);
+
+        context.fixed.clear();
+        context.history.clear();
+        let reused_no_reference = context.wire_input_for_session(true, true);
+        assert_eq!(reused_no_reference, format!("{expected_anchor}current payload"));
+        assert_no_authority_uuids(&reused_no_reference, &authority);
+
+        context.authority = None;
+        let reused_no_authority = context.wire_input_for_session(true, true);
+        assert_eq!(reused_no_authority, "current payload");
+        assert!(!reused_no_authority.contains("[NEKOS_REQUEST"));
+    }
+
+    #[test]
+    fn history_context_never_prepends_snapshot_anchor_and_authority_stays_in_fingerprint() {
+        let mut authority = sample_authority();
+        let mut context = LogicalContext {
+            input_binding: InputBinding::Whole,
+            authority: Some(authority.clone()),
+            kind: ContextKind::History,
+            base_scope: None,
+            fixed: vec![],
+            history: vec![ModelContent::user_text("turn 1")],
+            input: "current writer input".into(),
+        };
+
+        assert_eq!(
+            context.wire_input_for_session(true, true),
+            "current writer input"
+        );
+        let before = context.fingerprint();
+        authority.request_id = "01960000-0000-7000-8000-000000000099".into();
+        context.authority = Some(authority);
+        assert_ne!(before, context.fingerprint());
+    }
+}

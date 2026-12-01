@@ -72,12 +72,17 @@ impl<'a> From<&'a super::background::Perceptible> for VisibleChangeBrief<'a> {
     }
 }
 
+fn is_empty_slice<T>(slice: &[T]) -> bool {
+    slice.is_empty()
+}
+
 /// Facts and dramatic opportunities intentionally made available to Writing.
 #[derive(Serialize)]
 pub struct WritingView<'a> {
-    pub current_time: &'a str,
     pub foreground: &'a [String],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub visible_changes: Vec<VisibleChangeBrief<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub drama_directions: Option<super::drama::brief::WriterBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relationship_characterization: Option<RelationshipView<'a>>,
@@ -87,10 +92,11 @@ pub struct WritingView<'a> {
     pub wish_proposal: Option<WishView<'a>>,
 }
 
-/// One turn's character wish proposal for Writing/Review, stripping internal `id`/`facet_id`.
+/// One turn's character wish proposal for Writing, stripping internal `id`/`facet_id`.
 #[derive(Serialize)]
 pub struct WishView<'a> {
     pub owner: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub preferred_partner: Option<&'a str>,
     pub surface_mode: super::drama::events::WishSurfaceMode,
     pub wish: &'a str,
@@ -132,6 +138,7 @@ fn current_wish_view(drama: Option<&super::drama::DramaState>) -> Option<WishVie
 pub struct EnvironmentView<'a> {
     pub trigger_kind: super::drama::events::EnvironmentTriggerKind,
     pub condition: &'a str,
+    #[serde(skip_serializing_if = "is_empty_slice")]
     pub sensory_details: &'a [String],
     pub contract: &'static str,
 }
@@ -158,16 +165,94 @@ pub struct RunningGagRepetitionView<'a> {
     pub prior_beats: &'a [String],
 }
 
+/// Slim relationship intent without Writer's prose contract (for Review and Repetition).
+#[derive(Serialize)]
+pub struct ReviewRelationshipView<'a> {
+    pub actor: &'a str,
+    pub counterpart: &'a str,
+    pub characterization: &'a str,
+}
+
+impl<'a> From<&'a super::relationship::Choice> for ReviewRelationshipView<'a> {
+    fn from(choice: &'a super::relationship::Choice) -> Self {
+        Self {
+            actor: &choice.actor,
+            counterpart: &choice.counterpart,
+            characterization: &choice.characterization,
+        }
+    }
+}
+
+/// Slim environment proposal without Writer's prose contract (for Repetition).
+#[derive(Serialize)]
+pub struct RepetitionEnvironmentView<'a> {
+    pub trigger_kind: super::drama::events::EnvironmentTriggerKind,
+    pub condition: &'a str,
+    #[serde(skip_serializing_if = "is_empty_slice")]
+    pub sensory_details: &'a [String],
+}
+
+impl<'a> From<&'a super::drama::events::SelectedEnvironmentProposal>
+    for RepetitionEnvironmentView<'a>
+{
+    fn from(proposal: &'a super::drama::events::SelectedEnvironmentProposal) -> Self {
+        Self {
+            trigger_kind: proposal.trigger_kind,
+            condition: &proposal.condition,
+            sensory_details: &proposal.sensory_details,
+        }
+    }
+}
+
+/// Slim wish proposal without Writer's prose contract (for Repetition).
+#[derive(Serialize)]
+pub struct RepetitionWishView<'a> {
+    pub owner: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preferred_partner: Option<&'a str>,
+    pub surface_mode: super::drama::events::WishSurfaceMode,
+    pub wish: &'a str,
+}
+
+/// Protected creative boundaries for repetition review (strips Writer contracts and world chrome).
+#[derive(Serialize)]
+pub struct RepetitionWritingView<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drama_directions: Option<super::drama::brief::RepetitionBrief<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relationship_characterization: Option<ReviewRelationshipView<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment_proposal: Option<RepetitionEnvironmentView<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wish_proposal: Option<RepetitionWishView<'a>>,
+}
+
+impl RepetitionWritingView<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.drama_directions.is_none()
+            && self.relationship_characterization.is_none()
+            && self.environment_proposal.is_none()
+            && self.wish_proposal.is_none()
+    }
+}
+
 /// Read-only provenance for repetition review. Directions remain creative requirements;
 /// proposal references identify uncommitted implementations, never cancellation authority.
 #[derive(Serialize)]
 pub struct RepetitionView<'a> {
-    pub writing: WritingView<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writing: Option<RepetitionWritingView<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub proposals: Vec<super::proposals::ProposalReferenceView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_running_gag: Option<RunningGagRepetitionView<'a>>,
 }
 impl RepetitionView<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.writing.is_none()
+            && self.proposals.is_empty()
+            && self.active_running_gag.is_none()
+    }
     pub fn references(&self) -> Vec<&str> {
         self.proposals.iter().map(|p| p.reference).collect()
     }
@@ -218,21 +303,17 @@ pub struct OptionsWorldView<'a> {
     pub foreground: &'a [String],
 }
 
-/// Authoritative facts and provisional proposals intentionally made available to Review.
+/// Authoritative facts and slim creative context intentionally made available to Review.
+/// Rejectable current-turn proposals live exclusively in `proposal_catalog`.
 #[derive(Serialize)]
 pub struct ReviewView<'a> {
-    version: u32,
-    through_time: &'a Option<String>,
-    observed_through_turn_id: &'a Option<String>,
-    background: &'a super::background::BackgroundState,
+    background: super::background::BackgroundStateView<'a>,
+    #[serde(skip_serializing_if = "is_empty_slice")]
     visible_changes: &'a [super::background::Perceptible],
+    #[serde(skip_serializing_if = "Option::is_none")]
     drama: Option<super::drama::projection::StateView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    relationship_characterization: Option<RelationshipView<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    environment_proposal: Option<EnvironmentView<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    wish_proposal: Option<WishView<'a>>,
+    relationship_characterization: Option<ReviewRelationshipView<'a>>,
 }
 
 impl WorldInputs {
@@ -243,7 +324,6 @@ impl WorldInputs {
     ) -> WritingView<'a> {
         let drama = snapshot.and_then(|s| s.drama.as_ref());
         WritingView {
-            current_time: &self.background.target_time,
             foreground: &self.background.foreground,
             visible_changes: self
                 .background
@@ -269,23 +349,44 @@ impl super::state::PlanningState {
         visible_changes: &'a [super::background::Perceptible],
     ) -> ReviewView<'a> {
         ReviewView {
-            version: self.version,
-            through_time: &self.through_time,
-            observed_through_turn_id: &self.observed_through_turn_id,
-            background: &self.background,
+            background: self.background.view(),
             visible_changes,
-            drama: self.drama.as_ref().map(|s| s.review_model_view()),
+            drama: self
+                .drama
+                .as_ref()
+                .map(|s| s.review_model_view())
+                .filter(|d| !d.is_empty()),
             relationship_characterization: self
                 .relationships
                 .selection_for_turn(turn)
-                .map(RelationshipView::from),
-            environment_proposal: self
-                .drama
-                .as_ref()
-                .and_then(|d| d.creative.selected_environment.as_ref())
-                .map(EnvironmentView::from),
-            wish_proposal: current_wish_view(self.drama.as_ref()),
+                .map(ReviewRelationshipView::from),
         }
+    }
+
+    pub fn repetition_writing_view(&self, turn: usize) -> Option<RepetitionWritingView<'_>> {
+        let drama = self.drama.as_ref();
+        let wish_proposal = drama.and_then(|d| {
+            let sel = d.creative.selected_wish.as_ref()?;
+            let wish = d.creative.wishes.iter().find(|w| w.id == sel.wish_id)?;
+            Some(RepetitionWishView {
+                owner: &wish.owner,
+                preferred_partner: wish.preferred_partner.as_deref(),
+                surface_mode: sel.surface_mode,
+                wish: &wish.wish,
+            })
+        });
+        let view = RepetitionWritingView {
+            drama_directions: drama.and_then(|s| s.repetition_projection(turn)),
+            relationship_characterization: self
+                .relationships
+                .selection_for_turn(turn)
+                .map(ReviewRelationshipView::from),
+            environment_proposal: drama
+                .and_then(|d| d.creative.selected_environment.as_ref())
+                .map(RepetitionEnvironmentView::from),
+            wish_proposal,
+        };
+        (!view.is_empty()).then_some(view)
     }
 
     pub fn options_view(&self) -> OptionsWorldView<'_> {
@@ -400,14 +501,8 @@ mod repetition_tests {
                 },
             },
         ];
-        let inputs = WorldInputs::from_background(super::super::background::BackgroundUpdate {
-            target_time: "2026-01-01T00:00:00Z".into(),
-            foreground: vec!["香草".into()],
-            updates: vec![],
-            visible: vec![],
-        });
         let view = RepetitionView {
-            writing: inputs.writing_view(None, 4),
+            writing: None,
             proposals: proposals.iter().map(Proposal::reference_view).collect(),
             active_running_gag: None,
         };
@@ -422,7 +517,7 @@ mod repetition_tests {
         let payload = serde_json::to_value(&view).unwrap();
         assert_eq!(payload["proposals"][0]["reference"], "opening:d1:turn-4");
         assert!(payload["proposals"][0].get("content").is_none());
-        assert!(payload["writing"].get("appearances").is_none());
+        assert!(payload.get("writing").is_none());
     }
 }
 

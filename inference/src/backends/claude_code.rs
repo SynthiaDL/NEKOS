@@ -186,12 +186,13 @@ impl ClaudeTransport {
     ) -> Result<Generated<T>> {
         let GenerationRequest {
             instructions,
-            input,
             schema,
             conversation,
             hooks,
             effort,
             reference_history,
+            context,
+            include_fixed,
         } = request;
         self.authenticate().await?;
         let cli_version = self.ensure_version_probed().await.version_string();
@@ -218,6 +219,7 @@ impl ClaudeTransport {
         {
             cached = None;
         }
+        let session_reused = cached.is_some() || conversation.is_some();
         let sent_input = if let Some(history) = reference_history {
             crate::backends::cli::history_sync_input(
                 history,
@@ -225,14 +227,13 @@ impl ClaudeTransport {
                     .as_ref()
                     .and_then(|w| w.reference_history.as_deref())
                     .unwrap_or_default(),
-                input,
+                &context.input.text(),
                 "Claude Code",
             )?
         } else {
-            input.to_owned()
+            context.wire_input_for_session(include_fixed, session_reused)
         };
         let started = Instant::now();
-        let session_reused = cached.is_some() || conversation.is_some();
         let mut worker = if let Some(worker) = cached {
             worker
         } else {
@@ -312,7 +313,7 @@ impl ClaudeTransport {
         if let Some(history) = reference_history {
             let mut expected: Vec<ModelContent> =
                 history.iter().map(|message| (*message).clone()).collect();
-            expected.push(ModelContent::user_text(input));
+            expected.push(ModelContent::user_text(context.input.text()));
             expected.push(ModelContent::model_text(serde_json::to_string(&raw)?));
             worker.reference_history = Some(expected);
         }
@@ -419,10 +420,9 @@ impl crate::Backend for ClaudeTransport {
             let crate::backends::cli::PreparedCall {
                 effort,
                 history,
+                include_fixed,
                 instructions,
                 schema,
-                wire_input,
-                ..
             } = crate::backends::cli::prepare_call(
                 request,
                 context,
@@ -439,12 +439,13 @@ impl crate::Backend for ClaudeTransport {
                 self.call_timeout(),
                 self.generate::<Value>(GenerationRequest {
                     instructions: &instructions,
-                    input: &wire_input,
                     schema,
                     conversation: handle,
                     hooks: events,
                     effort,
                     reference_history: history,
+                    context,
+                    include_fixed,
                 }),
             )
             .await
@@ -477,12 +478,13 @@ async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
 
 struct GenerationRequest<'a> {
     instructions: &'a str,
-    input: &'a str,
     schema: Value,
     conversation: Option<&'a str>,
     hooks: &'a mut dyn crate::SessionEvents,
     effort: &'a str,
     reference_history: Option<&'a [&'a ModelContent]>,
+    context: &'a crate::LogicalContext,
+    include_fixed: bool,
 }
 struct WorkerPreparation<'a> {
     cleanup: tokio_util::task::TaskTracker,

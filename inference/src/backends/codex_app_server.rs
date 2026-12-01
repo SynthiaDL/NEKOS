@@ -1006,12 +1006,13 @@ impl crate::Backend for CodexTransport {
             };
             let mut schema = request.schema.clone();
             crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
+            let wire_input = context.wire_input_for_session(true, session_reused);
             let (value, usage, physical_input_tokens, _) = bounded(
                 "scoped inference",
                 self.call_timeout(),
                 self.run_turn::<Value>(
                     &thread,
-                    &context.wire_input(),
+                    &wire_input,
                     schema,
                     request
                         .options

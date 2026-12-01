@@ -79,9 +79,9 @@ fn single_review(base: &Path, r: &RawSingleReview) -> Result<SingleReviewConfig>
 impl ReviewConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 7 {
+        if file.version != 8 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported review config version {}; only v7 is supported",
+                "unsupported review config version {}; only v8 is supported",
                 file.version
             )));
         }
@@ -124,6 +124,7 @@ struct RawRepetition {
     enabled: bool,
     actors: Vec<String>,
     instructions_files: Vec<PathBuf>,
+    revision_guidance_file: PathBuf,
     recent_window: usize,
     focus_window: usize,
     replay_window: usize,
@@ -135,6 +136,7 @@ impl RawRepetition {
             enabled: self.enabled,
             actors: self.actors,
             instructions: instructions(base, &self.instructions_files)?,
+            revision_guidance: files::read(base, &self.revision_guidance_file)?,
             recent_window: self.recent_window,
             focus_window: self.focus_window,
             replay_window: self.replay_window,

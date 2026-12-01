@@ -123,8 +123,9 @@ async fn main() -> nekos::Result<()> {
             &context.transcript,
             responses.clone(),
         );
-        let (mut world, _) =
+        let worlds =
             nekos_tools::world_inputs(&context, &snapshot, Some(&fixture.background))?;
+        let mut world = worlds.writer.clone();
         if let Ok(extra) =
             std::fs::read_to_string(dir.join(format!("variant-{variant}-{name}.append.txt")))
                 .or_else(|_| {
@@ -141,6 +142,7 @@ async fn main() -> nekos::Result<()> {
             &context,
             &fixture.current_input,
             &world,
+            worlds.writer_timing(),
             &writer_prompt,
         );
         std::fs::write(dir.join(format!("input-{variant}-{name}.txt")), &input)?;
@@ -188,6 +190,7 @@ async fn main() -> nekos::Result<()> {
                     &draft,
                     revise["repair"].as_str().unwrap(),
                     &world,
+                    worlds.writer_timing(),
                     &writer_prompt,
                 );
                 (history, revision)
@@ -202,6 +205,7 @@ async fn main() -> nekos::Result<()> {
                             &context,
                             &fixture.current_input,
                             &run_world,
+                            worlds.writer_timing(),
                             &writer_prompt,
                         );
                         (history.clone(), run_input)

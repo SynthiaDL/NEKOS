@@ -137,16 +137,30 @@ impl PlanReview {
                     prior_beats: &g.prior_beats,
                 },
             );
-        self.writing_view()
-            .map(|writing| crate::components::planning::RepetitionView {
-                writing,
-                proposals: self
-                    .proposals
-                    .iter()
-                    .map(crate::components::planning::proposals::Proposal::reference_view)
-                    .collect(),
-                active_running_gag,
-            })
+        let view = crate::components::planning::RepetitionView {
+            writing: self
+                .plan
+                .as_ref()
+                .and_then(|p| p.snapshot.repetition_writing_view(self.turn)),
+            proposals: self
+                .proposals
+                .iter()
+                .map(crate::components::planning::proposals::Proposal::reference_view)
+                .collect(),
+            active_running_gag,
+        };
+        (!view.is_empty()).then_some(view)
+    }
+
+    pub fn proposal_feedback_view(
+        &self,
+    ) -> crate::components::planning::proposals::ProposalFeedbackView<'_> {
+        crate::components::planning::proposals::review_feedback_view(
+            &self.proposals,
+            &self.rejections,
+            self.plan.as_ref().map(|p| &p.snapshot),
+            self.turn,
+        )
     }
 
     pub fn review_view(&self) -> Option<ReviewView<'_>> {

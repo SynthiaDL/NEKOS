@@ -208,17 +208,17 @@ fn audit_ids_are_checked_at_both_configuration_boundaries() {
 }
 
 #[test]
-fn review_requires_v7_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
+fn review_requires_v8_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
     let source = include_str!("../review.toml");
-    for stale in [3, 4, 5, 6] {
+    for stale in [3, 4, 5, 6, 7] {
         let error = ReviewConfigFile::parse(&source.replacen(
-            "version = 7",
+            "version = 8",
             &format!("version = {stale}"),
             1,
         ))
         .err()
         .unwrap();
-        assert!(error.to_string().contains("only v7 is supported"));
+        assert!(error.to_string().contains("only v8 is supported"));
     }
     // v4 split every function into instructions and a separate question file.
     for table in ["verification", "revision_continuity", "repetition"] {
@@ -1376,6 +1376,7 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
         "enabled",
         "actors",
         "instructions_files",
+        "revision_guidance_file",
         "recent_window",
         "focus_window",
         "replay_window",
