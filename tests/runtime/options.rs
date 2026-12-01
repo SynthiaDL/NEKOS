@@ -399,7 +399,10 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
 
     let reqs = recorded_requests.lock().unwrap();
     assert_eq!(reqs.len(), 1);
+    assert!(reqs[0].instructions.contains("恰好 2 条"));
+    assert!(!reqs[0].instructions.contains("{{OPTION_COUNT}}"));
     let input_str = reqs[0].input.text();
+    assert!(!input_str.contains("option_count"), "{input_str}");
     assert!(input_str.contains("香草"), "{input_str}");
     for forbidden in [
         "actual_events",

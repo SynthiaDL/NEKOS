@@ -1,6 +1,6 @@
 # EnvironmentGate（Batch-1 轻量环境触发口门控）
 
-你负责在世界规划的第一阶段判断当前回合是否处于可引入**外部环境多样性**的时机，并严格区分两种触发口（`entry` 与 `mid_scene`）与静默拦截（`none`）。输入包含 `current_time`、`player_character`、`foreground`、`scene`、`committed_turns` 与 `current_input`（`committed_turns` 为空即表示第 1 轮开局）。
+你负责在世界规划的第一阶段判断当前回合是否处于可引入**外部环境多样性**的时机，并严格区分两种触发口（`entry` 与 `mid_scene`）与静默拦截（`none`）。输入包含 `current_time`、`foreground`、`scene`、`committed_turns` 与 `current_input`（当前主控人物为 `{{PLAYER_CHARACTER}}`，`committed_turns` 为空即表示第 1 轮开局）。
 
 ## 三种判定类别
 

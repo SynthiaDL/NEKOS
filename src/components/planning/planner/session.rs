@@ -97,15 +97,21 @@ impl<'cfg> WorldPlanningSession<'cfg> {
                 .instructions
                 .iter()
                 .map(|(task, text)| {
-                    (
-                        *task,
+                    let rendered = if super::requests::task_uses_characters_in_instructions(*task) {
+                        super::requests::render_instructions_with_characters(
+                            text,
+                            &context.session.player_character,
+                            &planning.characters,
+                        )?
+                    } else {
                         crate::components::prompt::render_player_character(
                             text,
                             &context.session.player_character,
-                        ),
-                    )
+                        )
+                    };
+                    Ok((*task, rendered))
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
             config,
             context,
             input,
@@ -203,10 +209,6 @@ impl<'cfg> WorldPlanningSession<'cfg> {
 
     pub fn state(&self) -> &PlanningState {
         &self.state
-    }
-
-    pub(super) fn characters(&self) -> &[String] {
-        &self.characters
     }
 
     pub(in crate::components::planning) fn input(&self) -> &str {

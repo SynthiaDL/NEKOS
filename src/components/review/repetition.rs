@@ -2,7 +2,7 @@
 use crate::{
     Result,
     components::{
-        context::{StoryContext, TurnContext, authority_for_turn_ids, context_cache_prefix},
+        context::{StoryContext, TurnContext, authority_for_turn_ids},
         error::Error as ComponentError,
         planning::RepetitionView,
         prompt::render_player_character,
@@ -12,8 +12,7 @@ use crate::{
 use nekos_inference::{
     ContextKind, InputBinding, LogicalContext,
     types::{
-        CallInput, CallOptions, ModelContent, ModelOutput, StructuredClient, StructuredRequest,
-        execute_typed,
+        CallInput, CallOptions, ModelOutput, StructuredClient, StructuredRequest, execute_typed,
     },
 };
 use schemars::{JsonSchema, schema_for};
@@ -90,12 +89,6 @@ pub fn prepare(
     input: &RepetitionInput<'_>,
 ) -> Result<RepetitionRequest> {
     #[derive(Serialize)]
-    struct PolicyView {
-        recent_window: usize,
-        focus_window: usize,
-        replay_window: usize,
-    }
-    #[derive(Serialize)]
     struct TurnView<'a> {
         turn: u64,
         user_input: &'a str,
@@ -109,8 +102,6 @@ pub fn prepare(
     }
     #[derive(Serialize)]
     struct Payload<'a> {
-        policy: PolicyView,
-        actors: &'a [String],
         #[serde(skip_serializing_if = "Option::is_none")]
         planner_context: Option<&'a RepetitionView<'a>>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -154,12 +145,6 @@ pub fn prepare(
                 .collect()
         });
     let payload = Payload {
-        policy: PolicyView {
-            recent_window: config.recent_window,
-            focus_window: config.focus_window,
-            replay_window: config.replay_window,
-        },
-        actors: &actors,
         planner_context: input.planner_context.as_ref(),
         recent_from_turn: recent.first().map(|t| t.turn.turn_sequence),
         history: turns(replay),
@@ -169,11 +154,21 @@ pub fn prepare(
             narrative: &input.draft.narrative,
         },
     };
+    let mut instructions = render_player_character(
+        &config.instructions,
+        &input.context.session.player_character,
+    );
+    while instructions.ends_with('\n') {
+        instructions.pop();
+    }
+    let actors_json = serde_json::to_string(&actors)?;
+    let _ = write!(
+        instructions,
+        "\n\n## 本任务固定配置\n\n- `recent_window`: {}\n- `focus_window`: {}\n- `replay_window`: {}\n- `actors`: {actors_json}",
+        config.recent_window, config.focus_window, config.replay_window,
+    );
     Ok(RepetitionRequest {
-        instructions: render_player_character(
-            &config.instructions,
-            &input.context.session.player_character,
-        ),
+        instructions,
         context: LogicalContext {
             input_binding: InputBinding::Whole,
             authority: Some(authority_for_turn_ids(
@@ -185,7 +180,7 @@ pub fn prepare(
             )),
             kind: ContextKind::Snapshot,
             base_scope: None,
-            fixed: vec![ModelContent::user_text(context_cache_prefix(input.context))],
+            fixed: vec![],
             history: vec![],
             input: CallInput::Text(serde_json::to_string(&payload)?),
         },
@@ -506,15 +501,19 @@ mod tests {
         assert_eq!(input["history"].as_array().unwrap().len(), 16);
         assert!(input["history"][0].get("turn_id").is_none());
         assert!(input["history"][0].get("time").is_none());
-        assert_eq!(input["policy"]["recent_window"], 8);
-        assert_eq!(input["policy"]["focus_window"], 4);
-        assert_eq!(input["policy"]["replay_window"], 16);
+        assert!(input.get("policy").is_none());
+        assert!(input.get("actors").is_none());
+        assert!(request.context.fixed.is_empty());
         assert_eq!(input["current"]["turn"], 21);
         assert!(input["current"].get("time").is_none());
         assert!(input["current"].get("elapsed_minutes").is_none());
         assert!(input["current"].get("options").is_none());
         assert!(input.get("planner_context").is_none());
-        assert_eq!(request.instructions, "for player");
+        assert!(request.instructions.starts_with("for player\n\n## 本任务固定配置"));
+        assert!(request.instructions.contains("- `recent_window`: 8"));
+        assert!(request.instructions.contains("- `focus_window`: 4"));
+        assert!(request.instructions.contains("- `replay_window`: 16"));
+        assert!(request.instructions.contains("- `actors`: [\"npc\"]"));
         assert_eq!(
             request.context.authority.unwrap().committed_turn_ids,
             (5..=20).map(|n| format!("t{n}")).collect::<Vec<_>>()
@@ -742,7 +741,9 @@ mod tests {
         )
         .unwrap();
         let input: serde_json::Value = serde_json::from_str(&request.context.input.text()).unwrap();
-        assert_eq!(input["actors"], serde_json::json!(["npc"]));
+        assert!(input.get("actors").is_none());
+        assert!(request.instructions.contains("- `actors`: [\"npc\"]"));
+        assert!(!request.instructions.contains("\"player\""));
 
         let mut targeting_player = result();
         targeting_player.feedback[0].actors = vec!["player".into()];

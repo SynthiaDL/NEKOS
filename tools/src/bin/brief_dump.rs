@@ -31,11 +31,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             serde_json::from_str(&line?).map_err(|e| format!("input line {}: {e}", index + 1))?;
         let world = PlanningState::decode(&row.world.to_string())
             .map_err(|e| format!("input line {}: {e}", index + 1))?;
-        let directions = match world.drama {
-            Some(drama) => {
-                let brief: Brief = serde_json::from_value(serde_json::to_value(
-                    drama.writer_projection(row.turn),
-                )?)?;
+        let directions = match world
+            .drama
+            .as_ref()
+            .and_then(|drama| drama.writer_projection(row.turn))
+        {
+            Some(projection) => {
+                let brief: Brief = serde_json::from_value(serde_json::to_value(projection)?)?;
                 brief
                     .directions_by_actor
                     .into_iter()

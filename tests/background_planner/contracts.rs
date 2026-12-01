@@ -15,7 +15,19 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
         .find(|t| t.task == nekos::components::planning::PlanningTask::Persona)
         .unwrap();
     let input: serde_json::Value = serde_json::from_str(&persona.request.input.text()).unwrap();
-    let catalog = input["drama"]["catalog"].as_array().unwrap();
+    assert!(input["drama"].get("catalog").is_none());
+    assert!(input.get("characters").is_none());
+    assert!(input.get("player_character").is_none());
+    let catalog_line = persona
+        .request
+        .instructions
+        .split_once("## 侧面目录（catalog）\n")
+        .expect("persona instructions embed static facet catalog")
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    let catalog: Vec<serde_json::Value> = serde_json::from_str(catalog_line).unwrap();
     let facets = config.drama_designer.as_ref().unwrap().facets();
     assert_eq!(catalog.len(), facets.len());
     for (entry, facet) in catalog.iter().zip(facets) {
@@ -48,7 +60,17 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
     assert_eq!(request.schema["properties"].as_object().unwrap().len(), 4);
     assert!(request.schema["properties"].get("drama").is_none());
     let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
-    let chars = serde_json::from_value(input["characters"].clone()).unwrap();
+    assert!(input.get("characters").is_none());
+    assert!(input.get("contract").is_some());
+    let chars_line = request
+        .instructions
+        .split_once("## 固定 NPC 名单（characters）\n")
+        .expect("background instructions embed static characters")
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    let chars: Vec<String> = serde_json::from_str(chars_line).unwrap();
     let result = WorldPlanningUpdate {
         background: BackgroundUpdate {
             target_time: "2026-01-01T00:00:00Z".into(),
@@ -158,6 +180,7 @@ fn parallel_schemas_omit_redundant_evidence_text() {
     let input: serde_json::Value = serde_json::from_str(&background.input.text()).unwrap();
     assert!(input.get("protocol").is_none());
     assert!(input.get("phase").is_none());
+    assert!(input.get("characters").is_none());
     assert!(input.get("player_character").is_none());
     assert!(input.get("scene").is_none());
     assert!(input.get("committed_turns").is_none());
@@ -237,10 +260,11 @@ fn checked_planning_prompts_render_the_session_player_character() {
         "root".into(),
     )
     .unwrap();
+    let expected_characters = serde_json::to_string(&settings.planner().characters).unwrap();
     assert_eq!(
         session.background_task().unwrap().request.instructions,
         format!(
-            "Independent background instructions for {}",
+            "Independent background instructions for {}\n\n## 固定 NPC 名单（characters）\n{expected_characters}",
             fixture.context().session.player_character
         )
     );
@@ -309,4 +333,120 @@ fn background_task_binds_configured_history_window_and_ephemeral_base_scope() {
     assert_eq!(recent_logical.history.len(), 1);
     recent.committed_turns = vec![1];
     assert!(recent.bind(session.context(), "att2", "req2").is_err());
+}
+
+#[test]
+fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() {
+    use nekos::components::planning::WorldPlanningSession;
+    use nekos::components::planning::config::CheckedPlanningConfig;
+    use nekos::components::planning::drama::events::{CharacterWish, WishStatus};
+    use nekos::components::planning::state::PlanningState;
+
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    let config =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let checked = CheckedPlanningConfig::new(
+        config.planner.unwrap(),
+        config.drama_designer,
+    )
+    .unwrap();
+    let mut state = PlanningState::default();
+    state.background.foreground = vec!["红豆".into(), "椰子".into()];
+    state.drama.as_mut().unwrap().creative.wishes.push(CharacterWish {
+        id: "wish-1".into(),
+        owner: "红豆".into(),
+        facet_id: "azuki_1".into(),
+        preferred_partner: Some("椰子".into()),
+        wish: "一起试喝新茶".into(),
+        origin_turn: 1,
+        status: WishStatus::Dormant,
+        surfaced_turn: None,
+        unperformed_attempts: 0,
+        closed_reason: None,
+    });
+    let mut context = super::support::context_with_turns(1);
+    context.scene_context = "La Soleil 客厅午后".into();
+    let session = WorldPlanningSession::new(
+        state,
+        &checked,
+        context,
+        "继续聊天".into(),
+        "seed".into(),
+    )
+    .unwrap();
+
+    let mut requests = session.recognition_tasks().unwrap();
+    requests.push(session.input_constraints_task().unwrap().unwrap());
+    requests.push(session.coupling_task().unwrap().unwrap());
+    requests.push(session.reactive_gate_task().unwrap().unwrap());
+    requests.push(session.environment_gate_task().unwrap().unwrap());
+    requests.push(session.wish_gate_task().unwrap().unwrap());
+    requests.push(session.wish_generation_plan().unwrap().unwrap().request);
+    let setups = session.setup_generation_plan().unwrap().unwrap();
+    assert!(
+        setups.request.request.instructions.contains(&format!(
+            "## 候选数量上限（candidate_count）\n{}",
+            checked.drama().unwrap().event_designer().setups.candidate_count
+        ))
+    );
+    requests.push(setups.request);
+    let mut char_req = session.characterization_task().unwrap().unwrap();
+    char_req.bind(session.context(), "att", "req").unwrap();
+    let char_logical = char_req.request.logical_context.as_ref().unwrap();
+    assert_eq!(char_logical.fixed.len(), 1);
+    let fixed_text = char_logical.fixed[0].parts[0]["text"].as_str().unwrap();
+    assert!(fixed_text.contains("\"scene\""));
+    assert!(!fixed_text.contains("characterization_candidates"));
+    assert!(
+        char_logical
+            .input
+            .text()
+            .contains("characterization_candidates")
+    );
+    requests.push(char_req);
+
+    for mut task in requests {
+        let label = task.task.label();
+        assert!(
+            !task.request.instructions.contains("{{PLAYER_CHARACTER}}"),
+            "{label} left unrendered {{{{PLAYER_CHARACTER}}}} placeholder"
+        );
+        let input: serde_json::Value = serde_json::from_str(&task.request.input.text()).unwrap();
+        assert!(input.get("player_character").is_none(), "{label}");
+        assert!(input.get("characters").is_none(), "{label}");
+        assert!(input.get("candidate_count").is_none(), "{label}");
+        if let Some(drama) = input.get("drama") {
+            assert!(drama.get("catalog").is_none(), "{label}");
+            assert!(drama.get("relationship_groups").is_none(), "{label}");
+        }
+        if task.task == nekos::components::planning::PlanningTask::Coupling
+            || task.task == nekos::components::planning::PlanningTask::InputConstraints
+        {
+            assert!(
+                task.request
+                    .instructions
+                    .contains(&session.context().session.player_character),
+                "{label} must render session player_character into instructions"
+            );
+        }
+        if task.task == nekos::components::planning::PlanningTask::Relationships {
+            assert!(
+                task.request
+                    .instructions
+                    .contains("## 有向关系动机组（relationship_groups）\n")
+            );
+        }
+        if task.request.logical_context.is_none() {
+            task.bind(session.context(), "att", "req").unwrap();
+        }
+        let logical = task.request.logical_context.as_ref().unwrap();
+        assert_eq!(logical.fixed.len(), 1, "{label} should fix only scene");
+        assert!(
+            logical.fixed[0].parts[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"scene\""),
+            "{label}"
+        );
+    }
 }

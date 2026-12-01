@@ -248,4 +248,39 @@ mod tests {
             assert!(err.to_string().contains("reserved"), "{reserved}: {err}");
         }
     }
+
+    #[test]
+    fn tracked_review_full_stages_share_identical_base_instructions_and_argon_drops_scene() {
+        let checked = config().check().unwrap();
+        let expected = &checked.verification.instructions;
+        assert!(expected.contains("# NEKOPARA Post-Vol. 4 Scene Review"));
+        assert_eq!(&checked.revision_continuity.instructions, expected);
+        let shared_audits: Vec<_> = checked
+            .audits
+            .iter()
+            .filter(|a| a.ephemeral_base_scope == EphemeralBaseScope::Shared("review_full".into()))
+            .collect();
+        assert_eq!(shared_audits.len(), 3);
+        for audit in shared_audits {
+            assert_eq!(
+                &audit.instructions, expected,
+                "audit {} must share identical instructions for review_full ephemeral base reuse",
+                audit.id
+            );
+            assert!(audit.task_instructions.starts_with("## 本次专项检查"));
+        }
+        assert!(checked.verification.task_instructions.starts_with("## 本次专项检查"));
+        assert!(
+            checked
+                .revision_continuity
+                .task_instructions
+                .starts_with("## 本次专项检查")
+        );
+        let argon = checked
+            .expression_tasks
+            .iter()
+            .find(|t| t.id == "argon_expression")
+            .expect("argon_expression task");
+        assert!(!argon.context.scene);
+    }
 }

@@ -185,6 +185,23 @@ fn request_separates_recent_opportunity_from_realization_backlog() {
     assert_eq!(tasks[0].task, PlanningTask::Relationships);
     let input: serde_json::Value = serde_json::from_str(&tasks[0].request.input.text()).unwrap();
     assert!(input.get("current_input").is_none());
+    assert!(input.get("player_character").is_none());
+    assert!(input.get("characters").is_none());
+    assert!(input["drama"].get("relationship_groups").is_none());
+    assert!(
+        tasks[0]
+            .request
+            .instructions
+            .contains("## 固定 NPC 名单（characters）\n")
+    );
+    assert!(
+        tasks[0]
+            .request
+            .instructions
+            .contains("## 有向关系动机组（relationship_groups）\n")
+    );
+    assert!(tasks[0].request.instructions.contains(PRIMARY_GROUP));
+    assert!(tasks[0].request.instructions.contains(PRIMARY_CANDIDATE));
     assert_eq!(tasks[0].committed_turns, [2, 3]);
     assert_eq!(
         input["drama"]["opportunity_turns"],

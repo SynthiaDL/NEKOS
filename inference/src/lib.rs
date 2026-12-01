@@ -162,6 +162,24 @@ impl LogicalContext {
     pub fn wire_input(&self) -> String {
         self.wire_input_for_session(true, false)
     }
+    pub(crate) fn fixed_system_reference_block(&self) -> Result<Option<String>> {
+        if self.kind != ContextKind::Snapshot || self.fixed.is_empty() {
+            return Ok(None);
+        }
+        let rendered = if self.fixed.iter().all(ModelContent::is_plain_user_text) {
+            self.fixed
+                .iter()
+                .flat_map(|m| &m.parts)
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        } else {
+            serde_json::to_string(&self.fixed)?
+        };
+        Ok(Some(format!(
+            "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n{rendered}"
+        )))
+    }
     pub(crate) fn snapshot_reference_and_tail(
         &self,
         include_fixed: bool,
@@ -2416,5 +2434,37 @@ mod tests {
         authority.request_id = "01960000-0000-7000-8000-000000000099".into();
         context.authority = Some(authority);
         assert_ne!(before, context.fingerprint());
+    }
+
+    #[test]
+    fn fixed_system_reference_block_renders_plain_text_guards_empty_and_falls_back_to_json() {
+        let mut context = LogicalContext::snapshot("payload".into(), None);
+        assert_eq!(context.fixed_system_reference_block().unwrap(), None);
+
+        context.fixed = vec![
+            ModelContent::user_text("世界设定：都市日常。"),
+            ModelContent::user_text("地点：咖啡馆"),
+        ];
+        assert_eq!(
+            context.fixed_system_reference_block().unwrap().as_deref(),
+            Some(
+                "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n世界设定：都市日常。\n\n地点：咖啡馆"
+            )
+        );
+
+        context.fixed = vec![ModelContent::model_text("native fixed reference")];
+        let expected_json = serde_json::to_string(&context.fixed).unwrap();
+        assert_eq!(
+            context.fixed_system_reference_block().unwrap().as_deref(),
+            Some(
+                format!(
+                    "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n{expected_json}"
+                )
+                .as_str()
+            )
+        );
+
+        context.kind = ContextKind::History;
+        assert_eq!(context.fixed_system_reference_block().unwrap(), None);
     }
 }

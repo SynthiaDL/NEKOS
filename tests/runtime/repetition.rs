@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 struct RepetitionClient {
     response: Value,
-    requests: Arc<Mutex<Vec<String>>>,
+    requests: Arc<Mutex<Vec<StructuredRequest>>>,
 }
 impl StructuredClient for RepetitionClient {
     fn model_name(&self) -> &'static str {
@@ -25,10 +25,7 @@ impl StructuredClient for RepetitionClient {
     }
     fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
         Box::pin(async move {
-            self.requests
-                .lock()
-                .unwrap()
-                .push(request.input.text().into_owned());
+            self.requests.lock().unwrap().push(request);
             Ok(output(self.response.clone()))
         })
     }
@@ -278,17 +275,27 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
         1,
         "repetition must not run after either revision"
     );
-    let input: Value = serde_json::from_str(&requests[0]).unwrap();
+    let input: Value = serde_json::from_str(&requests[0].input.text()).unwrap();
     assert_eq!(input["current"]["user_input"], user_input);
     assert_eq!(input["current"]["narrative"], fragment);
     assert!(input.get("recent_history").is_none());
     assert!(input.get("replay_history").is_none());
+    assert!(input.get("policy").is_none());
+    assert!(input.get("actors").is_none());
     assert_eq!(input["recent_from_turn"], 1);
     assert_eq!(input["history"][0]["user_input"], "先喝一口茶");
-    assert_eq!(
-        input["policy"],
-        serde_json::json!({"recent_window":8,"focus_window":4,"replay_window":16})
+    assert!(
+        requests[0]
+            .logical_context
+            .as_ref()
+            .unwrap()
+            .fixed
+            .is_empty()
     );
+    assert!(requests[0].instructions.contains("- `recent_window`: 8"));
+    assert!(requests[0].instructions.contains("- `focus_window`: 4"));
+    assert!(requests[0].instructions.contains("- `replay_window`: 16"));
+    assert!(requests[0].instructions.contains("- `actors`: [\"巧克力\""));
     let draft_requests = draft_requests.lock().unwrap();
     assert_eq!(draft_requests.len(), 3);
     assert!(draft_requests[1].contains("## [repetition]"));

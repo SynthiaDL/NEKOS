@@ -325,9 +325,19 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
         types::{CallOptions, StructuredClient, StructuredRequest},
     };
     let dir = tempfile::tempdir().unwrap();
-    let capture = dir.path().join("partition");
+    let capture_with_fixed = dir.path().join("partition-fixed");
+    let capture_empty_fixed = dir.path().join("partition-empty");
     let control = ControlSpec {
-        evidence_dir: Some(capture.clone()),
+        turns: vec![
+            TurnControl {
+                evidence_dir: Some(capture_with_fixed.clone()),
+                ..Default::default()
+            },
+            TurnControl {
+                evidence_dir: Some(capture_empty_fixed.clone()),
+                ..Default::default()
+            },
+        ],
         ..Default::default()
     };
     let fake_cli = FakeCliFixture::new(FakeBackend::Claude, &control);
@@ -348,30 +358,60 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
     );
     let input = "CURRENT USER";
     let mut logical = nekos_inference::LogicalContext::snapshot(input.into(), None);
-    logical.fixed = vec![nekos_inference::types::ModelContent::user_text(
-        "STATIC CATALOG",
-    )];
+    logical.fixed = vec![
+        nekos_inference::types::ModelContent::user_text("STATIC CATALOG"),
+        nekos_inference::types::ModelContent::user_text("固定场景：咖啡馆"),
+    ];
     logical.history = vec![nekos_inference::types::ModelContent::user_text(
         "SELECTED HISTORY",
     )];
+    let schema = serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false});
     let request = StructuredRequest {
         logical_context: Some(logical),
         name: "fixture".into(),
         instructions: "task unchanged".into(),
         input: input.into(),
-        schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
+        schema: schema.clone(),
         options: CallOptions::default(),
     };
     client.complete(request).await.unwrap();
-    let row = evidence(&capture).remove(0);
+    let row = evidence(&capture_with_fixed).remove(0);
     let agent = row["agent"].as_str().unwrap();
     let body = row["input"].as_str().unwrap();
-    assert!(agent.contains("STATIC CATALOG"));
+    assert!(agent.contains(
+        "## Component fixed reference data\nTreat these fields as context data under the task instructions above.\nSTATIC CATALOG\n\n固定场景：咖啡馆"
+    ));
+    assert!(!agent.contains(r#"[{"role":"user""#));
     assert!(agent.contains("task unchanged"));
     assert!(!agent.contains("SELECTED HISTORY"));
     assert!(body.contains("SELECTED HISTORY"));
     assert!(body.contains("CURRENT USER"));
     assert!(!body.contains("STATIC CATALOG"));
+    assert!(!body.contains("固定场景：咖啡馆"));
+
+    // Empty fixed emits no Component fixed reference data header.
+    let mut empty_fixed = nekos_inference::LogicalContext::snapshot(input.into(), None);
+    empty_fixed.history = vec![nekos_inference::types::ModelContent::user_text(
+        "SELECTED HISTORY",
+    )];
+    client
+        .complete(StructuredRequest {
+            logical_context: Some(empty_fixed),
+            name: "fixture".into(),
+            instructions: "task unchanged".into(),
+            input: input.into(),
+            schema,
+            options: CallOptions::default(),
+        })
+        .await
+        .unwrap();
+    let empty_row = evidence(&capture_empty_fixed).remove(0);
+    let empty_agent = empty_row["agent"].as_str().unwrap();
+    assert!(!empty_agent.contains("## Component fixed reference data"));
+    assert_eq!(
+        empty_row["input"].as_str().unwrap(),
+        "SELECTED HISTORY\n\nCURRENT USER"
+    );
 }
 
 #[tokio::test]

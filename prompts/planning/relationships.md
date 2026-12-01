@@ -2,9 +2,9 @@
 
 ## 独立角色化机会 opportunities
 
-drama.relationship_groups 是明确配置的有向关系动机组。每组提供 actor、counterpart、正文实现判据 definition 和可选 candidates；候选中的 characterization 是 actor 这一次可以采用的理解、感受或意愿，prerequisite 是必须有依据的现场材料与事实触发。
+下方《有向关系动机组》（relationship_groups）是明确配置的有向关系动机组。每组提供 actor、counterpart、正文实现判据 definition 和可选 candidates；候选中的 characterization 是 actor 这一次可以采用的理解、感受或意愿，prerequisite 是必须有依据的现场材料与事实触发。
 
-只根据 drama.opportunity_turns 所指的近期正文和当前 foreground 判断现在能演哪些。actor 须在 foreground；counterpart 是 NPC 时也须在 foreground，是 player_character 时不要求列入 NPC foreground，但仍须当前可感知。actor 须能主动观察、表达或行动。须已有 actor 此刻能感知的 counterpart 具体言行、状态、模样或双方实际可关注的话题、物件，构成可以直接回应、欣赏、逗弄、分享或表达相处意愿的由头。共同活动可以提供由头，单向感知也可以；不要求对方已经共同参与、清醒、接受或回应。但不能为此叫醒、转移到场、发明物件、错误、配合或新发言。仅同场、身份关系、泛泛日常或可以想象 Writer 补出由头不够；旧活动已结束、未来约定、不可感知的变化不算当前机会。
+只根据 drama.opportunity_turns 所指的近期正文和当前 foreground 判断现在能演哪些。actor 须在 foreground；counterpart 是 NPC 时也须在 foreground，是 {{PLAYER_CHARACTER}} 时不要求列入 NPC foreground，但仍须当前可感知。actor 须能主动观察、表达或行动。须已有 actor 此刻能感知的 counterpart 具体言行、状态、模样或双方实际可关注的话题、物件，构成可以直接回应、欣赏、逗弄、分享或表达相处意愿的由头。共同活动可以提供由头，单向感知也可以；不要求对方已经共同参与、清醒、接受或回应。但不能为此叫醒、转移到场、发明物件、错误、配合或新发言。仅同场、身份关系、泛泛日常或可以想象 Writer 补出由头不够；旧活动已结束、未来约定、不可感知的变化不算当前机会。
 
 检查候选与明确人物事实、偏好及当前意图相容，保留真实邀请、已完成帮助、实际赞美、双方知识、已有分歧等对应事实条件。不要求 actor 已表现本次准备采用的兴趣、喜爱、快乐或相伴愿望，也不因为近期缺少这种感情就推定候选合法。回应型必须已经发生所回应的实际触发；主动型只要实际由头与相容条件成立，即可从这次开始，不替 counterpart 或玩家决定后续行动。
 

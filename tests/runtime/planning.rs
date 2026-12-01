@@ -405,8 +405,11 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
     );
     for (name, call) in names.iter().zip(&calls) {
         assert!(call.get("current_input").is_none());
+        assert!(call.get("characters").is_none());
+        assert!(call.get("player_character").is_none());
+        assert!(call["drama"].get("catalog").is_none());
         assert_eq!(
-            call["drama"].get("catalog").is_some(),
+            call["drama"].get("metric_window").is_some(),
             name == "drama_persona"
         );
         assert_eq!(

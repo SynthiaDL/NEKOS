@@ -106,7 +106,7 @@ pub fn render_world_input(
 ) -> Result<String> {
     match state {
         Some(view) => Ok(format!(
-            "\n\n## 世界状态（background 是已结算事实；已提交对话历史与终稿证据是已发生事件的权威依据；drama 中方向、selected_payoff 以及 relationship_characterization 都是创作取向，不是事实或玩家承诺。方向退出不证明互动、愿望或承诺已结束。独立关系取向不要求换人、转移活动或对方配合，不能用它证明终稿已经落实。离屏事实不得因此让玩家或角色全知）\n{}",
+            "\n\n## 世界状态（仅 background 与已提交历史为事实；drama 方向、selected_payoff 与 relationship_characterization 非事实且不要求落实或对方配合，方向退出不代表互动结束；离屏不自动被角色知晓）\n{}",
             serde_json::to_string(view)?
         )),
         None => Ok(String::new()),
@@ -119,10 +119,9 @@ pub fn render_continuity_timing_input(
 ) -> String {
     timing.map_or_else(String::new, |t| {
         format!(
-            "\n\n## 本轮计时契约\n上一提交时间：{}。Planner 已结算至：{}。正文计时起点（narrative_start_time）：{}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。",
+            "\n\n## 本轮计时契约\n上一提交时间：{}；已结算/正文起点：{}（仅计本轮正文新增分钟数，不重计此前已结算跳时）。",
             t.previous_time(),
             t.narrative_start(),
-            t.narrative_start()
         )
     })
 }

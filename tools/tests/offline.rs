@@ -176,12 +176,22 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
     let five: Value =
         serde_json::from_slice(&std::fs::read(dir.path().join("request-beach-n5.json")).unwrap())
             .unwrap();
-    assert_eq!(one["instructions"], five["instructions"]);
+    let one_inst = one["instructions"].as_str().unwrap();
+    let five_inst = five["instructions"].as_str().unwrap();
+    assert!(one_inst.ends_with("## 候选数量上限（candidate_count）\n1"));
+    assert!(five_inst.ends_with("## 候选数量上限（candidate_count）\n5"));
+    assert_eq!(
+        one_inst.strip_suffix("1"),
+        five_inst.strip_suffix("5"),
+        "shared base instructions must stay identical across candidate counts"
+    );
     assert_eq!(one["schema"]["$defs"], five["schema"]["$defs"]);
     assert_eq!(one["schema"]["properties"]["candidates"]["maxItems"], 1);
     assert_eq!(five["schema"]["properties"]["candidates"]["maxItems"], 5);
-    assert_eq!(one["input"]["candidate_count"], 1);
-    assert_eq!(five["input"]["candidate_count"], 5);
+    assert!(one["input"].get("candidate_count").is_none());
+    assert!(five["input"].get("candidate_count").is_none());
+    assert!(one["input"].get("player_character").is_none());
+    assert!(five["input"].get("player_character").is_none());
 }
 #[test]
 fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
@@ -264,12 +274,15 @@ fn persona_export_is_a_persona_contract() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+    let instructions =
+        std::fs::read_to_string(dir.path().join("instructions.txt")).unwrap();
     let input: Value =
         serde_json::from_slice(&std::fs::read(dir.path().join("input.json")).unwrap()).unwrap();
     let schema: Value =
         serde_json::from_slice(&std::fs::read(dir.path().join("schema.json")).unwrap()).unwrap();
     assert!(input.get("phase").is_none());
-    assert!(input["drama"].get("catalog").is_some());
+    assert!(input["drama"].get("catalog").is_none());
+    assert!(instructions.contains("## 侧面目录（catalog）"));
     assert!(schema["properties"].get("appearances").is_some());
     assert!(schema["properties"].get("characterizations").is_none());
 }
@@ -427,7 +440,13 @@ fn comedy_count_does_not_change_setup_or_payoff_requests() {
         let input: nekos_tools::designer::DesignerInput = serde_json::from_value(wire).unwrap();
         let request = designer_request(&config, &input.check(phase).unwrap()).unwrap();
         let payload: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
-        assert_eq!(payload["candidate_count"], count);
+        assert!(payload.get("candidate_count").is_none());
+        assert!(payload.get("player_character").is_none());
+        assert!(
+            request
+                .instructions
+                .ends_with(&format!("## 候选数量上限（candidate_count）\n{count}"))
+        );
     }
 }
 

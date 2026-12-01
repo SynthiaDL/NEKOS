@@ -62,25 +62,24 @@ pub fn designer_request(
     config: &CreativePlanningConfig,
     payload: &DesignerInput<PhaseChecked>,
 ) -> Result<StructuredRequest> {
-    #[derive(Serialize)]
-    struct Envelope<'a, T> {
-        #[serde(flatten)]
-        payload: &'a T,
-        phase: &'static str,
-        candidate_count: usize,
-    }
     let phase = payload.phase();
     let config = phase.settings(config);
+    let mut wire = serde_json::to_value(payload)?;
+    let object = wire
+        .as_object_mut()
+        .expect("designer payload serializes as a JSON object");
+    object.remove("player_character");
+    object.insert("phase".into(), Value::String(phase.label().into()));
+    let instructions = format!(
+        "{}\n\n## 候选数量上限（candidate_count）\n{}",
+        render_player_character(config.instructions, payload.player_character()),
+        config.candidate_count
+    );
     Ok(StructuredRequest {
         logical_context: None,
         name: format!("drama_{}", phase.label()),
-        instructions: render_player_character(&config.instructions, payload.player_character()),
-        input: serde_json::to_string(&Envelope {
-            payload,
-            phase: phase.label(),
-            candidate_count: config.candidate_count,
-        })?
-        .into(),
+        instructions,
+        input: serde_json::to_string(&wire)?.into(),
         schema: match &payload.state {
             PhaseChecked::Setups { target_turns } => {
                 HookProposals::schema(target_turns, config.candidate_count)?

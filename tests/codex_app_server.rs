@@ -418,3 +418,240 @@ async fn player_changes_advance_context_revision() {
         1
     );
 }
+
+#[tokio::test]
+async fn snapshot_fixed_reference_uses_developer_instructions_and_rebuilds_on_change() {
+    use nekos_inference::types::{
+        CallOptions, ModelContent, StructuredClient, StructuredRequest,
+    };
+    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, TurnControl};
+    use serde_json::{Value, json};
+
+    let temp = tempfile::tempdir().unwrap();
+    let captures: Vec<_> = (0..4)
+        .map(|index| temp.path().join(format!("fixed-{index}")))
+        .collect();
+    let control = ControlSpec {
+        turns: captures
+            .iter()
+            .map(|capture| TurnControl {
+                evidence_dir: Some(capture.clone()),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let fake = FakeCliFixture::new(FakeBackend::Codex, &control);
+    let cli_env = crate::common::CliEnvironmentFixture::new(
+        fake.binary_string(),
+        FakeBackend::Codex.backend_name(),
+    );
+    let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
+    let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
+        .await
+        .unwrap();
+    let client = nekos_inference::backends::codex_app_server::CodexTransport::new(
+        cli_env.prepared(),
+        "gpt-6.1-sol".into(),
+        "medium".into(),
+        nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
+    )
+    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
+    .unwrap();
+    let schema = json!({
+        "type": "object",
+        "properties": {"greeting": {"type": "string"}},
+        "required": ["greeting"],
+        "additionalProperties": false
+    });
+    let instructions = "base task instructions. ".repeat(30);
+    let read_capture = |capture: &std::path::Path| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(capture.join("request.json")).unwrap())
+            .unwrap()
+    };
+
+    // Call 1: cold Snapshot puts fixed in developerInstructions (clean unescaped text) and omits it from turn input.
+    let mut logical = context(&session.id, "fixed-1", "options");
+    logical.fixed = vec![ModelContent::user_text("固定场景：咖啡馆")];
+    logical.history = vec![ModelContent::user_text("最近记录")];
+    logical.input = "当前请求1".into();
+    let out_1 = client
+        .complete(StructuredRequest {
+            logical_context: Some(logical.clone()),
+            name: "options".into(),
+            instructions: instructions.clone(),
+            input: "当前请求1".into(),
+            schema: schema.clone(),
+            options: CallOptions::default(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_1.metrics.session_reused, Some(false));
+    let ev_1 = read_capture(&captures[0]);
+    assert_eq!(
+        ev_1["start"]["developerInstructions"].as_str().unwrap(),
+        "Return only the structured result. No tools.\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n固定场景：咖啡馆"
+    );
+    assert_eq!(
+        ev_1["turn"]["input"][0]["text"].as_str().unwrap(),
+        "最近记录\n\n当前请求1"
+    );
+
+    // Call 2: reused Snapshot keeps the same thread and omits fixed from turn input.
+    logical.authority.as_mut().unwrap().request_id = "fixed-2".into();
+    logical.input = "当前请求2".into();
+    let out_2 = client
+        .complete(StructuredRequest {
+            logical_context: Some(logical.clone()),
+            name: "options".into(),
+            instructions: instructions.clone(),
+            input: "当前请求2".into(),
+            schema: schema.clone(),
+            options: CallOptions::default(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_2.metrics.session_reused, Some(true));
+    let ev_2 = read_capture(&captures[1]);
+    assert_eq!(ev_1["turn"]["threadId"], ev_2["turn"]["threadId"]);
+    assert_eq!(
+        ev_2["turn"]["input"][0]["text"].as_str().unwrap(),
+        "最近记录\n\n[NEKOS_REQUEST rev=0 turns=1]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n当前请求2"
+    );
+
+    // Call 3: changed fixed starts a fresh thread with updated developerInstructions.
+    logical.authority.as_mut().unwrap().request_id = "fixed-3".into();
+    logical.fixed = vec![ModelContent::user_text("固定场景：公园")];
+    logical.input = "当前请求3".into();
+    let out_3 = client
+        .complete(StructuredRequest {
+            logical_context: Some(logical.clone()),
+            name: "options".into(),
+            instructions: instructions.clone(),
+            input: "当前请求3".into(),
+            schema: schema.clone(),
+            options: CallOptions::default(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_3.metrics.session_reused, Some(false));
+    let ev_3 = read_capture(&captures[2]);
+    assert_ne!(ev_1["turn"]["threadId"], ev_3["turn"]["threadId"]);
+    assert_eq!(
+        ev_3["start"]["developerInstructions"].as_str().unwrap(),
+        "Return only the structured result. No tools.\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n固定场景：公园"
+    );
+    assert_eq!(
+        ev_3["turn"]["input"][0]["text"].as_str().unwrap(),
+        "最近记录\n\n当前请求3"
+    );
+
+    // Call 4: empty fixed emits no Component fixed reference data header.
+    logical.authority.as_mut().unwrap().request_id = "fixed-4".into();
+    logical.fixed.clear();
+    logical.input = "当前请求4".into();
+    let out_4 = client
+        .complete(StructuredRequest {
+            logical_context: Some(logical),
+            name: "options".into(),
+            instructions,
+            input: "当前请求4".into(),
+            schema,
+            options: CallOptions::default(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_4.metrics.session_reused, Some(false));
+    let ev_4 = read_capture(&captures[3]);
+    assert_ne!(ev_3["turn"]["threadId"], ev_4["turn"]["threadId"]);
+    assert_eq!(
+        ev_4["start"]["developerInstructions"].as_str().unwrap(),
+        "Return only the structured result. No tools."
+    );
+    assert_eq!(
+        ev_4["turn"]["input"][0]["text"].as_str().unwrap(),
+        "最近记录\n\n当前请求4"
+    );
+}
+
+#[tokio::test]
+async fn ephemeral_base_keeps_fixed_in_shared_base_thread_not_developer_instructions() {
+    use nekos_inference::types::{
+        CallOptions, ModelContent, StructuredClient, StructuredRequest,
+    };
+    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, TurnControl};
+    use serde_json::{Value, json};
+
+    let temp = tempfile::tempdir().unwrap();
+    let base_capture = temp.path().join("base-sync");
+    let leaf_capture = temp.path().join("leaf-fork");
+    let control = ControlSpec {
+        turns: vec![
+            TurnControl {
+                evidence_dir: Some(base_capture.clone()),
+                ..Default::default()
+            },
+            TurnControl {
+                evidence_dir: Some(leaf_capture.clone()),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let fake = FakeCliFixture::new(FakeBackend::Codex, &control);
+    let cli_env = crate::common::CliEnvironmentFixture::new(
+        fake.binary_string(),
+        FakeBackend::Codex.backend_name(),
+    );
+    let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
+    let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
+        .await
+        .unwrap();
+    let client = nekos_inference::backends::codex_app_server::CodexTransport::new(
+        cli_env.prepared(),
+        "gpt-6.1-sol".into(),
+        "medium".into(),
+        nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
+    )
+    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
+    .unwrap();
+    let mut logical = context(&session.id, "audit-1", "audit:char").with_base_scope("review");
+    logical.fixed = vec![ModelContent::user_text("固定场景：咖啡馆")];
+    logical.history = vec![ModelContent::user_text("最近记录")];
+    logical.input = "候选评审".into();
+    client
+        .complete(StructuredRequest {
+            logical_context: Some(logical),
+            name: "audit".into(),
+            instructions: "audit instructions".into(),
+            input: "候选评审".into(),
+            schema: json!({
+                "type": "object",
+                "properties": {"greeting": {"type": "string"}},
+                "required": ["greeting"],
+                "additionalProperties": false
+            }),
+            options: CallOptions::default(),
+        })
+        .await
+        .unwrap();
+
+    let base_ev: Value =
+        serde_json::from_str(&std::fs::read_to_string(base_capture.join("request.json")).unwrap())
+            .unwrap();
+    let leaf_ev: Value =
+        serde_json::from_str(&std::fs::read_to_string(leaf_capture.join("request.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        base_ev["start"]["developerInstructions"].as_str().unwrap(),
+        "Return only the structured result. No tools."
+    );
+    let base_input = base_ev["turn"]["input"][0]["text"].as_str().unwrap();
+    assert!(base_input.contains("固定场景：咖啡馆"));
+    assert!(base_input.contains("最近记录"));
+    assert_ne!(base_ev["turn"]["threadId"], leaf_ev["turn"]["threadId"]);
+    assert_eq!(
+        leaf_ev["turn"]["input"][0]["text"].as_str().unwrap(),
+        "候选评审"
+    );
+}

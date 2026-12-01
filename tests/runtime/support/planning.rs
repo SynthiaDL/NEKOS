@@ -12,6 +12,13 @@ use std::{
 use time::{Duration, format_description::well_known::Rfc3339};
 use tokio::sync::Barrier;
 
+fn instruction_json_section(instructions: &str, heading: &str) -> Option<serde_json::Value> {
+    let marker = format!("## {heading}\n");
+    let rest = instructions.split_once(&marker)?.1;
+    let line = rest.lines().next()?;
+    serde_json::from_str(line).ok()
+}
+
 #[derive(Clone, Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct EndpointClient {
@@ -128,7 +135,9 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
                     "committed recognition must not use the uncommitted turn, including at the first boundary"
                 );
             }
-            let chars = input["characters"].as_array().unwrap();
+            let chars = instruction_json_section(&r.instructions, "固定 NPC 名单（characters）")
+                .and_then(|v| v.as_array().cloned())
+                .expect("planning instructions include static characters roster");
             let mut foreground = chars.clone();
             if self.invalid
                 && (self.persistent_invalid || input.get("protocol_correction").is_none())
@@ -365,8 +374,12 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                 if r.name == "drama_payoff" {
                     selected = vec![serde_json::json!("巧克力")];
                 }
-                let count = usize::try_from(input["candidate_count"].as_u64().unwrap_or(3))
-                    .expect("candidate_count fits in usize");
+                let count = usize::try_from(
+                    instruction_json_section(&r.instructions, "候选数量上限（candidate_count）")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(3),
+                )
+                .expect("candidate_count fits in usize");
                 serde_json::json!({"candidates": if self.empty { vec![] } else if r.name == "drama_payoff" {
                     (0..count).map(|n| serde_json::json!({"beginning":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),"new_details":[format!("相容细节{n}")],
                         "actors":input["foreground"],"selection_actors":selected,"unresolved":"尚待展开的行动"})).collect::<Vec<_>>()

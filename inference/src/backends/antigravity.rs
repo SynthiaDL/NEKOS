@@ -564,7 +564,7 @@ impl AntigravityTransport {
                     display_name: "Antigravity",
                     default_effort: &self.effort,
                     history_protocol: HISTORY_CONTINUATION_PROTOCOL,
-                    fixed_reference: crate::backends::cli::FixedReference::Input,
+                    fixed_reference: crate::backends::cli::FixedReference::System,
                 },
             )?;
             let result = tokio::time::timeout(

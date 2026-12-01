@@ -284,6 +284,7 @@ impl Drop for StderrDiagnostics {
 
 pub(crate) enum FixedReference {
     System,
+    #[cfg_attr(not(test), allow(dead_code))]
     Input,
 }
 pub(crate) struct CallProfile<'a> {
@@ -318,15 +319,13 @@ pub(crate) fn prepare_call<'a>(
         .unwrap_or(profile.default_effort);
     validate_effort(effort, profile.display_name)?;
     let history = (context.kind == ContextKind::History).then_some(messages);
-    let include_fixed = !(context.kind == ContextKind::Snapshot
-        && matches!(profile.fixed_reference, FixedReference::System));
-    let fixed = if include_fixed {
-        String::new()
+    let fixed_in_system = context.kind == ContextKind::Snapshot
+        && matches!(profile.fixed_reference, FixedReference::System);
+    let include_fixed = !fixed_in_system;
+    let fixed = if fixed_in_system {
+        context.fixed_system_reference_block()?.unwrap_or_default()
     } else {
-        format!(
-            "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n{}",
-            serde_json::to_string(&context.fixed)?
-        )
+        String::new()
     };
     let instructions = format!(
         "{}\n\n{}{}",
@@ -398,6 +397,90 @@ mod tests {
         ] {
             assert!(!reused.contains(secret));
         }
+    }
+
+    #[test]
+    fn prepare_call_formats_system_fixed_reference_cleanly_and_guards_empty() {
+        use super::{CallProfile, FixedReference, prepare_call};
+        use crate::{
+            ContextKind, LogicalContext,
+            types::{CallOptions, Invocation, ModelContent, StructuredRequest},
+        };
+        let invocation = Invocation::new(StructuredRequest {
+            logical_context: None,
+            name: "snapshot".into(),
+            instructions: "Base task instructions.".into(),
+            input: "current".into(),
+            schema: serde_json::json!({"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": false}),
+            options: CallOptions::default(),
+        })
+        .check()
+        .unwrap();
+        let system_profile = CallProfile {
+            backend: "antigravity",
+            display_name: "Antigravity",
+            default_effort: "low",
+            history_protocol: "history protocol",
+            fixed_reference: FixedReference::System,
+        };
+
+        // Empty fixed emits no Component fixed reference data header.
+        let empty_ctx = LogicalContext::snapshot("current".into(), None);
+        let prepared = prepare_call(&invocation, &empty_ctx, &[], &system_profile).unwrap();
+        assert!(!prepared.include_fixed);
+        assert!(
+            !prepared
+                .instructions
+                .contains("## Component fixed reference data")
+        );
+
+        // Plain user text (including Chinese) renders unescaped and joined by \n\n.
+        let mut plain_ctx = LogicalContext::snapshot("current".into(), None);
+        plain_ctx.fixed = vec![
+            ModelContent::user_text("世界设定：都市日常。"),
+            ModelContent::user_text("角色档案：巧克力与香草"),
+        ];
+        let prepared = prepare_call(&invocation, &plain_ctx, &[], &system_profile).unwrap();
+        assert!(!prepared.include_fixed);
+        assert!(prepared.instructions.ends_with(
+            "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n世界设定：都市日常。\n\n角色档案：巧克力与香草"
+        ));
+        assert!(!prepared.instructions.contains(r#"[{"role":"user""#));
+
+        // Non-plain fixed content falls back to JSON serialization.
+        let mut native_ctx = LogicalContext::snapshot("current".into(), None);
+        native_ctx.fixed = vec![ModelContent::model_text("native fixed")];
+        let prepared = prepare_call(&invocation, &native_ctx, &[], &system_profile).unwrap();
+        assert!(!prepared.include_fixed);
+        let expected_json = serde_json::to_string(&native_ctx.fixed).unwrap();
+        assert!(prepared.instructions.ends_with(&format!(
+            "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n{expected_json}"
+        )));
+
+        // FixedReference::Input and ContextKind::History keep fixed out of system instructions.
+        let input_profile = CallProfile {
+            fixed_reference: FixedReference::Input,
+            ..system_profile
+        };
+        let prepared_input = prepare_call(&invocation, &plain_ctx, &[], &input_profile).unwrap();
+        assert!(prepared_input.include_fixed);
+        assert!(
+            !prepared_input
+                .instructions
+                .contains("## Component fixed reference data")
+        );
+
+        let mut history_ctx = plain_ctx;
+        history_ctx.kind = ContextKind::History;
+        let messages = history_ctx.messages();
+        let prepared_history =
+            prepare_call(&invocation, &history_ctx, &messages, &system_profile).unwrap();
+        assert!(prepared_history.include_fixed);
+        assert!(
+            !prepared_history
+                .instructions
+                .contains("## Component fixed reference data")
+        );
     }
 
     #[tokio::test]

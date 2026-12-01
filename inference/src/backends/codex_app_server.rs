@@ -28,6 +28,7 @@ const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT_OVERHEAD: Duration = Duration::from_secs(60);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const USAGE_GRACE: Duration = Duration::from_secs(2);
+const BASE_DEVELOPER_INSTRUCTIONS: &str = "Return only the structured result. No tools.";
 
 async fn bounded<T>(
     label: &str,
@@ -989,24 +990,30 @@ impl crate::Backend for CodexTransport {
             crate::backends::cli::validate_options(&request.options, "codex-app-server")?;
             let cli_version = self.ensure_version_probed().await.version_string();
             let session_reused = handle.is_some();
+            let fixed_system_block = if context.base_scope.is_none() {
+                context.fixed_system_reference_block()?
+            } else {
+                None
+            };
+            let include_fixed = fixed_system_block.is_none();
             let started = Instant::now();
             let thread = if let Some(h) = handle {
                 self.resume_conversation(h).await?;
                 h.to_owned()
             } else {
+                let developer = match &fixed_system_block {
+                    Some(block) => format!("{BASE_DEVELOPER_INSTRUCTIONS}{block}"),
+                    None => BASE_DEVELOPER_INSTRUCTIONS.to_owned(),
+                };
                 let h = self
-                    .start_conversation(
-                        &request.instructions,
-                        "Return only the structured result. No tools.",
-                        &self.cwd,
-                    )
+                    .start_conversation(&request.instructions, &developer, &self.cwd)
                     .await?;
                 events.initialized(&h).await?;
                 h
             };
             let mut schema = request.schema.clone();
             crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
-            let wire_input = context.wire_input_for_session(true, session_reused);
+            let wire_input = context.wire_input_for_session(include_fixed, session_reused);
             let (value, usage, physical_input_tokens, _) = bounded(
                 "scoped inference",
                 self.call_timeout(),
@@ -1032,7 +1039,11 @@ impl crate::Backend for CodexTransport {
                         request_attempts: 1,
                         retry_wait_ms: 0,
                         cli_version,
-                        instructions_bytes: Some(request.instructions.len() as u64),
+                        instructions_bytes: Some(
+                            (request.instructions.len()
+                                + fixed_system_block.as_deref().map_or(0, str::len))
+                                as u64,
+                        ),
                         session_reused: Some(session_reused),
                         physical_input_tokens,
                         context_window: Some(self.context_limit.context_window()),
@@ -1072,7 +1083,7 @@ impl crate::Backend for CodexTransport {
                 let h = self
                     .start_conversation(
                         &request.instructions,
-                        "Return only the structured result. No tools.",
+                        BASE_DEVELOPER_INSTRUCTIONS,
                         &self.cwd,
                     )
                     .await?;
@@ -1117,7 +1128,7 @@ impl crate::Backend for CodexTransport {
             self.fork_ephemeral_conversation(
                 base_handle,
                 &request.request().instructions,
-                "Return only the structured result. No tools.",
+                BASE_DEVELOPER_INSTRUCTIONS,
                 &self.cwd,
             )
             .await

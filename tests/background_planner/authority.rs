@@ -24,7 +24,16 @@ fn active_facet_citations_must_belong_to_the_committed_branch() {
     let mut planner = planner_with_history(true, transcript);
     let request = planner.background_task().unwrap().request;
     let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
-    let characters = input["characters"].as_array().unwrap();
+    assert!(input.get("characters").is_none());
+    let characters_line = request
+        .instructions
+        .split_once("## 固定 NPC 名单（characters）\n")
+        .expect("characters in background instructions")
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    let characters: Vec<serde_json::Value> = serde_json::from_str(characters_line).unwrap();
     let mut result:WorldPlanningUpdate=serde_json::from_value(serde_json::json!({
         "background":{"target_time":"2026-01-01T00:00:00Z","foreground":characters,"updates":[],"visible":[]},
         "drama":{"reviews":[],"eligibility":characters.iter().map(|a|serde_json::json!({"actor":a,"available":true,

@@ -113,7 +113,9 @@ impl nekos_inference::types::StructuredClient for ComedyReviser {
             }
             let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
             self.revisions.lock().unwrap().push(input.clone());
-            assert_eq!(input["candidate_count"], 1);
+            assert!(input.get("candidate_count").is_none());
+            assert!(input.get("player_character").is_none());
+            assert!(r.instructions.contains("## 候选数量上限（candidate_count）\n1"));
             assert_eq!(input["diagnosis"]["requires_revision"], true);
             let mut opening = input["selected_opening"].clone();
             opening["setup"] = "原事项暂缓，人物保留新请求并等候回应".into();

@@ -112,7 +112,7 @@ fn request(
     #[derive(serde::Serialize)]
     struct RuleDefinition<'a> {
         id: &'a str,
-        actors: &'a [String],
+        actors: Vec<&'a str>,
         definition: String,
     }
     #[derive(serde::Serialize)]
@@ -123,7 +123,6 @@ fn request(
     }
     #[derive(serde::Serialize)]
     struct TaskData<'a> {
-        rules: Vec<RuleDefinition<'a>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         scene: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -160,18 +159,30 @@ fn request(
         .values()
         .flat_map(|actors| actors.iter().map(String::as_str))
         .collect();
+    let canonical_player = task
+        .ruleset
+        .canonical(scope.context.session.player_character.trim())
+        .unwrap_or_else(|| scope.context.session.player_character.trim());
     let definitions: Vec<_> = task
         .ruleset
         .rules
         .iter()
-        .filter(|r| r.enabled && expected.contains_key(&r.id))
-        .map(|r| RuleDefinition {
-            id: &r.id,
-            actors: &r.actors,
-            definition: crate::components::prompt::render_player_character(
-                &r.definition,
-                &scope.context.session.player_character,
-            ),
+        .filter(|r| r.enabled)
+        .filter_map(|r| {
+            let actors: Vec<&str> = r
+                .actors
+                .iter()
+                .map(String::as_str)
+                .filter(|actor| *actor != canonical_player)
+                .collect();
+            (!actors.is_empty()).then(|| RuleDefinition {
+                id: &r.id,
+                actors,
+                definition: crate::components::prompt::render_player_character(
+                    &r.definition,
+                    &scope.context.session.player_character,
+                ),
+            })
         })
         .collect();
     let filtered_speech: BTreeMap<&str, &str> = speech
@@ -217,7 +228,6 @@ fn request(
         candidate,
     });
     let payload = TaskData {
-        rules: definitions,
         scene,
         world: world_opt,
         history,
@@ -226,10 +236,16 @@ fn request(
         speech: filtered_speech,
         candidate,
     };
-    let instructions = crate::components::prompt::render_player_character(
+    let mut instructions = crate::components::prompt::render_player_character(
         &task.instructions,
         &scope.context.session.player_character,
     );
+    while instructions.ends_with('\n') {
+        instructions.pop();
+    }
+    let rules_json = serde_json::to_string(&definitions)?;
+    instructions.push_str("\n\n## 启用的分类规则定义\n\n");
+    instructions.push_str(&rules_json);
     let (lane, historical_turn_id) = match &target {
         RequestTarget::Candidate => (format!("expression_task:{}:current", task.id), None),
         RequestTarget::Historical { turn_id, .. } => (

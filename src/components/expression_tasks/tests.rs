@@ -113,8 +113,10 @@ fn historical_request_uses_the_sample_boundary_and_only_its_preceding_window() {
     assert_eq!(payload["data"]["history"].as_array().unwrap().len(), 1);
     assert!(payload["data"]["history"][0].get("turn_id").is_none());
     assert_eq!(payload["data"]["history"][0]["time"], "time2");
-    assert!(payload["data"]["rules"].as_array().unwrap().is_empty());
+    assert!(payload["data"].get("rules").is_none());
     assert!(payload["data"]["speech"].as_object().unwrap().is_empty());
+    assert!(req.instructions.contains("## 启用的分类规则定义"));
+    assert!(req.instructions.contains("\"id\":\"arbitrary-rule\""));
 
     let mut only_azuki = BTreeMap::new();
     only_azuki.insert("arbitrary-rule".into(), BTreeSet::from(["红豆".into()]));
@@ -129,9 +131,56 @@ fn historical_request_uses_the_sample_boundary_and_only_its_preceding_window() {
     .unwrap();
     let filtered_payload: serde_json::Value =
         serde_json::from_str(&filtered.context.input.text()).unwrap();
-    assert_eq!(filtered_payload["data"]["rules"].as_array().unwrap().len(), 1);
+    assert!(filtered_payload["data"].get("rules").is_none());
+    assert_eq!(filtered.instructions, req.instructions);
     assert_eq!(filtered_payload["data"]["speech"]["红豆"], "台词一");
     assert!(filtered_payload["data"]["speech"].get("香草").is_none());
+}
+
+#[test]
+fn static_rules_in_instructions_exclude_disabled_rules_and_runtime_player() {
+    let mut t = task();
+    t.ruleset.aliases.insert("时雨".into(), "水无月时雨".into());
+    t.ruleset.speakers.push("水无月时雨".into());
+    t.ruleset.rules[0].actors.push("水无月时雨".into());
+    t.ruleset.rules[0].definition = "对 {{PLAYER_CHARACTER}} 的定义".into();
+    t.ruleset.rules.push(Rule {
+        id: "disabled-rule".into(),
+        enabled: false,
+        actors: vec!["香草".into()],
+        definition: "不应出现".into(),
+        repair: "repair".into(),
+        decision: DecisionConfig::Always,
+    });
+    t.ruleset.rules.push(Rule {
+        id: "player-only-rule".into(),
+        enabled: true,
+        actors: vec!["水无月时雨".into()],
+        definition: "仅玩家规则".into(),
+        repair: "repair".into(),
+        decision: DecisionConfig::Always,
+    });
+    let checked = t.check().unwrap();
+    let mut story = config_scope();
+    story.session.player_character = "时雨".into();
+    let scope = TurnContext::new(&story, "input", "request", "attempt");
+    let req = prepare_current(&checked, &scope, "香草：你好", "").unwrap();
+    let (_, rules_json) = req
+        .instructions
+        .split_once("## 启用的分类规则定义\n\n")
+        .unwrap();
+    let rules: serde_json::Value = serde_json::from_str(rules_json).unwrap();
+    assert_eq!(
+        rules,
+        json!([{
+            "id": "arbitrary-rule",
+            "actors": ["红豆", "香草"],
+            "definition": "对 时雨 的定义"
+        }])
+    );
+    let payload: serde_json::Value = serde_json::from_str(&req.context.input.text()).unwrap();
+    assert!(payload["data"].get("rules").is_none());
+    assert_eq!(payload["classify"], json!({"arbitrary-rule": ["香草"]}));
 }
 
 #[test]

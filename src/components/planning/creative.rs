@@ -270,9 +270,6 @@ enum CreativeRequest<'a> {
 #[derive(Serialize)]
 struct CreativeInput<'a, T> {
     scene: &'a str,
-    player_character: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    candidate_count: Option<usize>,
     foreground: &'a [String],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     visible_changes: Vec<crate::components::planning::output::VisibleChangeBrief<'a>>,
@@ -785,7 +782,6 @@ impl<'a> CreativePlanning<'a> {
             current_time: self.through_time.as_deref(),
             foreground,
             visible_changes,
-            player_character: &self.context.session.player_character,
             current_input: &self.input,
             committed_turns: selected.iter().map(|t| (*t).into()).collect(),
             proposal_rejections:
@@ -794,21 +790,22 @@ impl<'a> CreativePlanning<'a> {
                     &self.state,
                     self.turn,
                 ),
-            candidate_count,
             task: &task_payload,
             selected_opening,
             diagnosis,
         };
+        let mut rendered_instructions =
+            render_player_character(instructions, &self.context.session.player_character);
+        if let Some(count) = candidate_count {
+            super::planner::requests::append_candidate_count(&mut rendered_instructions, count);
+        }
         let schema = self.output_schema(kind)?;
         let mut task = PlanningRequest::new(
             kind,
             StructuredRequest {
                 logical_context: None,
                 name: kind.label().into(),
-                instructions: render_player_character(
-                    instructions,
-                    &self.context.session.player_character,
-                ),
+                instructions: rendered_instructions,
                 options: CallOptions::default(),
                 input: serde_json::to_string(&payload)?.into(),
                 schema,
@@ -1593,6 +1590,16 @@ mod tests {
 
         let payload: Value = serde_json::from_str(&task.request.input.text()).unwrap();
         assert!(payload.get("recent_events").is_none());
+        assert!(payload.get("player_character").is_none());
+        assert!(payload.get("candidate_count").is_none());
+        assert!(
+            task.request
+                .instructions
+                .contains(&format!(
+                    "## 候选数量上限（candidate_count）\n{}",
+                    config.event_designer().payoff.candidate_count
+                ))
+        );
         let payload_turns: Vec<u64> = payload["committed_turns"]
             .as_array()
             .unwrap()
@@ -1917,6 +1924,8 @@ mod tests {
             let generation: Value = serde_json::from_str(&request.request.input.text()).unwrap();
             assert!(generation.get("facet_comedy").is_none());
             assert!(generation.get("phase").is_none());
+            assert!(generation.get("player_character").is_none());
+            assert!(generation.get("candidate_count").is_none());
             let selection = creative
                 .choose(request.request.check_output(raw).unwrap())
                 .unwrap();

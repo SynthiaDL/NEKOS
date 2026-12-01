@@ -3,11 +3,11 @@
 
 按顺序覆盖 drama.appearance_turns，每轮 {turn,facets}，没有可辨认表现时 facets=[]。facets 每项 {actor,facet_id}，同一人物/侧面每轮最多一次。不输出证据文本或判断过程。
 
-依据目录原义与共享指南，识别行动、选择、认知或互动中实际出现的侧面，覆盖所有实际出场 NPC，不限抽中人物。身份、标签、普通流程与尚未落实的愿望不自动算表现。依据终稿，不引用后台模拟、未提交输入或未来计划；已经识别过的轮不再输出。
+依据下方《侧面目录》（catalog）原义与共享指南，识别行动、选择、认知或互动中实际出现的侧面，覆盖所有实际出场 NPC，不限抽中人物。身份、标签、普通流程与尚未落实的愿望不自动算表现。依据终稿，不引用后台模拟、未提交输入或未来计划；已经识别过的轮不再输出。
 
 ### 当前侧面与合法候选 eligibility
 
-每个非玩家 NPC 恰好一次：{actor,available,exclusions,active_facets}。这是基于已提交现场的识别；程序会用并行后台更新的最终 foreground 收紧候选。
+下方 characters 名单中的每个非玩家 NPC（不含 {{PLAYER_CHARACTER}}）恰好一次：{actor,available,exclusions,active_facets}。这是基于已提交现场的识别；程序会用并行后台更新的最终 foreground 收紧候选。
 
 - available=true 必须位于已提交 foreground 且可直接参与；尚无已提交历史时依据 scene 与初始 foreground 判断。不推测并行后台调用的更新结果。睡眠或无法参与者如实不可用。
 - exclusions 仅列明确不相容的 `facet_id` 字符串数组，不把候选缩成正在表现的惯常侧面。不能只因刺激尚未出现或正在温馨互动排除；Writer 可以创造相容刺激。

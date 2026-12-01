@@ -133,8 +133,20 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
         let input: serde_json::Value = serde_json::from_str(&request.request.input.text()).unwrap();
         assert!(input.get("phase").is_none());
         assert!(input.get("protocol").is_none());
+        assert!(input.get("characters").is_none());
+        assert!(input.get("player_character").is_none());
+        assert!(input["drama"].get("catalog").is_none());
+        assert!(
+            request
+                .request
+                .instructions
+                .contains("## 固定 NPC 名单（characters）\n")
+        );
         assert_eq!(
-            input["drama"].get("catalog").is_some(),
+            request
+                .request
+                .instructions
+                .contains("## 侧面目录（catalog）\n"),
             kind == PlanningTask::Persona
         );
         assert_eq!(

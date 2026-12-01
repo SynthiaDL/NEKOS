@@ -227,7 +227,22 @@ pub struct WriterBrief<'a> {
     activity_coupling: Option<&'a ActivityCoupling>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     proposal_rejections: Vec<crate::components::planning::proposals::WriterFeedbackView<'a>>,
-    contract: &'static str,
+    contract: String,
+}
+
+impl WriterBrief<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.directions_by_actor.is_empty()
+            && self.direction_openings.is_empty()
+            && self.suspended_directions.is_empty()
+            && self.replaced_actors.is_empty()
+            && self.optional_setups.is_empty()
+            && self.payoff.is_none()
+            && self.payoff_opening.is_none()
+            && self.comedy_beat.is_none()
+            && self.activity_coupling.is_none()
+            && self.proposal_rejections.is_empty()
+    }
 }
 
 /// Protected drama boundaries for repetition review (excludes Writer `contract` and archival suspension/replacement notices).
@@ -345,42 +360,57 @@ impl DramaState {
                 unresolved: &b.opening.unresolved,
             })
     }
-    pub fn writer_projection(&self, turn: usize) -> WriterBrief<'_> {
+    pub fn writer_projection(&self, turn: usize) -> Option<WriterBrief<'_>> {
         let active_owners = self.writer_active_owners(turn);
-        WriterBrief {
-            directions_by_actor: self.projected_actor_directions(turn),
-            direction_openings: self.projected_direction_openings(),
-            suspended_directions: self
-                .directions()
-                .filter(|d| Self::suspended(d))
-                .map(|d| d.core.selections.iter().map(|s| s.actor.as_str()).collect())
-                .collect(),
-            replaced_actors: self.replaced.iter().map(|r| r.actor.as_str()).collect(),
-            optional_setups: self
-                .creative
-                .proposed_setups_at(turn)
-                .map(|h| h.proposal.detail.as_str())
-                .collect(),
-            payoff: self
-                .creative
-                .selected_payoff
-                .as_ref()
-                .and_then(|p| self.creative.hooks.iter().find(|h| h.id == p.hook_id))
-                .map(|h| h.proposal.detail.as_str()),
-            payoff_opening: self
-                .creative
-                .selected_payoff
-                .as_ref()
-                .map(|p| PayoffOpeningBrief::from(&p.opening)),
-            comedy_beat: self.projected_comedy_beat(),
-            activity_coupling: self.activity_coupling.as_ref().filter(|a| a.strong_coupling),
-            proposal_rejections: crate::components::planning::proposals::writer_feedback_input(
-                &self.creative.proposal_rejections,
-                turn,
-                &active_owners,
-            ),
-            contract: CONTRACT,
-        }
+        let directions_by_actor = self.projected_actor_directions(turn);
+        let direction_openings = self.projected_direction_openings();
+        let suspended_directions: Vec<Vec<&str>> = self
+            .directions()
+            .filter(|d| Self::suspended(d))
+            .map(|d| d.core.selections.iter().map(|s| s.actor.as_str()).collect())
+            .collect();
+        let replaced_actors: Vec<&str> = self.replaced.iter().map(|r| r.actor.as_str()).collect();
+        let optional_setups: Vec<&str> = self
+            .creative
+            .proposed_setups_at(turn)
+            .map(|h| h.proposal.detail.as_str())
+            .collect();
+        let payoff = self
+            .creative
+            .selected_payoff
+            .as_ref()
+            .and_then(|p| self.creative.hooks.iter().find(|h| h.id == p.hook_id))
+            .map(|h| h.proposal.detail.as_str());
+        let payoff_opening = self
+            .creative
+            .selected_payoff
+            .as_ref()
+            .map(|p| PayoffOpeningBrief::from(&p.opening));
+        let comedy_beat = self.projected_comedy_beat();
+        let activity_coupling = self.activity_coupling.as_ref().filter(|a| a.strong_coupling);
+        let proposal_rejections = crate::components::planning::proposals::writer_feedback_input(
+            &self.creative.proposal_rejections,
+            turn,
+            &active_owners,
+        );
+        let contract = build_conditional_writer_contract(
+            &directions_by_actor,
+            !suspended_directions.is_empty() || !replaced_actors.is_empty(),
+        );
+        let brief = WriterBrief {
+            directions_by_actor,
+            direction_openings,
+            suspended_directions,
+            replaced_actors,
+            optional_setups,
+            payoff,
+            payoff_opening,
+            comedy_beat,
+            activity_coupling,
+            proposal_rejections,
+            contract,
+        };
+        (!brief.is_empty()).then_some(brief)
     }
     pub fn repetition_projection(&self, turn: usize) -> Option<RepetitionBrief<'_>> {
         let active_owners = self.writer_active_owners(turn);
@@ -415,7 +445,50 @@ impl DramaState {
     }
 }
 
-const CONTRACT: &str = "内部字段、标签、抽签与约束理由仅用于指导生成，不得进入旁白、台词或选项，也不作为剧情内的行动原因。先承接玩家。directions_by_actor 按人物列出当前创作强调，每人至多一项，new=true 为本轮新增。本轮新增强调至少让一个选中侧面产生可辨认的行动或互动，不只宣告意愿；有 stays_in 的人物留在指定场合中表现，不借新强调离开该场合开展别处的活动；它不锁定座位或姿势，场合内转身、靠近、起身或换位仍按实际空间、行动条件和玩家边界判断；不要求全员兑现或完成。single_beat 的行动和具体往返必须在本 beat 内收束，不得以该侧面开启新的跨 beat 待办、约定或事件。首次展开的 multi_beat 建立实际跨 beat 活动或有具体后续事项的事件；旧开端不重复履行。suspended_directions 与 replaced_actors 不承担本轮创作要求，不为保留旧活动新增返回安排或交代去向。不用机械轮数规定结束。旧方向里的 single_beat 侧面不再承担创作要求。未列出的人物可以参与。旧方向不必重演，退出创作要求不撤销已提交正文中的事实、具体请求、愿望和承诺；真实冲突时事实、人设和玩家边界优先，不伪造落实。";
+fn build_conditional_writer_contract(
+    directions_by_actor: &[ActorDirection<'_>],
+    has_suspended_or_replaced: bool,
+) -> String {
+    use crate::components::planning::drama::realization::Scale;
+    let mut contract = String::new();
+    if directions_by_actor.is_empty() {
+        contract.push_str("内部字段与标签禁入正文；冲突时事实、人设与玩家边界优先，不伪造落实。");
+    } else {
+        contract.push_str(
+            "内部字段与标签禁入正文；directions_by_actor 每人至多一项，new=true 至少让一项产生可辨认行动或互动（不要求全员兑现），旧方向不必重演；冲突时事实、人设与玩家边界优先，不伪造落实。",
+        );
+        if directions_by_actor
+            .iter()
+            .any(|d| d.new && d.stays_in.is_some())
+        {
+            contract.push_str("带 stays_in 者留在指定场合表现，不借新强调离开该场合，但不锁座位姿势。");
+        }
+        if directions_by_actor
+            .iter()
+            .any(|d| d.new && d.realization.scale == Scale::SingleBeat)
+        {
+            contract.push_str("new single_beat 须在本拍收束，不开跨拍待办、约定或事件。");
+        }
+        if directions_by_actor
+            .iter()
+            .any(|d| d.new && d.realization.scale == Scale::MultiBeat)
+        {
+            contract.push_str("首次展开的 multi_beat 建立实际跨拍活动或具体后续，旧开端不重复履行。");
+        }
+        if directions_by_actor
+            .iter()
+            .any(|d| !d.new && d.realization.scale == Scale::SingleBeat)
+        {
+            contract.push_str("旧方向 single_beat 不再承担创作要求。");
+        }
+    }
+    if has_suspended_or_replaced {
+        contract.push_str(
+            "suspended_directions 与 replaced_actors 不承担本轮要求，不补返回安排或交代去向。",
+        );
+    }
+    contract
+}
 
 #[cfg(test)]
 mod tests {
@@ -712,5 +785,79 @@ mod tests {
             strong_value["activity_coupling"]["current_step"],
             "WEAK_STEP_SHOULD_HIDE"
         );
+    }
+
+    #[test]
+    fn writer_projection_omits_empty_state_and_assembles_conditional_contract_clauses() {
+        use crate::components::planning::drama::{
+            Direction, DirectionCore, Impact, SelectedFacet, Selection,
+            realization::{Realization, Relationship, Scale},
+        };
+        let empty = DramaState::default();
+        assert!(empty.writer_projection(1).is_none());
+
+        let make_dir = |id: &str,
+                        actor: &str,
+                        created_turn: usize,
+                        status: Status,
+                        scale: Scale,
+                        stays: Option<&str>| Direction {
+            core: DirectionCore {
+                id: id.into(),
+                created_turn,
+                created_at: "2026-09-05T10:00:00+09:00".into(),
+                reason: "r".into(),
+                status,
+                evidence: vec![],
+                selections: vec![Selection {
+                    actor: actor.into(),
+                    facet: SelectedFacet {
+                        id: "f".into(),
+                        characters: vec![actor.into()],
+                        impact: Impact::SingleOrMultiBeat,
+                        description: "desc".into(),
+                        boundary: None,
+                    },
+                    realization: Realization {
+                        scale,
+                        relationship: Relationship::Solo,
+                    },
+                    characterization: None,
+                    stays_in: stays.map(str::to_owned),
+                }],
+            },
+            opening: None,
+        };
+
+        // New single_beat without stays_in or suspended/replaced: only matching clauses appear.
+        let mut single_only = DramaState::default();
+        single_only
+            .directions
+            .push(make_dir("d1", "a", 3, Status::Pending, Scale::SingleBeat, None));
+        let single_json = serde_json::to_value(single_only.writer_projection(3)).unwrap();
+        let c1 = single_json["contract"].as_str().unwrap();
+        assert!(c1.contains("new single_beat"));
+        assert!(!c1.contains("stays_in"));
+        assert!(!c1.contains("multi_beat"));
+        assert!(!c1.contains("suspended_directions"));
+
+        // New multi_beat with stays_in + old single_beat + suspended direction: all matching clauses appear.
+        let mut mixed = DramaState::default();
+        mixed
+            .directions
+            .push(make_dir("d1", "a", 4, Status::Pending, Scale::MultiBeat, Some("客厅")));
+        mixed
+            .directions
+            .push(make_dir("d2", "b", 2, Status::Pending, Scale::SingleBeat, None));
+        mixed
+            .directions
+            .push(make_dir("d3", "c", 1, Status::Paused, Scale::SingleBeat, None));
+        let mixed_json = serde_json::to_value(mixed.writer_projection(4)).unwrap();
+        let c2 = mixed_json["contract"].as_str().unwrap();
+        assert!(c2.contains("stays_in"));
+        assert!(c2.contains("首次展开的 multi_beat"));
+        assert!(c2.contains("旧方向 single_beat"));
+        assert!(c2.contains("suspended_directions 与 replaced_actors"));
+        assert!(!c2.contains("new single_beat"));
     }
 }

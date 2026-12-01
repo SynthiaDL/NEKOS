@@ -516,9 +516,15 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
     assert!(!sent_1.contains("休假安排"));
     let agent_1 = row_1["agent"].as_str().unwrap();
     assert!(agent_1.contains("## NEKOS snapshot reference data"));
-    assert!(agent_1.contains("世界设定：都市日常。"));
-    assert!(agent_1.contains("第1轮：休假安排"));
-    assert!(agent_1.contains("第160轮：客厅练琴。"));
+    let (before_spill_1, after_spill_1) = agent_1
+        .split_once("## NEKOS snapshot reference data")
+        .unwrap();
+    assert!(before_spill_1.contains(
+        "## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n世界设定：都市日常。"
+    ));
+    assert!(!after_spill_1.contains("世界设定：都市日常。"));
+    assert!(after_spill_1.contains("第1轮：休假安排"));
+    assert!(after_spill_1.contains("第160轮：客厅练琴。"));
 
     // Same-boundary re-roll with identical snapshot reference reuses the live worker.
     let tail_2 = "{\"current_time\":\"16:00\",\"scene\":\"客厅练琴\"}";
@@ -774,4 +780,137 @@ async fn spilled_snapshot_without_cached_worker_rebuilds_without_request_anchor(
         assert!(!sent_3.contains(forbidden));
     }
     lanes_2.close().await;
+}
+
+#[tokio::test]
+async fn snapshot_fixed_reference_uses_agent_system_prompt_and_rebuilds_on_change() {
+    use nekos_inference::types::{StructuredClient, StructuredRequest};
+    let (dir, storage, session) = fixture().await;
+    let captures: Vec<_> = (0..4).map(|i| dir.path().join(format!("fixed-{i}"))).collect();
+    let control = ControlSpec {
+        turns: captures
+            .iter()
+            .map(|capture| TurnControl {
+                evidence_dir: Some(capture.clone()),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let (c, _cli_environment, _fake_cli) = client(&storage, "options", &control);
+    let lanes = c.runtime().open_session(&session).unwrap();
+    let c = c.with_session(&lanes);
+    let schema = json!({
+        "type": "object",
+        "properties": {"greeting": {"type": "string"}},
+        "required": ["greeting"],
+        "additionalProperties": false
+    });
+
+    // Call 1: cold snapshot places non-empty Chinese fixed text cleanly in agent prompt, not input.
+    let mut logical = context(&session, "fixed-1", "options");
+    logical.fixed = vec![ModelContent::user_text("固定场景：咖啡馆")];
+    logical.history = vec![ModelContent::user_text("最近记录")];
+    logical.input = "当前请求1".into();
+    let out_1 = c
+        .complete(StructuredRequest {
+            logical_context: Some(logical.clone()),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: "当前请求1".into(),
+            schema: schema.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_1.metrics.session_reused, Some(false));
+    let row_1 = evidence(&captures[0]).remove(0);
+    let agent_1 = row_1["agent"].as_str().unwrap();
+    let input_1 = row_1["input"].as_str().unwrap();
+    assert!(agent_1.contains(
+        "## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n固定场景：咖啡馆"
+    ));
+    assert!(!agent_1.contains(r#"[{"role":"user""#));
+    assert_eq!(input_1, "最近记录\n\n当前请求1");
+    assert!(!input_1.contains("固定场景：咖啡馆"));
+
+    // Call 2: reused snapshot keeps the same conversation and never duplicates fixed in turn input.
+    if let Some(authority) = logical.authority.as_mut() {
+        authority.request_id = "fixed-2".into();
+    }
+    logical.input = "当前请求2".into();
+    let out_2 = c
+        .complete(StructuredRequest {
+            logical_context: Some(logical.clone()),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: "当前请求2".into(),
+            schema: schema.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_2.metrics.session_reused, Some(true));
+    let row_2 = evidence(&captures[1]).remove(0);
+    assert_eq!(row_1["conversation"], row_2["conversation"]);
+    let input_2 = row_2["input"].as_str().unwrap();
+    assert_eq!(
+        input_2,
+        "最近记录\n\n[NEKOS_REQUEST rev=0 turns=1]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n当前请求2"
+    );
+    assert!(!input_2.contains("固定场景：咖啡馆"));
+
+    // Call 3: changing fixed starts a fresh conversation rather than reusing stale fixed data.
+    if let Some(authority) = logical.authority.as_mut() {
+        authority.request_id = "fixed-3".into();
+    }
+    logical.fixed = vec![ModelContent::user_text("固定场景：公园")];
+    logical.input = "当前请求3".into();
+    let out_3 = c
+        .complete(StructuredRequest {
+            logical_context: Some(logical.clone()),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: "当前请求3".into(),
+            schema: schema.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_3.metrics.session_reused, Some(false));
+    let row_3 = evidence(&captures[2]).remove(0);
+    assert_ne!(row_1["conversation"], row_3["conversation"]);
+    let agent_3 = row_3["agent"].as_str().unwrap();
+    let input_3 = row_3["input"].as_str().unwrap();
+    assert!(agent_3.contains(
+        "## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n固定场景：公园"
+    ));
+    assert!(!agent_3.contains("固定场景：咖啡馆"));
+    assert_eq!(input_3, "最近记录\n\n当前请求3");
+
+    // Call 4: empty fixed omits the Component fixed reference data header completely.
+    if let Some(authority) = logical.authority.as_mut() {
+        authority.request_id = "fixed-4".into();
+    }
+    logical.fixed.clear();
+    logical.input = "当前请求4".into();
+    let out_4 = c
+        .complete(StructuredRequest {
+            logical_context: Some(logical),
+            options: nekos_inference::types::CallOptions::default(),
+            name: "options".into(),
+            instructions: "options instructions".into(),
+            input: "当前请求4".into(),
+            schema,
+        })
+        .await
+        .unwrap();
+    assert_eq!(out_4.metrics.session_reused, Some(false));
+    let row_4 = evidence(&captures[3]).remove(0);
+    assert_ne!(row_3["conversation"], row_4["conversation"]);
+    let agent_4 = row_4["agent"].as_str().unwrap();
+    assert!(!agent_4.contains("## Component fixed reference data"));
+    assert_eq!(row_4["input"].as_str().unwrap(), "最近记录\n\n当前请求4");
+
+    lanes.close().await;
 }

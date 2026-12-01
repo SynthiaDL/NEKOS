@@ -2,7 +2,6 @@
 pub mod file;
 use super::PlanningTask;
 use crate::components::context::{EphemeralBaseScope, HistorySelection, StoryContext, TurnContext};
-use crate::components::prompt::render_player_character;
 use nekos_contracts::state::Unchecked;
 use nekos_inference::LogicalContext;
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
@@ -268,10 +267,11 @@ impl PlanningConfig<ConfigChecked> {
         let Some(scope) = self.data.background.ephemeral_base_scope.as_option() else {
             return Ok(None);
         };
-        let instructions = render_player_character(
+        let instructions = super::planner::requests::render_instructions_with_characters(
             &self.data.instructions[&PlanningTask::Background],
             &context.session.player_character,
-        );
+            &self.data.characters,
+        )?;
         let turn = TurnContext::new(context, "", request_id, request_id);
         let logical = turn.snapshot_with_base_scope(
             PlanningTask::Background.label(),
@@ -347,5 +347,39 @@ mod tests {
         let checked = CheckedPlanningConfig::new(planning, None).unwrap();
         assert!(checked.enabled(PlanningTask::Background));
         assert!(!checked.enabled(PlanningTask::Persona));
+    }
+
+    #[test]
+    fn background_base_prewarm_target_matches_session_background_instructions() {
+        let (planning, drama) = loaded();
+        let checked = CheckedPlanningConfig::new(planning, drama).unwrap();
+        let context = StoryContext {
+            session: nekos_contracts::persistence::Session {
+                id: "prewarm-session".into(),
+                player_character: "嘉祥".into(),
+                scene_id: None,
+                fork_origin: None,
+                last_turn_id: None,
+                context_revision: 0,
+            },
+            current_time: "2026-10-20T12:00:00Z".into(),
+            scene_context: "scene".into(),
+            transcript: vec![],
+        };
+        let (prewarm, _) = checked
+            .background_base_prewarm_target(&context, "req-prewarm")
+            .unwrap()
+            .expect("tracked planning.toml sets ephemeral_base_scope");
+        let session = super::super::WorldPlanningSession::new(
+            super::super::state::PlanningState::default(),
+            &checked,
+            context,
+            "continue".into(),
+            "seed".into(),
+        )
+        .unwrap();
+        let task = session.background_task().unwrap();
+        assert_eq!(prewarm.instructions, task.request.instructions);
+        assert_eq!(prewarm.schema, task.request.schema);
     }
 }

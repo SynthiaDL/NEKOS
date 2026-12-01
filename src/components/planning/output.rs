@@ -110,10 +110,10 @@ impl<'a> WishView<'a> {
     ) -> Self {
         let contract = match surface_mode {
             super::drama::events::WishSurfaceMode::ActNow => {
-                "这是角色当下萌生的一件想做的小事（由 owner 发起，preferred_partner 非空时倾向与之同行或互动）。wish 是极简意图便签而非台词稿：请由 owner 顺着当前互动缝隙，用符合自身声线与短句口语密度的方式自然起手或随口邀约，不必一次把全部细节倒完或硬加前置垫话，其余留给互动往返展开。不得捏造未发生前史或私有物件，不替玩家拍板；若与事实、人设或玩家边界冲突，以事实与玩家边界为准。"
+                "wish非台词稿：由owner顺势短句自然起手或随口邀约，严禁照抄、塞满细节或加垫话，不捏造前史、不替玩家拍板。"
             }
             super::drama::events::WishSurfaceMode::MentionAhead => {
-                "这是角色心头浮起的一件之后找机会想做的事（本轮适合顺着话题随口提起、试探或预约，不必立刻当场执行）。wish 是极简意图便签而非台词稿：请由 owner 顺着当前对话自然抛个简短话头，其余细节留给后续往返长出，不必用“说起来/对了……”硬起一段完整日程汇报。不得捏造未发生前史或替玩家拍板；若与事实、人设或玩家边界冲突，以事实与玩家边界为准。"
+                "wish非台词稿：仅由owner顺口提短话头预约，严禁当场执行、照抄或用“对了/说起来”汇报，不捏造前史、不替玩家拍板。"
             }
         };
         Self {
@@ -331,7 +331,7 @@ impl WorldInputs {
                 .iter()
                 .map(VisibleChangeBrief::from)
                 .collect(),
-            drama_directions: drama.map(|s| s.writer_projection(turn)),
+            drama_directions: drama.and_then(|s| s.writer_projection(turn)),
             relationship_characterization: snapshot
                 .and_then(|s| s.relationships.selection_for_turn(turn))
                 .map(RelationshipView::from),

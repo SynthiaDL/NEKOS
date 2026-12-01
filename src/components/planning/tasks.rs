@@ -90,14 +90,7 @@ impl PlanningRequest {
         self.request.logical_context = Some(LogicalContext::json_snapshot(
             &self.request.input,
             Some(authority),
-            &[
-                "characters",
-                "player_character",
-                "scene",
-                "drama.catalog",
-                "drama.characterization_candidates",
-                "drama.relationship_groups",
-            ],
+            &["scene"],
             &["committed_turns"],
         )?);
         Ok(())

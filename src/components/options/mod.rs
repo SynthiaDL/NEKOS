@@ -52,12 +52,25 @@ impl GenerateOptionsError {
 
 #[derive(Serialize)]
 struct OptionsInput<'a> {
-    option_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     world: Option<&'a OptionsWorldView<'a>>,
     current_time: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     player_hint: Option<&'a str>,
+}
+
+fn render_options_instructions(
+    template: &str,
+    player_character: &str,
+    option_count: usize,
+) -> String {
+    let rendered = render_player_character(template, player_character);
+    if rendered.contains("{{OPTION_COUNT}}") {
+        rendered.replace("{{OPTION_COUNT}}", &option_count.to_string())
+    } else {
+        let trimmed = rendered.trim_end_matches('\n');
+        format!("{trimmed}\n\n本任务固定生成 {option_count} 条候选选项。")
+    }
 }
 
 #[derive(Serialize)]
@@ -100,7 +113,8 @@ pub async fn generate_options(
 
     let player_character = turn.context.session.player_character.trim();
     let player_hint = player_hint.map(str::trim).filter(|s| !s.is_empty());
-    let instructions = render_player_character(&config.instructions, player_character);
+    let instructions =
+        render_options_instructions(&config.instructions, player_character, config.option_count);
 
     let schema = match serde_json::to_value(schemars::schema_for!(OptionSet)) {
         Ok(schema) => schema,
@@ -109,7 +123,6 @@ pub async fn generate_options(
 
     let base_input = OptionsInput {
         current_time: &turn.context.current_time,
-        option_count: config.option_count,
         player_hint,
         world,
     };
@@ -384,7 +397,10 @@ mod tests {
         let reqs = recorded.lock().unwrap().clone();
         assert_eq!(reqs.len(), 1);
         let req = &reqs[0];
-        assert_eq!(req.instructions, "扮演 嘉祥 的参谋。");
+        assert_eq!(
+            req.instructions,
+            "扮演 嘉祥 的参谋。\n\n本任务固定生成 3 条候选选项。"
+        );
         assert_eq!(req.options.thinking_enabled, Some(false));
         let lc = req.logical_context.as_ref().unwrap();
         assert_eq!(lc.kind, ContextKind::Snapshot);
@@ -392,11 +408,19 @@ mod tests {
         let input_json: Value = serde_json::from_str(&req.input.text()).unwrap();
         assert_eq!(input_json["current_time"], "2026-09-03T12:05:00+09:00");
         assert!(input_json.get("player_character").is_none());
-        assert_eq!(input_json["option_count"], 3);
+        assert!(input_json.get("option_count").is_none());
         assert_eq!(input_json["player_hint"], "问问店里的准备情况");
         assert_eq!(
             input_json["world"]["foreground"],
             serde_json::json!(["香草"])
+        );
+        assert_eq!(
+            render_options_instructions(
+                "为 {{PLAYER_CHARACTER}} 生成 {{OPTION_COUNT}} 条选项。",
+                "嘉祥",
+                3
+            ),
+            "为 嘉祥 生成 3 条选项。"
         );
     }
 

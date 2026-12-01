@@ -135,6 +135,7 @@ mod tests {
         assert!(checked.thinking_enabled);
         assert_eq!(checked.protocol_repair_attempts, 1);
         assert!(checked.instructions.contains("{{PLAYER_CHARACTER}}"));
+        assert!(checked.instructions.contains("{{OPTION_COUNT}}"));
     }
 
     #[test]

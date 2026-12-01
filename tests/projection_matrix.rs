@@ -547,7 +547,7 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     // Writer prose contracts stay in Writer's WritingView and are stripped from Review and Repetition.
     for contract_snippet in [
         "本轮环境提案是外部客观现场素材",
-        "wish 是极简意图便签而非台词稿",
+        "wish非台词稿：",
         "本轮独立关系角色化是创作取向",
     ] {
         assert!(writer.contains(contract_snippet), "Writer must keep {contract_snippet}");

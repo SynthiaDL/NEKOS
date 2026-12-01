@@ -1,8 +1,8 @@
-只返回本任务 schema 的顶层字段，不输出其他任务字段。`committed_turns` 是已提交正文，`current_input` 尚未提交。
+只返回本任务 schema 的顶层字段，不输出其他任务字段。`committed_turns` 是已提交正文，`current_input` 尚未提交。当前主控玩家角色为 `{{PLAYER_CHARACTER}}`，固定 NPC 名单见下方 `characters`。
 
 ### 本轮必须回应 required_actors
 
-输出 NPC 名字字符串数组（`string[]`），仅列玩家当前明确互动对象、有本轮必须回应事项的 NPC。仅被提及、普通在场或旧创作方向不构成必须回应；具体未决请求、旧方向和侧面表现本身不另行产生本轮必须回应要求。
+输出 NPC 名字字符串数组（`string[]`，来自下方 `characters`，不含 `{{PLAYER_CHARACTER}}`），仅列玩家当前明确互动对象、有本轮必须回应事项的 NPC。仅被提及、普通在场或旧创作方向不构成必须回应；具体未决请求、旧方向和侧面表现本身不另行产生本轮必须回应要求。
 
 ### 事件调度约束 events_block_new_reason
 

@@ -2684,3 +2684,119 @@ async fn runtime_session_reuse_anchors_wire_input_while_persisting_full_authorit
             && row.authority.committed_turn_ids == vec![turn_1_uuid, turn_2_uuid]
     }));
 }
+
+#[tokio::test]
+async fn snapshot_fixed_change_creates_new_session_and_omits_fixed_from_wire_input() {
+    struct SystemFixedRecordingBackend {
+        sent: Arc<Mutex<Vec<(bool, String, String)>>>,
+    }
+
+    impl Backend for SystemFixedRecordingBackend {
+        fn name(&self) -> &'static str {
+            "antigravity"
+        }
+        fn model(&self) -> &'static str {
+            "fixture"
+        }
+        fn identity(&self) -> String {
+            "system-fixed-recording-fixture".into()
+        }
+        fn policy(&self) -> SessionPolicy {
+            SessionPolicy::new(
+                true,
+                nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+                None,
+            )
+        }
+        fn generate<'a>(
+            &'a self,
+            _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+            context: &'a LogicalContext,
+            handle: Option<&'a str>,
+            events: &'a mut dyn SessionEvents,
+            _delivery: &'a nekos_inference::Delivery<'a>,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async move {
+                let session_reused = handle.is_some();
+                let wire = context.wire_input_for_session(false, session_reused);
+                let thread = handle.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
+                self.sent
+                    .lock()
+                    .unwrap()
+                    .push((session_reused, thread.clone(), wire));
+                events.initialized(&thread).await?;
+                Ok(BackendResponse {
+                    physical_input_tokens: Some(100),
+                    response: None,
+                    handle: Some(thread),
+                    output: ModelOutput {
+                        value: json!({"answer": "ok", "messages": []}),
+                        usage: Usage {
+                            input_tokens: 100,
+                            ..Usage::ZERO
+                        },
+                        metrics: ModelMetrics {
+                            session_reused: Some(session_reused),
+                            ..ModelMetrics::default()
+                        },
+                        input: None,
+                        context: (),
+                    },
+                })
+            })
+        }
+    }
+
+    let storage = Storage::open_in_memory().await.unwrap();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let rt = Runtime::new(
+        Arc::new(SystemFixedRecordingBackend { sent: sent.clone() }),
+        storage,
+    );
+    let mut ctx = LogicalContext::snapshot(
+        "输入1".into(),
+        Some(Authority {
+            session_id: "01960000-0000-7000-8000-000000000201".into(),
+            lane: "options".into(),
+            context_revision: 2,
+            parent_turn_id: None,
+            attempt_id: Some("01960000-0000-7000-8000-000000000202".into()),
+            request_id: "01960000-0000-7000-8000-000000000203".into(),
+            committed_turn_ids: vec!["01960000-0000-7000-8000-000000000204".into()],
+        }),
+    );
+    ctx.fixed = vec![ModelContent::user_text("固定场景A")];
+    ctx.history = vec![ModelContent::user_text("历史1")];
+
+    // Call 1: cold session.
+    rt.execute(request(), &ctx).await.unwrap();
+
+    // Call 2: identical fixed reuses the session handle without duplicating fixed in wire input.
+    ctx.authority.as_mut().unwrap().request_id = "01960000-0000-7000-8000-000000000205".into();
+    ctx.input = "输入2".into();
+    rt.execute(request(), &ctx).await.unwrap();
+
+    // Call 3: changed fixed forces a brand-new session handle rather than reusing stale fixed.
+    ctx.authority.as_mut().unwrap().request_id = "01960000-0000-7000-8000-000000000206".into();
+    ctx.fixed = vec![ModelContent::user_text("固定场景B")];
+    ctx.input = "输入3".into();
+    rt.execute(request(), &ctx).await.unwrap();
+
+    let recorded = sent.lock().unwrap();
+    assert_eq!(recorded.len(), 3);
+    assert!(!recorded[0].0);
+    assert_eq!(recorded[0].2, "历史1\n\n输入1");
+    assert!(recorded[1].0);
+    assert_eq!(recorded[1].1, recorded[0].1);
+    assert_eq!(
+        recorded[1].2,
+        "历史1\n\n[NEKOS_REQUEST rev=2 turns=1]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n输入2"
+    );
+    assert!(!recorded[2].0);
+    assert_ne!(recorded[2].1, recorded[0].1);
+    assert_eq!(recorded[2].2, "历史1\n\n输入3");
+    for (_, _, wire) in recorded.iter() {
+        assert!(!wire.contains("固定场景A"));
+        assert!(!wire.contains("固定场景B"));
+    }
+}
