@@ -89,35 +89,11 @@ pub fn prepare(
     input: &RepetitionInput<'_>,
 ) -> Result<RepetitionRequest> {
     #[derive(Serialize)]
-    struct TurnView<'a> {
-        turn: u64,
-        user_input: &'a str,
-        narrative: &'a str,
-    }
-    #[derive(Serialize)]
-    struct CurrentView<'a> {
-        turn: u64,
-        user_input: &'a str,
-        narrative: &'a str,
-    }
-    #[derive(Serialize)]
-    struct Payload<'a> {
+    struct Metadata<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         planner_context: Option<&'a RepetitionView<'a>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         recent_from_turn: Option<u64>,
-        history: Vec<TurnView<'a>>,
-        current: CurrentView<'a>,
-    }
-    fn turns(entries: &[crate::components::context::TranscriptTurn]) -> Vec<TurnView<'_>> {
-        entries
-            .iter()
-            .map(|t| TurnView {
-                turn: t.turn.turn_sequence,
-                user_input: &t.turn.user_input,
-                narrative: &t.narrative,
-            })
-            .collect()
     }
     let player = input.context.session.player_character.trim();
     let actors: Vec<String> = config
@@ -144,16 +120,34 @@ pub fn prepare(
                 .map(str::to_owned)
                 .collect()
         });
-    let payload = Payload {
-        planner_context: input.planner_context.as_ref(),
-        recent_from_turn: recent.first().map(|t| t.turn.turn_sequence),
-        history: turns(replay),
-        current: CurrentView {
-            turn: input.context.next_turn_sequence(),
-            user_input: input.user_input,
-            narrative: &input.draft.narrative,
-        },
-    };
+    let recent_from_turn = recent.first().map(|t| t.turn.turn_sequence);
+    let mut sections = Vec::with_capacity(3);
+    if input.planner_context.is_some() || recent_from_turn.is_some() {
+        let metadata = Metadata {
+            planner_context: input.planner_context.as_ref(),
+            recent_from_turn,
+        };
+        sections.push(format!("## metadata\n{}", serde_json::to_string(&metadata)?));
+    }
+    let mut history_section = String::from("## history");
+    if replay.is_empty() {
+        history_section.push_str("\n\n（无）");
+    } else {
+        for turn in replay {
+            let _ = write!(
+                history_section,
+                "\n\n### turn: {}\n\n[user_input]\n{}\n\n[narrative]\n{}",
+                turn.turn.turn_sequence, turn.turn.user_input, turn.narrative,
+            );
+        }
+    }
+    sections.push(history_section);
+    sections.push(format!(
+        "## current\n\n### turn: {}\n\n[user_input]\n{}\n\n[narrative]\n{}",
+        input.context.next_turn_sequence(),
+        input.user_input,
+        input.draft.narrative,
+    ));
     let mut instructions = render_player_character(
         &config.instructions,
         &input.context.session.player_character,
@@ -182,7 +176,7 @@ pub fn prepare(
             base_scope: None,
             fixed: vec![],
             history: vec![],
-            input: CallInput::Text(serde_json::to_string(&payload)?),
+            input: CallInput::Text(sections.join("\n\n")),
         },
         actors: actors.into_iter().collect(),
         recent_turns: recent.iter().map(|t| t.turn.turn_sequence).collect(),
@@ -488,27 +482,65 @@ mod tests {
             }],
         }
     }
+    fn parse_metadata(raw: &str) -> Option<serde_json::Value> {
+        let rest = raw.strip_prefix("## metadata\n")?;
+        let line = rest.lines().next().unwrap();
+        Some(serde_json::from_str(line).unwrap())
+    }
     #[test]
     fn request_exposes_independent_windows_with_explicit_committed_identity() {
-        let request = request(&context());
+        let mut story = context();
+        story.transcript[4].turn.user_input = "line 1\n\"quoted\" input-5".into();
+        story.transcript[4].narrative = "npc: \"quoted\"\nline 2".into();
+        let request = prepare(
+            &config(),
+            &RepetitionInput {
+                context: &story,
+                user_input: "current \"input\"\nnext line",
+                draft: &crate::components::writing::TurnDraft::new(
+                    99,
+                    "npc: \"repeats\"\nthe extra comment".into(),
+                )
+                .check("player")
+                .unwrap(),
+                planner_context: None,
+                attempt_id: "attempt",
+                request_id: "request",
+            },
+        )
+        .unwrap();
         let raw_text = request.context.input.text();
-        assert!(!raw_text.contains('\n'), "repetition payload must be compact JSON");
-        let input: serde_json::Value = serde_json::from_str(&raw_text).unwrap();
-        assert!(input.get("recent_history").is_none());
-        assert!(input.get("replay_history").is_none());
-        assert_eq!(input["recent_from_turn"], 13);
-        assert_eq!(input["history"][0]["turn"], 5);
-        assert_eq!(input["history"].as_array().unwrap().len(), 16);
-        assert!(input["history"][0].get("turn_id").is_none());
-        assert!(input["history"][0].get("time").is_none());
-        assert!(input.get("policy").is_none());
-        assert!(input.get("actors").is_none());
+        let metadata = parse_metadata(&raw_text).expect("metadata section");
+        assert!(metadata.get("recent_history").is_none());
+        assert!(metadata.get("replay_history").is_none());
+        assert_eq!(metadata["recent_from_turn"], 13);
+        assert!(metadata.get("policy").is_none());
+        assert!(metadata.get("actors").is_none());
+        assert!(metadata.get("planner_context").is_none());
+        let (history_section, current_section) = raw_text
+            .split_once("\n\n## history\n\n")
+            .unwrap()
+            .1
+            .split_once("\n\n## current\n\n")
+            .unwrap();
+        assert_eq!(history_section.matches("### turn: ").count(), 16);
+        assert!(history_section.starts_with(
+            "### turn: 5\n\n[user_input]\nline 1\n\"quoted\" input-5\n\n[narrative]\nnpc: \"quoted\"\nline 2"
+        ));
+        assert!(!history_section.contains("### turn: 4"));
+        assert!(history_section.contains("### turn: 20\n\n[user_input]\ninput-20\n\n[narrative]\nnarrative-20"));
+        assert_eq!(
+            current_section,
+            "### turn: 21\n\n[user_input]\ncurrent \"input\"\nnext line\n\n[narrative]\nnpc: \"repeats\"\nthe extra comment"
+        );
+        assert!(!raw_text.contains("\\n"));
+        assert!(!raw_text.contains("\\\""));
+        assert!(!raw_text.contains("\"turn_id\""));
+        assert!(!raw_text.contains("\"actors\""));
+        assert!(!raw_text.contains("\"scene\""));
+        assert!(!raw_text.contains("elapsed_minutes"));
+        assert!(!raw_text.contains("\"options\""));
         assert!(request.context.fixed.is_empty());
-        assert_eq!(input["current"]["turn"], 21);
-        assert!(input["current"].get("time").is_none());
-        assert!(input["current"].get("elapsed_minutes").is_none());
-        assert!(input["current"].get("options").is_none());
-        assert!(input.get("planner_context").is_none());
         assert!(request.instructions.starts_with("for player\n\n## 本任务固定配置"));
         assert!(request.instructions.contains("- `recent_window`: 8"));
         assert!(request.instructions.contains("- `focus_window`: 4"));
@@ -611,6 +643,9 @@ mod tests {
         context.transcript.clear();
         context.session.last_turn_id = None;
         let request = request(&context);
+        let raw_text = request.context.input.text();
+        assert!(parse_metadata(&raw_text).is_none());
+        assert!(raw_text.starts_with("## history\n\n（无）\n\n## current\n\n### turn: 1\n\n"));
         let mut clear = result();
         clear.feedback.clear();
         assert!(!request.accept(clear).unwrap().requires_revision());
@@ -689,6 +724,40 @@ mod tests {
         pending.feedback[0].planner_refs = vec!["renamed-current-proposal".into()];
         assert!(request.accept(pending).is_ok());
         assert_eq!(proposals[0].reference, "renamed-current-proposal");
+        let raw_text = request.context.input.text();
+        let metadata = parse_metadata(&raw_text).expect("metadata with planner_context");
+        assert!(metadata.get("planner_context").is_some());
+        assert_eq!(metadata["recent_from_turn"], 13);
+
+        let mut empty_story = context;
+        empty_story.transcript.clear();
+        empty_story.session.last_turn_id = None;
+        let empty_with_planner = prepare(
+            &config(),
+            &RepetitionInput {
+                context: &empty_story,
+                user_input: "current input",
+                draft: &crate::components::writing::TurnDraft::new(
+                    99,
+                    "npc repeats the extra comment".into(),
+                )
+                .check("player")
+                .unwrap(),
+                planner_context: Some(RepetitionView {
+                    writing: None,
+                    proposals: proposals.iter().map(Proposal::reference_view).collect(),
+                    active_running_gag: None,
+                }),
+                attempt_id: "attempt",
+                request_id: "request",
+            },
+        )
+        .unwrap();
+        let empty_raw = empty_with_planner.context.input.text();
+        let empty_meta = parse_metadata(&empty_raw).expect("metadata when planner_context is set");
+        assert!(empty_meta.get("planner_context").is_some());
+        assert!(empty_meta.get("recent_from_turn").is_none());
+        assert!(empty_raw.contains("\n\n## history\n\n（无）\n\n## current\n\n"));
     }
     #[test]
     fn feedback_authorizes_adjustment_without_enforcing_aesthetic_goal_in_verification() {
@@ -740,8 +809,10 @@ mod tests {
             },
         )
         .unwrap();
-        let input: serde_json::Value = serde_json::from_str(&request.context.input.text()).unwrap();
-        assert!(input.get("actors").is_none());
+        let raw_text = request.context.input.text();
+        let metadata = parse_metadata(&raw_text).expect("metadata section");
+        assert!(metadata.get("actors").is_none());
+        assert!(!raw_text.contains("\"actors\""));
         assert!(request.instructions.contains("- `actors`: [\"npc\"]"));
         assert!(!request.instructions.contains("\"player\""));
 

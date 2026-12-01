@@ -203,13 +203,10 @@ fn request_separates_recent_opportunity_from_realization_backlog() {
     assert!(tasks[0].request.instructions.contains(PRIMARY_GROUP));
     assert!(tasks[0].request.instructions.contains(PRIMARY_CANDIDATE));
     assert_eq!(tasks[0].committed_turns, [2, 3]);
-    assert_eq!(
-        input["drama"]["opportunity_turns"],
-        serde_json::json!([{"turn":3}])
-    );
+    assert_eq!(input["drama"]["opportunity_turns"], serde_json::json!([3]));
     assert_eq!(
         input["drama"]["realization_turns"],
-        serde_json::json!([{"turn":2},{"turn":3}])
+        serde_json::json!([2, 3])
     );
     assert!(planner.prepare_relationships(result(&config)).is_ok());
 }

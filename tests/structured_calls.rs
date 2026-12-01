@@ -690,9 +690,14 @@ async fn logical_http_execution_preserves_fields_and_leaves_schema_repair_to_com
         "component must still receive malformed-shape JSON to perform its existing repair"
     );
     let body = captured.join().unwrap().to_string();
+    assert!(body.contains("## scene"));
     assert!(body.contains("FIXED SCENE"));
+    assert!(body.contains("## committed_turns"));
+    assert!(body.contains("### turn: 3"));
     assert!(body.contains("SELECTED ONLY"));
     assert!(body.contains("CURRENT INPUT"));
+    assert!(!body.contains("FIXED REQUEST FIELDS"));
+    assert!(!body.contains("SELECTED COMMITTED HISTORY"));
     Ok(())
 }
 

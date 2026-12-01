@@ -15,10 +15,24 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
+fn parse_task_metadata(input: &str) -> Value {
+    let rest = input
+        .strip_prefix("## task\n")
+        .expect("expression task input must start with ## task");
+    let line = rest.lines().next().expect("compact metadata JSON line");
+    serde_json::from_str(line).expect("valid task metadata JSON")
+}
+
+fn extract_candidate(input: &str) -> Option<&str> {
+    let (_, current) = input.rsplit_once("\n\n## current\n\n")?;
+    let (_, candidate) = current.split_once("\n\n[candidate]\n")?;
+    Some(candidate)
+}
+
 #[derive(Clone, Default)]
 struct Classifier {
     failure: Option<&'static str>,
-    calls: Arc<Mutex<Vec<Value>>>,
+    calls: Arc<Mutex<Vec<String>>>,
 }
 impl StructuredClient for Classifier {
     fn model_name(&self) -> &'static str {
@@ -32,18 +46,32 @@ impl StructuredClient for Classifier {
     }
     fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
         Box::pin(async move {
-            let input: Value = serde_json::from_str(&request.input.text())?;
-            self.calls.lock().unwrap().push(input.clone());
+            let raw = request.input.text().into_owned();
+            let rest = raw.strip_prefix("## task\n").expect("missing ## task");
+            let task_meta: Value = serde_json::from_str(rest.lines().next().unwrap_or(""))?;
+            self.calls.lock().unwrap().push(raw);
             if let Some(message) = self.failure {
                 return Err(nekos_inference::Error::RequestTimeout(message.into()));
             }
-            let rules:Vec<_>=input["classify"].as_object().unwrap().iter().map(|(id,actors)| {
-                let results:Vec<_>=actors.as_array().unwrap().iter().map(|actor| {
-                    let text=input["data"]["speech"][actor.as_str().unwrap()].as_str().unwrap();
-                    json!({"actor":actor,"turn":"current","present":text.contains("调度"),"evidence":if text.contains("调度") {"调度"} else {""}})
-                }).collect();
-                json!({"rule_id":id,"results":results})
-            }).collect();
+            let rules: Vec<_> = task_meta["classify"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(id, actors)| {
+                    let results: Vec<_> = actors
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|actor| {
+                            let text = task_meta["speech"][actor.as_str().unwrap()]
+                                .as_str()
+                                .unwrap();
+                            json!({"actor":actor,"turn":"current","present":text.contains("调度"),"evidence":if text.contains("调度") {"调度"} else {""}})
+                        })
+                        .collect();
+                    json!({"rule_id":id,"results":results})
+                })
+                .collect();
             Ok(output(json!({"rules":rules})))
         })
     }
@@ -161,7 +189,10 @@ async fn arbitrary_task_ids_share_protocol_and_repair_without_new_workflow_branc
         .run_turn(&session.id, "继续", &uuid::Uuid::now_v7().to_string())
         .await
         .unwrap();
-    assert_eq!(calls.lock().unwrap().len(), 2);
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].contains("[candidate]\n红豆：调度。\n红豆：又调度。"));
+    assert!(!calls[0].contains("红豆：调度。\\n红豆：又调度。"));
     assert_eq!(captured_writes.lock().unwrap().len(), 2);
     assert!(captured_writes.lock().unwrap()[1].contains("保留互动，改掉调度说法"));
 }
@@ -209,13 +240,14 @@ async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels(
     let calls = calls.lock().unwrap();
     let historical_first: Vec<_> = calls
         .iter()
-        .filter(|c| c["data"]["candidate"] == "红豆：第一轮。")
+        .filter(|c| extract_candidate(c) == Some("红豆：第一轮。"))
         .collect();
     // Current recognition plus at most one source-correct historical recognition.
     assert!(historical_first.len() <= 2);
     for c in historical_first {
-        assert!(!c.to_string().contains("第二轮"));
-        assert!(!c.to_string().contains("未来第三轮"));
+        assert!(!c.contains("第二轮"));
+        assert!(!c.contains("未来第三轮"));
+        assert!(c.contains("## history\n\n（无）"));
     }
 }
 
@@ -305,13 +337,16 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
         "turn-1 recognition must hit CandidateCache on turn 2"
     );
     for call in calls.iter() {
-        let world_text = call["data"]["world"].as_str().expect("world string");
+        let meta = parse_task_metadata(call);
+        let world_text = meta["world"].as_str().expect("world string");
         assert!(!world_text.contains("## 世界状态"));
         assert!(!world_text.contains("## 本轮计时契约"));
         assert!(!world_text.contains("proposal_catalog"));
         let parsed: Value = serde_json::from_str(world_text)
             .expect("WorldMode::Review must serialize pure ReviewView JSON");
         assert!(parsed.is_object());
+        assert!(call.contains("## history\n\n"));
+        assert!(call.contains("## current\n\n"));
     }
 }
 
@@ -387,8 +422,8 @@ impl StructuredClient for PartialFailureClassifier {
     }
     fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
         Box::pin(async move {
-            let input: Value = serde_json::from_str(&request.input.text())?;
-            let fail = input["data"]["candidate"] == self.target;
+            let raw = request.input.text();
+            let fail = extract_candidate(&raw) == Some(self.target);
             if fail && !self.invalid_labels {
                 return Err(nekos_inference::Error::RequestTimeout(
                     "injected recognition failure".into(),
@@ -490,8 +525,8 @@ async fn expression_partial_failures_preserve_completed_recognitions() {
                 "target={target}, invalid_labels={invalid_labels}"
             );
             for (stage, narrative) in calls.iter().zip(expected) {
-                let input: Value = serde_json::from_str(stage.input.as_ref().unwrap()).unwrap();
-                assert_eq!(input["data"]["candidate"], *narrative);
+                let input = stage.input.as_ref().unwrap();
+                assert_eq!(extract_candidate(input), Some(*narrative));
                 let mut expected_usage = output::<_, ()>(()).usage;
                 expected_usage.cache_write_input_tokens = 3;
                 assert_eq!(stage.usage, expected_usage);

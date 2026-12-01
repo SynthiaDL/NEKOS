@@ -579,6 +579,8 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             assert!(!rev_input.contains("## 当前时间"));
         } else {
             assert!(rev_input.contains("### 待修订稿"));
+            assert!(rev_input.contains("<draft>\n"));
+            assert!(!rev_input.contains("\"narrative\":"));
             assert!(rev_input.contains("## 当前时间"));
             assert!(rev_input.contains("## 本轮用户输入"));
         }

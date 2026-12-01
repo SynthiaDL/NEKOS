@@ -64,11 +64,10 @@ pub fn review_candidate_input(
     draft: &CheckedTurnDraft,
 ) -> String {
     let mut output = String::new();
-    let draft = draft.to_prompt_json();
     let _ = write!(
         output,
-        "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## Writer 候选\n\n<draft>\n{draft}\n</draft>",
-        context.current_time, user_input
+        "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## Writer 候选\n\n<draft>\n{}\n</draft>",
+        context.current_time, user_input, draft.narrative
     );
     output
 }
@@ -86,16 +85,16 @@ pub fn verification_input(
     previous: &CheckedTurnDraft,
     revised: &CheckedTurnDraft,
 ) -> String {
-    let original_json = original.to_prompt_json();
-    let revised_json = revised.to_prompt_json();
+    let original_text = &original.narrative;
+    let revised_text = &revised.narrative;
     if previous.narrative == original.narrative {
         format!(
-            "## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original_json}\n</original_draft>\n\n## 修订稿\n\n<draft>\n{revised_json}\n</draft>"
+            "## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original_text}\n</original_draft>\n\n## 修订稿\n\n<draft>\n{revised_text}\n</draft>"
         )
     } else {
-        let previous_json = previous.to_prompt_json();
+        let previous_text = &previous.narrative;
         format!(
-            "## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original_json}\n</original_draft>\n\n## 本轮返修前稿\n\n<previous_draft>\n{previous_json}\n</previous_draft>\n\n## 修订稿\n\n<draft>\n{revised_json}\n</draft>"
+            "## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original_text}\n</original_draft>\n\n## 本轮返修前稿\n\n<previous_draft>\n{previous_text}\n</previous_draft>\n\n## 修订稿\n\n<draft>\n{revised_text}\n</draft>"
         )
     }
 }
@@ -201,18 +200,21 @@ mod tests {
 
     #[test]
     fn verification_compares_original_previous_and_revised_drafts() {
-        let original = TurnDraft::new(1, "时雨：时雨和哥哥的单人合照也像画一样呢！".into())
-            .check("嘉祥")
-            .unwrap();
+        let original = TurnDraft::new(
+            1,
+            "时雨：时雨和哥哥的\"单人合照\"也像画一样呢！\n香草微微偏头。".into(),
+        )
+        .check("嘉祥")
+        .unwrap();
         let previous = TurnDraft::new(
             2,
-            "时雨去玄关拿回手机。时雨：时雨和哥哥的单人合照也像画一样呢！".into(),
+            "时雨去玄关拿回手机。\n时雨：时雨和哥哥的单人合照也像画一样呢！".into(),
         )
         .check("嘉祥")
         .unwrap();
         let revised = TurnDraft::new(
             2,
-            "时雨去玄关拿回手机。时雨：大家都拍得特别可爱呢！".into(),
+            "时雨去玄关拿回手机。\n时雨：大家都拍得特别可爱呢！".into(),
         )
         .check("嘉祥")
         .unwrap();
@@ -220,18 +222,26 @@ mod tests {
         let input = verification_input("只修复手机位置。", &original, &previous, &revised);
 
         assert!(input.contains("## 最初 Writer 候选"));
-        assert!(input.contains("时雨和哥哥的单人合照也像画一样呢"));
+        assert!(input.contains(&format!("<original_draft>\n{}\n</original_draft>", original.narrative)));
         assert!(input.contains("## 本轮返修前稿"));
+        assert!(input.contains(&format!("<previous_draft>\n{}\n</previous_draft>", previous.narrative)));
         assert!(input.contains("## 修订稿"));
+        assert!(input.contains(&format!("<draft>\n{}\n</draft>", revised.narrative)));
+        assert!(!input.contains("\"narrative\":"));
+        assert!(!input.contains("\\n"));
+        assert!(!input.contains("\\\""));
         assert!(!input.contains("elapsed_minutes"));
         assert!(!input.contains("终验任务"));
-        assert!(input.contains("大家都拍得特别可爱呢"));
 
         let round1 = verification_input("只修复手机位置。", &original, &original, &revised);
         assert!(round1.contains("## 最初 Writer 候选"));
         assert!(!round1.contains("## 本轮返修前稿"));
         assert!(!round1.contains("<previous_draft>"));
         assert!(round1.contains("## 修订稿"));
+        assert!(round1.contains(&format!("<original_draft>\n{}\n</original_draft>", original.narrative)));
+        assert!(round1.contains(&format!("<draft>\n{}\n</draft>", revised.narrative)));
+        assert!(!round1.contains("\"narrative\":"));
+        assert!(!round1.contains("\\n"));
     }
 
     #[test]
@@ -329,14 +339,17 @@ mod tests {
         let candidate = review_candidate_input(
             &context,
             "嘉祥：午饭吃什么？",
-            &TurnDraft::new(1, "巧克力：蛋糕！".into())
+            &TurnDraft::new(1, "巧克力：\"蛋糕\"！\n香草端出茶杯。".into())
                 .check("嘉祥")
                 .unwrap(),
         );
 
         assert!(!recent.contains("更早的记录"));
         assert!(recent.contains("嘉祥：我回来了。"));
-        assert!(!recent.contains("巧克力：蛋糕！"));
-        assert!(candidate.contains("巧克力：蛋糕！"));
+        assert!(!recent.contains("巧克力：\"蛋糕\"！"));
+        assert!(candidate.contains("<draft>\n巧克力：\"蛋糕\"！\n香草端出茶杯。\n</draft>"));
+        assert!(!candidate.contains("\"narrative\":"));
+        assert!(!candidate.contains("\\n"));
+        assert!(!candidate.contains("\\\""));
     }
 }

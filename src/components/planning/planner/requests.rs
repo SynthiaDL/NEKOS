@@ -11,10 +11,6 @@ use nekos_inference::types::CallOptions;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-fn is_empty_slice<T>(slice: &[T]) -> bool {
-    slice.is_empty()
-}
-
 #[derive(Serialize)]
 pub(crate) struct CommittedTurn<'a> {
     pub turn: u64,
@@ -29,10 +25,6 @@ impl<'a> From<&'a TranscriptTurn> for CommittedTurn<'a> {
             narrative: &t.narrative,
         }
     }
-}
-#[derive(Serialize)]
-struct TurnRef {
-    turn: u64,
 }
 #[derive(Serialize)]
 struct CommonInput<'a, D> {
@@ -75,8 +67,8 @@ struct EventHookView<'a> {
     trigger_window: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     earliest_time: Option<&'a str>,
-    #[serde(skip_serializing_if = "is_empty_slice")]
-    evidence: &'a [crate::components::planning::drama::events::Citation],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    evidence: Vec<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     future_plan_disabled: Option<bool>,
 }
@@ -145,18 +137,18 @@ impl<'a> From<&'a Facet> for CatalogFacetView<'a> {
 }
 #[derive(Serialize)]
 struct PersonaInput {
-    metric_window: Vec<TurnRef>,
-    appearance_turns: Vec<TurnRef>,
+    metric_window: Vec<u64>,
+    appearance_turns: Vec<u64>,
 }
 #[derive(Serialize)]
 struct InteractionInput<'a> {
-    activity_turns: Vec<TurnRef>,
+    activity_turns: Vec<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     previous_scenes: Option<PreviousScenes<'a>>,
 }
 #[derive(Serialize)]
 struct EventInput<'a> {
-    event_turns: Vec<TurnRef>,
+    event_turns: Vec<u64>,
     state: RecognitionState<'a, EventCreative<'a>>,
 }
 #[derive(Serialize)]
@@ -200,8 +192,8 @@ struct RelationshipGroupView<'a> {
 }
 #[derive(Serialize)]
 struct RelationshipsInput {
-    opportunity_turns: Vec<TurnRef>,
-    realization_turns: Vec<TurnRef>,
+    opportunity_turns: Vec<u64>,
+    realization_turns: Vec<u64>,
 }
 #[derive(Serialize)]
 struct CouplingInput<'a> {
@@ -1050,8 +1042,8 @@ impl WorldPlanningSession<'_> {
         self.recognition_request::<_, PersonaResult>(
             PlanningTask::Persona,
             PersonaInput {
-                metric_window: turn_refs(self.recent_turns(PlanningTask::Persona)),
-                appearance_turns: turn_refs(appearances),
+                metric_window: self.recent_turns(PlanningTask::Persona),
+                appearance_turns: appearances,
             },
             turns,
             &instructions,
@@ -1080,7 +1072,7 @@ impl WorldPlanningSession<'_> {
         self.recognition_request::<_, InteractionResult>(
             PlanningTask::Interaction,
             InteractionInput {
-                activity_turns: turn_refs(activities),
+                activity_turns: activities,
                 previous_scenes: state.activities.turns.last().map(|t| PreviousScenes {
                     turn: t.turn,
                     activities: t
@@ -1148,7 +1140,7 @@ impl WorldPlanningSession<'_> {
                     detail: &h.proposal.detail,
                     trigger_window: (!blocked).then_some(h.proposal.trigger_window.as_str()),
                     earliest_time: h.proposal.earliest_time.as_deref(),
-                    evidence: &h.evidence,
+                    evidence: h.evidence.iter().map(|c| c.turn).collect(),
                     future_plan_disabled: blocked.then_some(true),
                 }
             })
@@ -1188,7 +1180,7 @@ impl WorldPlanningSession<'_> {
         self.recognition_request_with_schema(
             PlanningTask::Events,
             EventInput {
-                event_turns: turn_refs(event_turns),
+                event_turns,
                 state: RecognitionState {
                     directions: state.directions.iter().map(|d| d.projection()).collect(),
                     creative: EventCreative {
@@ -1254,8 +1246,8 @@ impl WorldPlanningSession<'_> {
         self.recognition_request::<_, super::super::tasks::RelationshipsResult>(
             PlanningTask::Relationships,
             RelationshipsInput {
-                opportunity_turns: turn_refs(opportunity_turns),
-                realization_turns: turn_refs(realization_turns),
+                opportunity_turns,
+                realization_turns,
             },
             turns,
             &instructions,
@@ -1283,9 +1275,6 @@ impl WorldPlanningSession<'_> {
         ]);
         Ok(requests)
     }
-}
-fn turn_refs(turns: Vec<u64>) -> Vec<TurnRef> {
-    turns.into_iter().map(|turn| TurnRef { turn }).collect()
 }
 
 #[cfg(test)]
@@ -1367,5 +1356,126 @@ mod snapshot_tests {
         assert!(after.get("player_character").is_none());
         assert!(after.get("characters").is_none());
         assert!(request.request.instructions.contains("固定 NPC 名单（characters）"));
+    }
+
+    #[test]
+    fn recognition_requests_flatten_turn_windows_and_hook_evidence() {
+        use crate::components::planning::drama::events::{
+            Citation, Hook, HookCandidate, HookStatus,
+        };
+        let config = crate::components::planning::config::file::PlanningConfigFile::load(
+            std::path::Path::new("planning.toml"),
+        )
+        .unwrap()
+        .resolve_checked(std::path::Path::new("."))
+        .unwrap()
+        .unwrap();
+        let context = StoryContext {
+            session: Session {
+                id: "flatten-session".into(),
+                player_character: "嘉祥".into(),
+                scene_id: None,
+                fork_origin: None,
+                last_turn_id: Some("turn-2".into()),
+                context_revision: 0,
+            },
+            current_time: "2026-10-20T12:10:00Z".into(),
+            scene_context: "committed scene".into(),
+            transcript: (1..=2)
+                .map(|turn| TranscriptTurn {
+                    turn: ArchivedTurn {
+                        id: format!("turn-{turn}"),
+                        session_id: "flatten-session".into(),
+                        parent_turn_id: None,
+                        request_id: format!("request-{turn}"),
+                        turn_sequence: turn,
+                        user_input: format!("input-{turn}"),
+                        end_time: "2026-10-20T12:00:00Z".into(),
+                    },
+                    narrative: format!("narrative-{turn}"),
+                })
+                .collect(),
+        };
+        let mut world = PlanningState::default();
+        world.background.foreground = vec!["巧克力".into()];
+        let drama = world.drama.get_or_insert_with(Default::default);
+        drama.creative.hooks.push(Hook {
+            id: "hook-with-evidence".into(),
+            proposal: HookCandidate {
+                detail: "有证据伏笔".into(),
+                existing_evidence: Some(Citation { turn: 1 }),
+                trigger_window: "稍后".into(),
+                earliest_time: None,
+            },
+            status: HookStatus::Established,
+            evidence: vec![Citation { turn: 1 }, Citation { turn: 2 }],
+            ready_since: None,
+            payoff_backoff_until_turn: None,
+            created_turn: 1,
+            created_at: "2026-10-20T12:00:00Z".into(),
+        });
+        drama.creative.hooks.push(Hook {
+            id: "hook-without-evidence".into(),
+            proposal: HookCandidate {
+                detail: "无证据伏笔".into(),
+                existing_evidence: None,
+                trigger_window: "稍后".into(),
+                earliest_time: None,
+            },
+            status: HookStatus::Proposed,
+            evidence: vec![],
+            ready_since: None,
+            payoff_backoff_until_turn: None,
+            created_turn: 2,
+            created_at: "2026-10-20T12:05:00Z".into(),
+        });
+        let planner = WorldPlanningSession::new(
+            world,
+            &config,
+            context,
+            "uncommitted input".into(),
+            "seed".into(),
+        )
+        .unwrap();
+        let persisted = serde_json::to_value(planner.state()).unwrap();
+        assert_eq!(
+            persisted["drama"]["creative"]["hooks"][0]["evidence"],
+            serde_json::json!([{"turn": 1}, {"turn": 2}])
+        );
+        for task in planner.recognition_tasks().unwrap() {
+            let input: serde_json::Value =
+                serde_json::from_str(&task.request.input.text()).unwrap();
+            match task.task {
+                PlanningTask::Persona => {
+                    assert_eq!(input["drama"]["metric_window"], serde_json::json!([1, 2]));
+                    assert_eq!(
+                        input["drama"]["appearance_turns"],
+                        serde_json::json!([1, 2])
+                    );
+                }
+                PlanningTask::Interaction => {
+                    assert_eq!(input["drama"]["activity_turns"], serde_json::json!([1, 2]));
+                }
+                PlanningTask::Events => {
+                    assert_eq!(input["drama"]["event_turns"], serde_json::json!([1, 2]));
+                    let hooks = input["drama"]["state"]["creative"]["hooks"]
+                        .as_array()
+                        .unwrap();
+                    assert_eq!(hooks[0]["evidence"], serde_json::json!([1, 2]));
+                    assert!(hooks[1].get("evidence").is_none());
+                }
+                PlanningTask::Relationships => {
+                    assert_eq!(
+                        input["drama"]["opportunity_turns"],
+                        serde_json::json!([1, 2])
+                    );
+                    assert_eq!(
+                        input["drama"]["realization_turns"],
+                        serde_json::json!([1, 2])
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
     }
 }

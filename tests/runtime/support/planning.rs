@@ -66,7 +66,7 @@ impl EndpointClient {
             let turn = input["drama"]["event_turns"]
                 .as_array()
                 .and_then(|turns| turns.last())
-                .and_then(|t| t["turn"].as_u64())
+                .and_then(serde_json::Value::as_u64)
                 .and_then(|t| usize::try_from(t).ok())
                 .unwrap_or(1);
             let pending_resolution = gag["pending_resolution"].as_bool().unwrap_or(false);
@@ -165,7 +165,7 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .map(|t| serde_json::json!({"turn":t["turn"],"groups":[]}))
+                        .map(|t| serde_json::json!({"turn": t, "groups": []}))
                         .collect::<Vec<_>>()
                 })));
             }
@@ -177,7 +177,7 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             let assessment = serde_json::json!({"reviews":reviews,
                 "characterizations":input["drama"]["characterization_candidates"].as_array().into_iter().flatten().map(|c|c["id"].clone()).collect::<Vec<_>>(),
                 "eligibility":chars.iter().map(|a|serde_json::json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-                "block_new_reason":null,"facts":facts,"required_actors":[],"pending_requests":[],"activity_turns":input["drama"]["activity_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"scenes":[],"activities":[]})).collect::<Vec<_>>()});
+                "block_new_reason":null,"facts":facts,"required_actors":[],"pending_requests":[],"activity_turns":input["drama"]["activity_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t,"scenes":[],"activities":[]})).collect::<Vec<_>>()});
             let mut fields = assessment.as_object().unwrap().clone();
             fields.insert(
                 "appearances".into(),
@@ -186,7 +186,7 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .map(|t| serde_json::json!({"turn":t["turn"],"facets":[]}))
+                        .map(|t| serde_json::json!({"turn":t,"facets":[]}))
                         .collect::<Vec<_>>()
                 ),
             );

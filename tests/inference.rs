@@ -727,6 +727,164 @@ fn json_context_projection_preserves_every_field_and_rebinds_only_dynamic_input(
     assert!(
         c.wire_input().find("catalog").unwrap() < c.wire_input().find("committed_turns").unwrap()
     );
+    assert!(
+        c.wire_input()
+            .contains("## drama.catalog\n\n[{\"id\":\"a\"}]")
+    );
+    assert!(c.wire_input().contains("## scene\n\nbakery"));
+    assert!(
+        c.wire_input()
+            .contains("## committed_turns\n\n### turn: 1\n\n[narrative]\none")
+    );
+}
+
+#[test]
+fn json_snapshot_renders_unescaped_markdown_and_rebinds_protocol_correction() {
+    #[derive(serde::Serialize)]
+    struct Turn<'a> {
+        turn: u64,
+        user_input: &'a str,
+        narrative: &'a str,
+    }
+    #[derive(serde::Serialize)]
+    struct Drama<'a> {
+        catalog: Vec<Value>,
+        active: &'a str,
+    }
+    #[derive(serde::Serialize)]
+    struct Full<'a> {
+        scene: &'a str,
+        drama: Drama<'a>,
+        committed_turns: Vec<Turn<'a>>,
+        current_input: &'a str,
+    }
+    let authority = Authority {
+        session_id: "01960000-0000-7000-8000-000000000301".into(),
+        lane: "planning:persona".into(),
+        context_revision: 4,
+        parent_turn_id: Some("01960000-0000-7000-8000-000000000302".into()),
+        attempt_id: Some("01960000-0000-7000-8000-000000000303".into()),
+        request_id: "01960000-0000-7000-8000-000000000304".into(),
+        committed_turn_ids: vec![
+            "01960000-0000-7000-8000-000000000305".into(),
+            "01960000-0000-7000-8000-000000000306".into(),
+        ],
+    };
+    let full_struct = Full {
+        scene: "第一段背景。\n\n她说：\"欢迎来到蛋糕店。\"",
+        drama: Drama {
+            catalog: vec![json!({"id": "a"})],
+            active: "now",
+        },
+        committed_turns: vec![
+            Turn {
+                turn: 1,
+                user_input: "推开门\n\"早安\"",
+                narrative: "风铃轻轻响起。\n\n巧克力笑着挥手：\"欢迎光临！\"",
+            },
+            Turn {
+                turn: 2,
+                user_input: "点一杯拿铁",
+                narrative: "香草端来热拿铁。\n杯口冒着白气。",
+            },
+        ],
+        current_input: "继续聊天",
+    };
+    let full_wire = serde_json::to_string(&full_struct).unwrap();
+    let full: Value = serde_json::from_str(&full_wire).unwrap();
+    let mut ctx = LogicalContext::json_snapshot(
+        &full_wire.into(),
+        Some(authority),
+        &["scene", "drama.catalog"],
+        &["committed_turns"],
+    )
+    .unwrap();
+
+    let fixed_text = ctx.fixed[0].parts[0]["text"].as_str().unwrap();
+    let history_text = ctx.history[0].parts[0]["text"].as_str().unwrap();
+
+    let expected_fixed = "## scene\n\n第一段背景。\n\n她说：\"欢迎来到蛋糕店。\"\n\n## drama.catalog\n\n[{\"id\":\"a\"}]";
+    let expected_history = concat!(
+        "## committed_turns\n\n",
+        "### turn: 1\n\n",
+        "[user_input]\n推开门\n\"早安\"\n\n",
+        "[narrative]\n风铃轻轻响起。\n\n巧克力笑着挥手：\"欢迎光临！\"\n\n",
+        "### turn: 2\n\n",
+        "[user_input]\n点一杯拿铁\n\n",
+        "[narrative]\n香草端来热拿铁。\n杯口冒着白气。"
+    );
+
+    assert_eq!(fixed_text, expected_fixed);
+    assert_eq!(history_text, expected_history);
+    assert!(!fixed_text.contains("\\n"));
+    assert!(!fixed_text.contains("\\\""));
+    assert!(!history_text.contains("\\n"));
+    assert!(!history_text.contains("\\\""));
+    assert!(!fixed_text.contains("FIXED REQUEST FIELDS"));
+    assert!(!history_text.contains("SELECTED COMMITTED HISTORY"));
+
+    let cold_full = ctx.wire_input_for_session(true, false);
+    assert_eq!(
+        cold_full,
+        format!(
+            "{expected_fixed}\n\n{expected_history}\n\n{}",
+            ctx.input.text()
+        )
+    );
+    let cold_without_fixed = ctx.wire_input_for_session(false, false);
+    assert_eq!(
+        cold_without_fixed,
+        format!("{expected_history}\n\n{}", ctx.input.text())
+    );
+    let expected_anchor = "[NEKOS_REQUEST rev=4 turns=2]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n";
+    let reused_without_fixed = ctx.wire_input_for_session(false, true);
+    assert_eq!(
+        reused_without_fixed,
+        format!(
+            "{expected_history}\n\n{expected_anchor}{}",
+            ctx.input.text()
+        )
+    );
+
+    let mut repaired = full;
+    repaired["protocol_correction"] = json!({"error": "schema repair"});
+    let old_fingerprint = ctx.fingerprint();
+    ctx.bind_input(&repaired.to_string().into()).unwrap();
+    assert_ne!(old_fingerprint, ctx.fingerprint());
+    assert_eq!(
+        ctx.fixed[0].parts[0]["text"].as_str().unwrap(),
+        expected_fixed
+    );
+    assert_eq!(
+        ctx.history[0].parts[0]["text"].as_str().unwrap(),
+        expected_history
+    );
+    assert!(ctx.input.text().contains("protocol_correction"));
+    assert!(
+        ctx.wire_input_for_session(false, true)
+            .ends_with(&ctx.input.text().into_owned())
+    );
+
+    let empty_turns_input = json!({
+        "scene": "空历史场景",
+        "committed_turns": [],
+        "current_input": "第一轮"
+    });
+    let empty_ctx = LogicalContext::json_snapshot(
+        &empty_turns_input.to_string().into(),
+        None,
+        &["scene"],
+        &["committed_turns"],
+    )
+    .unwrap();
+    assert_eq!(
+        empty_ctx.fixed[0].parts[0]["text"].as_str().unwrap(),
+        "## scene\n\n空历史场景"
+    );
+    assert_eq!(
+        empty_ctx.history[0].parts[0]["text"].as_str().unwrap(),
+        "## committed_turns\n\n[]"
+    );
 }
 #[test]
 fn snapshot_native_fields_are_preserved_instead_of_flattened_to_text() {

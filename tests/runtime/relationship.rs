@@ -63,7 +63,7 @@ impl StructuredClient for RelationshipClient {
                 vec![json!({
                     "group_id": GROUP,
                     "candidates": [CANDIDATE],
-                    "evidence": [{"turn": evidence["turn"]}],
+                    "evidence": [{"turn": evidence}],
                 })]
             } else {
                 vec![]
@@ -78,20 +78,20 @@ impl StructuredClient for RelationshipClient {
                             .as_array()
                             .unwrap()
                             .iter()
-                            .any(|entry| entry["turn"] == turn["turn"])
+                            .any(|entry| entry["turn"] == *turn)
                     );
                     let realized = input["committed_turns"]
                         .as_array()
                         .into_iter()
                         .flatten()
                         .any(|entry| {
-                            entry["turn"] == turn["turn"]
+                            entry["turn"] == *turn
                                 && entry["narrative"]
                                     .as_str()
                                     .unwrap()
                                     .contains("最喜欢巧克力")
                         });
-                    json!({"turn":turn["turn"],"groups":if realized {vec![GROUP]} else {vec![]}})
+                    json!({"turn": turn, "groups": if realized { vec![GROUP] } else { vec![] }})
                 })
                 .collect();
             Ok(output(json!({

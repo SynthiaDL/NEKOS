@@ -16,7 +16,10 @@ use nekos_storage::Storage;
 use persistence::CacheEntry;
 use policy::{Label, Recognition};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RequestTarget {
@@ -122,22 +125,12 @@ fn request(
         narrative: &'a str,
     }
     #[derive(serde::Serialize)]
-    struct TaskData<'a> {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        scene: Option<&'a str>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        world: Option<&'a str>,
-        history: Vec<HistoryEntry<'a>>,
+    struct TaskMetadata<'a> {
+        classify: &'a BTreeMap<String, BTreeSet<String>>,
         time: &'a str,
-        input: &'a str,
         speech: BTreeMap<&'a str, &'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        candidate: Option<&'a str>,
-    }
-    #[derive(serde::Serialize)]
-    struct TaskEnvelope<'a> {
-        data: &'a TaskData<'a>,
-        classify: &'a BTreeMap<String, BTreeSet<String>>,
+        world: Option<&'a str>,
     }
     #[derive(serde::Serialize)]
     struct SourceFingerprint<'a> {
@@ -227,15 +220,36 @@ fn request(
         speech: &speech,
         candidate,
     });
-    let payload = TaskData {
-        scene,
-        world: world_opt,
-        history,
+    let metadata = TaskMetadata {
+        classify: &expected,
         time,
-        input,
         speech: filtered_speech,
-        candidate,
+        world: world_opt,
     };
+    let mut sections = Vec::with_capacity(4);
+    sections.push(format!("## task\n{}", serde_json::to_string(&metadata)?));
+    if let Some(scene) = scene {
+        sections.push(format!("## scene\n\n{scene}"));
+    }
+    let mut history_section = String::from("## history");
+    if history.is_empty() {
+        history_section.push_str("\n\n（无）");
+    } else {
+        for entry in &history {
+            let _ = write!(
+                history_section,
+                "\n\n### time: {}\n\n[input]\n{}\n\n[narrative]\n{}",
+                entry.time, entry.input, entry.narrative,
+            );
+        }
+    }
+    sections.push(history_section);
+    let mut current_section = format!("## current\n\n[input]\n{input}");
+    if let Some(candidate) = candidate {
+        let _ = write!(current_section, "\n\n[candidate]\n{candidate}");
+    }
+    sections.push(current_section);
+    let rendered_input = sections.join("\n\n");
     let mut instructions = crate::components::prompt::render_player_character(
         &task.instructions,
         &scope.context.session.player_character,
@@ -275,10 +289,7 @@ fn request(
         input_binding: InputBinding::Whole,
         fixed: vec![],
         history: Vec::<ModelContent>::new(),
-        input: CallInput::Text(serde_json::to_string(&TaskEnvelope {
-            data: &payload,
-            classify: &expected,
-        })?),
+        input: CallInput::Text(rendered_input),
     };
     Ok(Request {
         context,

@@ -583,6 +583,14 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         review_json["background"]["actors"]["巧克力"]["action"],
         "OFFSCREEN_PRIVATE_ACTION"
     );
+    assert_eq!(
+        review_json["drama"]["selected_payoff"]["evidence"],
+        serde_json::json!([2])
+    );
+    assert!(audit_continuity.contains("<draft>\n红豆：CANDIDATE_NARRATIVE\n</draft>"));
+    assert!(audit_without_world.contains("<draft>\n红豆：CANDIDATE_NARRATIVE\n</draft>"));
+    assert!(!audit_continuity.contains("\"narrative\":"));
+    assert!(!audit_without_world.contains("\"narrative\":"));
     assert!(!audit_continuity.contains("## 缓存锚点后的对话记录"));
     assert!(!audit_general_with_world.contains("## 缓存锚点后的对话记录"));
 

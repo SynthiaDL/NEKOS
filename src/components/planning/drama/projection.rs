@@ -40,8 +40,8 @@ impl<'a> CreativeView<'a> {
 pub struct ReviewSelectedPayoffView<'a> {
     pub hook_id: &'a str,
     pub detail: &'a str,
-    #[serde(skip_serializing_if = "is_empty_slice")]
-    pub evidence: &'a [events::Citation],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<usize>,
 }
 
 /// Slim direction selection for Review (strips facet.id/characters/impact and characterization.id).
@@ -97,7 +97,7 @@ impl DramaState {
                 .map(|h| ReviewSelectedPayoffView {
                     hook_id: &h.id,
                     detail: &h.proposal.detail,
-                    evidence: &h.evidence,
+                    evidence: h.evidence.iter().map(|c| c.turn).collect(),
                 })
         });
         let directions = self
@@ -261,5 +261,47 @@ mod tests {
             planner["hooks"][0]["created_at"],
             "2026-09-06T08:05:00+09:00"
         );
+    }
+
+    #[test]
+    fn review_selected_payoff_flattens_evidence_while_persisted_state_keeps_citations() {
+        let mut state = DramaState::default();
+        state.creative.hooks.push(events::Hook {
+            id: "hook-open".into(),
+            proposal: events::HookCandidate {
+                detail: "open detail".into(),
+                existing_evidence: Some(events::Citation { turn: 1 }),
+                trigger_window: "later".into(),
+                earliest_time: None,
+            },
+            status: events::HookStatus::Ready,
+            evidence: vec![events::Citation { turn: 1 }],
+            ready_since: Some(2),
+            payoff_backoff_until_turn: None,
+            created_turn: 2,
+            created_at: "2026-09-06T08:05:00+09:00".into(),
+        });
+        state.creative.selected_payoff = Some(events::SelectedPayoff {
+            hook_id: "hook-open".into(),
+            opening: events::Opening {
+                beginning: "开端".into(),
+                new_details: vec![],
+                actors: vec!["巧克力".into()],
+                selection_actors: vec!["巧克力".into()],
+                unresolved: "待展开".into(),
+            },
+        });
+        let review = serde_json::to_value(state.review_model_view()).unwrap();
+        assert_eq!(review["selected_payoff"]["hook_id"], "hook-open");
+        assert_eq!(review["selected_payoff"]["detail"], "open detail");
+        assert_eq!(review["selected_payoff"]["evidence"], serde_json::json!([1]));
+        let persisted = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            persisted["creative"]["hooks"][0]["evidence"],
+            serde_json::json!([{"turn": 1}])
+        );
+        state.creative.hooks[0].evidence.clear();
+        let review_empty = serde_json::to_value(state.review_model_view()).unwrap();
+        assert!(review_empty["selected_payoff"].get("evidence").is_none());
     }
 }

@@ -107,13 +107,6 @@ impl std::ops::DerefMut for TurnDraft {
 }
 
 impl TurnDraft<DraftChecked> {
-    pub fn to_prompt_json(&self) -> String {
-        serde_json::to_string_pretty(&serde_json::json!({
-            "narrative": self.data.narrative,
-        }))
-        .expect("turn draft is serializable")
-    }
-
     pub(crate) fn with_elapsed_minutes(mut self, elapsed_minutes: u32) -> Self {
         self.data.elapsed_minutes = elapsed_minutes;
         self

@@ -211,7 +211,13 @@ async fn no_findings_calls_repetition_once_without_revision_or_verification() {
         .await
         .unwrap();
     assert_eq!(completed.narrative, "香草：茶准备好了。");
-    assert_eq!(requests.lock().unwrap().len(), 1);
+    {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let raw = requests[0].input.text();
+        assert!(!raw.contains("## metadata"));
+        assert!(raw.starts_with("## history\n\n（无）\n\n## current\n\n### turn: 1\n\n"));
+    }
     assert_eq!(draft_requests.lock().unwrap().len(), 1);
     assert!(verifications.lock().unwrap().is_empty());
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
@@ -275,15 +281,34 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
         1,
         "repetition must not run after either revision"
     );
-    let input: Value = serde_json::from_str(&requests[0].input.text()).unwrap();
-    assert_eq!(input["current"]["user_input"], user_input);
-    assert_eq!(input["current"]["narrative"], fragment);
-    assert!(input.get("recent_history").is_none());
-    assert!(input.get("replay_history").is_none());
-    assert!(input.get("policy").is_none());
-    assert!(input.get("actors").is_none());
-    assert_eq!(input["recent_from_turn"], 1);
-    assert_eq!(input["history"][0]["user_input"], "先喝一口茶");
+    let raw = requests[0].input.text();
+    let meta_rest = raw
+        .strip_prefix("## metadata\n")
+        .expect("repetition metadata section");
+    let metadata: Value = serde_json::from_str(meta_rest.lines().next().unwrap()).unwrap();
+    assert!(metadata.get("recent_history").is_none());
+    assert!(metadata.get("replay_history").is_none());
+    assert!(metadata.get("policy").is_none());
+    assert!(metadata.get("actors").is_none());
+    assert_eq!(metadata["recent_from_turn"], 1);
+    let (history_section, current_section) = raw
+        .split_once("\n\n## history\n\n")
+        .unwrap()
+        .1
+        .split_once("\n\n## current\n\n")
+        .unwrap();
+    assert_eq!(
+        history_section,
+        "### turn: 1\n\n[user_input]\n先喝一口茶\n\n[narrative]\n巧克力：主人又夸我啦！"
+    );
+    assert_eq!(
+        current_section,
+        format!("### turn: 2\n\n[user_input]\n{user_input}\n\n[narrative]\n{fragment}")
+    );
+    assert!(!raw.contains("\"turn_id\""));
+    assert!(!raw.contains("\"actors\""));
+    assert!(!raw.contains("\"scene\""));
+    assert!(!raw.contains("\\n"));
     assert!(
         requests[0]
             .logical_context

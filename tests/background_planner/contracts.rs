@@ -395,7 +395,8 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
     let char_logical = char_req.request.logical_context.as_ref().unwrap();
     assert_eq!(char_logical.fixed.len(), 1);
     let fixed_text = char_logical.fixed[0].parts[0]["text"].as_str().unwrap();
-    assert!(fixed_text.contains("\"scene\""));
+    assert!(fixed_text.starts_with("## scene"));
+    assert!(!fixed_text.contains("\"scene\""));
     assert!(!fixed_text.contains("characterization_candidates"));
     assert!(
         char_logical
@@ -445,7 +446,7 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
             logical.fixed[0].parts[0]["text"]
                 .as_str()
                 .unwrap()
-                .contains("\"scene\""),
+                .starts_with("## scene"),
             "{label}"
         );
     }

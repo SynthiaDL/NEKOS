@@ -59,10 +59,10 @@ pub fn append_writer_revision_section(
     draft: &CheckedTurnDraft,
     instructions: &str,
 ) {
-    let draft = draft.to_prompt_json();
     let _ = write!(
         output,
-        "\n\n## 返修模式\n\n下面是待修订稿和必须执行的修复说明。执行范围受控的返修：{REVISION_RULES}\n\n### 待修订稿\n\n<draft>\n{draft}\n</draft>\n\n### 修复说明\n\n{instructions}"
+        "\n\n## 返修模式\n\n下面是待修订稿和必须执行的修复说明。执行范围受控的返修：{REVISION_RULES}\n\n### 待修订稿\n\n<draft>\n{}\n</draft>\n\n### 修复说明\n\n{instructions}",
+        draft.narrative,
     );
 }
 
@@ -138,9 +138,12 @@ mod tests {
 
     #[test]
     fn revision_contract_preserves_candidate_and_repair_without_clock_ownership() {
-        let draft = crate::components::writing::TurnDraft::new(9, "时雨：合照很好看！".into())
-            .check("嘉祥")
-            .unwrap();
+        let draft = crate::components::writing::TurnDraft::new(
+            9,
+            "时雨：\"合照\"很好看！\n香草轻轻点头。".into(),
+        )
+        .check("嘉祥")
+        .unwrap();
         let request = writer_revision_input(
             &context(),
             "嘉祥：看看照片。",
@@ -151,7 +154,10 @@ mod tests {
         assert!(request.contains("态度与情绪强度、关系指向、笑点"));
         assert!(request.contains("严禁将当前现场无法感知的离屏信息写进前台旁白或台词"));
         assert!(request.contains("机械圆场台词"));
-        assert!(request.contains(&draft.narrative));
+        assert!(request.contains(&format!("<draft>\n{}\n</draft>", draft.narrative)));
+        assert!(!request.contains("\"narrative\":"));
+        assert!(!request.contains("\\n"));
+        assert!(!request.contains("\\\""));
         assert!(request.contains("补足拿回手机的动作，保留合照笑点。"));
         assert!(!request.contains("elapsed_minutes"));
         assert!(!request.contains("依系统指令生成下一互动拍"));

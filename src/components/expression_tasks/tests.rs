@@ -72,6 +72,14 @@ fn group(id: &str, probability_step: f64) -> Group {
 fn config_scope() -> StoryContext {
     serde_json::from_value(json!({"session":{"id":"s","player_character":"嘉祥","scene_id":null,"fork_origin":null,"last_turn_id":null,"context_revision":0},"current_time":"now","scene_context":"scene","transcript":[]})).unwrap()
 }
+fn parse_task_metadata(input: &str) -> serde_json::Value {
+    let rest = input
+        .strip_prefix("## task\n")
+        .expect("expression task input must start with ## task");
+    let json_line = rest.lines().next().expect("compact JSON metadata line");
+    serde_json::from_str(json_line).expect("valid task metadata JSON")
+}
+
 #[test]
 fn historical_request_uses_the_sample_boundary_and_only_its_preceding_window() {
     let mut story = config_scope();
@@ -103,18 +111,29 @@ fn historical_request_uses_the_sample_boundary_and_only_its_preceding_window() {
     let authority = req.context.authority.unwrap();
     assert_eq!(authority.parent_turn_id.as_deref(), Some("t3"));
     assert_eq!(authority.committed_turn_ids, ["t2", "t3"]);
-    let payload: serde_json::Value = serde_json::from_str(&req.context.input.text()).unwrap();
-    assert!(payload.get("target").is_none());
-    assert!(payload["data"].get("player").is_none());
-    assert!(payload["data"].get("scene").is_none());
-    assert!(payload["data"].get("world").is_none());
-    assert_eq!(payload["data"]["time"], "time3");
-    assert_eq!(payload["data"]["input"], "input3");
-    assert_eq!(payload["data"]["history"].as_array().unwrap().len(), 1);
-    assert!(payload["data"]["history"][0].get("turn_id").is_none());
-    assert_eq!(payload["data"]["history"][0]["time"], "time2");
-    assert!(payload["data"].get("rules").is_none());
-    assert!(payload["data"]["speech"].as_object().unwrap().is_empty());
+    let raw = req.context.input.text();
+    let meta = parse_task_metadata(&raw);
+    assert!(meta.get("target").is_none());
+    assert!(meta.get("player").is_none());
+    assert!(meta.get("scene").is_none());
+    assert!(meta.get("world").is_none());
+    assert!(meta.get("rules").is_none());
+    assert_eq!(meta["time"], "time3");
+    assert!(meta["speech"].as_object().unwrap().is_empty());
+    assert!(!raw.contains("## scene"));
+    let (history_section, current_section) = raw
+        .split_once("\n\n## history\n\n")
+        .unwrap()
+        .1
+        .split_once("\n\n## current\n\n")
+        .unwrap();
+    assert_eq!(history_section.matches("### time: ").count(), 1);
+    assert_eq!(
+        history_section,
+        "### time: time2\n\n[input]\ninput2\n\n[narrative]\n红豆：第2轮"
+    );
+    assert!(!raw.contains("\"turn_id\""));
+    assert_eq!(current_section, "[input]\ninput3\n\n[candidate]\n红豆：第3轮");
     assert!(req.instructions.contains("## 启用的分类规则定义"));
     assert!(req.instructions.contains("\"id\":\"arbitrary-rule\""));
 
@@ -123,18 +142,40 @@ fn historical_request_uses_the_sample_boundary_and_only_its_preceding_window() {
     let filtered = request(
         &checked,
         &scope,
-        "红豆：台词一\n香草：台词二",
+        "红豆：\"台词一\"\n香草：台词二",
         "",
         only_azuki,
         RequestTarget::Candidate,
     )
     .unwrap();
-    let filtered_payload: serde_json::Value =
-        serde_json::from_str(&filtered.context.input.text()).unwrap();
-    assert!(filtered_payload["data"].get("rules").is_none());
+    let filtered_raw = filtered.context.input.text();
+    let filtered_meta = parse_task_metadata(&filtered_raw);
+    assert!(filtered_meta.get("rules").is_none());
     assert_eq!(filtered.instructions, req.instructions);
-    assert_eq!(filtered_payload["data"]["speech"]["红豆"], "台词一");
-    assert!(filtered_payload["data"]["speech"].get("香草").is_none());
+    assert_eq!(filtered_meta["speech"]["红豆"], "\"台词一\"");
+    assert!(filtered_meta["speech"].get("香草").is_none());
+    assert!(filtered_raw.contains("[candidate]\n红豆：\"台词一\"\n香草：台词二"));
+    assert!(!filtered_raw.contains("红豆：\\\"台词一\\\"\\n香草：台词二"));
+}
+
+#[test]
+fn markdown_sections_handle_scene_world_and_omitted_candidate() {
+    let mut t = task();
+    t.context.scene = true;
+    t.context.world = WorldMode::Review;
+    t.context.include_target_narrative = false;
+    let checked = t.check().unwrap();
+    let mut story = config_scope();
+    story.scene_context = "第一行场景\n\"引号\"第二行".into();
+    let scope = TurnContext::new(&story, "玩家输入\n续行", "request", "attempt");
+    let req = prepare_current(&checked, &scope, "红豆：你好", "{\"ok\":true}").unwrap();
+    let raw = req.context.input.text();
+    let meta = parse_task_metadata(&raw);
+    assert_eq!(meta["world"], "{\"ok\":true}");
+    assert_eq!(meta["classify"], json!({"arbitrary-rule": ["红豆"]}));
+    assert_eq!(meta["speech"], json!({"红豆": "你好"}));
+    assert!(raw.contains("\n\n## scene\n\n第一行场景\n\"引号\"第二行\n\n## history\n\n（无）\n\n## current\n\n[input]\n玩家输入\n续行"));
+    assert!(!raw.contains("[candidate]"));
 }
 
 #[test]
@@ -178,9 +219,11 @@ fn static_rules_in_instructions_exclude_disabled_rules_and_runtime_player() {
             "definition": "对 时雨 的定义"
         }])
     );
-    let payload: serde_json::Value = serde_json::from_str(&req.context.input.text()).unwrap();
-    assert!(payload["data"].get("rules").is_none());
-    assert_eq!(payload["classify"], json!({"arbitrary-rule": ["香草"]}));
+    let raw = req.context.input.text();
+    let meta = parse_task_metadata(&raw);
+    assert!(meta.get("rules").is_none());
+    assert_eq!(meta["classify"], json!({"arbitrary-rule": ["香草"]}));
+    assert!(raw.contains("## history\n\n（无）"));
 }
 
 #[test]

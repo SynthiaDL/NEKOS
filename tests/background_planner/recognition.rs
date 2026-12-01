@@ -63,7 +63,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
                 assert_eq!(turns, vec![10, 11, 12]);
                 assert_eq!(
                     input["drama"]["event_turns"],
-                    serde_json::json!([{"turn":10},{"turn":11},{"turn":12}])
+                    serde_json::json!([10, 11, 12])
                 );
                 assert!(input["drama"].get("metric_window").is_none());
             }

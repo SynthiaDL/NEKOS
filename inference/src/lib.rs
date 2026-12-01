@@ -59,38 +59,27 @@ impl LogicalContext {
         fixed_paths: &[&str],
         history_paths: &[&str],
     ) -> Result<Self> {
-        let mut dynamic: Value = serde_json::from_str(&input.text())?;
-        let mut fixed = serde_json::Map::new();
-        let mut history = serde_json::Map::new();
+        let mut dynamic: OrderedJson = serde_json::from_str(&input.text())?;
+        let mut fixed = Vec::new();
+        let mut history = Vec::new();
         let mut bindings = Vec::new();
         for (paths, target) in [(fixed_paths, &mut fixed), (history_paths, &mut history)] {
             for path in paths {
                 let parts: Vec<_> = path.split('.').map(str::to_owned).collect();
-                if let Some(value) = remove_json_path(&mut dynamic, &parts) {
-                    bindings.push((parts, value.clone()));
-                    target.insert((*path).into(), value);
+                if let Some(value) = remove_ordered_path(&mut dynamic, &parts) {
+                    bindings.push((parts, value.to_value()));
+                    target.push((*path, value));
                 }
             }
         }
-        let render = |label: &str,
-                      values: serde_json::Map<String, Value>|
-         -> Result<Vec<ModelContent>> {
-            if values.is_empty() {
-                return Ok(vec![]);
-            }
-            Ok(vec![ModelContent::user_text(format!(
-                "{label} (dotted keys name fields in the original request; combine these fields with the current JSON request):\n{}",
-                serde_json::to_string(&values)?
-            ))])
-        };
         Ok(Self {
             input_binding: InputBinding::JsonProjection(bindings),
             authority,
             kind: ContextKind::Snapshot,
             base_scope: None,
-            fixed: render("FIXED REQUEST FIELDS", fixed)?,
-            history: render("SELECTED COMMITTED HISTORY", history)?,
-            input: serde_json::to_string(&dynamic)?.into(),
+            fixed: render_snapshot_fields(&fixed)?,
+            history: render_snapshot_fields(&history)?,
+            input: serde_json::to_string(&dynamic.into_value())?.into(),
         })
     }
     pub fn bind_input(&mut self, input: &CallInput) -> Result<()> {
@@ -2159,6 +2148,231 @@ fn remove_json_path(value: &mut Value, path: &[String]) -> Option<Value> {
     node.as_object_mut()?.remove(last)
 }
 
+enum OrderedJson {
+    Null,
+    Bool(bool),
+    Number(serde_json::Number),
+    String(String),
+    Array(Vec<OrderedJson>),
+    Object(Vec<(String, OrderedJson)>),
+}
+
+impl OrderedJson {
+    fn as_object(&self) -> Option<&[(String, OrderedJson)]> {
+        match self {
+            Self::Object(entries) => Some(entries),
+            _ => None,
+        }
+    }
+    fn as_object_mut(&mut self) -> Option<&mut Vec<(String, OrderedJson)>> {
+        match self {
+            Self::Object(entries) => Some(entries),
+            _ => None,
+        }
+    }
+    fn to_value(&self) -> Value {
+        match self {
+            Self::Null => Value::Null,
+            Self::Bool(b) => Value::Bool(*b),
+            Self::Number(n) => Value::Number(n.clone()),
+            Self::String(s) => Value::String(s.clone()),
+            Self::Array(items) => Value::Array(items.iter().map(Self::to_value).collect()),
+            Self::Object(entries) => Value::Object(
+                entries
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.to_value()))
+                    .collect(),
+            ),
+        }
+    }
+    fn into_value(self) -> Value {
+        match self {
+            Self::Null => Value::Null,
+            Self::Bool(b) => Value::Bool(b),
+            Self::Number(n) => Value::Number(n),
+            Self::String(s) => Value::String(s),
+            Self::Array(items) => Value::Array(items.into_iter().map(Self::into_value).collect()),
+            Self::Object(entries) => Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k, v.into_value()))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OrderedJson {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct OrderedVisitor;
+        impl<'de> serde::de::Visitor<'de> for OrderedVisitor {
+            type Value = OrderedJson;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any valid JSON value")
+            }
+            fn visit_bool<E>(self, v: bool) -> std::result::Result<Self::Value, E> {
+                Ok(OrderedJson::Bool(v))
+            }
+            fn visit_i64<E>(self, v: i64) -> std::result::Result<Self::Value, E> {
+                Ok(OrderedJson::Number(v.into()))
+            }
+            fn visit_u64<E>(self, v: u64) -> std::result::Result<Self::Value, E> {
+                Ok(OrderedJson::Number(v.into()))
+            }
+            fn visit_f64<E: serde::de::Error>(
+                self,
+                v: f64,
+            ) -> std::result::Result<Self::Value, E> {
+                serde_json::Number::from_f64(v)
+                    .map(OrderedJson::Number)
+                    .ok_or_else(|| E::custom("non-finite JSON number"))
+            }
+            fn visit_str<E: serde::de::Error>(
+                self,
+                v: &str,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(OrderedJson::String(v.to_owned()))
+            }
+            fn visit_string<E>(self, v: String) -> std::result::Result<Self::Value, E> {
+                Ok(OrderedJson::String(v))
+            }
+            fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(OrderedJson::Null)
+            }
+            fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(OrderedJson::Null)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut items = Vec::new();
+                while let Some(item) = seq.next_element()? {
+                    items.push(item);
+                }
+                Ok(OrderedJson::Array(items))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut entries: Vec<(String, OrderedJson)> = Vec::new();
+                while let Some((k, v)) = map.next_entry()? {
+                    if let Some((_, slot)) = entries.iter_mut().find(|(existing, _)| existing == &k)
+                    {
+                        *slot = v;
+                    } else {
+                        entries.push((k, v));
+                    }
+                }
+                Ok(OrderedJson::Object(entries))
+            }
+        }
+        deserializer.deserialize_any(OrderedVisitor)
+    }
+}
+
+fn remove_ordered_path(value: &mut OrderedJson, path: &[String]) -> Option<OrderedJson> {
+    let (last, parent) = path.split_last()?;
+    let mut node = value;
+    for key in parent {
+        let entries = node.as_object_mut()?;
+        let pos = entries.iter().position(|(k, _)| k == key)?;
+        node = &mut entries[pos].1;
+    }
+    let entries = node.as_object_mut()?;
+    let pos = entries.iter().position(|(k, _)| k == last)?;
+    Some(entries.remove(pos).1)
+}
+
+fn render_snapshot_fields(values: &[(&str, OrderedJson)]) -> Result<Vec<ModelContent>> {
+    if values.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut sections = Vec::with_capacity(values.len());
+    for (key, value) in values {
+        let section = match value {
+            OrderedJson::String(s) if s.is_empty() => format!("## {key}"),
+            OrderedJson::String(s) => format!("## {key}\n\n{s}"),
+            OrderedJson::Array(items) if items.is_empty() => format!("## {key}\n\n[]"),
+            OrderedJson::Array(items) => {
+                if let Some(records) = record_array_objects(items) {
+                    render_record_array(key, &records)?
+                } else {
+                    format!("## {key}\n\n{}", serde_json::to_string(&value.to_value())?)
+                }
+            }
+            _ => format!("## {key}\n\n{}", serde_json::to_string(&value.to_value())?),
+        };
+        sections.push(section);
+    }
+    Ok(vec![ModelContent::user_text(sections.join("\n\n"))])
+}
+
+fn record_array_objects(items: &[OrderedJson]) -> Option<Vec<&[(String, OrderedJson)]>> {
+    if items.is_empty() {
+        return None;
+    }
+    let maps: Vec<_> = items
+        .iter()
+        .map(OrderedJson::as_object)
+        .collect::<Option<_>>()?;
+    let has_multiline_string = maps.iter().any(|entries| {
+        entries
+            .iter()
+            .any(|(_, v)| matches!(v, OrderedJson::String(s) if s.contains('\n')))
+    });
+    let all_multi_field_with_string = maps.iter().all(|entries| {
+        entries.len() >= 2
+            && entries
+                .iter()
+                .any(|(_, v)| matches!(v, OrderedJson::String(_)))
+    });
+    (has_multiline_string || all_multi_field_with_string).then_some(maps)
+}
+
+fn render_record_array(key: &str, records: &[&[(String, OrderedJson)]]) -> Result<String> {
+    let mut parts = Vec::with_capacity(records.len() + 1);
+    parts.push(format!("## {key}"));
+    for (index, entries) in records.iter().enumerate() {
+        let mut header_fields = Vec::new();
+        let mut body_parts = Vec::new();
+        for (field, field_value) in *entries {
+            match field_value {
+                OrderedJson::Number(n) => {
+                    header_fields.push(format!("{field}: {n}"));
+                }
+                OrderedJson::Bool(b) => {
+                    header_fields.push(format!("{field}: {b}"));
+                }
+                OrderedJson::Null => {}
+                OrderedJson::String(s) => {
+                    body_parts.push(format!("[{field}]\n{s}"));
+                }
+                OrderedJson::Array(_) | OrderedJson::Object(_) => {
+                    body_parts.push(format!(
+                        "[{field}]\n{}",
+                        serde_json::to_string(&field_value.to_value())?
+                    ));
+                }
+            }
+        }
+        let mut block = if header_fields.is_empty() {
+            format!("### #{}", index + 1)
+        } else {
+            format!("### {}", header_fields.join(" | "))
+        };
+        for part in body_parts {
+            block.push_str("\n\n");
+            block.push_str(&part);
+        }
+        parts.push(block);
+    }
+    Ok(parts.join("\n\n"))
+}
+
 struct OneShotEvents(TaskTracker);
 impl SessionEvents for OneShotEvents {
     fn worker_cleanup(&self) -> Option<TaskTracker> {
@@ -2466,5 +2680,70 @@ mod tests {
 
         context.kind = ContextKind::History;
         assert_eq!(context.fixed_system_reference_block().unwrap(), None);
+    }
+
+    #[test]
+    fn json_snapshot_renders_unescaped_markdown_for_system_reference_and_wire_input() {
+        let payload = concat!(
+            r#"{"document":"Line one\n\n\"Quoted\" line two","empty_doc":"","#,
+            r#""meta":{"tags":[{"id":"a"}],"flags":[1,2],"summary":{"count":2}},"#,
+            r#""records":[{"index":1,"active":true,"prompt":"Ask","body":"Paragraph 1\n\n\"Quote\"","ignored":null,"labels":["x","y"],"extra":{"k":"v"}},"#,
+            r#"{"note":"Single field\nwith newline"}],"current":"tail"}"#
+        );
+        let context = LogicalContext::json_snapshot(
+            &payload.into(),
+            Some(sample_authority()),
+            &[
+                "document",
+                "empty_doc",
+                "meta.tags",
+                "meta.flags",
+                "meta.summary",
+            ],
+            &["records"],
+        )
+        .unwrap();
+
+        let expected_fixed = concat!(
+            "## document\n\nLine one\n\n\"Quoted\" line two\n\n",
+            "## empty_doc\n\n",
+            "## meta.tags\n\n[{\"id\":\"a\"}]\n\n",
+            "## meta.flags\n\n[1,2]\n\n",
+            "## meta.summary\n\n{\"count\":2}"
+        );
+        let expected_history = concat!(
+            "## records\n\n",
+            "### index: 1 | active: true\n\n",
+            "[prompt]\nAsk\n\n",
+            "[body]\nParagraph 1\n\n\"Quote\"\n\n",
+            "[labels]\n[\"x\",\"y\"]\n\n",
+            "[extra]\n{\"k\":\"v\"}\n\n",
+            "### #2\n\n",
+            "[note]\nSingle field\nwith newline"
+        );
+
+        assert_eq!(
+            context.fixed_system_reference_block().unwrap().as_deref(),
+            Some(
+                format!(
+                    "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n{expected_fixed}"
+                )
+                .as_str()
+            )
+        );
+        assert_eq!(
+            context.wire_input_for_session(false, false),
+            format!("{expected_history}\n\n{}", context.input.text())
+        );
+        let expected_anchor = "[NEKOS_REQUEST rev=3 turns=2]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n";
+        assert_eq!(
+            context.wire_input_for_session(false, true),
+            format!(
+                "{expected_history}\n\n{expected_anchor}{}",
+                context.input.text()
+            )
+        );
+        assert!(!context.wire_input().contains("\\n"));
+        assert!(!context.wire_input().contains("\\\"Quoted\\\""));
     }
 }

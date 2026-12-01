@@ -1,4 +1,4 @@
-只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。本任务仅读取同一已提交边界（不含尚未提交的本轮玩家输入），不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的 {turn} 引用它并限定处理范围。foreground 是已提交现场；不因省略较早正文而臆造或改写旧事实。
+只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。本任务仅读取同一已提交边界（不含尚未提交的本轮玩家输入），不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的轮次编号引用它并限定处理范围。foreground 是已提交现场；不因省略较早正文而臆造或改写旧事实。
 ## 终稿侧面 appearances
 
 按顺序覆盖 drama.appearance_turns，每轮 {turn,facets}，没有可辨认表现时 facets=[]。facets 每项 {actor,facet_id}，同一人物/侧面每轮最多一次。不输出证据文本或判断过程。
