@@ -183,13 +183,13 @@ thinking = "enabled"
 
 [planning.reactive_comedy]
 backend = "antigravity"
-model = "gemini-4-neon-low"
+model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 thinking = "backend"
 
 [planning.comedy_escalation]
 backend = "antigravity"
-model = "gemini-4-neon-low"
+model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 thinking = "backend"
 
@@ -201,13 +201,13 @@ thinking = "enabled"
 
 [planning.environment_design]
 backend = "antigravity"
-model = "gemini-4-neon-low"
+model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 thinking = "backend"
 
 [planning.wish_generation]
 backend = "antigravity"
-model = "gemini-4-neon-low"
+model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 thinking = "backend"
 
