@@ -89,7 +89,7 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
     let runtime = runtime_fixture
         .parse(runtime_source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None)
+        .resolve(Path::new("runtime.toml"))
         .unwrap();
     assert!(runtime.planning().contains_key(&PlanningTask::WishGate));
     assert!(

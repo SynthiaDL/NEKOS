@@ -1,5 +1,5 @@
 //! Replay frozen long-context drafts through the full-context Corrector audits on one backend.
-//! Usage: `NEKOS_REVIEW_CONFIG=path corrector_backend_probe <dir> <deepseek|codex|claude> <model> <effort> <label> <parallel_sessions>`
+//! Usage: `NEKOS_REVIEW_CONFIG=path corrector_backend_probe <dir> <antigravity|codex|claude> <model> <effort> <label> <parallel_sessions>`
 //! Sessions run concurrently; attempts within a session run in order, lanes in parallel.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::components::review::client::audit_task;
@@ -231,7 +231,7 @@ async fn main() -> nekos::Result<()> {
     let out = dir.join("runs").join(&label);
     std::fs::create_dir_all(&out)?;
     let backend = match backend.as_str() {
-        "deepseek" => "deepseek",
+        "antigravity" => "antigravity",
         "codex" => "codex-app-server",
         "claude" => "claude-code",
         other => {
@@ -240,25 +240,15 @@ async fn main() -> nekos::Result<()> {
             );
         }
     };
-    let config: nekos::config::ClientConfig = if backend == "deepseek" {
-        serde_json::from_value(serde_json::json!({
-            "backend": backend,
-            "model": model,
-            "reasoning_effort": effort,
-            "thinking": "backend",
-            "max_output_tokens": "unlimited",
-        }))?
-    } else {
-        serde_json::from_value(serde_json::json!({
-            "backend": backend,
-            "model": model,
-            "reasoning_effort": effort,
-            "thinking": "backend",
-        }))?
-    };
+    let config: nekos::config::ClientConfig = serde_json::from_value(serde_json::json!({
+        "backend": backend,
+        "model": model,
+        "reasoning_effort": effort,
+        "thinking": "backend",
+    }))?;
     let store = nekos_storage::Storage::open(out.join("probe.sqlite3")).await?;
     let config = nekos::config::prepare_client(config, runtime.llm_backends())?;
-    let client = if backend == "deepseek" && std::env::var_os("NEKOS_CLAIM_LEDGER").is_some() {
+    let client = if std::env::var_os("NEKOS_CLAIM_LEDGER").is_some() {
         ReplayClient::ClaimLedger(config.build_structured(&store)?)
     } else {
         ReplayClient::Production(config.build_structured(&store)?)

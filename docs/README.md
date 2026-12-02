@@ -53,7 +53,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 - 逐版本历史升级逻辑以 [storage-migrate](../storage-migrate/README.md) 源码与 Git 历史为准；
 - 跨组件世界投影的“应见 / 禁见”边界以 [tests/projection_matrix.rs](../tests/projection_matrix.rs) 为准。
 
-其他辅助入口：实验与审计工具见 [tools/README.md](../tools/README.md)，数据库迁移见 [storage-migrate/README.md](../storage-migrate/README.md)，内置场景见 [scenes/README.md](../scenes/README.md)，凭据示例见 [.env.example](../.env.example)。
+其他辅助入口：实验与审计工具见 [tools/README.md](../tools/README.md)，数据库迁移见 [storage-migrate/README.md](../storage-migrate/README.md)，内置场景见 [scenes/README.md](../scenes/README.md)。
 
 ---
 

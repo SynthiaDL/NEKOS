@@ -116,14 +116,10 @@ fn command(binary: &str, temp: &Path) -> Command {
                 }
                 *backend = controlled.into();
             }
-            "gemini" | "openai" | "openrouter" | "deepseek" => {
-                *backend =
-                    toml::Value::Table(toml::Table::from_iter([("enabled".into(), false.into())]));
-            }
             other => panic!("uncontrolled backend in offline fixture: {other}"),
         }
     }
-    // Every function uses the controlled missing CLI, even if tracked bindings change to HTTP.
+    // Every function uses the controlled missing CLI so offline tests never invoke real CLIs.
     let mut source = toml::Value::Table(runtime);
     isolate_bindings(&mut source);
     let source = toml::to_string(&source).unwrap();
@@ -403,7 +399,7 @@ fn backend_comparison_requires_its_own_review_config_path() {
     let output = command(env!("CARGO_BIN_EXE_corrector_backend_probe"), dir.path())
         .env_remove("NEKOS_REVIEW_CONFIG")
         .arg(dir.path())
-        .args(["deepseek", "model", "none", "missing-config", "1"])
+        .args(["codex", "model", "low", "missing-config", "1"])
         .output()
         .unwrap();
     assert!(!output.status.success());

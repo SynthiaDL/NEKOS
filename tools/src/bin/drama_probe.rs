@@ -8,7 +8,8 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, ValueEnum)]
 enum Backend {
     Antigravity,
-    Gemini,
+    Codex,
+    Claude,
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum Phase {
@@ -32,7 +33,7 @@ struct Args {
     model: Option<String>,
     #[arg(long)]
     effort: Option<String>,
-    /// Explicit model-call opt-in (uses API or account quota); never commits gameplay.
+    /// Explicit model-call opt-in (uses account quota); never commits gameplay.
     #[arg(long)]
     call: bool,
 }
@@ -75,15 +76,12 @@ async fn main() -> Result<()> {
         let configured_model = client_config.model();
         let backend = match args.backend {
             Some(Backend::Antigravity) => nekos::config::BackendKind::Antigravity,
-            Some(Backend::Gemini) => nekos::config::BackendKind::Gemini,
+            Some(Backend::Codex) => nekos::config::BackendKind::CodexAppServer,
+            Some(Backend::Claude) => nekos::config::BackendKind::ClaudeCode,
             None => settings.kind(),
         };
         let model = args.model.unwrap_or_else(|| configured_model.clone());
-        let effort = match args.effort.as_deref() {
-            Some(effort) => Some(effort),
-            None if backend == nekos::config::BackendKind::Gemini => None,
-            None => settings.reasoning_effort(),
-        };
+        let effort = args.effort.as_deref().or_else(|| settings.reasoning_effort());
         let client_config =
             nekos_tools::reconfigure_client(client_config, backend, &model, effort)?;
         let storage = nekos_storage::Storage::open_in_memory().await?;

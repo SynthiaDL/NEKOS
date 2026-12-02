@@ -40,7 +40,7 @@
 1. Windows（`x86_64-pc-windows-msvc`）真实 CLI 隔离、Job Object 进程树回收与 Credential Manager/DPAPI 独立凭据边界实测；
 2. 已登录生成路径的完整文件访问跟踪与端到端隔离审计；
 3. Antigravity 独立凭据/keyring 实测；
-4. CLI 后端显式代理与 CA 注入支持（当前仅 HTTP 后端支持独立代理配置）。
+4. CLI 后端显式代理与 CA 注入支持（当前暂未支持）。
 
 注：若将 `work_dir` 放在 `/tmp` 等全局共享目录且其他进程/沙箱向 `/tmp` 注入 `.git`，仍会按预期在启动或新 `spawn` 时触发祖先检查拒绝；推荐改用用户独占目录（如 `~/.local/state/nekos/work/<backend>`，避免与 `/tmp` 冲突）。
 

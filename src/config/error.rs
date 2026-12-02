@@ -14,8 +14,6 @@ pub enum Error {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
-    #[error(transparent)]
-    MissingCredential(#[from] super::MissingCredential),
     #[error("invalid log filter: {0}")]
     LoggingFilter(#[source] tracing_subscriber::filter::ParseError),
     #[error("cannot read {}", path.display())]

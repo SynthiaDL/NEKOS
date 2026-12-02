@@ -1,12 +1,8 @@
 mod common;
 
 use nekos_contracts::Usage;
-use nekos_inference::{
-    backends::http::{GeminiClient, OpenAiClient},
-    types::{
-        CallOptions, ConfiguredClient, ModelMetrics, ModelOutput, StructuredClient,
-        StructuredRequest,
-    },
+use nekos_inference::types::{
+    CallOptions, ConfiguredClient, ModelMetrics, ModelOutput, StructuredClient, StructuredRequest,
 };
 use serde_json::{Value, json};
 use std::{future::Future, pin::Pin};
@@ -75,12 +71,6 @@ fn preparation_identity_covers_the_complete_request_and_client() {
     let mut r = original.clone();
     r.options.reasoning_effort = Some("high".into());
     variants.push(r);
-    let mut r = original.clone();
-    r.options.max_output_tokens = Some(32);
-    variants.push(r);
-    let mut r = original.clone();
-    r.options.cache_key = Some("other".into());
-    variants.push(r);
     for variant in variants {
         assert_ne!(key, variant.preparation_key(&client).unwrap());
     }
@@ -128,74 +118,11 @@ async fn configured_defaults_affect_identity_and_preserve_call_overrides() {
     assert_eq!(unknown.cache_identity(), None);
 }
 #[test]
-fn http_identities_cover_inference_settings_but_exclude_credentials() {
-    let openai = |key: &str, endpoint: &str, effort: &str| {
-        OpenAiClient::new(
-            key.into(),
-            endpoint,
-            "model".into(),
-            1,
-            effort.into(),
-            nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
-            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
-        )
-        .unwrap()
-    };
-    let baseline = openai("secret-a", "http://localhost/a", "medium").cache_identity();
-    assert_eq!(
-        baseline,
-        openai("secret-b", "http://localhost/a", "medium").cache_identity()
-    );
-    assert_ne!(
-        baseline,
-        openai("secret-a", "http://localhost/b", "medium").cache_identity()
-    );
-    assert_ne!(
-        baseline,
-        openai("secret-a", "http://localhost/a", "high").cache_identity()
-    );
-    let router = |provider: &str| {
-        OpenAiClient::new(
-            "key".into(),
-            "http://localhost",
-            "model".into(),
-            1,
-            "medium".into(),
-            nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
-            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
-        )
-        .unwrap()
-        .with_openrouter_provider(provider.into())
-        .unwrap()
-    };
-    assert_ne!(
-        router("first").cache_identity(),
-        router("second").cache_identity()
-    );
-    let gemini = |thinking| {
-        GeminiClient::new_with_network(
-            "key".into(),
-            "http://localhost",
-            "model",
-            1,
-            nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
-            None,
-            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
-        )
-        .unwrap()
-        .with_thinking(thinking)
-    };
-    assert_ne!(
-        gemini(true).cache_identity(),
-        gemini(false).cache_identity()
-    );
-}
-
-#[test]
 fn process_identity_is_stable_across_instances_and_tracks_configuration() {
     use nekos_inference::Backend;
     use nekos_inference::backends::{
-        antigravity::AntigravityTransport, codex_app_server::CodexTransport,
+        antigravity::AntigravityTransport, claude_code::ClaudeTransport,
+        codex_app_server::CodexTransport,
     };
     let dir = tempfile::tempdir().unwrap();
     let bin_a = dir.path().join("bin-a.exe");
@@ -231,7 +158,7 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
         .unwrap()
         .identity()
     );
-    let agy_environment = common::CliEnvironmentFixture::new(bin_a, "antigravity");
+    let agy_environment = common::CliEnvironmentFixture::new(bin_a.clone(), "antigravity");
     let agy = |effort: &str| {
         AntigravityTransport::new(
             agy_environment.prepared(),
@@ -244,11 +171,36 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
     let baseline = agy("medium").identity();
     assert_eq!(baseline, agy("medium").identity());
     assert_ne!(baseline, agy("high").identity());
-    let other_agy_environment = common::CliEnvironmentFixture::new(bin_b, "antigravity");
+    let other_agy_environment = common::CliEnvironmentFixture::new(bin_b.clone(), "antigravity");
     assert_ne!(
         baseline,
         AntigravityTransport::new(
             other_agy_environment.prepared(),
+            "model".into(),
+            "medium".into(),
+            policy,
+        )
+        .unwrap()
+        .identity()
+    );
+    let claude_environment = common::CliEnvironmentFixture::new(bin_a, "claude-code");
+    let claude = |effort: &str| {
+        ClaudeTransport::new(
+            claude_environment.prepared(),
+            "model".into(),
+            effort.into(),
+            policy,
+        )
+        .unwrap()
+    };
+    let baseline = claude("medium").identity();
+    assert_eq!(baseline, claude("medium").identity());
+    assert_ne!(baseline, claude("high").identity());
+    let other_claude_environment = common::CliEnvironmentFixture::new(bin_b, "claude-code");
+    assert_ne!(
+        baseline,
+        ClaudeTransport::new(
+            other_claude_environment.prepared(),
             "model".into(),
             "medium".into(),
             policy,

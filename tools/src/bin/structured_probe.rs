@@ -6,13 +6,9 @@ use nekos_inference::types::StructuredRequest;
 use std::path::PathBuf;
 #[derive(Clone, ValueEnum)]
 enum Backend {
-    #[value(name = "openai")]
-    OpenAi,
-    #[value(name = "openrouter")]
-    OpenRouter,
-    Gemini,
-    Codex,
     Antigravity,
+    Codex,
+    Claude,
 }
 #[derive(Parser)]
 struct Args {
@@ -21,7 +17,7 @@ struct Args {
     #[arg(long)]
     model: String,
     #[arg(long)]
-    effort: Option<String>,
+    effort: String,
     #[arg(long)]
     instructions: PathBuf,
     #[arg(long)]
@@ -30,12 +26,8 @@ struct Args {
     schema: PathBuf,
     #[arg(long)]
     output: PathBuf,
-    #[arg(long)]
-    provider: Option<String>,
-    #[arg(long,value_parser=["backend","enabled","disabled"])]
+    #[arg(long, value_parser = ["backend", "enabled"])]
     thinking: String,
-    #[arg(long)]
-    max_output_tokens: Option<String>,
 }
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -51,29 +43,15 @@ async fn main() -> Result<()> {
         schema: serde_json::from_str(&std::fs::read_to_string(args.schema)?)?,
     };
     let backend = match args.backend {
-        Backend::OpenAi => "openai",
-        Backend::OpenRouter => "openrouter",
-        Backend::Gemini => "gemini",
-        Backend::Codex => "codex-app-server",
         Backend::Antigravity => "antigravity",
+        Backend::Codex => "codex-app-server",
+        Backend::Claude => "claude-code",
     };
     let mut map = serde_json::Map::new();
     map.insert("backend".into(), backend.into());
     map.insert("model".into(), args.model.into());
     map.insert("thinking".into(), args.thinking.into());
-    if let Some(effort) = args.effort {
-        map.insert("reasoning_effort".into(), effort.into());
-    }
-    if let Some(provider) = args.provider {
-        map.insert("provider".into(), provider.into());
-    }
-    if let Some(limit) = args.max_output_tokens {
-        let value = limit.parse::<i64>().map_or_else(
-            |_| serde_json::Value::String(limit),
-            serde_json::Value::from,
-        );
-        map.insert("max_output_tokens".into(), value);
-    }
+    map.insert("reasoning_effort".into(), args.effort.into());
     let config: ClientConfig = serde_json::from_value(serde_json::Value::Object(map))?;
     let storage = nekos_storage::Storage::open_in_memory().await?;
     let client = nekos::config::prepare_client(config, runtime.llm_backends())?

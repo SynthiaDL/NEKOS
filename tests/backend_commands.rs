@@ -11,7 +11,6 @@ fn run(config: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_nekos"))
         .args(["--config", config.to_str().unwrap(), "backend"])
         .args(args)
-        .env("OPENAI_API_KEY", "ambient-secret")
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap()
@@ -81,6 +80,15 @@ fn management_uses_isolated_environment_without_business_startup() {
     assert_ne!(after_logout, original);
     assert!(!pending_after);
     assert!(!root.path().join(".nekos").exists());
+    for removed in ["gemini", "openai", "openrouter", "deepseek"] {
+        let rejected = run(&path, &["inspect", removed]);
+        assert!(!rejected.status.success(), "{removed} must be rejected");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("不支持的后端"),
+            "{}",
+            String::from_utf8_lossy(&rejected.stderr)
+        );
+    }
 }
 
 #[test]

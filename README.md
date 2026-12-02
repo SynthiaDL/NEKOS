@@ -8,13 +8,13 @@
 
 无需了解大模型原理或 Rust 开发，按顺序阅读即可上手：
 
-- **[快速开始（5 分钟跑通）](docs/user/quickstart.md)**：选择 API Key 或命令行订阅工具，启动第一场故事
+- **[快速开始（5 分钟跑通）](docs/user/quickstart.md)**：配置受支持的本地 AI 命令行工具（Antigravity / Codex / Claude Code），启动第一场故事
 - **[日常游玩手册](docs/user/playing.md)**：写台词与动作、`:options` 灵感建议、`:fork` 时光分叉与 `:export` 导出
 - **[进阶配置与取舍](docs/user/configuration.md)**：后端选型、各功能槽位的分层搭配、质量/速度/成本与节奏调参
 - **[自定义场景与设定](docs/user/custom-scenes.md)**：编写新场景文件、替换角色名单与人物指南
 - **[存档维护与排错](docs/user/maintenance.md)**：备份存档、显式升级旧版数据库与常见报错处理
 
-> 提示：模型调用会消耗你所配置的账号额度或 API 费用；程序不自动读取 `.env`，HTTP 凭据请按 [.env.example](.env.example) 在终端显式导出。
+> 提示：模型调用会消耗你所配置的账号额度；程序通过独立隔离环境调用本地 CLI，不自动读取 `.env`。
 
 ---
 

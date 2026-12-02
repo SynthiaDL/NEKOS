@@ -91,6 +91,6 @@ impl RuntimeFixture {
                 path: path.to_path_buf(),
                 source: Box::new(source),
             })?;
-        parsed.resolve(path, |name| std::env::var(name).ok())
+        parsed.resolve(path)
     }
 }

@@ -40,6 +40,7 @@ impl ConversationState {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CacheStrategyKind {
+    /// Historical HTTP backend strategy, retained for decoding existing v11 stage diagnostics.
     ImplicitCrossSession,
     ExplicitCrossSession,
     SingleSessionOnly,
@@ -83,26 +84,4 @@ pub struct BackendConversation {
     pub compaction_generation: u64,
     pub last_input_tokens: Option<u64>,
     pub last_used_at: Option<i64>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PrefixCache {
-    ImplicitAnchor {
-        anchor_entry_id: Option<String>,
-        active_turns: usize,
-        compaction_generation: u64,
-        last_input_tokens: Option<u64>,
-        last_used_at: Option<i64>,
-    },
-    ExplicitRemote {
-        name: String,
-        expires_at: String,
-        cached_tokens: u64,
-        anchor_entry_id: Option<String>,
-        synced_entry_ids: Vec<String>,
-        message_count: usize,
-        digest: String,
-        compaction_generation: u64,
-        last_input_tokens: Option<u64>,
-    },
 }

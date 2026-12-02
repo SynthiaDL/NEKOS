@@ -11,32 +11,12 @@ use nekos::{
 use std::path::Path;
 use strum::VariantArray;
 
-fn enabled_gemini() -> toml::Value {
-    toml::from_str(
-        r#"
-enabled = true
-api_key_env = "GEMINI_API_KEY"
-api_base = "https://generativelanguage.googleapis.com/v1beta"
-proxy = "none"
-bind_address = "none"
-max_attempts = 3
-context_warn_ratio = 0.80
-context_error_ratio = 0.90
-model_context_windows = { "gemini-4-neon-low" = 512000, "gemini-2.5-pro" = 1048576 }
-"#,
-    )
-    .unwrap()
-}
-
-fn resolve_diagnostic(
-    file: &toml::Value,
-    environment: impl FnMut(&str) -> Option<String>,
-) -> anyhow::Error {
+fn resolve_diagnostic(file: &toml::Value) -> anyhow::Error {
     let runtime_fixture = RuntimeFixture::new();
     runtime_fixture
         .parse(&toml::to_string(file).unwrap())
         .unwrap()
-        .resolve(Path::new("chosen-runtime.toml"), environment)
+        .resolve(Path::new("chosen-runtime.toml"))
         .err()
         .unwrap()
         .into()
@@ -52,98 +32,14 @@ fn valid_client_json(kind: BackendKind) -> serde_json::Value {
                 "thinking": "backend",
             })
         }
-        BackendKind::Gemini => serde_json::json!({
-            "backend": "gemini",
-            "model": "test-model",
-            "thinking": "backend",
-            "max_output_tokens": "unlimited",
-        }),
-        BackendKind::OpenAi | BackendKind::DeepSeek => serde_json::json!({
-            "backend": kind.wire_id(),
-            "model": "test-model",
-            "reasoning_effort": "medium",
-            "thinking": "backend",
-            "max_output_tokens": "unlimited",
-        }),
-        BackendKind::OpenRouter => serde_json::json!({
-            "backend": "openrouter",
-            "model": "test-model",
-            "provider": "test-provider",
-            "reasoning_effort": "medium",
-            "thinking": "backend",
-            "max_output_tokens": "unlimited",
-        }),
-    }
-}
-
-#[tokio::test]
-async fn backend_specific_provider_is_decoded_only_for_openrouter() {
-    let runtime_fixture = RuntimeFixture::new();
-    use nekos::config::{BackendSettings, ClientConfig};
-    for &kind in BackendKind::VARIANTS {
-        if kind == BackendKind::OpenRouter {
-            continue;
-        }
-        let valid = valid_client_json(kind);
-        let client: ClientConfig = serde_json::from_value(valid.clone()).unwrap();
-        assert_eq!(client.into_parts().0.kind(), kind);
-        let mut with_provider = valid;
-        with_provider["provider"] = "route".into();
-        let error = serde_json::from_value::<ClientConfig>(with_provider).unwrap_err();
-        assert!(error.to_string().contains("provider"), "{error}");
-    }
-    let config = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let mut backends = config.llm_backends;
-    backends.openrouter = Some(nekos::config::OpenRouterConfig {
-        api_key: nekos::config::ApiCredential::from_environment(
-            BackendKind::OpenRouter,
-            "TEST_KEY",
-            Some("test-key".into()),
-        ),
-        api_base: "https://openrouter.example/v1".into(),
-        max_attempts: 1,
-        network: nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
-        context_warn_ratio: 0.80,
-        context_error_ratio: 0.90,
-        model_context_windows: std::collections::BTreeMap::from([("test-model".into(), 128_000)]),
-    });
-    let openrouter_source = |provider: &str| {
-        format!(
-            "backend = \"openrouter\"\nmodel = \"test-model\"\nprovider = {provider:?}\nreasoning_effort = \"none\"\nthinking = \"backend\"\nmax_output_tokens = \"unlimited\"\n"
-        )
-    };
-    let first: ClientConfig = toml::from_str(&openrouter_source("first-provider")).unwrap();
-    let second: ClientConfig = toml::from_str(&openrouter_source("second-provider")).unwrap();
-    let first = prepare_client(first, &backends).unwrap();
-    let second = prepare_client(second, &backends).unwrap();
-    assert!(
-        matches!(first.backend(), BackendSettings::OpenRouter { provider, .. } if provider == "first-provider")
-    );
-    assert!(
-        matches!(second.backend(), BackendSettings::OpenRouter { provider, .. } if provider == "second-provider")
-    );
-    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
-    assert_ne!(
-        first.build_structured(&storage).unwrap().cache_identity(),
-        second.build_structured(&storage).unwrap().cache_identity(),
-    );
-    for provider in ["", " \t "] {
-        let client: ClientConfig = toml::from_str(&openrouter_source(provider)).unwrap();
-        let error = prepare_client(client, &backends).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("OpenRouter provider must be set")
-        );
     }
 }
 
 #[test]
-fn independent_factory_checks_programmatic_settings_and_missing_credentials() {
+fn independent_factory_checks_programmatic_settings_and_disabled_backends() {
+    use nekos::config::{BackendSettings, CliSettings, CliThinking, ClientConfig};
     let runtime_fixture = RuntimeFixture::new();
-    use nekos::config::{ApiCredential, BackendSettings, ClientConfig, HttpSettings, OpenAiConfig};
-    let mut config =
-        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let config = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     let mut client = config.draft.clone();
     client.model_mut().clear();
     assert!(matches!(
@@ -151,37 +47,30 @@ fn independent_factory_checks_programmatic_settings_and_missing_credentials() {
         Err(ConfigError::InvalidConfiguration(message)) if message == "model must be set"
     ));
 
-    config.llm_backends.openai = Some(OpenAiConfig {
-        api_key: ApiCredential::from_environment(BackendKind::OpenAi, "EXPLICIT_FACTORY_KEY", None),
-        api_base: "http://unused.example/v1".into(),
-        max_attempts: 1,
-        network: nekos_inference::backends::http::NetworkSettings::new(None).unwrap(),
-        context_warn_ratio: 0.80,
-        context_error_ratio: 0.90,
-        model_context_windows: std::collections::BTreeMap::from([("test-model".into(), 128_000)]),
-    });
-    let mut client = ClientConfig::new(
-        BackendSettings::OpenAi {
-            reasoning_effort: "none".into(),
-            options: HttpSettings {
-                thinking_enabled: None,
-                max_output_tokens: Some(0),
-            },
-        },
+    let client = ClientConfig::new(
+        BackendSettings::Antigravity(CliSettings {
+            reasoning_effort: " \t ".into(),
+            thinking: CliThinking::Backend,
+        }),
         "test-model".into(),
     );
     assert!(matches!(
-        prepare_client(client.clone(), &config.llm_backends),
-        Err(ConfigError::Inference(
-            nekos_inference::Error::InvalidCallOptions(_)
-        ))
+        prepare_client(client, &config.llm_backends),
+        Err(ConfigError::InvalidConfiguration(message)) if message == "reasoning_effort must be set"
     ));
-    let BackendSettings::OpenAi { options, .. } = client.backend_mut() else {
-        unreachable!()
-    };
-    options.max_output_tokens = None;
-    let error = prepare_client(client, &config.llm_backends).unwrap_err();
-    assert!(format!("{error:?}").contains("EXPLICIT_FACTORY_KEY"));
+
+    let disabled_client = ClientConfig::new(
+        BackendSettings::ClaudeCode(CliSettings {
+            reasoning_effort: "low".into(),
+            thinking: CliThinking::Backend,
+        }),
+        "test-model".into(),
+    );
+    assert!(matches!(
+        prepare_client(disabled_client, &config.llm_backends),
+        Err(ConfigError::InvalidConfiguration(message))
+            if message.contains("claude-code") && message.contains("disabled")
+    ));
 }
 
 #[test]
@@ -346,75 +235,9 @@ fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
 }
 
 #[test]
-fn missing_credentials_report_actual_environment_names_and_function_bindings() {
-    for kind in BackendKind::VARIANTS.iter().copied().filter(|backend| {
-        matches!(
-            backend,
-            BackendKind::Gemini
-                | BackendKind::OpenAi
-                | BackendKind::OpenRouter
-                | BackendKind::DeepSeek
-        )
-    }) {
-        let backend = kind.backends_table_key();
-        let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
-        let mut settings = enabled_gemini();
-        if backend != "gemini" {
-            // HTTP backends now all declare proxy and TLS explicitly.
-            settings.as_table_mut().unwrap().remove("bind_address");
-        }
-        settings["api_key_env"] = toml::Value::String("MY_CUSTOM_TOKEN".into());
-        file["llm_backends"][backend] = settings;
-        let mut draft = valid_client_json(kind);
-        draft["model"] = file["draft"]["model"].as_str().unwrap().into();
-        file["draft"] = toml::Value::try_from(draft).unwrap();
-        let error = resolve_diagnostic(&file, |name| {
-            assert_eq!(name, "MY_CUSTOM_TOKEN");
-            None
-        });
-        let rendered = format!("{error:#}");
-        assert!(rendered.contains("chosen-runtime.toml"));
-        assert!(rendered.contains(&format!("llm_backends.{backend}.api_key_env")));
-        assert!(rendered.contains("MY_CUSTOM_TOKEN"));
-        assert!(rendered.contains("configuration field draft"));
-        assert!(error.chain().any(|cause| matches!(cause.downcast_ref::<ConfigError>(), Some(ConfigError::MissingCredential(missing)) if missing.backend == kind)), "{error:?}");
-    }
-}
-
-#[test]
-fn unused_backend_defers_credential_failure_with_its_actual_environment_name() {
+fn validation_errors_keep_fields_and_typed_causes() {
     let runtime_fixture = RuntimeFixture::new();
     let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
-    let mut settings = enabled_gemini();
-    settings["api_key_env"] = toml::Value::String("OPTIONAL_EXPERIMENT_TOKEN".into());
-    file["llm_backends"]["gemini"] = settings;
-    let config = runtime_fixture
-        .parse(&toml::to_string(&file).unwrap())
-        .unwrap()
-        .resolve(Path::new("chosen-runtime.toml"), |_| None)
-        .unwrap();
-    // Experiments can select a backend that no active production function uses.
-    let error = anyhow::Error::new(
-        config
-            .llm_backends()
-            .gemini
-            .as_ref()
-            .unwrap()
-            .api_key
-            .value()
-            .err()
-            .unwrap(),
-    );
-    let rendered = format!("{error:#}");
-    assert!(rendered.contains("llm_backends.gemini.api_key_env"));
-    assert!(rendered.contains("OPTIONAL_EXPERIMENT_TOKEN"));
-}
-
-#[test]
-fn validation_errors_keep_fields_and_typed_causes_without_credential_values() {
-    let runtime_fixture = RuntimeFixture::new();
-    let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
-    file["llm_backends"]["gemini"] = enabled_gemini();
 
     let mut invalid_schema = file.clone();
     invalid_schema["draft"]
@@ -431,7 +254,7 @@ fn validation_errors_keep_fields_and_typed_causes_without_credential_values() {
     assert!(parse_rendered.contains("max_output_tokens"));
 
     file["draft"]["reasoning_effort"] = toml::Value::String(" \t ".into());
-    let error = resolve_diagnostic(&file, |_| Some("private-credential-value".into()));
+    let error = resolve_diagnostic(&file);
     let rendered = format!("{error:#}");
     assert!(rendered.contains("chosen-runtime.toml"));
     assert!(rendered.contains("configuration field draft"));
@@ -439,27 +262,22 @@ fn validation_errors_keep_fields_and_typed_causes_without_credential_values() {
         cause.downcast_ref::<ConfigError>(),
         Some(ConfigError::InvalidConfiguration(msg)) if msg == "reasoning_effort must be set"
     )));
-    assert!(!rendered.contains("private-credential-value"));
-    assert!(!format!("{error:?}").contains("private-credential-value"));
 
     file["draft"]["reasoning_effort"] = toml::Value::String("low".into());
     let mut disabled = toml::map::Map::new();
     disabled.insert("enabled".into(), toml::Value::Boolean(false));
     file["llm_backends"]["codex_app_server"] = toml::Value::Table(disabled);
-    let error = resolve_diagnostic(&file, |_| None);
+    let error = resolve_diagnostic(&file);
     let rendered = format!("{error:#}");
     assert!(rendered.contains("configuration field planning."));
     assert!(rendered.contains("codex-app-server is disabled"));
 }
 
 #[test]
-fn invalid_logging_is_located_before_credentials_are_read() {
+fn invalid_logging_is_located_at_the_runtime_file_boundary() {
     let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     file["logging"]["filter"] = toml::Value::String("nekos=invalid-log-level".into());
-    file["llm_backends"]["gemini"] = enabled_gemini();
-    let error = resolve_diagnostic(&file, |_| {
-        panic!("invalid logging must fail before credential reads")
-    });
+    let error = resolve_diagnostic(&file);
     let rendered = format!("{error:#}");
     assert!(rendered.contains("chosen-runtime.toml"));
     assert!(rendered.contains("logging.filter"));
@@ -507,37 +325,14 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
             "{backend}"
         );
     }
-    let mut enabled = file.clone();
-    enabled["llm_backends"]["gemini"] = enabled_gemini();
-    for field in [
-        "api_key_env",
-        "api_base",
-        "proxy",
-        "bind_address",
-        "max_attempts",
-        "context_warn_ratio",
-        "context_error_ratio",
-        "model_context_windows",
-    ] {
-        let mut missing = enabled.clone();
-        missing["llm_backends"]["gemini"]
-            .as_table_mut()
-            .unwrap()
-            .remove(field);
-        assert!(
-            runtime_fixture
-                .parse(&toml::to_string(&missing).unwrap())
-                .is_err(),
-            "{field}"
-        );
-    }
-    enabled["llm_backends"]["gemini"]["enabled"] = toml::Value::Boolean(false);
+    let mut disabled_with_fields = file.clone();
+    disabled_with_fields["llm_backends"]["antigravity"]["enabled"] = toml::Value::Boolean(false);
     assert!(
         runtime_fixture
-            .parse(&toml::to_string(&enabled).unwrap())
+            .parse(&toml::to_string(&disabled_with_fields).unwrap())
             .is_err()
     );
-    let mut crossed = file;
+    let mut crossed = file.clone();
     crossed["llm_backends"]["antigravity"]
         .as_table_mut()
         .unwrap()
@@ -547,21 +342,31 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
             .parse(&toml::to_string(&crossed).unwrap())
             .is_err()
     );
+    for removed in ["gemini", "openai", "openrouter", "deepseek"] {
+        let mut with_removed = file.clone();
+        with_removed["llm_backends"]
+            .as_table_mut()
+            .unwrap()
+            .insert(removed.into(), toml::from_str("enabled = false").unwrap());
+        assert!(
+            runtime_fixture
+                .parse(&toml::to_string(&with_removed).unwrap())
+                .is_err(),
+            "removed backend {removed} must be rejected under [llm_backends]"
+        );
+    }
 }
 
 #[test]
-fn disabled_backends_skip_credentials_and_fail_when_selected() {
+fn disabled_backends_fail_when_selected() {
     let runtime_fixture = RuntimeFixture::new();
     let mut config: crate::common::StartupFixture = runtime_fixture
         .parse(include_str!("../runtime.toml"))
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |name| {
-            panic!("unexpected credential read {name}")
-        })
+        .resolve(Path::new("runtime.toml"))
         .unwrap()
         .into();
-    assert!(config.llm_backends.gemini.is_none());
-    assert!(config.llm_backends.openai.is_none());
+    assert!(config.llm_backends.claude_code.is_none());
     config.llm_backends.antigravity = None;
     config.llm_backends.codex_app_server = None;
     for &backend in BackendKind::VARIANTS {
@@ -577,49 +382,6 @@ fn disabled_backends_skip_credentials_and_fail_when_selected() {
             .into_unchecked()
             .and_then(nekos::config::StartupConfig::check)
             .is_err()
-    );
-}
-
-#[test]
-fn http_backends_resolve_independent_connections_retries_and_credential_sources() {
-    let runtime_fixture = RuntimeFixture::new();
-    let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
-    file["llm_backends"]["gemini"] = enabled_gemini();
-    for (backend, attempts) in [("openai", 2), ("openrouter", 4), ("deepseek", 5)] {
-        file["llm_backends"][backend] = toml::from_str(&format!(
-            "enabled = true\napi_key_env = \"{backend}_KEY\"\napi_base = \"https://{backend}.example/v1\"\nmax_attempts = {attempts}\nproxy = \"none\"\ncontext_warn_ratio = 0.80\ncontext_error_ratio = 0.90\nmodel_context_windows = {{ \"model\" = 128000 }}\n"
-        )).unwrap();
-    }
-    let mut read = Vec::new();
-    let config = runtime_fixture
-        .parse(&toml::to_string(&file).unwrap())
-        .unwrap()
-        .resolve(Path::new("runtime.toml"), |name| {
-            read.push(name.to_owned());
-            Some(format!("secret-{name}"))
-        })
-        .unwrap();
-    assert_eq!(
-        read,
-        [
-            "GEMINI_API_KEY",
-            "openai_KEY",
-            "openrouter_KEY",
-            "deepseek_KEY"
-        ]
-    );
-    let backends = config.llm_backends();
-    assert_eq!(backends.gemini.as_ref().unwrap().max_attempts, 3);
-    assert_eq!(backends.openai.as_ref().unwrap().max_attempts, 2);
-    assert_eq!(backends.openrouter.as_ref().unwrap().max_attempts, 4);
-    assert_eq!(backends.deepseek.as_ref().unwrap().max_attempts, 5);
-    assert_eq!(
-        backends.deepseek.as_ref().unwrap().api_base,
-        "https://deepseek.example/v1"
-    );
-    assert_eq!(
-        backends.openai.as_ref().unwrap().api_key.value().unwrap(),
-        "secret-openai_KEY"
     );
 }
 
@@ -666,15 +428,15 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 
     assert!(
         runtime_fixture
-            .parse(&source.replacen("version = 15", "version = 14", 1))
+            .parse(&source.replacen("version = 16", "version = 15", 1))
             .unwrap()
-            .resolve(Path::new("runtime.toml"), |_| None)
+            .resolve(Path::new("runtime.toml"))
             .is_err()
     );
     let config = runtime_fixture
         .parse(source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None)
+        .resolve(Path::new("runtime.toml"))
         .unwrap();
     assert_eq!(config.logging().filter.to_string(), "nekos=warn");
     assert_eq!(
@@ -684,7 +446,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 }
 
 #[test]
-fn complete_configuration_is_required_and_credentials_are_not_defaults() {
+fn complete_configuration_is_required_and_removed_http_backends_are_rejected() {
     let runtime_fixture = RuntimeFixture::new();
     let source = include_str!("../runtime.toml").replace("\r\n", "\n");
     let without_model = source.replacen("model = \"gemini-4-neon-low\"\n", "", 1);
@@ -698,27 +460,23 @@ fn complete_configuration_is_required_and_credentials_are_not_defaults() {
     let c = runtime_fixture
         .parse(&source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None)
+        .resolve(Path::new("runtime.toml"))
         .unwrap();
     assert_eq!(
         c.draft().backend().kind(),
         nekos::config::BackendKind::Antigravity
     );
-    let mut gemini: toml::Value = toml::from_str(&source).unwrap();
-    gemini["llm_backends"]["gemini"] = enabled_gemini();
-    let draft = gemini["draft"].as_table_mut().unwrap();
-    draft.insert("backend".into(), toml::Value::String("gemini".into()));
-    draft.remove("reasoning_effort");
-    draft.insert(
-        "max_output_tokens".into(),
-        toml::Value::String("unlimited".into()),
-    );
-    let failure = runtime_fixture
-        .parse(&toml::to_string(&gemini).unwrap())
-        .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None);
-    let diagnostic = anyhow::Error::new(failure.err().unwrap());
-    assert!(format!("{diagnostic:#}").contains("GEMINI_API_KEY"));
+    for removed in ["gemini", "openai", "openrouter", "deepseek"] {
+        let mut with_removed: toml::Value = toml::from_str(&source).unwrap();
+        let draft = with_removed["draft"].as_table_mut().unwrap();
+        draft.insert("backend".into(), toml::Value::String(removed.into()));
+        assert!(
+            runtime_fixture
+                .parse(&toml::to_string(&with_removed).unwrap())
+                .is_err(),
+            "removed client backend {removed} must be rejected"
+        );
+    }
 }
 #[test]
 fn function_models_are_independent_and_missing_bindings_never_inherit() {
@@ -735,7 +493,7 @@ fn function_models_are_independent_and_missing_bindings_never_inherit() {
     let mut c: crate::common::StartupFixture = runtime_fixture
         .parse(&source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None)
+        .resolve(Path::new("runtime.toml"))
         .unwrap()
         .into();
     assert_eq!(
@@ -869,16 +627,16 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
 }
 
 #[test]
-fn disabled_expression_task_does_not_require_its_provider_credentials() {
+fn disabled_expression_task_does_not_require_its_backend_to_be_enabled() {
     let runtime_fixture = RuntimeFixture::new();
     let mut data = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
     *data
         .expression_tasks
         .get_mut("argon_expression")
         .unwrap()
-        .backend_mut() = nekos::config::BackendSettings::Gemini(nekos::config::HttpSettings {
-        thinking_enabled: None,
-        max_output_tokens: None,
+        .backend_mut() = nekos::config::BackendSettings::ClaudeCode(nekos::config::CliSettings {
+        reasoning_effort: "low".into(),
+        thinking: nekos::config::CliThinking::Backend,
     });
     let mut task = data.review.expression_tasks.remove(0).into_unchecked();
     task.enabled = false;
@@ -893,7 +651,7 @@ fn disabled_expression_task_does_not_require_its_provider_credentials() {
         config.expression_tasks()["argon_expression"]
             .backend()
             .kind(),
-        BackendKind::Gemini
+        BackendKind::ClaudeCode
     );
 }
 
@@ -1002,7 +760,7 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
     let mut changed: crate::common::StartupFixture = runtime_fixture
         .parse(&source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None)
+        .resolve(Path::new("runtime.toml"))
         .unwrap()
         .into();
     let codex = changed.llm_backends.codex_app_server.as_mut().unwrap();
@@ -1196,7 +954,7 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
     let config = runtime_fixture
         .parse(&toml::to_string(&runtime).unwrap())
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None)
+        .resolve(Path::new("runtime.toml"))
         .unwrap();
     assert_eq!(config.writer().instructions, "draft instructions");
     assert_eq!(
@@ -1704,53 +1462,14 @@ fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
                 disabled["thinking"] = "disabled".into();
                 assert!(serde_json::from_value::<ClientConfig>(disabled).is_err());
 
+                let mut with_provider = valid.clone();
+                with_provider["provider"] = "route".into();
+                assert!(serde_json::from_value::<ClientConfig>(with_provider).is_err());
+
                 for tokens in [serde_json::json!(128), serde_json::json!("unlimited")] {
                     let mut with_tokens = valid.clone();
                     with_tokens["max_output_tokens"] = tokens;
                     assert!(serde_json::from_value::<ClientConfig>(with_tokens).is_err());
-                }
-            }
-            BackendKind::Gemini
-            | BackendKind::OpenAi
-            | BackendKind::DeepSeek
-            | BackendKind::OpenRouter => {
-                for (thinking, expected) in [
-                    ("backend", None),
-                    ("enabled", Some(true)),
-                    ("disabled", Some(false)),
-                ] {
-                    let mut http = valid.clone();
-                    http["thinking"] = thinking.into();
-                    let client: ClientConfig = serde_json::from_value(http).unwrap();
-                    assert_eq!(client.backend().call_options().thinking_enabled, expected);
-                }
-
-                let mut bounded = valid.clone();
-                bounded["max_output_tokens"] = 2048.into();
-                let client: ClientConfig = serde_json::from_value(bounded).unwrap();
-                assert_eq!(
-                    client.backend().call_options().max_output_tokens,
-                    Some(2048)
-                );
-
-                for bad_tokens in [
-                    serde_json::json!(0),
-                    serde_json::json!(-1),
-                    serde_json::json!("0"),
-                    serde_json::json!("none"),
-                ] {
-                    let mut invalid = valid.clone();
-                    invalid["max_output_tokens"] = bad_tokens.clone();
-                    assert!(
-                        serde_json::from_value::<ClientConfig>(invalid).is_err(),
-                        "{kind:?} must reject max_output_tokens={bad_tokens}"
-                    );
-                }
-
-                if kind == BackendKind::Gemini {
-                    let mut with_effort = valid.clone();
-                    with_effort["reasoning_effort"] = "none".into();
-                    assert!(serde_json::from_value::<ClientConfig>(with_effort).is_err());
                 }
             }
         }
@@ -1768,7 +1487,7 @@ fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
 }
 
 #[test]
-fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_proxies() {
+fn backend_settings_reject_blank_binaries_and_zero_timeouts() {
     let runtime_fixture = RuntimeFixture::new();
     let base: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
 
@@ -1800,7 +1519,7 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
             let failure = runtime_fixture
                 .parse(&toml::to_string(&file).unwrap())
                 .unwrap()
-                .resolve(Path::new("runtime.toml"), |_| None)
+                .resolve(Path::new("runtime.toml"))
                 .err()
                 .expect("blank CLI binary must be rejected");
             let diagnostic = format!("{:#}", anyhow::Error::new(failure));
@@ -1840,7 +1559,7 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
         let failure = runtime_fixture
             .parse(&toml::to_string(&zero).unwrap())
             .unwrap()
-            .resolve(Path::new("runtime.toml"), |_| None)
+            .resolve(Path::new("runtime.toml"))
             .err()
             .expect("zero CLI timeout must be rejected");
         let diagnostic = format!("{:#}", anyhow::Error::new(failure));
@@ -1858,57 +1577,6 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
                 .parse(&toml::to_string(&missing).unwrap())
                 .is_err(),
             "{backend}.{field} must be required"
-        );
-    }
-
-    for http in ["gemini", "openai", "openrouter", "deepseek"] {
-        let mut enabled = if http == "gemini" {
-            enabled_gemini()
-        } else {
-            toml::from_str(&format!(
-                "enabled = true\napi_key_env = \"{http}_KEY\"\napi_base = \"https://{http}.example/v1\"\nmax_attempts = 1\nproxy = \"none\"\ncontext_warn_ratio = 0.80\ncontext_error_ratio = 0.90\nmodel_context_windows = {{ \"model\" = 128000 }}\n"
-            ))
-            .unwrap()
-        };
-
-        enabled["max_attempts"] = 0.into();
-        let mut zero_attempts = base.clone();
-        zero_attempts["llm_backends"][http] = enabled.clone();
-        assert!(
-            runtime_fixture
-                .parse(&toml::to_string(&zero_attempts).unwrap())
-                .unwrap()
-                .resolve(Path::new("runtime.toml"), |_| Some("secret".into()))
-                .is_err(),
-            "{http} must reject max_attempts = 0"
-        );
-
-        enabled["max_attempts"] = 1.into();
-        enabled["api_base"] = " \t ".into();
-        let mut blank_base = base.clone();
-        blank_base["llm_backends"][http] = enabled;
-        assert!(
-            runtime_fixture
-                .parse(&toml::to_string(&blank_base).unwrap())
-                .unwrap()
-                .resolve(Path::new("runtime.toml"), |_| Some("secret".into()))
-                .is_err(),
-            "{http} must reject blank api_base"
-        );
-    }
-
-    for bad_proxy in ["", " \t ", "://invalid-proxy"] {
-        let mut file = base.clone();
-        let mut gemini = enabled_gemini();
-        gemini["proxy"] = bad_proxy.into();
-        file["llm_backends"]["gemini"] = gemini;
-        assert!(
-            runtime_fixture
-                .parse(&toml::to_string(&file).unwrap())
-                .unwrap()
-                .resolve(Path::new("runtime.toml"), |_| Some("secret".into()))
-                .is_err(),
-            "gemini must reject proxy={bad_proxy:?}"
         );
     }
 }
@@ -1987,7 +1655,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
     let runtime = runtime_fixture
         .parse(runtime_source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None)
+        .resolve(Path::new("runtime.toml"))
         .unwrap();
     assert!(
         runtime
@@ -2005,11 +1673,11 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 15", "version = 14", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 16", "version = 15", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
-            .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
+            .and_then(|file| file.resolve(Path::new("runtime.toml")))
             .is_err()
     );
     let obsolete_planning = planning_source.replacen("version = 14", "version = 13", 1);
@@ -2096,7 +1764,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
     assert!(
         runtime_fixture
             .parse(&disabled_reactive_runtime)
-            .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
+            .and_then(|file| file.resolve(Path::new("runtime.toml")))
             .is_err()
     );
 }
@@ -2110,7 +1778,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
     let runtime = runtime_fixture
         .parse(runtime_source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None)
+        .resolve(Path::new("runtime.toml"))
         .unwrap();
     assert!(
         runtime
@@ -2123,11 +1791,11 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .contains_key(&PlanningTask::EnvironmentDesign)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 15", "version = 14", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 16", "version = 15", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
-            .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
+            .and_then(|file| file.resolve(Path::new("runtime.toml")))
             .is_err()
     );
     let obsolete_planning = planning_source.replacen("version = 14", "version = 13", 1);
@@ -2205,24 +1873,6 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
         )
         .is_ok()
     );
-}
-
-#[test]
-fn invalid_runtime_diagnostics_do_not_retain_proxy_credentials() {
-    let runtime_fixture = RuntimeFixture::new();
-    let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
-    file["llm_backends"]["gemini"] = enabled_gemini();
-    file["llm_backends"]["gemini"]["proxy"] =
-        "http://user:private-proxy-password@localhost:8080".into();
-    file["llm_backends"]["gemini"]
-        .as_table_mut()
-        .unwrap()
-        .remove("bind_address");
-    let error = runtime_fixture
-        .parse(&toml::to_string(&file).unwrap())
-        .err()
-        .unwrap();
-    assert!(!format!("{error:?} {error}").contains("private-proxy-password"));
 }
 
 #[test]
@@ -2347,7 +1997,7 @@ fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_c
             .parse(&toml::to_string(&file).unwrap())
             .unwrap();
         assert!(
-            parsed.resolve(Path::new("runtime.toml"), |_| None).is_err(),
+            parsed.resolve(Path::new("runtime.toml")).is_err(),
             "ratios warn={warn}, error={err} must be rejected"
         );
     }
@@ -2369,7 +2019,7 @@ fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_c
             .parse(&toml::to_string(&file).unwrap())
             .unwrap();
         assert!(
-            parsed.resolve(Path::new("runtime.toml"), |_| None).is_err(),
+            parsed.resolve(Path::new("runtime.toml")).is_err(),
             "bad model_context_windows {bad_windows:?} must be rejected"
         );
     }
@@ -2385,7 +2035,7 @@ fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_c
             .parse(&toml::to_string(&file).unwrap())
             .unwrap();
         let err = parsed
-            .resolve(Path::new("runtime.toml"), |_| None)
+            .resolve(Path::new("runtime.toml"))
             .err()
             .expect("missing active model window must fail");
         let diagnostic = format!("{:#}", anyhow::Error::new(err));

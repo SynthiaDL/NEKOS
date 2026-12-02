@@ -42,7 +42,6 @@ nekos-storage-schema = { path = "storage-schema" }
 nekos-test-fakes = { path = "test-fakes" }
 jsonschema = { version = "0.58", default-features = false }
 tokio-rusqlite = { version = "0.7", features = ["bundled"] }
-dotenvy = "0.15"
 nekos-storage-migrate = { path = "storage-migrate" }
 nekos-tools = { path = "tools" }
 tempfile = "3"

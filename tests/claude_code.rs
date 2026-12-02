@@ -235,20 +235,10 @@ async fn structured_components_isolate_processes_and_support_overrides() {
         let output = client.complete(request.clone()).await.unwrap();
         assert_eq!(output.value["greeting"], "hello");
         assert_eq!(output.usage.input_tokens, 150); // not cumulative modelUsage
-        for options in [
-            CallOptions {
-                max_output_tokens: Some(10),
-                ..Default::default()
-            },
-            CallOptions {
-                cache_key: Some("key".into()),
-                ..Default::default()
-            },
-            CallOptions {
-                thinking_enabled: Some(false),
-                ..Default::default()
-            },
-        ] {
+        for options in [CallOptions {
+            thinking_enabled: Some(false),
+            ..Default::default()
+        }] {
             let mut bad = request.clone();
             bad.options = options;
             assert!(matches!(

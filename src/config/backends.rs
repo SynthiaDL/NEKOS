@@ -1,19 +1,14 @@
 //! Independent connection settings for each LLM backend.
-use super::{ApiCredential, BackendKind, Error, Result};
-use nekos_inference::{ContextLimitPolicy, backends::http::NetworkSettings};
+use super::{BackendKind, Error, Result};
+use nekos_inference::ContextLimitPolicy;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::net::IpAddr;
 
 #[derive(Clone)]
 pub struct LlmBackendsConfig {
     pub claude_code: Option<ClaudeCodeConfig>,
     pub antigravity: Option<AntigravityConfig>,
     pub codex_app_server: Option<CodexAppServerConfig>,
-    pub gemini: Option<GeminiConfig>,
-    pub openai: Option<OpenAiConfig>,
-    pub openrouter: Option<OpenRouterConfig>,
-    pub deepseek: Option<DeepSeekConfig>,
 }
 
 impl LlmBackendsConfig {
@@ -46,38 +41,6 @@ impl LlmBackendsConfig {
             }
             BackendKind::CodexAppServer => {
                 let c = require_backend(self.codex_app_server.as_ref(), backend.wire_id())?;
-                (
-                    c.context_warn_ratio,
-                    c.context_error_ratio,
-                    &c.model_context_windows,
-                )
-            }
-            BackendKind::Gemini => {
-                let c = require_backend(self.gemini.as_ref(), backend.wire_id())?;
-                (
-                    c.context_warn_ratio,
-                    c.context_error_ratio,
-                    &c.model_context_windows,
-                )
-            }
-            BackendKind::OpenAi => {
-                let c = require_backend(self.openai.as_ref(), backend.wire_id())?;
-                (
-                    c.context_warn_ratio,
-                    c.context_error_ratio,
-                    &c.model_context_windows,
-                )
-            }
-            BackendKind::OpenRouter => {
-                let c = require_backend(self.openrouter.as_ref(), backend.wire_id())?;
-                (
-                    c.context_warn_ratio,
-                    c.context_error_ratio,
-                    &c.model_context_windows,
-                )
-            }
-            BackendKind::DeepSeek => {
-                let c = require_backend(self.deepseek.as_ref(), backend.wire_id())?;
                 (
                     c.context_warn_ratio,
                     c.context_error_ratio,
@@ -133,35 +96,6 @@ pub struct CodexAppServerConfig {
     pub model_context_windows: BTreeMap<String, u64>,
 }
 
-/// Credentials are excluded from Debug and serialized diagnostics.
-#[derive(Clone)]
-pub struct GeminiConfig {
-    pub network: NetworkSettings,
-    pub api_key: ApiCredential,
-    pub api_base: String,
-    pub max_attempts: u32,
-    pub bind_address: Option<IpAddr>,
-    pub context_warn_ratio: f64,
-    pub context_error_ratio: f64,
-    pub model_context_windows: BTreeMap<String, u64>,
-}
-
-/// Credentials are excluded from Debug and serialized diagnostics.
-#[derive(Clone)]
-pub struct StandardHttpConfig {
-    pub network: NetworkSettings,
-    pub api_key: ApiCredential,
-    pub api_base: String,
-    pub max_attempts: u32,
-    pub context_warn_ratio: f64,
-    pub context_error_ratio: f64,
-    pub model_context_windows: BTreeMap<String, u64>,
-}
-
-pub type OpenAiConfig = StandardHttpConfig;
-pub type OpenRouterConfig = StandardHttpConfig;
-pub type DeepSeekConfig = StandardHttpConfig;
-
 /// File sections are required even when explicitly disabled.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -169,10 +103,6 @@ pub(super) struct LlmBackendsFile {
     pub claude_code: BackendFile<ClaudeCodeConfig>,
     pub antigravity: BackendFile<AntigravityConfig>,
     pub codex_app_server: BackendFile<CodexAppServerConfig>,
-    pub gemini: BackendFile<GeminiFile>,
-    pub openai: BackendFile<HttpBackendFile>,
-    pub openrouter: BackendFile<HttpBackendFile>,
-    pub deepseek: BackendFile<HttpBackendFile>,
 }
 
 pub(super) struct BackendFile<T>(pub Option<T>);
@@ -197,31 +127,6 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for BackendFile<T> {
             )),
         }
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct HttpBackendFile {
-    pub proxy: String,
-    pub api_key_env: String,
-    pub api_base: String,
-    pub max_attempts: u32,
-    pub context_warn_ratio: f64,
-    pub context_error_ratio: f64,
-    pub model_context_windows: BTreeMap<String, u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct GeminiFile {
-    pub api_key_env: String,
-    pub api_base: String,
-    pub max_attempts: u32,
-    pub proxy: String,
-    pub bind_address: String,
-    pub context_warn_ratio: f64,
-    pub context_error_ratio: f64,
-    pub model_context_windows: BTreeMap<String, u64>,
 }
 
 pub(super) fn require_backend<'a, T>(config: Option<&'a T>, name: &str) -> Result<&'a T> {
@@ -284,82 +189,8 @@ fn check_context_settings(
     Ok(())
 }
 
-fn check_http(backend: BackendKind, api_base: &str, max_attempts: u32) -> Result<()> {
-    let table = backend.backends_table_key();
-    check_non_blank(&format!("llm_backends.{table}.api_base"), api_base)?;
-    if max_attempts == 0 {
-        return Err(
-            Error::InvalidConfiguration("max_attempts must be at least 1".into())
-                .at_field(format!("llm_backends.{table}.max_attempts")),
-        );
-    }
-    Ok(())
-}
-
-fn resolve_gemini(
-    config: GeminiFile,
-    key: &mut impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
-) -> Result<GeminiConfig> {
-    check_http(BackendKind::Gemini, &config.api_base, config.max_attempts)?;
-    check_context_settings(
-        BackendKind::Gemini.backends_table_key(),
-        config.context_warn_ratio,
-        config.context_error_ratio,
-        &config.model_context_windows,
-    )?;
-    let network =
-        resolve_network(&config.proxy).map_err(|e| e.at_field("llm_backends.gemini.network"))?;
-    let bind_address = if config.bind_address == "none" {
-        None
-    } else {
-        Some(config.bind_address.parse().map_err(|_| {
-            Error::InvalidConfiguration("invalid IP address".into())
-                .at_field("llm_backends.gemini.bind_address")
-        })?)
-    };
-    Ok(GeminiConfig {
-        api_key: key(BackendKind::Gemini, &config.api_key_env)?,
-        api_base: config.api_base,
-        max_attempts: config.max_attempts,
-        network,
-        bind_address,
-        context_warn_ratio: config.context_warn_ratio,
-        context_error_ratio: config.context_error_ratio,
-        model_context_windows: config.model_context_windows,
-    })
-}
-
-fn resolve_standard_http(
-    backend: BackendKind,
-    config: HttpBackendFile,
-    key: &mut impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
-) -> Result<StandardHttpConfig> {
-    let table = backend.backends_table_key();
-    check_http(backend, &config.api_base, config.max_attempts)?;
-    check_context_settings(
-        table,
-        config.context_warn_ratio,
-        config.context_error_ratio,
-        &config.model_context_windows,
-    )?;
-    Ok(StandardHttpConfig {
-        network: resolve_network(&config.proxy)
-            .map_err(|e| e.at_field(format!("llm_backends.{table}.network")))?,
-        api_key: key(backend, &config.api_key_env)?,
-        api_base: config.api_base,
-        max_attempts: config.max_attempts,
-        context_warn_ratio: config.context_warn_ratio,
-        context_error_ratio: config.context_error_ratio,
-        model_context_windows: config.model_context_windows,
-    })
-}
-
 impl LlmBackendsFile {
-    pub(super) fn resolve(
-        mut self,
-        base: &std::path::Path,
-        mut key: impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
-    ) -> Result<LlmBackendsConfig> {
+    pub(super) fn resolve(mut self, base: &std::path::Path) -> Result<LlmBackendsConfig> {
         for (backend, environment) in [
             self.claude_code
                 .0
@@ -446,30 +277,6 @@ impl LlmBackendsFile {
             claude_code: self.claude_code.0,
             antigravity: self.antigravity.0,
             codex_app_server: self.codex_app_server.0,
-            gemini: self
-                .gemini
-                .0
-                .map(|config| resolve_gemini(config, &mut key))
-                .transpose()?,
-            openai: self
-                .openai
-                .0
-                .map(|config| resolve_standard_http(BackendKind::OpenAi, config, &mut key))
-                .transpose()?,
-            openrouter: self
-                .openrouter
-                .0
-                .map(|config| resolve_standard_http(BackendKind::OpenRouter, config, &mut key))
-                .transpose()?,
-            deepseek: self
-                .deepseek
-                .0
-                .map(|config| resolve_standard_http(BackendKind::DeepSeek, config, &mut key))
-                .transpose()?,
         })
     }
-}
-
-fn resolve_network(proxy: &str) -> Result<NetworkSettings> {
-    Ok(NetworkSettings::new((proxy != "none").then_some(proxy))?)
 }

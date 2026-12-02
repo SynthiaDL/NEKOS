@@ -1,32 +1,5 @@
-//! Owned inference lanes and explicit prefix-cache coordination.
-use std::{
-    collections::HashMap,
-    sync::{Arc, Weak},
-};
-use tokio::sync::Mutex;
-
-/// Serialize explicit prefix-cache creation and renewal for one cache key.
-#[derive(Default)]
-pub(crate) struct PrefixCacheLocks(Mutex<PrefixCacheLockMap>);
-type PrefixCacheLockMap = HashMap<(String, String), Weak<Mutex<()>>>;
-
-impl PrefixCacheLocks {
-    pub(crate) async fn get(&self, session_id: &str, conversation_key: &str) -> Arc<Mutex<()>> {
-        let mut locks = self.0.lock().await;
-        // The registry does not own idle lanes. Serialize upgrade/replacement so
-        // all live owners and waiters for a key still share exactly one mutex.
-        locks.retain(|_, lock| lock.strong_count() > 0);
-        let entry = locks
-            .entry((session_id.into(), conversation_key.into()))
-            .or_default();
-        if let Some(lock) = entry.upgrade() {
-            return lock;
-        }
-        let lock = Arc::new(Mutex::new(()));
-        *entry = Arc::downgrade(&lock);
-        lock
-    }
-}
+//! Owned inference lanes.
+use std::{collections::HashMap, sync::Arc};
 
 /// Explicit ownership shared by one foreground and its inference tasks.
 #[derive(Clone)]
@@ -240,33 +213,5 @@ impl Drop for ConversationLease {
         if let Some(grant) = self.grant.take() {
             let _ = grant.returned.send(grant.cached);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::PrefixCacheLocks;
-    use std::sync::Arc;
-
-    #[tokio::test]
-    async fn live_lanes_share_a_lock_and_retired_keys_are_reclaimed() {
-        let locks = PrefixCacheLocks::default();
-        let first = locks.get("session", "lane").await;
-        let guard = Arc::clone(&first).lock_owned().await;
-        let weak = Arc::downgrade(&first);
-        drop(first);
-        let second = locks.get("session", "lane").await;
-        assert!(Arc::ptr_eq(&second, &weak.upgrade().unwrap()));
-        assert!(second.try_lock().is_err());
-        drop(guard);
-        assert!(second.try_lock().is_ok());
-        drop(second);
-        assert!(weak.upgrade().is_none());
-        for index in 0..100 {
-            drop(locks.get("session", &index.to_string()).await);
-        }
-        let active = locks.get("session", "active").await;
-        assert_eq!(locks.0.lock().await.len(), 1);
-        assert!(Arc::ptr_eq(&active, &locks.get("session", "active").await));
     }
 }

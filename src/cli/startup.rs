@@ -52,7 +52,7 @@ mod tests {
         let config = runtime_fixture
             .parse(&toml::to_string(&file).unwrap())
             .unwrap()
-            .resolve(std::path::Path::new("runtime.toml"), |_| None)
+            .resolve(std::path::Path::new("runtime.toml"))
             .unwrap();
         let error = super::run(config, std::path::Path::new("runtime.toml"))
             .await

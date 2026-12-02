@@ -6,8 +6,8 @@ use nekos_contracts::{
     persistence::{Boundary, CommitBatch, CommitReceipt, CommitStore, Document},
 };
 use nekos_inference::{
-    Backend, BackendFuture, BackendResponse, CacheStrategy, HistoryEntry, ImplicitPrefixTransport,
-    InferenceClient, LogicalContext,
+    Backend, BackendFuture, BackendResponse, CacheStrategy, HistoryEntry, InferenceClient,
+    LogicalContext, SessionEvents, SessionSyncInput, SingleSessionTransport,
     types::{
         CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredClient, StructuredRequest,
         execute_typed,
@@ -27,13 +27,14 @@ struct NewAuditResult {
     evidence: Vec<String>,
 }
 struct ProbeBackend;
-impl ImplicitPrefixTransport for ProbeBackend {
-    fn generate_with_prefix<'a>(
+impl SingleSessionTransport for ProbeBackend {
+    fn generate_session<'a>(
         &'a self,
         _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _context: &'a LogicalContext,
-        _active_entries: &'a [HistoryEntry],
-        _prompt_cache_key: Option<&'a str>,
+        _handle: Option<&'a str>,
+        _sync: SessionSyncInput<'a>,
+        _events: &'a mut dyn SessionEvents,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async {
             Ok(BackendResponse {
@@ -61,10 +62,20 @@ impl ImplicitPrefixTransport for ProbeBackend {
             })
         })
     }
+
+    fn prewarm_session<'a>(
+        &'a self,
+        _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _context: &'a LogicalContext,
+        _sync: SessionSyncInput<'a>,
+        _events: &'a mut dyn SessionEvents,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async { unreachable!("prewarm not used") })
+    }
 }
 impl Backend for ProbeBackend {
     fn cache_strategy(&self) -> CacheStrategy<'_> {
-        CacheStrategy::ImplicitCrossSession(self)
+        CacheStrategy::SingleSessionOnly(self)
     }
     fn name(&self) -> &'static str {
         "contract-probe"

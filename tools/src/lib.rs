@@ -131,15 +131,14 @@ pub fn init_logging(config: &nekos::config::StartupConfig) -> Result<()> {
 }
 
 /// Apply explicit probe overrides through the production configuration boundary.
-/// Existing thinking and output limits remain subject to the selected backend's constraints.
+/// Existing thinking settings remain subject to the selected backend's constraints.
 pub fn reconfigure_client(
     config: &nekos::config::ClientConfig,
     backend: nekos::config::BackendKind,
     model: &str,
     effort: Option<&str>,
 ) -> Result<nekos::config::ClientConfig> {
-    let settings = config.backend();
-    let options = settings.call_options();
+    let options = config.backend().call_options();
     let mut map = serde_json::Map::new();
     map.insert("backend".into(), backend.wire_id().into());
     map.insert("model".into(), model.into());
@@ -155,27 +154,6 @@ pub fn reconfigure_client(
     if let Some(effort) = effort {
         map.insert("reasoning_effort".into(), effort.into());
     }
-    if let nekos::config::BackendSettings::OpenRouter { provider, .. } = settings
-        && backend == nekos::config::BackendKind::OpenRouter
-    {
-        map.insert("provider".into(), provider.as_str().into());
-    }
-    match options.max_output_tokens {
-        Some(limit) => {
-            map.insert("max_output_tokens".into(), limit.into());
-        }
-        None if matches!(
-            backend,
-            nekos::config::BackendKind::Gemini
-                | nekos::config::BackendKind::OpenAi
-                | nekos::config::BackendKind::OpenRouter
-                | nekos::config::BackendKind::DeepSeek
-        ) =>
-        {
-            map.insert("max_output_tokens".into(), "unlimited".into());
-        }
-        None => {}
-    }
     Ok(serde_json::from_value(serde_json::Value::Object(map))?)
 }
 
@@ -184,42 +162,37 @@ mod client_override_tests {
     use super::*;
     use nekos::config::{BackendKind, ClientConfig};
 
-    fn http_client(thinking: &str, limit: Option<u32>) -> ClientConfig {
+    fn cli_client(backend: &str, thinking: &str, effort: &str) -> ClientConfig {
         serde_json::from_value(serde_json::json!({
-            "backend": "gemini",
+            "backend": backend,
             "model": "fixture",
             "thinking": thinking,
-            "max_output_tokens": limit.map_or_else(|| serde_json::json!("unlimited"), serde_json::Value::from),
+            "reasoning_effort": effort,
         }))
         .unwrap()
     }
 
     #[test]
-    fn backend_override_rejects_inherited_options_that_cli_cannot_express() {
-        for config in [
-            http_client("disabled", None),
-            http_client("backend", Some(512)),
+    fn backend_override_requires_explicit_effort_for_cli_backends() {
+        let source = cli_client("antigravity", "backend", "low");
+        for backend in [
+            BackendKind::Antigravity,
+            BackendKind::CodexAppServer,
+            BackendKind::ClaudeCode,
         ] {
-            assert!(
-                reconfigure_client(&config, BackendKind::Antigravity, "fixture", Some("low"))
-                    .is_err()
-            );
+            assert!(reconfigure_client(&source, backend, "fixture", None).is_err());
         }
-        let source = http_client("backend", None);
-        assert!(reconfigure_client(&source, BackendKind::Gemini, "fixture", Some("low")).is_err());
     }
 
     #[test]
     fn backend_override_preserves_supported_explicit_options() {
-        let source = http_client("enabled", Some(512));
-        let expected = source.backend().call_options();
+        let source = cli_client("antigravity", "enabled", "low");
         let changed =
-            reconfigure_client(&source, BackendKind::OpenAi, "next-model", Some("high")).unwrap();
+            reconfigure_client(&source, BackendKind::CodexAppServer, "next-model", Some("high"))
+                .unwrap();
         let (backend, model) = changed.into_parts();
-        assert_eq!(
-            serde_json::to_value(backend.call_options()).unwrap(),
-            serde_json::to_value(expected).unwrap()
-        );
+        assert_eq!(backend.kind(), BackendKind::CodexAppServer);
+        assert_eq!(backend.call_options().thinking_enabled, Some(true));
         assert_eq!(backend.reasoning_effort(), Some("high"));
         assert_eq!(model, "next-model");
     }

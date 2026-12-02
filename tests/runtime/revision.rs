@@ -469,9 +469,9 @@ impl StructuredClient for FunctionWriter {
     }
     fn backend_name(&self) -> &'static str {
         if self.model == "draft-model" {
-            "gemini"
+            "antigravity"
         } else {
-            "openrouter"
+            "claude-code"
         }
     }
     fn complete(

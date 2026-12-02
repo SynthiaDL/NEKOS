@@ -1,7 +1,7 @@
-//! Infrastructure-only native handles and explicit prefix caches.
+//! Infrastructure-only native handles.
 use super::Storage;
 use crate::Result;
-use nekos_contracts::backend::{BackendConversation, PrefixCache};
+use nekos_contracts::backend::BackendConversation;
 use tokio_rusqlite::rusqlite::{OptionalExtension, params};
 impl Storage {
     pub async fn backend_conversation(&self, key: &str) -> Result<Option<BackendConversation>> {
@@ -72,41 +72,6 @@ impl Storage {
             .collect()
     }
 
-    pub async fn backend_prefix_cache(&self, key: &str) -> Result<Option<PrefixCache>> {
-        let key = key.to_owned();
-        let row: Option<String> = self
-            .connection
-            .call(move |db| {
-                db.query_row(
-                    "SELECT record_json FROM backend_prefix_caches WHERE scope_key = ?1",
-                    [key],
-                    |r| r.get(0),
-                )
-                .optional()
-            })
-            .await?;
-        row.map(|r| serde_json::from_str(&r))
-            .transpose()
-            .map_err(Into::into)
-    }
-
-    pub async fn save_backend_prefix_cache(&self, key: &str, r: &PrefixCache) -> Result<()> {
-        let key = key.to_owned();
-        let raw = serde_json::to_string(r)?;
-        self.connection
-            .call(move |db| {
-                db.execute(
-                    "INSERT INTO backend_prefix_caches(scope_key, record_json)
-                     VALUES (?1, ?2)
-                     ON CONFLICT(scope_key) DO UPDATE SET record_json = excluded.record_json",
-                    params![key, raw],
-                )?;
-                Ok(())
-            })
-            .await?;
-        Ok(())
-    }
-
     pub async fn backend_conversations_for_session(
         &self,
         session: &str,
@@ -136,7 +101,7 @@ mod tests {
     use nekos_contracts::backend::{Authority, ConversationState};
 
     #[tokio::test]
-    async fn backend_conversation_and_tagged_prefix_cache_round_trip() {
+    async fn backend_conversation_round_trip() {
         let storage = Storage::open_in_memory().await.unwrap();
         let conversation = BackendConversation {
             owner_id: "owner-1".into(),
@@ -197,50 +162,6 @@ mod tests {
                 .unwrap()
                 .len(),
             1
-        );
-
-        let implicit = PrefixCache::ImplicitAnchor {
-            anchor_entry_id: Some("entry-1".into()),
-            active_turns: 3,
-            compaction_generation: 2,
-            last_input_tokens: Some(15_000),
-            last_used_at: Some(1_764_640_000),
-        };
-        storage
-            .save_backend_prefix_cache("implicit-key", &implicit)
-            .await
-            .unwrap();
-        assert_eq!(
-            storage
-                .backend_prefix_cache("implicit-key")
-                .await
-                .unwrap()
-                .unwrap(),
-            implicit
-        );
-
-        let explicit = PrefixCache::ExplicitRemote {
-            name: "cachedContents/abc".into(),
-            expires_at: "2026-12-02T02:00:00Z".into(),
-            cached_tokens: 10_000,
-            anchor_entry_id: None,
-            synced_entry_ids: vec!["entry-1".into()],
-            message_count: 2,
-            digest: "digest-2".into(),
-            compaction_generation: 0,
-            last_input_tokens: None,
-        };
-        storage
-            .save_backend_prefix_cache("explicit-key", &explicit)
-            .await
-            .unwrap();
-        assert_eq!(
-            storage
-                .backend_prefix_cache("explicit-key")
-                .await
-                .unwrap()
-                .unwrap(),
-            explicit
         );
     }
 }

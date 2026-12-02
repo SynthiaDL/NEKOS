@@ -64,14 +64,14 @@ fn referenced_prompt_file_failure_preserves_both_paths_and_io_cause() {
 #[test]
 fn invalid_call_options_are_typed_before_diagnostic_aggregation() {
     let options = CallOptions {
-        max_output_tokens: Some(0),
+        reasoning_effort: Some("   ".into()),
         ..CallOptions::default()
     };
     let failure = options.validate().unwrap_err();
     assert!(matches!(failure, InferenceError::InvalidCallOptions(_)));
     let diagnostic = nekos::Error::from(failure).context("preparing model request");
     assert!(diagnostic.is::<InferenceError>());
-    assert!(format!("{diagnostic:#}").contains("max_output_tokens must be positive"));
+    assert!(format!("{diagnostic:#}").contains("reasoning_effort must not be empty"));
 }
 
 #[tokio::test]

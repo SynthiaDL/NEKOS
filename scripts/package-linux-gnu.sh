@@ -95,7 +95,7 @@ install -m 0755 "$BIN_MIGRATE" "$STAGE_DIR/bin/nekos-storage-migrate"
 install -m 0755 "$ROOT_DIR/scripts/templates/run.sh" "$STAGE_DIR/run.sh"
 install -m 0644 "$ROOT_DIR/scripts/templates/README.dist.md" "$STAGE_DIR/README.md"
 
-for cfg in runtime.toml planning.toml writing.toml review.toml options.toml .env.example LICENSE; do
+for cfg in runtime.toml planning.toml writing.toml review.toml options.toml LICENSE; do
     [ -f "$ROOT_DIR/$cfg" ] || { echo "error: missing required file: $cfg" >&2; exit 1; }
     install -m 0644 "$ROOT_DIR/$cfg" "$STAGE_DIR/$cfg"
 done

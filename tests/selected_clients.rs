@@ -10,29 +10,26 @@ use std::path::Path;
 async fn selected_enabled_bindings_preserve_factory_identity_and_effective_options() {
     let runtime_fixture = RuntimeFixture::new();
     let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
-    let draft = runtime["draft"].as_table_mut().unwrap();
-    draft.insert("backend".into(), "openai".into());
-    draft.insert("thinking".into(), "enabled".into());
-    draft.insert("max_output_tokens".into(), 1024.into());
-    runtime["llm_backends"]["openai"] = toml::from_str::<toml::Value>(
+    let revision = runtime["revision"].as_table_mut().unwrap();
+    revision.insert("backend".into(), "claude-code".into());
+    revision.insert("model".into(), "sonnet".into());
+    revision.insert("thinking".into(), "enabled".into());
+    runtime["llm_backends"]["claude_code"] = toml::from_str::<toml::Value>(
         r#"
 enabled = true
-api_key_env = "SELECTED_CLIENT_TEST_KEY"
-api_base = "https://unused.example/v1"
-max_attempts = 1
-proxy = "none"
+bin = "claude"
+turn_timeout_seconds = 180
 context_warn_ratio = 0.80
 context_error_ratio = 0.90
-model_context_windows = { "gemini-4-neon-low" = 512000 }
+model_context_windows = { "sonnet" = 200000 }
+environment = { profile_dir = ".nekos/backends/claude-code/profile", work_dir = ".nekos/backends/claude-code/work", execution_path = ["/usr/bin"], allowed_exceptions = [] }
 "#,
     )
     .unwrap();
     let config = runtime_fixture
         .parse(&toml::to_string(&runtime).unwrap())
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| {
-            Some("offline-test-key".into())
-        })
+        .resolve(Path::new("runtime.toml"))
         .unwrap();
     let mut bindings = vec![
         (StartupClient::Draft, config.draft()),
@@ -91,17 +88,11 @@ model_context_windows = { "gemini-4-neon-low" = 512000 }
             defaults.thinking_enabled,
             raw.backend().call_options().thinking_enabled
         );
-        assert_eq!(
-            defaults.max_output_tokens,
-            raw.backend().call_options().max_output_tokens
-        );
         for options in [
             CallOptions::default(),
             CallOptions {
                 thinking_enabled: Some(true),
-                max_output_tokens: Some(321),
                 reasoning_effort: Some("explicit-request-effort".into()),
-                ..CallOptions::default()
             },
         ] {
             assert_eq!(

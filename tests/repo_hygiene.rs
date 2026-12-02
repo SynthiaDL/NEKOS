@@ -387,9 +387,7 @@ fn tracked_configs_and_scenes_load_and_validate() {
         .parse(&raw_runtime)
         .unwrap_or_else(|error| panic!("failed to parse {}: {error:?}", runtime_path.display()));
     let checked = runtime_file
-        .resolve(&runtime_path, |_env_var| {
-            Some("offline-hygiene-credential".to_owned())
-        })
+        .resolve(&runtime_path)
         .unwrap_or_else(|error| panic!("failed to validate {}: {error:?}", runtime_path.display()));
     assert!(
         checked.planner().is_some(),
@@ -672,7 +670,6 @@ fn is_bundled_release_path(rel_target: &Path) -> bool {
         "writing.toml",
         "review.toml",
         "options.toml",
-        ".env.example",
         "LICENSE",
         "scenes/README.md",
     ];
@@ -768,7 +765,6 @@ mod helper_tests {
             "writing.toml",
             "review.toml",
             "options.toml",
-            ".env.example",
             "LICENSE",
             "docs/user/quickstart.md",
             "prompts/drama-facets.json",

@@ -1458,22 +1458,6 @@ impl
                 llm_backends.codex_app_server.is_some(),
                 crate::config::BackendKind::CodexAppServer,
             ),
-            (
-                llm_backends.gemini.is_some(),
-                crate::config::BackendKind::Gemini,
-            ),
-            (
-                llm_backends.openai.is_some(),
-                crate::config::BackendKind::OpenAi,
-            ),
-            (
-                llm_backends.openrouter.is_some(),
-                crate::config::BackendKind::OpenRouter,
-            ),
-            (
-                llm_backends.deepseek.is_some(),
-                crate::config::BackendKind::DeepSeek,
-            ),
         ]
         .into_iter()
         .filter(|(enabled, _)| *enabled)

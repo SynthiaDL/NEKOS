@@ -13,13 +13,6 @@ pub enum BackendKind {
     ClaudeCode,
     Antigravity,
     CodexAppServer,
-    Gemini,
-    #[serde(rename = "openai")]
-    OpenAi,
-    #[serde(rename = "openrouter")]
-    OpenRouter,
-    #[serde(rename = "deepseek")]
-    DeepSeek,
 }
 /// Backend selection owns exactly the options supported by that backend.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -27,20 +20,6 @@ pub enum BackendSettings {
     ClaudeCode(CliSettings),
     Antigravity(CliSettings),
     CodexAppServer(CliSettings),
-    Gemini(HttpSettings),
-    OpenAi {
-        reasoning_effort: String,
-        options: HttpSettings,
-    },
-    OpenRouter {
-        provider: String,
-        reasoning_effort: String,
-        options: HttpSettings,
-    },
-    DeepSeek {
-        reasoning_effort: String,
-        options: HttpSettings,
-    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CliSettings {
@@ -52,21 +31,12 @@ pub enum CliThinking {
     Backend,
     Enabled,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct HttpSettings {
-    pub thinking_enabled: Option<bool>,
-    pub max_output_tokens: Option<u32>,
-}
 impl BackendSettings {
     pub fn kind(&self) -> BackendKind {
         match self {
             Self::ClaudeCode(_) => BackendKind::ClaudeCode,
             Self::Antigravity(_) => BackendKind::Antigravity,
             Self::CodexAppServer(_) => BackendKind::CodexAppServer,
-            Self::Gemini(_) => BackendKind::Gemini,
-            Self::OpenAi { .. } => BackendKind::OpenAi,
-            Self::OpenRouter { .. } => BackendKind::OpenRouter,
-            Self::DeepSeek { .. } => BackendKind::DeepSeek,
         }
     }
     pub fn reasoning_effort(&self) -> Option<&str> {
@@ -74,16 +44,6 @@ impl BackendSettings {
             Self::ClaudeCode(options)
             | Self::Antigravity(options)
             | Self::CodexAppServer(options) => Some(&options.reasoning_effort),
-            Self::OpenAi {
-                reasoning_effort, ..
-            }
-            | Self::OpenRouter {
-                reasoning_effort, ..
-            }
-            | Self::DeepSeek {
-                reasoning_effort, ..
-            } => Some(reasoning_effort),
-            Self::Gemini(_) => None,
         }
     }
     pub fn call_options(&self) -> CallOptions {
@@ -95,14 +55,6 @@ impl BackendSettings {
                     CliThinking::Backend => None,
                     CliThinking::Enabled => Some(true),
                 },
-                ..CallOptions::default()
-            },
-            Self::Gemini(options)
-            | Self::OpenAi { options, .. }
-            | Self::OpenRouter { options, .. }
-            | Self::DeepSeek { options, .. } => CallOptions {
-                thinking_enabled: options.thinking_enabled,
-                max_output_tokens: options.max_output_tokens,
                 ..CallOptions::default()
             },
         }
@@ -159,10 +111,6 @@ pub(super) struct PreparedBackends {
     claude_code: Option<nekos_inference::backends::environment::PreparedEnvironment>,
     antigravity: Option<nekos_inference::backends::environment::PreparedEnvironment>,
     codex_rpc: Option<nekos_inference::backends::codex_app_server::CodexRpc>,
-    gemini_http: Option<nekos_inference::backends::http::HttpPool>,
-    openai_http: Option<nekos_inference::backends::http::HttpPool>,
-    openrouter_http: Option<nekos_inference::backends::http::HttpPool>,
-    deepseek_http: Option<nekos_inference::backends::http::HttpPool>,
     transports: std::collections::HashMap<(BackendSettings, String), Arc<dyn Backend>>,
 }
 
@@ -185,7 +133,6 @@ impl PreparedBackends {
             antigravity::AntigravityTransport,
             claude_code::ClaudeTransport,
             codex_app_server::CodexTransport,
-            http::{DEEPSEEK_REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, GeminiClient, OpenAiClient},
         };
         let key = (config.backend.clone(), config.model.clone());
         if let Some(existing) = self.transports.get(&key) {
@@ -261,99 +208,6 @@ impl PreparedBackends {
                     ))?,
                 )
             }
-            BackendSettings::Gemini(_) => {
-                let backend = backends.gemini.as_ref().expect("validated backend");
-                let pool = match &self.gemini_http {
-                    Some(pool) => pool.clone(),
-                    None => self
-                        .gemini_http
-                        .insert(
-                            backend
-                                .network
-                                .pool(backend.bind_address, DEFAULT_REQUEST_TIMEOUT)?,
-                        )
-                        .clone(),
-                };
-                Arc::new(GeminiClient::new_with_pool(
-                    backend.api_key.validated_value().to_owned(),
-                    &backend.api_base,
-                    &config.model,
-                    backend.max_attempts,
-                    backend.network.clone(),
-                    backend.bind_address,
-                    pool,
-                    context_limit,
-                ))
-            }
-            BackendSettings::OpenAi {
-                reasoning_effort, ..
-            } => {
-                let backend = backends.openai.as_ref().expect("validated backend");
-                let pool = match &self.openai_http {
-                    Some(pool) => pool.clone(),
-                    None => self
-                        .openai_http
-                        .insert(backend.network.pool(None, DEFAULT_REQUEST_TIMEOUT)?)
-                        .clone(),
-                };
-                Arc::new(OpenAiClient::new_with_pool(
-                    backend.api_key.validated_value().to_owned(),
-                    &backend.api_base,
-                    config.model.clone(),
-                    backend.max_attempts,
-                    reasoning_effort.clone(),
-                    backend.network.clone(),
-                    pool,
-                    context_limit,
-                )?)
-            }
-            BackendSettings::DeepSeek {
-                reasoning_effort, ..
-            } => {
-                let backend = backends.deepseek.as_ref().expect("validated backend");
-                let pool = match &self.deepseek_http {
-                    Some(pool) => pool.clone(),
-                    None => self
-                        .deepseek_http
-                        .insert(backend.network.pool(None, DEEPSEEK_REQUEST_TIMEOUT)?)
-                        .clone(),
-                };
-                Arc::new(OpenAiClient::new_deepseek_with_pool(
-                    backend.api_key.validated_value().to_owned(),
-                    &backend.api_base,
-                    config.model.clone(),
-                    backend.max_attempts,
-                    reasoning_effort.clone(),
-                    backend.network.clone(),
-                    pool,
-                    context_limit,
-                )?)
-            }
-            BackendSettings::OpenRouter {
-                provider,
-                reasoning_effort,
-                ..
-            } => {
-                let backend = backends.openrouter.as_ref().expect("validated backend");
-                let pool = match &self.openrouter_http {
-                    Some(pool) => pool.clone(),
-                    None => self
-                        .openrouter_http
-                        .insert(backend.network.pool(None, DEFAULT_REQUEST_TIMEOUT)?)
-                        .clone(),
-                };
-                Arc::new(OpenAiClient::new_openrouter_with_pool(
-                    backend.api_key.validated_value().to_owned(),
-                    &backend.api_base,
-                    config.model.clone(),
-                    backend.max_attempts,
-                    reasoning_effort.clone(),
-                    provider.clone(),
-                    backend.network.clone(),
-                    pool,
-                    context_limit,
-                )?)
-            }
         };
         self.transports.insert(key, Arc::clone(&transport));
         Ok(transport)
@@ -392,15 +246,6 @@ impl ClientConfig {
             require("reasoning_effort", effort)?;
         }
         self.backend.call_options().validate()?;
-        let check_http_backend = |api_base: &str, max_attempts: u32| -> Result<()> {
-            require("api_base", api_base)?;
-            if max_attempts == 0 {
-                return Err(crate::config::Error::InvalidConfiguration(
-                    "max_attempts must be at least 1".into(),
-                ));
-            }
-            Ok(())
-        };
         match &self.backend {
             BackendSettings::ClaudeCode(_) => {
                 let config =
@@ -418,31 +263,6 @@ impl ClientConfig {
                     self.backend.kind().wire_id(),
                 )?;
                 require("codex_app_server bin", &config.bin)?;
-            }
-            BackendSettings::Gemini(_) => {
-                let config =
-                    require_backend(backends.gemini.as_ref(), self.backend.kind().wire_id())?;
-                config.api_key.value()?;
-                check_http_backend(&config.api_base, config.max_attempts)?;
-            }
-            BackendSettings::OpenAi { .. } => {
-                let config =
-                    require_backend(backends.openai.as_ref(), self.backend.kind().wire_id())?;
-                config.api_key.value()?;
-                check_http_backend(&config.api_base, config.max_attempts)?;
-            }
-            BackendSettings::DeepSeek { .. } => {
-                let config =
-                    require_backend(backends.deepseek.as_ref(), self.backend.kind().wire_id())?;
-                config.api_key.value()?;
-                check_http_backend(&config.api_base, config.max_attempts)?;
-            }
-            BackendSettings::OpenRouter { provider, .. } => {
-                let config =
-                    require_backend(backends.openrouter.as_ref(), self.backend.kind().wire_id())?;
-                config.api_key.value()?;
-                check_http_backend(&config.api_base, config.max_attempts)?;
-                require("OpenRouter provider", provider)?;
             }
         }
         backends.context_policy(self.backend.kind(), &self.model)
@@ -494,8 +314,8 @@ impl BackendKind {
     pub fn backends_table_key(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude_code",
+            Self::Antigravity => "antigravity",
             Self::CodexAppServer => "codex_app_server",
-            _ => self.wire_id(),
         }
     }
 
@@ -505,10 +325,6 @@ impl BackendKind {
             Self::ClaudeCode => "claude-code",
             Self::Antigravity => "antigravity",
             Self::CodexAppServer => "codex-app-server",
-            Self::Gemini => "gemini",
-            Self::OpenAi => "openai",
-            Self::OpenRouter => "openrouter",
-            Self::DeepSeek => "deepseek",
         }
     }
 
@@ -516,10 +332,7 @@ impl BackendKind {
     pub fn cache_strategy(self) -> nekos_contracts::backend::CacheStrategyKind {
         use nekos_contracts::backend::CacheStrategyKind;
         match self {
-            Self::OpenAi | Self::OpenRouter | Self::DeepSeek => {
-                CacheStrategyKind::ImplicitCrossSession
-            }
-            Self::Gemini | Self::CodexAppServer => CacheStrategyKind::ExplicitCrossSession,
+            Self::CodexAppServer => CacheStrategyKind::ExplicitCrossSession,
             Self::Antigravity | Self::ClaudeCode => CacheStrategyKind::SingleSessionOnly,
         }
     }
@@ -531,13 +344,6 @@ pub(super) enum ClientFile {
     ClaudeCode(CliClientFile),
     Antigravity(CliClientFile),
     CodexAppServer(CliClientFile),
-    Gemini(GeminiClientFile),
-    #[serde(rename = "openai")]
-    OpenAi(ReasoningHttpClientFile),
-    #[serde(rename = "deepseek")]
-    DeepSeek(ReasoningHttpClientFile),
-    #[serde(rename = "openrouter")]
-    OpenRouter(OpenRouterClientFile),
 }
 
 #[derive(serde::Deserialize)]
@@ -570,119 +376,8 @@ impl CliClientFile {
     }
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct GeminiClientFile {
-    model: String,
-    thinking: HttpThinkingFile,
-    max_output_tokens: MaxOutputTokensFile,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ReasoningHttpClientFile {
-    model: String,
-    reasoning_effort: String,
-    thinking: HttpThinkingFile,
-    max_output_tokens: MaxOutputTokensFile,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct OpenRouterClientFile {
-    model: String,
-    provider: String,
-    reasoning_effort: String,
-    thinking: HttpThinkingFile,
-    max_output_tokens: MaxOutputTokensFile,
-}
-
-#[derive(Clone, Copy, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum HttpThinkingFile {
-    Backend,
-    Enabled,
-    Disabled,
-}
-
-impl HttpThinkingFile {
-    fn into_option(self) -> Option<bool> {
-        match self {
-            Self::Backend => None,
-            Self::Enabled => Some(true),
-            Self::Disabled => Some(false),
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct MaxOutputTokensFile(Option<u32>);
-
-impl<'de> serde::Deserialize<'de> for MaxOutputTokensFile {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        struct Visitor;
-
-        impl serde::de::Visitor<'_> for Visitor {
-            type Value = MaxOutputTokensFile;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a positive integer or \"unlimited\"")
-            }
-
-            fn visit_str<E: serde::de::Error>(
-                self,
-                value: &str,
-            ) -> std::result::Result<Self::Value, E> {
-                if value == "unlimited" {
-                    Ok(MaxOutputTokensFile(None))
-                } else {
-                    Err(E::custom(
-                        "max_output_tokens must be a positive integer or \"unlimited\"",
-                    ))
-                }
-            }
-
-            fn visit_u64<E: serde::de::Error>(
-                self,
-                value: u64,
-            ) -> std::result::Result<Self::Value, E> {
-                let tokens = u32::try_from(value)
-                    .ok()
-                    .and_then(std::num::NonZeroU32::new)
-                    .ok_or_else(|| {
-                        E::custom("max_output_tokens must be a positive integer or \"unlimited\"")
-                    })?;
-                Ok(MaxOutputTokensFile(Some(tokens.get())))
-            }
-
-            fn visit_i64<E: serde::de::Error>(
-                self,
-                value: i64,
-            ) -> std::result::Result<Self::Value, E> {
-                u64::try_from(value).map_or_else(
-                    |_| {
-                        Err(E::custom(
-                            "max_output_tokens must be a positive integer or \"unlimited\"",
-                        ))
-                    },
-                    |v| self.visit_u64(v),
-                )
-            }
-        }
-
-        deserializer.deserialize_any(Visitor)
-    }
-}
-
 impl ClientFile {
     pub(super) fn into_config(self) -> ClientConfig {
-        let http =
-            |thinking: HttpThinkingFile, max_output_tokens: MaxOutputTokensFile| HttpSettings {
-                thinking_enabled: thinking.into_option(),
-                max_output_tokens: max_output_tokens.0,
-            };
         match self {
             Self::ClaudeCode(cli) => {
                 let (settings, model) = cli.into_settings();
@@ -696,32 +391,6 @@ impl ClientFile {
                 let (settings, model) = cli.into_settings();
                 ClientConfig::new(BackendSettings::CodexAppServer(settings), model)
             }
-            Self::Gemini(g) => ClientConfig::new(
-                BackendSettings::Gemini(http(g.thinking, g.max_output_tokens)),
-                g.model,
-            ),
-            Self::OpenAi(r) => ClientConfig::new(
-                BackendSettings::OpenAi {
-                    reasoning_effort: r.reasoning_effort,
-                    options: http(r.thinking, r.max_output_tokens),
-                },
-                r.model,
-            ),
-            Self::DeepSeek(r) => ClientConfig::new(
-                BackendSettings::DeepSeek {
-                    reasoning_effort: r.reasoning_effort,
-                    options: http(r.thinking, r.max_output_tokens),
-                },
-                r.model,
-            ),
-            Self::OpenRouter(r) => ClientConfig::new(
-                BackendSettings::OpenRouter {
-                    provider: r.provider,
-                    reasoning_effort: r.reasoning_effort,
-                    options: http(r.thinking, r.max_output_tokens),
-                },
-                r.model,
-            ),
         }
     }
 }
@@ -742,12 +411,7 @@ mod tests {
     fn backend_kind_and_backends_config_expose_unified_cache_strategy() {
         for &kind in BackendKind::VARIANTS {
             let expected = match kind {
-                BackendKind::OpenAi | BackendKind::OpenRouter | BackendKind::DeepSeek => {
-                    CacheStrategyKind::ImplicitCrossSession
-                }
-                BackendKind::Gemini | BackendKind::CodexAppServer => {
-                    CacheStrategyKind::ExplicitCrossSession
-                }
+                BackendKind::CodexAppServer => CacheStrategyKind::ExplicitCrossSession,
                 BackendKind::Antigravity | BackendKind::ClaudeCode => {
                     CacheStrategyKind::SingleSessionOnly
                 }

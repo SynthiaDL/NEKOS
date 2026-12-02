@@ -14,21 +14,20 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 
 ---
 
-## 1. 选哪种 AI 后端：CLI 订阅后端 vs HTTP API 后端
+## 1. 受支持的 AI 后端选型
 
-[runtime.toml](../../runtime.toml) 中的 `[llm_backends.*]` 支持两类共 7 种后端：
+[runtime.toml](../../runtime.toml) 中的 `[llm_backends.*]` 支持三个本地 CLI 后端：
 
-| 维度 | CLI 后端（`antigravity` / `codex_app_server` / `claude_code`） | HTTP API 后端（`gemini` / `openai` / `openrouter` / `deepseek`） |
-| --- | --- | --- |
-| **计费与账号** | 走对应客户端的订阅/账号额度，适合已有订阅的重度长游玩用户 | 按 token 计费，只需一个环境变量 API Key，上手最简单 |
-| **长会话缓存效率** | `codex_app_server` 支持跨调用共享前缀基线（多路审校并发复用同一段已同步历史）与私有线性会话增量追加；`antigravity` 与 `claude_code` 支持单会话增量追加与空闲期预热写作历史 | `gemini` 支持显式远端前缀缓存与跨调用复用；`openai`、`deepseek`、`openrouter` 依赖服务端隐式前缀缓存（NEKOS 会保持前缀稳定并按策略定时压缩，减少逐轮失效） |
-| **网络与代理** | 暂不支持单独配置代理与自定义 CA | 每个后端可显式声明 `proxy = "none"` 或代理 URL，禁用环境代理隐式继承，内置根证书校验 |
-| **隔离与运维** | 需独立 `profile_dir` 与 `work_dir`（其中 `work_dir` **必须在 Git/VCS 仓库外且祖先不含对应后端会读取的特殊配置标记**，且与同后端 `profile_dir` 互不重叠；不同后端的 `profile_dir` 亦不可重叠；推荐放在用户独占目录如 `~/.local/state/nekos/work/<后端>` 而非 `/tmp`）、显式 `execution_path` 并单独执行 `backend auth login` | 只需导出环境变量，无本地登录态维护成本 |
+| 维度 | `antigravity`（`agy`） | `codex_app_server`（`codex`） | `claude_code`（`claude`） |
+| --- | --- | --- | --- |
+| **适用定位** | 适合主力写作与创意生成，以及轻量门控与背景识别 | 适合多路并发审校、连续性守门与共享长历史基线的任务 | 适合替代写作或审校槽位的单会话增量调用 |
+| **长会话缓存机制** | 单会话增量追加（`single_session_only`），支持空闲期预热写作初稿历史，长历史超过安全内联阈值时自动分块引导同步 | 跨调用共享前缀基线 + 瞬态 fork 扇出（`explicit_cross_session`），多路审校并发复用同一段已同步历史；私有线性快照直接单线程增量追加 | 单会话增量追加（`single_session_only`），支持空闲期预热写作初稿历史 |
+| **认证子命令** | 支持 `backend auth antigravity login`（当前暂无独立 `status` / `logout`） | 支持 `login` / `status` / `logout` | 支持 `login` / `status` / `logout` |
 
 **几个容易踩坑的配置规则**：
 - **禁用后端**：必须只写一行 `enabled = false`，**不能**保留注释以外的其他字段。
-- **`allowed_exceptions`（仅 CLI 后端）**：默认推荐 `[]`。只有当你所用的 CLI 强制依赖系统密钥环（`shared-keyring`）或机器/组织级策略目录（`managed-settings`）时，才显式列入对应名称；启用 `shared-keyring` 后 `backend auth logout` 会被安全拒绝。
-- **OpenRouter 供应商固定**：`openrouter` 要求每个功能槽位显式指定 `provider`，不做静默自动切换，防止模型质量悄悄漂移。
+- **独立目录与隔离约束**：每个启用的后端都需显式配置 `profile_dir`、`work_dir` 与 `execution_path`。其中 `work_dir` **必须在 Git/VCS 仓库外且祖先不含对应后端会读取的特殊配置标记**，且与同后端 `profile_dir` 互不重叠；不同后端的 `profile_dir` 亦不可重叠（推荐放在用户独占目录如 `~/.local/state/nekos/work/<后端>` 而非 `/tmp`）。各后端暂不支持单独配置代理与自定义 CA。
+- **`allowed_exceptions`**：默认推荐 `[]`。只有当你所用的 CLI 强制依赖系统密钥环（`shared-keyring`）或机器/组织级策略目录（`managed-settings`）时，才显式列入对应名称；启用 `shared-keyring` 后 `backend auth logout` 会被安全拒绝。
 - **模型上下文窗口与告警/拦截线**：每个启用的后端都必须在 [runtime.toml](../../runtime.toml) 中显式填写告警比例、错误拦截比例以及所有启用槽位所用模型的上下文窗口大小（程序不会内置猜测值）。单步输入接近告警线时会在回合结束后提醒并继续运行；达到错误线或被模型拒绝时会立即中止本轮而不提交半成品，便于及时调低历史压缩上限（`compaction_limit`）或调整历史策略。后端未返回单步用量时，调试视图保留最近一次有效观测。
 
 ---
@@ -44,14 +43,12 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 | **3. 世界状态识别** | `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships`、`input_constraints` | 决定系统对“谁在场、谁在忙什么、哪件事完结了”的理解准不准 | 需稳定输出结构化判断。其中 `persona`、`interaction`、`events`、`relationships` 会在你打字时提前运行。如果本轮采用的识别任务失败，界面会报告该错误，可以输入 `:retry` 重试。 |
 | **4. 轻量门控与辅助** | `planning.coupling`、`reactive_gate`、`environment_gate`、`wish_gate`、`planning.setups`、`planning.payoff`、`options` | 主要是快速判断“这轮适不适合插话/出环境/收伏笔”、后台扫描新伏笔或生成候选选项 | **最适合换快且便宜的小模型**；其中 `planning.setups` 在回合提交后的空闲期异步扫描最新正文，下一轮会先并行识别世界状态，再等待该次扫描完成，其余门控改用小模型能明显缩短体感延迟且对文笔影响最小。 |
 
-### 如何把多模型收束为“单 API Key”配置
+### 如何把多后端收束为“单一 CLI 后端”配置
 
-如果你只想用一个服务（例如只用 OpenAI、Gemini 或 DeepSeek）：
-1. 在 `[llm_backends.*]` 中只保留该后端为 `enabled = true`，其余全部设为 `enabled = false`。
-2. 把各启用功能槽位的 `backend` 改为该后端名称（如 `"openai"` / `"gemini"` / `"deepseek"`），再按层级挑 1–2 个型号（例如第 1、2 层用主力模型，第 3、4 层用轻量快速模型）。
-3. 注意 CLI 后端与各 HTTP 后端在 [runtime.toml](../../runtime.toml) 槽位里支持的选项字段不同：
-   - **CLI 后端**（`antigravity` / `codex-app-server` / `claude-code`）：填写 `reasoning_effort` 与 `thinking = "backend" | "enabled"`；
-   - **HTTP 后端**（`gemini` / `openai` / `openrouter` / `deepseek`）：均填写 `thinking = "backend" | "enabled" | "disabled"` 与 `max_output_tokens`（正整数或 `"unlimited"`）；其中 `openai`、`deepseek`、`openrouter` 同样必填 `reasoning_effort`，`openrouter` 另必填 `provider`（`gemini` 不接受 `reasoning_effort`）。若漏写或写了该后端不支持的字段，启动前会立即报错定位。
+如果你只想使用其中一个 CLI（例如只启用 `codex_app_server`、`antigravity` 或 `claude_code`）：
+1. 在 `[llm_backends.*]` 中只保留目标后端为 `enabled = true`（补全该后端的 `bin`、超时、`model_context_windows` 与 `environment`），其余后端全部改为仅保留一行 `enabled = false`。
+2. 把各启用功能槽位的 `backend` 改为对应名称（`"antigravity"` / `"codex-app-server"` / `"claude-code"`），并按上表层级挑选合适模型，全部槽位统一显式填写 `reasoning_effort` 与 `thinking = "backend" | "enabled"`（若漏写或填写不支持的字段，启动前会立即报错定位）。
+3. 确保该后端的 `model_context_windows` 覆盖了所有启用槽位用到的模型名；若更换了 `[draft].model`，请按下方提醒同步处理 `review.toml` 中的 `[[expression_tasks]]`。
 
 ### 两个重要联动提醒
 
@@ -69,9 +66,9 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
   - 保持 `2–3`：连续性、人设与去重质量最稳，适合长篇主线。
 - **各功能的历史策略 `history` 与前缀共享 `prefix_scope`**（位于 [planning.toml](../../planning.toml)、[writing.toml](../../writing.toml)、[review.toml](../../review.toml) 与 [options.toml](../../options.toml)）：
   - 为了在长游玩中尽量保持缓存前缀稳定，NEKOS 不再使用每轮裁掉最早一轮的滑窗，而是对每个功能显式配置 `history`，支持两种写法：
-    - `history = "full"`：永不压缩，始终保留从开局起的全部已提交历史。能防跨几十轮的长期设定穿帮与在场/时间线漂移，适合初稿、返修、建议选项、背景更新以及 `continuity_reality` / `provenance_authority` 等核心审校；若使用不支持跨调用共享前缀的纯按量计费接口，长会话输入费用会随回合增长。
-    - `history = { compaction_limit = 50000, retain_turns = 8 }`：平时持续只增追加以最大化前缀缓存命中；当单步输入接近/达到 `compaction_limit`（token 数）或长时间空闲导致远端缓存可能过期时，自动一次性压缩并仅保留最近 `retain_turns` 轮，再继续增量增长。预算敏感时，可将非核心审校或 `[planner.background]` 从 `"full"` 改为带 `compaction_limit` / `retain_turns` 的压缩策略，只保留 `continuity_reality` 和 `provenance_authority` 为 `"full"`。
-  - **前缀共享分组 `prefix_scope`**（[review.toml](../../review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../planning.toml) 的 `[planner.background]`）：填具名分组（如 `"review_full"`、`"background_full"`）时，支持跨调用共享前缀的后端（如 `codex_app_server`、`gemini`）会自动合并准备并复用同一份历史前缀；填 `"none"` 则保持该任务独立压缩与缓存（例如默认使用短上下文独立压缩的 `self_reference` 与 `stable_character`）。
+    - `history = "full"`：永不压缩，始终保留从开局起的全部已提交历史。能防跨几十轮的长期设定穿帮与在场/时间线漂移，适合初稿、返修、建议选项、背景更新以及 `continuity_reality` / `provenance_authority` 等核心审校。
+    - `history = { compaction_limit = 50000, retain_turns = 8 }`：平时持续只增追加以最大化前缀缓存命中；当单步输入接近/达到 `compaction_limit`（token 数）或长时间空闲导致缓存可能过期时，自动一次性压缩并仅保留最近 `retain_turns` 轮，再继续增量增长。预算或额度敏感时，可将非核心审校或 `[planner.background]` 从 `"full"` 改为带 `compaction_limit` / `retain_turns` 的压缩策略，只保留 `continuity_reality` 和 `provenance_authority` 为 `"full"`。
+  - **前缀共享分组 `prefix_scope`**（[review.toml](../../review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../planning.toml) 的 `[planner.background]`）：填具名分组（如 `"review_full"`、`"background_full"`）时，支持跨调用共享前缀的后端（`codex_app_server`）会自动合并准备并复用同一份历史前缀；填 `"none"` 则保持该任务独立压缩与缓存（例如默认使用短上下文独立压缩的 `self_reference` 与 `stable_character`）。
   - **启动期自动校验规则**：
     - 相同非 `"none"` `prefix_scope` 下的所有任务**必须配置完全一致的 `history` 策略**；若想把原先位于 `"review_full"` 组内的某项审校改为压缩策略，必须同步将其 `prefix_scope` 改为 `"none"`（或单独的共享组名），否则启动时会直接报错拦截；
     - 每个启用功能的 `compaction_limit` 必须小于该槽位所用模型的上下文错误上限；

@@ -443,7 +443,7 @@ fn disabled_options_allows_unconfigured_client_while_enabled_requires_valid_clie
     let err = runtime_fixture
         .parse(&runtime_toml)
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None)
+        .resolve(Path::new("runtime.toml"))
         .err()
         .unwrap();
     let msg = format!("{err:?}");
@@ -461,7 +461,7 @@ fn disabled_options_allows_unconfigured_client_while_enabled_requires_valid_clie
     let checked = runtime_fixture
         .parse(&disabled_runtime_toml)
         .unwrap()
-        .resolve(Path::new("runtime.toml"), |_| None)
+        .resolve(Path::new("runtime.toml"))
         .unwrap();
     let ready = checked.prepare().unwrap();
     assert!(ready.bindings().options.is_none());

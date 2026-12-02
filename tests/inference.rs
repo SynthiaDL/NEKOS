@@ -3,9 +3,9 @@ use nekos_inference::Error as InferenceError;
 use nekos_contracts::Usage;
 use nekos_inference::{
     AttemptCompletion, Authority, Backend, BackendFuture, BackendResponse, CacheStrategy,
-    CompactionPolicy, ContextKind, ExplicitCacheTransport, HistoryEntry,
-    ImmutablePrefixCacheTransport, IncrementalForkTransport, LogicalContext, PrefixScope, Runtime,
-    SessionEvents, SessionPolicy, SessionSyncInput, SingleSessionTransport, SnapshotIsolation,
+    CompactionPolicy, ContextKind, HistoryEntry, IncrementalForkTransport, LogicalContext,
+    PrefixScope, Runtime, SessionEvents, SessionPolicy, SessionSyncInput, SingleSessionTransport,
+    SnapshotIsolation,
     types::{CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredRequest},
 };
 use nekos_storage::Storage;
@@ -479,26 +479,6 @@ async fn lifecycle_isolates_different_backends_sharing_storage() {
         nekos_inference::ConversationState::Pending
     );
 }
-#[test]
-fn http_snapshot_keeps_cache_boundaries_and_selected_window() {
-    let mut c = context("one", "audit", "a");
-    c.fixed = vec![ModelContent::user_text("canon")];
-    c.history = vec![HistoryEntry::user_text("t1", "selected turns only")];
-    c.input = nekos_inference::types::CallInput::Parts(vec![
-        nekos_inference::types::InputPart::cached("candidate"),
-        nekos_inference::types::InputPart::text("question"),
-    ]);
-    let input = c.http_input();
-    let nekos_inference::types::CallInput::Parts(parts) = input.as_ref() else {
-        panic!()
-    };
-    assert_eq!(
-        parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
-        vec!["canon", "selected turns only", "candidate", "question"]
-    );
-    assert!(parts[..3].iter().all(|p| p.cache_boundary));
-    assert!(!parts[3].cache_boundary);
-}
 #[tokio::test]
 async fn session_policy_derives_rotation_limits_from_explicit_context_policy_and_rejects_invalid_compaction()
  {
@@ -510,217 +490,6 @@ async fn session_policy_derives_rotation_limits_from_explicit_context_policy_and
     assert!(CompactionPolicy::compact(1_023, 1).is_err());
     assert!(CompactionPolicy::compact(4_096, 0).is_err());
     assert!(CompactionPolicy::compact(4_096, 1_001).is_err());
-}
-
-#[derive(Default)]
-struct CacheBackend {
-    pause_first: bool,
-    creating: tokio::sync::Notify,
-    release: tokio::sync::Notify,
-    prefixes: Mutex<std::collections::HashMap<String, Vec<ModelContent>>>,
-    created: AtomicUsize,
-    fail: bool,
-}
-impl ImmutablePrefixCacheTransport for CacheBackend {
-    fn create_cache<'a>(
-        &'a self,
-        _i: &'a str,
-        m: &'a [&'a ModelContent],
-        _name: &'a str,
-        _ttl: u64,
-    ) -> BackendFuture<'a, nekos_inference::types::CacheOutput> {
-        Box::pin(async move {
-            if self.fail {
-                return Err(InferenceError::Api {
-                    status: 400,
-                    message: "cache unavailable".into(),
-                    retry_after: None,
-                });
-            }
-            let n = self.created.fetch_add(1, Ordering::SeqCst);
-            if self.pause_first && n == 0 {
-                self.creating.notify_one();
-                self.release.notified().await;
-            }
-            let name = format!("prefix-{n}");
-            self.prefixes.lock().unwrap().insert(
-                name.clone(),
-                m.iter().map(|message| (*message).clone()).collect(),
-            );
-            Ok(nekos_inference::types::CacheOutput {
-                name,
-                expires_at: (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
-                    .format(&time::format_description::well_known::Rfc3339)
-                    .unwrap(),
-                cached_tokens: 100,
-            })
-        })
-    }
-    fn renew_cache<'a>(
-        &'a self,
-        _n: &'a str,
-        _ttl: u64,
-    ) -> BackendFuture<'a, nekos_inference::types::CacheOutput> {
-        Box::pin(async {
-            Err(InferenceError::InvalidModelOutput(
-                "unexpected renewal".into(),
-            ))
-        })
-    }
-    fn count_tokens<'a>(&'a self, _m: &'a [&'a ModelContent]) -> BackendFuture<'a, u64> {
-        Box::pin(async { Ok(10) })
-    }
-    fn generate_with_delivery<'a>(
-        &'a self,
-        _r: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
-        c: &'a LogicalContext,
-        delivery: &'a nekos_inference::Delivery<'a>,
-    ) -> BackendFuture<'a, BackendResponse> {
-        Box::pin(async move {
-            let delivered = match delivery {
-                nekos_inference::Delivery::Inline { messages } => {
-                    messages.iter().map(|message| (*message).clone()).collect()
-                }
-                nekos_inference::Delivery::Cached { name, tail } => {
-                    let mut messages = self.prefixes.lock().unwrap()[name].clone();
-                    messages.extend(tail.iter().map(|message| (*message).clone()));
-                    messages
-                }
-            };
-            assert_eq!(
-                serde_json::to_value(&delivered)?,
-                serde_json::to_value(c.messages())?
-            );
-            Ok(BackendResponse {
-                physical_input_tokens: None,
-                output: ModelOutput {
-                    value: json!({"answer":c.input.text(),"messages":delivered}),
-                    usage: Usage::ZERO,
-                    metrics: ModelMetrics::default(),
-                    input: None,
-                    context: (),
-                },
-                response: None,
-                handle: None,
-            })
-        })
-    }
-}
-impl Backend for CacheBackend {
-    fn cache_strategy(&self) -> CacheStrategy<'_> {
-        CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(self))
-    }
-    fn name(&self) -> &'static str {
-        "gemini"
-    }
-    fn model(&self) -> &'static str {
-        "fixture"
-    }
-    fn identity(&self) -> String {
-        "cache-fixture".into()
-    }
-    fn policy(&self) -> SessionPolicy {
-        SessionPolicy::new(nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap())
-    }
-}
-#[tokio::test]
-async fn explicit_cache_and_inline_fallback_deliver_identical_complete_histories() {
-    for fail in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let backend = Arc::new(CacheBackend {
-            fail,
-            ..Default::default()
-        });
-        let rt = Runtime::new(
-            backend.clone(),
-            Storage::open(dir.path().join("db")).await.unwrap(),
-        );
-        let mut c = context("one", "writer", "a");
-        c.kind = ContextKind::History;
-        c.fixed = vec![ModelContent::user_text("CANON")];
-        c.history = vec![HistoryEntry::new(
-            "t1",
-            vec![
-                ModelContent::user_text("COMMITTED"),
-                ModelContent::model_text("original"),
-            ],
-        )];
-        rt.execute(request(), &c).await.unwrap();
-        c.history.push(HistoryEntry::new(
-            "t2",
-            vec![
-                ModelContent::user_text("draft"),
-                ModelContent {
-                    role: "model".into(),
-                    parts: vec![json!({"text":"candidate","thoughtSignature":"native-signature"})],
-                },
-            ],
-        ));
-        let out = rt.execute(request(), &c).await.unwrap();
-        assert_eq!(
-            out.output.value["messages"][4]["parts"][0]["thoughtSignature"],
-            "native-signature"
-        );
-        assert_eq!(backend.created.load(Ordering::SeqCst), usize::from(!fail));
-        c.authority.as_mut().unwrap().session_id = "fork".into();
-        rt.execute(request(), &c).await.unwrap();
-        assert_eq!(
-            backend.created.load(Ordering::SeqCst),
-            if fail { 0 } else { 2 }
-        );
-    }
-}
-#[tokio::test]
-async fn concurrent_schemas_share_one_remote_prefix_creation() {
-    let backend = Arc::new(CacheBackend {
-        pause_first: true,
-        ..Default::default()
-    });
-    let rt = Runtime::new(backend.clone(), Storage::open_in_memory().await.unwrap());
-    let rt = rt.with_session(&rt.open_session("cache-race").unwrap());
-    let mut ctx = context("cache-race", "writer", "a");
-    ctx.kind = ContextKind::History;
-    ctx.fixed.push(ModelContent::user_text("fixed"));
-    let mut other = request();
-    other.schema["description"] = json!("another output contract");
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let mut first = Box::pin(rt.execute(request(), &ctx));
-        tokio::select! {
-            result = &mut first => panic!("unexpected {result:?}"),
-            () = backend.creating.notified() => {}
-        }
-        let mut second = Box::pin(rt.execute(other, &ctx));
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(100), &mut second)
-                .await
-                .is_err()
-        );
-        backend.release.notify_one();
-        let (a, b) = tokio::join!(first, second);
-        a.unwrap();
-        b.unwrap();
-        assert_eq!(backend.created.load(Ordering::SeqCst), 1);
-    })
-    .await
-    .unwrap();
-}
-
-#[tokio::test]
-async fn explicit_cache_rebuilds_on_incompatible_history_in_the_same_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let backend = Arc::new(CacheBackend::default());
-    let rt = Runtime::new(
-        backend.clone(),
-        Storage::open(dir.path().join("db")).await.unwrap(),
-    );
-    let mut c = context("one", "writer", "a");
-    c.kind = ContextKind::History;
-    c.fixed = vec![ModelContent::user_text("CANON")];
-    c.history = vec![HistoryEntry::user_text("t1", "old branch")];
-    rt.execute(request(), &c).await.unwrap();
-    c.history = vec![HistoryEntry::user_text("t1", "revised branch")];
-    rt.execute(request(), &c).await.unwrap();
-    assert_eq!(backend.created.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -810,7 +579,6 @@ fn snapshot_native_fields_are_preserved_instead_of_flattened_to_text() {
         }],
     )];
     assert!(c.uses_native_messages());
-    assert_eq!(c.http_input().text(), c.input.text());
     assert_eq!(c.messages()[0].parts[0]["thoughtSignature"], "opaque");
 }
 #[tokio::test]
@@ -883,76 +651,6 @@ async fn same_backend_executors_close_only_handles_they_own() {
             .iter()
             .all(|r| r.state == nekos_inference::ConversationState::Stale)
     );
-}
-
-#[test]
-fn borrowed_logical_delivery_preserves_message_identity_and_wire_shape() {
-    use nekos_inference::Delivery;
-    let mut c = context("one", "audit", "a");
-    c.fixed = vec![ModelContent::user_text("canon")];
-    c.history = vec![HistoryEntry::new(
-        "t1",
-        vec![ModelContent {
-            role: "model".into(),
-            parts: vec![json!({"text":"history","thoughtSignature":"opaque","provider":{"x":1}})],
-        }],
-    )];
-    let owned: Vec<_> = c
-        .fixed
-        .iter()
-        .chain(c.history.iter().flat_map(|e| e.messages.iter()))
-        .cloned()
-        .collect();
-    let messages = c.messages();
-    let delivery = Delivery::Inline {
-        messages: &messages,
-    };
-    let delivered = delivery.inline_messages().unwrap();
-    assert!(std::ptr::eq(delivered[0], std::ptr::from_ref(&c.fixed[0])));
-    assert!(std::ptr::eq(
-        delivered[1],
-        std::ptr::from_ref(&c.history[0].messages[0])
-    ));
-    assert_eq!(
-        serde_json::to_value(delivered).unwrap(),
-        serde_json::to_value(&owned).unwrap()
-    );
-    assert_eq!(
-        nekos_inference::types::configuration_fingerprint(&json!(delivered)),
-        nekos_inference::types::configuration_fingerprint(&json!(owned)),
-    );
-    let tail = Delivery::Cached {
-        name: "cache".into(),
-        tail: &messages[1..],
-    };
-    let Delivery::Cached { tail, .. } = tail else {
-        unreachable!()
-    };
-    assert!(std::ptr::eq(
-        tail[0],
-        std::ptr::from_ref(&c.history[0].messages[0])
-    ));
-    assert_eq!(tail[0].parts[0]["provider"]["x"], 1);
-}
-
-#[test]
-fn http_input_borrows_unmodified_inputs() {
-    use std::borrow::Cow;
-    let mut c = context("one", "audit", "a");
-    let Cow::Borrowed(input) = c.http_input() else {
-        panic!("empty context should borrow")
-    };
-    assert!(std::ptr::eq(input, std::ptr::from_ref(&c.input)));
-    c.history.push(HistoryEntry::new(
-        "t1",
-        vec![ModelContent::model_text("native history")],
-    ));
-    let Cow::Borrowed(input) = c.http_input() else {
-        panic!("native delivery should borrow")
-    };
-    assert!(std::ptr::eq(input, std::ptr::from_ref(&c.input)));
-    c.history = vec![HistoryEntry::user_text("t1", "flattened history")];
-    assert!(matches!(c.http_input(), Cow::Owned(_)));
 }
 
 #[test]
@@ -1255,7 +953,7 @@ impl IncrementalForkTransport for ForkBackend {
 }
 impl Backend for ForkBackend {
     fn cache_strategy(&self) -> CacheStrategy<'_> {
-        CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(self))
+        CacheStrategy::ExplicitCrossSession(self)
     }
     fn name(&self) -> &'static str {
         "codex-app-server"
@@ -1555,7 +1253,7 @@ async fn prewarm_prefix_advances_shared_base_thread_for_zero_sync_forks() {
     }
     impl Backend for PrewarmForkBackend {
         fn cache_strategy(&self) -> CacheStrategy<'_> {
-            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(self))
+            CacheStrategy::ExplicitCrossSession(self)
         }
         fn name(&self) -> &'static str {
             "codex-app-server"
@@ -2488,7 +2186,7 @@ impl IncrementalForkTransport for ContextForkBackend {
 }
 impl Backend for ContextForkBackend {
     fn cache_strategy(&self) -> CacheStrategy<'_> {
-        CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(self))
+        CacheStrategy::ExplicitCrossSession(self)
     }
     fn name(&self) -> &'static str {
         "codex-app-server"

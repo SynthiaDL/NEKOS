@@ -347,17 +347,8 @@ pub(crate) fn history_sync_input_with_counts(
 }
 
 pub(crate) fn validate_options(options: &CallOptions, backend: &str) -> Result<()> {
-    for (bad, field) in [
-        (options.max_output_tokens.is_some(), "max_output_tokens"),
-        (options.cache_key.is_some(), "cache_key"),
-        (
-            options.thinking_enabled == Some(false),
-            "thinking_enabled=false",
-        ),
-    ] {
-        if bad {
-            return Err(CallOptions::unsupported(backend, field));
-        }
+    if options.thinking_enabled == Some(false) {
+        return Err(CallOptions::unsupported(backend, "thinking_enabled=false"));
     }
     Ok(())
 }
@@ -512,7 +503,7 @@ pub(crate) fn prepare_call<'a>(
         fixed
     );
     let mut schema = request.schema.clone();
-    crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
+    crate::backends::schema::normalize_strict_schema_for_provider(&mut schema);
     Ok(PreparedCall {
         effort,
         is_history,

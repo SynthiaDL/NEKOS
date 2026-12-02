@@ -12,8 +12,6 @@ nekos-contracts = { path = "../contracts" }
 nekos-storage = { path = "../storage" }
 nekos-windows-isolation = { path = "../windows-isolation" }
 jsonschema = { version = "0.58", default-features = false }
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "socks"] }
-secrecy = "0.10"
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,7 +21,6 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
 uuid = { version = "1", features = ["v7", "serde"] }
-webpki-root-certs = "1"
 tokio-util = { version = "0.7", features = ["rt"] }
 
 [target.'cfg(unix)'.dependencies]

@@ -192,16 +192,9 @@ impl ModelMetrics {
 pub struct CallOptions {
     pub thinking_enabled: Option<bool>,
     pub reasoning_effort: Option<String>,
-    pub max_output_tokens: Option<u32>,
-    pub cache_key: Option<String>,
 }
 impl CallOptions {
     pub fn validate(&self) -> Result<()> {
-        if self.max_output_tokens == Some(0) {
-            return Err(Error::InvalidCallOptions(
-                "max_output_tokens must be positive".into(),
-            ));
-        }
         if self
             .reasoning_effort
             .as_ref()
@@ -299,7 +292,7 @@ pub struct StructuredRequest {
 /// ```compile_fail
 /// use nekos_inference::types::{Invocation, OptionsChecked};
 /// fn edit_checked(invocation: Invocation<OptionsChecked>) {
-///     invocation.request().options.max_output_tokens = Some(1);
+///     invocation.request().options.thinking_enabled = Some(true);
 /// }
 /// ```
 #[derive(Debug, Clone)]
@@ -559,13 +552,6 @@ impl ModelContent {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct CacheOutput {
-    pub name: String,
-    pub expires_at: String,
-    pub cached_tokens: u64,
-}
-
 pub type CacheFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
 /// Apply client defaults without overriding explicit per-call options.
@@ -588,12 +574,6 @@ impl<C> ConfiguredClient<C> {
         options.reasoning_effort = options
             .reasoning_effort
             .or_else(|| self.defaults.reasoning_effort.clone());
-        options.max_output_tokens = options
-            .max_output_tokens
-            .or(self.defaults.max_output_tokens);
-        options.cache_key = options
-            .cache_key
-            .or_else(|| self.defaults.cache_key.clone());
         options
     }
 }
@@ -657,8 +637,6 @@ mod tests {
             options
                 .reasoning_effort
                 .get_or_insert_with(|| "custom".into());
-            options.max_output_tokens = options.max_output_tokens.or(Some(1));
-            options.cache_key.get_or_insert_with(|| "custom".into());
             options
         }
         fn model_name(&self) -> &'static str {
@@ -690,20 +668,18 @@ mod tests {
             options,
         }
     }
-    fn options(label: &str, tokens: u32, thinking: bool) -> CallOptions {
+    fn options(label: &str, thinking: bool) -> CallOptions {
         CallOptions {
             thinking_enabled: Some(thinking),
             reasoning_effort: Some(label.into()),
-            max_output_tokens: Some(tokens),
-            cache_key: Some(label.into()),
         }
     }
 
     #[tokio::test]
     async fn nested_defaults_preserve_completion_and_native_precedence() {
         let client = ConfiguredClient::new(
-            ConfiguredClient::new(OptionEcho, options("inner", 2, false)),
-            options("outer", 3, false),
+            ConfiguredClient::new(OptionEcho, options("inner", false)),
+            options("outer", false),
         );
         let completion = client
             .complete(request(CallOptions::default()))
@@ -711,7 +687,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             completion.value,
-            serde_json::to_value(options("outer", 3, false)).unwrap()
+            serde_json::to_value(options("outer", false)).unwrap()
         );
         let native = client
             .complete_native(request(CallOptions::default()))
@@ -719,9 +695,9 @@ mod tests {
             .unwrap();
         assert_eq!(
             native.value,
-            serde_json::to_value(options("custom", 1, true)).unwrap()
+            serde_json::to_value(options("custom", true)).unwrap()
         );
-        let explicit = options("explicit", 4, true);
+        let explicit = options("explicit", true);
         let expected = serde_json::to_value(&explicit).unwrap();
         assert_eq!(
             client.complete(request(explicit)).await.unwrap().value,
@@ -729,7 +705,7 @@ mod tests {
         );
         assert_eq!(
             client
-                .complete_native(request(options("explicit", 4, true)))
+                .complete_native(request(options("explicit", true)))
                 .await
                 .unwrap()
                 .value,

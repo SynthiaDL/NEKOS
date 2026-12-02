@@ -297,20 +297,10 @@ async fn native_unsupported_options_are_errors() {
         let (backend, _fixture, _environment) = backend(kind);
         let storage = Storage::open_in_memory().await.unwrap();
         let rt = Runtime::new(backend, storage);
-        for opt in [
-            CallOptions {
-                max_output_tokens: Some(20),
-                ..Default::default()
-            },
-            CallOptions {
-                cache_key: Some("key".into()),
-                ..Default::default()
-            },
-            CallOptions {
-                thinking_enabled: Some(false),
-                ..Default::default()
-            },
-        ] {
+        for opt in [CallOptions {
+            thinking_enabled: Some(false),
+            ..Default::default()
+        }] {
             let mut r = request();
             r.options = opt;
             assert!(

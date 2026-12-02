@@ -173,7 +173,7 @@ pub fn config_with_source(
     runtime[field] = toml::Value::String(file.path().display().to_string());
     environment
         .parse(&toml::to_string(&runtime).unwrap())?
-        .resolve(std::path::Path::new("runtime.toml"), |_| None)
+        .resolve(std::path::Path::new("runtime.toml"))
         .map(StartupFixture::from)
 }
 

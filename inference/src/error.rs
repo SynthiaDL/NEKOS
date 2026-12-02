@@ -3,7 +3,6 @@ use crate::types::{ContextLimitPolicy, ModelMetrics};
 use nekos_contracts::Usage;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -196,8 +195,6 @@ pub enum Error {
     InvalidCallOptions(String),
     #[error("{backend} does not support LLM call option {option}")]
     UnsupportedCallOption { backend: String, option: String },
-    #[error("HTTP error: {0}")]
-    Http(#[from] reqwest::Error),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
     #[error("I/O error: {0}")]
@@ -218,38 +215,19 @@ pub enum Error {
     AppServer(String),
     #[error("request timed out: {0}")]
     RequestTimeout(String),
-    #[error("model refused the request: {0}")]
-    Refusal(String),
     #[error("model response was incomplete: {0}")]
     Incomplete(String),
-    #[error("model output token limit reached: {0}")]
-    OutputLimit(String),
     #[error("{0}")]
     ContextLimit(Box<ContextLimitError>),
     #[error("invalid model output: {0}")]
     InvalidModelOutput(String),
     #[error("invalid configuration: {0}")]
     InvalidConfiguration(String),
-    #[error("API request failed ({status}): {message}")]
-    Api {
-        status: u16,
-        message: String,
-        retry_after: Option<Duration>,
-    },
     #[error("inference state persistence failed: {0}")]
     Storage(#[from] nekos_storage::Error),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
-
-impl Error {
-    pub(crate) fn retry_after(&self) -> Option<Duration> {
-        match self {
-            Self::Api { retry_after, .. } => *retry_after,
-            _ => None,
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {

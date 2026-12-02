@@ -52,7 +52,7 @@ flowchart BT
 
 ```mermaid
 flowchart TD
-    idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水 + 伏笔扫描（Setups）\n按需预热共享显式前缀（PrefixGroup：Codex 基线线程 / Gemini cachedContents）+ 初稿历史会话"]
+    idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水 + 伏笔扫描（Setups）\n按需预热共享显式前缀（PrefixGroup：Codex 基线线程）+ 初稿历史会话"]
     input["玩家输入台词或 :continue\n（前台进程持有 .session-ID.lock）"]
     b1["Batch-1 并发识别与门控（plan_world）\n复用预热或并发执行后验识别 + 并发执行 Background / Coupling\nReactiveGate / EnvironmentGate / WishGate / InputConstraints"]
     local["本地确定性推进与七级互斥调度\n验证结果 → 推进活动许可与伏笔状态 → 等待并合入同边界的预热伏笔 → 按唯一优先级调度\nComedyEscalation > ReactiveComedy > 高压普通抽签\n> Payoff > Environment > WishSurface > 普通抽签"]
@@ -93,7 +93,7 @@ flowchart TD
 | `AttemptKind` / `AttemptStatus` | 一次执行尝试的诊断记录，类型分 `Turn` / `Options` / `Prewarm`，状态分 `Running` / `Completed` / `Duplicate` / `Failed` / `Cancelled`。 |
 | `AttemptTrace` / `TurnProgress` | 结构化阶段追踪（动态输入、完整 `Usage`、本地抽签/门控诊断）与终端无关的实时进度事件。 |
 | `History` vs `Snapshot` Lane | 物理会话的两种逻辑上下文模式：`History` 增量承接已提交对话历史（Writer）；`Snapshot` 面向只读快照请求（规划、审校、Options），区分 `Strict` / `Linear` 隔离语义并统一由 `HistoryPolicy` 与后端无关的 `prefix_scope` 控制压缩和共享。 |
-| `CacheStrategy` / `PrefixGroup` | `inference/` 统一缓存策略（`ImplicitCrossSession`、`ExplicitCrossSession` 的 `ImmutableHandle`/`IncrementalFork`、`SingleSessionOnly`）、三信号 Compaction 状态机与泛化单写多读前缀组（取代旧 `ForkGroup`），统一管理共享基线/远端缓存预热与并发扇出。 |
+| `CacheStrategy` / `PrefixGroup` | `inference/` 统一缓存策略（`ExplicitCrossSession` 的 Codex `IncrementalFork` 与 `SingleSessionOnly`）、三信号 Compaction 状态机与泛化单写多读前缀组（取代旧 `ForkGroup`），统一管理共享基线预热与并发扇出。 |
 | `Native Response` / `Thought Signature` | 模型原生回复对象与思考签名，仅同后端同模型链复用（`thought_signatures` 仅在同一 attempt 返修内按配置保留，提交时剥离）；跨模型/跨后端返修只传可见文本，提交时归属终稿产出模型。 |
 | `Direction` | 给 Writer 的待演出提案，演出或退出后转入历史记账；所有事实识别直接以已提交正文为准，不再维护独立事件账本。 |
 | `Hook`（`Setups` / `Payoff`） | 提交后空闲预热扫描最新已提交正文产生的伏笔（带 `created_at` 与活跃池上限），由 `Events` 维护生命周期并在后续回合由 `Payoff` 回收（支持空候选退避）。 |
@@ -116,9 +116,9 @@ flowchart TD
 | [src/components/expression_tasks/](../../src/components/expression_tasks) | 模型专属表达识别、发言回合频次统计与来源绑定缓存 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/options/](../../src/components/options) | 按需建议选项（严格只读视野与有界协议纠错） | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/scenes.rs](../../src/components/scenes.rs) / [turns/](../../src/components/turns) | 场景文件边界校验与导入；回合完成、时间合法性校验与历史查询 | [运行时与配置架构](architecture/runtime.md) |
-| [src/config/](../../src/config) | 五份 TOML 解析、凭据来源绑定、跨组件一致性校验与客户端 transport 准备 | [运行时与配置架构](architecture/runtime.md) |
+| [src/config/](../../src/config) | 五份 TOML 解析、跨组件一致性校验与客户端 transport 准备 | [运行时与配置架构](architecture/runtime.md) |
 | [src/cli/](../../src/cli) | 启动装配、`backend inspect/auth`、四层解耦 REPL（`command`/`execute`/`terminal`/`selector`） | [CLI 契约与交互架构](architecture/cli.md) |
-| [inference/src/](../../inference/src) | 统一推理契约、CLI/HTTP 后端、三类 `CacheStrategy`、Compaction 状态机、`PrefixGroup`、物理会话所有权与隔离环境 | [模型后端](architecture/backends.md) |
+| [inference/src/](../../inference/src) | 统一推理契约、CLI 后端（`antigravity`/`codex-app-server`/`claude-code`）、两类 `CacheStrategy`、Compaction 状态机、`PrefixGroup`、物理会话所有权与隔离环境 | [模型后端](architecture/backends.md) |
 | [storage/src/](../../storage/src) | SQLite 持久化引擎、分支链读取、乐观并发提交、前台会话锁与非事实表 | [持久化与分支边界](architecture/persistence.md) |
 | [storage-migrate/](../../storage-migrate/README.md) | 离线显式数据库与业务文档升级工具 | [迁移工具说明](../../storage-migrate/README.md) |
 | [tools/](../../tools/README.md) | 离线探测、A/B 回放、`db_audit` 与 `evidence` 校验工具 | [工具说明](../../tools/README.md) |

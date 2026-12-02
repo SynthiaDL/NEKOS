@@ -28,7 +28,7 @@
 
 ## 后端环境与认证子命令契约
 
-- `nekos --config <path> backend inspect <backend>`：不打开剧情数据库，输出脱敏网络/隔离策略、生效的 `cache_strategy`，并在受管环境内探测 CLI `--version` 与内置已验证范围的匹配状态（未实测显示“未验证”，含例外显示“部分隔离”）。
+- `nekos --config <path> backend inspect <backend>`：不打开剧情数据库，输出脱敏隔离策略、生效的 `cache_strategy`，并在受管环境内探测 CLI `--version`（未实测显示“未验证”，含例外显示“部分隔离”）。
 - `nekos --config <path> backend auth <backend> login|status|logout`：在受管环境执行上游认证（CLI 标识 `claude-code`、`codex-app-server`、`antigravity`，其中 `antigravity` 当前仅支持 `login`、不支持 `status`/`logout`；登录需交互终端；`shared-keyring` 下拒绝 `logout`）。认证变更会使已有客户端失效，完成后需重启 NEKOS；异常中断留下的 `authentication/pending` 状态契约见[模型后端](backends.md#认证生命周期可执行文件指纹与版本探测)。
 
 ## 交互代码四层边界

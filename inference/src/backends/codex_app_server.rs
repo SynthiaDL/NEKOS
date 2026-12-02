@@ -936,7 +936,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
                 h
             };
             let mut schema = request.schema.clone();
-            crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
+            crate::backends::schema::normalize_strict_schema_for_provider(&mut schema);
             let (value, usage, physical_input_tokens, _) = bounded(
                 "base thread sync",
                 self.call_timeout(),
@@ -995,7 +995,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
             let cli_version = self.ensure_version_probed().await.version_string();
             let started = Instant::now();
             let mut schema = request.schema.clone();
-            crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
+            crate::backends::schema::normalize_strict_schema_for_provider(&mut schema);
             let (value, usage, physical_input_tokens, _) = bounded(
                 "ephemeral fork inference",
                 self.call_timeout(),
@@ -1076,7 +1076,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
                 h
             };
             let mut schema = request.schema.clone();
-            crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
+            crate::backends::schema::normalize_strict_schema_for_provider(&mut schema);
             let delta_text = crate::backends::cli::render_entries_for_wire(delta_entries)?;
             let tail = context.snapshot_incremental_tail(session_reused, delta_text.is_some());
             let wire_input = match delta_text {
@@ -1137,9 +1137,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
 
 impl crate::Backend for CodexTransport {
     fn cache_strategy(&self) -> crate::CacheStrategy<'_> {
-        crate::CacheStrategy::ExplicitCrossSession(crate::ExplicitCacheTransport::IncrementalFork(
-            self,
-        ))
+        crate::CacheStrategy::ExplicitCrossSession(self)
     }
     fn cache_idle_ttl(&self) -> Option<Duration> {
         Some(Duration::from_secs(3600))

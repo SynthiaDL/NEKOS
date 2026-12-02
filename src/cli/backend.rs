@@ -9,41 +9,6 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
     let name = match &action {
         BackendAction::Inspect { backend } | BackendAction::Auth { backend, .. } => backend,
     };
-    if matches!(action, BackendAction::Inspect { .. }) {
-        let http = match name.as_str() {
-            "gemini" => config
-                .gemini
-                .as_ref()
-                .map(|c| (nekos::config::BackendKind::Gemini, &c.network)),
-            "openai" => config
-                .openai
-                .as_ref()
-                .map(|c| (nekos::config::BackendKind::OpenAi, &c.network)),
-            "openrouter" => config
-                .openrouter
-                .as_ref()
-                .map(|c| (nekos::config::BackendKind::OpenRouter, &c.network)),
-            "deepseek" => config
-                .deepseek
-                .as_ref()
-                .map(|c| (nekos::config::BackendKind::DeepSeek, &c.network)),
-            _ => None,
-        };
-        if let Some((kind, network)) = http {
-            println!(
-                "后端：{name}\n缓存策略：{}\n网络：{}",
-                kind.cache_strategy().as_str(),
-                network.summary()
-            );
-            return Ok(ExitCode::SUCCESS);
-        }
-        if matches!(
-            name.as_str(),
-            "gemini" | "openai" | "openrouter" | "deepseek"
-        ) {
-            anyhow::bail!("后端 {name} 未启用");
-        }
-    }
     let (kind, binary, environment) = match name.as_str() {
         "claude-code" => config.claude_code.as_ref().map(|c| {
             (
@@ -66,7 +31,9 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
                 &c.environment,
             )
         }),
-        _ => anyhow::bail!("此命令当前仅支持 CLI 后端"),
+        _ => anyhow::bail!(
+            "不支持的后端 {name}（支持：antigravity、codex-app-server、claude-code）"
+        ),
     }
     .ok_or_else(|| anyhow::anyhow!("后端 {name} 未启用"))?;
     if matches!(action, BackendAction::Inspect { .. }) {

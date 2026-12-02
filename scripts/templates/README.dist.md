@@ -13,27 +13,23 @@
 - `runtime.toml`、`planning.toml`、`writing.toml`、`review.toml`、`options.toml`：各模块显式配置
 - `prompts/`：人物指南与创意目录
 - `scenes/`：内置日常场景（`la-soleil-*`）
-- `.env.example`：API Key 环境变量名示例
 
 ---
 
 ## 三步开始游玩
 
-### 1. 准备 AI 账号（二选一）
+### 1. 准备 AI 账号（使用本地 CLI 后端）
 
-- **方式 A：使用已有订阅的命令行工具（默认配置 `antigravity` / `codex_app_server`）**
-  1. 确保本机已安装 `agy` 与 `codex`（或其他你启用的 CLI）。
-  2. 检查 `runtime.toml` 中的 `execution_path`：默认包含 `/home/dev/.local/bin`，若当前用户名不是 `dev` 或工具在其他目录，请改为实际目录。
-  3. 在隔离环境中登录一次：
-     ```sh
-     ./run.sh backend inspect antigravity
-     ./run.sh backend auth antigravity login
-     ./run.sh backend auth codex-app-server login
-     ```
+本程序通过隔离环境调用本地 AI 命令行工具，支持 `antigravity`（`agy`）、`codex_app_server`（`codex`）和 `claude_code`（`claude`）；默认 `runtime.toml` 启用 `antigravity` 与 `codex_app_server`。
 
-- **方式 B：使用 API Key（`gemini` / `openai` / `openrouter` / `deepseek`）**
-  1. 在 `runtime.toml` 中禁用不需要的 CLI 后端（仅保留 `enabled = false`），启用目标 HTTP 后端，并将各功能段落改为对应后端与模型；若更换了 `[draft].model`，请同步在 `review.toml` 中更新或移除 `[[expression_tasks]]`（及 `runtime.toml` 对应段），详见 [进阶配置与取舍](docs/user/configuration.md)。
-  2. 在终端导出对应 API Key（参考 `.env.example`，程序不自动读取 `.env`）。
+1. 确保本机已安装你启用的 CLI（如 `agy`、`codex` 或 `claude`）。
+2. 检查 `runtime.toml` 中的 `execution_path`：默认包含 `/home/dev/.local/bin`，若当前用户名不是 `dev` 或工具在其他目录，请改为实际目录；若需改用或切换后端，详见 [进阶配置与取舍](docs/user/configuration.md)。
+3. 在隔离环境中登录一次：
+   ```sh
+   ./run.sh backend inspect antigravity
+   ./run.sh backend auth antigravity login
+   ./run.sh backend auth codex-app-server login
+   ```
 
 ### 2. 启动程序
 

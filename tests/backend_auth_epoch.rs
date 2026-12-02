@@ -1,6 +1,6 @@
 use nekos_inference::{
-    Backend, BackendFuture, BackendResponse, CacheStrategy, Error, HistoryEntry,
-    ImplicitPrefixTransport, InferenceClient, LogicalContext,
+    Backend, BackendFuture, BackendResponse, CacheStrategy, Error, InferenceClient,
+    LogicalContext, SessionEvents, SessionSyncInput, SingleSessionTransport,
     types::{
         CallOptions, Invocation, ModelMetrics, ModelOutput, OptionsChecked, StructuredClient,
         StructuredRequest,
@@ -16,13 +16,14 @@ struct ChangingBackend {
     calls: AtomicUsize,
     invalidations: AtomicUsize,
 }
-impl ImplicitPrefixTransport for ChangingBackend {
-    fn generate_with_prefix<'a>(
+impl SingleSessionTransport for ChangingBackend {
+    fn generate_session<'a>(
         &'a self,
         _request: &'a Invocation<OptionsChecked>,
         _context: &'a LogicalContext,
-        _active_entries: &'a [HistoryEntry],
-        _prompt_cache_key: Option<&'a str>,
+        _handle: Option<&'a str>,
+        _sync: SessionSyncInput<'a>,
+        _events: &'a mut dyn SessionEvents,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async {
             self.calls.fetch_add(1, Ordering::SeqCst);
@@ -41,10 +42,20 @@ impl ImplicitPrefixTransport for ChangingBackend {
             })
         })
     }
+
+    fn prewarm_session<'a>(
+        &'a self,
+        _request: &'a Invocation<OptionsChecked>,
+        _context: &'a LogicalContext,
+        _sync: SessionSyncInput<'a>,
+        _events: &'a mut dyn SessionEvents,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async { unreachable!("prewarm not used") })
+    }
 }
 impl Backend for ChangingBackend {
     fn cache_strategy(&self) -> CacheStrategy<'_> {
-        CacheStrategy::ImplicitCrossSession(self)
+        CacheStrategy::SingleSessionOnly(self)
     }
     fn name(&self) -> &'static str {
         "epoch-fixture"

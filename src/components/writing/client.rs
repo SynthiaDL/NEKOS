@@ -84,7 +84,6 @@ mod tests {
             request: StructuredRequest,
         ) -> CacheFuture<'_, NativeOutput<Value>> {
             assert_eq!(request.options.thinking_enabled, Some(false));
-            assert_eq!(request.options.max_output_tokens, Some(123));
             assert_eq!(
                 request.logical_context.as_ref().unwrap().input.text(),
                 "input"
@@ -111,7 +110,6 @@ mod tests {
             Probe,
             CallOptions {
                 thinking_enabled: Some(false),
-                max_output_tokens: Some(123),
                 ..Default::default()
             },
         );

@@ -1,4 +1,4 @@
-version = 15
+version = 16
 database = ".nekos/nekos_v3.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -42,52 +42,6 @@ turn_timeout_seconds = 60
 context_warn_ratio = 0.90
 context_error_ratio = 0.95
 model_context_windows = { "gpt-6.1-sol" = 450000 }
-
-[llm_backends.gemini]
-enabled = false
-# To enable, replace enabled = false with all of:
-# enabled = true
-# api_key_env = "GEMINI_API_KEY"
-# api_base = "https://generativelanguage.googleapis.com/v1beta"
-# proxy = "none"
-# bind_address = "none"
-# max_attempts = 3
-# context_warn_ratio = 0.90
-# context_error_ratio = 0.95
-# model_context_windows = { "gemini-2.5-pro" = 1048576 }
-
-[llm_backends.openai]
-enabled = false
-# enabled = true
-# api_key_env = "OPENAI_API_KEY"
-# api_base = "https://api.openai.com/v1"
-# max_attempts = 3
-# proxy = "none"
-# context_warn_ratio = 0.90
-# context_error_ratio = 0.95
-# model_context_windows = { "gpt-5" = 400000 }
-
-[llm_backends.openrouter]
-enabled = false
-# enabled = true
-# api_key_env = "OPENROUTER_API_KEY"
-# api_base = "https://openrouter.ai/api/v1"
-# max_attempts = 3
-# proxy = "none"
-# context_warn_ratio = 0.90
-# context_error_ratio = 0.95
-# model_context_windows = { "anthropic/claude-sonnet-4" = 200000 }
-
-[llm_backends.deepseek]
-enabled = false
-# enabled = true
-# api_key_env = "DEEPSEEK_API_KEY"
-# api_base = "https://api.deepseek.com"
-# max_attempts = 3
-# proxy = "none"
-# context_warn_ratio = 0.90
-# context_error_ratio = 0.95
-# model_context_windows = { "deepseek-reasoner" = 128000 }
 
 [draft]
 backend = "antigravity"

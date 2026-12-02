@@ -28,16 +28,14 @@ pub(crate) struct PrefixWindowInput<'a> {
     pub compaction: CompactionPolicy,
     pub required_from_entry_id: Option<&'a str>,
     pub input_bytes: usize,
-    /// Number of calls accumulated in the same physical thread (`0` for stateless/cached HTTP).
+    /// Number of calls accumulated in the same physical thread.
     pub linear_calls: u64,
     /// Whether `input_bytes` is newly appended on top of `last_input_tokens` (accumulating threads).
     pub include_input_in_delta: bool,
-    /// Empirical idle cache TTL for implicit/session-backed providers (`None` for explicit TTL caches).
+    /// Empirical idle cache TTL for session-backed providers (`None` disables idle-TTL compaction).
     pub cache_idle_ttl: Option<Duration>,
     /// Current wall-clock time as Unix epoch seconds.
     pub now_unix_secs: i64,
-    /// True when an explicit remote prefix cache handle (e.g. Gemini `cachedContent`) has expired.
-    pub cache_expired: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,15 +175,14 @@ pub(crate) fn plan_prefix_window(input: PrefixWindowInput<'_>) -> Result<PrefixW
         0
     };
 
-    let idle_expired = input.cache_expired
-        || input.cache_idle_ttl.is_some_and(|ttl| {
-            let ttl_secs = i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX);
-            input.saved.is_some_and(|saved| {
-                saved
-                    .last_used_at
-                    .is_some_and(|ts| input.now_unix_secs.saturating_sub(ts) >= ttl_secs)
-            })
-        });
+    let idle_expired = input.cache_idle_ttl.is_some_and(|ttl| {
+        let ttl_secs = i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX);
+        input.saved.is_some_and(|saved| {
+            saved
+                .last_used_at
+                .is_some_and(|ts| input.now_unix_secs.saturating_sub(ts) >= ttl_secs)
+        })
+    });
 
     let (compacted, compaction_generation) = match input.compaction {
         CompactionPolicy::Full => (false, base_generation),
@@ -268,7 +265,6 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: Some(Duration::from_secs(300)),
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert_eq!(full.anchor_idx, 0);
@@ -287,7 +283,6 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: Some(Duration::from_secs(300)),
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert_eq!(compact.anchor_idx, 7);
@@ -314,7 +309,6 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: Some(Duration::from_secs(300)),
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert_eq!(no_tokens.estimated_tokens, 0);
@@ -332,7 +326,6 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: None,
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert_eq!(clamped.anchor_idx, 4);
@@ -365,7 +358,6 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: Some(Duration::from_secs(600)),
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert_eq!(below.estimated_tokens, 4_999);
@@ -390,7 +382,6 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: Some(Duration::from_secs(600)),
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert_eq!(at_limit.estimated_tokens, 5_000);
@@ -419,7 +410,6 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: Some(Duration::from_secs(600)),
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert!(!guarded.compacted);
@@ -444,7 +434,6 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: Some(Duration::from_secs(600)),
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert!(thread_compact.compacted);
@@ -477,7 +466,6 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: ttl,
             now_unix_secs: 1_299,
-            cache_expired: false,
         })
         .unwrap();
         assert!(!before_ttl.compacted);
@@ -502,7 +490,6 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: ttl,
             now_unix_secs: 1_300,
-            cache_expired: false,
         })
         .unwrap();
         assert!(at_ttl.compacted);
@@ -529,7 +516,6 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: ttl,
             now_unix_secs: 5_000,
-            cache_expired: true,
         })
         .unwrap();
         assert!(!full_past_ttl.compacted);
@@ -555,36 +541,10 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: ttl,
             now_unix_secs: 5_000,
-            cache_expired: false,
         })
         .unwrap();
         assert!(!no_shrink.compacted);
         assert!(no_shrink.saved_reusable);
-
-        // Explicit cache_expired flag (e.g. expired Gemini cachedContent) triggers compaction on Compact.
-        let explicit_expired = plan_prefix_window(PrefixWindowInput {
-            saved: Some(SavedAnchorState {
-                anchor_entry_id: Some("t1"),
-                synced_entry_ids: Some(&synced),
-                synced_entry_count: synced.len(),
-                compaction_generation: 0,
-                last_input_tokens: Some(2_000),
-                last_used_at: None,
-            }),
-            entries: &entries,
-            compaction: compact_policy,
-            required_from_entry_id: None,
-            input_bytes: 0,
-            linear_calls: 0,
-            include_input_in_delta: false,
-            cache_idle_ttl: None,
-            now_unix_secs: 1_000,
-            cache_expired: true,
-        })
-        .unwrap();
-        assert!(explicit_expired.compacted);
-        assert_eq!(explicit_expired.anchor_idx, 4);
-        assert_eq!(explicit_expired.compaction_generation, 1);
     }
 
     #[test]
@@ -611,7 +571,6 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: None,
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert!(clamped.compacted);
@@ -637,7 +596,6 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: None,
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert!(switched.anchor_reset);
@@ -667,7 +625,6 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: Some(Duration::from_secs(600)),
             now_unix_secs: 1_000,
-            cache_expired: false,
         })
         .unwrap();
         assert_eq!(plan.anchor_idx, 0);

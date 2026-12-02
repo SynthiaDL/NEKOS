@@ -18,9 +18,9 @@ python3 tools/count_rust.py
 
 ## 共用约束
 
-- **配额与数据库安全**：调用模型模式会消耗所配置账号或 API 的额度；导出模式（`--export-only` / 纯导出工具）不启动后端进程也不调用模型。所有工具中**仅 `db_audit` 允许打开剧情数据库**，且严格以只读方式（`SQLITE_OPEN_READ_ONLY`）打开，永不写入或迁移。
-- **显式配置与不读 `.env`**：需要调用模型的工具以及 `writer_draft_probe` / `stable_character_probe` / `comedy_latency_probe`（含 `--export-only` 模式）均要求显式设置 `NEKOS_CONFIG` 指向完整 `runtime.toml`，调用模式复用已选后端的网络、凭据、可执行文件与重试配置（选择已禁用后端直接失败，不自动切换或静默删除不兼容选项；导出模式不启动后端）。仅 `persona_probe` 与未加 `--call` 的 `drama_probe` 独立加载 `--config planning.toml`；`corrector_backend_probe` 额外通过 `NEKOS_REVIEW_CONFIG` 加载独立的 `ReviewConfig`。所有可执行文件均不自动读取 `.env`。
-- **校验边界一致**：复放未改动的已启用功能时复用启动期已校验配置（`prepare_selected_client`）；显式覆写 backend/model/effort 时经 `prepare_client` 重新校验并显式保留该功能的 thinking 与输出上限，不兼容即失败。
+- **配额与数据库安全**：调用模型模式会消耗所配置账号的额度；导出模式（`--export-only` / 纯导出工具）不启动后端进程也不调用模型。所有工具中**仅 `db_audit` 允许打开剧情数据库**，且严格以只读方式（`SQLITE_OPEN_READ_ONLY`）打开，永不写入或迁移。
+- **显式配置与不读 `.env`**：需要调用模型的工具以及 `writer_draft_probe` / `stable_character_probe` / `comedy_latency_probe`（含 `--export-only` 模式）均要求显式设置 `NEKOS_CONFIG` 指向完整 `runtime.toml`，调用模式复用已选 CLI 后端的受管环境、可执行文件与超时配置（选择已禁用后端直接失败，不自动切换或静默删除不兼容选项；导出模式不启动后端）。仅 `persona_probe` 与未加 `--call` 的 `drama_probe` 独立加载 `--config planning.toml`；`corrector_backend_probe` 额外通过 `NEKOS_REVIEW_CONFIG` 加载独立的 `ReviewConfig`。所有可执行文件均不自动读取 `.env`。
+- **校验边界一致**：复放未改动的已启用功能时复用启动期已校验配置（`prepare_selected_client`）；显式覆写 backend/model/effort 时经 `prepare_client` 重新校验并显式保留该功能的 thinking 设置，不兼容即失败。
 - **格式要求**：业务回放夹具须为当前格式（旧库先用 `nekos-storage-migrate` 升级）；精确复放历史 wire 请求请使用 `structured_probe`。
 
 ---
@@ -31,12 +31,12 @@ python3 tools/count_rust.py
 | --- | --- | --- |
 | `db_audit` | 离线只读审计剧情 SQLite 库 | 唯一可打开剧情库的工具（`SQLITE_OPEN_READ_ONLY`）；检测缓存使用、系统 prompt 膨胀/版本漂移、CLI 版本、会话稳定性（关联尝试结束后仍在执行或等待结算的会话会被标记）、压缩增量估算系数偏差（`delta_bytes / 3` 相对大冷启动实测 `tokens/byte` 漂移报警）以及调用时记录的上下文告警与拦截（支持自定义阈值、上游拒绝和发送前拦截，预热回放按原调用计一次），支持 `--turn-inputs [--turn N]` 剖析单轮动态输入、字段视野与单步上下文占用；无异常退出码 `0`，有异常/告警退出码 `1`。 |
 | `evidence` | 零配置查询与校验原作证据库 | 维护 [characterization-evidence.json](../docs/reference/characterization-evidence.json)：支持 `list`、`show [--with-sources]`、`upsert-source`（自动识别 TSV 列并计算 SHA-256）、`upsert-candidate` 等，以及 `check`（一次性校验结构、来源、生产目录、登记 Markdown 引用与本地 `raw_transcripts/` 摘录一致性；注：`check` 不证明语义支持或逐句覆盖）。日常编辑流程见[人物指南与来源](../docs/dev/authoring/characters.md#原作证据查询与日常编辑流程)。 |
-| `structured_probe` | 执行冻结的原始结构化请求 | 显式传入 `--backend`、`--model`、`--thinking`、`--instructions`、`--input`、`--schema`、`--output`（可选 `--effort`、`--provider`、`--max-output-tokens`），按当前 runtime 规则校验并调用。 |
+| `structured_probe` | 执行冻结的原始结构化请求 | 显式传入 `--backend`（`antigravity` / `codex` / `claude`）、`--model`、`--effort`、`--thinking`（`backend` / `enabled`）、`--instructions`、`--input`、`--schema`、`--output`，按当前 runtime 规则校验并调用。 |
 | `planner_latency_probe` | 识别任务耗时与语义校验探测 | 支持 `--component`（`drama_persona`、`drama_interaction`、`drama_events`、`drama_characterizations`、`relationships`）复用生产请求与语义校验，支持 `--request-file` 回放归档请求与 `--continuous` 追加历史。注：`drama_characterizations` 与 `relationships` 仅运行隔离识别与校验，不执行选角或概率抽取；`relationships` 在普通 Drama 关闭时亦可运行（仍须显式提供 `--backend`/`--model`）。 |
 | `persona_probe` | 离线导出并校验 Persona 任务 | 仅加载 `--config planning.toml`，可选 `--result` 离线校验，不调用模型。 |
 | `drama_probe` | 隔离导出/调用 Comedy、Setups、Payoff | `--phase comedy\|setups\|payoff` 复用生产 prompt、schema 与 `components::planning::designer` 校验（Payoff `candidate_count` 为上限，接受 `0..=N`）；默认仅导出，加 `--call` 才显式触发模型调用。 |
 | `comedy_latency_probe` | 1 候选 vs 5 候选成对延迟对照 | 交替顺序执行，`--export-only` 仅导出请求（仍需 `NEKOS_CONFIG`）。 |
-| `corrector_backend_probe` | 多后端审校对照实验 | 需同时设置 `NEKOS_CONFIG` 与 `NEKOS_REVIEW_CONFIG`；并发运行全上下文审校 lane（DeepSeek 可通过 `NEKOS_CLAIM_LEDGER` 启用工具侧 claim ledger 扩展 schema）。 |
+| `corrector_backend_probe` | 多后端审校对照实验 | 需同时设置 `NEKOS_CONFIG` 与 `NEKOS_REVIEW_CONFIG`；在 `antigravity` / `codex` / `claude` 上并发运行全上下文审校 lane（可通过 `NEKOS_CLAIM_LEDGER` 启用工具侧 claim ledger 扩展 schema）。 |
 | `corrector_latency_probe` | Claude 全量/滑窗审校三轮延迟探测 | 要求每项审校均配置为 `claude-code`；测量隔离调用的原生会话复用与分 lane 指标（不含 ExpressionTasks 与 workflow 返修决策）。 |
 | `stable_character_probe` | 单项审校 Prompt A/B 对照 | 通过 `PROBE_AUDIT`、`PROBE_VARIANT`、`PROBE_INSTRUCTIONS` / `PROBE_APPEND` / `PROBE_REPAIR_RULE` 指定变体，支持 `--export-only`（仍需 `NEKOS_CONFIG`）。 |
 | `writer_draft_probe` | Writer 初稿与返修 A/B 对照 | 复用生产世界投影、反馈过滤与已提交原生历史，支持 `--export-only` 与基于保存的原生草稿做返修导出（仍需 `NEKOS_CONFIG`）。 |
@@ -54,7 +54,7 @@ python3 tools/count_rust.py
 以下文件格式与环境变量约定未完整体现在 `--help` 中，按需对照源码维护：
 
 - **`writer_draft_probe`**：读取 `fixture-NAME.json`（`session`/`transcript`/`current_time`/`scene_context`/`current_input`/`world`/`background`）与 `writer-history.json`（已提交回合到原生 `ModelContent` 的映射）；支持 `variant-VARIANT` 旁路文件：`.instructions.txt`（覆盖完整指令）、`.world.json`（覆盖规划状态快照）、`.history.json`（覆盖原生历史）、`.append.txt` / `-NAME.append.txt` / `-NAME-RUN.append.txt`（追加对照说明）、`.no-reminder`（关闭回合提醒）、`.per-run`（要求逐 run 附加文件）、`.revise.json`（`{draft_variant, repair}`，返修必须复用前序产物保存的原生 `context`，不做纯文本近似）。
-- **审校探测工具**：`corrector_latency_probe` 读取 `fixture-1.json`..`fixture-3.json`；`stable_character_probe` 读取 `fixture-NAME.json`（必填 `PROBE_AUDIT`、`PROBE_VARIANT`，可选 `PROBE_INSTRUCTIONS` / `PROBE_APPEND` / `PROBE_REPAIR_RULE`）；`corrector_backend_probe` 读取 `fixtures/*.json`（另含 `attempt:{id,linked_turn_id}`，必填 `NEKOS_REVIEW_CONFIG`，DeepSeek 可设 `NEKOS_CLAIM_LEDGER`）。
+- **审校探测工具**：`corrector_latency_probe` 读取 `fixture-1.json`..`fixture-3.json`；`stable_character_probe` 读取 `fixture-NAME.json`（必填 `PROBE_AUDIT`、`PROBE_VARIANT`，可选 `PROBE_INSTRUCTIONS` / `PROBE_APPEND` / `PROBE_REPAIR_RULE`）；`corrector_backend_probe` 读取 `fixtures/*.json`（另含 `attempt:{id,linked_turn_id}`，必填 `NEKOS_REVIEW_CONFIG`，可选设 `NEKOS_CLAIM_LEDGER`）。
 - **规划与创意探测工具**：`persona_probe` 夹具为 `{scene, foreground, turns:[{user, narrative}]}`；`drama_probe` 输入在边界解码为 `tools::designer::DesignerInput` 并与 `--phase` 校验一致；`comedy_latency_probe` 读取 `DIR/latency-cases.json`（`[{key, input}]`）。
 
 ---

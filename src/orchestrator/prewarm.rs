@@ -26,7 +26,7 @@ type PrefixGroupDedupKey = (
     Option<String>,
     String,
     String,
-    Option<String>,
+    String,
 );
 
 fn prefix_group_dedup_key(
@@ -34,14 +34,11 @@ fn prefix_group_dedup_key(
     request: &nekos_inference::types::StructuredRequest,
     context: &nekos_inference::LogicalContext,
 ) -> Option<PrefixGroupDedupKey> {
-    use nekos_inference::{CacheStrategy, CompactionPolicy, ExplicitCacheTransport, PrefixScope};
-    let include_schema = match rt.backend().cache_strategy() {
-        CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(_)) => true,
-        CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(_)) => false,
-        CacheStrategy::ImplicitCrossSession(_) | CacheStrategy::SingleSessionOnly(_) => {
-            return None;
-        }
-    };
+    use nekos_inference::{CacheStrategy, CompactionPolicy, PrefixScope};
+    match rt.backend().cache_strategy() {
+        CacheStrategy::ExplicitCrossSession(_) => {}
+        CacheStrategy::SingleSessionOnly(_) => return None,
+    }
     let scope = match &context.prefix_scope {
         PrefixScope::Shared(name) => format!("shared:{name}"),
         PrefixScope::Private => format!(
@@ -69,7 +66,7 @@ fn prefix_group_dedup_key(
         context.required_from_entry_id.clone(),
         fixed_digest,
         request.instructions.clone(),
-        include_schema.then(|| request.schema.to_string()),
+        request.schema.to_string(),
     ))
 }
 
@@ -757,10 +754,9 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         Ok(Some(worker))
     }
 
-    /// Speculatively cold-seed the `writer_draft` native history session (`SingleSessionOnly`) or
-    /// explicit remote prefix cache (`ExplicitCrossSession(ImmutableHandle)`) for the current
-    /// committed boundary when no compatible warm session/cache exists. No-op when unsupported or
-    /// already warm.
+    /// Speculatively cold-seed the `writer_draft` native history session (`SingleSessionOnly`) for
+    /// the current committed boundary when no compatible warm session exists. No-op when
+    /// unsupported or already warm.
     pub async fn prewarm_writer_draft(
         self: &Arc<Self>,
         session: &mut ForegroundSession,
@@ -772,9 +768,6 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         if !matches!(
             rt.backend().cache_strategy(),
             nekos_inference::CacheStrategy::SingleSessionOnly(_)
-                | nekos_inference::CacheStrategy::ExplicitCrossSession(
-                    nekos_inference::ExplicitCacheTransport::ImmutableHandle(_)
-                )
         ) {
             return Ok(None);
         }

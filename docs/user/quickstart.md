@@ -9,41 +9,22 @@ NEKOS 是一个在命令行里游玩的**多角色互动故事程序**。你只�
 ## 第一步：获取 NEKOS
 
 - **方式 1（推荐，Linux 预编译发布包）**：解压发布包后进入目录，下文命令均使用 `./run.sh` 启动。
-- **方式 2（从源码运行，Linux / Windows）**：安装 Rust 工具链后，在仓库根目录使用 `cargo run -- --config runtime.toml` 启动（下文中 `./run.sh ...` 均可等价替换为 `cargo run -- --config runtime.toml ...`；注：Windows 下 HTTP API 后端可直接使用，CLI 后端的真实环境隔离尚待实测验收）。
+- **方式 2（从源码运行，Linux / Windows）**：安装 Rust 工具链后，在仓库根目录使用 `cargo run -- --config runtime.toml` 启动（下文中 `./run.sh ...` 均可等价替换为 `cargo run -- --config runtime.toml ...`；注：Windows 下 CLI 后端的真实环境隔离尚待实测验收）。
 
 ---
 
-## 第二步：准备一个 AI 账号（二选一）
+## 第二步：准备本地 AI 命令行工具
 
-NEKOS 本身不包含云端模型，需要连接你已有的 AI 服务（会产生对应账号额度或 API 费用）。根据你手头的资源任选一种方式：
+NEKOS 本身不包含云端模型，需要通过受管隔离环境调用你本机已安装的受支持 AI 命令行工具（会产生对应账号额度消耗）。当前支持三个 CLI 后端：
 
-### 路线 A：使用按量付费的 API Key（最省心，适合新手）
+- **`antigravity`**（`agy`）
+- **`codex_app_server`**（`codex`）
+- **`claude_code`**（`claude`）
 
-支持 **OpenAI / Gemini / DeepSeek / OpenRouter**。以只用一个 API Key（例如 OpenAI 或 DeepSeek）为例：
+仓库默认的 [runtime.toml](../../runtime.toml) 启用了 `antigravity` 与 `codex_app_server`（`claude_code` 默认关闭，如需切换或收束为单一 CLI 后端，见[进阶配置与取舍](configuration.md#如何把多后端收束为单一-cli-后端配置)）：
 
-1. 打开根目录的 [runtime.toml](../../runtime.toml)：
-   - 将默认启用的 `[llm_backends.antigravity]` 与 `[llm_backends.codex_app_server]` 改为仅保留一行 `enabled = false`（禁用后端时不能保留其他字段）；
-   - 找到你要用的服务（如 `[llm_backends.openai]`、`[llm_backends.gemini]`、`[llm_backends.deepseek]` 或 `[llm_backends.openrouter]`），取消注释并设为 `enabled = true`；
-   - 将文件下方各功能段落（`[draft]`、`[revision]`、`[audits.*]`、`[planning.*]` 等）里的 `backend`、`model` 与选项改为你启用的后端和模型（HTTP 后端支持的参数写法见[进阶配置与取舍](configuration.md#如何把多模型收束为单-api-key配置)）；
-   - 打开 [review.toml](../../review.toml) 处理 `[[expression_tasks]]`：程序启动时会严格校验其 `writer_model` 与 `[draft].model` 一致（即使设为 `enabled = false` 也会校验）。如果你更换了写手模型，请同步移除 `review.toml` 中的 `[[expression_tasks]]` 及 `runtime.toml` 中对应的 `[expression_tasks.*]`，或将 `writer_model` 改为新模型名并按需设为 `enabled = false`。
-2. 在终端里**显式导出 API Key**（NEKOS 为了安全**不会自动读取 `.env` 文件**，变量名参考 [.env.example](../../.env.example)）：
-
-```sh
-# Linux（bash / zsh）
-export OPENAI_API_KEY="你的密钥"
-```
-
-```powershell
-# Windows PowerShell
-$env:OPENAI_API_KEY="你的密钥"
-```
-
-### 路线 B：使用已订阅的命令行工具（仓库默认配置）
-
-如果你已经安装了受支持的 AI 命令行工具（仓库默认 [runtime.toml](../../runtime.toml) 使用 `antigravity`（`agy`）与 `codex_app_server`（`codex`），另支持 `claude_code`（`claude`））：
-
-1. 检查 [runtime.toml](../../runtime.toml) 中对应后端的 `execution_path`：
-   - 仓库默认配置包含 `/home/dev/.local/bin`；如果你的用户名不是 `dev` 或工具安装在其他目录（可用 `which agy` / `which codex` 查看），请把 `execution_path` 改成实际目录。
+1. 确保本机已安装所需命令行工具，并检查 [runtime.toml](../../runtime.toml) 中对应后端的 `execution_path`：
+   - 仓库默认配置包含 `/home/dev/.local/bin`；如果你的用户名不是 `dev` 或工具安装在其他目录（可用 `which agy` / `which codex` / `which claude` 查看），请把 `execution_path` 改成实际目录。
 2. 在 NEKOS 的独立隔离环境中完成一次登录（不会覆盖你个人平时的命令行配置）：
 
 ```sh
@@ -52,7 +33,7 @@ $env:OPENAI_API_KEY="你的密钥"
 ./run.sh backend auth codex-app-server login
 ```
 
-> 认证状态变更后如果 NEKOS 正在运行，请重启一次使其生效。
+> 认证状态变更后如果 NEKOS 正在运行，请重启一次使其生效。若你改用 `claude_code`，执行 `./run.sh backend auth claude-code login` 即可。
 
 ---
 

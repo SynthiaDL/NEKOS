@@ -76,9 +76,9 @@ impl StructuredClient for FakeWriter {
 
     fn backend_name(&self) -> &'static str {
         if self.cache_mode == WriterCacheMode::Inline {
-            "openrouter"
+            "claude-code"
         } else {
-            "gemini"
+            "antigravity"
         }
     }
 
@@ -164,7 +164,7 @@ impl StructuredClient for FakeReviewClient {
         "fake-review"
     }
     fn backend_name(&self) -> &'static str {
-        "openai"
+        "codex-app-server"
     }
     fn complete(
         &self,

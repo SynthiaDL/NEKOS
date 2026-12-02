@@ -1,19 +1,19 @@
 # 模型后端
 
-后端实现位于 [inference/src/backends/](../../../inference/src/backends)，统一推理契约、缓存策略、压缩状态机与前缀分组位于 [inference/src/lib.rs](../../../inference/src/lib.rs)、[inference/src/compaction.rs](../../../inference/src/compaction.rs)、[inference/src/prefix_group.rs](../../../inference/src/prefix_group.rs) 与 [inference/src/cache.rs](../../../inference/src/cache.rs)。具体上游 CLI 的平台兼容性与账号行为以实际环境验证为准。
+后端实现位于 [inference/src/backends/](../../../inference/src/backends)（支持 `antigravity`、`codex-app-server` 与 `claude-code` 三个 CLI 后端），统一推理契约、缓存策略、压缩状态机与前缀分组位于 [inference/src/lib.rs](../../../inference/src/lib.rs)、[inference/src/compaction.rs](../../../inference/src/compaction.rs) 与 [inference/src/prefix_group.rs](../../../inference/src/prefix_group.rs)。具体上游 CLI 的平台兼容性与账号行为以实际环境验证为准。
 
 ## 统一推理契约
 
 业务组件只向 `StructuredClient` 提交指令、输入、schema、调用选项与可选逻辑上下文（`History` 或区分 `Strict` / `Linear` 隔离语义的 `Snapshot`，附带显式 `HistoryPolicy` 与后端无关的 `prefix_scope`），由后端处理协议适配、用量/指标计量、前缀缓存策略与物理会话管理；后端绝不按业务角色名分派 schema。
 
 - **逻辑事实边界优先**：逻辑历史与快照由业务组件选定，后端物理会话的留存消息绝不能扩大事实权限。当配置指纹、上下文前缀或原生历史不兼容时必须重建会话；调用失败或取消后的残缺会话标为 `stale`，绝不继续复用。仅在明确确认远端会话缺失且本次输入尚未发出时允许自动重建一次，输入已发出后的不确定失败不自动重放。
-- **会话所有权与取消清理**：可复用调用显式共享所选存档的 lane 所有者。每个逻辑 lane 将物理状态移交给一次调用，后续调用等待前一次执行及清理完成；共享显式前缀通过 `PrefixGroup` 按单写多读协调预热与并发扇出。独立工具在多次调用间共享同一租约才能保留活进程。显式远端前缀缓存按缓存键协调查询、续租和创建。整轮 attempt 由 `SessionReuseCleanupGuard` 保护：提交完成时按 `HistoryLaneOutcome` 显式决定历史 lane 是 `Reconcile`（常规无返修回合，对齐至精简后的已提交历史以继续增量同步）还是 `Invalidate`（触发返修的回合，立即失效并关闭句柄，防止被打回的初稿残留于后续物理会话）；原生调用独占状态记录，取得句柄即登记。取消时将记录与租约交给收尾任务，核对调用身份后标记残缺会话并关闭句柄。整轮结算自身遭中断时，守卫登记补偿任务；正常离开交互循环会等待推理收尾和 Codex 子进程回收。
+- **会话所有权与取消清理**：可复用调用显式共享所选存档的 lane 所有者。每个逻辑 lane 将物理状态移交给一次调用，后续调用等待前一次执行及清理完成；共享显式前缀通过 `PrefixGroup` 按单写多读协调预热与并发扇出。独立工具在多次调用间共享同一租约才能保留活进程。整轮 attempt 由 `SessionReuseCleanupGuard` 保护：提交完成时按 `HistoryLaneOutcome` 显式决定历史 lane 是 `Reconcile`（常规无返修回合，对齐至精简后的已提交历史以继续增量同步）还是 `Invalidate`（触发返修的回合，立即失效并关闭句柄，防止被打回的初稿残留于后续物理会话）；原生调用独占状态记录，取得句柄即登记。取消时将记录与租约交给收尾任务，核对调用身份后标记残缺会话并关闭句柄。整轮结算自身遭中断时，守卫登记补偿任务；正常离开交互循环会等待推理收尾和 Codex 子进程回收。
 - **上下文窗口检测与安全护栏**：每个启用后端在 [runtime.toml](../../../runtime.toml) 中显式声明模型上下文窗口与两段比例阈值（告警线 / 错误线），以单步实测输入 token（含缓存读取与缓存写入）判定水位。达告警线时通过 `ModelMetrics` 与诊断阶段输出告警并继续运行（不触发破缓存轮换）；单步用量缺失时保留上次有效观测。调整窗口或比例后继续按原会话键查找；若历史会话或共享基线的已知冷启动水位也达到新错误线，则在发送前拦截；若仅多次复用后的物理历史过长，则允许按当前授权历史冷重建。实测达到错误线或上游返回上下文超限时，统一归并为强类型 `Error::ContextLimit`（不自动重试），立即终止调用、保留已发生的计费阶段记录并使物理会话失效。旧的 `cache_read_ratio` 与 `economic_period_for` 重复堆叠轮转已移除，改由下方统一的 Compaction 状态机按功能级 `HistoryPolicy` 管理前缀收缩。
-- **零拷贝投递与选项校验**：调用选项在执行边界转为不可变已校验 `Invocation`，各后端仅校验自身能力边界；显式远端缓存准备返回 `Inline` 或 `Cached` 投递视图，非支持显式缓存的后端遇到 `Cached` 直接拒绝。
+- **选项校验**：调用选项在执行边界转为不可变已校验 `Invocation`，各后端仅校验自身能力边界。
 
 ## 共享实例与进程隔离
 
-启动装配时，同一启用的底层后端只准备一次基础设施资源（受管环境、常驻 Codex `app-server` RPC 进程或 HTTP 连接池），参数相同的绑定共享 `Arc<dyn Backend>`，同时保持不同功能的模型/选项/lane 相互独立。
+启动装配时，同一启用的底层后端只准备一次基础设施资源（受管环境与常驻 Codex `app-server` RPC 进程），参数相同的绑定共享 `Arc<dyn Backend>`，同时保持不同功能的模型/选项/lane 相互独立。
 
 Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管道。每次新建进程使用独立的受管私有目录，并在该目录生成 agent 或系统提示文件。轮换、失效和切档按所有权回收子进程；可恢复的对话 ID 持久化，返回旧存档时可用新目录恢复历史。进程树回收失败时记录错误和保留的目录路径。stderr 读取任务持续排空管道并独占有界尾部，收尾超时可请求读取任务交出已收集的诊断。[资源所有权决策](../decisions/cli-lane-resource-ownership.md)
 
@@ -27,13 +27,10 @@ Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管�
 
 ## 统一缓存策略（`CacheStrategy`）、Compaction 状态机与 `PrefixGroup`
 
-`inference/` 用统一的三种 **`CacheStrategy`** 抽象取代原先零散的按后端能力开关（详见 [inference/src/lib.rs](../../../inference/src/lib.rs) 与 [inference/src/cache.rs](../../../inference/src/cache.rs)）：
+`inference/` 用统一的 **`CacheStrategy`** 抽象管理各 CLI 后端的会话与前缀复用（详见 [inference/src/lib.rs](../../../inference/src/lib.rs)）：
 
-1. **`ImplicitCrossSession`（OpenAI / DeepSeek / OpenRouter）**：无状态前缀缓存 + 显式缓存断点（如 OpenRouter `cache_control`、OpenAI `prompt_cache_key`）+ 持久化的 **sticky anchor**（`PrefixCache::ImplicitAnchor`）。未触发压缩前，逻辑前缀保持只增不减，避免逐轮滑窗频繁击穿服务端隐式前缀缓存。
-2. **`ExplicitCrossSession`（显式共享前缀句柄）**：分为两种传输形态——
-   - **`ImmutableHandle`（Gemini `cachedContents`）**：统一支持 `History` 与 `Snapshot` 的远端显式缓存创建、临期续租、尾部增量投递与不可用时的内联降级；
-   - **`IncrementalFork`（Codex `app-server`）**：对声明共享 `prefix_scope` 或严隔离（`SnapshotIsolation::Strict`）的 `Snapshot` 任务维护共享/独立基线线程并以瞬态 `ephemeral fork` 扇出；对私有线性快照（`PrefixScope::Private` + `SnapshotIsolation::Linear`）直接走单线程增量追加，省去基线 ACK 与 fork 开销（原生 `History` 链路仍显式拒绝）。
-3. **`SingleSessionOnly`（Antigravity / Claude Code）**：统一线性增量 delta 同步，核心保障包括：
+1. **`ExplicitCrossSession`（Codex `app-server` 的 `IncrementalFork`）**：对声明共享 `prefix_scope` 或严隔离（`SnapshotIsolation::Strict`）的 `Snapshot` 任务维护共享/独立基线线程并以瞬态 `ephemeral fork` 扇出；对私有线性快照（`PrefixScope::Private` + `SnapshotIsolation::Linear`）直接走单线程增量追加，省去基线 ACK 与 fork 开销（原生 `History` 链路仍显式拒绝）。
+2. **`SingleSessionOnly`（Antigravity / Claude Code）**：统一线性增量 delta 同步，核心保障包括：
    - **前缀超集推进**：只要当前有效历史条目以已同步条目序列为前缀且摘要一致，即便任务间歇多轮才再次运行，也直接复用既有会话并仅发送增量 delta；
    - **严隔离同边界退避**：`SnapshotIsolation::Strict` 拒绝向未提交的 `Pending` 会话追加，且在同一 `Boundary` 无新提交回合时拒绝复用已运行过的 `Clean` 会话；
    - **Antigravity 超 128 KB 分块增量引导**：单次历史超过安全内联阈值（128 KB）时，保持代理系统指令完全静态以维持活 worker 签名与缓存，改用多个有序分块引导 turn 逐块同步历史后再发送最终请求，而非改写系统指令。
@@ -42,10 +39,10 @@ Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管�
 
 - **Compaction 状态机**（详见 [inference/src/compaction.rs](../../../inference/src/compaction.rs)）：所有后端共用同一套锚点推进与压缩判定，彻底移除旧 `cache_read_ratio` / `economic_period_for` 重复堆叠轮转。`Full` 策略永不压缩；`Compact { compaction_limit, retain_turns }` 在满足可收缩条件（窗口可向前收紧或线性线程已累积多轮调用，防止刚压缩后抖动）时，由**三类信号**触发主动压缩并保留最近 `retain_turns` 轮（受业务传入的 `required_from_entry_id` 兜底，绝不裁掉逻辑窗口所需回合）：
   1. **实测水位触发**：上次实测 `last_input_tokens >= compaction_limit`；
-  2. **空闲缓存 TTL 过期触发**：后端经验空闲缓存 TTL 到期（或显式远端缓存句柄已过期）时趁缓存已冷主动压缩，避免下次带冷全量前缀重试；
+  2. **空闲缓存 TTL 过期触发**：后端经验空闲缓存 TTL 到期时趁缓存已冷主动压缩，避免下次带冷全量前缀重试；
   3. **快速游玩大跳变保护**：结合增量字节估算 `last_input_tokens + delta_bytes / 3`，在快节奏推进或间歇任务积压多轮时提前防护单步跃过上限。
   离线审计工具 [tools/src/db_audit.rs](../../../tools/src/db_audit.rs) 共享同一常量执行 `delta_bytes / 3` 漂移校准检查，及时发现实际分词比例偏离估算的情况。
-- **泛化 `PrefixGroup` 统一预热与扇出**（详见 [inference/src/prefix_group.rs](../../../inference/src/prefix_group.rs)）：取代旧的 Codex 专用分组器，按后端、模型、缓存身份、`prefix_scope`、压缩策略、固定前缀与指令（`IncrementalFork` 额外纳入 `outputSchema`）去重，为 `ExplicitCrossSession`（`IncrementalFork` 基线线程与 `ImmutableHandle` 远端缓存）提供单写预热与并发多读扇出；`ImplicitCrossSession` 与 `SingleSessionOnly` 透明走直连路径。
+- **泛化 `PrefixGroup` 统一预热与扇出**（详见 [inference/src/prefix_group.rs](../../../inference/src/prefix_group.rs)）：按后端、模型、缓存身份、`prefix_scope`、压缩策略、固定前缀、指令与 `outputSchema` 去重，为 `ExplicitCrossSession`（Codex `IncrementalFork` 基线线程）提供单写预热与并发多读扇出；`SingleSessionOnly` 透明走直连路径。
 
 ### Codex `IncrementalFork` 共享基线与设计取舍
 
@@ -64,7 +61,6 @@ Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管�
 - **Codex app-server**：专属 `CODEX_HOME`（文件凭据存储）与 `GIT_CEILING_DIRECTORIES`（指向 `work_dir` 截断 Git 向上发现），进程启动 `-c` 覆盖项与全部线程生命周期 RPC（`thread/start`、`thread/resume`、`thread/fork`）均施加完整零工具与禁用项目发现配置（含 `project_root_markers = []`、`project_doc_max_bytes = 0`、禁用 `skills.bundled` 与默认工具/技能/环境指令，防止多进程并发刷新系统技能缓存、祖先 `.git` 触发项目配置/skill 加载以及跨进程 `thread/resume` 回退到默认工具并破坏前缀缓存；`thread/resume` 同时传 `excludeTurns: true`）；`read_turn` 监听当前 `turnId` 的 `"error"` 通知，对不可恢复或长退避错误（限流、配额、鉴权、上下文超限等）立即失败。每个连接任务独占子进程和待回复表，按请求 ID 登记、撤销和分发响应。专用写任务完整投递帧，其他在途请求可独立完成，服务端请求单独处理。发送 `turn/start` 前先订阅通知，保留提前到达的正文、usage 与完成事件；订阅积压与管道关闭分别报告。开始请求可能已发出时，即使调用方离开，短命任务也会等待有时限的回复，拿到 turn ID 后向原进程发送中断。
 - **Claude Code**：基于 `stream-json` 与 `StructuredOutput`，空工具且严格 MCP；仅支持专属 profile 内的本机 `claude.ai` 登录。缺失会话诊断严格匹配精确错误文本，避免误把其他 `"not found"` 当会话丢失；计量只取当次 `result.usage`，不重复累计跨会话统计。
 - **Antigravity**：基于 `stream-json` 与精简 Agent（仅保留结构化返回工具 `finish`，禁用业务工具/subagent/MCP）；校验前仅剥离上游泄漏的顶层 `toolAction`/`toolSummary`（若 schema 未显式声明）；代理系统指令全程保持静态，单次历史超过 128 KB 时改用分块增量引导 turn 同步而非改写系统指令；支持空闲期对缺失/失效的 `writer_draft` 历史会话做轻量 ACK 预热；计费用量按 step 去重累加，单步上下文占用取各 step 峰值。
-- **HTTP 后端（Gemini / OpenAI / OpenRouter / DeepSeek）**：统一禁用环境代理与系统 CA，按后端显式声明直连或代理 URL 并使用内置根证书与完整 TLS 校验；超时不自动重试，其他可重试错误受各后端独立 `max_attempts` 限制；OpenRouter 按功能固定 provider，不自动回退。Gemini 走 `ExplicitCrossSession(ImmutableHandle)` 统一管理 `History` 与 `Snapshot` 的 `cachedContents` 预热与扇出；OpenAI / OpenRouter / DeepSeek 走 `ImplicitCrossSession` 维护 sticky anchor 与缓存断点/路由键。
 
 ## 认证生命周期、可执行文件指纹与版本探测
 

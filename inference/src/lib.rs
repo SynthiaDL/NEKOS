@@ -1,7 +1,6 @@
 //! Component-independent logical context, unified cache strategies, and physical backend execution.
 use nekos_storage::Storage;
 pub mod backends;
-pub(crate) mod cache;
 pub(crate) mod compaction;
 mod error;
 mod prefix_group;
@@ -13,7 +12,7 @@ pub use error::{
     ContextLimitError, ContextLimitSource, Error, RejectedStageUsage, Result, utilization_percent,
 };
 pub use nekos_contracts::backend::{
-    Authority, BackendConversation, CacheStrategyKind, ConversationState, PrefixCache,
+    Authority, BackendConversation, CacheStrategyKind, ConversationState,
 };
 pub use prefix_group::PrefixGroup;
 pub use sessions::SessionLanes;
@@ -29,7 +28,7 @@ use crate::types::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sessions::{ConversationLease, LaneKey};
-use std::{borrow::Cow, fmt::Write as _, future::Future, pin::Pin, sync::Arc};
+use std::{fmt::Write as _, future::Future, pin::Pin, sync::Arc};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -289,34 +288,6 @@ impl LogicalContext {
         })
     }
 
-    /// Preserve HTTP message/cache-boundary delivery for snapshot components.
-    pub fn http_input(&self) -> Cow<'_, CallInput> {
-        self.http_input_for_entries(&self.history)
-    }
-
-    pub fn http_input_for_entries(&self, entries: &[HistoryEntry]) -> Cow<'_, CallInput> {
-        if (self.fixed.is_empty() && entries.is_empty()) || self.uses_native_messages_for(entries) {
-            return Cow::Borrowed(&self.input);
-        }
-        let mut parts = Vec::new();
-        for m in self
-            .fixed
-            .iter()
-            .chain(entries.iter().flat_map(|e| e.messages.iter()))
-        {
-            for p in &m.parts {
-                if let Some(t) = p.get("text").and_then(Value::as_str) {
-                    parts.push(crate::types::InputPart::cached(t));
-                }
-            }
-        }
-        match &self.input {
-            CallInput::Text(t) => parts.push(crate::types::InputPart::text(t)),
-            CallInput::Parts(v) => parts.extend(v.clone()),
-        }
-        Cow::Owned(CallInput::Parts(parts))
-    }
-
     pub fn wire_input(&self) -> String {
         self.wire_input_for_session(true, false)
     }
@@ -445,29 +416,6 @@ impl BackendResponse {
     }
 }
 
-/// Physical delivery of the selected logical history for immutable explicit-cache transports.
-#[derive(Debug, Clone)]
-pub enum Delivery<'a> {
-    Inline {
-        messages: &'a [&'a ModelContent],
-    },
-    Cached {
-        name: String,
-        tail: &'a [&'a ModelContent],
-    },
-}
-
-impl Delivery<'_> {
-    pub fn inline_messages(&self) -> Result<&[&ModelContent]> {
-        match self {
-            Self::Inline { messages } => Ok(messages),
-            Self::Cached { .. } => Err(Error::InvalidModelOutput(
-                "backend does not support explicit cached delivery".into(),
-            )),
-        }
-    }
-}
-
 /// Incremental synchronization slice passed to single-session CLI backends.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionSyncInput<'a> {
@@ -477,59 +425,17 @@ pub struct SessionSyncInput<'a> {
 }
 
 pub enum CacheStrategy<'a> {
-    ImplicitCrossSession(&'a dyn ImplicitPrefixTransport),
-    ExplicitCrossSession(ExplicitCacheTransport<'a>),
+    ExplicitCrossSession(&'a dyn IncrementalForkTransport),
     SingleSessionOnly(&'a dyn SingleSessionTransport),
 }
 
 impl CacheStrategy<'_> {
     pub const fn kind(&self) -> CacheStrategyKind {
         match self {
-            Self::ImplicitCrossSession(_) => CacheStrategyKind::ImplicitCrossSession,
             Self::ExplicitCrossSession(_) => CacheStrategyKind::ExplicitCrossSession,
             Self::SingleSessionOnly(_) => CacheStrategyKind::SingleSessionOnly,
         }
     }
-}
-
-pub enum ExplicitCacheTransport<'a> {
-    ImmutableHandle(&'a dyn ImmutablePrefixCacheTransport),
-    IncrementalFork(&'a dyn IncrementalForkTransport),
-}
-
-pub trait ImplicitPrefixTransport: Send + Sync {
-    fn generate_with_prefix<'a>(
-        &'a self,
-        request: &'a types::Invocation<types::OptionsChecked>,
-        context: &'a LogicalContext,
-        active_entries: &'a [HistoryEntry],
-        prompt_cache_key: Option<&'a str>,
-    ) -> BackendFuture<'a, BackendResponse>;
-}
-
-pub trait ImmutablePrefixCacheTransport: Send + Sync {
-    fn create_cache<'a>(
-        &'a self,
-        instructions: &'a str,
-        contents: &'a [&'a ModelContent],
-        display_name: &'a str,
-        ttl_seconds: u64,
-    ) -> BackendFuture<'a, types::CacheOutput>;
-
-    fn renew_cache<'a>(
-        &'a self,
-        name: &'a str,
-        ttl_seconds: u64,
-    ) -> BackendFuture<'a, types::CacheOutput>;
-
-    fn count_tokens<'a>(&'a self, contents: &'a [&'a ModelContent]) -> BackendFuture<'a, u64>;
-
-    fn generate_with_delivery<'a>(
-        &'a self,
-        request: &'a types::Invocation<types::OptionsChecked>,
-        context: &'a LogicalContext,
-        delivery: &'a Delivery<'a>,
-    ) -> BackendFuture<'a, BackendResponse>;
 }
 
 pub trait IncrementalForkTransport: Send + Sync {
@@ -1027,7 +933,7 @@ impl Runtime {
         self.execute_checked(&request, context).await
     }
 
-    /// Prewarm an explicit cross-session prefix cache (Codex base thread or Gemini `cachedContents`).
+    /// Prewarm an explicit cross-session prefix cache (Codex base thread).
     /// Returns `Ok(true)` when applicable and warmed, or `Ok(false)` for strategies that do not
     /// require explicit cross-session prewarming.
     pub async fn prewarm_prefix(
@@ -1045,10 +951,8 @@ impl Runtime {
         let request = types::Invocation::new(request).check()?;
         validate_compaction_policy(context.compaction)?;
         match self.backend.cache_strategy() {
-            CacheStrategy::ImplicitCrossSession(_) | CacheStrategy::SingleSessionOnly(_) => {
-                Ok(false)
-            }
-            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(_)) => {
+            CacheStrategy::SingleSessionOnly(_) => Ok(false),
+            CacheStrategy::ExplicitCrossSession(_) => {
                 if !context.kind.is_snapshot()
                     || !(matches!(
                         context.kind,
@@ -1079,39 +983,12 @@ impl Runtime {
                 ))
                 .await
             }
-            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(
-                transport,
-            )) => {
-                let lanes = self.session_for(&scope.session_id)?;
-                let work = async {
-                    if self.store.boundary(&scope.session_id).await? != scope.boundary() {
-                        return Ok(false);
-                    }
-                    check_backend_configuration(self.backend.as_ref()).await?;
-                    let prepared = cache::prepare_explicit_remote(
-                        &self.store,
-                        self.backend.name(),
-                        &self.identity,
-                        transport,
-                        request.request(),
-                        context,
-                        scope,
-                    )
-                    .await?;
-                    Ok(prepared.cache_name.is_some())
-                };
-                let result = self.run_bounded_cancellable(work, cancelled).await;
-                if self.session.is_none() {
-                    lanes.close().await;
-                }
-                result
-            }
         }
     }
 
-    /// Cold-seed a reusable `ContextKind::History` session (`SingleSessionOnly`) or explicit remote
-    /// cache (`ExplicitCrossSession(ImmutableHandle)`). Returns `Ok(true)` if a new warm session or
-    /// remote cache was seeded/renewed, or `Ok(false)` when unsupported or already warm.
+    /// Cold-seed a reusable `ContextKind::History` session (`SingleSessionOnly`).
+    /// Returns `Ok(true)` if a new warm session was seeded, or `Ok(false)` when unsupported or
+    /// already warm.
     pub async fn prewarm_history(
         &self,
         request: StructuredRequest,
@@ -1150,40 +1027,7 @@ impl Runtime {
                 ))
                 .await
             }
-            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(
-                transport,
-            )) => {
-                if context.fixed.is_empty() && context.history.is_empty() {
-                    return Ok(false);
-                }
-                let lanes = self.session_for(&orig_scope.session_id)?;
-                let work = async {
-                    if self.store.boundary(&orig_scope.session_id).await? != orig_scope.boundary() {
-                        return Ok(false);
-                    }
-                    check_backend_configuration(self.backend.as_ref()).await?;
-                    let prepared = cache::prepare_explicit_remote(
-                        &self.store,
-                        self.backend.name(),
-                        &self.identity,
-                        transport,
-                        request.request(),
-                        context,
-                        orig_scope,
-                    )
-                    .await?;
-                    Ok(prepared.mutated_remote)
-                };
-                let result = self.run_bounded_cancellable(work, cancelled).await;
-                if self.session.is_none() {
-                    lanes.close().await;
-                }
-                result
-            }
-            CacheStrategy::ImplicitCrossSession(_)
-            | CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(_)) => {
-                Ok(false)
-            }
+            CacheStrategy::ExplicitCrossSession(_) => Ok(false),
         }
     }
 
@@ -1296,19 +1140,7 @@ impl Runtime {
         scratch_cleanup: Option<TaskTracker>,
     ) -> Result<BackendResponse> {
         match self.backend.cache_strategy() {
-            CacheStrategy::ImplicitCrossSession(transport) => {
-                self.execute_implicit_cross_session(transport, request, context)
-                    .await
-            }
-            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(
-                transport,
-            )) => {
-                self.execute_explicit_immutable(transport, request, context)
-                    .await
-            }
-            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(
-                transport,
-            )) => {
+            CacheStrategy::ExplicitCrossSession(transport) => {
                 if context.kind.is_history() {
                     return Err(types::CallOptions::unsupported(
                         self.backend.name(),
@@ -1336,214 +1168,6 @@ impl Runtime {
                     .await
             }
         }
-    }
-
-    async fn execute_implicit_cross_session(
-        &self,
-        transport: &dyn ImplicitPrefixTransport,
-        request: &types::Invocation<types::OptionsChecked>,
-        context: &LogicalContext,
-    ) -> Result<BackendResponse> {
-        let lane = context
-            .authority
-            .as_ref()
-            .map_or(request.request().name.as_str(), |a| a.lane.as_str());
-        let storage_key = context.authority.as_ref().map(|authority| {
-            cache::implicit_prefix_storage_key(&self.identity, authority, request.request(), context)
-        });
-        let saved = match &storage_key {
-            Some(key) => self.store.backend_prefix_cache(key).await?,
-            None => None,
-        };
-        let (saved_anchor, saved_last_tokens) = match &saved {
-            Some(PrefixCache::ImplicitAnchor {
-                anchor_entry_id,
-                active_turns,
-                compaction_generation,
-                last_input_tokens,
-                last_used_at,
-            }) => (
-                Some(SavedAnchorState {
-                    anchor_entry_id: anchor_entry_id.as_deref(),
-                    synced_entry_ids: None,
-                    synced_entry_count: *active_turns,
-                    compaction_generation: *compaction_generation,
-                    last_input_tokens: *last_input_tokens,
-                    last_used_at: *last_used_at,
-                }),
-                *last_input_tokens,
-            ),
-            _ => (None, None),
-        };
-        let plan = plan_prefix_window(PrefixWindowInput {
-            saved: saved_anchor,
-            entries: &context.history,
-            compaction: context.compaction,
-            required_from_entry_id: context.required_from_entry_id.as_deref(),
-            input_bytes: context.input.text().len(),
-            linear_calls: 0,
-            include_input_in_delta: false,
-            cache_idle_ttl: self.backend.cache_idle_ttl(),
-            now_unix_secs: now_unix_secs(),
-            cache_expired: false,
-        })?;
-        let active_entries = &context.history[plan.anchor_idx..];
-        let prompt_cache_key = storage_key
-            .as_ref()
-            .map(|k| configuration_fingerprint(&(k, plan.compaction_generation)));
-        let mut out = transport
-            .generate_with_prefix(request, context, active_entries, prompt_cache_key.as_deref())
-            .await?;
-        check_backend_configuration(self.backend.as_ref()).await?;
-        warn_if_compaction_limit_undersized(
-            self.backend.name(),
-            self.backend.model(),
-            lane,
-            context.compaction,
-            plan.compacted,
-            out.physical_input_tokens,
-        );
-        let session_reused = !plan.compacted && plan.saved_reusable;
-        out.output.metrics.record_strategy(
-            CacheStrategyKind::ImplicitCrossSession,
-            storage_key.clone(),
-            plan.compacted,
-            session_reused,
-        );
-        evaluate_response(
-            self.backend.as_ref(),
-            lane,
-            self.policy.context_limit,
-            &mut out,
-            &request.request().input,
-        )?;
-        if let Some(key) = &storage_key {
-            let next_tokens = if plan.compacted || plan.anchor_reset {
-                out.physical_input_tokens
-            } else {
-                out.physical_input_tokens.or(saved_last_tokens)
-            };
-            let record = PrefixCache::ImplicitAnchor {
-                anchor_entry_id: plan.anchor_entry_id,
-                active_turns: active_entries.len(),
-                compaction_generation: plan.compaction_generation,
-                last_input_tokens: next_tokens,
-                last_used_at: Some(now_unix_secs()),
-            };
-            self.store.save_backend_prefix_cache(key, &record).await?;
-        }
-        Ok(out)
-    }
-
-    async fn execute_explicit_immutable(
-        &self,
-        transport: &dyn ImmutablePrefixCacheTransport,
-        request: &types::Invocation<types::OptionsChecked>,
-        context: &LogicalContext,
-    ) -> Result<BackendResponse> {
-        let Some(authority) = context.authority.as_ref() else {
-            let plan = plan_prefix_window(PrefixWindowInput {
-                saved: None,
-                entries: &context.history,
-                compaction: context.compaction,
-                required_from_entry_id: context.required_from_entry_id.as_deref(),
-                input_bytes: context.input.text().len(),
-                linear_calls: 0,
-                include_input_in_delta: false,
-                cache_idle_ttl: None,
-                now_unix_secs: now_unix_secs(),
-                cache_expired: false,
-            })?;
-            let active_entries = &context.history[plan.anchor_idx..];
-            let messages = context.messages_for_entries(active_entries);
-            let delivery = Delivery::Inline {
-                messages: &messages,
-            };
-            let mut out = transport
-                .generate_with_delivery(request, context, &delivery)
-                .await?;
-            check_backend_configuration(self.backend.as_ref()).await?;
-            let lane = request.request().name.as_str();
-            out.output.metrics.record_strategy(
-                CacheStrategyKind::ExplicitCrossSession,
-                None,
-                plan.compacted,
-                false,
-            );
-            evaluate_response(
-                self.backend.as_ref(),
-                lane,
-                self.policy.context_limit,
-                &mut out,
-                &request.request().input,
-            )?;
-            return Ok(out);
-        };
-        let prepared = cache::prepare_explicit_remote(
-            &self.store,
-            self.backend.name(),
-            &self.identity,
-            transport,
-            request.request(),
-            context,
-            authority,
-        )
-        .await?;
-        self.execute_immutable_with_prepared(request, context, authority, prepared)
-            .await
-    }
-
-    pub(crate) async fn execute_immutable_with_prepared(
-        &self,
-        request: &types::Invocation<types::OptionsChecked>,
-        context: &LogicalContext,
-        authority: &Authority,
-        prepared: cache::PreparedRemoteCache,
-    ) -> Result<BackendResponse> {
-        let CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(transport)) =
-            self.backend.cache_strategy()
-        else {
-            return Err(Error::InvalidConfiguration(
-                "expected immutable explicit prefix cache backend".into(),
-            ));
-        };
-        let active_entries = &context.history[prepared.plan.anchor_idx..];
-        let messages = context.messages_for_entries(active_entries);
-        let delivery = prepared.delivery(&messages);
-        let mut out = transport
-            .generate_with_delivery(request, context, &delivery)
-            .await?;
-        check_backend_configuration(self.backend.as_ref()).await?;
-        warn_if_compaction_limit_undersized(
-            self.backend.name(),
-            self.backend.model(),
-            &authority.lane,
-            context.compaction,
-            prepared.plan.compacted,
-            out.physical_input_tokens,
-        );
-        out.output.metrics.record_strategy(
-            CacheStrategyKind::ExplicitCrossSession,
-            Some(prepared.storage_key.clone()),
-            prepared.plan.compacted,
-            prepared.cache_reused,
-        );
-        evaluate_response(
-            self.backend.as_ref(),
-            &authority.lane,
-            self.policy.context_limit,
-            &mut out,
-            &request.request().input,
-        )?;
-        cache::record_explicit_remote_observation(
-            &self.store,
-            &authority.session_id,
-            &prepared,
-            active_entries.len(),
-            out.physical_input_tokens,
-        )
-        .await?;
-        Ok(out)
     }
 
     pub(crate) fn fork_base_target(
@@ -1621,7 +1245,6 @@ impl Runtime {
             include_input_in_delta: false,
             cache_idle_ttl: self.backend.cache_idle_ttl(),
             now_unix_secs: now_unix_secs(),
-            cache_expired: false,
         }) {
             Ok(plan) => plan,
             Err(err) => return (Err(err), false),
@@ -1828,9 +1451,8 @@ impl Runtime {
                     self.cleanup
                         .spawn(async move {
                             let _lease = lease;
-                            let CacheStrategy::ExplicitCrossSession(
-                                ExplicitCacheTransport::IncrementalFork(transport),
-                            ) = backend.cache_strategy()
+                            let CacheStrategy::ExplicitCrossSession(transport) =
+                                backend.cache_strategy()
                             else {
                                 return Err(Error::InvalidConfiguration(
                                     "expected incremental fork backend".into(),
@@ -1869,9 +1491,7 @@ impl Runtime {
         sync_outcome: &BaseSyncOutcome,
         rebuilt: bool,
     ) -> Result<BackendResponse> {
-        let CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(transport)) =
-            self.backend.cache_strategy()
-        else {
+        let CacheStrategy::ExplicitCrossSession(transport) = self.backend.cache_strategy() else {
             return Err(Error::InvalidConfiguration(
                 "expected incremental fork backend".into(),
             ));
@@ -1955,9 +1575,7 @@ impl Runtime {
                     cancelled.cancelled().await;
                 } => Err(Error::Incomplete("base synchronization cancelled".into())),
                 result = async {
-                    let CacheStrategy::ExplicitCrossSession(
-                        ExplicitCacheTransport::IncrementalFork(transport),
-                    ) = backend.cache_strategy()
+                    let CacheStrategy::ExplicitCrossSession(transport) = backend.cache_strategy()
                     else {
                         return Err(Error::InvalidConfiguration(
                             "expected incremental fork backend".into(),
@@ -2057,7 +1675,6 @@ impl Runtime {
                 include_input_in_delta: true,
                 cache_idle_ttl: None,
                 now_unix_secs: now_unix_secs(),
-                cache_expired: false,
             })?;
             let active_entries = &context.history[plan.anchor_idx..];
             let tasks = scratch_cleanup.unwrap_or_default();
@@ -2125,7 +1742,6 @@ impl Runtime {
             include_input_in_delta: true,
             cache_idle_ttl: self.backend.cache_idle_ttl(),
             now_unix_secs: now_unix_secs(),
-            cache_expired: false,
         })?;
         let active_entries = &context.history[plan.anchor_idx..];
         let active_messages = context.messages_for_entries(active_entries);
@@ -2337,7 +1953,6 @@ impl Runtime {
                 include_input_in_delta: true,
                 cache_idle_ttl: None,
                 now_unix_secs: now_unix_secs(),
-                cache_expired: false,
             })?;
             let active_entries = &context.history[plan.anchor_idx..];
             let sync = SessionSyncInput {
@@ -2443,7 +2058,6 @@ impl Runtime {
             include_input_in_delta: true,
             cache_idle_ttl: self.backend.cache_idle_ttl(),
             now_unix_secs: now_unix_secs(),
-            cache_expired: false,
         })?;
         let active_entries = &context.history[plan.anchor_idx..];
         let active_messages = context.messages_for_entries(active_entries);
@@ -2780,7 +2394,6 @@ impl Runtime {
             include_input_in_delta: false,
             cache_idle_ttl: self.backend.cache_idle_ttl(),
             now_unix_secs: now_unix_secs(),
-            cache_expired: false,
         })?;
         let active_entries = &context.history[plan.anchor_idx..];
         let messages = context.messages_for_entries(active_entries);
@@ -3065,11 +2678,6 @@ fn evaluate_context_limit(
     }
 }
 
-fn prefix_cache_locks() -> &'static sessions::PrefixCacheLocks {
-    static LOCKS: std::sync::OnceLock<sessions::PrefixCacheLocks> = std::sync::OnceLock::new();
-    LOCKS.get_or_init(sessions::PrefixCacheLocks::default)
-}
-
 async fn check_backend_configuration(backend: &dyn Backend) -> Result<()> {
     if let Err(error) = backend.check_configuration() {
         backend.invalidate_configuration().await?;
@@ -3287,7 +2895,6 @@ pub fn complete_unmanaged_native(
             include_input_in_delta: false,
             cache_idle_ttl: None,
             now_unix_secs: now_unix_secs(),
-            cache_expired: false,
         })?;
         let active_entries = &context.history[plan.anchor_idx..];
         let tasks = TaskTracker::new();
@@ -3296,25 +2903,7 @@ pub fn complete_unmanaged_native(
         let strategy_kind = backend.cache_strategy_kind();
         let run = async {
             match backend.cache_strategy() {
-                CacheStrategy::ImplicitCrossSession(transport) => {
-                    transport
-                        .generate_with_prefix(&request, &context, active_entries, None)
-                        .await
-                }
-                CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(
-                    transport,
-                )) => {
-                    let messages = context.messages_for_entries(active_entries);
-                    let delivery = Delivery::Inline {
-                        messages: &messages,
-                    };
-                    transport
-                        .generate_with_delivery(&request, &context, &delivery)
-                        .await
-                }
-                CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(
-                    transport,
-                )) => {
+                CacheStrategy::ExplicitCrossSession(transport) => {
                     transport
                         .generate_linear(&request, &context, None, active_entries, &mut events)
                         .await
@@ -3636,398 +3225,6 @@ mod tests {
 
     // ---- Strategy Mock Backends & End-to-End Runtime Engine Tests ----
 
-    struct MockImplicitBackend {
-        calls: Mutex<Vec<(Vec<String>, Option<String>)>>,
-        tokens: Mutex<u64>,
-        idle_ttl: Option<std::time::Duration>,
-    }
-    impl MockImplicitBackend {
-        fn new(tokens: u64) -> Self {
-            Self {
-                calls: Mutex::new(Vec::new()),
-                tokens: Mutex::new(tokens),
-                idle_ttl: Some(std::time::Duration::from_secs(3600)),
-            }
-        }
-        fn with_idle_ttl(mut self, ttl: Option<std::time::Duration>) -> Self {
-            self.idle_ttl = ttl;
-            self
-        }
-    }
-    impl ImplicitPrefixTransport for MockImplicitBackend {
-        fn generate_with_prefix<'a>(
-            &'a self,
-            _request: &'a types::Invocation<types::OptionsChecked>,
-            _context: &'a LogicalContext,
-            active_entries: &'a [HistoryEntry],
-            prompt_cache_key: Option<&'a str>,
-        ) -> BackendFuture<'a, BackendResponse> {
-            Box::pin(async move {
-                self.calls.lock().unwrap().push((
-                    active_entries.iter().map(|e| e.id.clone()).collect(),
-                    prompt_cache_key.map(str::to_owned),
-                ));
-                let tok = *self.tokens.lock().unwrap();
-                Ok(ok_response(tok, None, json!({"ok": true})))
-            })
-        }
-    }
-    impl Backend for MockImplicitBackend {
-        fn cache_strategy(&self) -> CacheStrategy<'_> {
-            CacheStrategy::ImplicitCrossSession(self)
-        }
-        fn cache_idle_ttl(&self) -> Option<std::time::Duration> {
-            self.idle_ttl
-        }
-        fn name(&self) -> &'static str {
-            "openai"
-        }
-        fn model(&self) -> &'static str {
-            "gpt-test"
-        }
-        fn identity(&self) -> String {
-            "mock-implicit".into()
-        }
-        fn policy(&self) -> SessionPolicy {
-            test_policy()
-        }
-    }
-
-    #[tokio::test]
-    async fn implicit_cross_session_persists_anchor_compacts_and_shares_scope() {
-        let store = Storage::open_in_memory().await.unwrap();
-        let backend = Arc::new(MockImplicitBackend::new(3_800));
-        let rt = Runtime::new(backend.clone(), store.clone());
-        assert_eq!(rt.cache_strategy(), CacheStrategyKind::ImplicitCrossSession);
-
-        let make_ctx = |lane: &str, count: usize| {
-            let mut auth = sample_authority();
-            auth.lane = lane.into();
-            let mut ctx = LogicalContext::snapshot("req".into(), Some(auth))
-                .with_prefix_scope(PrefixScope::Shared("review".into()))
-                .with_compaction(CompactionPolicy::compact(4_000, 2).unwrap());
-            ctx.fixed = vec![ModelContent::user_text("scene")];
-            ctx.history = (1..=count)
-                .map(|i| HistoryEntry::user_text(format!("t{i}"), "a".repeat(900)))
-                .collect();
-            ctx
-        };
-
-        // Call 1 (cold start with 3 entries): retain_turns=2 -> initializes anchor at t2!
-        let c1 = make_ctx("audit:a", 3);
-        let r1 = rt.execute(sample_request("audit"), &c1).await.unwrap();
-        assert_eq!(
-            r1.output.metrics.cache_strategy,
-            Some(CacheStrategyKind::ImplicitCrossSession)
-        );
-        assert_eq!(r1.output.metrics.compacted, Some(false));
-        assert_eq!(r1.output.metrics.session_reused, Some(false));
-        assert!(r1.output.metrics.prefix_cache_key.is_some());
-
-        // Call 2 from DIFFERENT lane sharing PrefixScope::Shared("review") at same 3 entries ->
-        // reuses exact same anchor & cache key!
-        let c2 = make_ctx("audit:b", 3);
-        let r2 = rt.execute(sample_request("audit"), &c2).await.unwrap();
-        assert_eq!(r2.output.metrics.prefix_cache_key, r1.output.metrics.prefix_cache_key);
-        assert_eq!(r2.output.metrics.compacted, Some(false));
-        assert_eq!(r2.output.metrics.session_reused, Some(true));
-
-        // Call 3 adds t4 (900 bytes => +300 est tokens at /3 => 3800 + 300 = 4100 >= 4000) ->
-        // compacts to [t3, t4], incrementing compaction_generation and rotating prompt_cache_key!
-        let c3 = make_ctx("audit:a", 4);
-        let r3 = rt.execute(sample_request("audit"), &c3).await.unwrap();
-        assert_eq!(r3.output.metrics.compacted, Some(true));
-        assert_eq!(r3.output.metrics.session_reused, Some(false));
-
-        {
-            let calls = backend.calls.lock().unwrap();
-            assert_eq!(calls[0].0, vec!["t2", "t3"]);
-            assert_eq!(calls[1].0, vec!["t2", "t3"]);
-            assert_eq!(calls[0].1, calls[1].1);
-            assert_eq!(calls[2].0, vec!["t3", "t4"]);
-            assert_ne!(calls[1].1, calls[2].1);
-        }
-
-        // prewarm_prefix returns Ok(false) for ImplicitCrossSession.
-        assert!(
-            !rt.prewarm_prefix(sample_request("audit"), &c3, CancellationToken::new())
-                .await
-                .unwrap()
-        );
-    }
-
-    struct MockImmutableBackend {
-        creates: Mutex<Vec<usize>>,
-        deliveries: Mutex<Vec<(Option<String>, usize)>>,
-        tokens: Mutex<u64>,
-        expires_at: Mutex<String>,
-    }
-    impl MockImmutableBackend {
-        fn new(tokens: u64) -> Self {
-            Self {
-                creates: Mutex::new(Vec::new()),
-                deliveries: Mutex::new(Vec::new()),
-                tokens: Mutex::new(tokens),
-                expires_at: Mutex::new("2099-01-01T00:00:00Z".into()),
-            }
-        }
-    }
-    impl ImmutablePrefixCacheTransport for MockImmutableBackend {
-        fn create_cache<'a>(
-            &'a self,
-            _instructions: &'a str,
-            contents: &'a [&'a ModelContent],
-            _display_name: &'a str,
-            _ttl_seconds: u64,
-        ) -> BackendFuture<'a, types::CacheOutput> {
-            let content_len = contents.len();
-            Box::pin(async move {
-                let n = {
-                    let mut creates = self.creates.lock().unwrap();
-                    creates.push(content_len);
-                    creates.len()
-                };
-                let expires_at = self.expires_at.lock().unwrap().clone();
-                Ok(types::CacheOutput {
-                    name: format!("cachedContents/mock-{n}"),
-                    expires_at,
-                    cached_tokens: *self.tokens.lock().unwrap(),
-                })
-            })
-        }
-        fn renew_cache<'a>(
-            &'a self,
-            name: &'a str,
-            _ttl_seconds: u64,
-        ) -> BackendFuture<'a, types::CacheOutput> {
-            let name = name.to_owned();
-            Box::pin(async move {
-                Ok(types::CacheOutput {
-                    name,
-                    expires_at: "2099-01-01T00:00:00Z".into(),
-                    cached_tokens: 1000,
-                })
-            })
-        }
-        fn count_tokens<'a>(&'a self, _contents: &'a [&'a ModelContent]) -> BackendFuture<'a, u64> {
-            Box::pin(async { Ok(500) })
-        }
-        fn generate_with_delivery<'a>(
-            &'a self,
-            _request: &'a types::Invocation<types::OptionsChecked>,
-            _context: &'a LogicalContext,
-            delivery: &'a Delivery<'a>,
-        ) -> BackendFuture<'a, BackendResponse> {
-            Box::pin(async move {
-                match delivery {
-                    Delivery::Inline { messages } => {
-                        self.deliveries.lock().unwrap().push((None, messages.len()));
-                    }
-                    Delivery::Cached { name, tail } => {
-                        self.deliveries
-                            .lock()
-                            .unwrap()
-                            .push((Some(name.clone()), tail.len()));
-                    }
-                }
-                let tok = *self.tokens.lock().unwrap();
-                Ok(ok_response(tok, None, json!({"ok": true})))
-            })
-        }
-    }
-    impl Backend for MockImmutableBackend {
-        fn cache_strategy(&self) -> CacheStrategy<'_> {
-            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(self))
-        }
-        fn name(&self) -> &'static str {
-            "gemini"
-        }
-        fn model(&self) -> &'static str {
-            "gemini-test"
-        }
-        fn identity(&self) -> String {
-            "mock-gemini".into()
-        }
-        fn policy(&self) -> SessionPolicy {
-            test_policy()
-        }
-    }
-
-    #[tokio::test]
-    async fn gemini_supports_explicit_cache_for_snapshots_and_prefix_group_fanout() {
-        let store = Storage::open_in_memory().await.unwrap();
-        let session = store
-            .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
-            .await
-            .unwrap();
-        let backend = Arc::new(MockImmutableBackend::new(2_500));
-        let rt = Runtime::new(backend.clone(), store.clone());
-        let lanes = rt.open_session(&session.id).unwrap();
-        let rt = rt.with_session(&lanes);
-
-        let make_ctx = |lane: &str| {
-            let auth = Authority {
-                session_id: session.id.clone(),
-                lane: lane.into(),
-                context_revision: 0,
-                parent_turn_id: None,
-                attempt_id: Some("att-1".into()),
-                request_id: "req-1".into(),
-                committed_turn_ids: vec!["t1".into()],
-            };
-            let mut ctx = LogicalContext::snapshot("draft".into(), Some(auth))
-                .with_prefix_scope(PrefixScope::Shared("review".into()));
-            ctx.fixed = vec![ModelContent::user_text("scene")];
-            ctx.history = vec![HistoryEntry::user_text("t1", "turn 1")];
-            ctx
-        };
-
-        let tracker = TaskTracker::new();
-        let ctx_a = make_ctx("audit:a");
-        let ctx_b = make_ctx("audit:b");
-        let group = rt
-            .prefix_group(sample_request("review"), ctx_a.clone(), &lanes, &tracker)
-            .unwrap();
-        group.warm().await.unwrap();
-        assert_eq!(backend.creates.lock().unwrap().len(), 1);
-
-        let (ra, rb) = tokio::join!(
-            group.execute(&rt, sample_request("review"), &ctx_a),
-            group.execute(&rt, sample_request("review"), &ctx_b)
-        );
-        let ra = ra.unwrap();
-        let rb = rb.unwrap();
-        // Both fan-out calls reused the single prewarmed Gemini cachedContents handle!
-        assert_eq!(backend.creates.lock().unwrap().len(), 1);
-        assert_eq!(ra.output.metrics.session_reused, Some(true));
-        assert_eq!(rb.output.metrics.session_reused, Some(true));
-        assert_eq!(
-            ra.output.metrics.cache_strategy,
-            Some(CacheStrategyKind::ExplicitCrossSession)
-        );
-
-        // prewarm_history works for Gemini Writer lane too.
-        let mut hist_ctx = LogicalContext::history("write".into(), Some(Authority {
-            session_id: session.id.clone(),
-            lane: "writer".into(),
-            context_revision: 0,
-            parent_turn_id: None,
-            attempt_id: None,
-            request_id: "req-w".into(),
-            committed_turn_ids: vec!["t1".into()],
-        }));
-        hist_ctx.history = vec![HistoryEntry::user_text("t1", "turn 1")];
-        assert!(
-            rt.prewarm_history(sample_request("writer"), &hist_ctx, CancellationToken::new())
-                .await
-                .unwrap()
-        );
-        // Second call sees already-warm cache -> returns false.
-        assert!(
-            !rt.prewarm_history(sample_request("writer"), &hist_ctx, CancellationToken::new())
-                .await
-                .unwrap()
-        );
-
-        lanes.close().await;
-        tracker.close();
-        tracker.wait().await;
-    }
-
-    #[tokio::test]
-    async fn expired_gemini_explicit_cache_compacts_compact_lane_and_preserves_full_lane() {
-        let store = Storage::open_in_memory().await.unwrap();
-        let backend = Arc::new(MockImmutableBackend::new(2_000));
-        // Issue an already-expired cache timestamp on the first create so the next turn sees expiry.
-        *backend.expires_at.lock().unwrap() = "2020-01-01T00:00:00Z".into();
-        let rt = Runtime::new(backend.clone(), store.clone());
-
-        let make_ctx = |lane: &str, compaction: CompactionPolicy, count: usize| {
-            let mut auth = sample_authority();
-            auth.lane = lane.into();
-            let mut ctx = LogicalContext::snapshot("req".into(), Some(auth))
-                .with_compaction(compaction);
-            ctx.fixed = vec![ModelContent::user_text("scene")];
-            ctx.history = (1..=count)
-                .map(|i| HistoryEntry::user_text(format!("t{i}"), format!("turn {i}")))
-                .collect();
-            ctx
-        };
-
-        // 1. Compact lane: Turn 1 starts at [t1, t2] (len 2 == retain_turns), creates expired cache
-        //    with fixed + 2 entries = 3 messages.
-        let compact_policy = CompactionPolicy::compact(100_000, 2).unwrap();
-        let c1 = make_ctx("compact-lane", compact_policy, 2);
-        let r1 = rt.execute(sample_request("compact"), &c1).await.unwrap();
-        assert_eq!(r1.output.metrics.compacted, Some(false));
-
-        // Turn 2 grows to 5 entries [t1..t5] while cachedContent has expired: must proactively
-        // compact back to retain_turns=2 ([t4, t5] + fixed = 3 messages) before create_cache!
-        *backend.expires_at.lock().unwrap() = "2099-01-01T00:00:00Z".into();
-        let c2 = make_ctx("compact-lane", compact_policy, 5);
-        let r2 = rt.execute(sample_request("compact"), &c2).await.unwrap();
-        assert_eq!(r2.output.metrics.compacted, Some(true));
-        assert_eq!(r2.output.metrics.session_reused, Some(false));
-
-        // 2. Full lane: expired cachedContent must NOT compact (recreates with all fixed + 5 entries = 6 messages).
-        *backend.expires_at.lock().unwrap() = "2020-01-01T00:00:00Z".into();
-        let f1 = make_ctx("full-lane", CompactionPolicy::Full, 2);
-        rt.execute(sample_request("full"), &f1).await.unwrap();
-        *backend.expires_at.lock().unwrap() = "2099-01-01T00:00:00Z".into();
-        let f2 = make_ctx("full-lane", CompactionPolicy::Full, 5);
-        let rf2 = rt.execute(sample_request("full"), &f2).await.unwrap();
-        assert_eq!(rf2.output.metrics.compacted, Some(false));
-
-        let created_lens = backend.creates.lock().unwrap().clone();
-        assert_eq!(created_lens, vec![3, 3, 3, 6]);
-    }
-
-    #[tokio::test]
-    async fn implicit_idle_ttl_compacts_stale_anchor_after_ttl_elapsed() {
-        assert_eq!(COMPACTION_DELTA_BYTES_PER_TOKEN, 3);
-        let store = Storage::open_in_memory().await.unwrap();
-        let backend = Arc::new(
-            MockImplicitBackend::new(2_000).with_idle_ttl(Some(std::time::Duration::from_secs(300))),
-        );
-        let rt = Runtime::new(backend.clone(), store.clone());
-
-        let make_ctx = |count: usize| {
-            let mut ctx = LogicalContext::snapshot("req".into(), Some(sample_authority()))
-                .with_compaction(CompactionPolicy::compact(100_000, 2).unwrap());
-            ctx.fixed = vec![ModelContent::user_text("scene")];
-            ctx.history = (1..=count)
-                .map(|i| HistoryEntry::user_text(format!("t{i}"), "hello"))
-                .collect();
-            ctx
-        };
-
-        let r1 = rt.execute(sample_request("audit"), &make_ctx(2)).await.unwrap();
-        let key = r1.output.metrics.prefix_cache_key.clone().unwrap();
-
-        // Backdate last_used_at beyond the 300s idle TTL.
-        store
-            .save_backend_prefix_cache(
-                &key,
-                &PrefixCache::ImplicitAnchor {
-                    anchor_entry_id: Some("t1".into()),
-                    active_turns: 2,
-                    compaction_generation: 0,
-                    last_input_tokens: Some(2_000),
-                    last_used_at: Some(now_unix_secs() - 600),
-                },
-            )
-            .await
-            .unwrap();
-
-        // Next call with 5 entries triggers idle-TTL compaction back to [t4, t5]!
-        let r2 = rt.execute(sample_request("audit"), &make_ctx(5)).await.unwrap();
-        assert_eq!(r2.output.metrics.compacted, Some(true));
-        assert_eq!(r2.output.metrics.session_reused, Some(false));
-        let calls = backend.calls.lock().unwrap();
-        assert_eq!(calls[0].0, vec!["t1", "t2"]);
-        assert_eq!(calls[1].0, vec!["t4", "t5"]);
-    }
-
     struct MockForkBackend {
         next_id: Mutex<u64>,
         base_syncs: Mutex<Vec<(Option<String>, String)>>,
@@ -4135,7 +3332,7 @@ mod tests {
     }
     impl Backend for MockForkBackend {
         fn cache_strategy(&self) -> CacheStrategy<'_> {
-            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(self))
+            CacheStrategy::ExplicitCrossSession(self)
         }
         fn name(&self) -> &'static str {
             "codex-app-server"

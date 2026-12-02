@@ -1,11 +1,8 @@
 //! Single-writer prefix synchronization with concurrent fan-out across all cache strategies.
 use super::{
     Authority, BackendResponse, BaseSyncOutcome, CacheStrategy, ContextKind, ConversationLease,
-    Error, ExplicitCacheTransport, LogicalContext, PrefixScope, Result, Runtime, SessionLanes,
-    SnapshotIsolation, StructuredRequest, attach_lane_to_context_error,
-    check_backend_configuration,
-    cache::{self, PreparedRemoteCache},
-    types,
+    Error, LogicalContext, PrefixScope, Result, Runtime, SessionLanes, SnapshotIsolation,
+    StructuredRequest, attach_lane_to_context_error, check_backend_configuration, types,
 };
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
@@ -21,15 +18,9 @@ enum ForkCommand {
     Fork(Box<Request>, ForkReply),
 }
 
-enum RemoteCommand {
-    Warm(oneshot::Sender<Result<()>>),
-    Prepare(oneshot::Sender<Result<PreparedRemoteCache>>),
-}
-
 #[derive(Clone)]
 enum PrefixGroupInner {
     IncrementalFork(mpsc::UnboundedSender<ForkCommand>),
-    ImmutableHandle(mpsc::UnboundedSender<RemoteCommand>),
     Direct,
 }
 
@@ -51,13 +42,6 @@ impl PrefixGroup {
                 let (reply, ready) = oneshot::channel();
                 commands
                     .send(ForkCommand::Warm(reply))
-                    .map_err(|_| closed())?;
-                ready.await.map_err(|_| closed())?
-            }
-            PrefixGroupInner::ImmutableHandle(commands) => {
-                let (reply, ready) = oneshot::channel();
-                commands
-                    .send(RemoteCommand::Warm(reply))
                     .map_err(|_| closed())?;
                 ready.await.map_err(|_| closed())?
             }
@@ -113,41 +97,6 @@ impl PrefixGroup {
                     attach_lane_to_context_error(e, &scope.lane, rt.policy.context_limit)
                 })
             }
-            PrefixGroupInner::ImmutableHandle(commands) => {
-                let key = cache::explicit_remote_storage_key(
-                    &rt.identity,
-                    scope,
-                    checked.request(),
-                    context,
-                );
-                if self.key != key {
-                    return Err(Error::InvalidConfiguration(
-                        "explicit remote prefix requested for a different prefix key".into(),
-                    ));
-                }
-                let work = async {
-                    check_backend_configuration(rt.backend.as_ref()).await?;
-                    let (reply, prepared) = oneshot::channel();
-                    commands
-                        .send(RemoteCommand::Prepare(reply))
-                        .map_err(|_| closed())?;
-                    let prepared = prepared.await.map_err(|_| closed())??;
-                    rt.execute_immutable_with_prepared(&checked, context, scope, prepared)
-                        .await
-                };
-                let result = if let Some(limit) = rt.backend.execution_timeout() {
-                    tokio::time::timeout(limit, work)
-                        .await
-                        .map_err(|_| {
-                            Error::RequestTimeout("explicit prefix execution timed out".into())
-                        })?
-                } else {
-                    work.await
-                };
-                result.map_err(|e| {
-                    attach_lane_to_context_error(e, &scope.lane, rt.policy.context_limit)
-                })
-            }
             PrefixGroupInner::Direct => rt.execute(request, context).await,
         }
     }
@@ -170,7 +119,7 @@ impl Runtime {
         session.owner().check(&self.store, &scope.session_id)?;
 
         match self.backend.cache_strategy() {
-            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(_))
+            CacheStrategy::ExplicitCrossSession(_)
                 if context.kind.is_snapshot()
                     && (matches!(
                         context.kind,
@@ -217,174 +166,13 @@ impl Runtime {
                 });
                 Ok(group)
             }
-            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(_))
-                if !context.fixed.is_empty() || !context.history.is_empty() =>
-            {
-                let key = cache::explicit_remote_storage_key(
-                    &self.identity,
-                    scope,
-                    request.request(),
-                    &context,
-                );
-                let authority = scope.clone();
-                let (commands, inbox) = mpsc::unbounded_channel();
-                let group = PrefixGroup {
-                    inner: PrefixGroupInner::ImmutableHandle(commands),
-                    key: key.clone(),
-                    context: Arc::new(context),
-                };
-                let isolated = self.clone();
-                let session = session.clone();
-                let context = group.context.clone();
-                tracker.spawn(async move {
-                    let service = RemoteCacheService {
-                        rt: isolated,
-                        request,
-                        context,
-                        authority,
-                    };
-                    service.run(inbox, &session.stop).await;
-                });
-                Ok(group)
-            }
-            CacheStrategy::ImplicitCrossSession(_) => {
-                let key = cache::implicit_prefix_storage_key(
-                    &self.identity,
-                    scope,
-                    request.request(),
-                    &context,
-                );
-                Ok(PrefixGroup {
-                    inner: PrefixGroupInner::Direct,
-                    key,
-                    context: Arc::new(context),
-                })
-            }
-            CacheStrategy::SingleSessionOnly(_)
-            | CacheStrategy::ExplicitCrossSession(_) => {
+            CacheStrategy::SingleSessionOnly(_) | CacheStrategy::ExplicitCrossSession(_) => {
                 let (_, key) = self.session_fingerprint_and_key(&request, &context, scope)?;
                 Ok(PrefixGroup {
                     inner: PrefixGroupInner::Direct,
                     key,
                     context: Arc::new(context),
                 })
-            }
-        }
-    }
-}
-
-struct RemoteCacheService {
-    rt: Runtime,
-    request: Request,
-    context: Arc<LogicalContext>,
-    authority: Authority,
-}
-
-impl RemoteCacheService {
-    async fn prepare(&self) -> Result<PreparedRemoteCache> {
-        let work = async {
-            check_backend_configuration(self.rt.backend.as_ref()).await?;
-            if self.rt.store.boundary(&self.authority.session_id).await?
-                != self.authority.boundary()
-            {
-                return Err(Error::Incomplete("prefix boundary changed".into()));
-            }
-            let CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(
-                transport,
-            )) = self.rt.backend.cache_strategy()
-            else {
-                return Err(Error::InvalidConfiguration(
-                    "expected immutable explicit prefix cache backend".into(),
-                ));
-            };
-            cache::prepare_explicit_remote(
-                &self.rt.store,
-                self.rt.backend.name(),
-                &self.rt.identity,
-                transport,
-                self.request.request(),
-                &self.context,
-                &self.authority,
-            )
-            .await
-        };
-        if let Some(limit) = self.rt.backend.execution_timeout() {
-            tokio::time::timeout(limit, work)
-                .await
-                .map_err(|_| Error::RequestTimeout("explicit prefix preparation timed out".into()))?
-        } else {
-            work.await
-        }
-    }
-
-    async fn run(
-        self,
-        mut inbox: mpsc::UnboundedReceiver<RemoteCommand>,
-        stop: &tokio_util::sync::CancellationToken,
-    ) {
-        let mut prepared: Option<PreparedRemoteCache> = None;
-        let mut handed_out = false;
-        loop {
-            let command = tokio::select! {
-                biased;
-                () = stop.cancelled() => break,
-                cmd = inbox.recv() => match cmd {
-                    Some(cmd) => cmd,
-                    None => break,
-                }
-            };
-            if prepared.is_none() {
-                let mut command = command;
-                let cancel = async {
-                    match &mut command {
-                        RemoteCommand::Warm(reply) => reply.closed().await,
-                        RemoteCommand::Prepare(reply) => reply.closed().await,
-                    }
-                };
-                let ready = tokio::select! {
-                    () = cancel => continue,
-                    result = self.prepare() => result,
-                };
-                match ready {
-                    Ok(cache) => prepared = Some(cache),
-                    Err(error) => {
-                        match command {
-                            RemoteCommand::Warm(reply) => {
-                                let _ = reply.send(Err(error));
-                            }
-                            RemoteCommand::Prepare(reply) => {
-                                let _ = reply.send(Err(error));
-                            }
-                        }
-                        continue;
-                    }
-                }
-                match command {
-                    RemoteCommand::Warm(reply) => {
-                        handed_out = true;
-                        let _ = reply.send(Ok(()));
-                    }
-                    RemoteCommand::Prepare(reply) => {
-                        let out = prepared.clone().expect("prepared");
-                        handed_out = true;
-                        let _ = reply.send(Ok(out));
-                    }
-                }
-                continue;
-            }
-            match command {
-                RemoteCommand::Warm(reply) => {
-                    handed_out = true;
-                    let _ = reply.send(Ok(()));
-                }
-                RemoteCommand::Prepare(reply) => {
-                    let mut out = prepared.clone().expect("prepared");
-                    if handed_out && out.cache_name.is_some() {
-                        out.cache_reused = true;
-                    }
-                    handed_out = true;
-                    let _ = reply.send(Ok(out));
-                }
             }
         }
     }
@@ -556,9 +344,7 @@ impl ForkBaseService {
         let backend = self.rt.backend.clone();
         active.spawn(async move {
             let create = async {
-                let CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(
-                    transport,
-                )) = backend.cache_strategy()
+                let CacheStrategy::ExplicitCrossSession(transport) = backend.cache_strategy()
                 else {
                     return Err(Error::InvalidConfiguration(
                         "expected incremental fork backend".into(),

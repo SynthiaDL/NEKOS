@@ -1,7 +1,7 @@
 //! Provider-compatible JSON Schema normalization.
 use serde_json::Value;
 
-pub(crate) fn normalize_schema_for_provider(value: &mut Value) {
+fn normalize_schema_for_provider(value: &mut Value) {
     match value {
         Value::Object(object) => {
             object.remove("$schema");

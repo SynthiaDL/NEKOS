@@ -184,21 +184,22 @@ mod task_contract_tests {
 
     use nekos_contracts::Usage;
     use nekos_inference::{
-        Authority, Backend, BackendFuture, BackendResponse, CacheStrategy, HistoryEntry,
-        ImplicitPrefixTransport, InferenceClient, LogicalContext,
+        Authority, Backend, BackendFuture, BackendResponse, CacheStrategy, InferenceClient,
+        LogicalContext, SessionEvents, SessionSyncInput, SingleSessionTransport,
         types::{ModelMetrics, ModelOutput},
     };
     use std::sync::{Arc, Mutex};
     struct SchemaProbe {
         schemas: Mutex<Vec<Value>>,
     }
-    impl ImplicitPrefixTransport for SchemaProbe {
-        fn generate_with_prefix<'a>(
+    impl SingleSessionTransport for SchemaProbe {
+        fn generate_session<'a>(
             &'a self,
             request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
             _: &'a LogicalContext,
-            _: &'a [HistoryEntry],
             _: Option<&'a str>,
+            _: SessionSyncInput<'a>,
+            _: &'a mut dyn SessionEvents,
         ) -> BackendFuture<'a, BackendResponse> {
             let request = request.request();
             Box::pin(async move {
@@ -226,10 +227,20 @@ mod task_contract_tests {
                 })
             })
         }
+
+        fn prewarm_session<'a>(
+            &'a self,
+            _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+            _: &'a LogicalContext,
+            _: SessionSyncInput<'a>,
+            _: &'a mut dyn SessionEvents,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async { unreachable!("prewarm not used") })
+        }
     }
     impl Backend for SchemaProbe {
         fn cache_strategy(&self) -> CacheStrategy<'_> {
-            CacheStrategy::ImplicitCrossSession(self)
+            CacheStrategy::SingleSessionOnly(self)
         }
         fn name(&self) -> &'static str {
             "schema-probe"
