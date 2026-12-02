@@ -45,7 +45,7 @@ mod tests {
         // Binding validation succeeds, but transport preparation rejects a missing binary.
         file["llm_backends"]["codex_app_server"]["bin"] = directory
             .path()
-            .join("missing-codex")
+            .join(format!("missing-codex{}", std::env::consts::EXE_SUFFIX))
             .to_str()
             .unwrap()
             .into();
@@ -57,7 +57,10 @@ mod tests {
         let error = super::run(config, std::path::Path::new("runtime.toml"))
             .await
             .unwrap_err();
-        assert!(format!("{error:#}").contains("CLI binary is not a file"));
+        assert!(
+            format!("{error:#}").contains("CLI binary is not a file"),
+            "{error:#}"
+        );
         assert!(!database.parent().unwrap().exists());
     }
 }
