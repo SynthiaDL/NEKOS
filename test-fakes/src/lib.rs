@@ -77,6 +77,13 @@ pub struct InitControl {
     pub fail_first: bool,
     pub hang_first: bool,
     pub pid_file: Option<PathBuf>,
+    /// Number of `thread/resume` calls after `thread/unsubscribe` that should
+    /// return Codex's transient `-32600` "is closing" rejection before succeeding.
+    pub closing_resume_rejects: usize,
+    /// When set, `fake_codex` records every received thread lifecycle RPC
+    /// (`thread/start`, `thread/unsubscribe`, `thread/resume`, `thread/fork`,
+    /// `thread/archive`) as one JSON line per call.
+    pub lifecycle_log_file: Option<PathBuf>,
 }
 
 #[allow(clippy::struct_excessive_bools)]

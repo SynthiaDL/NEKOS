@@ -415,7 +415,7 @@ impl crate::Backend for ClaudeTransport {
         crate::CacheStrategy::SingleSessionOnly(self)
     }
     fn cache_idle_ttl(&self) -> Option<Duration> {
-        Some(Duration::from_secs(300))
+        crate::backend_cache_idle_ttl(self.name())
     }
     fn missing_session(&self, error: &Error) -> bool {
         matches!(error, Error::ClaudeConversationMissing(_))

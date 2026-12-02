@@ -43,7 +43,7 @@ python3 tools/count_rust.py
 | `expression_task_probe` | 冻结上下文上重放单条 ExpressionTask | 复用生产请求与校验；`context.world=review` 时需提供 `--world` 文件；会发起真实模型调用。 |
 | `brief_dump` | 从 JSONL 快照输出规划简报 | 直接从 stdin 读取 `{key,turn,world}` 输出 `{key,directions:[{actor,facet,new}]}`（无 `--help` 参数），不兼容快照带行号报错。 |
 
-审计 Codex 共享基线与各后端缓存策略/压缩状态时，可用 `db_audit --db <数据库> --session <会话 ID> --backend codex-app-server`（报告展示 `cache_strategy` / `prefix_cache_key` / `compacted` 摘要）。同一基线非压缩原因再次冷建会报告 `ephemeral_base_cold_rebuild`、完整 `prefix_cache_key` 和前后两次同步的 attempt。使用 `--since` 时仍会向前查找该基线的上一次同步。旧记录缺少 `prefix_cache_key` 时，报告会列出无法归属的同步数量。
+审计 Codex 共享基线与各后端缓存策略/压缩状态时，可用 `db_audit --db <数据库> --session <会话 ID> --backend codex-app-server`（报告展示 `cache_strategy` / `prefix_cache_key` / `compacted` 与达到后端空闲缓存 TTL 的预期未命中计数）。同一基线非压缩原因再次冷建会报告 `ephemeral_base_cold_rebuild`；共享基线派生调用持续滞后或停滞于最新基线同步会按连续区间汇总为 `shared_base_cache_lag`；热复用非压缩会话发生大前缀部分坍塌或命中率腰斩会报告 `cache_ratio_drop`；未达后端空闲 TTL 的零缓存复用未命中会附带空闲间隔报告 `cache_miss_on_reuse`；错误诊断阶段（`*_error` / `*:error`）不误报零用量或缺失 CLI 版本。使用 `--since` 时仍会向前查找该基线的上一次同步与最近前缀活动。旧记录缺少 `prefix_cache_key` 时，报告会列出无法归属的同步数量。
 
 > 命令行参数以各 `clap` 工具的 `--help` 及 [tools/src/bin/](src/bin) 源码为准（`brief_dump` 无 `--help`）。
 

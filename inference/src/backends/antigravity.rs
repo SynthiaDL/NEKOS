@@ -537,7 +537,7 @@ impl crate::Backend for AntigravityTransport {
         crate::CacheStrategy::SingleSessionOnly(self)
     }
     fn cache_idle_ttl(&self) -> Option<Duration> {
-        Some(Duration::from_secs(600))
+        crate::backend_cache_idle_ttl(self.name())
     }
     fn missing_session(&self, error: &Error) -> bool {
         matches!(error, Error::AntigravityConversationMissing(_))

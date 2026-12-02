@@ -1620,3 +1620,651 @@ fn audits_compaction_estimator_and_alerts_on_drift() {
     assert!(drift_text.contains("0.600 tok/B"), "{drift_text}");
     assert!(drift_text.contains("0.150 tok/B"), "{drift_text}");
 }
+
+#[test]
+fn exempts_error_diagnostic_stages_without_masking_real_zero_usage_models() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("error_stages.sqlite");
+    let conn = create_current_db(&db_path);
+
+    // Baseline healthy CLI stage.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-ok",
+            stage_index: 0,
+            session_id: "sess-err",
+            stage: "repetition",
+            backend: "codex-app-server",
+            model: "gpt-6.1-sol",
+            input: Some("check repetition"),
+            output: r#"{"repeat":false}"#,
+            usage: usage(2_000, 0, 120),
+            created_at: 1_700_000_000,
+            cli_version: Some("0.171.0"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(false),
+        },
+    );
+    conn.execute(
+        "UPDATE generation_stages SET cache_strategy = 'explicit_cross_session' \
+         WHERE attempt_id = 'att-ok' AND stage_index = 0",
+        [],
+    )
+    .unwrap();
+
+    // Error diagnostic stages emitted via AttemptTrace::record_stage with Usage::ZERO and default metrics.
+    for (idx, stage_name) in [
+        (1_i64, "repetition_error"),
+        (2, "audit_stable_character_error"),
+        (3, "expression_task:tease:error"),
+    ] {
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: "att-err",
+                stage_index: idx,
+                session_id: "sess-err",
+                stage: stage_name,
+                backend: "codex-app-server",
+                model: "gpt-6.1-sol",
+                input: None,
+                output: "request timed out: Codex turn (completed=false, usage=false)",
+                usage: Usage::ZERO,
+                created_at: 1_700_000_010 + idx,
+                cli_version: None,
+                instructions_bytes: None,
+                session_reused: None,
+            },
+        );
+        conn.execute(
+            "UPDATE generation_stages SET duration_ms = 0, request_attempts = 0 \
+             WHERE attempt_id = 'att-err' AND stage_index = ?1",
+            [idx],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let clean_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(
+        clean_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&clean_out.stdout)
+    );
+    let clean_report = parse_json_stdout(&clean_out);
+    assert!(
+        clean_report.anomalies.is_empty(),
+        "{:?}",
+        clean_report.anomalies
+    );
+    assert_eq!(clean_report.cli_version_summary.len(), 1);
+    assert_eq!(
+        clean_report.cli_version_summary[0].status,
+        CliVersionRecordStatus::Recorded
+    );
+    assert_eq!(clean_report.cache_strategy_summary.len(), 1);
+    assert_eq!(
+        clean_report.cache_strategy_summary[0]
+            .cache_strategy
+            .as_deref(),
+        Some("explicit_cross_session")
+    );
+
+    // Real model stage with non-empty output and Usage::ZERO must STILL fail invariant checks,
+    // and an error stage with corrupted usage (cached > input) must STILL be caught.
+    let conn = Connection::open(&db_path).expect("reopen db");
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-real-zero",
+            stage_index: 0,
+            session_id: "sess-err",
+            stage: "repetition",
+            backend: "codex-app-server",
+            model: "gpt-6.1-sol",
+            input: Some("real model input"),
+            output: r#"{"repeat":true}"#,
+            usage: Usage::ZERO,
+            created_at: 1_700_000_100,
+            cli_version: Some("0.171.0"),
+            instructions_bytes: Some(1_000),
+            session_reused: Some(false),
+        },
+    );
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-bad-err-usage",
+            stage_index: 0,
+            session_id: "sess-err",
+            stage: "repetition_error",
+            backend: "codex-app-server",
+            model: "gpt-6.1-sol",
+            input: None,
+            output: "error with corrupt usage",
+            usage: usage(100, 200, 0),
+            created_at: 1_700_000_110,
+            cli_version: None,
+            instructions_bytes: None,
+            session_reused: None,
+        },
+    );
+    drop(conn);
+
+    let bad_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(bad_out.status.code(), Some(1));
+    let bad_report = parse_json_stdout(&bad_out);
+    assert_eq!(bad_report.anomalies.len(), 2, "{:?}", bad_report.anomalies);
+    assert!(bad_report.anomalies.iter().any(|a| {
+        a.kind == AnomalyKind::UsageInvariantViolation
+            && a.stage.as_deref() == Some("repetition")
+            && a.details["reason"] == "non_empty_output_zero_usage"
+    }));
+    assert!(bad_report.anomalies.iter().any(|a| {
+        a.kind == AnomalyKind::UsageInvariantViolation
+            && a.stage.as_deref() == Some("repetition_error")
+            && a.details["reason"] == "cached_exceeds_input"
+    }));
+}
+
+#[test]
+fn separates_idle_ttl_cache_misses_from_hot_misses_including_parallel_forks_and_since() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("idle_ttl.sqlite");
+    let conn = create_current_db(&db_path);
+
+    let seed_keyed = |attempt_id: &str,
+                      stage_index: i64,
+                      stage: &str,
+                      backend: &str,
+                      model: &str,
+                      strategy: &str,
+                      key: &str,
+                      reused: bool,
+                      input_tokens: u64,
+                      cached_tokens: u64,
+                      created_at: i64,
+                      duration_ms: i64| {
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id,
+                stage_index,
+                session_id: "sess-idle",
+                stage,
+                backend,
+                model,
+                input: Some("prompt"),
+                output: "ok",
+                usage: usage(input_tokens, cached_tokens, 100),
+                created_at,
+                cli_version: Some("1.0.0"),
+                instructions_bytes: Some(1_000),
+                session_reused: Some(reused),
+            },
+        );
+        conn.execute(
+            "UPDATE generation_stages SET cache_strategy = ?1, prefix_cache_key = ?2, \
+             compacted = 0, duration_ms = ?3 WHERE attempt_id = ?4 AND stage_index = ?5",
+            params![strategy, key, duration_ms, attempt_id, stage_index],
+        )
+        .unwrap();
+    };
+
+    // Antigravity (TTL = 600s): initial warm call at t=1000, idle miss at t=2000 (gap 998s >= 600s).
+    seed_keyed(
+        "ag-1",
+        0,
+        "options_generation",
+        "antigravity",
+        "gemini-4-hydrogen-low",
+        "single_session_only",
+        "key-ag",
+        false,
+        20_000,
+        0,
+        1_000,
+        2_000,
+    );
+    seed_keyed(
+        "ag-2",
+        0,
+        "options_generation",
+        "antigravity",
+        "gemini-4-hydrogen-low",
+        "single_session_only",
+        "key-ag",
+        true,
+        21_000,
+        0,
+        2_000,
+        2_000,
+    );
+
+    // Codex (TTL = 3600s): base sync at t=1000, then TWO concurrent parallel forks at t=5005 & t=5006
+    // (duration 5s each -> both started ~5000, gap ~4000s >= 3600s). Both must be idle-TTL misses.
+    seed_keyed(
+        "cx-sync",
+        0,
+        "ephemeral_base_sync",
+        "codex-app-server",
+        "gpt-6.2-sol",
+        "explicit_cross_session",
+        "key-cx-base",
+        false,
+        40_000,
+        0,
+        1_000,
+        2_000,
+    );
+    seed_keyed(
+        "cx-idle",
+        1,
+        "audit_provenance_authority",
+        "codex-app-server",
+        "gpt-6.2-sol",
+        "explicit_cross_session",
+        "key-cx-base",
+        true,
+        42_000,
+        0,
+        5_005,
+        5_000,
+    );
+    seed_keyed(
+        "cx-idle",
+        2,
+        "audit_interaction_continuity",
+        "codex-app-server",
+        "gpt-6.2-sol",
+        "explicit_cross_session",
+        "key-cx-base",
+        true,
+        42_000,
+        0,
+        5_006,
+        5_000,
+    );
+
+    // Hot miss on Codex at t=5040 (duration 2s -> started 5038, 32s after cx-idle#2 finished < 3600s).
+    seed_keyed(
+        "cx-hot",
+        0,
+        "audit_provenance_authority",
+        "codex-app-server",
+        "gpt-6.2-sol",
+        "explicit_cross_session",
+        "key-cx-base",
+        true,
+        42_500,
+        0,
+        5_040,
+        2_000,
+    );
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+
+    // Test with `--since 2000` so the initial warm calls at t=1000 are before `--since`.
+    let json_out = run_db_audit(&["--db", db_arg, "--since", "2000", "--json"]);
+    assert_eq!(json_out.status.code(), Some(1));
+    let report = parse_json_stdout(&json_out);
+
+    // Only the single hot miss at t=5040 should be reported as CacheMissOnReuse.
+    let misses: Vec<_> = report
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::CacheMissOnReuse)
+        .collect();
+    assert_eq!(misses.len(), 1, "{:?}", report.anomalies);
+    assert_eq!(misses[0].attempt_id.as_deref(), Some("cx-hot"));
+    assert_eq!(misses[0].details["idle_secs"], 32);
+    assert_eq!(misses[0].details["idle_ttl_secs"], 3_600);
+    assert_eq!(misses[0].details["previous_attempt_id"], "cx-idle");
+    assert!(misses[0].message.contains("空闲间隔 32s < 后端 TTL 3600s"));
+
+    // Expected idle-TTL misses are counted in cache_strategy_summary.
+    let ag_summary = report
+        .cache_strategy_summary
+        .iter()
+        .find(|s| s.backend == "antigravity")
+        .expect("antigravity summary");
+    assert_eq!(ag_summary.idle_ttl_miss_count, 1);
+
+    let cx_summary = report
+        .cache_strategy_summary
+        .iter()
+        .find(|s| s.backend == "codex-app-server")
+        .expect("codex summary");
+    assert_eq!(cx_summary.idle_ttl_miss_count, 2);
+
+    let text_out = run_db_audit(&["--db", db_arg, "--since", "2000"]);
+    let text = String::from_utf8(text_out.stdout).expect("utf8");
+    assert!(text.contains("空闲超时未命中=1"), "{text}");
+    assert!(text.contains("空闲超时未命中=2"), "{text}");
+    assert!(text.contains("空闲间隔 32s < 后端 TTL 3600s"), "{text}");
+}
+
+#[test]
+fn detects_shared_base_cache_lag_and_partial_cache_collapse_without_small_prompt_noise() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("partial_collapse.sqlite");
+    let conn = create_current_db(&db_path);
+
+    let seed = |attempt_id: &str,
+                stage_index: i64,
+                stage: &str,
+                backend: &str,
+                strategy: &str,
+                key: &str,
+                reused: bool,
+                compacted: bool,
+                input_tokens: u64,
+                cached_tokens: u64,
+                created_at: i64| {
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id,
+                stage_index,
+                session_id: "sess-lag",
+                stage,
+                backend,
+                model: "gpt-6.2-sol",
+                input: Some("payload"),
+                output: "ok",
+                usage: usage(input_tokens, cached_tokens, 100),
+                created_at,
+                cli_version: Some("0.171.0"),
+                instructions_bytes: Some(1_000),
+                session_reused: Some(reused),
+            },
+        );
+        conn.execute(
+            "UPDATE generation_stages SET cache_strategy = ?1, prefix_cache_key = ?2, \
+             compacted = ?3, duration_ms = 1000 WHERE attempt_id = ?4 AND stage_index = ?5",
+            params![
+                strategy,
+                key,
+                i64::from(compacted),
+                attempt_id,
+                stage_index
+            ],
+        )
+        .unwrap();
+    };
+
+    // 1. Healthy shared base (normal ~320 token rounding) -> NO anomaly.
+    seed(
+        "ok-sync",
+        0,
+        "ephemeral_base_sync",
+        "codex-app-server",
+        "explicit_cross_session",
+        "base-ok",
+        false,
+        false,
+        40_000,
+        0,
+        1_000,
+    );
+    seed(
+        "ok-fork",
+        1,
+        "audit_provenance_authority",
+        "codex-app-server",
+        "explicit_cross_session",
+        "base-ok",
+        true,
+        false,
+        42_000,
+        39_680,
+        1_020,
+    );
+
+    // 2. Frozen shared base across 3 advancing syncs (50k -> 55k -> 60k) while forks freeze at 27,520.
+    //    Should emit ONE aggregated SharedBaseCacheLag (frozen=true), and NOT duplicate CacheRatioDrop.
+    seed(
+        "frz-sync-1",
+        0,
+        "ephemeral_base_sync",
+        "codex-app-server",
+        "explicit_cross_session",
+        "base-frozen",
+        false,
+        false,
+        50_000,
+        0,
+        2_000,
+    );
+    seed(
+        "frz-fork-1",
+        1,
+        "audit_provenance_authority",
+        "codex-app-server",
+        "explicit_cross_session",
+        "base-frozen",
+        true,
+        false,
+        52_000,
+        27_520,
+        2_030,
+    );
+    seed(
+        "frz-sync-2",
+        0,
+        "ephemeral_base_sync",
+        "codex-app-server",
+        "explicit_cross_session",
+        "base-frozen",
+        true,
+        false,
+        55_000,
+        49_920,
+        2_060,
+    );
+    seed(
+        "frz-fork-2",
+        1,
+        "audit_interaction_continuity",
+        "codex-app-server",
+        "explicit_cross_session",
+        "base-frozen",
+        true,
+        false,
+        57_000,
+        27_520,
+        2_090,
+    );
+    seed(
+        "frz-sync-3",
+        0,
+        "ephemeral_base_sync",
+        "codex-app-server",
+        "explicit_cross_session",
+        "base-frozen",
+        true,
+        false,
+        60_000,
+        54_912,
+        2_120,
+    );
+    seed(
+        "frz-fork-3",
+        1,
+        "audit_provenance_authority",
+        "codex-app-server",
+        "explicit_cross_session",
+        "base-frozen",
+        true,
+        false,
+        62_000,
+        27_520,
+        2_150,
+    );
+    // After an idle TTL gap (>=3600s), partial cache on a fork is NOT flagged as lag.
+    seed(
+        "frz-after-ttl",
+        1,
+        "audit_provenance_authority",
+        "codex-app-server",
+        "explicit_cross_session",
+        "base-frozen",
+        true,
+        false,
+        62_500,
+        27_520,
+        6_000,
+    );
+
+    // 3. Linear Codex lane WS partial drop: 96.5% (35072/36354) -> 78.8% (29312/37221).
+    seed(
+        "lin-1",
+        0,
+        "drama_interaction",
+        "codex-app-server",
+        "explicit_cross_session",
+        "key-linear",
+        true,
+        false,
+        36_354,
+        35_072,
+        3_000,
+    );
+    seed(
+        "lin-2",
+        0,
+        "drama_interaction",
+        "codex-app-server",
+        "explicit_cross_session",
+        "key-linear",
+        true,
+        false,
+        37_221,
+        29_312,
+        3_071,
+    );
+
+    // 4. Small prompt normal growth (turn_input_constraints: cached increases 4500 -> 4864 while
+    //    a large new turn shifts ratio from 90% to 69.5%) -> MUST NOT alert.
+    seed(
+        "small-1",
+        0,
+        "turn_input_constraints",
+        "codex-app-server",
+        "explicit_cross_session",
+        "key-small",
+        true,
+        false,
+        5_000,
+        4_500,
+        4_000,
+    );
+    seed(
+        "small-2",
+        0,
+        "turn_input_constraints",
+        "codex-app-server",
+        "explicit_cross_session",
+        "key-small",
+        true,
+        false,
+        7_000,
+        4_864,
+        4_050,
+    );
+
+    // 5. Intervening cold prewarm on same key resets baseline -> MUST NOT alert.
+    seed(
+        "wr-1",
+        0,
+        "writer_draft",
+        "antigravity",
+        "single_session_only",
+        "key-writer",
+        true,
+        false,
+        59_000,
+        56_000,
+        5_000,
+    );
+    seed(
+        "wr-prewarm",
+        0,
+        "history_prewarm",
+        "antigravity",
+        "single_session_only",
+        "key-writer",
+        false,
+        false,
+        58_500,
+        25_000,
+        5_020,
+    );
+    seed(
+        "wr-2",
+        0,
+        "writer_draft",
+        "antigravity",
+        "single_session_only",
+        "key-writer",
+        true,
+        false,
+        59_200,
+        46_000,
+        5_060,
+    );
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let json_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(json_out.status.code(), Some(1));
+    let report = parse_json_stdout(&json_out);
+
+    let lags: Vec<_> = report
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::SharedBaseCacheLag)
+        .collect();
+    assert_eq!(lags.len(), 1, "{:?}", report.anomalies);
+    assert_eq!(lags[0].scope_key.as_deref(), Some("base-frozen"));
+    assert_eq!(lags[0].details["lagging_stage_count"], 3);
+    assert_eq!(lags[0].details["frozen"], true);
+    assert_eq!(lags[0].details["frozen_cached_tokens"], 27_520);
+    assert_eq!(lags[0].details["max_deficit_tokens"], 32_480);
+
+    let drops: Vec<_> = report
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::CacheRatioDrop)
+        .collect();
+    assert_eq!(drops.len(), 1, "{:?}", report.anomalies);
+    assert_eq!(drops[0].attempt_id.as_deref(), Some("lin-2"));
+    assert_eq!(drops[0].details["reason"], "partial_prefix_eviction");
+    assert_eq!(drops[0].details["cached_token_drop"], 5_760);
+    assert_eq!(drops[0].details["idle_secs"], 70);
+
+    // Ensure `--since` still sees the preceding `ephemeral_base_sync` (frz-sync-3 at t=2120) for a
+    // lagging fork right after `--since` (frz-fork-3 at t=2150).
+    let since_out = run_db_audit(&["--db", db_arg, "--since", "2140", "--json"]);
+    assert_eq!(since_out.status.code(), Some(1));
+    let since_report = parse_json_stdout(&since_out);
+    let since_lags: Vec<_> = since_report
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::SharedBaseCacheLag)
+        .collect();
+    assert_eq!(since_lags.len(), 1, "{:?}", since_report.anomalies);
+    assert_eq!(since_lags[0].attempt_id.as_deref(), Some("frz-fork-3"));
+    assert_eq!(since_lags[0].details["latest_sync_input_tokens"], 60_000);
+    assert_eq!(since_lags[0].details["max_deficit_tokens"], 32_480);
+
+    let text_out = run_db_audit(&["--db", db_arg]);
+    let text = String::from_utf8(text_out.stdout).expect("utf8");
+    assert!(text.contains("[shared_base_cache_lag]"), "{text}");
+    assert!(text.contains("滞后/冻结"), "{text}");
+    assert!(text.contains("复用会话缓存部分坍塌"), "{text}");
+}

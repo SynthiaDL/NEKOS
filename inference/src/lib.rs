@@ -7,7 +7,7 @@ mod prefix_group;
 mod sessions;
 pub mod types;
 
-pub use compaction::COMPACTION_DELTA_BYTES_PER_TOKEN;
+pub use compaction::{COMPACTION_DELTA_BYTES_PER_TOKEN, backend_cache_idle_ttl};
 pub use error::{
     ContextLimitError, ContextLimitSource, Error, RejectedStageUsage, Result, utilization_percent,
 };

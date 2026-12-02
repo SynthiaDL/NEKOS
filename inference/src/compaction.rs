@@ -7,6 +7,19 @@ use std::time::Duration;
 /// Exported so audit/diagnostic tools verify estimator drift against the exact same constant.
 pub const COMPACTION_DELTA_BYTES_PER_TOKEN: u64 = 3;
 
+/// Empirical idle prefix-cache TTL per managed CLI backend name.
+/// Exported so offline audit/diagnostic tools share the exact same TTL source
+/// of truth as the backend compaction state machine.
+#[must_use]
+pub const fn backend_cache_idle_ttl(backend: &str) -> Option<Duration> {
+    match backend.as_bytes() {
+        b"claude-code" => Some(Duration::from_secs(300)),
+        b"antigravity" => Some(Duration::from_secs(600)),
+        b"codex-app-server" => Some(Duration::from_secs(3_600)),
+        _ => None,
+    }
+}
+
 pub(crate) fn now_unix_secs() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }

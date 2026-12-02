@@ -24,6 +24,11 @@ const BILLING_SPIKE_MIN_RATIO: u64 = 3;
 const BILLING_SPIKE_MIN_DELTA: u64 = 20_000;
 const CACHE_RATIO_PREV_MIN: f64 = 0.4;
 const CACHE_RATIO_DROP_FACTOR: f64 = 0.5;
+const SHARED_BASE_LAG_MIN_DEFICIT_TOKENS: u64 = 2_048;
+const SHARED_BASE_LAG_MIN_DEFICIT_RATIO: f64 = 0.05;
+const PARTIAL_CACHE_DROP_MIN_PREV_INPUT_TOKENS: u64 = 10_000;
+const PARTIAL_CACHE_DROP_MIN_LOST_CACHED_TOKENS: u64 = 4_096;
+const PARTIAL_CACHE_DROP_MIN_RATIO_DROP: f64 = 0.15;
 const PROMPT_BLOAT_BYTE_MULTIPLIER: f64 = 1.2;
 const PROMPT_BLOAT_EXTRA_TOKENS: u64 = 2_000;
 const BASELINE_DRIFT_RATIO_FACTOR: f64 = 1.5;
@@ -84,6 +89,7 @@ impl DetectorCategory {
 pub enum AnomalyKind {
     CacheMissOnReuse,
     CacheRatioDrop,
+    SharedBaseCacheLag,
     UsageInvariantViolation,
     CumulativeBillingSpike,
     PromptBloat,
@@ -102,6 +108,7 @@ impl AnomalyKind {
         match self {
             Self::CacheMissOnReuse => "cache_miss_on_reuse",
             Self::CacheRatioDrop => "cache_ratio_drop",
+            Self::SharedBaseCacheLag => "shared_base_cache_lag",
             Self::UsageInvariantViolation => "usage_invariant_violation",
             Self::CumulativeBillingSpike => "cumulative_billing_spike",
             Self::PromptBloat => "prompt_bloat",
@@ -153,6 +160,7 @@ pub struct CacheStrategySummary {
     pub stage_count: usize,
     pub reused_count: usize,
     pub compacted_count: usize,
+    pub idle_ttl_miss_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -215,6 +223,7 @@ struct StageRow {
     output_non_empty: bool,
     usage_json: String,
     usage: Result<Usage, String>,
+    duration_ms: u64,
     created_at: i64,
     cli_version: Option<String>,
     instructions_bytes: Option<u64>,
@@ -228,6 +237,19 @@ struct StageRow {
 }
 
 impl StageRow {
+    fn is_error_diagnostic_stage(&self) -> bool {
+        is_error_diagnostic_stage_name(&self.stage)
+    }
+
+    fn started_at(&self) -> i64 {
+        let dur_secs = i64::try_from(self.duration_ms / 1_000).unwrap_or(0);
+        self.created_at.saturating_sub(dur_secs).max(0)
+    }
+
+    fn order_key(&self) -> (i64, &str, i64) {
+        (self.created_at, self.attempt_id.as_str(), self.stage_index)
+    }
+
     fn unattributed_base_sync(&self) -> bool {
         self.prefix_cache_key.is_none() && self.stage == "ephemeral_base_sync"
     }
@@ -245,6 +267,35 @@ impl StageRow {
             .unwrap_or(0)
             .saturating_add(self.input_bytes)
     }
+}
+
+fn is_error_diagnostic_stage_name(stage: &str) -> bool {
+    stage.ends_with("_error") || stage.ends_with(":error")
+}
+
+fn backend_cache_idle_ttl_secs(backend: &str) -> Option<i64> {
+    nekos_inference::backend_cache_idle_ttl(backend)
+        .and_then(|ttl| i64::try_from(ttl.as_secs()).ok())
+}
+
+#[derive(Debug, Clone)]
+struct PriorActivity {
+    created_at: i64,
+    attempt_id: String,
+    stage_index: i64,
+}
+
+#[derive(Debug, Clone)]
+struct BaseSyncSnapshot {
+    attempt_id: String,
+    stage_index: i64,
+    input_tokens: u64,
+}
+
+#[derive(Debug, Default)]
+struct PriorKeyContext {
+    last_activity: BTreeMap<String, PriorActivity>,
+    last_base_sync: BTreeMap<String, BaseSyncSnapshot>,
 }
 
 #[derive(Debug)]
@@ -317,6 +368,11 @@ pub fn audit_database(db_path: &Path, filters: &AuditFilters) -> Result<AuditRep
     } else {
         load_stages(&conn, &stage_columns, has_attempts_table, filters)?
     };
+    let prior_key_context = if stage_columns.is_empty() {
+        PriorKeyContext::default()
+    } else {
+        load_prior_key_context(&conn, &stage_columns, &stages, filters)?
+    };
     let conversations = if has_conversations_table {
         load_conversations(&conn, filters, has_attempts_table)?
     } else {
@@ -324,7 +380,8 @@ pub fn audit_database(db_path: &Path, filters: &AuditFilters) -> Result<AuditRep
     };
 
     let mut anomalies = Vec::new();
-    detect_cache_usage_anomalies(&stages, &mut anomalies);
+    let idle_ttl_misses =
+        detect_cache_usage_anomalies(&stages, &prior_key_context, &mut anomalies);
     detect_prompt_injection_anomalies(&stages, &mut anomalies);
     detect_cli_version_anomalies(&stages, &mut anomalies);
     detect_session_stability_anomalies(&stages, &conversations, &mut anomalies);
@@ -332,7 +389,7 @@ pub fn audit_database(db_path: &Path, filters: &AuditFilters) -> Result<AuditRep
     let compaction_estimator_audit = audit_compaction_estimator(&stages, &mut anomalies);
 
     let cli_version_summary = build_cli_version_summary(&stages, &anomalies);
-    let cache_strategy_summary = build_cache_strategy_summary(&stages);
+    let cache_strategy_summary = build_cache_strategy_summary(&stages, &idle_ttl_misses);
 
     Ok(AuditReport {
         db_path: db_path.display().to_string(),
@@ -448,6 +505,11 @@ fn load_stages(
     } else {
         "NULL"
     };
+    let duration_ms_expr = if columns.contains("duration_ms") {
+        "gs.duration_ms"
+    } else {
+        "0"
+    };
     // Compare even the first cold start inside --since with earlier syncs. The
     // runtime key already includes the session, backend, model and configuration.
     let prefix_key_col = if columns.contains("prefix_cache_key") {
@@ -486,7 +548,7 @@ fn load_stages(
              SELECT 1 FROM generation_stages prior WHERE prior.attempt_id = gs.attempt_id \
              AND prior.stage_index = gs.stage_index - 1 AND {previous_backend} = 'local' AND prior.model = 'prewarm' \
          ) ELSE 0 END, {prefix_key_expr}, {previous_base_expr}, {cache_strategy_expr}, {compacted_expr}, \
-         {physical_input_tokens_expr} \
+         {physical_input_tokens_expr}, {duration_ms_expr} \
          FROM generation_stages gs {join_clause}"
     );
 
@@ -552,6 +614,10 @@ fn load_stages(
             let physical_input_tokens_raw: Option<i64> = row.get(18)?;
             let physical_input_tokens =
                 physical_input_tokens_raw.and_then(|v| u64::try_from(v).ok());
+            let duration_ms_raw: Option<i64> = row.get(19)?;
+            let duration_ms = duration_ms_raw
+                .and_then(|v| u64::try_from(v).ok())
+                .unwrap_or(0);
             Ok(StageRow {
                 attempt_id: row.get(0)?,
                 stage_index: row.get(1)?,
@@ -564,6 +630,7 @@ fn load_stages(
                 output_non_empty: !output.is_empty(),
                 usage_json,
                 usage,
+                duration_ms,
                 created_at: row.get(9)?,
                 cli_version: row.get(10)?,
                 instructions_bytes,
@@ -583,6 +650,124 @@ fn load_stages(
         result.push(row.map_err(|err| format!("读取 generation_stages 行失败: {err}"))?);
     }
     Ok(result)
+}
+
+fn load_prior_key_context(
+    conn: &Connection,
+    columns: &BTreeSet<String>,
+    stages: &[StageRow],
+    filters: &AuditFilters,
+) -> Result<PriorKeyContext, String> {
+    let Some(since) = filters.since else {
+        return Ok(PriorKeyContext::default());
+    };
+    let Some(prefix_key_col) = (if columns.contains("prefix_cache_key") {
+        Some("prefix_cache_key")
+    } else if columns.contains("ephemeral_base_key") {
+        Some("ephemeral_base_key")
+    } else {
+        None
+    }) else {
+        return Ok(PriorKeyContext::default());
+    };
+    let backend_col = if columns.contains("backend") {
+        "backend"
+    } else if columns.contains("provider") {
+        "provider"
+    } else {
+        return Ok(PriorKeyContext::default());
+    };
+
+    let keys: BTreeSet<&str> = stages
+        .iter()
+        .filter(|s| s.backend != "local" && !s.is_error_diagnostic_stage())
+        .filter_map(|s| s.prefix_cache_key.as_deref())
+        .collect();
+    if keys.is_empty() {
+        return Ok(PriorKeyContext::default());
+    }
+
+    let activity_sql = format!(
+        "SELECT attempt_id, stage_index, stage, usage_json, created_at \
+         FROM generation_stages \
+         WHERE {prefix_key_col} = ?1 AND created_at < ?2 AND {backend_col} != 'local' \
+         ORDER BY created_at DESC, attempt_id DESC, stage_index DESC"
+    );
+    let sync_sql = format!(
+        "SELECT attempt_id, stage_index, usage_json \
+         FROM generation_stages \
+         WHERE {prefix_key_col} = ?1 AND stage = 'ephemeral_base_sync' AND created_at < ?2 \
+         ORDER BY created_at DESC, attempt_id DESC, stage_index DESC"
+    );
+    let mut activity_stmt = conn
+        .prepare(&activity_sql)
+        .map_err(|err| format!("准备前缀缓存前置活动查询失败: {err}"))?;
+    let mut sync_stmt = conn
+        .prepare(&sync_sql)
+        .map_err(|err| format!("准备共享基线前置同步查询失败: {err}"))?;
+
+    let mut ctx = PriorKeyContext::default();
+    for key in keys {
+        let activity_rows = activity_stmt
+            .query_map(rusqlite::params![key, since], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            })
+            .map_err(|err| format!("查询前缀缓存前置活动失败: {err}"))?;
+        for row in activity_rows {
+            let (attempt_id, stage_index, stage_name, usage_json, created_at) =
+                row.map_err(|err| format!("读取前缀缓存前置活动行失败: {err}"))?;
+            if is_error_diagnostic_stage_name(&stage_name) || created_at <= 0 {
+                continue;
+            }
+            if let Ok(usage) = serde_json::from_str::<Usage>(&usage_json)
+                && usage.input_tokens > 0
+            {
+                ctx.last_activity.insert(
+                    key.to_owned(),
+                    PriorActivity {
+                        created_at,
+                        attempt_id,
+                        stage_index,
+                    },
+                );
+                break;
+            }
+        }
+
+        let sync_rows = sync_stmt
+            .query_map(rusqlite::params![key, since], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|err| format!("查询共享基线前置同步失败: {err}"))?;
+        for row in sync_rows {
+            let (attempt_id, stage_index, usage_json) =
+                row.map_err(|err| format!("读取共享基线前置同步行失败: {err}"))?;
+            if let Ok(usage) = serde_json::from_str::<Usage>(&usage_json)
+                && usage.input_tokens > 0
+            {
+                ctx.last_base_sync.insert(
+                    key.to_owned(),
+                    BaseSyncSnapshot {
+                        attempt_id,
+                        stage_index,
+                        input_tokens: usage.input_tokens,
+                    },
+                );
+                break;
+            }
+        }
+    }
+    Ok(ctx)
 }
 
 fn load_conversations(
@@ -670,8 +855,228 @@ fn stage_anomaly(
     }
 }
 
-fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly>) {
-    // Per-stage checks: usage invariants and reused-session cache misses.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum CacheTimelineKey<'a> {
+    PrefixKey(&'a str),
+    LegacyStage {
+        session_id: &'a str,
+        backend: &'a str,
+        model: &'a str,
+        stage: &'a str,
+    },
+}
+
+struct SharedBaseLagEpisode<'a> {
+    first: &'a StageRow,
+    last: &'a StageRow,
+    count: usize,
+    stages: BTreeSet<&'a str>,
+    min_cached_tokens: u64,
+    max_cached_tokens: u64,
+    min_sync_input_tokens: u64,
+    max_sync_input_tokens: u64,
+    max_deficit_tokens: u64,
+    max_deficit_ratio: f64,
+    min_coverage_ratio: f64,
+    last_cached_tokens: u64,
+    last_sync_attempt_id: String,
+    last_sync_stage_index: i64,
+    last_sync_input_tokens: u64,
+    last_idle_secs: Option<i64>,
+    sync_span_by_cached: BTreeMap<u64, (u64, u64)>,
+}
+
+impl<'a> SharedBaseLagEpisode<'a> {
+    fn start(
+        stage: &'a StageRow,
+        cached_tokens: u64,
+        sync: &BaseSyncSnapshot,
+        deficit: u64,
+        deficit_ratio: f64,
+        idle_secs: Option<i64>,
+    ) -> Self {
+        let mut stages = BTreeSet::new();
+        stages.insert(stage.stage.as_str());
+        let mut sync_span_by_cached = BTreeMap::new();
+        sync_span_by_cached.insert(cached_tokens, (sync.input_tokens, sync.input_tokens));
+        Self {
+            first: stage,
+            last: stage,
+            count: 1,
+            stages,
+            min_cached_tokens: cached_tokens,
+            max_cached_tokens: cached_tokens,
+            min_sync_input_tokens: sync.input_tokens,
+            max_sync_input_tokens: sync.input_tokens,
+            max_deficit_tokens: deficit,
+            max_deficit_ratio: deficit_ratio,
+            min_coverage_ratio: ratio_u64(cached_tokens, sync.input_tokens),
+            last_cached_tokens: cached_tokens,
+            last_sync_attempt_id: sync.attempt_id.clone(),
+            last_sync_stage_index: sync.stage_index,
+            last_sync_input_tokens: sync.input_tokens,
+            last_idle_secs: idle_secs,
+            sync_span_by_cached,
+        }
+    }
+
+    fn push(
+        &mut self,
+        stage: &'a StageRow,
+        cached_tokens: u64,
+        sync: &BaseSyncSnapshot,
+        deficit: u64,
+        deficit_ratio: f64,
+        idle_secs: Option<i64>,
+    ) {
+        self.last = stage;
+        self.count += 1;
+        self.stages.insert(stage.stage.as_str());
+        self.min_cached_tokens = self.min_cached_tokens.min(cached_tokens);
+        self.max_cached_tokens = self.max_cached_tokens.max(cached_tokens);
+        self.min_sync_input_tokens = self.min_sync_input_tokens.min(sync.input_tokens);
+        self.max_sync_input_tokens = self.max_sync_input_tokens.max(sync.input_tokens);
+        if deficit > self.max_deficit_tokens {
+            self.max_deficit_tokens = deficit;
+            self.max_deficit_ratio = deficit_ratio;
+        }
+        self.min_coverage_ratio = self
+            .min_coverage_ratio
+            .min(ratio_u64(cached_tokens, sync.input_tokens));
+        self.last_cached_tokens = cached_tokens;
+        self.last_sync_attempt_id.clone_from(&sync.attempt_id);
+        self.last_sync_stage_index = sync.stage_index;
+        self.last_sync_input_tokens = sync.input_tokens;
+        self.last_idle_secs = idle_secs;
+        self.sync_span_by_cached
+            .entry(cached_tokens)
+            .and_modify(|(lo, hi)| {
+                *lo = (*lo).min(sync.input_tokens);
+                *hi = (*hi).max(sync.input_tokens);
+            })
+            .or_insert((sync.input_tokens, sync.input_tokens));
+    }
+
+    fn flush(self, anomalies: &mut Vec<Anomaly>) {
+        let frozen_cached_tokens = self
+            .sync_span_by_cached
+            .iter()
+            .filter(|(_, (lo, hi))| hi > lo)
+            .max_by_key(|(_, (lo, hi))| hi.saturating_sub(*lo))
+            .map(|(cached, _)| *cached);
+        let frozen = frozen_cached_tokens.is_some();
+        let stage_list: Vec<&str> = self.stages.iter().copied().collect();
+        let idle_desc = self
+            .last_idle_secs
+            .map_or_else(|| "未知".to_owned(), |s| format!("{s}s"));
+        let message = if self.count == 1 {
+            format!(
+                "共享基线派生缓存滞后：复用调用 cached_input_tokens={} 明显落后于最新基线同步 input_tokens={}（缺口 {} tokens / {:.1}%，空闲间隔 {}，基线同步 attempt={}#{}）",
+                self.last_cached_tokens,
+                self.last_sync_input_tokens,
+                self.max_deficit_tokens,
+                self.max_deficit_ratio * 100.0,
+                idle_desc,
+                self.last_sync_attempt_id,
+                self.last_sync_stage_index,
+            )
+        } else if let Some(frozen_val) = frozen_cached_tokens {
+            format!(
+                "共享基线派生缓存滞后/冻结：连续 {} 次复用调用落后于最新基线同步（cached 停滞在 {}，基线 sync_in={}..{}，最大缺口 {} tokens / {:.1}%，涉及阶段 {}，起止 attempt={}#{} -> {}#{}）",
+                self.count,
+                frozen_val,
+                self.min_sync_input_tokens,
+                self.max_sync_input_tokens,
+                self.max_deficit_tokens,
+                self.max_deficit_ratio * 100.0,
+                stage_list.join(", "),
+                self.first.attempt_id,
+                self.first.stage_index,
+                self.last.attempt_id,
+                self.last.stage_index,
+            )
+        } else {
+            format!(
+                "共享基线派生缓存滞后：连续 {} 次复用调用落后于最新基线同步（cached={}..{} vs sync_in={}..{}，最大缺口 {} tokens / {:.1}%，涉及阶段 {}，起止 attempt={}#{} -> {}#{}）",
+                self.count,
+                self.min_cached_tokens,
+                self.max_cached_tokens,
+                self.min_sync_input_tokens,
+                self.max_sync_input_tokens,
+                self.max_deficit_tokens,
+                self.max_deficit_ratio * 100.0,
+                stage_list.join(", "),
+                self.first.attempt_id,
+                self.first.stage_index,
+                self.last.attempt_id,
+                self.last.stage_index,
+            )
+        };
+        anomalies.push(stage_anomaly(
+            self.last,
+            AnomalyKind::SharedBaseCacheLag,
+            DetectorCategory::CacheUsage,
+            message,
+            serde_json::json!({
+                "lagging_stage_count": self.count,
+                "frozen": frozen,
+                "frozen_cached_tokens": frozen_cached_tokens,
+                "stages": stage_list,
+                "first_attempt_id": self.first.attempt_id,
+                "first_stage_index": self.first.stage_index,
+                "last_attempt_id": self.last.attempt_id,
+                "last_stage_index": self.last.stage_index,
+                "latest_sync_attempt_id": self.last_sync_attempt_id,
+                "latest_sync_stage_index": self.last_sync_stage_index,
+                "latest_sync_input_tokens": self.last_sync_input_tokens,
+                "min_sync_input_tokens": self.min_sync_input_tokens,
+                "max_sync_input_tokens": self.max_sync_input_tokens,
+                "min_cached_input_tokens": self.min_cached_tokens,
+                "max_cached_input_tokens": self.max_cached_tokens,
+                "last_cached_input_tokens": self.last_cached_tokens,
+                "max_deficit_tokens": self.max_deficit_tokens,
+                "max_deficit_ratio": self.max_deficit_ratio,
+                "min_coverage_ratio": self.min_coverage_ratio,
+                "idle_secs": self.last_idle_secs,
+                "idle_ttl_secs": backend_cache_idle_ttl_secs(&self.last.backend),
+                "cache_strategy": self.last.cache_strategy,
+                "compacted": self.last.compacted,
+            }),
+        ));
+    }
+}
+
+fn format_idle_gap_note(idle_secs: Option<i64>, idle_ttl_secs: Option<i64>) -> String {
+    match (idle_secs, idle_ttl_secs) {
+        (Some(idle), Some(ttl)) => format!("空闲间隔 {idle}s < 后端 TTL {ttl}s"),
+        (Some(idle), None) => format!("空闲间隔 {idle}s"),
+        (None, _) => "空闲间隔未知".to_owned(),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn detect_cache_usage_anomalies(
+    stages: &[StageRow],
+    prior_key_context: &PriorKeyContext,
+    anomalies: &mut Vec<Anomaly>,
+) -> BTreeMap<(String, Option<String>), usize> {
+    let mut idle_ttl_misses: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
+    let mut timeline: BTreeMap<CacheTimelineKey<'_>, Vec<PriorActivity>> = BTreeMap::new();
+    for (key, prior) in &prior_key_context.last_activity {
+        timeline
+            .entry(CacheTimelineKey::PrefixKey(key.as_str()))
+            .or_default()
+            .push(prior.clone());
+    }
+    let mut latest_base_sync: BTreeMap<&str, BaseSyncSnapshot> = BTreeMap::new();
+    for (key, sync) in &prior_key_context.last_base_sync {
+        latest_base_sync.insert(key.as_str(), sync.clone());
+    }
+    let mut open_base_lag: BTreeMap<&str, SharedBaseLagEpisode<'_>> = BTreeMap::new();
+    let mut shared_base_lag_stages: BTreeSet<(&str, i64)> = BTreeSet::new();
+    let mut key_cold_events: BTreeMap<&str, Vec<(i64, &str, i64)>> = BTreeMap::new();
+
+    // Per-stage checks: usage invariants, idle-aware cache misses, and shared-base fork lag.
     for stage in stages {
         let usage = match &stage.usage {
             Ok(usage) => usage,
@@ -691,7 +1096,11 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
             }
         };
 
-        if stage.backend != "local" && stage.output_non_empty && *usage == Usage::ZERO {
+        if stage.backend != "local"
+            && !stage.is_error_diagnostic_stage()
+            && stage.output_non_empty
+            && *usage == Usage::ZERO
+        {
             anomalies.push(stage_anomaly(
                 stage,
                 AnomalyKind::UsageInvariantViolation,
@@ -744,27 +1153,172 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
             ));
         }
 
+        if stage.backend == "local" || stage.is_error_diagnostic_stage() {
+            continue;
+        }
+
+        if let Some(key) = stage.prefix_cache_key.as_deref()
+            && (stage.session_reused == Some(false) || stage.compacted == Some(true))
+        {
+            key_cold_events
+                .entry(key)
+                .or_default()
+                .push(stage.order_key());
+        }
+
+        let timeline_key = if let Some(key) = stage.prefix_cache_key.as_deref() {
+            Some(CacheTimelineKey::PrefixKey(key))
+        } else {
+            stage
+                .session_id
+                .as_deref()
+                .map(|session_id| CacheTimelineKey::LegacyStage {
+                    session_id,
+                    backend: &stage.backend,
+                    model: &stage.model,
+                    stage: &stage.stage,
+                })
+        };
+
+        let started_at = stage.started_at();
+        let prev_activity = if stage.created_at > 0 {
+            timeline_key.as_ref().and_then(|key| {
+                timeline.get(key).and_then(|history| {
+                    history
+                        .iter()
+                        .rev()
+                        .find(|prior| prior.created_at > 0 && prior.created_at <= started_at)
+                        .cloned()
+                })
+            })
+        } else {
+            None
+        };
+        let idle_secs = prev_activity
+            .as_ref()
+            .map(|prior| started_at.saturating_sub(prior.created_at));
+        let idle_ttl_secs = backend_cache_idle_ttl_secs(&stage.backend);
+        let idle_ttl_expired = idle_secs
+            .zip(idle_ttl_secs)
+            .is_some_and(|(idle, ttl)| idle >= ttl);
+
         if stage.session_reused == Some(true)
             && usage.input_tokens > 0
             && usage.cached_input_tokens == 0
         {
-            anomalies.push(stage_anomaly(
-                stage,
-                AnomalyKind::CacheMissOnReuse,
-                DetectorCategory::CacheUsage,
-                format!(
-                    "复用会话（session_reused=true）但 cached_input_tokens=0（input_tokens={}）",
-                    usage.input_tokens
-                ),
-                serde_json::json!({
-                    "input_tokens": usage.input_tokens,
-                    "cached_input_tokens": usage.cached_input_tokens,
-                    "session_reused": true,
-                    "cache_strategy": stage.cache_strategy,
-                    "compacted": stage.compacted,
-                }),
-            ));
+            if idle_ttl_expired {
+                *idle_ttl_misses
+                    .entry((stage.backend.clone(), stage.cache_strategy.clone()))
+                    .or_insert(0) += 1;
+            } else {
+                let idle_note = format_idle_gap_note(idle_secs, idle_ttl_secs);
+                anomalies.push(stage_anomaly(
+                    stage,
+                    AnomalyKind::CacheMissOnReuse,
+                    DetectorCategory::CacheUsage,
+                    format!(
+                        "复用会话（session_reused=true）但 cached_input_tokens=0（input_tokens={}，{idle_note}）",
+                        usage.input_tokens
+                    ),
+                    serde_json::json!({
+                        "input_tokens": usage.input_tokens,
+                        "cached_input_tokens": usage.cached_input_tokens,
+                        "session_reused": true,
+                        "idle_secs": idle_secs,
+                        "idle_ttl_secs": idle_ttl_secs,
+                        "previous_attempt_id": prev_activity.as_ref().map(|p| p.attempt_id.as_str()),
+                        "previous_stage_index": prev_activity.as_ref().map(|p| p.stage_index),
+                        "cache_strategy": stage.cache_strategy,
+                        "compacted": stage.compacted,
+                    }),
+                ));
+            }
         }
+
+        // Shared-base fork cache lag / freeze tracking on prefix_cache_key.
+        if let Some(key) = stage.prefix_cache_key.as_deref() {
+            if stage.stage == "ephemeral_base_sync" {
+                if (stage.session_reused == Some(false) || stage.compacted == Some(true))
+                    && let Some(episode) = open_base_lag.remove(key)
+                {
+                    episode.flush(anomalies);
+                }
+                if usage.input_tokens > 0 {
+                    latest_base_sync.insert(
+                        key,
+                        BaseSyncSnapshot {
+                            attempt_id: stage.attempt_id.clone(),
+                            stage_index: stage.stage_index,
+                            input_tokens: usage.input_tokens,
+                        },
+                    );
+                }
+            } else if stage.session_reused == Some(false) || stage.compacted == Some(true) {
+                if let Some(episode) = open_base_lag.remove(key) {
+                    episode.flush(anomalies);
+                }
+            } else if stage.session_reused == Some(true)
+                && stage.compacted != Some(true)
+                && usage.cached_input_tokens > 0
+                && let Some(sync) = latest_base_sync.get(key)
+            {
+                let deficit = sync.input_tokens.saturating_sub(usage.cached_input_tokens);
+                let deficit_ratio = ratio_u64(deficit, sync.input_tokens);
+                if idle_ttl_expired {
+                    if let Some(episode) = open_base_lag.remove(key) {
+                        episode.flush(anomalies);
+                    }
+                } else if deficit >= SHARED_BASE_LAG_MIN_DEFICIT_TOKENS
+                    && deficit_ratio >= SHARED_BASE_LAG_MIN_DEFICIT_RATIO
+                {
+                    shared_base_lag_stages.insert((stage.attempt_id.as_str(), stage.stage_index));
+                    match open_base_lag.get_mut(key) {
+                        Some(episode) => episode.push(
+                            stage,
+                            usage.cached_input_tokens,
+                            sync,
+                            deficit,
+                            deficit_ratio,
+                            idle_secs,
+                        ),
+                        None => {
+                            open_base_lag.insert(
+                                key,
+                                SharedBaseLagEpisode::start(
+                                    stage,
+                                    usage.cached_input_tokens,
+                                    sync,
+                                    deficit,
+                                    deficit_ratio,
+                                    idle_secs,
+                                ),
+                            );
+                        }
+                    }
+                } else if let Some(episode) = open_base_lag.remove(key) {
+                    episode.flush(anomalies);
+                }
+            } else if idle_ttl_expired
+                && let Some(episode) = open_base_lag.remove(key)
+            {
+                episode.flush(anomalies);
+            }
+        }
+
+        if usage.input_tokens > 0
+            && stage.created_at > 0
+            && let Some(key) = timeline_key
+        {
+            timeline.entry(key).or_default().push(PriorActivity {
+                created_at: stage.created_at,
+                attempt_id: stage.attempt_id.clone(),
+                stage_index: stage.stage_index,
+            });
+        }
+    }
+
+    for episode in open_base_lag.into_values() {
+        episode.flush(anomalies);
     }
 
     let mut groups: BTreeMap<_, Vec<&StageRow>> = BTreeMap::new();
@@ -772,7 +1326,7 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
         let Some(session_id) = stage.session_id.as_deref() else {
             continue;
         };
-        if stage.unattributed_base_sync() {
+        if stage.unattributed_base_sync() || stage.is_error_diagnostic_stage() {
             continue;
         }
         groups
@@ -788,7 +1342,7 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
     }
 
     for group_stages in groups.values() {
-        let mut prev_reused_ratio: Option<(f64, &StageRow)> = None;
+        let mut prev_reused: Option<(f64, &StageRow, &Usage)> = None;
         let mut prev_valid_stage: Option<(&StageRow, &Usage)> = None;
 
         for stage in group_stages {
@@ -796,40 +1350,111 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
                 continue;
             };
 
-            // Cache ratio drop on reused sessions.
-            if stage.session_reused == Some(false) {
-                prev_reused_ratio = None;
+            // Cache ratio drop & severe partial cache collapse on reused non-compacted sessions.
+            if stage.session_reused == Some(false) || stage.compacted == Some(true) {
+                prev_reused = None;
             } else if stage.session_reused == Some(true) && usage.input_tokens > 0 {
                 let ratio = ratio_u64(usage.cached_input_tokens, usage.input_tokens);
-                if usage.cached_input_tokens > 0
-                    && let Some((prev_ratio, prev_stage)) = prev_reused_ratio
-                    && prev_ratio >= CACHE_RATIO_PREV_MIN
-                    && ratio < prev_ratio * CACHE_RATIO_DROP_FACTOR
-                {
-                    anomalies.push(stage_anomaly(
-                        stage,
-                        AnomalyKind::CacheRatioDrop,
-                        DetectorCategory::CacheUsage,
-                        format!(
-                            "复用会话缓存命中率骤降：从 {:.1}% 降至 {:.1}%（上一阶段 attempt={} stage_index={}）",
-                            prev_ratio * 100.0,
-                            ratio * 100.0,
-                            prev_stage.attempt_id,
-                            prev_stage.stage_index
-                        ),
-                        serde_json::json!({
-                            "previous_ratio": prev_ratio,
-                            "current_ratio": ratio,
-                            "previous_attempt_id": prev_stage.attempt_id,
-                            "previous_stage_index": prev_stage.stage_index,
-                            "input_tokens": usage.input_tokens,
-                            "cached_input_tokens": usage.cached_input_tokens,
-                            "cache_strategy": stage.cache_strategy,
-                            "compacted": stage.compacted,
-                        }),
-                    ));
+                if usage.cached_input_tokens > 0 {
+                    if let Some((prev_ratio, prev_stage, prev_usage)) = prev_reused
+                        && !shared_base_lag_stages
+                            .contains(&(stage.attempt_id.as_str(), stage.stage_index))
+                    {
+                        let cold_between = stage.prefix_cache_key.as_deref().is_some_and(|key| {
+                            key_cold_events.get(key).is_some_and(|events| {
+                                let prev_ord = prev_stage.order_key();
+                                let curr_ord = stage.order_key();
+                                events
+                                    .iter()
+                                    .any(|ord| *ord > prev_ord && *ord < curr_ord)
+                            })
+                        });
+                        let idle_since_prev = if stage.created_at > 0 && prev_stage.created_at > 0 {
+                            Some(stage.started_at().saturating_sub(prev_stage.created_at))
+                        } else {
+                            None
+                        };
+                        let idle_ttl_secs = backend_cache_idle_ttl_secs(&stage.backend);
+                        let idle_ttl_expired = idle_since_prev
+                            .zip(idle_ttl_secs)
+                            .is_some_and(|(idle, ttl)| idle >= ttl);
+
+                        if !cold_between && !idle_ttl_expired {
+                            let classic_drop = prev_ratio >= CACHE_RATIO_PREV_MIN
+                                && ratio < prev_ratio * CACHE_RATIO_DROP_FACTOR;
+                            let lost_cached = prev_usage
+                                .cached_input_tokens
+                                .saturating_sub(usage.cached_input_tokens);
+                            let ratio_drop = prev_ratio - ratio;
+                            let partial_collapse = !classic_drop
+                                && prev_usage.input_tokens
+                                    >= PARTIAL_CACHE_DROP_MIN_PREV_INPUT_TOKENS
+                                && lost_cached >= PARTIAL_CACHE_DROP_MIN_LOST_CACHED_TOKENS
+                                && ratio_drop >= PARTIAL_CACHE_DROP_MIN_RATIO_DROP;
+
+                            if classic_drop || partial_collapse {
+                                let reason = if classic_drop {
+                                    "ratio_halved"
+                                } else {
+                                    "partial_prefix_eviction"
+                                };
+                                let idle_note =
+                                    format_idle_gap_note(idle_since_prev, idle_ttl_secs);
+                                let message = if classic_drop {
+                                    format!(
+                                        "复用会话缓存命中率骤降：从 {:.1}%（{}/{}）降至 {:.1}%（{}/{}，{idle_note}，上一阶段 attempt={} stage_index={}）",
+                                        prev_ratio * 100.0,
+                                        prev_usage.cached_input_tokens,
+                                        prev_usage.input_tokens,
+                                        ratio * 100.0,
+                                        usage.cached_input_tokens,
+                                        usage.input_tokens,
+                                        prev_stage.attempt_id,
+                                        prev_stage.stage_index
+                                    )
+                                } else {
+                                    format!(
+                                        "复用会话缓存部分坍塌：命中率从 {:.1}%（{}/{}）降至 {:.1}%（{}/{}，丢失缓存前缀 {} tokens / -{:.1}pp，{idle_note}，上一阶段 attempt={} stage_index={}）",
+                                        prev_ratio * 100.0,
+                                        prev_usage.cached_input_tokens,
+                                        prev_usage.input_tokens,
+                                        ratio * 100.0,
+                                        usage.cached_input_tokens,
+                                        usage.input_tokens,
+                                        lost_cached,
+                                        ratio_drop * 100.0,
+                                        prev_stage.attempt_id,
+                                        prev_stage.stage_index
+                                    )
+                                };
+                                anomalies.push(stage_anomaly(
+                                    stage,
+                                    AnomalyKind::CacheRatioDrop,
+                                    DetectorCategory::CacheUsage,
+                                    message,
+                                    serde_json::json!({
+                                        "reason": reason,
+                                        "previous_ratio": prev_ratio,
+                                        "current_ratio": ratio,
+                                        "ratio_drop_pp": ratio_drop * 100.0,
+                                        "previous_attempt_id": prev_stage.attempt_id,
+                                        "previous_stage_index": prev_stage.stage_index,
+                                        "previous_input_tokens": prev_usage.input_tokens,
+                                        "previous_cached_input_tokens": prev_usage.cached_input_tokens,
+                                        "input_tokens": usage.input_tokens,
+                                        "cached_input_tokens": usage.cached_input_tokens,
+                                        "cached_token_drop": lost_cached,
+                                        "idle_secs": idle_since_prev,
+                                        "idle_ttl_secs": idle_ttl_secs,
+                                        "cache_strategy": stage.cache_strategy,
+                                        "compacted": stage.compacted,
+                                    }),
+                                ));
+                            }
+                        }
+                    }
+                    prev_reused = Some((ratio, stage, usage));
                 }
-                prev_reused_ratio = Some((ratio, stage));
             }
 
             // Cumulative billing spike between consecutive stages of non-local backends.
@@ -880,6 +1505,8 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
             prev_valid_stage = Some((stage, usage));
         }
     }
+
+    idle_ttl_misses
 }
 
 fn detect_prompt_injection_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly>) {
@@ -1006,7 +1633,7 @@ fn detect_prompt_injection_anomalies(stages: &[StageRow], anomalies: &mut Vec<An
 
 fn detect_cli_version_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly>) {
     for stage in stages {
-        if !is_cli_backend(&stage.backend) {
+        if !is_cli_backend(&stage.backend) || stage.is_error_diagnostic_stage() {
             continue;
         }
         let normalized = stage.normalized_cli_version();
@@ -1067,7 +1694,10 @@ fn detect_session_stability_anomalies(
                 serde_json::json!({ "previous_attempt_id": previous }),
             ));
         }
-        if stage.stage == "ephemeral_base_sync" || !is_cli_backend(&stage.backend) {
+        if stage.stage == "ephemeral_base_sync"
+            || stage.is_error_diagnostic_stage()
+            || !is_cli_backend(&stage.backend)
+        {
             continue;
         }
         let Some(session_id) = stage.session_id.as_deref() else {
@@ -1280,6 +1910,9 @@ fn flush_cold_start_run(run: &[&StageRow], anomalies: &mut Vec<Anomaly>) {
 fn build_cli_version_summary(stages: &[StageRow], anomalies: &[Anomaly]) -> Vec<CliVersionSummary> {
     let mut stage_counts: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
     for stage in stages {
+        if stage.backend != "local" && stage.is_error_diagnostic_stage() {
+            continue;
+        }
         *stage_counts
             .entry((stage.backend.clone(), stage.normalized_cli_version()))
             .or_insert(0) += 1;
@@ -1330,10 +1963,13 @@ fn build_cli_version_summary(stages: &[StageRow], anomalies: &[Anomaly]) -> Vec<
         .collect()
 }
 
-fn build_cache_strategy_summary(stages: &[StageRow]) -> Vec<CacheStrategySummary> {
+fn build_cache_strategy_summary(
+    stages: &[StageRow],
+    idle_ttl_misses: &BTreeMap<(String, Option<String>), usize>,
+) -> Vec<CacheStrategySummary> {
     let mut counts: BTreeMap<(String, Option<String>), (usize, usize, usize)> = BTreeMap::new();
     for stage in stages {
-        if stage.backend == "local" {
+        if stage.backend == "local" || stage.is_error_diagnostic_stage() {
             continue;
         }
         let entry = counts
@@ -1351,12 +1987,17 @@ fn build_cache_strategy_summary(stages: &[StageRow]) -> Vec<CacheStrategySummary
         .into_iter()
         .map(
             |((backend, cache_strategy), (stage_count, reused_count, compacted_count))| {
+                let idle_ttl_miss_count = idle_ttl_misses
+                    .get(&(backend.clone(), cache_strategy.clone()))
+                    .copied()
+                    .unwrap_or(0);
                 CacheStrategySummary {
                     backend,
                     cache_strategy,
                     stage_count,
                     reused_count,
                     compacted_count,
+                    idle_ttl_miss_count,
                 }
             },
         )
@@ -1444,12 +2085,13 @@ pub fn render_chinese_report(report: &AuditReport) -> String {
             let strategy = item.cache_strategy.as_deref().unwrap_or("<NULL>");
             let _ = writeln!(
                 out,
-                "- backend={} | cache_strategy={} | 阶段数={} | 复用={} | 触发压缩={}",
+                "- backend={} | cache_strategy={} | 阶段数={} | 复用={} | 触发压缩={} | 空闲超时未命中={}",
                 item.backend,
                 strategy,
                 item.stage_count,
                 item.reused_count,
-                item.compacted_count
+                item.compacted_count,
+                item.idle_ttl_miss_count
             );
         }
     }

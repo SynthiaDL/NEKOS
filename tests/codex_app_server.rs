@@ -663,3 +663,162 @@ async fn ephemeral_base_keeps_fixed_in_shared_base_thread_not_developer_instruct
         "候选评审"
     );
 }
+
+#[tokio::test]
+async fn shared_base_sync_reloads_via_unsubscribe_and_retries_closing_while_linear_stays_direct() {
+    use nekos_inference::types::{CallOptions, ModelContent, StructuredClient, StructuredRequest};
+    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, InitControl};
+    use serde_json::{Value, json};
+
+    let temp = tempfile::tempdir().unwrap();
+    let lifecycle_log = temp.path().join("lifecycle.jsonl");
+    let control = ControlSpec {
+        init: InitControl {
+            closing_resume_rejects: 2,
+            lifecycle_log_file: Some(lifecycle_log.clone()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let fake = FakeCliFixture::new(FakeBackend::Codex, &control);
+    let cli_env = crate::common::CliEnvironmentFixture::new(
+        fake.binary_string(),
+        FakeBackend::Codex.backend_name(),
+    );
+    let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
+    let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
+        .await
+        .unwrap();
+    let client = nekos_inference::backends::codex_app_server::CodexTransport::new(
+        cli_env.prepared(),
+        "gpt-6.2-sol".into(),
+        "medium".into(),
+        nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
+    )
+    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
+    .unwrap();
+
+    let schema = json!({
+        "type": "object",
+        "properties": {"greeting": {"type": "string"}},
+        "required": ["greeting"],
+        "additionalProperties": false
+    });
+    let make_req = |logical: nekos_inference::LogicalContext, input: &str| StructuredRequest {
+        logical_context: Some(logical),
+        name: "audit".into(),
+        instructions: "shared instructions".into(),
+        input: input.into(),
+        schema: schema.clone(),
+        options: CallOptions::default(),
+    };
+
+    // 1. Shared base thread: Turn 1 creates base + forks; Turn 2 advances history ->
+    //    must unsubscribe, wait for thread/closed, retry transient "is closing" resume, then fork.
+    let mut shared_ctx = context(&session.id, "audit-1", "audit:char")
+        .with_prefix_scope(nekos_inference::PrefixScope::Shared("review".into()));
+    shared_ctx.fixed = vec![ModelContent::user_text("固定场景")];
+    shared_ctx.history = vec![nekos_inference::HistoryEntry::user_text("t-1", "第一轮")];
+    shared_ctx.input = "候选一".into();
+    client.complete(make_req(shared_ctx.clone(), "候选一")).await.unwrap();
+
+    shared_ctx.authority.as_mut().unwrap().attempt_id = Some("audit-2".into());
+    shared_ctx.authority.as_mut().unwrap().request_id = "audit-2".into();
+    shared_ctx
+        .authority
+        .as_mut()
+        .unwrap()
+        .committed_turn_ids
+        .push("t-2".into());
+    shared_ctx
+        .history
+        .push(nekos_inference::HistoryEntry::user_text("t-2", "第二轮"));
+    shared_ctx.input = "候选二".into();
+    client.complete(make_req(shared_ctx, "候选二")).await.unwrap();
+
+    // 2. Private linear snapshot lane: Turn 1 starts thread; Turn 2 resumes directly
+    //    without calling thread/unsubscribe.
+    let mut linear_ctx = context(&session.id, "linear-1", "planning:interaction");
+    linear_ctx.authority.as_mut().unwrap().attempt_id = None;
+    linear_ctx.fixed = vec![ModelContent::user_text("线性固定")];
+    linear_ctx.history = vec![nekos_inference::HistoryEntry::user_text("t-1", "第一轮")];
+    linear_ctx.input = "线性一".into();
+    client.complete(make_req(linear_ctx.clone(), "线性一")).await.unwrap();
+
+    linear_ctx.authority.as_mut().unwrap().request_id = "linear-2".into();
+    linear_ctx
+        .authority
+        .as_mut()
+        .unwrap()
+        .committed_turn_ids
+        .push("t-2".into());
+    linear_ctx
+        .history
+        .push(nekos_inference::HistoryEntry::user_text("t-2", "第二轮"));
+    linear_ctx.input = "线性二".into();
+    client.complete(make_req(linear_ctx, "线性二")).await.unwrap();
+
+    let events: Vec<Value> = std::fs::read_to_string(&lifecycle_log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+
+    // Shared base (thread-1): start -> fork -> unsubscribe(unsubscribed) -> resume(closing x2) -> resume(ok) -> fork
+    let base_events: Vec<_> = events
+        .iter()
+        .filter(|e| e["threadId"] == "thread-1")
+        .collect();
+    assert_eq!(
+        base_events
+            .iter()
+            .filter(|e| e["method"] == "thread/unsubscribe" && e["status"] == "unsubscribed")
+            .count(),
+        1,
+        "shared base advance must unsubscribe loaded base thread: {base_events:?}"
+    );
+    assert_eq!(
+        base_events
+            .iter()
+            .filter(|e| e["method"] == "thread/resume" && e["outcome"] == "closing")
+            .count(),
+        2,
+        "shared base reload must retry transient closing rejections: {base_events:?}"
+    );
+    assert_eq!(
+        base_events
+            .iter()
+            .filter(|e| e["method"] == "thread/resume" && e["outcome"] == "ok")
+            .count(),
+        1,
+        "shared base reload must eventually resume: {base_events:?}"
+    );
+
+    // Private linear lane (started after shared base + 2 forks = thread-4): must never unsubscribe.
+    let linear_tid = events
+        .iter()
+        .filter(|e| e["method"] == "thread/start")
+        .nth(1)
+        .unwrap()["threadId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let linear_events: Vec<_> = events
+        .iter()
+        .filter(|e| e["threadId"] == linear_tid)
+        .collect();
+    assert!(
+        linear_events
+            .iter()
+            .all(|e| e["method"] != "thread/unsubscribe"),
+        "private linear lane must stay direct without unsubscribe: {linear_events:?}"
+    );
+    assert_eq!(
+        linear_events
+            .iter()
+            .filter(|e| e["method"] == "thread/resume" && e["outcome"] == "ok")
+            .count(),
+        1,
+        "private linear lane must still resume directly: {linear_events:?}"
+    );
+}

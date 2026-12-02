@@ -27,6 +27,9 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT_OVERHEAD: Duration = Duration::from_secs(60);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+const THREAD_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const CLOSING_RESUME_RETRIES: u32 = 5;
+const CLOSING_RESUME_RETRY_BASE: Duration = Duration::from_millis(50);
 const USAGE_GRACE: Duration = Duration::from_secs(2);
 const BASE_DEVELOPER_INSTRUCTIONS: &str = "Return only the structured result. No tools.";
 const LINEAR_DEVELOPER_INSTRUCTIONS: &str = "Return only the structured result. No tools.\n\n\
@@ -293,7 +296,10 @@ impl Rpc {
         params: Value,
         policy: Option<(&str, crate::ContextLimitPolicy)>,
     ) -> Result<Value> {
-        let limit = if matches!(method, "thread/archive" | "turn/interrupt") {
+        let limit = if matches!(
+            method,
+            "thread/archive" | "thread/unsubscribe" | "turn/interrupt"
+        ) {
             CLEANUP_TIMEOUT
         } else {
             RPC_TIMEOUT
@@ -366,7 +372,12 @@ fn configure_app_server(command: &mut Command) {
         // cross-process thread/resume can fall back to default Codex tools,
         // skills, or environment context.
         .arg("-c")
-        .arg("cli_auth_credentials_store=\"file\"");
+        .arg("cli_auth_credentials_store=\"file\"")
+        // Unload unsubscribed base threads immediately so reloading them via
+        // thread/resume resets Codex's incremental WebSocket continuation state
+        // without waiting on a grace timer.
+        .arg("-c")
+        .arg("thread_unload_delay_secs=0");
     for entry in zero_tool_cli_overrides() {
         command.arg("-c").arg(entry);
     }
@@ -632,8 +643,13 @@ impl CodexTransport {
             .ok_or_else(|| Error::AppServer("thread/start returned no thread id".into()))
     }
     pub(crate) async fn resume_conversation(&self, id: &str) -> Result<()> {
+        let process = self.rpc.process().await?;
+        self.resume_conversation_on(&process, id).await
+    }
+    async fn resume_conversation_on(&self, process: &Process, id: &str) -> Result<()> {
         self.rpc
-            .request(
+            .request_on(
+                process,
                 "thread/resume",
                 json!({
                     "threadId": id,
@@ -648,6 +664,56 @@ impl CodexTransport {
             )
             .await
             .map(|_| ())
+    }
+    /// Unloads a loaded base thread before resuming it from disk so Codex
+    /// resets its in-memory WebSocket `previous_response_id` continuation state
+    /// and executes the next sync turn non-incrementally, keeping its prompt
+    /// prefix cache aligned with subsequent non-incremental `thread/fork` calls.
+    pub(crate) async fn reload_conversation(&self, id: &str) -> Result<()> {
+        let process = self.rpc.process().await?;
+        let events = process.events.subscribe();
+        let unsub = self
+            .rpc
+            .request_on(
+                &process,
+                "thread/unsubscribe",
+                json!({"threadId": id}),
+                None,
+            )
+            .await?;
+        let status = find_string(&unsub, &["status"]);
+        tracing::debug!(
+            thread_id = id,
+            status = status.as_deref().unwrap_or("unknown"),
+            "Codex base thread unsubscribe completed"
+        );
+        if status.as_deref() == Some("unsubscribed") {
+            let closed = wait_for_thread_closed(events, id, THREAD_CLOSE_TIMEOUT).await?;
+            tracing::debug!(
+                thread_id = id,
+                closed,
+                "Codex base thread unload wait finished"
+            );
+        }
+        for attempt in 0..=CLOSING_RESUME_RETRIES {
+            match self.resume_conversation_on(&process, id).await {
+                Ok(()) => return Ok(()),
+                Err(error)
+                    if attempt < CLOSING_RESUME_RETRIES && is_thread_closing_error(&error, id) =>
+                {
+                    let delay = CLOSING_RESUME_RETRY_BASE * (attempt + 1);
+                    tracing::debug!(
+                        thread_id = id,
+                        attempt = attempt + 1,
+                        delay_ms = delay.as_millis(),
+                        "Codex base thread still closing; retrying thread/resume"
+                    );
+                    tokio::time::sleep(delay).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("closing retry loop returns on final attempt")
     }
     pub(crate) async fn archive_conversation(&self, id: &str) -> Result<()> {
         self.rpc
@@ -928,7 +994,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
             self.ensure_version_probed().await;
             let started = Instant::now();
             let thread = if let Some(h) = handle {
-                self.resume_conversation(h).await?;
+                self.reload_conversation(h).await?;
                 h.to_owned()
             } else {
                 let h = self
@@ -1146,7 +1212,7 @@ impl crate::Backend for CodexTransport {
         crate::CacheStrategy::ExplicitCrossSession(self)
     }
     fn cache_idle_ttl(&self) -> Option<Duration> {
-        Some(Duration::from_secs(3600))
+        crate::backend_cache_idle_ttl(self.name())
     }
     fn missing_session(&self, error: &Error) -> bool {
         matches!(error, Error::CodexThreadMissing(_))
@@ -1215,6 +1281,65 @@ impl crate::Backend for CodexTransport {
 fn event_matches_turn(params: &Value, turn_id: &str) -> bool {
     find_string(params, &["turnId"]).as_deref() == Some(turn_id)
         || find_string(params, &["turn", "id"]).as_deref() == Some(turn_id)
+}
+
+fn event_matches_thread(params: &Value, thread_id: &str) -> bool {
+    find_string(params, &["threadId"]).as_deref() == Some(thread_id)
+        || find_string(params, &["thread", "id"]).as_deref() == Some(thread_id)
+}
+
+fn is_thread_closing_error(error: &Error, thread_id: &str) -> bool {
+    let Error::AppServer(message) = error else {
+        return false;
+    };
+    message.contains(&format!("thread {thread_id} is closing"))
+        && message.contains("retry thread/resume")
+}
+
+async fn wait_for_thread_closed(
+    mut events: broadcast::Receiver<Arc<Value>>,
+    thread_id: &str,
+    limit: Duration,
+) -> Result<bool> {
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        let next = tokio::time::timeout_at(deadline, events.recv()).await;
+        let event = match next {
+            Ok(Ok(event)) => event,
+            Ok(Err(broadcast::error::RecvError::Closed)) => {
+                return Err(Error::AppServer(
+                    "app-server stdout closed while unloading base thread".into(),
+                ));
+            }
+            Ok(Err(broadcast::error::RecvError::Lagged(count))) => {
+                tracing::debug!(
+                    %thread_id,
+                    missed = count,
+                    "broadcast lagged while waiting for Codex thread/closed; proceeding to thread/resume"
+                );
+                return Ok(false);
+            }
+            Err(_) => {
+                tracing::warn!(
+                    %thread_id,
+                    timeout_ms = limit.as_millis(),
+                    "timed out waiting for Codex thread/closed; proceeding to thread/resume"
+                );
+                return Ok(false);
+            }
+        };
+        let method = event.get("method").and_then(Value::as_str).unwrap_or("");
+        if method == "nekos/eof" {
+            return Err(Error::AppServer(
+                "app-server stdout closed while unloading base thread".into(),
+            ));
+        }
+        if method == "thread/closed"
+            && event_matches_thread(event.get("params").unwrap_or(&Value::Null), thread_id)
+        {
+            return Ok(true);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1686,6 +1811,80 @@ mod tests {
                 "missing -c {expected} in app-server startup args"
             );
         }
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "-c" && pair[1] == "thread_unload_delay_secs=0"),
+            "missing -c thread_unload_delay_secs=0 in app-server startup args"
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_for_thread_closed_ignores_other_threads_and_handles_lag_or_timeout() {
+        let (tx, rx) = broadcast::channel(8);
+        tx.send(std::sync::Arc::new(json!({
+            "method": "thread/closed",
+            "params": {"threadId": "other"}
+        })))
+        .unwrap();
+        tx.send(std::sync::Arc::new(json!({
+            "method": "thread/closed",
+            "params": {"thread": {"id": "base-1"}}
+        })))
+        .unwrap();
+        assert!(
+            super::wait_for_thread_closed(rx, "base-1", Duration::from_secs(1))
+                .await
+                .unwrap()
+        );
+
+        let (_tx_timeout, rx_timeout) = broadcast::channel(4);
+        assert!(
+            !super::wait_for_thread_closed(rx_timeout, "base-1", Duration::from_millis(10))
+                .await
+                .unwrap()
+        );
+
+        let (tx_lag, rx_lag) = broadcast::channel(1);
+        tx_lag
+            .send(std::sync::Arc::new(json!({"method": "noop"})))
+            .unwrap();
+        tx_lag
+            .send(std::sync::Arc::new(json!({"method": "noop"})))
+            .unwrap();
+        assert!(
+            !super::wait_for_thread_closed(rx_lag, "base-1", Duration::from_secs(1))
+                .await
+                .unwrap()
+        );
+
+        let (tx_eof, rx_eof) = broadcast::channel(4);
+        tx_eof
+            .send(std::sync::Arc::new(json!({"method": "nekos/eof"})))
+            .unwrap();
+        assert!(matches!(
+            super::wait_for_thread_closed(rx_eof, "base-1", Duration::from_secs(1)).await,
+            Err(crate::Error::AppServer(_))
+        ));
+    }
+
+    #[test]
+    fn thread_closing_error_matches_only_target_thread_closing_rejection() {
+        let err = super::rpc_error(
+            "thread/resume",
+            Some("base-1"),
+            &json!({
+                "code": -32600,
+                "message": "thread base-1 is closing; retry thread/resume after the thread is closed"
+            }),
+        );
+        assert!(super::is_thread_closing_error(&err, "base-1"));
+        assert!(!super::is_thread_closing_error(&err, "other"));
+        let missing = super::rpc_error(
+            "thread/resume",
+            Some("base-1"),
+            &json!({"code": -32600, "message": "no rollout found for thread id base-1"}),
+        );
+        assert!(!super::is_thread_closing_error(&missing, "base-1"));
     }
 
     #[test]

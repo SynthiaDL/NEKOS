@@ -48,6 +48,22 @@ fn main() {
     let mut next_thread = 0_u64;
     let mut next_turn = 0_u64;
     let mut last_thread = Value::Null;
+    let mut loaded_threads = std::collections::HashSet::<String>::new();
+    let mut closing_rejects_remaining = initial_control.init.closing_resume_rejects;
+    let log_lifecycle = |entry: &Value| {
+        if let Some(path) = &initial_control.init.lifecycle_log_file {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .expect("open fake_codex lifecycle log");
+            serde_json::to_writer(&mut file, entry).expect("write lifecycle entry");
+            file.write_all(b"\n").expect("write lifecycle newline");
+        }
+    };
     for line in io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
@@ -109,7 +125,10 @@ fn main() {
                 assert_zero_tool_thread(&params);
                 last_thread = params.clone();
                 next_thread += 1;
-                json!({"thread": {"id": format!("thread-{next_thread}")}})
+                let tid = format!("thread-{next_thread}");
+                loaded_threads.insert(tid.clone());
+                log_lifecycle(&json!({"method": "thread/start", "threadId": tid}));
+                json!({"thread": {"id": tid}})
             }
             "thread/fork" => {
                 assert_zero_tool_config(&params);
@@ -126,14 +145,59 @@ fn main() {
                     continue;
                 }
                 next_thread += 1;
-                json!({"thread":{"id": format!("thread-{next_thread}")}})
+                let child = format!("thread-{next_thread}");
+                log_lifecycle(&json!({"method": "thread/fork", "threadId": thread, "childId": child}));
+                json!({"thread":{"id": child}})
+            }
+            "thread/unsubscribe" => {
+                let thread = params["threadId"].as_str().unwrap_or("");
+                let status = if loaded_threads.remove(thread) {
+                    "unsubscribed"
+                } else {
+                    "notLoaded"
+                };
+                log_lifecycle(&json!({"method": "thread/unsubscribe", "threadId": thread, "status": status}));
+                if let Some(id) = id {
+                    emit(&json!({"jsonrpc": "2.0", "id": id, "result": {"status": status}}));
+                }
+                if status == "unsubscribed" {
+                    emit(&json!({
+                        "jsonrpc": "2.0",
+                        "method": "thread/closed",
+                        "params": {"threadId": thread},
+                    }));
+                }
+                continue;
             }
             "thread/resume" => {
                 assert_zero_tool_config(&params);
                 assert_eq!(params.get("excludeTurns"), Some(&json!(true)));
                 assert!(params.get("model").and_then(Value::as_str).is_some());
                 assert!(params.get("cwd").and_then(Value::as_str).is_some());
+                let thread = params["threadId"].as_str().unwrap_or("");
+                if closing_rejects_remaining > 0 && !loaded_threads.contains(thread) {
+                    closing_rejects_remaining -= 1;
+                    log_lifecycle(&json!({"method": "thread/resume", "threadId": thread, "outcome": "closing"}));
+                    emit(&json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": {
+                            "code": -32600,
+                            "message": format!("thread {thread} is closing; retry thread/resume after the thread is closed"),
+                        },
+                    }));
+                    continue;
+                }
+                loaded_threads.insert(thread.to_owned());
+                log_lifecycle(&json!({"method": "thread/resume", "threadId": thread, "outcome": "ok"}));
                 json!({"thread": {"id": params.get("threadId").cloned().unwrap_or(Value::Null)}})
+            }
+            "thread/archive" => {
+                if let Some(thread) = params.get("threadId").and_then(Value::as_str) {
+                    loaded_threads.remove(thread);
+                    log_lifecycle(&json!({"method": "thread/archive", "threadId": thread}));
+                }
+                json!({})
             }
             "turn/start" => {
                 let schema = params
