@@ -5,7 +5,7 @@
 ## 启动装配与场景发现
 
 - **启动顺序**：配置解析、跨组件校验与全部已启用客户端的 transport 构造都在打开数据库之前完成（详见[运行时与配置架构](runtime.md#显式配置与装配)）。不自动读取 `.env`。
-- **场景发现**：自动扫描配置文件同级 `scenes/` 目录中的 `.toml` 场景文件，并与数据库已导入场景合并列出；`:session new <scene_id>` 若尚未入库则自动完成边界校验并导入。
+- **场景发现与会话快照**：自动扫描配置文件同级 `scenes/` 目录中的 `.toml` 场景文件；`:session new <scene_id>` 与 `:session new --file <path>` 每次均从磁盘实时加载并校验最新场景文件，将场景快照直接写入新会话（已有会话及分叉永久保留建档时的原始快照）。
 - **单前台独占锁**：选中 session 时获取 OS 独占文件锁（见[会话所有权](runtime.md#每个-session-由一个前台进程持有)）；冲突时在 `stderr` 打印一次中文警告，不启动预热或模型调用。
 - **旧库拒绝策略**：遇到旧版数据库直接拒绝启动，提示停止进程并运行 [nekos-storage-migrate](../../../storage-migrate/README.md)。
 
@@ -13,7 +13,7 @@
 
 完整命令、子命令与 `--flag` 以 `:help` / `:<command> --help` 自动生成帮助为准，按职责分为四组：
 
-- **会话与分支**：`:session list|new|load`、`:scene list|load`、`:player`、`:fork`、`:export`、`:quit`
+- **会话与分支**：`:session list|new|load`、`:scene list`、`:player`、`:fork`、`:export`、`:quit`
 - **推进与重试**：普通台词、`:continue`、`:retry`（仅当 `Boundary` 未变时重试上次失败或取消的正文/`:options` 请求）
 - **按需建议选项**：`:options [hint...]`、`:choose [--edit|-e] <N>`（纯数字输入始终作为普通台词，不隐式触发选选项）
 - **自省与调试**：`:debug state|context|config|lanes|options|planning|drama|history|attempts|attempt`（默认高信噪比中文摘要，按需支持子视图或 `json`；交互预热记录在 `--kind prewarm`）。`:debug config` 展示脱敏后端环境、生效的后端缓存策略（`cache_strategy`）、模型上下文策略与各功能 `history`/`prefix_scope`；`:debug lanes` 标出所选会话的提交与上下文修订，仅显示属于该边界的物理会话及其最近一次有效输入占当前配置窗口的比例，尚无观测时显示未知；`:debug attempt` 展示各阶段单步上下文占用、`cache_strategy`/`prefix_cache_key`/`compacted` 元数据以及上下文告警/超限拦截诊断。

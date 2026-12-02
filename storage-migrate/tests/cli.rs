@@ -257,18 +257,22 @@ fn version_one_removes_canon_preserves_other_data_and_original_backup() {
     apply(&path).unwrap();
     assert_eq!(check(&path).unwrap(), DatabaseState::Current);
     let db = Connection::open(&path).unwrap();
-    assert!(db.prepare("SELECT character_canon FROM scenes").is_err());
-    assert!(db.prepare("SELECT in_world_time FROM scenes").is_err());
+    assert!(db.prepare("SELECT * FROM scenes").is_err());
     assert!(db.prepare("SELECT * FROM character_canon").is_err());
     assert!(db.prepare("SELECT * FROM activity_planner_steps").is_err());
     assert_eq!(
-        db.query_row::<(String, String), _, _>(
-            "SELECT s.initial_time, s.context FROM scenes s JOIN sessions x ON x.scene_id=s.id",
+        db.query_row::<(String, Option<String>, Option<String>, Option<String>), _, _>(
+            "SELECT initial_time, scene_id, scene_title, scene_context FROM sessions WHERE id='session'",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?))
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         )
         .unwrap(),
-        ("time".into(), "context".into())
+        (
+            "time".into(),
+            Some("scene".into()),
+            Some("title".into()),
+            Some("context".into()),
+        )
     );
     assert_eq!(
         db.query_row::<String, _, _>("SELECT payload_json FROM initial_documents", [], |row| row
@@ -502,7 +506,7 @@ fn version_three_upgrades_prepared_results_scene_initial_time_and_stage_backend(
         VERSION
     );
     assert!(db.prepare("SELECT * FROM activity_planner_steps").is_err());
-    assert!(db.prepare("SELECT in_world_time FROM scenes").is_err());
+    assert!(db.prepare("SELECT * FROM scenes").is_err());
     assert!(
         db.prepare("SELECT provider FROM generation_stages")
             .is_err()
@@ -513,13 +517,18 @@ fn version_three_upgrades_prepared_results_scene_initial_time_and_stage_backend(
         0
     );
     assert_eq!(
-        db.query_row::<String, _, _>(
-            "SELECT initial_time FROM scenes WHERE id='scene'",
+        db.query_row::<(String, Option<String>, Option<String>, Option<String>), _, _>(
+            "SELECT initial_time, scene_id, scene_title, scene_context FROM sessions WHERE id='session'",
             [],
-            |r| { r.get(0) }
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         )
         .unwrap(),
-        "2026-10-01T08:00:00Z"
+        (
+            "2026-10-01T08:00:00Z".into(),
+            Some("scene".into()),
+            Some("Morning".into()),
+            Some("shop floor".into()),
+        )
     );
     assert_eq!(
         db.query_row::<String, _, _>(
@@ -1827,4 +1836,152 @@ fn current_v11_backend_cache_records_audit_cleanly_and_invalid_prefix_cache_is_r
     let broken = nekos_storage_migrate::audit(&path).unwrap();
     assert!(broken.issues.iter().any(|issue| issue.contains("broken")));
     assert!(apply(&path).is_err());
+}
+
+#[test]
+fn v11_to_v12_snapshots_scenes_onto_sessions_and_removes_scenes_table() {
+    type SessionSnapshotRow = (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v11.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_v6.sql"))
+        .unwrap();
+    db.execute_batch(
+        r#"ALTER TABLE generation_stages ADD COLUMN cli_version TEXT;
+         ALTER TABLE generation_stages ADD COLUMN instructions_bytes INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN session_reused INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN physical_input_tokens INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN context_window INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN cache_strategy TEXT;
+         ALTER TABLE generation_stages ADD COLUMN prefix_cache_key TEXT;
+         ALTER TABLE generation_stages ADD COLUMN compacted INTEGER;
+         CREATE INDEX idx_generation_stages_prefix_cache
+             ON generation_stages(prefix_cache_key, created_at, attempt_id, stage_index)
+             WHERE prefix_cache_key IS NOT NULL;
+         PRAGMA user_version = 11;
+         INSERT INTO scenes(id, title, initial_time, context) VALUES
+             ('morning', 'Morning Cafe', '2026-09-04T08:00:00+09:00', 'Fresh coffee on the counter.'),
+             ('unused', 'Unused Scene', '2026-09-05T08:00:00+09:00', 'Not referenced by any session.');
+         INSERT INTO sessions(id, player_character, initial_time, scene_id) VALUES
+             ('s1', '嘉祥', '2026-09-04T08:00:00+09:00', 'morning'),
+             ('s3', '嘉祥', '2026-09-04T09:00:00+09:00', NULL);
+         INSERT INTO sessions(id, player_character, initial_time, scene_id, parent_session_id) VALUES
+             ('s2', '嘉祥', '2026-09-04T08:00:00+09:00', 'morning', 's1');
+         INSERT INTO session_last_turns(session_id, last_turn_id) VALUES
+             ('s1', NULL), ('s2', NULL), ('s3', NULL);
+         INSERT INTO initial_documents(session_id, kind, version, payload_json) VALUES
+             ('s1', 'test.doc', 1, '{"ok":true}');"#,
+    )
+    .unwrap();
+    drop(db);
+
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Legacy);
+    let audited = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(audited.layout, DatabaseState::Legacy);
+    assert!(audited.data_checked);
+    assert!(audited.issues.is_empty(), "{:?}", audited.issues);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let report = nekos_storage_migrate::apply_with_options(
+        &path,
+        nekos_storage_migrate::MigrationOptions {
+            reset_unverified_activities: false,
+        },
+    )
+    .unwrap();
+    assert!(report.backup.is_some());
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value::<i32, _>(None, "user_version", |r| r.get(0))
+            .unwrap(),
+        VERSION
+    );
+    assert!(db.prepare("SELECT * FROM scenes").is_err());
+    let rows: Vec<SessionSnapshotRow> = db
+        .prepare(
+            "SELECT id, scene_id, scene_title, scene_context, parent_session_id
+             FROM sessions ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "s1".into(),
+                Some("morning".into()),
+                Some("Morning Cafe".into()),
+                Some("Fresh coffee on the counter.".into()),
+                None,
+            ),
+            (
+                "s2".into(),
+                Some("morning".into()),
+                Some("Morning Cafe".into()),
+                Some("Fresh coffee on the counter.".into()),
+                Some("s1".into()),
+            ),
+            ("s3".into(), None, None, None, None),
+        ]
+    );
+    assert!(
+        !db.prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    drop(db);
+
+    apply(&path).unwrap();
+    assert_eq!(backup_paths(dir.path()).len(), 1);
+}
+
+#[test]
+fn v11_to_v12_rejects_dangling_scene_reference_and_rolls_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v11-dangling.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_v6.sql"))
+        .unwrap();
+    db.execute_batch(
+        "ALTER TABLE generation_stages ADD COLUMN cli_version TEXT;
+         ALTER TABLE generation_stages ADD COLUMN instructions_bytes INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN session_reused INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN physical_input_tokens INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN context_window INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN cache_strategy TEXT;
+         ALTER TABLE generation_stages ADD COLUMN prefix_cache_key TEXT;
+         ALTER TABLE generation_stages ADD COLUMN compacted INTEGER;
+         PRAGMA user_version = 11;
+         PRAGMA foreign_keys = OFF;
+         INSERT INTO sessions(id, player_character, initial_time, scene_id) VALUES
+             ('s1', '嘉祥', '2026-09-04T08:00:00+09:00', 'missing-scene');
+         INSERT INTO session_last_turns(session_id, last_turn_id) VALUES ('s1', NULL);",
+    )
+    .unwrap();
+    drop(db);
+
+    let err = apply(&path).unwrap_err();
+    assert!(format!("{err:#}").contains("invalid foreign key references"));
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value::<i32, _>(None, "user_version", |r| r.get(0))
+            .unwrap(),
+        11
+    );
+    assert!(db.prepare("SELECT * FROM scenes").is_ok());
 }

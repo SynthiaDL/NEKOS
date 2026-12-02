@@ -24,7 +24,13 @@ fn command_parser_parses_core_repl_commands() {
         (":session new", Command::SessionNew(None)),
         (
             ":session new bakery",
-            Command::SessionNew(Some("bakery".into())),
+            Command::SessionNew(Some(super::command::SessionSceneSource::Id("bakery".into()))),
+        ),
+        (
+            ":session new --file my-scene.toml",
+            Command::SessionNew(Some(super::command::SessionSceneSource::File(
+                "my-scene.toml".into(),
+            ))),
         ),
         (":scene list", Command::SceneList),
         (":session list", Command::SessionList),
@@ -176,8 +182,16 @@ fn command_arguments_use_shell_quoting_and_escaping() {
         Command::PlayerSet("山田 太郎".into())
     );
     assert_eq!(
-        Command::parse(":scene load 'my scene.toml'").unwrap(),
-        Command::SceneLoad("my scene.toml".into())
+        Command::parse(":session new --file 'my scene.toml'").unwrap(),
+        Command::SessionNew(Some(super::command::SessionSceneSource::File(
+            "my scene.toml".into()
+        )))
+    );
+    assert_eq!(
+        Command::parse(":session new -f 'my scene.toml'").unwrap(),
+        Command::SessionNew(Some(super::command::SessionSceneSource::File(
+            "my scene.toml".into()
+        )))
     );
     assert_eq!(
         Command::parse(":export -- -notes.md").unwrap(),
@@ -216,8 +230,10 @@ fn invalid_commands_return_diagnostics_without_exiting() {
         ":choose",
         ":choose not_a_number",
         ":scene",
-        ":scene load",
+        ":scene load my.toml",
         ":scene list extra",
+        ":session new bakery --file my.toml",
+        ":session new --file",
         ":export",
         ":export   ",
         ":export my session.md",
@@ -248,7 +264,8 @@ fn help_is_generated_from_commands_and_written_to_stdout() {
         (":--help", "continue"),
         (":help export", "<PATH>"),
         (":export --help", "<PATH>"),
-        (":scene --help", "load"),
+        (":scene --help", "list"),
+        (":session new --help", "--file"),
         (":debug --help", "attempts"),
         (":debug drama --help", "draw"),
     ] {
@@ -684,10 +701,7 @@ fn presentation_preserves_completed_effects_before_a_later_failure() {
         terminal,
     };
     let execution = Execution {
-        events: vec![Event::SceneImported {
-            id: "scene".into(),
-            path: "scenes/example.toml".into(),
-        }],
+        events: vec![Event::PlayerSet("嘉祥".into())],
         quit: false,
         failure: Some(Failure::Command(anyhow::anyhow!("create failed"))),
     };
@@ -695,7 +709,7 @@ fn presentation_preserves_completed_effects_before_a_later_failure() {
     terminal::render(&execution, &mut out, &mut err).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
-        "已从 scenes/example.toml 导入场景 scene\n"
+        "主控角色已设置为：嘉祥\n"
     );
     assert_eq!(
         String::from_utf8(err).unwrap(),
@@ -838,7 +852,13 @@ fn tab_completion_completes_commands_scenes_and_sessions() {
     let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
     assert_eq!(
         displays,
-        vec![":session", ":session list", ":session new", ":session load"]
+        vec![
+            ":session",
+            ":session list",
+            ":session new",
+            ":session new --file",
+            ":session load",
+        ]
     );
 
     // Subcommand completion
@@ -879,18 +899,23 @@ fn tab_completion_completes_commands_scenes_and_sessions() {
     let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
     assert_eq!(displays, vec!["bakery", "beach"]);
 
-    // Command option completion for :export --force
+    // Command option completion for :session new --file and :export --force
+    let (start, matches) = helper.complete(":session new --f", 16, &ctx).unwrap();
+    assert_eq!(start, 0);
+    let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
+    assert_eq!(displays, vec![":session new --file"]);
+
     let (start, matches) = helper.complete(":export --f", 11, &ctx).unwrap();
     assert_eq!(start, 0);
     let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
     assert_eq!(displays, vec![":export --force"]);
 
-    // File completion for :export, :export --force, :export -f, and :scene load
+    // File completion for :export, :export --force, :export -f, and :session new --file/-f
     assert!(helper.complete(":export ", 8, &ctx).is_ok());
     assert!(helper.complete(":export --force ", 16, &ctx).is_ok());
     assert!(helper.complete(":export -f ", 11, &ctx).is_ok());
-    assert!(helper.complete(":scene load ", 12, &ctx).is_ok());
-    assert!(helper.complete(":scene load   ", 14, &ctx).is_ok());
+    assert!(helper.complete(":session new --file ", 20, &ctx).is_ok());
+    assert!(helper.complete(":session new -f ", 16, &ctx).is_ok());
 }
 
 async fn populate_two_turn_session<
@@ -2292,5 +2317,140 @@ async fn options_warning_reaches_stderr_through_executor_and_renderer() {
     assert!(
         stderr.contains("options_generation") && stderr.contains("85 / 100"),
         "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn scene_file_edits_apply_to_new_sessions_without_mutating_existing_snapshots() {
+    use super::{command::SessionSceneSource, execute::Executor, result::Event};
+    let dir = tempfile::tempdir().unwrap();
+    let scenes_dir = dir.path().join("scenes");
+    std::fs::create_dir_all(&scenes_dir).unwrap();
+    let scene_path = scenes_dir.join("cafe.toml");
+    std::fs::write(
+        &scene_path,
+        r#"version = 2
+id = "cafe"
+title = "Morning v1"
+initial_time = "2026-09-04T08:00:00+09:00"
+context = """
+### 时间：2026-09-04T08:00:00+09:00
+
+[第一版场景前情]
+"""
+"#,
+    )
+    .unwrap();
+
+    let runtime = offline_runtime(&dir.path().join("game.db")).await;
+    let mut executor = Executor::new(&runtime, "嘉祥", scenes_dir.clone())
+        .await
+        .unwrap();
+
+    let first = executor
+        .execute(Command::SessionNew(Some(SessionSceneSource::Id(
+            "cafe".into(),
+        ))))
+        .await;
+    assert!(first.failure.is_none());
+    let first_id = executor.current_session_id().unwrap().to_owned();
+    assert_eq!(
+        executor.session_echo(&first_id).await.unwrap().scene_title.as_deref(),
+        Some("Morning v1")
+    );
+
+    // Edit the TOML file in place without restarting the executor.
+    std::fs::write(
+        &scene_path,
+        r#"version = 2
+id = "cafe"
+title = "Morning v2"
+initial_time = "2026-09-04T08:30:00+09:00"
+context = """
+### 时间：2026-09-04T08:30:00+09:00
+
+[第二版场景前情]
+"""
+"#,
+    )
+    .unwrap();
+
+    // Forking the first session preserves the original v1 snapshot.
+    let forked = executor
+        .execute(Command::Fork {
+            turn: None,
+            before: None,
+        })
+        .await;
+    assert!(forked.failure.is_none());
+    let fork_id = executor.current_session_id().unwrap().to_owned();
+    let fork_ctx = nekos::components::context::persistence::load_context(runtime.storage(), &fork_id)
+        .await
+        .unwrap();
+    assert!(fork_ctx.scene_context.contains("第一版场景前情"));
+    assert_eq!(fork_ctx.current_time, "2026-09-04T08:00:00+09:00");
+    assert_eq!(
+        executor.session_echo(&fork_id).await.unwrap().scene_title.as_deref(),
+        Some("Morning v1")
+    );
+
+    // Creating a new session with the same scene ID picks up v2 immediately.
+    let second = executor
+        .execute(Command::SessionNew(Some(SessionSceneSource::Id(
+            "cafe".into(),
+        ))))
+        .await;
+    assert!(second.failure.is_none());
+    let second_id = executor.current_session_id().unwrap().to_owned();
+    let second_ctx =
+        nekos::components::context::persistence::load_context(runtime.storage(), &second_id)
+            .await
+            .unwrap();
+    assert!(second_ctx.scene_context.contains("第二版场景前情"));
+    assert_eq!(second_ctx.current_time, "2026-09-04T08:30:00+09:00");
+    assert_eq!(
+        executor.session_echo(&second_id).await.unwrap().scene_title.as_deref(),
+        Some("Morning v2")
+    );
+
+    // Existing first session remains untouched on v1.
+    let first_ctx =
+        nekos::components::context::persistence::load_context(runtime.storage(), &first_id)
+            .await
+            .unwrap();
+    assert!(first_ctx.scene_context.contains("第一版场景前情"));
+
+    // Creating a session directly from an external file path also snapshots fresh content.
+    let external = dir.path().join("outside.toml");
+    std::fs::write(
+        &external,
+        r#"version = 2
+id = "outside"
+title = "External Scene"
+initial_time = "2026-09-05T10:00:00+09:00"
+context = "[外部路径场景]"
+"#,
+    )
+    .unwrap();
+    let third = executor
+        .execute(Command::SessionNew(Some(SessionSceneSource::File(external))))
+        .await;
+    assert!(third.failure.is_none());
+    assert!(third.events.iter().any(|e| matches!(
+        e,
+        Event::SessionCreated {
+            scene: Some(id),
+            ..
+        } if id == "outside"
+    )));
+    let third_id = executor.current_session_id().unwrap().to_owned();
+    let third_ctx =
+        nekos::components::context::persistence::load_context(runtime.storage(), &third_id)
+            .await
+            .unwrap();
+    assert!(third_ctx.scene_context.contains("外部路径场景"));
+    assert_eq!(
+        executor.session_echo(&third_id).await.unwrap().scene_title.as_deref(),
+        Some("External Scene")
     );
 }

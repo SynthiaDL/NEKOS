@@ -4,7 +4,7 @@
 
 ## 业务读写归属
 
-各组件通过显式接收 `&Storage` 的自由函数完成领域文档的编码与严格解码（`Planning`、`Writing`、`Options`、`ExpressionTasks`、`Scenes`、`Sessions`、`Context`、`Turns` 各自维护持久化模块），共享错误分类位于 [src/components/persistence.rs](../../../src/components/persistence.rs)。
+各组件通过显式接收 `&Storage` 的自由函数完成领域文档的编码与严格解码（`Planning`、`Writing`、`Options`、`ExpressionTasks`、`Sessions`、`Context`、`Turns` 各自维护持久化模块），共享错误分类位于 [src/components/persistence.rs](../../../src/components/persistence.rs)。新建会话时将经边界校验的场景快照直接写入 `sessions`，已有会话及分叉始终保留建档时的不可变场景快照，不共享可变场景表。
 
 `Storage` 只接收经边界校验的 `Document<DocumentChecked>`（校验非空 `kind` 与正整数 `schema_version`），不解释任何业务 payload。CLI、workflow、组件与测试共用同一套持久化自由函数。
 

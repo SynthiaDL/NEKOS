@@ -124,94 +124,114 @@ pub fn apply_with_options(
         if version == 0 {
             migrations::migrate(&mut db).context("historical migration stage failed")?;
         }
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        if version < 2 {
-            tx.execute_batch(
-                "ALTER TABLE scenes DROP COLUMN character_canon;
-             DROP TABLE character_canon;
-             DELETE FROM activity_planner_steps;
-             DELETE FROM backend_conversations;
-             DELETE FROM backend_prefix_caches;",
-            )
-            .context("remove character canon from database layout")?;
+        let foreign_keys: bool = db.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
+        if version < 12 {
+            // Rebuilding `sessions` to remove its `scenes(id)` FK requires foreign key enforcement
+            // disabled outside the transaction; explicit `PRAGMA foreign_key_check` guards both
+            // before dropping `scenes` and before commit.
+            db.pragma_update(None, "foreign_keys", false)?;
         }
-        if version < 3 {
-            tx.execute_batch(
-                "UPDATE initial_documents SET kind='nekos.planning' WHERE kind='nekos.world';
-                 UPDATE commit_documents SET kind='nekos.planning' WHERE kind='nekos.world';",
-            )
-            .context("rename planning-state documents")?;
-        }
-        if version < 4 {
-            tx.execute_batch(
-                "CREATE TABLE prepared_results (
-                     run_key TEXT PRIMARY KEY,
-                     request_json TEXT NOT NULL,
-                     output_json TEXT NOT NULL
-                 );
-                 INSERT INTO prepared_results(run_key, request_json, output_json)
-                     SELECT run_key, request_json, output_json
-                     FROM activity_planner_steps
-                     WHERE step_index = 0;
-                 DROP TABLE activity_planner_steps;
-                 ALTER TABLE scenes RENAME COLUMN in_world_time TO initial_time;
-                 ALTER TABLE generation_stages RENAME COLUMN provider TO backend;",
-            )
-            .context("upgrade prepared results, scene initial time, and stage backend columns")?;
-        }
-        if version < 5 {
-            tx.execute_batch("ALTER TABLE generation_stages ADD COLUMN input TEXT;")
-                .context("add input column to generation_stages")?;
-        }
-        if version < 6 {
-            tx.execute_batch(
-                "ALTER TABLE generation_attempts ADD COLUMN kind TEXT NOT NULL DEFAULT 'turn';",
-            )
-            .context("add kind column to generation_attempts")?;
-        }
-        if version < 8 {
-            migrations::migrate_v7_to_v8(&tx)
-                .context("add external CLI audit columns to generation_stages")?;
-        }
-        if version < 9 {
-            migrations::migrate_v8_to_v9(&tx)
-                .context("add context limit audit columns to generation_stages")?;
-        }
-        if version < 10 {
-            migrations::migrate_v9_to_v10(&tx).context("add base synchronization identity")?;
-        }
-        let mut pre_cleared_caches = std::collections::BTreeMap::<String, u64>::new();
-        if version < 11 {
-            for (category, query) in [
-                (
-                    "backend_conversations",
-                    "SELECT count(*) FROM backend_conversations",
-                ),
-                (
-                    "backend_prefix_caches",
-                    "SELECT count(*) FROM backend_prefix_caches",
-                ),
-            ] {
-                let count: u64 = tx.query_row(query, [], |r| r.get(0))?;
-                pre_cleared_caches.insert(category.to_owned(), count);
+        let tx_result = (|| -> Result<MigrationReport> {
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if version < 2 {
+                tx.execute_batch(
+                    "ALTER TABLE scenes DROP COLUMN character_canon;
+                 DROP TABLE character_canon;
+                 DELETE FROM activity_planner_steps;
+                 DELETE FROM backend_conversations;
+                 DELETE FROM backend_prefix_caches;",
+                )
+                .context("remove character canon from database layout")?;
             }
-            migrations::migrate_v10_to_v11(&tx)
-                .context("upgrade prefix cache audit columns and clear ephemeral cache tables")?;
-        }
-        tx.execute_batch(SQL)?;
-        validate(&tx).context("validate migrated database layout")?;
-        let mut report =
-            data::migrate(&tx, version < VERSION, options.reset_unverified_activities)
-                .context("migrate persistent data formats")?;
-        for (category, count) in pre_cleared_caches {
-            *report.invalidated_caches.entry(category).or_default() += count;
-        }
-        if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
-            bail!("migrated database contains invalid foreign key references");
-        }
-        tx.pragma_update(None, "user_version", VERSION)?;
-        tx.commit()?;
-        Ok(report)
+            if version < 3 {
+                tx.execute_batch(
+                    "UPDATE initial_documents SET kind='nekos.planning' WHERE kind='nekos.world';
+                     UPDATE commit_documents SET kind='nekos.planning' WHERE kind='nekos.world';",
+                )
+                .context("rename planning-state documents")?;
+            }
+            if version < 4 {
+                tx.execute_batch(
+                    "CREATE TABLE prepared_results (
+                         run_key TEXT PRIMARY KEY,
+                         request_json TEXT NOT NULL,
+                         output_json TEXT NOT NULL
+                     );
+                     INSERT INTO prepared_results(run_key, request_json, output_json)
+                         SELECT run_key, request_json, output_json
+                         FROM activity_planner_steps
+                         WHERE step_index = 0;
+                     DROP TABLE activity_planner_steps;
+                     ALTER TABLE scenes RENAME COLUMN in_world_time TO initial_time;
+                     ALTER TABLE generation_stages RENAME COLUMN provider TO backend;",
+                )
+                .context("upgrade prepared results, scene initial time, and stage backend columns")?;
+            }
+            if version < 5 {
+                tx.execute_batch("ALTER TABLE generation_stages ADD COLUMN input TEXT;")
+                    .context("add input column to generation_stages")?;
+            }
+            if version < 6 {
+                tx.execute_batch(
+                    "ALTER TABLE generation_attempts ADD COLUMN kind TEXT NOT NULL DEFAULT 'turn';",
+                )
+                .context("add kind column to generation_attempts")?;
+            }
+            if version < 8 {
+                migrations::migrate_v7_to_v8(&tx)
+                    .context("add external CLI audit columns to generation_stages")?;
+            }
+            if version < 9 {
+                migrations::migrate_v8_to_v9(&tx)
+                    .context("add context limit audit columns to generation_stages")?;
+            }
+            if version < 10 {
+                migrations::migrate_v9_to_v10(&tx).context("add base synchronization identity")?;
+            }
+            let mut pre_cleared_caches = std::collections::BTreeMap::<String, u64>::new();
+            if version < 11 {
+                for (category, query) in [
+                    (
+                        "backend_conversations",
+                        "SELECT count(*) FROM backend_conversations",
+                    ),
+                    (
+                        "backend_prefix_caches",
+                        "SELECT count(*) FROM backend_prefix_caches",
+                    ),
+                ] {
+                    let count: u64 = tx.query_row(query, [], |r| r.get(0))?;
+                    pre_cleared_caches.insert(category.to_owned(), count);
+                }
+                migrations::migrate_v10_to_v11(&tx)
+                    .context("upgrade prefix cache audit columns and clear ephemeral cache tables")?;
+            }
+            if version < 12 {
+                if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+                    bail!("migrated database contains invalid foreign key references");
+                }
+                migrations::migrate_v11_to_v12(&tx)
+                    .context("snapshot scenes onto sessions and remove scenes table")?;
+            }
+            tx.execute_batch(SQL)?;
+            validate(&tx).context("validate migrated database layout")?;
+            let mut report =
+                data::migrate(&tx, version < VERSION, options.reset_unverified_activities)
+                    .context("migrate persistent data formats")?;
+            for (category, count) in pre_cleared_caches {
+                *report.invalidated_caches.entry(category).or_default() += count;
+            }
+            if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+                bail!("migrated database contains invalid foreign key references");
+            }
+            tx.pragma_update(None, "user_version", VERSION)?;
+            tx.commit()?;
+            Ok(report)
+        })();
+        let restored = db
+            .pragma_update(None, "foreign_keys", foreign_keys)
+            .context("restore SQLite foreign_keys pragma");
+        tx_result.and_then(|report| restored.map(|()| report))
     })();
     let mut report = result.with_context(|| {
         format!(

@@ -3,21 +3,70 @@ use super::support::{
 };
 use crate::common::fixture_runtime;
 use nekos::components::context::persistence::load_context;
-use nekos::components::scenes::persistence::import_scene;
+use nekos::components::scenes::SceneFile;
 use nekos::components::sessions::{create_session, create_session_from_scene};
+use nekos_contracts::state::Unchecked;
 
 #[tokio::test]
 async fn scene_supplies_context_and_time_without_synthetic_turn() {
     let (_directory, storage) = database().await;
-    import_scene(&storage, bakery_scene()).await.unwrap();
-    assert!(import_scene(&storage, bakery_scene()).await.is_err());
-    let session = create_session_from_scene(&storage, "bakery-noon", "嘉祥")
+    let first = create_session_from_scene(&storage, &bakery_scene(), "嘉祥")
         .await
         .unwrap();
-    let context = load_context(&storage, &session.id).await.unwrap();
+    let context = load_context(&storage, &first.id).await.unwrap();
     assert_eq!(context.current_time, "2026-09-03T12:00:00+09:00");
     assert!(context.scene_context.contains("嘉祥回到店里"));
     assert!(context.transcript.is_empty());
+    assert_eq!(
+        storage
+            .session_scene(&first.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .title,
+        "Bakery Noon"
+    );
+
+    // Updating the same scene ID creates a new session with the updated snapshot
+    // without mutating existing sessions or forks of existing sessions.
+    let updated = SceneFile::<Unchecked>::new(
+        2,
+        "bakery-noon".into(),
+        "La Soleil Afternoon".into(),
+        "2026-09-03T15:00:00+09:00".into(),
+        "### 时间：2026-09-03T15:00:00+09:00\n\n午后的店面格外安静。".into(),
+    )
+    .check()
+    .unwrap();
+    let second = create_session_from_scene(&storage, &updated, "嘉祥")
+        .await
+        .unwrap();
+    let second_ctx = load_context(&storage, &second.id).await.unwrap();
+    assert_eq!(second_ctx.current_time, "2026-09-03T15:00:00+09:00");
+    assert!(second_ctx.scene_context.contains("午后的店面格外安静"));
+    assert_eq!(
+        storage
+            .session_scene(&second.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .title,
+        "La Soleil Afternoon"
+    );
+
+    let forked = storage.fork_at(&first.id, None).await.unwrap();
+    let forked_ctx = load_context(&storage, &forked.id).await.unwrap();
+    assert_eq!(forked_ctx.current_time, "2026-09-03T12:00:00+09:00");
+    assert!(forked_ctx.scene_context.contains("嘉祥回到店里"));
+    assert_eq!(
+        storage
+            .session_scene(&forked.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .title,
+        "Bakery Noon"
+    );
 }
 
 #[tokio::test]

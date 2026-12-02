@@ -1,16 +1,14 @@
 //! Command effects and selected-session state; no terminal formatting or I/O.
 use super::{
-    command::Command,
+    command::{Command, SessionSceneSource},
     files,
     result::{Event, Execution, Failure, LatestTurnEcho, SessionEcho, SessionRow},
     selector,
 };
 use nekos::Result;
 use nekos::components::context::StoryContext;
-use nekos::components::persistence::Error as PersistenceError;
 use nekos::components::planning::persistence as planning_storage;
 use nekos::components::scenes::SceneFile;
-use nekos::components::scenes::persistence as scene_storage;
 use nekos::components::sessions;
 use nekos::orchestrator::{ForegroundSession, Orchestrator, TurnProgress};
 use nekos_contracts::persistence::{AttemptKind, Boundary};
@@ -131,11 +129,6 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
 
     pub async fn available_scene_ids(&self) -> Vec<String> {
         let mut ids = std::collections::BTreeSet::new();
-        if let Ok(imported) = self.runtime.storage().list_scenes().await {
-            for scene in imported {
-                ids.insert(scene.id);
-            }
-        }
         if let Ok(scan) = crate::cli::repl::files::scan_scenes(&self.scenes_dir).await {
             for (_, scene) in scan.files {
                 ids.insert(scene.id().to_owned());
@@ -165,17 +158,12 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         let snapshot = self.snapshot(session_id).await?;
         let context = snapshot.story;
         let session = &context.session;
-        let scene_title = if let Some(scene_id) = &session.scene_id {
-            self.runtime
-                .storage()
-                .list_scenes()
-                .await?
-                .into_iter()
-                .find(|s| s.id == *scene_id)
-                .map(|s| s.title)
-        } else {
-            None
-        };
+        let scene_title = self
+            .runtime
+            .storage()
+            .session_scene(&session.id)
+            .await?
+            .map(|scene| scene.title);
         let latest_turn = context.transcript.last().map(|last| {
             Box::new(LatestTurnEcho {
                 turn_sequence: last.turn.turn_sequence,
@@ -349,21 +337,11 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 let event = self.list_sessions().await?;
                 events.push(event);
             }
-            Command::SessionNew(scene) => {
-                self.create_session(scene.as_deref(), events).await?;
+            Command::SessionNew(source) => {
+                self.create_session(source, events).await?;
             }
             Command::SessionLoad(selector) => {
                 let event = self.load_session(selector).await?;
-                events.push(event);
-            }
-            Command::SceneLoad(path) => {
-                let event = Event::SceneLoaded(
-                    scene_storage::import_scene(
-                        self.runtime.storage(),
-                        files::load_scene(path).await?,
-                    )
-                    .await?,
-                );
                 events.push(event);
             }
             Command::SceneList => {
@@ -605,9 +583,8 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     }
 
     async fn list_scenes(&self, events: &mut Vec<Event>) -> Result<Event> {
-        let imported = self.runtime.storage().list_scenes().await?;
         let files = discover_scenes(&self.scenes_dir, events).await?;
-        Ok(Event::Scenes { imported, files })
+        Ok(Event::Scenes(files))
     }
 
     async fn list_sessions(&self) -> Result<Event> {
@@ -841,50 +818,51 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         })
     }
 
-    async fn create_session(&mut self, scene: Option<&str>, events: &mut Vec<Event>) -> Result<()> {
+    async fn create_session(
+        &mut self,
+        source: Option<SessionSceneSource>,
+        events: &mut Vec<Event>,
+    ) -> Result<()> {
         if self.player_character.trim().is_empty() {
             events.push(Event::PlayerRequired);
             return Ok(());
         }
-        let (session, owner, time) = if let Some(scene_id) = scene {
-            let (session, owner) = match sessions::create_owned_session_from_scene(
+        let loaded_scene = match source {
+            Some(SessionSceneSource::Id(scene_id)) => {
+                let mut matches: Vec<_> = discover_scenes(&self.scenes_dir, events)
+                    .await?
+                    .into_iter()
+                    .filter(|(_, scene)| scene.id() == &scene_id)
+                    .collect();
+                if matches.is_empty() {
+                    events.push(Event::SceneMissing(scene_id));
+                    return Ok(());
+                }
+                if matches.len() > 1 {
+                    let paths = matches
+                        .iter()
+                        .map(|(path, _)| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(anyhow::anyhow!(
+                        "发现重复的场景 ID {scene_id}：{paths}"
+                    ));
+                }
+                Some(matches.remove(0).1)
+            }
+            Some(SessionSceneSource::File(path)) => Some(files::load_scene(path).await?),
+            None => None,
+        };
+        let (session, owner, scene_id, time) = if let Some(scene) = loaded_scene {
+            let scene_id = scene.id().clone();
+            let time = scene.initial_time().clone();
+            let (session, owner) = sessions::create_owned_session_from_scene(
                 self.runtime.storage(),
-                scene_id,
+                &scene,
                 self.player_character,
             )
-            .await
-            {
-                Ok(session) => session,
-                Err(PersistenceError::Storage(StorageError::SceneNotFound(_))) => {
-                    let Some((path, scene)) = discover_scenes(&self.scenes_dir, events)
-                        .await?
-                        .into_iter()
-                        .find(|(_, scene)| scene.id() == scene_id)
-                    else {
-                        events.push(Event::SceneMissing(scene_id.into()));
-                        return Ok(());
-                    };
-                    let imported =
-                        scene_storage::import_scene(self.runtime.storage(), scene).await?;
-                    events.push(Event::SceneImported {
-                        id: imported.id,
-                        path,
-                    });
-                    sessions::create_owned_session_from_scene(
-                        self.runtime.storage(),
-                        scene_id,
-                        self.player_character,
-                    )
-                    .await?
-                }
-                Err(error) => return Err(error.into()),
-            };
-            let time = self
-                .runtime
-                .storage()
-                .session_initial_time(&session.id)
-                .await?;
-            (session, owner, time)
+            .await?;
+            (session, owner, Some(scene_id), time)
         } else {
             let time = OffsetDateTime::now_utc()
                 .format(&Rfc3339)
@@ -897,13 +875,13 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 self.player_character,
             )
             .await?;
-            (session, owner, time)
+            (session, owner, None, time)
         };
         self.select_session(&session, owner).await?;
         let echo = self.session_echo(&session.id).await.ok();
         events.push(Event::SessionCreated {
             session,
-            scene: scene.map(str::to_owned),
+            scene: scene_id,
             time,
             echo,
         });
@@ -950,10 +928,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(scenes[0].1.id(), expected.id());
-        execution.events.push(Event::Scenes {
-            imported: vec![],
-            files: scenes,
-        });
+        execution.events.push(Event::Scenes(scenes));
         let (mut out, mut err) = (Vec::new(), Vec::new());
         crate::cli::repl::terminal::render(&execution, &mut out, &mut err).unwrap();
         assert!(String::from_utf8(out).unwrap().contains(expected.id()));

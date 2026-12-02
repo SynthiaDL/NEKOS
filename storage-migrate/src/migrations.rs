@@ -548,6 +548,44 @@ pub(crate) fn migrate_v10_to_v11(tx: &rusqlite::Connection) -> rusqlite::Result<
     )
 }
 
+pub(crate) fn migrate_v11_to_v12(tx: &rusqlite::Connection) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE sessions_new (
+             id TEXT PRIMARY KEY,
+             player_character TEXT NOT NULL DEFAULT '',
+             context_revision INTEGER NOT NULL DEFAULT 0,
+             initial_time TEXT NOT NULL,
+             scene_id TEXT,
+             scene_title TEXT,
+             scene_context TEXT,
+             parent_session_id TEXT REFERENCES sessions_new(id),
+             parent_session_last_turn_id TEXT REFERENCES turns(id),
+             created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+             CHECK (
+                 (scene_id IS NULL AND scene_title IS NULL AND scene_context IS NULL)
+                 OR (
+                     scene_id IS NOT NULL AND length(trim(scene_id)) > 0
+                     AND scene_title IS NOT NULL AND length(trim(scene_title)) > 0
+                     AND scene_context IS NOT NULL
+                 )
+             )
+         );
+         INSERT INTO sessions_new
+             (id, player_character, context_revision, initial_time,
+              scene_id, scene_title, scene_context,
+              parent_session_id, parent_session_last_turn_id, created_at)
+         SELECT
+             s.id, s.player_character, s.context_revision, s.initial_time,
+             s.scene_id, sc.title, sc.context,
+             s.parent_session_id, s.parent_session_last_turn_id, s.created_at
+         FROM sessions s
+         LEFT JOIN scenes sc ON sc.id = s.scene_id;
+         DROP TABLE sessions;
+         ALTER TABLE sessions_new RENAME TO sessions;
+         DROP TABLE scenes;",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

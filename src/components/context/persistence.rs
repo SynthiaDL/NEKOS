@@ -18,10 +18,10 @@ pub async fn load_context(storage: &Storage, session_id: &str) -> Result<StoryCo
     let current_time = transcript
         .last()
         .map_or(initial_time, |t| t.turn.end_time.clone());
-    let scene_context = match &session.scene_id {
-        Some(id) => storage.scene_context(id).await?,
-        None => String::new(),
-    };
+    let scene_context = storage
+        .session_scene(&session.id)
+        .await?
+        .map_or_else(String::new, |scene| scene.context);
     Ok(StoryContext {
         session,
         current_time,

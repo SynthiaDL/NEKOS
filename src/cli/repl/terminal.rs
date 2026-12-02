@@ -24,10 +24,7 @@ use rustyline::{
     history::DefaultHistory,
     validate::Validator,
 };
-use std::{
-    collections::HashSet,
-    io::{self, IsTerminal, Write},
-};
+use std::io::{self, IsTerminal, Write};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const COMMANDS: &[&str] = &[
@@ -40,10 +37,10 @@ const COMMANDS: &[&str] = &[
     ":session",
     ":session list",
     ":session new",
+    ":session new --file",
     ":session load",
     ":scene",
     ":scene list",
-    ":scene load",
     ":export",
     ":export --force",
     ":player",
@@ -104,17 +101,6 @@ impl Completer for ReplHelper {
         ctx: &rustyline::Context<'_>,
     ) -> rustyline::Result<(usize, Vec<Pair>)> {
         let prefix = &line[..pos];
-        if let Some(rest) = prefix.strip_prefix(":scene") {
-            let after_scene = rest.trim_start();
-            if rest.len() > after_scene.len()
-                && let Some(sub_rest) = after_scene.strip_prefix("load")
-            {
-                let arg = sub_rest.trim_start();
-                if sub_rest.len() > arg.len() {
-                    return self.file_completer.complete(line, pos, ctx);
-                }
-            }
-        }
         if let Some(rest) = prefix.strip_prefix(":export") {
             let after_export = rest.trim_start();
             if rest.len() > after_export.len() {
@@ -147,17 +133,22 @@ impl Completer for ReplHelper {
                 } else if let Some(sub_rest) = after_session.strip_prefix("new") {
                     let arg = sub_rest.trim_start();
                     if sub_rest.len() > arg.len() {
-                        let start = pos - arg.len();
-                        let matches: Vec<Pair> = self
-                            .scene_ids
-                            .iter()
-                            .filter(|id| id.starts_with(arg))
-                            .map(|id| Pair {
-                                display: (*id).clone(),
-                                replacement: (*id).clone(),
-                            })
-                            .collect();
-                        return Ok((start, matches));
+                        if arg.starts_with("--file ") || arg.starts_with("-f ") {
+                            return self.file_completer.complete(line, pos, ctx);
+                        }
+                        if !arg.starts_with('-') {
+                            let start = pos - arg.len();
+                            let matches: Vec<Pair> = self
+                                .scene_ids
+                                .iter()
+                                .filter(|id| id.starts_with(arg))
+                                .map(|id| Pair {
+                                    display: (*id).clone(),
+                                    replacement: (*id).clone(),
+                                })
+                                .collect();
+                            return Ok((start, matches));
+                        }
                     }
                 }
             }
@@ -464,14 +455,11 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
                 render_session_echo(out, echo)?;
             }
         }
-        Event::SceneImported { id, path } => {
-            writeln!(out, "已从 {} 导入场景 {}", path.display(), id)?;
-        }
         Event::SceneMissing(id) => {
             writeln!(err, "命令失败：未找到场景 {id}")?;
             writeln!(
                 err,
-                "使用 :scene list 查看可用场景，或使用 :scene load <path> 导入。"
+                "使用 :scene list 查看可用场景，或使用 :session new --file <path> 从指定文件创建。"
             )?;
         }
         Event::SceneWarning(warning) => writeln!(
@@ -483,10 +471,7 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
         Event::PlayerRequired => {
             writeln!(err, "无法创建会话：请在运行时配置中指定 player_character")?;
         }
-        Event::SceneLoaded(scene) => {
-            writeln!(out, "已加载场景 {}（{}）", scene.id, scene.title)?;
-        }
-        Event::Scenes { imported, files } => render_scenes(out, imported, files)?,
+        Event::Scenes(files) => render_scenes(out, files)?,
         Event::Sessions(sessions) => render_sessions(out, sessions)?,
         Event::SessionLoaded { id, echo } => {
             writeln!(out, "已加载会话 {}", short_id(id))?;
@@ -851,17 +836,8 @@ fn print_stage_detail(
 
 fn render_scenes(
     out: &mut impl Write,
-    imported: &[nekos_contracts::persistence::Scene],
     files: &[(std::path::PathBuf, nekos::components::scenes::SceneFile)],
 ) -> Result<()> {
-    let ids: HashSet<_> = imported.iter().map(|s| s.id.as_str()).collect();
-    writeln!(out, "已导入场景:")?;
-    if imported.is_empty() {
-        writeln!(out, "  (无)")?;
-    }
-    for scene in imported {
-        writeln!(out, "  {}  {}", scene.id, scene.title)?;
-    }
     writeln!(out, "场景文件:")?;
     if files.is_empty() {
         writeln!(out, "  (scenes/ 目录下未发现场景文件)")?;
@@ -869,14 +845,9 @@ fn render_scenes(
     for (path, scene) in files {
         writeln!(
             out,
-            "  {}  {}  [{}]  {}",
+            "  {}  {}  {}",
             scene.id(),
             scene.title(),
-            if ids.contains(scene.id().as_str()) {
-                "已导入"
-            } else {
-                "可用"
-            },
             path.display()
         )?;
     }

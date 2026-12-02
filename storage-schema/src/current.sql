@@ -6,23 +6,25 @@ CREATE TABLE IF NOT EXISTS prepared_results (
     output_json TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS scenes (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL CHECK (length(trim(title)) > 0),
-    initial_time TEXT NOT NULL,
-    context TEXT NOT NULL,
-    created_at INTEGER NOT NULL DEFAULT (unixepoch())
-);
-
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     player_character TEXT NOT NULL DEFAULT '',
     context_revision INTEGER NOT NULL DEFAULT 0,
     initial_time TEXT NOT NULL,
-    scene_id TEXT REFERENCES scenes(id),
+    scene_id TEXT,
+    scene_title TEXT,
+    scene_context TEXT,
     parent_session_id TEXT REFERENCES sessions(id),
     parent_session_last_turn_id TEXT REFERENCES turns(id),
-    created_at INTEGER NOT NULL DEFAULT (unixepoch())
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    CHECK (
+        (scene_id IS NULL AND scene_title IS NULL AND scene_context IS NULL)
+        OR (
+            scene_id IS NOT NULL AND length(trim(scene_id)) > 0
+            AND scene_title IS NOT NULL AND length(trim(scene_title)) > 0
+            AND scene_context IS NOT NULL
+        )
+    )
 );
 
 CREATE TABLE IF NOT EXISTS turns (

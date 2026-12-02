@@ -13,9 +13,8 @@ pub(super) enum Command {
         edit: bool,
     },
     SessionList,
-    SessionNew(Option<String>),
+    SessionNew(Option<SessionSceneSource>),
     SessionLoad(String),
-    SceneLoad(PathBuf),
     SceneList,
     Export {
         force: bool,
@@ -55,6 +54,12 @@ pub(super) enum Command {
         input: bool,
     },
     Turn(String),
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub(super) enum SessionSceneSource {
+    Id(String),
+    File(PathBuf),
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -142,10 +147,14 @@ struct ForkArgs {
 enum SessionCommand {
     /// 列出所有会话
     List,
-    /// 创建新会话，可指定场景 ID
+    /// 创建新会话，可指定场景 ID 或场景文件路径
     New {
-        /// 场景 ID
+        /// 场景 ID（从 scenes/ 目录实时读取）
+        #[arg(conflicts_with = "file")]
         scene: Option<String>,
+        /// 直接从指定路径加载场景文件
+        #[arg(short, long)]
+        file: Option<PathBuf>,
     },
     /// 加载指定会话
     Load {
@@ -156,9 +165,7 @@ enum SessionCommand {
 
 #[derive(Subcommand)]
 enum SceneCommand {
-    /// 导入本地场景文件
-    Load { path: PathBuf },
-    /// 列出可用场景
+    /// 列出可用场景文件
     List,
 }
 
@@ -286,9 +293,16 @@ impl Command {
                 edit,
             },
             InputCommand::Session(SessionCommand::List) => Self::SessionList,
-            InputCommand::Session(SessionCommand::New { scene }) => Self::SessionNew(scene),
+            InputCommand::Session(SessionCommand::New { scene, file }) => {
+                let source = match (scene, file) {
+                    (Some(id), None) => Some(SessionSceneSource::Id(id)),
+                    (None, Some(path)) => Some(SessionSceneSource::File(path)),
+                    (None, None) => None,
+                    (Some(_), Some(_)) => unreachable!("clap enforces scene/file conflict"),
+                };
+                Self::SessionNew(source)
+            }
             InputCommand::Session(SessionCommand::Load { session }) => Self::SessionLoad(session),
-            InputCommand::Scene(SceneCommand::Load { path }) => Self::SceneLoad(path),
             InputCommand::Scene(SceneCommand::List) => Self::SceneList,
             InputCommand::Export { force, path } => Self::Export { force, path },
             InputCommand::Player {

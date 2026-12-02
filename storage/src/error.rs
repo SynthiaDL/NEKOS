@@ -26,8 +26,8 @@ pub enum Error {
     SessionNotFound(String),
     #[error("turn not found in the current world: {0}")]
     TurnNotFound(String),
-    #[error("scene not found: {0}")]
-    SceneNotFound(String),
+    #[error("invalid scene snapshot: {0}")]
+    InvalidSceneSnapshot(String),
     #[error("player character must not be empty")]
     InvalidPlayerCharacter,
     #[error("invalid persistence document: {0}")]

@@ -1,5 +1,3 @@
-pub mod persistence;
-
 use crate::components::error::Error;
 use crate::components::error::Result;
 use std::path::Path;

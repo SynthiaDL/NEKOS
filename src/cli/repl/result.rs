@@ -10,7 +10,7 @@ use nekos::components::turns::CompletedTurn;
 use nekos::orchestrator::{ContextWarningNotice, DebugConfigInfo};
 use nekos_contracts::backend::BackendConversation;
 use nekos_contracts::persistence::{
-    CheckedGenerationAttempt, ForkOrigin, GenerationStage, Scene, Session,
+    CheckedGenerationAttempt, ForkOrigin, GenerationStage, Session,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -61,18 +61,10 @@ pub(super) enum Event {
         time: String,
         echo: Option<SessionEcho>,
     },
-    SceneImported {
-        id: String,
-        path: PathBuf,
-    },
     SceneMissing(String),
     SceneWarning(super::files::SceneWarning),
     PlayerRequired,
-    SceneLoaded(Scene),
-    Scenes {
-        imported: Vec<Scene>,
-        files: Vec<(PathBuf, SceneFile)>,
-    },
+    Scenes(Vec<(PathBuf, SceneFile)>),
     Sessions(Vec<SessionRow>),
     SessionLoaded {
         id: String,

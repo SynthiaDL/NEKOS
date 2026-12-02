@@ -107,9 +107,10 @@ impl Serialize for Session {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Scene {
+pub struct SessionScene {
     pub id: String,
     pub title: String,
+    pub context: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

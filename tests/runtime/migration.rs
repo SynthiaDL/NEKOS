@@ -58,14 +58,13 @@ async fn new_database_uses_current_layout_without_historical_tables() {
     let db = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
     let found: i64 = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('activity_planner_steps', 'character_canon', 'director_decisions', 'turn_facet_observations', 'turn_intent_events', 'turn_action_candidates', 'activity_initial_states', 'world_snapshots', 'corrector_threads', 'narrative_outputs', 'writer_caches', 'writer_responses', 'balance_labels', 'schema_migrations', 'narrative_migration_backups', 'writer_response_migration_backups'))",
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('scenes', 'activity_planner_steps', 'character_canon', 'director_decisions', 'turn_facet_observations', 'turn_intent_events', 'turn_action_candidates', 'activity_initial_states', 'world_snapshots', 'corrector_threads', 'narrative_outputs', 'writer_caches', 'writer_responses', 'balance_labels', 'schema_migrations', 'narrative_migration_backups', 'writer_response_migration_backups'))",
             [],
             |row| row.get(0),
         )
         .unwrap();
     assert_eq!(found, 0);
-    assert!(db.prepare("SELECT character_canon FROM scenes").is_err());
-    assert!(db.prepare("SELECT in_world_time FROM scenes").is_err());
+    assert!(db.prepare("SELECT * FROM scenes").is_err());
     assert!(
         db.prepare("SELECT provider FROM generation_stages")
             .is_err()

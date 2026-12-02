@@ -3,7 +3,8 @@ use crate::components::options::persistence::inherit_options;
 use crate::components::persistence::Result;
 use crate::components::planning::persistence::{planning_document, planning_state};
 use crate::components::planning::state::PlanningState;
-use nekos_contracts::persistence::{Boundary, Session};
+use crate::components::scenes::SceneFile;
+use nekos_contracts::persistence::{Boundary, SceneRecord, Session};
 use nekos_storage::{SessionOwner, Storage};
 use std::sync::Arc;
 
@@ -36,11 +37,11 @@ pub async fn create_owned_session(
 
 pub async fn create_session_from_scene(
     storage: &Storage,
-    scene_id: &str,
+    scene: &SceneFile,
     player_character: &str,
 ) -> Result<Session> {
     Ok(
-        create_owned_session_from_scene(storage, scene_id, player_character)
+        create_owned_session_from_scene(storage, scene, player_character)
             .await?
             .0,
     )
@@ -48,12 +49,17 @@ pub async fn create_session_from_scene(
 
 pub async fn create_owned_session_from_scene(
     storage: &Storage,
-    scene_id: &str,
+    scene: &SceneFile,
     player_character: &str,
 ) -> Result<(Session, Arc<SessionOwner>)> {
     storage
         .create_owned_session_from_scene_with_documents(
-            scene_id,
+            SceneRecord {
+                id: scene.id().clone(),
+                title: scene.title().clone(),
+                initial_time: scene.initial_time().clone(),
+                context: scene.context().clone(),
+            },
             player_character,
             vec![planning_document(&PlanningState::default())?],
         )

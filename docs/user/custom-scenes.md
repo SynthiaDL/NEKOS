@@ -8,12 +8,11 @@ NEKOS 默认内置了《NEKOPARA》La Soleil 日常场景，但引擎本身并�
 
 启动 NEKOS 时，程序会自动扫描 `runtime.toml` 同级的 `scenes/` 目录中的 `.toml` 文件（查看内置场景简介见 [scenes/README.md](../../scenes/README.md)）：
 
-- 输入 `:scene list` 即可看到 `scenes/` 下所有可用场景和已导入数据库的场景；
-- 输入 `:session new <场景id>` 会自动读取并导入该场景开启新存档；
-- 如果场景文件放在其他路径，也可以在 REPL 里手动导入：
+- 输入 `:scene list` 即可实时扫描并列出 `scenes/` 下所有可用场景文件；
+- 输入 `:session new <场景id>` 会实时读取对应 `.toml` 文件，将其内容作为不可变快照写入新存档；
+- 如果场景文件放在其他路径，也可以直接通过文件路径开新档：
   ```text
-  :scene load /path/to/my-scene.toml
-  :session new my-scene-id
+  :session new --file /path/to/my-scene.toml
   ```
 
 ---
@@ -38,7 +37,7 @@ context = """
 
 1. **时间必须严格一致**：`initial_time` 必须使用标准 RFC 3339 带时区格式；如果 `context` 第一个非空行写了 `### 时间：…` 标题，其中的时间戳必须与 `initial_time` **逐字符一致**，否则加载时会直接报错。
 2. **`[方括号旁白]` 是背景事实，不是第一轮台词**：把初始环境、角色位置和前情写在方括号中，模型会将其理解为“开局前已经成立的状态”，而不是第一轮现场朗读的旁白。
-3. **修改已导入的场景**：场景在首次 `:session new` 或 `:scene load` 时会写入数据库，且数据库要求场景 `id` 全局唯一（对已存在的 `id` 再次执行 `:scene load` 会报冲突错误）。如果你修改了场景内容，请更换一个新的 `id` 再导入或开新档。
+3. **修改场景文件即时生效且不污染旧档**：每次 `:session new <场景id>` 或 `:session new --file <路径>` 都会从磁盘实时读取最新 `.toml` 内容并把快照固化到新存档中——你可以直接修改同一个场景文件再用原 `id` 开新档，无需改名或重启；已经创建的旧存档及其分叉则会继续保留建档时的原始场景快照，不会穿帮。
 
 ---
 
