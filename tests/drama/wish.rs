@@ -532,6 +532,7 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
             foreground: settings.drama().unwrap().characters().to_vec(),
             visible: vec![],
             updates: vec![],
+            offscreen_exits: vec![],
         }))
         .unwrap();
     for bad_verdict in [
@@ -951,6 +952,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
         foreground: vec!["巧克力".into(), "香草".into()],
         updates: vec![],
         visible: vec![],
+        offscreen_exits: vec![],
     });
     let writing_json = serde_json::to_value(inputs.writing_view(Some(&world), 3)).unwrap();
     let w_prop = &writing_json["wish_proposal"];

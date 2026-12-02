@@ -57,7 +57,8 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
 fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
     let mut p = planner();
     let request = p.background_task().unwrap().request;
-    assert_eq!(request.schema["properties"].as_object().unwrap().len(), 4);
+    assert_eq!(request.schema["properties"].as_object().unwrap().len(), 5);
+    assert!(request.schema["properties"].get("offscreen_exits").is_some());
     assert!(request.schema["properties"].get("drama").is_none());
     let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
     assert!(input.get("characters").is_none());
@@ -77,6 +78,7 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
             foreground: chars,
             updates: vec![],
             visible: vec![],
+            offscreen_exits: vec![],
         },
         drama: None,
         appearances: vec![],
@@ -90,6 +92,70 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
     assert!(p.state().drama.is_none());
     assert!(crate::typestate::accept_world(&mut p, result.clone()).is_err());
     assert_eq!(p.world_inputs().unwrap().background(), &result.background);
+}
+
+#[test]
+fn public_background_boundary_rejects_silent_exit_and_accepts_split_exits() {
+    use nekos::components::planning::Background;
+    use nekos::components::planning::background::{
+        BackgroundAction, OffscreenExit, OffscreenExitReason, Perceptible,
+    };
+    let mut p = planner();
+    let chars = p.state().background.foreground.clone();
+    assert!(chars.is_empty());
+    let all: Vec<String> = {
+        let req = p.background_task().unwrap().request;
+        let line = req
+            .instructions
+            .split_once("## 固定 NPC 名单（characters）\n")
+            .unwrap()
+            .1
+            .lines()
+            .next()
+            .unwrap();
+        serde_json::from_str(line).unwrap()
+    };
+    let exiting = all[0].clone();
+    let remaining: Vec<String> = all[1..].to_vec();
+    super::support::edit_initial_state(&mut p, |s| {
+        s.background.foreground = all.clone();
+    });
+
+    let base_exit = || BackgroundUpdate {
+        target_time: "2026-01-01T00:00:00Z".into(),
+        foreground: remaining.clone(),
+        updates: vec![BackgroundAction {
+            actor: exiting.clone(),
+            location: "后场走道".into(),
+            action: "打电话订披萨".into(),
+        }],
+        visible: vec![],
+        offscreen_exits: vec![],
+    };
+
+    let err = p
+        .check_background(Background::new(base_exit()))
+        .err()
+        .expect("silent foreground -> background exit must fail")
+        .to_string();
+    assert!(err.contains("without an exit record"));
+    assert!(err.contains(&exiting));
+
+    let mut via_visible = base_exit();
+    via_visible.visible.push(Perceptible {
+        actor: exiting.clone(),
+        observation: "起身走向后场走道打电话".into(),
+        perception_basis: "前厅柜台旁可直接看见她转身离开".into(),
+    });
+    p.check_background(Background::new(via_visible)).unwrap();
+
+    let mut via_offscreen = base_exit();
+    via_offscreen.offscreen_exits.push(OffscreenExit {
+        actor: exiting.clone(),
+        reason: OffscreenExitReason::LeftInPriorTurn,
+        basis: "上一轮已提交正文写明她推门离开".into(),
+    });
+    p.check_background(Background::new(via_offscreen)).unwrap();
 }
 
 #[test]

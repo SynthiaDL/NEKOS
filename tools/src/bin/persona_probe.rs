@@ -127,6 +127,7 @@ fn prepare(
         foreground: state.background.foreground.clone(),
         updates: vec![],
         visible: vec![],
+        offscreen_exits: vec![],
     };
     let transcript = fixture
         .turns

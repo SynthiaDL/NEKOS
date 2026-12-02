@@ -4,7 +4,7 @@ Planning 依据已提交历史与本轮输入，维护世界事实、活动许�
 
 ## 识别与事实边界
 
-- **后验识别 vs 本轮门控**：`Persona`、`Interaction`、`Events`、`Relationships` 与 `Characterizations` 严格只看已提交历史，未提交的玩家本轮输入不作为已发生事件的证据（前四项可在交互式空闲期提前预热）。`Background`、`Coupling`、`ReactiveGate`、`EnvironmentGate`、`WishGate` 与 `InputConstraints` 读取本轮输入，处理在场变化、必须回应对象（`required_actors`）、新介入禁止理由与被玩家明确拒绝的待回收伏笔。
+- **后验识别 vs 本轮门控**：`Persona`、`Interaction`、`Events`、`Relationships` 与 `Characterizations` 严格只看已提交历史，未提交的玩家本轮输入不作为已发生事件的证据（前四项可在交互式空闲期提前预热）。`Background`、`Coupling`、`ReactiveGate`、`EnvironmentGate`、`WishGate` 与 `InputConstraints` 读取本轮输入，处理在场变化、必须回应对象（`required_actors`）、新介入禁止理由与被玩家明确拒绝的待回收伏笔；其中 `Background` 对非跳时轮的出入前台做对称边界校验（入场须在 `visible` 给出依据；离场须分流至当轮可感知离场 `visible` 或仅用于校验边界、不投影下游的 `offscreen_exits`，禁止静默移出前台）。
 - **只增历史前缀、显式 `HistoryPolicy` 与逻辑窗口解耦**：所有规划识别、门控与创作任务统一接收按已提交回合顺序组织的规范只增对话前缀（`HistoryEntry`，以 `Turn {seq}` 逐条追加），并通过各自显式声明的 `HistoryPolicy`（`"full"` 或 `{ compaction_limit, retain_turns }`）取代旧的 `input_windows` 逐轮滑窗；其中 `Background` 直接读取已提交对话历史、不再维护单独的内部事件账本，并支持后端无关的 `prefix_scope` 以在支持后端上复用共享前缀。对需要限定近期分析范围的识别任务，逻辑分析窗口与物理压缩前缀彻底解耦（通过 `required_from_entry_id` 保证压缩不裁掉所需轮次，启动期校验 `retain_turns >= 逻辑窗口`），物理前缀中早于逻辑窗口的轮次仅作前情背景参考、不直接触发判定：
   - `Persona` 按 `metric_window` 与已提交 `foreground` 范围判定活跃侧面（并按游标补认未识别轮次的 `appearances`）；
   - `Relationships` 按 `opportunity_window` 判定当前关系机会与证据（并按游标补认未识别轮次的 `realization_turns`）；
@@ -40,4 +40,4 @@ Planning 依据已提交历史与本轮输入，维护世界事实、活动许�
 ## 拒绝反馈与信息隔离
 
 - **提案否决**：审校与终验可引用本轮提案（含喜剧、环境与愿望）提出 `CurrentProposal`（仅放弃本轮表现）或 `FuturePlan`（记录未来约束或永久使对应愿望/连续笑点退出）否决。返修时移除被拒提案并注入必修前提，绝不重抽或重调创意模型；拒绝表现不删除已提交历史或合法 hook。
-- **元信息隔离**：内部规划字段、目录标识、抽签权重与随机抽签日志（`facet_comedy` 等仅留本地诊断）、偏离档位、退役方向索引、伏笔触发时机、感知依据及过期提案否决均严禁投影给无权限的下游模型；`InputConstraints` 仅接收就绪态（`Ready`）伏笔；审校、Writer、重复修正与 Options 各自只见其业务所需的最小投影，具体可见性矩阵以 [tests/projection_matrix.rs](../../../tests/projection_matrix.rs) 为准。
+- **元信息隔离**：内部规划字段、目录标识、抽签权重与随机抽签日志（`facet_comedy` 等仅留本地诊断）、偏离档位、退役方向索引、伏笔触发时机、感知依据、非可见离场校验记录（`offscreen_exits`）及过期提案否决均严禁投影给无权限的下游模型；`InputConstraints` 仅接收就绪态（`Ready`）伏笔；审校、Writer、重复修正与 Options 各自只见其业务所需的最小投影，具体可见性矩阵以 [tests/projection_matrix.rs](../../../tests/projection_matrix.rs) 为准。

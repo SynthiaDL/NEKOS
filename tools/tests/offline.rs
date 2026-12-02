@@ -353,6 +353,7 @@ fn writer_export_keeps_fork_authority_and_strips_committed_thought_signatures() 
         foreground: vec!["巧克力".into()],
         updates: vec![],
         visible: vec![],
+        offscreen_exits: vec![],
     })
     .unwrap();
     std::fs::write(

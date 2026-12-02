@@ -122,6 +122,7 @@ fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire(
             foreground: actors.clone(),
             updates: vec![],
             visible: vec![],
+            offscreen_exits: vec![],
         },
         appearances: vec![
             nekos::components::planning::drama::AppearanceBatch {

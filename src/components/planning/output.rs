@@ -416,6 +416,7 @@ mod tests {
             foreground: vec!["香草".into(), "巧克力".into()],
             updates: vec![],
             visible: vec![],
+            offscreen_exits: vec![],
         });
         for view in [
             serde_json::to_value(inputs.writing_view(Some(&state), 4)).unwrap(),

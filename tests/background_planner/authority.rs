@@ -35,7 +35,7 @@ fn active_facet_citations_must_belong_to_the_committed_branch() {
         .unwrap();
     let characters: Vec<serde_json::Value> = serde_json::from_str(characters_line).unwrap();
     let mut result:WorldPlanningUpdate=serde_json::from_value(serde_json::json!({
-        "background":{"target_time":"2026-01-01T00:00:00Z","foreground":characters,"updates":[],"visible":[]},
+        "background":{"target_time":"2026-01-01T00:00:00Z","foreground":characters,"updates":[],"visible":[],"offscreen_exits":[]},
         "drama":{"reviews":[],"eligibility":characters.iter().map(|a|serde_json::json!({"actor":a,"available":true,
                 "exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
             "block_new_reason":null,"facts":{"hooks":[]},"required_actors":[],"activity_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"activities":[],"scenes":[]})).collect::<Vec<_>>()},

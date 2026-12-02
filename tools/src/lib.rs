@@ -76,6 +76,7 @@ pub fn world_inputs(
         foreground: state.background.foreground.clone(),
         updates: vec![],
         visible: vec![],
+        offscreen_exits: vec![],
     });
     let mut inputs = WorldInputs::from_background(background);
     if let Some(start) = &state.through_time {

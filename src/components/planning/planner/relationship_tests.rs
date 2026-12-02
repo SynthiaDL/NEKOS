@@ -184,6 +184,7 @@ fn background(planner: &WorldPlanningSession) -> Background<BackgroundChecked> {
                 foreground: planner.characters.clone(),
                 updates: vec![],
                 visible: vec![],
+                offscreen_exits: vec![],
             },
         ))
         .unwrap()
@@ -356,6 +357,7 @@ fn empty_or_newly_offscreen_opportunity_does_not_accumulate() {
             foreground: planner.characters.clone(),
             updates: vec![],
             visible: vec![],
+            offscreen_exits: vec![],
         };
         if !empty {
             update.foreground.retain(|actor| *actor != group.actor);
@@ -366,6 +368,14 @@ fn empty_or_newly_offscreen_opportunity_does_not_accumulate() {
                     location: "卧室".into(),
                     action: "回房休息，已不在当前现场".into(),
                 });
+            update.offscreen_exits.push(
+                crate::components::planning::background::OffscreenExit {
+                    actor: group.actor.clone(),
+                    reason:
+                        crate::components::planning::background::OffscreenExitReason::LeftInPriorTurn,
+                    basis: "回房休息，已不在当前现场".into(),
+                },
+            );
         }
         let background = planner.check_background(Background::new(update)).unwrap();
         let mut value = result(&config);
@@ -776,6 +786,7 @@ fn time_jump_discards_old_opportunity_but_settles_prose_then_resumes() {
                 foreground: planner.characters.clone(),
                 updates: vec![],
                 visible: vec![],
+                offscreen_exits: vec![],
             },
         ))
         .unwrap();

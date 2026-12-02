@@ -217,6 +217,7 @@ mod tests {
                 foreground: vec!["a".into()],
                 updates: vec![],
                 visible: vec![],
+                offscreen_exits: vec![],
             })
             .with_timing(NOW, at),
         )

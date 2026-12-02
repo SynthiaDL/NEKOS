@@ -1741,6 +1741,7 @@ mod tests {
                 foreground,
                 visible: vec![],
                 updates: vec![],
+                offscreen_exits: vec![],
             },
             drama: Some(assessment),
             appearances: vec![],

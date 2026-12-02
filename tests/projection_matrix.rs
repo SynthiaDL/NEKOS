@@ -9,7 +9,10 @@ use nekos::components::{
     context::{HistoryPolicy, PrefixScope, SnapshotIsolation, StoryContext, TranscriptTurn, TurnContext},
     planning::{
         RepetitionView,
-        background::{BackgroundAction, BackgroundState, BackgroundUpdate, Perceptible},
+        background::{
+            BackgroundAction, BackgroundState, BackgroundUpdate, OffscreenExit,
+            OffscreenExitReason, Perceptible,
+        },
         characterization::Chosen,
         drama::{
             ActivityCoupling, Direction, DirectionCore, DramaState, ExitKind, RetiredDirection,
@@ -336,6 +339,11 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
             observation: "VISIBLE_DEPARTURE_OBS".into(),
             perception_basis: "SECRET_PERCEPTION_BASIS".into(),
         }],
+        offscreen_exits: vec![OffscreenExit {
+            actor: "香草".into(),
+            reason: OffscreenExitReason::LeftInPriorTurn,
+            basis: "SECRET_OFFSCREEN_EXIT_BASIS".into(),
+        }],
     })
     .with_timing("2026-09-03T12:00:00+09:00", "2026-09-03T12:05:00+09:00");
 
@@ -602,6 +610,9 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         // Offscreen private state & perception basis: Review only.
         ("OFFSCREEN_PRIVATE_ACTION", [false, true, false, false, false]),
         ("SECRET_PERCEPTION_BASIS", [false, true, false, false, false]),
+        // Validation-only non-visible offscreen exits: excluded from all downstream projections.
+        ("SECRET_OFFSCREEN_EXIT_BASIS", [false, false, false, false, false]),
+        ("offscreen_exits", [false, false, false, false, false]),
         // Turn-local visible departure observation: Writer & Review (stripped from Repetition).
         ("VISIBLE_DEPARTURE_OBS", [true, true, false, false, false]),
         // Event ledger summaries: excluded from all downstream model projections.

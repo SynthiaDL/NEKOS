@@ -155,7 +155,7 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             };
             if r.name == "background_update" {
                 return Ok(output(
-                    serde_json::json!({"target_time":time,"foreground":foreground,"updates":[],"visible":[]}),
+                    serde_json::json!({"target_time":time,"foreground":foreground,"updates":[],"visible":[],"offscreen_exits":[]}),
                 ));
             }
             if r.name == "relationship_characterizations" {

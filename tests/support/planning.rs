@@ -101,6 +101,7 @@ pub fn advance_with_gates<T>(
                 action: "resting".into(),
             })
             .collect(),
+        offscreen_exits: vec![],
     };
     let bg = planner.check_background(nekos::components::planning::Background::new(background))?;
     let mut raw = vec![

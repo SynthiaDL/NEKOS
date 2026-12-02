@@ -115,6 +115,7 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
                     foreground: vec![],
                     updates: vec![],
                     visible: vec![],
+                    offscreen_exits: vec![],
                 },
             )
             .with_timing("previous", "clock"),
@@ -290,6 +291,7 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
             foreground: vec![],
             updates: vec![],
             visible: vec![],
+            offscreen_exits: vec![],
         },
     );
     let (writer, _) = render_inputs(Some(&inputs), Some(&world), &next, &records, 4).unwrap();
@@ -475,6 +477,7 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
         foreground: vec!["红豆".into()],
         updates: vec![],
         visible: vec![],
+        offscreen_exits: vec![],
     })
     .with_timing("2026-09-03T12:00:00+09:00", "2026-09-03T12:05:00+09:00");
 

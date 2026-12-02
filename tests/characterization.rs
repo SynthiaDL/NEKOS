@@ -579,6 +579,7 @@ fn run_two_phase_round_with_committed(
         foreground: chars.to_vec(),
         visible: vec![],
         updates: Vec::<BackgroundAction>::new(),
+        offscreen_exits: vec![],
     };
     let bg = planner
         .check_background(nekos::components::planning::Background::new(background))
@@ -1116,6 +1117,7 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
                 foreground: chars.clone(),
                 visible: vec![],
                 updates: Vec::<BackgroundAction>::new(),
+                offscreen_exits: vec![],
             },
         ))
         .unwrap();

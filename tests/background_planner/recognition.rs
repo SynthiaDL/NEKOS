@@ -261,6 +261,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
         foreground: characters.clone(),
         updates: vec![],
         visible: vec![],
+        offscreen_exits: vec![],
     };
     let persona = json!({"appearances":[],"eligibility":characters.iter().map(|actor| json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()});
     let interaction = json!({"activity_turns":[],"pending_requests":[]});
@@ -376,6 +377,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
         foreground: characters.clone(),
         updates: vec![],
         visible: vec![],
+        offscreen_exits: vec![],
     };
     let background = planner
         .check_background(Background::new(background))
@@ -440,6 +442,7 @@ fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
         .clone(),
         updates: vec![],
         visible: vec![],
+        offscreen_exits: vec![],
     };
     let first = planner
         .check_background(Background::new(background.clone()))
@@ -492,6 +495,7 @@ fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
                 .clone(),
                 updates: vec![],
                 visible: vec![],
+                offscreen_exits: vec![],
             },
             drama: None,
             appearances: vec![],

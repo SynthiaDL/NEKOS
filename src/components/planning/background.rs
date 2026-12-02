@@ -72,6 +72,7 @@ mod tests {
                 action: "睡觉".into(),
             }],
             visible: vec![],
+            offscreen_exits: vec![],
         }
     }
     fn cast() -> Vec<String> {
@@ -122,6 +123,130 @@ mod tests {
         );
     }
     #[test]
+    fn departure_requires_visible_or_offscreen_exit_and_validates_exit_entries() {
+        let state = BackgroundState::default()
+            .apply(&update(), &cast(), "player", NOW)
+            .unwrap();
+        let exit_action = BackgroundAction {
+            actor: "a".into(),
+            location: "厨房".into(),
+            action: "准备点心".into(),
+        };
+        let base_exit = || BackgroundUpdate {
+            target_time: NOW.into(),
+            foreground: vec![],
+            updates: vec![exit_action.clone()],
+            visible: vec![],
+            offscreen_exits: vec![],
+        };
+
+        // Silent foreground -> background exit on normal turn is rejected.
+        let err = state.apply(&base_exit(), &cast(), "player", NOW).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("moved from foreground into background.actors without an exit record")
+        );
+        assert!(err.to_string().contains("\"a\""));
+
+        // Perceptible current-turn departure via `visible` succeeds.
+        let mut via_visible = base_exit();
+        via_visible.visible.push(Perceptible {
+            actor: "a".into(),
+            observation: "转身走向厨房准备点心".into(),
+            perception_basis: "起居室可直接看见她离开".into(),
+        });
+        let next_visible = state.apply(&via_visible, &cast(), "player", NOW).unwrap();
+        assert!(next_visible.foreground.is_empty());
+        assert_eq!(next_visible.actors["a"].location, "厨房");
+
+        // Non-visible exit via `offscreen_exits` succeeds for both PlayerLeft and LeftInPriorTurn.
+        for reason in [
+            OffscreenExitReason::PlayerLeft,
+            OffscreenExitReason::LeftInPriorTurn,
+        ] {
+            let mut via_offscreen = base_exit();
+            via_offscreen.offscreen_exits.push(OffscreenExit {
+                actor: "a".into(),
+                reason,
+                basis: "上一轮正文已写她离开，或玩家离开原房间".into(),
+            });
+            let next = state.apply(&via_offscreen, &cast(), "player", NOW).unwrap();
+            assert!(next.foreground.is_empty());
+            assert_eq!(next.actors["a"].location, "厨房");
+        }
+
+        // Overlap between `visible` and `offscreen_exits` is rejected.
+        let mut overlap = via_visible.clone();
+        overlap.offscreen_exits.push(OffscreenExit {
+            actor: "a".into(),
+            reason: OffscreenExitReason::LeftInPriorTurn,
+            basis: "重复登记".into(),
+        });
+        assert!(state.apply(&overlap, &cast(), "player", NOW).is_err());
+
+        // Blank basis is rejected.
+        let mut blank_basis = base_exit();
+        blank_basis.offscreen_exits.push(OffscreenExit {
+            actor: "a".into(),
+            reason: OffscreenExitReason::PlayerLeft,
+            basis: "   ".into(),
+        });
+        assert!(state.apply(&blank_basis, &cast(), "player", NOW).is_err());
+
+        // Actor already offscreen (not in previous foreground) cannot be listed in `offscreen_exits`.
+        let mut not_prev_fg = update();
+        not_prev_fg.updates.clear();
+        not_prev_fg.offscreen_exits.push(OffscreenExit {
+            actor: "b".into(),
+            reason: OffscreenExitReason::LeftInPriorTurn,
+            basis: "b 本就不在前台".into(),
+        });
+        assert!(state.apply(&not_prev_fg, &cast(), "player", NOW).is_err());
+
+        // Actor remaining in foreground cannot be listed in `offscreen_exits`.
+        let mut still_fg = update();
+        still_fg.updates.clear();
+        still_fg.offscreen_exits.push(OffscreenExit {
+            actor: "a".into(),
+            reason: OffscreenExitReason::PlayerLeft,
+            basis: "a 仍在前台".into(),
+        });
+        assert!(state.apply(&still_fg, &cast(), "player", NOW).is_err());
+
+        // Duplicate actor in `offscreen_exits` is rejected.
+        let mut duplicate = base_exit();
+        duplicate.offscreen_exits.push(OffscreenExit {
+            actor: "a".into(),
+            reason: OffscreenExitReason::PlayerLeft,
+            basis: "玩家离开".into(),
+        });
+        duplicate.offscreen_exits.push(OffscreenExit {
+            actor: "a".into(),
+            reason: OffscreenExitReason::PlayerLeft,
+            basis: "重复".into(),
+        });
+        assert!(state.apply(&duplicate, &cast(), "player", NOW).is_err());
+
+        // Time-jump turn does not require `visible` or `offscreen_exits` for foreground -> background.
+        let jump_update = BackgroundUpdate {
+            target_time: "2026-10-01T09:00:00Z".into(),
+            foreground: vec![],
+            updates: vec![
+                exit_action,
+                BackgroundAction {
+                    actor: "b".into(),
+                    location: "卧室".into(),
+                    action: "刚睡醒".into(),
+                },
+            ],
+            visible: vec![],
+            offscreen_exits: vec![],
+        };
+        let jumped = state.apply(&jump_update, &cast(), "player", NOW).unwrap();
+        assert!(jumped.foreground.is_empty());
+        assert_eq!(jumped.actors.len(), 2);
+    }
+    #[test]
     fn jump_requires_endpoint_coverage_not_replayed_intermediate_events() {
         let state = BackgroundState::default()
             .apply(&update(), &cast(), "player", NOW)
@@ -168,6 +293,19 @@ pub struct Perceptible {
     pub observation: String,
     pub perception_basis: String,
 }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OffscreenExitReason {
+    PlayerLeft,
+    LeftInPriorTurn,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct OffscreenExit {
+    pub actor: String,
+    pub reason: OffscreenExitReason,
+    pub basis: String,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BackgroundUpdate {
@@ -176,6 +314,8 @@ pub struct BackgroundUpdate {
     /// Normal turn: changed background actors only. Jump: all endpoint background actors.
     pub updates: Vec<BackgroundAction>,
     pub visible: Vec<Perceptible>,
+    /// Non-jump exits from previous foreground caused by player movement or prior-turn departure.
+    pub offscreen_exits: Vec<OffscreenExit>,
 }
 impl BackgroundUpdate {
     /// A jump advances past the previously committed narrative endpoint.
@@ -261,6 +401,39 @@ impl BackgroundState {
             return Err(invalid(format!(
                 "actor(s) {missing_visible:?} moved from offscreen background.actors into foreground and require a matching entry in visible with observation and perception_basis (citing the entrance, prior committed narrative, or current input basis)"
             )));
+        }
+        let prev_foreground: BTreeSet<&str> = self.foreground.iter().map(String::as_str).collect();
+        let mut offscreen_exits = BTreeSet::new();
+        for exit in &update.offscreen_exits {
+            if !npcs.contains(&exit.actor)
+                || !offscreen_exits.insert(&exit.actor)
+                || exit.basis.trim().is_empty()
+                || foreground.contains(&exit.actor)
+                || visible.contains(&exit.actor)
+                || !prev_foreground.contains(exit.actor.as_str())
+            {
+                return Err(invalid(format!(
+                    "offscreen_exits entry for {:?} must be a unique previous-foreground NPC not in foreground or visible with a non-blank basis",
+                    exit.actor
+                )));
+            }
+        }
+        if !jump {
+            let missing_exit: Vec<&str> = self
+                .foreground
+                .iter()
+                .filter(|a| {
+                    !foreground.contains(a)
+                        && !visible.contains(a)
+                        && !offscreen_exits.contains(a)
+                })
+                .map(String::as_str)
+                .collect();
+            if !missing_exit.is_empty() {
+                return Err(invalid(format!(
+                    "actor(s) {missing_exit:?} moved from foreground into background.actors without an exit record: keep them in foreground if they have not visibly left yet, add a matching entry in visible for a perceptible current-turn departure, or add a matching entry in offscreen_exits with reason player_left or left_in_prior_turn and basis"
+                )));
+            }
         }
         Ok(next)
     }

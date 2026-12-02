@@ -26,6 +26,7 @@ fn background(actors: &[String]) -> Background {
         foreground: actors.to_vec(),
         updates: vec![],
         visible: vec![],
+        offscreen_exits: vec![],
     })
 }
 
