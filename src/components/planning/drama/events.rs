@@ -882,14 +882,12 @@ pub struct HookProposals {
 }
 
 impl HookProposals {
-    /// Bind evidence turn choices and candidate cardinality to the scanned target turn batch.
-    pub fn schema(target_turns: &[usize], candidate_count: usize) -> Result<serde_json::Value> {
+    /// Keep the setup wire schema turn-invariant so single-session prefix caches stay reusable;
+    /// `sample` enforces `existing_evidence.turn ∈ target_turns` deterministically at the boundary.
+    pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
         let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
         schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
-        if !target_turns.is_empty() {
-            schema["$defs"]["Citation"]["properties"]["turn"]["enum"] =
-                serde_json::json!(target_turns);
-        }
+        schema["$defs"]["Citation"]["properties"]["turn"]["minimum"] = 1.into();
         Ok(schema)
     }
 
@@ -2055,11 +2053,16 @@ mod wire_tests {
         assert_eq!(state.hooks[0].status, HookStatus::Invalidated);
         assert_eq!(state.active_hook_count(), 0);
 
-        // Out-of-target existing_evidence must be rejected.
-        let schema = HookProposals::schema(&[14], 5).unwrap();
+        // Setup schema stays turn-invariant for cache reuse; semantic sampling rejects older turns.
+        let schema = HookProposals::schema(5).unwrap();
+        assert!(
+            schema["$defs"]["Citation"]["properties"]["turn"]
+                .get("enum")
+                .is_none()
+        );
         assert_eq!(
-            schema["$defs"]["Citation"]["properties"]["turn"]["enum"],
-            json!([14])
+            schema["$defs"]["Citation"]["properties"]["turn"]["minimum"],
+            json!(1)
         );
         let bad = HookProposals {
             candidates: vec![HookCandidate {

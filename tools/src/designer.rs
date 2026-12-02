@@ -81,9 +81,7 @@ pub fn designer_request(
         instructions,
         input: serde_json::to_string(&wire)?.into(),
         schema: match &payload.state {
-            PhaseChecked::Setups { target_turns } => {
-                HookProposals::schema(target_turns, config.candidate_count)?
-            }
+            PhaseChecked::Setups { .. } => HookProposals::schema(config.candidate_count)?,
             PhaseChecked::Comedy { .. } => ComedyOpenings::schema(config.candidate_count)?,
             PhaseChecked::Payoff { .. } => Openings::schema(config.candidate_count)?,
         },
@@ -376,7 +374,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn setup_request_schema_binds_existing_evidence_to_target_turns() {
+    fn setup_request_schema_is_turn_invariant_and_validation_rejects_backward_mining() {
         let input: DesignerInput = serde_json::from_value(json!({
             "player_character":"嘉祥",
             "committed_turns":[
@@ -394,34 +392,57 @@ mod tests {
             .unwrap();
         let request = designer_request(config.event_designer(), &checked).unwrap();
         assert!(
-            request
-                .check_output(json!({"candidates":[{
-                    "detail":"香草口袋里的草莓贴纸",
-                    "existing_evidence":{"turn":2},
-                    "trigger_window":"稍后香草掏口袋时",
-                    "earliest_time":null
-                }]}))
-                .is_ok()
+            request.schema["$defs"]["Citation"]["properties"]["turn"]
+                .get("enum")
+                .is_none()
         );
+        let valid_existing = request
+            .check_output(json!({"candidates":[{
+                "detail":"香草口袋里的草莓贴纸",
+                "existing_evidence":{"turn":2},
+                "trigger_window":"稍后香草掏口袋时",
+                "earliest_time":null
+            }]}))
+            .unwrap();
         assert!(
-            request
-                .check_output(json!({"candidates":[{
-                    "detail":"桌上刚放好的点心袋",
-                    "existing_evidence":null,
-                    "trigger_window":"稍后路过餐桌时",
-                    "earliest_time":null
-                }]}))
-                .is_ok()
+            validate_designer_output(
+                &checked,
+                config.event_designer().setups.candidate_count,
+                valid_existing,
+            )
+            .is_ok()
         );
+        let valid_new = request
+            .check_output(json!({"candidates":[{
+                "detail":"桌上刚放好的点心袋",
+                "existing_evidence":null,
+                "trigger_window":"稍后路过餐桌时",
+                "earliest_time":null
+            }]}))
+            .unwrap();
         assert!(
-            request
-                .check_output(json!({"candidates":[{
-                    "detail":"旧回合的一楼瓷杯",
-                    "existing_evidence":{"turn":1},
-                    "trigger_window":"稍后回到一楼时",
-                    "earliest_time":null
-                }]}))
-                .is_err()
+            validate_designer_output(
+                &checked,
+                config.event_designer().setups.candidate_count,
+                valid_new,
+            )
+            .is_ok()
+        );
+        let backward_mining = request
+            .check_output(json!({"candidates":[{
+                "detail":"旧回合的一楼瓷杯",
+                "existing_evidence":{"turn":1},
+                "trigger_window":"稍后回到一楼时",
+                "earliest_time":null
+            }]}))
+            .unwrap();
+        assert!(
+            validate_designer_output(
+                &checked,
+                config.event_designer().setups.candidate_count,
+                backward_mining,
+            )
+            .is_err()
         );
         assert!(request.check_output(json!({"candidates":[]})).is_ok());
     }

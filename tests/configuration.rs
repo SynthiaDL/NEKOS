@@ -483,12 +483,12 @@ fn function_models_are_independent_and_missing_bindings_never_inherit() {
     let runtime_fixture = RuntimeFixture::new();
     let source = include_str!("../runtime.toml")
         .replace(
-            "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"gpt-6.1-sol\"",
+            "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"gpt-6.2-sol\"",
             "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"interaction-model\"",
         )
         .replace(
-            "\"gpt-6.1-sol\" = 450000",
-            "\"gpt-6.1-sol\" = 450000, \"interaction-model\" = 450000",
+            "\"gpt-6.2-sol\" = 450000",
+            "\"gpt-6.2-sol\" = 450000, \"interaction-model\" = 450000",
         );
     let mut c: crate::common::StartupFixture = runtime_fixture
         .parse(&source)
@@ -500,8 +500,8 @@ fn function_models_are_independent_and_missing_bindings_never_inherit() {
         c.planning[&PlanningTask::Interaction].model(),
         "interaction-model"
     );
-    assert_eq!(c.planning[&PlanningTask::Persona].model(), "gpt-6.1-sol");
-    assert_eq!(c.planning[&PlanningTask::Events].model(), "gpt-6.1-sol");
+    assert_eq!(c.planning[&PlanningTask::Persona].model(), "gpt-6.2-sol");
+    assert_eq!(c.planning[&PlanningTask::Events].model(), "gpt-6.2-sol");
     for &task in PlanningTask::VARIANTS {
         if c.planning_enabled(task) {
             let binding = c.planning.remove(&task).unwrap();
@@ -844,7 +844,7 @@ fn expression_task_configuration_is_independent_of_character_audit_presence() {
     assert_eq!(
         config.audits()[&nekos::components::review::AuditId::new("stable_character").unwrap()]
             .model(),
-        "gpt-6.1-sol"
+        "gpt-6.2-sol"
     );
     assert_eq!(
         config.expression_tasks()["argon_expression"].model(),
@@ -2186,7 +2186,7 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
 
     let runtime_fixture = RuntimeFixture::new();
     let base = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    // codex-app-server gpt-6.1-sol has window=450_000, error_ratio=0.95 => error_tokens = 427_500.
+    // codex-app-server gpt-6.2-sol has window=450_000, error_ratio=0.95 => error_tokens = 427_500.
     // antigravity gemini-4-neon-low has window=512_000, error_ratio=0.95 => error_tokens = 486_400.
     let codex_error_tokens: u64 = 427_500;
     let agy_error_tokens: u64 = 486_400;

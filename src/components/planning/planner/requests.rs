@@ -755,7 +755,6 @@ impl WorldPlanningSession<'_> {
         );
         append_candidate_count(&mut instructions, setups_cfg.candidate_count);
         let schema = crate::components::planning::drama::events::HookProposals::schema(
-            &target_turns,
             setups_cfg.candidate_count,
         )?;
         let structured = Self::request_with_schema(

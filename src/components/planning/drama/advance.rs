@@ -167,7 +167,8 @@ impl DramaState {
         let payoff = (allow_event_design
             && escalation.is_none()
             && reactive_target.is_none()
-            && a.block_new_reason.is_none())
+            && a.block_new_reason.is_none()
+            && foreground.iter().any(|actor| actor != ctx.player))
         .then(|| self.creative.ready_hook(turn).map(|h| h.id.clone()))
         .flatten();
         let increment = *config.turn_pressure()

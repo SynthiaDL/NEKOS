@@ -39,7 +39,7 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 | 层级 | 包含的槽位 | 对体验的影响 | 选型建议 |
 | --- | --- | --- | --- |
 | **1. 文笔与创意核心** | `draft`、`revision`、`planning.comedy`、`planning.reactive_comedy`、`planning.comedy_escalation`、`planning.environment_design`、`planning.wish_generation`、`planning.comedy_revision` | 直接决定正文质感、角色口吻、笑点灵气与小企划的有趣程度 | **把最好的文笔模型用在这里**。其中 `wish_generation` 在空闲期后台运行，几乎不增加你等待的体感延迟；`comedy_revision` 仅在开启前置喜剧审校时生效。 |
-| **2. 逻辑与审校守门** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`、`planning.comedy_review`（默认关闭） | 决定时间线是否合理、是否替玩家说话、是否穿帮、是否复读 | 偏好**规则遵循强、长上下文稳定**的模型（如 `codex-app-server` + `gpt-6.1-sol`）。多路审校并发执行，用支持共享长历史基线的后端性价比最高。 |
+| **2. 逻辑与审校守门** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`、`planning.comedy_review`（默认关闭） | 决定时间线是否合理、是否替玩家说话、是否穿帮、是否复读 | 偏好**规则遵循强、长上下文稳定**的模型（如 `codex-app-server` + `gpt-6.2-sol`）。多路审校并发执行，用支持共享长历史基线的后端性价比最高。 |
 | **3. 世界状态识别** | `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships`、`input_constraints` | 决定系统对“谁在场、谁在忙什么、哪件事完结了”的理解准不准 | 需稳定输出结构化判断。其中 `persona`、`interaction`、`events`、`relationships` 会在你打字时提前运行。如果本轮采用的识别任务失败，界面会报告该错误，可以输入 `:retry` 重试。 |
 | **4. 轻量门控与辅助** | `planning.coupling`、`reactive_gate`、`environment_gate`、`wish_gate`、`planning.setups`、`planning.payoff`、`options` | 主要是快速判断“这轮适不适合插话/出环境/收伏笔”、后台扫描新伏笔或生成候选选项 | **最适合换快且便宜的小模型**；其中 `planning.setups` 在回合提交后的空闲期异步扫描最新正文，下一轮会先并行识别世界状态，再等待该次扫描完成，其余门控改用小模型能明显缩短体感延迟且对文笔影响最小。 |
 

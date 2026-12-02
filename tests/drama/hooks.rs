@@ -344,8 +344,13 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
 }
 
 #[test]
-fn setup_schema_binds_target_turns_and_candidate_limit() {
-    let schema = HookProposals::schema(&[3], 1).unwrap();
+fn setup_schema_is_turn_invariant_and_sample_rejects_backward_mining() {
+    let schema = HookProposals::schema(1).unwrap();
+    assert!(
+        schema["$defs"]["Citation"]["properties"]["turn"]
+            .get("enum")
+            .is_none()
+    );
     let valid_existing = serde_json::json!({"candidates":[{
         "detail": "shell",
         "existing_evidence": {"turn": 3},
@@ -362,13 +367,26 @@ fn setup_schema_binds_target_turns_and_candidate_limit() {
     }]});
     assert!(jsonschema::validate(&schema, &valid_new).is_ok());
 
-    let backward_mining = serde_json::json!({"candidates":[{
+    let zero_turn = serde_json::json!({"candidates":[{
+        "detail": "zero turn",
+        "existing_evidence": {"turn": 0},
+        "trigger_window": "later",
+        "earliest_time": null
+    }]});
+    assert!(jsonschema::validate(&schema, &zero_turn).is_err());
+
+    let backward_mining: HookProposals = serde_json::from_value(serde_json::json!({"candidates":[{
         "detail": "old shell",
         "existing_evidence": {"turn": 2},
         "trigger_window": "later",
         "earliest_time": null
-    }]});
-    assert!(jsonschema::validate(&schema, &backward_mining).is_err());
+    }]}))
+    .unwrap();
+    assert!(
+        backward_mining
+            .sample(&[3], [2, 3].into_iter(), 1, "seed", 3)
+            .is_err()
+    );
 
     let candidate = serde_json::to_value(&hook_candidates(None).candidates[0]).unwrap();
     let excessive = serde_json::json!({"candidates": [candidate, candidate]});
@@ -564,4 +582,36 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
     .unwrap();
     assert!(!after_high.directions.is_empty());
     assert!(after_high.last_trace.as_ref().unwrap()["skip"].is_null());
+
+    // 5. Solo player foreground (no non-player NPC): Payoff must be skipped instead of firing a doomed call.
+    let solo_assessment = InterventionAssessment {
+        reviews: vec![],
+        facts: FactReview::default(),
+        activity_turns: vec![],
+        required_actors: vec![],
+        pending_requests: vec![],
+        block_new_reason: None,
+        eligibility: characters.iter().map(|a| eligible(a, false)).collect(),
+    };
+    let mut s_solo = DramaState::default();
+    s_solo.pressure = 1.0;
+    s_solo.creative.hooks.push(make_ready_hook());
+    let after_solo = crate::planning_test_support::advance(
+        &s_solo,
+        &solo_assessment,
+        crate::planning_test_support::Boundary {
+            config: &checked,
+            player: "嘉祥",
+            seed_material: "solo-seed",
+            turn: 2,
+            at: "2026-10-05T10:00:00Z",
+            minutes: 0.0,
+        },
+    )
+    .unwrap();
+    assert_ne!(
+        after_solo.last_trace.as_ref().unwrap()["skip"],
+        "ready payoff takes priority"
+    );
+    assert_eq!(after_solo.creative.hooks[0].payoff_backoff_until_turn, None);
 }
