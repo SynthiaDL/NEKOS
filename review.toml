@@ -69,7 +69,7 @@ replay_window = 16
 
 [[expression_tasks]]
 id = "argon_expression"
-enabled = true
+enabled = false
 writer_model = "gemini-4-neon-low"
 history = { compaction_limit = 40000, retain_turns = 5 }
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/expression-task.md"]

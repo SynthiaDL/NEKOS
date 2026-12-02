@@ -467,8 +467,14 @@ mod tests {
         let targets = review_base_prewarm_targets(&checked, &context(), "req-1").unwrap();
         // review.toml: 3 review_full audits + verification + revision_continuity (5)
         // + 2 review_compact audits (self_reference + stable_character)
-        // + 1 repetition + 1 argon_expression = 9.
-        assert_eq!(targets.len(), 9);
+        // + 1 repetition = 8 (argon_expression is disabled in tracked review.toml).
+        assert_eq!(targets.len(), 8);
+        assert!(
+            !targets
+                .iter()
+                .any(|t| t.client == ReviewBaseClientRef::ExpressionTask("argon_expression".into())),
+            "disabled argon_expression must not be prewarmed"
+        );
         let full_targets: Vec<_> = targets
             .iter()
             .filter(|t| t.context.prefix_scope == PrefixScope::Shared("review_full".into()))
@@ -504,7 +510,17 @@ mod tests {
             .expect("repetition prewarm target");
         assert_eq!(rep.context.prefix_scope, PrefixScope::Private);
         assert_eq!(rep.context.required_from_entry_id.as_deref(), Some("t1"));
-        let expr = targets
+        let mut enabled_review = checked.into_unchecked();
+        let mut expr_task = enabled_review.expression_tasks.remove(0).into_unchecked();
+        expr_task.enabled = true;
+        enabled_review
+            .expression_tasks
+            .insert(0, expr_task.check().unwrap());
+        let enabled_review = enabled_review.check().unwrap();
+        let enabled_targets =
+            review_base_prewarm_targets(&enabled_review, &context(), "req-1").unwrap();
+        assert_eq!(enabled_targets.len(), 9);
+        let expr = enabled_targets
             .iter()
             .find(|t| t.client == ReviewBaseClientRef::ExpressionTask("argon_expression".into()))
             .expect("argon_expression prewarm target");
@@ -518,7 +534,7 @@ mod tests {
             }),
             "argon_expression prewarm must preserve scene = false isolation"
         );
-        for target in &targets {
+        for target in &enabled_targets {
             assert_eq!(
                 target.context.kind,
                 nekos_inference::ContextKind::Snapshot {

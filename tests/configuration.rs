@@ -2251,6 +2251,7 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
         // Expression task (argon_expression on codex-app-server)
         let mut cfg = base.clone();
         let mut task = cfg.review.expression_tasks.remove(0).into_unchecked();
+        task.enabled = true;
         task.history = HistoryPolicy::Compact {
             compaction_limit: bad_limit,
             retain_turns: 5,

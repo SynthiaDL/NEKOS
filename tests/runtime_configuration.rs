@@ -178,7 +178,13 @@ async fn custom_assembly_requires_exact_audit_bindings() {
 async fn enabled_recognition_capabilities_require_clients_at_custom_assembly() {
     let runtime_fixture = common::RuntimeFixture::new();
     let (_directory, storage) = storage().await;
-    let config = settings(&runtime_fixture);
+    let mut config = settings(&runtime_fixture);
+    let mut task = config.review.expression_tasks.remove(0).into_unchecked();
+    task.enabled = true;
+    config
+        .review
+        .expression_tasks
+        .insert(0, task.check().unwrap());
     assert!(config.review.expression_tasks[0].enabled);
     for capability in ["argon_expression", "repetition"] {
         let mut bindings = clients(&config);
