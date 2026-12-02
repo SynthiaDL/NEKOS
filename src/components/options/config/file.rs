@@ -1,12 +1,14 @@
 //! File boundary and strict TOML decoding for `options.toml`.
 use super::{CheckedOptionsConfig, OptionsConfig};
 use crate::{
-    components::{context::HistorySelection, prompt::instructions},
+    components::{context::HistoryPolicy, prompt::instructions},
     config::{Error, Result, files},
 };
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+
+pub const OPTIONS_CONFIG_VERSION: u32 = 3;
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,7 +16,7 @@ pub struct OptionsConfigFile {
     version: u32,
     enabled: bool,
     option_count: usize,
-    history_window: HistorySelection,
+    history: HistoryPolicy,
     thinking_enabled: bool,
     protocol_repair_attempts: usize,
     instructions_files: Vec<PathBuf>,
@@ -23,9 +25,9 @@ pub struct OptionsConfigFile {
 impl OptionsConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 2 {
+        if file.version != OPTIONS_CONFIG_VERSION {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported options config version {}; only v2 is supported",
+                "unsupported options config version {}; only v{OPTIONS_CONFIG_VERSION} is supported",
                 file.version
             )));
         }
@@ -42,7 +44,7 @@ impl OptionsConfigFile {
         OptionsConfig::new(super::OptionsConfigData {
             enabled: self.enabled,
             option_count: self.option_count,
-            history_window: self.history_window,
+            history: self.history,
             thinking_enabled: self.thinking_enabled,
             protocol_repair_attempts: self.protocol_repair_attempts,
             instructions,

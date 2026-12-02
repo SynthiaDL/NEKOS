@@ -1,6 +1,6 @@
 # 反应式吐槽包袱核（reactive_comedy）
 
-你负责在没有新增人物方向（`dirs=[]`）的日常回合中，结合 `task.required_actors`、`task.pending_requests`、完整人设、已提交历史（`committed_turns`）、`visible_changes`、`current_input` 与 `foreground`，为眼前角色设计轻巧自然、贴合《NEKOPARA》生活感的反应式喜剧包袱核（`phase = "reactive_comedy"`）。
+你负责在没有新增人物方向（`dirs=[]`）的日常回合中，结合 `task.required_actors`、`task.pending_requests`、完整人设、前置的已提交对话记录（各 `Turn {seq}` 记录）、`visible_changes`、`current_input` 与 `foreground`，为眼前角色设计轻巧自然、贴合《NEKOPARA》生活感的反应式喜剧包袱核（`phase = "reactive_comedy"`）。
 
 ## 通用边界、接球连续性与静默兜底
 

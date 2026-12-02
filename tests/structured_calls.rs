@@ -486,7 +486,7 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
                 );
                 assert_eq!(
                     captured["start"]["developerInstructions"],
-                    "Return only the structured result. No tools."
+                    "Return only the structured result. No tools.\n\nEarlier messages in this thread contain already-synced committed history entries; keep them as cumulative background history. Each new [NEKOS_REQUEST] message appends any newly committed history entries plus the current request payload. Earlier [NEKOS_REQUEST] payloads and earlier assistant replies in this thread are obsolete—only the fixed reference data, cumulative committed history entries, and the latest [NEKOS_REQUEST] payload are authoritative for this response."
                 );
             } else {
                 let args = captured["args"].as_array().unwrap();
@@ -677,13 +677,16 @@ async fn logical_http_execution_preserves_fields_and_leaves_schema_repair_to_com
         nekos_storage::Storage::open(dir.path().join("db")).await?,
     );
     let mut r = request();
-    r.input=json!({"scene":"FIXED SCENE","committed_turns":[{"turn":3,"narrative":"SELECTED ONLY"}],"question":"CURRENT INPUT"}).to_string().into();
-    r.logical_context = Some(nekos_inference::LogicalContext::json_snapshot(
-        &r.input,
-        None,
-        &["scene"],
-        &["committed_turns"],
-    )?);
+    r.input = json!({"question":"CURRENT INPUT"}).to_string().into();
+    let mut logical = nekos_inference::LogicalContext::snapshot(r.input.clone(), None);
+    logical.fixed = vec![nekos_inference::types::ModelContent::user_text(
+        "## scene\n\nFIXED SCENE",
+    )];
+    logical.history = vec![nekos_inference::HistoryEntry::user_text(
+        "turn-3",
+        "### Turn 3 | 时间：2026-09-03T12:00:00Z\n\n用户：\n\n场景：\nSELECTED ONLY",
+    )];
+    r.logical_context = Some(logical);
     let output = client.complete(r.clone()).await?;
     assert!(
         r.decode::<Value, _>(output).is_err(),
@@ -692,8 +695,7 @@ async fn logical_http_execution_preserves_fields_and_leaves_schema_repair_to_com
     let body = captured.join().unwrap().to_string();
     assert!(body.contains("## scene"));
     assert!(body.contains("FIXED SCENE"));
-    assert!(body.contains("## committed_turns"));
-    assert!(body.contains("### turn: 3"));
+    assert!(body.contains("### Turn 3"));
     assert!(body.contains("SELECTED ONLY"));
     assert!(body.contains("CURRENT INPUT"));
     assert!(!body.contains("FIXED REQUEST FIELDS"));

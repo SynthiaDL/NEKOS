@@ -92,7 +92,7 @@ impl nekos_inference::PrewarmRecorder for PrewarmTrace {
                     usage,
                     metrics,
                 );
-                row.ephemeral_base_key = base_key.cloned();
+                row.prefix_cache_key = row.prefix_cache_key.or_else(|| base_key.cloned());
                 row
             };
             let diagnostic = |index, name: &str, payload: serde_json::Value| {
@@ -190,7 +190,9 @@ fn generation_stage(
         cli_version: metrics.cli_version,
         instructions_bytes: metrics.instructions_bytes,
         session_reused: metrics.session_reused,
-        ephemeral_base_key: None,
+        cache_strategy: metrics.cache_strategy,
+        prefix_cache_key: metrics.prefix_cache_key,
+        compacted: metrics.compacted,
         physical_input_tokens: metrics.physical_input_tokens,
         context_window: metrics.context_window,
     }
@@ -421,6 +423,8 @@ impl<'a> AttemptTrace<'a> {
         tracing::debug!(attempt_id, stage_index = *stage_index, stage, backend, model, usage = ?row.usage, duration_ms = row.duration_ms,
             request_attempts = row.request_attempts, retry_wait_ms = row.retry_wait_ms,
             cli_version = row.cli_version.as_deref(), instructions_bytes = row.instructions_bytes, session_reused = row.session_reused,
+            cache_strategy = row.cache_strategy.map(nekos_contracts::backend::CacheStrategyKind::as_str),
+            prefix_cache_key = row.prefix_cache_key.as_deref(), compacted = row.compacted,
             physical_input_tokens = row.physical_input_tokens, context_window = row.context_window, "recording generation stage");
         self.storage.record_stage(row).await?;
         *stage_index += 1;
@@ -469,6 +473,9 @@ mod tests {
                 cli_version: Some("2.1.303".into()),
                 instructions_bytes: Some(512),
                 session_reused: Some(true),
+                cache_strategy: Some(nekos_contracts::backend::CacheStrategyKind::SingleSessionOnly),
+                prefix_cache_key: None,
+                compacted: Some(false),
                 physical_input_tokens: Some(10),
                 context_window: Some(450_000),
                 context_warning: None,
@@ -505,15 +512,18 @@ mod tests {
             backend_identity: "id".into(),
             handle: None,
             state: ConversationState::InFlight,
+            anchor_entry_id: None,
+            synced_entry_ids: vec![],
             history_count: 0,
             history_digest: String::new(),
             calls: 0,
-            seed_chars: 10,
-            cold_input_tokens: 0,
+            compaction_generation: 0,
             last_input_tokens: None,
-            growth_tokens: 0,
+            last_used_at: None,
         };
         let mut output = model_output();
+        output.metrics.cache_strategy =
+            Some(nekos_contracts::backend::CacheStrategyKind::ExplicitCrossSession);
         output.input = Some("delta".into());
         super::PrewarmTrace(storage.clone())
             .record(
@@ -537,7 +547,12 @@ mod tests {
         assert_eq!(stages.len(), 1);
         assert_eq!(stages[0].usage, output.usage);
         assert_eq!(stages[0].input, output.input);
-        assert_eq!(stages[0].ephemeral_base_key.as_ref(), Some(&base.key));
+        assert_eq!(
+            stages[0].cache_strategy,
+            Some(nekos_contracts::backend::CacheStrategyKind::ExplicitCrossSession)
+        );
+        assert_eq!(stages[0].prefix_cache_key.as_ref(), Some(&base.key));
+        assert_eq!(stages[0].compacted, Some(false));
         assert_eq!(stages[0].cli_version, output.metrics.cli_version);
 
         let mut base = base;
@@ -554,7 +569,7 @@ mod tests {
             .await
             .unwrap();
         let stages = storage.stages("warning").await.unwrap();
-        assert_eq!(stages[0].ephemeral_base_key, None);
+        assert_eq!(stages[0].prefix_cache_key, None);
         assert_eq!(stages[1].stage, "context_warning");
         assert_eq!(stages[1].usage, Usage::ZERO);
         base.invocation_id = "blocked".into();
@@ -801,6 +816,11 @@ mod tests {
                         cli_version: Some("0.171.0".into()),
                         instructions_bytes: Some(1024),
                         session_reused: Some(true),
+                        cache_strategy: Some(
+                            nekos_contracts::backend::CacheStrategyKind::ExplicitCrossSession,
+                        ),
+                        prefix_cache_key: None,
+                        compacted: Some(false),
                         physical_input_tokens: Some(410_000),
                         context_window: Some(450_000),
                         context_warning: None,

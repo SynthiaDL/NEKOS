@@ -30,7 +30,7 @@ pub struct DesignerTaskSettings<'a> {
 }
 
 impl DesignerPhase {
-    pub fn settings<'a>(self, config: &'a CreativePlanningConfig) -> DesignerTaskSettings<'a> {
+    pub fn settings(self, config: &CreativePlanningConfig) -> DesignerTaskSettings<'_> {
         match self {
             Self::Comedy => DesignerTaskSettings {
                 candidate_count: config.comedy.candidate_count,

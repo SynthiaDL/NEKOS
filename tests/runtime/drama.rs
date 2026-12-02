@@ -235,7 +235,19 @@ impl nekos_inference::types::StructuredClient for CouplingClient {
                 let input: serde_json::Value = serde_json::from_str(&request.input.text())?;
                 assert!(input.get("current_input").is_some());
                 assert!(input.get("drama").is_none());
-                assert!(input["committed_turns"].as_array().unwrap().len() <= 8);
+                assert!(input.get("committed_turns").is_none());
+                let logical = request
+                    .logical_context
+                    .as_ref()
+                    .expect("coupling request binds logical context");
+                assert!(!logical.fixed.is_empty());
+                assert!(matches!(
+                    logical.compaction,
+                    nekos_inference::CompactionPolicy::Compact {
+                        retain_turns: 8,
+                        ..
+                    }
+                ));
                 return Ok(output(serde_json::json!({
                     "current_step":"协调共同操作", "strong_coupling":self.strong.load(std::sync::atomic::Ordering::SeqCst)
                 })));

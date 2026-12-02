@@ -1,4 +1,4 @@
-version = 13
+version = 14
 
 [planner]
 enabled = true
@@ -17,20 +17,38 @@ wish_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/wish
 input_constraints = ["prompts/planning/input-constraints.md"]
 
 [planner.background]
-history_window = "full"
-ephemeral_base_scope = "background_full"
+history = "full"
+prefix_scope = "background_full"
 
-[planner.input_windows]
-persona = 8
-interaction = 0
-events = 0
-characterizations = 8
-relationships = 8
-coupling = 8
-reactive_gate = 4
-environment_gate = 8
-wish_gate = 6
-input_constraints = 4
+[planner.persona]
+history = { compaction_limit = 55000, retain_turns = 8 }
+metric_window = 8
+
+[planner.relationships]
+history = { compaction_limit = 60000, retain_turns = 8 }
+opportunity_window = 8
+
+[planner.characterizations]
+history = { compaction_limit = 65000, retain_turns = 8 }
+metric_window = 8
+
+[planner.interaction]
+history = { compaction_limit = 55000, retain_turns = 4 }
+
+[planner.events]
+history = { compaction_limit = 70000, retain_turns = 4 }
+
+[planner.reactive_gate]
+history = { compaction_limit = 40000, retain_turns = 4 }
+
+[planner.environment_gate]
+history = { compaction_limit = 40000, retain_turns = 8 }
+
+[planner.wish_gate]
+history = { compaction_limit = 45000, retain_turns = 6 }
+
+[planner.input_constraints]
+history = { compaction_limit = 22000, retain_turns = 4 }
 
 [drama_designer]
 enabled = true
@@ -57,6 +75,7 @@ core_share = 0.25
 
 [drama_designer.intervention.activity_coupling]
 enabled = true
+history = { compaction_limit = 12000, retain_turns = 8 }
 strong_coupling_allowed_facets = ["chocola_2", "vanilla_humor", "vanilla_preference", "azuki_1", "maple_2"]
 instructions_files = ["prompts/planning/activity-coupling.md"]
 
@@ -92,32 +111,32 @@ probability = 0.25
 
 [drama_designer.event_designer.comedy]
 candidate_count = 3
-history_window = 8
+history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy.md"]
 
 [drama_designer.event_designer.setups]
 candidate_count = 5
 max_active_hooks = 30
-history_window = 8
+history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/setups.md"]
 
 [drama_designer.event_designer.payoff]
 candidate_count = 5
-history_window = 8
+history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
 empty_backoff_turns = 3
 ordinary_priority_pressure = 6.0
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/payoff.md"]
 
 [drama_designer.event_designer.comedy_review]
-history_window = 8
+history = { compaction_limit = 60000, retain_turns = 8 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-review.md"]
 
 [drama_designer.event_designer.comedy_revision]
-history_window = 8
+history = { compaction_limit = 60000, retain_turns = 8 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-revision.md"]
 
@@ -125,7 +144,7 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plan
 enabled = true
 probability = 1.0
 candidate_count = 1
-history_window = 8
+history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/reactive-comedy.md"]
 
@@ -133,7 +152,7 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plan
 enabled = true
 soft_beats = 3
 hard_max_beats = 5
-history_window = 8
+history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-escalation.md"]
 
@@ -148,7 +167,7 @@ probability_divisor = 16.0
 cooldown_turns = 2
 dedup_window = 8
 candidate_count = 4
-history_window = 8
+history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/environment-design.md"]
 
@@ -165,7 +184,7 @@ turn_pressure = 1.0
 minute_cap = 30.0
 minutes_per_pressure = 10.0
 probability_divisor = 12.0
-history_window = 20
+history = { compaction_limit = 75000, retain_turns = 20 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/wish-generation.md"]
 

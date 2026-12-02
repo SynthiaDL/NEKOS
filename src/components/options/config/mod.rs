@@ -1,8 +1,9 @@
 //! Advisory options prompt and generation policies.
 pub mod file;
+pub use file::OPTIONS_CONFIG_VERSION;
 
 use crate::{
-    components::context::HistorySelection,
+    components::context::HistoryPolicy,
     config::{Error, Result},
 };
 
@@ -12,7 +13,7 @@ use nekos_contracts::state::Unchecked;
 pub struct OptionsConfigData {
     pub enabled: bool,
     pub option_count: usize,
-    pub history_window: HistorySelection,
+    pub history: HistoryPolicy,
     pub thinking_enabled: bool,
     pub protocol_repair_attempts: usize,
     pub instructions: String,
@@ -54,9 +55,10 @@ impl OptionsConfig {
                 "options.option_count must be in 1..=8".into(),
             ));
         }
-        if !self.data.history_window.is_valid() {
+        if !self.data.history.is_valid() {
             return Err(Error::InvalidConfiguration(
-                "options.history_window must be \"full\" or in 1..=1000".into(),
+                "options.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }"
+                    .into(),
             ));
         }
         if self.data.protocol_repair_attempts > 3 {
@@ -131,7 +133,7 @@ mod tests {
             .unwrap();
         assert!(checked.enabled);
         assert_eq!(checked.option_count, 3);
-        assert_eq!(checked.history_window, HistorySelection::Full);
+        assert_eq!(checked.history, HistoryPolicy::Full);
         assert!(checked.thinking_enabled);
         assert_eq!(checked.protocol_repair_attempts, 1);
         assert!(checked.instructions.contains("{{PLAYER_CHARACTER}}"));
@@ -157,7 +159,7 @@ mod tests {
         assert!(err.to_string().contains("recent_events"));
 
         let wrong_version =
-            include_str!("../../../../options.toml").replace("version = 2", "version = 1");
+            include_str!("../../../../options.toml").replace("version = 3", "version = 2");
         let err = file::OptionsConfigFile::parse(&wrong_version)
             .err()
             .unwrap();
@@ -165,6 +167,10 @@ mod tests {
             err.to_string()
                 .contains("unsupported options config version")
         );
+
+        let with_legacy_history_window = include_str!("../../../../options.toml")
+            .replace("history = \"full\"", "history_window = \"full\"");
+        assert!(file::OptionsConfigFile::parse(&with_legacy_history_window).is_err());
 
         let missing_enabled =
             include_str!("../../../../options.toml").replace("enabled = true\n", "");
@@ -195,9 +201,37 @@ mod tests {
             assert_eq!(raw.check().unwrap().protocol_repair_attempts, good_repair);
         }
 
-        let mut bad_history = valid_config();
-        bad_history.history_window = HistorySelection::Recent { turns: 0 };
-        assert!(bad_history.check().is_err());
+        for bad_policy in [
+            HistoryPolicy::Compact {
+                compaction_limit: 512,
+                retain_turns: 4,
+            },
+            HistoryPolicy::Compact {
+                compaction_limit: 60000,
+                retain_turns: 0,
+            },
+            HistoryPolicy::Compact {
+                compaction_limit: 60000,
+                retain_turns: 1001,
+            },
+        ] {
+            let mut bad_history = valid_config();
+            bad_history.history = bad_policy;
+            assert!(bad_history.check().is_err(), "history={bad_policy:?}");
+        }
+
+        let mut compact_history = valid_config();
+        compact_history.history = HistoryPolicy::Compact {
+            compaction_limit: 60000,
+            retain_turns: 8,
+        };
+        assert_eq!(
+            compact_history.check().unwrap().history,
+            HistoryPolicy::Compact {
+                compaction_limit: 60000,
+                retain_turns: 8,
+            }
+        );
 
         let mut empty_instructions = valid_config();
         empty_instructions.instructions = " \t\n".into();

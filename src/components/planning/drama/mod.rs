@@ -60,6 +60,9 @@ impl InterventionConfig {
         if d.appearance_window == 0 || d.appearance_window > 1000 || d.appearance_penalty > 1000 {
             return Err(invalid("invalid diversity configuration"));
         }
+        if !self.activity_coupling.history.is_valid() {
+            return Err(invalid("invalid activity coupling history policy"));
+        }
         if self.max_direction_actors == 0 {
             return Err(invalid("invalid intervention configuration"));
         }
@@ -79,6 +82,7 @@ impl InterventionConfig {
 #[serde(deny_unknown_fields)]
 pub struct ActivityCouplingConfig {
     pub enabled: bool,
+    pub history: crate::components::context::HistoryPolicy,
     pub instructions: String,
     pub strong_coupling_allowed_facets: Vec<String>,
 }
@@ -1141,18 +1145,23 @@ mod tests {
 
     fn fixture_creative_config()
     -> crate::components::planning::drama::events::CreativePlanningConfig {
+        use crate::components::context::HistoryPolicy;
         use crate::components::planning::drama::events::{
             ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
             EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig, SetupsConfig,
         };
+        let history = HistoryPolicy::Compact {
+            compaction_limit: 65000,
+            retain_turns: 8,
+        };
         let step = ComedyStepConfig {
-            history_window: 8,
+            history,
             timeout_seconds: 180,
             instructions: "fixture step instructions".into(),
         };
         let task = CreativeTaskConfig {
             candidate_count: 5,
-            history_window: 8,
+            history,
             timeout_seconds: 180,
             instructions: "fixture creative instructions".into(),
         };
@@ -1166,13 +1175,13 @@ mod tests {
             setups: SetupsConfig {
                 candidate_count: 5,
                 max_active_hooks: 30,
-                history_window: 8,
+                history,
                 timeout_seconds: 180,
                 instructions: "fixture setups instructions".into(),
             },
             payoff: PayoffConfig {
                 candidate_count: 5,
-                history_window: 8,
+                history,
                 timeout_seconds: 180,
                 empty_backoff_turns: 3,
                 ordinary_priority_pressure: 6.0,
@@ -1184,7 +1193,7 @@ mod tests {
                 enabled: false,
                 probability: 1.0,
                 candidate_count: 3,
-                history_window: 8,
+                history,
                 timeout_seconds: 180,
                 instructions: "reactive fixture".into(),
             },
@@ -1192,7 +1201,7 @@ mod tests {
                 enabled: false,
                 soft_beats: 3,
                 hard_max_beats: 5,
-                history_window: 8,
+                history,
                 timeout_seconds: 180,
                 instructions: "escalation fixture".into(),
             },
@@ -1207,7 +1216,7 @@ mod tests {
                 cooldown_turns: 2,
                 dedup_window: 8,
                 candidate_count: 4,
-                history_window: 8,
+                history,
                 timeout_seconds: 180,
                 instructions: "environment fixture".into(),
             },
@@ -1224,7 +1233,7 @@ mod tests {
                 minute_cap: 30.0,
                 minutes_per_pressure: 10.0,
                 probability_divisor: 16.0,
-                history_window: 8,
+                history,
                 timeout_seconds: 180,
                 instructions: "wish fixture".into(),
                 partner_selection: super::WishPartnerSelectionConfig::Uniform {
@@ -1248,6 +1257,10 @@ mod tests {
                 counterpart_selection: CounterpartSelectionConfig::Uniform {},
                 activity_coupling: ActivityCouplingConfig {
                     enabled: false,
+                    history: crate::components::context::HistoryPolicy::Compact {
+                        compaction_limit: 22000,
+                        retain_turns: 8,
+                    },
                     instructions: "fixture coupling instructions".into(),
                     strong_coupling_allowed_facets: vec![],
                 },

@@ -42,8 +42,13 @@ mod tests {
         let database = directory.path().join("not-created/game.sqlite3");
         let mut file: toml::Value = toml::from_str(include_str!("../../runtime.toml")).unwrap();
         file["database"] = database.to_str().unwrap().into();
-        // Binding validation succeeds, but the transport rejects this ratio.
-        file["llm_backends"]["codex_app_server"]["cache_read_ratio"] = 1.0.into();
+        // Binding validation succeeds, but transport preparation rejects a missing binary.
+        file["llm_backends"]["codex_app_server"]["bin"] = directory
+            .path()
+            .join("missing-codex")
+            .to_str()
+            .unwrap()
+            .into();
         let config = runtime_fixture
             .parse(&toml::to_string(&file).unwrap())
             .unwrap()
@@ -52,7 +57,7 @@ mod tests {
         let error = super::run(config, std::path::Path::new("runtime.toml"))
             .await
             .unwrap_err();
-        assert!(format!("{error:#}").contains("cache read ratio"));
+        assert!(format!("{error:#}").contains("CLI binary is not a file"));
         assert!(!database.parent().unwrap().exists());
     }
 }

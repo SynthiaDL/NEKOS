@@ -1,5 +1,5 @@
 //! Disposable world planning session, boundary identity and post-draw finalization.
-use super::{PlanningTask, Result, WorldPlanningUpdate, invalid};
+use super::{Result, WorldPlanningUpdate, invalid};
 use crate::components::context::StoryContext;
 use crate::components::error::Error as ComponentError;
 use crate::components::planning::identity::PlanningBoundaryId;
@@ -35,7 +35,10 @@ pub struct WorldPlanningSession<'cfg> {
     pub(super) boundary: PlanningBoundaryId,
     pub(super) characters: Vec<String>,
     pub(super) background: crate::components::planning::config::BackgroundContextConfig,
-    pub(super) input_windows: std::collections::BTreeMap<PlanningTask, usize>,
+    pub(super) histories: crate::components::planning::config::PlannerHistoryConfig,
+    pub(super) persona_metric_window: usize,
+    pub(super) relationships_opportunity_window: usize,
+    pub(super) characterizations_metric_window: usize,
     pub(super) instructions: crate::components::planning::config::PlanningInstructions,
     pub(super) config: Option<
         &'cfg crate::components::planning::drama::DramaConfig<
@@ -92,7 +95,10 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             boundary: PlanningBoundaryId::new(),
             characters: planning.characters.clone(),
             background: planning.background.clone(),
-            input_windows: planning.input_windows.clone(),
+            histories: planning.histories.clone(),
+            persona_metric_window: planning.persona_metric_window,
+            relationships_opportunity_window: planning.relationships_opportunity_window,
+            characterizations_metric_window: planning.characterizations_metric_window,
             instructions: planning
                 .instructions
                 .iter()
@@ -215,8 +221,11 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         &self.input
     }
 
-    pub(super) fn input_window(&self, task: PlanningTask) -> usize {
-        self.input_windows[&task]
+    pub(super) fn recent_turns_window(&self, window: usize) -> Vec<u64> {
+        crate::components::context::recent_slice(&self.context.transcript, window)
+            .iter()
+            .map(|t| t.turn.turn_sequence)
+            .collect()
     }
 
     pub(super) fn drama_enabled(&self) -> bool {

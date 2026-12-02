@@ -5,14 +5,18 @@ mod planning_client;
 pub use planning_client::TestPlanningClient;
 
 use nekos::components::planning::PlanningTask;
-use nekos_inference::{ContextKind, LogicalContext, types::ModelContent};
+use nekos_inference::{ContextKind, HistoryEntry, LogicalContext, types::ModelContent};
 use strum::VariantArray;
 
 #[allow(dead_code)]
 pub fn history_context(history: &[ModelContent], input: &str) -> LogicalContext {
     LogicalContext {
         kind: ContextKind::History,
-        history: history.to_vec(),
+        history: history
+            .iter()
+            .enumerate()
+            .map(|(index, message)| HistoryEntry::new(format!("h-{index}"), vec![message.clone()]))
+            .collect(),
         ..LogicalContext::snapshot(input.into(), None)
     }
 }

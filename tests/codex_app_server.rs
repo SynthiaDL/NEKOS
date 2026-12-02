@@ -80,7 +80,8 @@ mod lifecycle {
             ),
             store.clone(),
         );
-        let ctx = super::context(&session.id, "audit", "audit").with_base_scope("shared");
+        let ctx = super::context(&session.id, "audit", "audit")
+            .with_prefix_scope(nekos_inference::PrefixScope::Shared("shared".into()));
         rt.execute(request(), &ctx).await.unwrap();
         let mut base = store
             .backend_conversations_for_session(&session.id)
@@ -282,12 +283,17 @@ mod lifecycle {
 
 fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::LogicalContext {
     use nekos_inference::{
-        Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent,
+        Authority, CompactionPolicy, ContextKind, HistoryEntry, InputBinding, LogicalContext,
+        PrefixScope, SnapshotIsolation, types::ModelContent,
     };
     LogicalContext {
         input_binding: InputBinding::Whole,
-        kind: ContextKind::Snapshot,
-        base_scope: None,
+        kind: ContextKind::Snapshot {
+            isolation: SnapshotIsolation::Linear,
+        },
+        prefix_scope: PrefixScope::Private,
+        compaction: CompactionPolicy::Full,
+        required_from_entry_id: None,
         authority: Some(Authority {
             session_id: session.into(),
             attempt_id: Some(attempt.into()),
@@ -298,7 +304,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::Logical
             committed_turn_ids: vec!["recent-turn".into()],
         }),
         fixed: vec![ModelContent::user_text("prefix")],
-        history: vec![ModelContent::user_text("history")],
+        history: vec![HistoryEntry::user_text("recent-turn", "history")],
         input: "".into(),
     }
 }
@@ -361,11 +367,12 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
             serde_json::from_str(&std::fs::read_to_string(capture.join("request.json")).unwrap())
                 .unwrap();
         let request = value.to_string();
+        let turn_input = value["turn"]["input"][0]["text"].as_str().unwrap();
         if index == 0 {
-            assert!(!request.contains("[NEKOS_REQUEST"));
+            assert!(!turn_input.contains("[NEKOS_REQUEST"));
         } else {
-            assert!(request.contains(
-                "[NEKOS_REQUEST rev=0 turns=1]\\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\\n"
+            assert!(turn_input.contains(
+                "[NEKOS_REQUEST rev=0 turns=1]\nKeep the cumulative committed history entries from earlier turns; ignore earlier request payloads and earlier replies in this thread.\n"
             ));
         }
         for forbidden in [
@@ -473,7 +480,7 @@ async fn snapshot_fixed_reference_uses_developer_instructions_and_rebuilds_on_ch
     // Call 1: cold Snapshot puts fixed in developerInstructions (clean unescaped text) and omits it from turn input.
     let mut logical = context(&session.id, "fixed-1", "options");
     logical.fixed = vec![ModelContent::user_text("固定场景：咖啡馆")];
-    logical.history = vec![ModelContent::user_text("最近记录")];
+    logical.history = vec![nekos_inference::HistoryEntry::user_text("h-1", "最近记录")];
     logical.input = "当前请求1".into();
     let out_1 = client
         .complete(StructuredRequest {
@@ -488,16 +495,17 @@ async fn snapshot_fixed_reference_uses_developer_instructions_and_rebuilds_on_ch
         .unwrap();
     assert_eq!(out_1.metrics.session_reused, Some(false));
     let ev_1 = read_capture(&captures[0]);
-    assert_eq!(
-        ev_1["start"]["developerInstructions"].as_str().unwrap(),
-        "Return only the structured result. No tools.\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n固定场景：咖啡馆"
-    );
+    let dev_1 = ev_1["start"]["developerInstructions"].as_str().unwrap();
+    assert!(dev_1.starts_with("Return only the structured result. No tools."));
+    assert!(dev_1.ends_with(
+        "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n固定场景：咖啡馆"
+    ));
     assert_eq!(
         ev_1["turn"]["input"][0]["text"].as_str().unwrap(),
         "最近记录\n\n当前请求1"
     );
 
-    // Call 2: reused Snapshot keeps the same thread and omits fixed from turn input.
+    // Call 2: reused Snapshot keeps the same thread, omits fixed, and does not resend already-synced history.
     logical.authority.as_mut().unwrap().request_id = "fixed-2".into();
     logical.input = "当前请求2".into();
     let out_2 = client
@@ -516,7 +524,7 @@ async fn snapshot_fixed_reference_uses_developer_instructions_and_rebuilds_on_ch
     assert_eq!(ev_1["turn"]["threadId"], ev_2["turn"]["threadId"]);
     assert_eq!(
         ev_2["turn"]["input"][0]["text"].as_str().unwrap(),
-        "最近记录\n\n[NEKOS_REQUEST rev=0 turns=1]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n当前请求2"
+        "[NEKOS_REQUEST rev=0 turns=1]\nKeep the cumulative committed history entries from earlier turns; ignore earlier request payloads and earlier replies in this thread.\n当前请求2"
     );
 
     // Call 3: changed fixed starts a fresh thread with updated developerInstructions.
@@ -537,10 +545,10 @@ async fn snapshot_fixed_reference_uses_developer_instructions_and_rebuilds_on_ch
     assert_eq!(out_3.metrics.session_reused, Some(false));
     let ev_3 = read_capture(&captures[2]);
     assert_ne!(ev_1["turn"]["threadId"], ev_3["turn"]["threadId"]);
-    assert_eq!(
-        ev_3["start"]["developerInstructions"].as_str().unwrap(),
-        "Return only the structured result. No tools.\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n固定场景：公园"
-    );
+    let dev_3 = ev_3["start"]["developerInstructions"].as_str().unwrap();
+    assert!(dev_3.ends_with(
+        "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n固定场景：公园"
+    ));
     assert_eq!(
         ev_3["turn"]["input"][0]["text"].as_str().unwrap(),
         "最近记录\n\n当前请求3"
@@ -564,10 +572,9 @@ async fn snapshot_fixed_reference_uses_developer_instructions_and_rebuilds_on_ch
     assert_eq!(out_4.metrics.session_reused, Some(false));
     let ev_4 = read_capture(&captures[3]);
     assert_ne!(ev_3["turn"]["threadId"], ev_4["turn"]["threadId"]);
-    assert_eq!(
-        ev_4["start"]["developerInstructions"].as_str().unwrap(),
-        "Return only the structured result. No tools."
-    );
+    let dev_4 = ev_4["start"]["developerInstructions"].as_str().unwrap();
+    assert!(dev_4.starts_with("Return only the structured result. No tools."));
+    assert!(!dev_4.contains("## Component fixed reference data"));
     assert_eq!(
         ev_4["turn"]["input"][0]["text"].as_str().unwrap(),
         "最近记录\n\n当前请求4"
@@ -615,9 +622,10 @@ async fn ephemeral_base_keeps_fixed_in_shared_base_thread_not_developer_instruct
     )
     .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
     .unwrap();
-    let mut logical = context(&session.id, "audit-1", "audit:char").with_base_scope("review");
+    let mut logical = context(&session.id, "audit-1", "audit:char")
+        .with_prefix_scope(nekos_inference::PrefixScope::Shared("review".into()));
     logical.fixed = vec![ModelContent::user_text("固定场景：咖啡馆")];
-    logical.history = vec![ModelContent::user_text("最近记录")];
+    logical.history = vec![nekos_inference::HistoryEntry::user_text("h-1", "最近记录")];
     logical.input = "候选评审".into();
     client
         .complete(StructuredRequest {

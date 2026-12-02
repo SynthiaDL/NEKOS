@@ -95,7 +95,7 @@ async fn run_attempt(
     let mut pending: FuturesUnordered<_> = prompts
         .audits
         .iter()
-        .filter(|a| a.history == nekos::components::context::HistorySelection::Full)
+        .filter(|a| a.history == nekos::components::context::HistoryPolicy::Full)
         .map(|audit| {
             let request = nekos::components::review::requests::audit_request(
                 audit,
@@ -173,7 +173,7 @@ async fn run_all(
             .or_default()
             .push((name, fixture));
     }
-    let results: Vec<nekos::Result<()>> = futures::stream::iter(sessions.into_iter())
+    let results: Vec<nekos::Result<()>> = futures::stream::iter(sessions)
         .map(|(id, attempts)| async move {
             let lanes = client
                 .runtime()

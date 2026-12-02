@@ -16,7 +16,7 @@
 - **会话与分支**：`:session list|new|load`、`:scene list|load`、`:player`、`:fork`、`:export`、`:quit`
 - **推进与重试**：普通台词、`:continue`、`:retry`（仅当 `Boundary` 未变时重试上次失败或取消的正文/`:options` 请求）
 - **按需建议选项**：`:options [hint...]`、`:choose [--edit|-e] <N>`（纯数字输入始终作为普通台词，不隐式触发选选项）
-- **自省与调试**：`:debug state|context|config|lanes|options|planning|drama|history|attempts|attempt`（默认高信噪比中文摘要，按需支持子视图或 `json`；交互预热记录在 `--kind prewarm`）。`:debug config` 展示脱敏后端环境与生效的模型上下文策略；`:debug lanes` 标出所选会话的提交与上下文修订，仅显示属于该边界的物理会话及其最近一次有效输入占当前配置窗口的比例，尚无观测时显示未知；`:debug attempt` 展示各阶段单步上下文占用以及上下文告警/超限拦截诊断。
+- **自省与调试**：`:debug state|context|config|lanes|options|planning|drama|history|attempts|attempt`（默认高信噪比中文摘要，按需支持子视图或 `json`；交互预热记录在 `--kind prewarm`）。`:debug config` 展示脱敏后端环境、生效的后端缓存策略（`cache_strategy`）、模型上下文策略与各功能 `history`/`prefix_scope`；`:debug lanes` 标出所选会话的提交与上下文修订，仅显示属于该边界的物理会话及其最近一次有效输入占当前配置窗口的比例，尚无观测时显示未知；`:debug attempt` 展示各阶段单步上下文占用、`cache_strategy`/`prefix_cache_key`/`compacted` 元数据以及上下文告警/超限拦截诊断。
 
 核心交互契约：
 
@@ -28,7 +28,7 @@
 
 ## 后端环境与认证子命令契约
 
-- `nekos --config <path> backend inspect <backend>`：不打开剧情数据库，输出脱敏网络/隔离策略，并在受管环境内探测 CLI `--version` 与内置已验证范围的匹配状态（未实测显示“未验证”，含例外显示“部分隔离”）。
+- `nekos --config <path> backend inspect <backend>`：不打开剧情数据库，输出脱敏网络/隔离策略、生效的 `cache_strategy`，并在受管环境内探测 CLI `--version` 与内置已验证范围的匹配状态（未实测显示“未验证”，含例外显示“部分隔离”）。
 - `nekos --config <path> backend auth <backend> login|status|logout`：在受管环境执行上游认证（CLI 标识 `claude-code`、`codex-app-server`、`antigravity`，其中 `antigravity` 当前仅支持 `login`、不支持 `status`/`logout`；登录需交互终端；`shared-keyring` 下拒绝 `logout`）。认证变更会使已有客户端失效，完成后需重启 NEKOS；异常中断留下的 `authentication/pending` 状态契约见[模型后端](backends.md#认证生命周期可执行文件指纹与版本探测)。
 
 ## 交互代码四层边界

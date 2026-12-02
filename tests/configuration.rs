@@ -208,17 +208,17 @@ fn audit_ids_are_checked_at_both_configuration_boundaries() {
 }
 
 #[test]
-fn review_requires_v8_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
+fn review_requires_v9_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
     let source = include_str!("../review.toml");
-    for stale in [3, 4, 5, 6, 7] {
+    for stale in [3, 4, 5, 6, 7, 8] {
         let error = ReviewConfigFile::parse(&source.replacen(
-            "version = 8",
+            "version = 9",
             &format!("version = {stale}"),
             1,
         ))
         .err()
         .unwrap();
-        assert!(error.to_string().contains("only v8 is supported"));
+        assert!(error.to_string().contains("only v9 is supported"));
     }
     // v4 split every function into instructions and a separate question file.
     for table in ["verification", "revision_continuity", "repetition"] {
@@ -666,7 +666,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 
     assert!(
         runtime_fixture
-            .parse(&source.replacen("version = 14", "version = 13", 1))
+            .parse(&source.replacen("version = 15", "version = 14", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
@@ -782,12 +782,16 @@ fn function_prompts_are_loaded_without_heading_conventions() {
     let map = &p.planner.unwrap().instructions;
     assert!(map[&PlanningTask::Persona].contains("entirely independent"));
     assert!(!map[&PlanningTask::Interaction].contains("entirely independent"));
-    let without_history_window = source.replacen("history_window = 8\n", "", 1);
-    assert_ne!(without_history_window, source);
+    let without_history = source.replacen(
+        "history = { compaction_limit = 65000, retain_turns = 8 }\n",
+        "",
+        1,
+    );
+    assert_ne!(without_history, source);
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &without_history_window,
+            &without_history,
             Path::new("."),
             &runtime_fixture
         )
@@ -799,7 +803,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
     let source = include_str!("../planning.toml").replace("\r\n", "\n");
-    let obsolete_version = source.replacen("version = 13", "version = 12", 1);
+    let obsolete_version = source.replacen("version = 14", "version = 13", 1);
     assert_ne!(obsolete_version, source);
     assert!(
         crate::common::config_with_source(
@@ -1133,14 +1137,16 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
     let runtime_fixture = RuntimeFixture::new();
     use nekos::components::writing::config::file::WritingConfigFile;
     let writing_source = include_str!("../writing.toml");
-    assert!(
-        WritingConfigFile::parse(&writing_source.replacen("version = 3", "version = 2", 1))
+    for stale in [1, 2, 3] {
+        assert!(
+            WritingConfigFile::parse(&writing_source.replacen(
+                "version = 4",
+                &format!("version = {stale}"),
+                1,
+            ))
             .is_err()
-    );
-    assert!(
-        WritingConfigFile::parse(&writing_source.replacen("version = 3", "version = 1", 1))
-            .is_err()
-    );
+        );
+    }
     for (current, legacy) in [
         ("[draft]", "[writer]"),
         (
@@ -1207,7 +1213,7 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
 
 #[test]
 fn planning_windows_are_explicit_and_owned_by_planning() {
-    use nekos::components::context::{EphemeralBaseScope, HistorySelection};
+    use nekos::components::context::{HistoryPolicy, PrefixScope};
     use nekos::components::planning::config::file::PlanningConfigFile;
     let source = include_str!("../planning.toml");
     let (planning, drama) = PlanningConfigFile::parse(source)
@@ -1215,47 +1221,55 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
         .resolve(Path::new("."))
         .unwrap();
     let planning = planning.unwrap();
-    assert_eq!(planning.background.history_window, HistorySelection::Full);
+    assert_eq!(planning.background.history, HistoryPolicy::Full);
     assert_eq!(
-        planning.background.ephemeral_base_scope,
-        EphemeralBaseScope::Shared("background_full".into())
+        planning.background.prefix_scope,
+        PrefixScope::Shared("background_full".into())
     );
-    assert!(!planning.input_windows.contains_key(&PlanningTask::Background));
-    assert_eq!(planning.input_windows[&PlanningTask::Events], 0);
-    assert_eq!(planning.input_windows[&PlanningTask::Persona], 8);
+    assert_eq!(planning.persona_metric_window, 8);
+    assert_eq!(planning.relationships_opportunity_window, 8);
+    assert_eq!(planning.characterizations_metric_window, 8);
+    assert_eq!(
+        planning.histories.events,
+        HistoryPolicy::Compact {
+            compaction_limit: 70_000,
+            retain_turns: 4,
+        }
+    );
+    assert_eq!(
+        planning.histories.persona,
+        HistoryPolicy::Compact {
+            compaction_limit: 55_000,
+            retain_turns: 8,
+        }
+    );
     assert_eq!(drama.unwrap().event_designer().setups.max_active_hooks, 30);
 
-    // Missing [planner.background] is rejected.
-    let mut missing_bg: toml::Value = toml::from_str(source).unwrap();
-    missing_bg["planner"]
-        .as_table_mut()
-        .unwrap()
-        .remove("background");
-    assert!(PlanningConfigFile::parse(&toml::to_string(&missing_bg).unwrap()).is_err());
+    // Missing required per-task tables are rejected.
+    for section in ["background", "persona", "events", "input_constraints"] {
+        let mut missing: toml::Value = toml::from_str(source).unwrap();
+        missing["planner"].as_table_mut().unwrap().remove(section);
+        assert!(
+            PlanningConfigFile::parse(&toml::to_string(&missing).unwrap()).is_err(),
+            "missing [planner.{section}] must be rejected"
+        );
+    }
 
-    // Retired planner.input_windows.background is rejected.
-    let mut retired_bg: toml::Value = toml::from_str(source).unwrap();
-    retired_bg["planner"]["input_windows"]
-        .as_table_mut()
-        .unwrap()
-        .insert("background".into(), toml::Value::Integer(8));
-    let retired_err = PlanningConfigFile::parse(&toml::to_string(&retired_bg).unwrap())
-        .unwrap()
-        .planner(Path::new("."))
-        .unwrap_err();
-    assert!(
-        retired_err.to_string().contains("retired"),
-        "{retired_err}"
-    );
-
-    // Missing required task window is rejected.
-    let mut edited: toml::Value = toml::from_str(source).unwrap();
-    edited["planner"]["input_windows"]
-        .as_table_mut()
-        .unwrap()
-        .remove("events");
-    let missing = PlanningConfigFile::parse(&toml::to_string(&edited).unwrap()).unwrap();
-    assert!(missing.planner(Path::new(".")).is_err());
+    // Legacy [planner.input_windows] and [drama_designer.input_windows] are rejected.
+    for owner in ["planner", "drama_designer"] {
+        let mut legacy: toml::Value = toml::from_str(source).unwrap();
+        legacy[owner]
+            .as_table_mut()
+            .unwrap()
+            .insert(
+                "input_windows".into(),
+                toml::Value::Table(toml::Table::from_iter([("events".into(), 0.into())])),
+            );
+        assert!(
+            PlanningConfigFile::parse(&toml::to_string(&legacy).unwrap()).is_err(),
+            "legacy [{owner}.input_windows] must be rejected"
+        );
+    }
 
     // Invalid setups.max_active_hooks = 0 is rejected.
     let zero_hooks = source.replacen("max_active_hooks = 30", "max_active_hooks = 0", 1);
@@ -1264,9 +1278,6 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
             .and_then(|f| f.resolve_checked(Path::new(".")))
             .is_err()
     );
-
-    let old_owner = source.replace("[planner.input_windows]", "[drama_designer.input_windows]");
-    assert!(PlanningConfigFile::parse(&old_owner).is_err());
 }
 
 #[test]
@@ -1375,6 +1386,7 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
     for field in [
         "enabled",
         "actors",
+        "history",
         "instructions_files",
         "revision_guidance_file",
         "recent_window",
@@ -1785,9 +1797,6 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
                     .into();
                 table.insert("environment".into(), environment);
             }
-            if cli == "codex_app_server" {
-                table.insert("cache_read_ratio".into(), 0.8.into());
-            }
             let failure = runtime_fixture
                 .parse(&toml::to_string(&file).unwrap())
                 .unwrap()
@@ -1806,16 +1815,18 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
         }
     }
 
-    for ratio in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
+    // Unknown codex_app_server fields are rejected at parse time.
+    {
         let mut file = base.clone();
-        file["llm_backends"]["codex_app_server"]["cache_read_ratio"] = ratio.into();
+        file["llm_backends"]["codex_app_server"]
+            .as_table_mut()
+            .unwrap()
+            .insert("unexpected_setting".into(), 0.1.into());
         assert!(
             runtime_fixture
                 .parse(&toml::to_string(&file).unwrap())
-                .unwrap()
-                .resolve(Path::new("runtime.toml"), |_| None)
                 .is_err(),
-            "codex_app_server must reject cache_read_ratio={ratio}"
+            "codex_app_server must reject unknown fields"
         );
     }
 
@@ -1924,6 +1935,7 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
                 id: "test-ruleset".into(),
                 enabled: true,
                 writer_model: "writer".into(),
+                history: nekos::components::context::HistoryPolicy::Full,
                 instructions: "classify".into(),
                 context: nekos::components::expression_tasks::config::ContextConfig {
                     scene: false,
@@ -1993,14 +2005,14 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 14", "version = 13", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 15", "version = 14", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 13", "version = 12", 1);
+    let obsolete_planning = planning_source.replacen("version = 14", "version = 13", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -2111,14 +2123,14 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .contains_key(&PlanningTask::EnvironmentDesign)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 14", "version = 13", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 15", "version = 14", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 13", "version = 12", 1);
+    let obsolete_planning = planning_source.replacen("version = 14", "version = 13", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -2241,9 +2253,9 @@ fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs
         PlanningConfigFile::parse(source).and_then(|file| file.resolve_checked(Path::new(".")))
     };
     assert!(resolve(source).is_ok());
-    for version in [0, 7, 8, 9, 10, 11, 12] {
+    for version in [0, 7, 8, 9, 10, 11, 12, 13] {
         assert!(
-            resolve(&source.replacen("version = 13", &format!("version = {version}"), 1)).is_err()
+            resolve(&source.replacen("version = 14", &format!("version = {version}"), 1)).is_err()
         );
     }
     for (from, to) in [
@@ -2420,5 +2432,215 @@ fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_c
             diagnostic.contains("rotation_input_limit"),
             "diagnostic should reject rotation_input_limit: {diagnostic}"
         );
+    }
+}
+
+#[test]
+fn review_shared_prefix_scope_rejects_mismatched_history_policies() {
+    let source = include_str!("../review.toml");
+
+    // Mismatch between two audits sharing `prefix_scope = "review_full"`.
+    let mut mismatch_audits: toml::Value = toml::from_str(source).unwrap();
+    mismatch_audits["audits"][1]["history"] = toml::Value::Table(toml::Table::from_iter([
+        ("compaction_limit".into(), 45_000.into()),
+        ("retain_turns".into(), 5.into()),
+    ]));
+    let err = ReviewConfigFile::parse(&toml::to_string(&mismatch_audits).unwrap())
+        .unwrap()
+        .resolve(Path::new("."))
+        .expect_err("mismatched history policies on shared prefix_scope must be rejected");
+    let msg = err.to_string();
+    assert!(msg.contains("prefix_scope"), "{msg}");
+    assert!(msg.contains("review_full"), "{msg}");
+
+    // Mismatch between verification and revision_continuity sharing `prefix_scope = "review_full"`.
+    let mut mismatch_stage: toml::Value = toml::from_str(source).unwrap();
+    mismatch_stage["verification"]["history"] = toml::Value::Table(toml::Table::from_iter([
+        ("compaction_limit".into(), 50_000.into()),
+        ("retain_turns".into(), 8.into()),
+    ]));
+    let err = ReviewConfigFile::parse(&toml::to_string(&mismatch_stage).unwrap())
+        .unwrap()
+        .resolve(Path::new("."))
+        .expect_err("verification/audit mismatch on shared prefix_scope must be rejected");
+    assert!(err.to_string().contains("mismatched history policies"), "{err}");
+
+    // Unknown / legacy keys are rejected at parse time.
+    for (current, legacy) in [
+        ("prefix_scope = \"review_full\"", "legacy_scope = \"review_full\""),
+        ("history = \"full\"", "history_window = \"full\""),
+    ] {
+        assert!(
+            ReviewConfigFile::parse(&source.replacen(current, legacy, 1)).is_err(),
+            "legacy key {legacy} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn compact_history_rejects_retain_turns_below_logical_window() {
+    use nekos::components::planning::config::file::PlanningConfigFile;
+
+    let planning_source = include_str!("../planning.toml");
+    // 1. planner.persona (metric_window = 8 -> retain_turns = 7 rejected)
+    // 2. planner.relationships (opportunity_window = 8 -> retain_turns = 7 rejected)
+    // 3. planner.characterizations (metric_window = 8 -> retain_turns = 7 rejected)
+    for (section, label) in [
+        ("persona", "planner.persona.metric_window"),
+        ("relationships", "planner.relationships.opportunity_window"),
+        ("characterizations", "planner.characterizations.metric_window"),
+    ] {
+        let mut edited: toml::Value = toml::from_str(planning_source).unwrap();
+        edited["planner"][section]["history"]["retain_turns"] = 7.into();
+        let err = PlanningConfigFile::parse(&toml::to_string(&edited).unwrap())
+            .unwrap()
+            .resolve_checked(Path::new("."))
+            .err()
+            .unwrap_or_else(|| panic!("{section} must reject retain_turns < logical window"));
+        let msg = err.to_string();
+        assert!(msg.contains("retain_turns"), "{section}: {msg}");
+        assert!(msg.contains(label), "{section}: {msg}");
+    }
+
+    let review_source = include_str!("../review.toml");
+    // 4. repetition (replay_window = 16 -> retain_turns = 15 rejected)
+    {
+        let mut edited: toml::Value = toml::from_str(review_source).unwrap();
+        edited["repetition"]["history"]["retain_turns"] = 15.into();
+        let err = ReviewConfigFile::parse(&toml::to_string(&edited).unwrap())
+            .unwrap()
+            .resolve(Path::new("."))
+            .expect_err("repetition must reject retain_turns < replay_window");
+        let msg = err.to_string();
+        assert!(msg.contains("retain_turns"), "{msg}");
+        assert!(msg.contains("repetition.replay_window"), "{msg}");
+    }
+
+    // 5. expression_tasks (context.recent_turns = 5 -> retain_turns = 4 rejected)
+    {
+        let mut edited: toml::Value = toml::from_str(review_source).unwrap();
+        edited["expression_tasks"][0]["history"]["retain_turns"] = 4.into();
+        let err = ReviewConfigFile::parse(&toml::to_string(&edited).unwrap())
+            .unwrap()
+            .resolve(Path::new("."))
+            .expect_err("expression_tasks must reject retain_turns < recent_turns");
+        let msg = err.to_string();
+        assert!(msg.contains("retain_turns"), "{msg}");
+        assert!(msg.contains("expression_tasks.context.recent_turns"), "{msg}");
+    }
+}
+
+#[test]
+fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
+    use nekos::components::context::HistoryPolicy;
+
+    let runtime_fixture = RuntimeFixture::new();
+    let base = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    // codex-app-server gpt-6.1-sol has window=450_000, error_ratio=0.95 => error_tokens = 427_500.
+    // antigravity gemini-4-neon-low has window=512_000, error_ratio=0.95 => error_tokens = 486_400.
+    let codex_error_tokens: u64 = 427_500;
+    let agy_error_tokens: u64 = 486_400;
+
+    for bad_limit in [codex_error_tokens, codex_error_tokens + 1] {
+        // Planning task (persona on codex-app-server)
+        let mut cfg = base.clone();
+        cfg.planner.as_mut().unwrap().histories.persona = HistoryPolicy::Compact {
+            compaction_limit: bad_limit,
+            retain_turns: 8,
+        };
+        let err = cfg
+            .into_unchecked()
+            .unwrap()
+            .check()
+            .err()
+            .expect("planning compaction_limit >= error_tokens must fail");
+        let rendered = format!("{:#}", anyhow::Error::new(err));
+        assert!(rendered.contains("planning.persona"), "{rendered}");
+        assert!(rendered.contains("compaction_limit"), "{rendered}");
+
+        // Audit (self_reference on codex-app-server)
+        let mut cfg = base.clone();
+        cfg.review
+            .audits
+            .iter_mut()
+            .find(|a| a.id.as_str() == "self_reference")
+            .unwrap()
+            .history = HistoryPolicy::Compact {
+            compaction_limit: bad_limit,
+            retain_turns: 5,
+        };
+        let err = cfg
+            .into_unchecked()
+            .unwrap()
+            .check()
+            .err()
+            .expect("audit compaction_limit >= error_tokens must fail");
+        let rendered = format!("{:#}", anyhow::Error::new(err));
+        assert!(rendered.contains("audits.self_reference"), "{rendered}");
+        assert!(rendered.contains("compaction_limit"), "{rendered}");
+
+        // Repetition (codex-app-server)
+        let mut cfg = base.clone();
+        cfg.review.repetition.history = HistoryPolicy::Compact {
+            compaction_limit: bad_limit,
+            retain_turns: 16,
+        };
+        let err = cfg
+            .into_unchecked()
+            .unwrap()
+            .check()
+            .err()
+            .expect("repetition compaction_limit >= error_tokens must fail");
+        let rendered = format!("{:#}", anyhow::Error::new(err));
+        assert!(rendered.contains("repetition"), "{rendered}");
+        assert!(rendered.contains("compaction_limit"), "{rendered}");
+
+        // Expression task (argon_expression on codex-app-server)
+        let mut cfg = base.clone();
+        let mut task = cfg.review.expression_tasks.remove(0).into_unchecked();
+        task.history = HistoryPolicy::Compact {
+            compaction_limit: bad_limit,
+            retain_turns: 5,
+        };
+        cfg.review
+            .expression_tasks
+            .insert(0, task.check().unwrap());
+        let err = cfg
+            .into_unchecked()
+            .unwrap()
+            .check()
+            .err()
+            .expect("expression_task compaction_limit >= error_tokens must fail");
+        let rendered = format!("{:#}", anyhow::Error::new(err));
+        assert!(rendered.contains("expression_tasks.argon_expression"), "{rendered}");
+        assert!(rendered.contains("compaction_limit"), "{rendered}");
+    }
+
+    // Draft writer (antigravity) at exact threshold vs one below threshold
+    {
+        let mut bad = base.clone();
+        bad.writer.history = HistoryPolicy::Compact {
+            compaction_limit: agy_error_tokens,
+            retain_turns: 4,
+        };
+        let err = bad
+            .into_unchecked()
+            .unwrap()
+            .check()
+            .err()
+            .expect("draft compaction_limit == error_tokens must fail");
+        let rendered = format!("{:#}", anyhow::Error::new(err));
+        assert!(rendered.contains("draft"), "{rendered}");
+        assert!(rendered.contains("compaction_limit"), "{rendered}");
+
+        let mut ok = base;
+        ok.writer.history = HistoryPolicy::Compact {
+            compaction_limit: agy_error_tokens - 1,
+            retain_turns: 4,
+        };
+        ok.into_unchecked()
+            .unwrap()
+            .check()
+            .expect("compaction_limit < error_tokens must succeed");
     }
 }

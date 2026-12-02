@@ -4,7 +4,7 @@ pub use rusqlite;
 
 /// Database compatibility baseline, covering the layout and offline data migration milestone.
 /// Stored document versions still evolve independently.
-pub const VERSION: i32 = 10;
+pub const VERSION: i32 = 11;
 pub const SQL: &str = include_str!("current.sql");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,10 @@ pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
     }
     if version == VERSION {
         return Ok(DatabaseState::Current);
+    }
+    if version == 10 {
+        validate_v10(db)?;
+        return Ok(DatabaseState::Legacy);
     }
     if version == 9 {
         validate_v9(db)?;
@@ -89,6 +93,14 @@ pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
 
 /// Check the current table/column contract without creating or repairing anything.
 pub fn validate(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    validate_v9(db)?;
+    db.prepare(
+        "SELECT cache_strategy, prefix_cache_key, compacted FROM generation_stages LIMIT 0",
+    )?;
+    Ok(())
+}
+
+fn validate_v10(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     validate_v9(db)?;
     db.prepare("SELECT ephemeral_base_key FROM generation_stages LIMIT 0")?;
     Ok(())
@@ -220,4 +232,40 @@ fn table_exists(db: &rusqlite::Connection, table: &str) -> rusqlite::Result<bool
         [table],
         |row| row.get(0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn current_v11_and_legacy_v10_layouts_are_classified_strictly() {
+        let current = rusqlite::Connection::open_in_memory().unwrap();
+        current.execute_batch(SQL).unwrap();
+        current.pragma_update(None, "user_version", VERSION).unwrap();
+        assert_eq!(inspect(&current).unwrap(), DatabaseState::Current);
+        validate(&current).unwrap();
+
+        let v10 = rusqlite::Connection::open_in_memory().unwrap();
+        v10.execute_batch(SQL).unwrap();
+        v10.execute_batch(
+            "DROP INDEX idx_generation_stages_prefix_cache;
+             ALTER TABLE generation_stages DROP COLUMN cache_strategy;
+             ALTER TABLE generation_stages DROP COLUMN compacted;
+             ALTER TABLE generation_stages RENAME COLUMN prefix_cache_key TO ephemeral_base_key;",
+        )
+        .unwrap();
+        v10.pragma_update(None, "user_version", 10).unwrap();
+        assert_eq!(inspect(&v10).unwrap(), DatabaseState::Legacy);
+        assert!(validate(&v10).is_err());
+
+        v10.pragma_update(None, "user_version", VERSION).unwrap();
+        assert_eq!(inspect(&v10).unwrap(), DatabaseState::Current);
+        assert!(validate(&v10).is_err());
+
+        v10.execute_batch("ALTER TABLE generation_stages DROP COLUMN ephemeral_base_key;")
+            .unwrap();
+        v10.pragma_update(None, "user_version", 10).unwrap();
+        assert!(inspect(&v10).is_err());
+    }
 }

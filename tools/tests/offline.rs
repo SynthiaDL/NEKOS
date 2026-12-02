@@ -13,6 +13,25 @@ fn root() -> &'static Path {
 fn comedy_input() -> nekos_tools::designer::DesignerInput {
     serde_json::from_str(include_str!("../../tests/fixtures/drama-comedy-input.json")).unwrap()
 }
+fn isolate_bindings(value: &mut toml::Value) {
+    match value {
+        toml::Value::Table(fields) => {
+            if let Some(backend) = fields.get_mut("backend") {
+                *backend = "antigravity".into();
+            }
+            for (_, child) in fields.iter_mut() {
+                isolate_bindings(child);
+            }
+        }
+        toml::Value::Array(items) => {
+            for child in items {
+                isolate_bindings(child);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn command(binary: &str, temp: &Path) -> Command {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let mut command = Command::new(binary);
@@ -91,7 +110,6 @@ fn command(binary: &str, temp: &Path) -> Command {
                         controlled.insert("turn_timeout_seconds".into(), 90.into());
                     }
                     "codex_app_server" => {
-                        controlled.insert("cache_read_ratio".into(), 0.1.into());
                         controlled.insert("turn_timeout_seconds".into(), 60.into());
                     }
                     _ => {}
@@ -106,24 +124,6 @@ fn command(binary: &str, temp: &Path) -> Command {
         }
     }
     // Every function uses the controlled missing CLI, even if tracked bindings change to HTTP.
-    fn isolate_bindings(value: &mut toml::Value) {
-        match value {
-            toml::Value::Table(fields) => {
-                if let Some(backend) = fields.get_mut("backend") {
-                    *backend = "antigravity".into();
-                }
-                for (_, child) in fields.iter_mut() {
-                    isolate_bindings(child);
-                }
-            }
-            toml::Value::Array(items) => {
-                for child in items {
-                    isolate_bindings(child);
-                }
-            }
-            _ => {}
-        }
-    }
     let mut source = toml::Value::Table(runtime);
     isolate_bindings(&mut source);
     let source = toml::to_string(&source).unwrap();

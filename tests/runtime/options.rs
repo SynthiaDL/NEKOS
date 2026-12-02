@@ -580,30 +580,14 @@ struct OptionsBackend {
     client: ScriptedOptionsClient,
     closed: std::sync::atomic::AtomicUsize,
 }
-impl nekos_inference::Backend for OptionsBackend {
-    fn name(&self) -> &'static str {
-        "codex-app-server"
-    }
-    fn model(&self) -> &'static str {
-        "options-fixture"
-    }
-    fn identity(&self) -> String {
-        "options-failure-fixture".into()
-    }
-    fn policy(&self) -> nekos_inference::SessionPolicy {
-        nekos_inference::SessionPolicy::new(
-            true,
-            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
-            Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
-        )
-    }
-    fn generate<'a>(
+impl nekos_inference::SingleSessionTransport for OptionsBackend {
+    fn generate_session<'a>(
         &'a self,
         _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _context: &'a nekos_inference::LogicalContext,
         handle: Option<&'a str>,
+        _sync: nekos_inference::SessionSyncInput<'a>,
         events: &'a mut dyn nekos_inference::SessionEvents,
-        _delivery: &'a nekos_inference::Delivery<'a>,
     ) -> nekos_inference::BackendFuture<'a, nekos_inference::BackendResponse> {
         Box::pin(async move {
             let handle = handle.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
@@ -632,6 +616,34 @@ impl nekos_inference::Backend for OptionsBackend {
                 },
             })
         })
+    }
+    fn prewarm_session<'a>(
+        &'a self,
+        _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _context: &'a nekos_inference::LogicalContext,
+        _sync: nekos_inference::SessionSyncInput<'a>,
+        _events: &'a mut dyn nekos_inference::SessionEvents,
+    ) -> nekos_inference::BackendFuture<'a, nekos_inference::BackendResponse> {
+        Box::pin(async { unreachable!("options fixture does not prewarm history") })
+    }
+}
+impl nekos_inference::Backend for OptionsBackend {
+    fn cache_strategy(&self) -> nekos_inference::CacheStrategy<'_> {
+        nekos_inference::CacheStrategy::SingleSessionOnly(self)
+    }
+    fn name(&self) -> &'static str {
+        "antigravity"
+    }
+    fn model(&self) -> &'static str {
+        "options-fixture"
+    }
+    fn identity(&self) -> String {
+        "options-failure-fixture".into()
+    }
+    fn policy(&self) -> nekos_inference::SessionPolicy {
+        nekos_inference::SessionPolicy::new(
+            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+        )
     }
     fn close<'a>(&'a self, _handle: &'a str) -> nekos_inference::BackendFuture<'a, ()> {
         Box::pin(async move {

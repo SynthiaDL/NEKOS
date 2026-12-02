@@ -256,7 +256,6 @@ impl PreparedBackends {
                         options.reasoning_effort.clone(),
                         context_limit,
                     )?
-                    .with_cache_read_ratio(backend.cache_read_ratio)?
                     .with_turn_timeout(std::time::Duration::from_secs(
                         backend.turn_timeout_seconds,
                     ))?,
@@ -375,7 +374,10 @@ impl ClientConfig {
     pub fn model_mut(&mut self) -> &mut String {
         &mut self.model
     }
-    pub(super) fn validate(&self, backends: &LlmBackendsConfig) -> Result<()> {
+    pub(super) fn validate(
+        &self,
+        backends: &LlmBackendsConfig,
+    ) -> Result<nekos_inference::ContextLimitPolicy> {
         let require = |label: &str, value: &str| -> Result<()> {
             if value.trim().is_empty() {
                 Err(crate::config::Error::InvalidConfiguration(format!(
@@ -416,13 +418,6 @@ impl ClientConfig {
                     self.backend.kind().wire_id(),
                 )?;
                 require("codex_app_server bin", &config.bin)?;
-                if !config.cache_read_ratio.is_finite()
-                    || !(0.0..=1.0).contains(&config.cache_read_ratio)
-                {
-                    return Err(crate::config::Error::InvalidConfiguration(
-                        "cache_read_ratio must be within 0.0..=1.0".into(),
-                    ));
-                }
             }
             BackendSettings::Gemini(_) => {
                 let config =
@@ -450,8 +445,7 @@ impl ClientConfig {
                 require("OpenRouter provider", provider)?;
             }
         }
-        backends.context_policy(self.backend.kind(), &self.model)?;
-        Ok(())
+        backends.context_policy(self.backend.kind(), &self.model)
     }
 }
 impl PreparedClient {
@@ -515,6 +509,18 @@ impl BackendKind {
             Self::OpenAi => "openai",
             Self::OpenRouter => "openrouter",
             Self::DeepSeek => "deepseek",
+        }
+    }
+
+    /// Unified cache strategy class owned by this backend transport.
+    pub fn cache_strategy(self) -> nekos_contracts::backend::CacheStrategyKind {
+        use nekos_contracts::backend::CacheStrategyKind;
+        match self {
+            Self::OpenAi | Self::OpenRouter | Self::DeepSeek => {
+                CacheStrategyKind::ImplicitCrossSession
+            }
+            Self::Gemini | Self::CodexAppServer => CacheStrategyKind::ExplicitCrossSession,
+            Self::Antigravity | Self::ClaudeCode => CacheStrategyKind::SingleSessionOnly,
         }
     }
 }
@@ -723,5 +729,31 @@ impl ClientFile {
 impl<'de> serde::Deserialize<'de> for ClientConfig {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         ClientFile::deserialize(d).map(ClientFile::into_config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nekos_contracts::backend::CacheStrategyKind;
+    use strum::VariantArray;
+
+    #[test]
+    fn backend_kind_and_backends_config_expose_unified_cache_strategy() {
+        for &kind in BackendKind::VARIANTS {
+            let expected = match kind {
+                BackendKind::OpenAi | BackendKind::OpenRouter | BackendKind::DeepSeek => {
+                    CacheStrategyKind::ImplicitCrossSession
+                }
+                BackendKind::Gemini | BackendKind::CodexAppServer => {
+                    CacheStrategyKind::ExplicitCrossSession
+                }
+                BackendKind::Antigravity | BackendKind::ClaudeCode => {
+                    CacheStrategyKind::SingleSessionOnly
+                }
+            };
+            assert_eq!(kind.cache_strategy(), expected);
+            assert_eq!(LlmBackendsConfig::cache_strategy(kind), expected);
+        }
     }
 }

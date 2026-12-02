@@ -196,35 +196,83 @@ impl StartupConfig<Unchecked> {
     }
     pub fn check(self) -> Result<StartupConfig<StartupChecked>> {
         self.validate_components()?;
-        let check = |field: String, c: &ClientConfig| {
-            c.validate(&self.llm_backends)
-                .map_err(|e| e.at_field(field))
-        };
         for (task, client) in &self.planning {
             if self.planning_enabled(*task) {
-                check(format!("planning.{}", task.configuration_key()), client)?;
+                let planner = self
+                    .planner
+                    .as_ref()
+                    .expect("enabled planning task requires planner config");
+                check_client_history(
+                    &self.llm_backends,
+                    format!("planning.{}", task.configuration_key()),
+                    client,
+                    planner.task_history(*task),
+                )?;
             }
         }
         for (id, client) in &self.audits {
-            check(format!("audits.{id}"), client)?;
+            let audit = self
+                .review
+                .audits
+                .iter()
+                .find(|audit| &audit.id == id)
+                .expect("validated audit binding");
+            check_client_history(
+                &self.llm_backends,
+                format!("audits.{id}"),
+                client,
+                audit.history,
+            )?;
         }
-        check("draft".into(), &self.draft)?;
-        check("revision".into(), &self.revision)?;
-        check("verification".into(), &self.verification)?;
-        check("revision_continuity".into(), &self.revision_continuity)?;
+        check_client_history(
+            &self.llm_backends,
+            "draft".into(),
+            &self.draft,
+            self.writer.history,
+        )?;
+        check_client_history(
+            &self.llm_backends,
+            "revision".into(),
+            &self.revision,
+            self.revision_writer.history,
+        )?;
+        check_client_history(
+            &self.llm_backends,
+            "verification".into(),
+            &self.verification,
+            self.review.verification.history,
+        )?;
+        check_client_history(
+            &self.llm_backends,
+            "revision_continuity".into(),
+            &self.revision_continuity,
+            self.review.revision_continuity.history,
+        )?;
         for task in &self.review.expression_tasks {
             if task.enabled {
-                check(
+                check_client_history(
+                    &self.llm_backends,
                     format!("expression_tasks.{}", task.id),
                     &self.expression_tasks[&task.id],
+                    task.history,
                 )?;
             }
         }
         if self.review.repetition.enabled {
-            check("repetition".into(), &self.repetition)?;
+            check_client_history(
+                &self.llm_backends,
+                "repetition".into(),
+                &self.repetition,
+                self.review.repetition.history,
+            )?;
         }
         if self.options.enabled {
-            check("options".into(), &self.options_client)?;
+            check_client_history(
+                &self.llm_backends,
+                "options".into(),
+                &self.options_client,
+                self.options.history,
+            )?;
         }
         Ok(StartupConfig {
             database: self.database,
@@ -250,6 +298,23 @@ impl StartupConfig<Unchecked> {
             state: StartupChecked { _private: () },
         })
     }
+}
+
+fn check_client_history(
+    backends: &LlmBackendsConfig,
+    field: String,
+    client: &ClientConfig,
+    history: impl Into<Option<crate::components::context::HistoryPolicy>>,
+) -> Result<()> {
+    let policy = client
+        .validate(backends)
+        .map_err(|e| e.at_field(field.clone()))?;
+    if let Some(history) = history.into() {
+        history
+            .check_against_context_limit(policy.error_tokens())
+            .map_err(|message| Error::InvalidConfiguration(message).at_field(field))?;
+    }
+    Ok(())
 }
 impl StartupConfig<StartupChecked> {
     /// Prepare one enabled binding already checked with this immutable startup configuration.

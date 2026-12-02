@@ -417,7 +417,7 @@ pub(super) fn render(
                 Some(nekos_storage::Error::SessionBusy(_))
             ) =>
         {
-            writeln!(err, "{error}")?
+            writeln!(err, "{error}")?;
         }
         Some(Failure::Command(error)) => {
             writeln!(err, "命令执行失败: {error:#}")?;
@@ -532,7 +532,7 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
             context_windows,
         } => render_lanes(out, boundary, lanes, context_windows)?,
         Event::DebugOptions { options, json } => {
-            render_debug_options(out, options.as_ref(), *json)?
+            render_debug_options(out, options.as_ref(), *json)?;
         }
         Event::Planning { state, action } => {
             render_planning(out, state, action.as_ref())?;
@@ -698,8 +698,14 @@ fn print_stage_detail(
             if session_reused { "是" } else { "否" }
         ));
     }
-    if let Some(key) = &stage.ephemeral_base_key {
-        metadata.push(format!("共享基线键={key}"));
+    if let Some(strategy) = stage.cache_strategy {
+        metadata.push(format!("缓存策略={}", strategy.as_str()));
+    }
+    if let Some(key) = &stage.prefix_cache_key {
+        metadata.push(format!("前缀缓存键={key}"));
+    }
+    if let Some(compacted) = stage.compacted {
+        metadata.push(format!("触发压缩={}", if compacted { "是" } else { "否" }));
     }
     match (stage.physical_input_tokens, stage.context_window) {
         (Some(tokens), Some(window)) if window > 0 => {
@@ -949,6 +955,17 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     for environment in &config.backend_environments {
         writeln!(out, "后端环境: {environment}")?;
     }
+    if !config.backend_cache_strategies.is_empty() {
+        writeln!(out, "后端缓存策略:")?;
+        for entry in &config.backend_cache_strategies {
+            writeln!(
+                out,
+                "  - {}: {}",
+                entry.backend,
+                entry.cache_strategy.as_str()
+            )?;
+        }
+    }
     if !config.context_limits.is_empty() {
         writeln!(out, "模型上下文策略:")?;
         for limit in &config.context_limits {
@@ -969,29 +986,42 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     writeln!(out, "返修轮数上限: {}", config.max_revision_rounds)?;
     writeln!(
         out,
-        "正文初稿模型: {}:{}",
-        config.writer_binding.backend, config.writer_binding.model
+        "正文初稿模型: {}:{} (history={})",
+        config.writer_binding.backend,
+        config.writer_binding.model,
+        config.writer_history.summary()
     )?;
     writeln!(
         out,
-        "正文返修模型: {}:{}",
-        config.revision_writer_binding.backend, config.revision_writer_binding.model
+        "正文返修模型: {}:{} (history={})",
+        config.revision_writer_binding.backend,
+        config.revision_writer_binding.model,
+        config.revision_writer_history.summary()
     )?;
     writeln!(
         out,
-        "终验模型: {}:{}",
-        config.verification_binding.backend, config.verification_binding.model
+        "终验模型: {}:{} (history={}, prefix_scope={})",
+        config.verification_binding.backend,
+        config.verification_binding.model,
+        config.verification_history.summary(),
+        config.verification_prefix_scope
     )?;
     writeln!(
         out,
-        "连续性检查模型: {}:{}",
-        config.revision_continuity_binding.backend, config.revision_continuity_binding.model
+        "连续性检查模型: {}:{} (history={}, prefix_scope={})",
+        config.revision_continuity_binding.backend,
+        config.revision_continuity_binding.model,
+        config.revision_continuity_history.summary(),
+        config.revision_continuity_prefix_scope
     )?;
     if let Some(binding) = &config.repetition_binding {
         writeln!(
             out,
-            "重复检查: 启用={}, 回放窗口={}, 绑定={}:{}",
+            "重复检查: 启用={}, history={}, recent_window={}, focus_window={}, replay_window={}, 绑定={}:{}",
             config.repetition.enabled,
+            config.repetition.history.summary(),
+            config.repetition.recent_window,
+            config.repetition.focus_window,
             config.repetition.replay_window,
             binding.backend,
             binding.model
@@ -999,18 +1029,23 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     } else {
         writeln!(
             out,
-            "重复检查: 启用={}, 回放窗口={}",
-            config.repetition.enabled, config.repetition.replay_window
+            "重复检查: 启用={}, history={}, recent_window={}, focus_window={}, replay_window={}",
+            config.repetition.enabled,
+            config.repetition.history.summary(),
+            config.repetition.recent_window,
+            config.repetition.focus_window,
+            config.repetition.replay_window
         )?;
     }
     writeln!(out, "审校任务绑定:")?;
     for audit in &config.audit_bindings {
         writeln!(
             out,
-            "  - {} (world={}, base={}): {}:{}",
+            "  - {} (world={}, history={}, prefix_scope={}): {}:{}",
             audit.id,
             audit.world.as_str(),
-            audit.ephemeral_base_scope,
+            audit.history.summary(),
+            audit.prefix_scope,
             audit.binding.backend,
             audit.binding.model
         )?;
@@ -1019,8 +1054,13 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     for task in &config.expression_tasks {
         writeln!(
             out,
-            "  - {} (启用={}): {}:{}",
-            task.id, task.enabled, task.binding.backend, task.binding.model
+            "  - {} (启用={}, history={}, recent_turns={}): {}:{}",
+            task.id,
+            task.enabled,
+            task.history.summary(),
+            task.recent_turns,
+            task.binding.backend,
+            task.binding.model
         )?;
     }
     writeln!(
@@ -1055,22 +1095,32 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     }
     if config.planner_enabled {
         if let Some(bg) = &config.background_context {
-            let bg_window = match bg.history_window {
-                nekos::components::context::HistorySelection::Full => "full".to_owned(),
-                nekos::components::context::HistorySelection::Recent { turns } => turns.to_string(),
-            };
             writeln!(
                 out,
-                "背景更新上下文: 历史窗口={}, base={}",
-                bg_window, bg.ephemeral_base_scope
+                "背景更新上下文: history={}, prefix_scope={}",
+                bg.history.summary(),
+                bg.prefix_scope
+            )?;
+        }
+        if let Some(windows) = &config.planning_windows {
+            writeln!(
+                out,
+                "规划逻辑窗口: persona.metric_window={}, relationships.opportunity_window={}, characterizations.metric_window={}",
+                windows.persona_metric_window,
+                windows.relationships_opportunity_window,
+                windows.characterizations_metric_window
             )?;
         }
         writeln!(out, "规划任务绑定:")?;
         for task in &config.planning_tasks {
+            let history = task.history.map_or_else(
+                || "-".into(),
+                nekos::components::context::HistoryPolicy::summary,
+            );
             writeln!(
                 out,
-                "  - {} (启用={}): {}:{}",
-                task.id, task.enabled, task.binding.backend, task.binding.model
+                "  - {} (启用={}, history={}): {}:{}",
+                task.id, task.enabled, history, task.binding.backend, task.binding.model
             )?;
         }
     }
@@ -1089,13 +1139,14 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(rc) = &config.reactive_comedy {
         writeln!(
             out,
-            "反应式吐槽: 启用={}, 概率={}, 候选数={}, 门控窗口={}",
+            "反应式吐槽: 启用={}, 概率={}, 候选数={}, 门控历史={}",
             rc.enabled,
             rc.probability,
             rc.candidate_count,
-            config
-                .reactive_gate_window
-                .map_or_else(|| "-".into(), |w| w.to_string())
+            config.reactive_gate_history.map_or_else(
+                || "-".into(),
+                nekos::components::context::HistoryPolicy::summary
+            )
         )?;
     }
     if let Some(ce) = &config.comedy_escalation {
@@ -1108,8 +1159,10 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(setups) = &config.setups {
         writeln!(
             out,
-            "伏笔设定: 候选数={}, 活跃上限={}, 历史窗口={}",
-            setups.candidate_count, setups.max_active_hooks, setups.history_window
+            "伏笔设定: 候选数={}, 活跃上限={}, history={}",
+            setups.candidate_count,
+            setups.max_active_hooks,
+            setups.history.summary()
         )?;
     }
     if let Some(po) = &config.payoff {
@@ -1122,7 +1175,7 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(env) = &config.environment {
         writeln!(
             out,
-            "环境多样性: 启用={}, 入场概率={}, 罕见概率={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 冷却轮数={}, 去重窗口={}, 候选数={}, 门控窗口={}",
+            "环境多样性: 启用={}, 入场概率={}, 罕见概率={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 冷却轮数={}, 去重窗口={}, 候选数={}, 门控历史={}",
             env.enabled,
             env.entry_probability,
             env.offbeat_probability,
@@ -1133,15 +1186,16 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             env.cooldown_turns,
             env.dedup_window,
             env.candidate_count,
-            config
-                .environment_gate_window
-                .map_or_else(|| "-".into(), |w| w.to_string())
+            config.environment_gate_history.map_or_else(
+                || "-".into(),
+                nekos::components::context::HistoryPolicy::summary
+            )
         )?;
     }
     if let Some(wish) = &config.wish {
         writeln!(
             out,
-            "人物愿望: 启用={}, 目标池={}, 休眠上限={}, 最大留存={}, 未采纳上限={}, 生成冷却={}, 浮现冷却={}, 去重窗口={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 具备愿望资格侧面={}/{}, 门控窗口={}",
+            "人物愿望: 启用={}, 目标池={}, 休眠上限={}, 最大留存={}, 未采纳上限={}, 生成冷却={}, 浮现冷却={}, 去重窗口={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 具备愿望资格侧面={}/{}, 门控历史={}",
             wish.enabled,
             wish.target_pool_size,
             wish.max_dormant_wishes,
@@ -1156,20 +1210,20 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             wish.probability_divisor,
             wish.eligible_facets,
             wish.total_facets,
-            config
-                .wish_gate_window
-                .map_or_else(|| "-".into(), |w| w.to_string())
+            config.wish_gate_history.map_or_else(
+                || "-".into(),
+                nekos::components::context::HistoryPolicy::summary
+            )
         )?;
-        use nekos::components::planning::drama::WishPartnerSelectionConfig;
         match &wish.partner_selection {
-            WishPartnerSelectionConfig::Uniform {
+            nekos::components::planning::drama::WishPartnerSelectionConfig::Uniform {
                 include_player,
                 allow_solo,
             } => writeln!(
                 out,
                 "愿望搭档采样: uniform（等权），包含当前玩家={include_player}，允许独自={allow_solo}"
             )?,
-            WishPartnerSelectionConfig::CorePartnerBias {
+            nekos::components::planning::drama::WishPartnerSelectionConfig::CorePartnerBias {
                 partner_pairs,
                 include_player,
                 core_share,
@@ -1191,17 +1245,14 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             }
         }
     }
-    let history_window = match config.options.history_window {
-        nekos::components::context::HistorySelection::Full => "full".to_owned(),
-        nekos::components::context::HistorySelection::Recent { turns } => turns.to_string(),
-    };
+    let history = config.options.history.summary();
     if let Some(binding) = &config.options.binding {
         writeln!(
             out,
-            "建议选项: 启用={}, 数量={}, 历史窗口={}, thinking={}, 纠错预算={}, 绑定={}:{}",
+            "建议选项: 启用={}, 数量={}, history={}, thinking={}, 纠错预算={}, 绑定={}:{}",
             config.options.enabled,
             config.options.option_count,
-            history_window,
+            history,
             config.options.thinking_enabled,
             config.options.protocol_repair_attempts,
             binding.backend,
@@ -1210,10 +1261,10 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     } else {
         writeln!(
             out,
-            "建议选项: 启用={}, 数量={}, 历史窗口={}, thinking={}, 纠错预算={}",
+            "建议选项: 启用={}, 数量={}, history={}, thinking={}, 纠错预算={}",
             config.options.enabled,
             config.options.option_count,
-            history_window,
+            history,
             config.options.thinking_enabled,
             config.options.protocol_repair_attempts
         )?;
@@ -1238,6 +1289,7 @@ fn render_lanes(
     if lanes.is_empty() {
         writeln!(out, "  (暂无活跃后端物理会话)")?;
     }
+    let now_unix = OffsetDateTime::now_utc().unix_timestamp();
     for lane in lanes {
         let input_display = match (
             lane.last_input_tokens,
@@ -1250,19 +1302,38 @@ fn render_lanes(
             (Some(tokens), _) => tokens.to_string(),
             (None, _) => "未知".to_owned(),
         };
+        let idle_suffix = lane
+            .last_used_at
+            .filter(|&ts| ts > 0)
+            .map_or_else(String::new, |ts| {
+                format!(" idle={}", format_idle_age(ts, now_unix))
+            });
         writeln!(
             out,
-            "lane={} backend={} model={} state={} calls={} last_input_tokens={} growth_tokens={}",
+            "lane={} backend={} model={} state={} calls={} last_input_tokens={} compaction_gen={} anchor={} synced_turns={}{idle_suffix}",
             lane.authority.lane,
             lane.backend,
             lane.model,
             lane.state.as_str(),
             lane.calls,
             input_display,
-            lane.growth_tokens
+            lane.compaction_generation,
+            lane.anchor_entry_id.as_deref().map_or("-", short_id),
+            lane.synced_entry_ids.len()
         )?;
     }
     Ok(())
+}
+
+fn format_idle_age(last_used_at: i64, now_unix: i64) -> String {
+    let age_secs = now_unix.saturating_sub(last_used_at).max(0);
+    if age_secs >= 3600 {
+        format!("{}h{:02}m", age_secs / 3600, (age_secs % 3600) / 60)
+    } else if age_secs >= 60 {
+        format!("{}m{:02}s", age_secs / 60, age_secs % 60)
+    } else {
+        format!("{age_secs}s")
+    }
 }
 
 pub(super) fn render_planning(

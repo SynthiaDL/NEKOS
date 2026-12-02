@@ -426,8 +426,12 @@ pub struct GenerationStage {
     pub cli_version: Option<String>,
     pub instructions_bytes: Option<u64>,
     pub session_reused: Option<bool>,
-    /// Runtime conversation key, present on measured ephemeral base synchronizations.
-    pub ephemeral_base_key: Option<String>,
+    /// Backend cache strategy used for this stage, when measured on an LLM backend.
+    pub cache_strategy: Option<crate::backend::CacheStrategyKind>,
+    /// Runtime prefix/base key for shared prefix synchronization or cache diagnostics.
+    pub prefix_cache_key: Option<String>,
+    /// Whether this stage triggered history compaction onto a new anchor/lane.
+    pub compacted: Option<bool>,
     pub physical_input_tokens: Option<u64>,
     pub context_window: Option<u64>,
 }

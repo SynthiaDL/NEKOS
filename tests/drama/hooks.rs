@@ -312,7 +312,10 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
     let make_cfg = |max_active_hooks| nekos::components::planning::drama::events::SetupsConfig {
         candidate_count: 5,
         max_active_hooks,
-        history_window: 8,
+        history: nekos::components::context::HistoryPolicy::Compact {
+            compaction_limit: 65_000,
+            retain_turns: 8,
+        },
         timeout_seconds: 60,
         instructions: "setup".into(),
     };

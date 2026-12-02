@@ -12,7 +12,7 @@ pub mod requests;
 pub mod types;
 use crate::Result;
 use crate::components::context::{
-    HistorySelection, TurnContext, context_cache_prefix, logical_authority,
+    HistoryEntry, PrefixScope, TurnContext, context_cache_prefix, full_logical_authority,
 };
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::client::WriterOutput;
@@ -80,7 +80,7 @@ impl<W: StructuredClient> Writing<'_, W> {
                 &self.config.instructions,
                 &scope.context.session.player_character,
             ),
-            &writer_logical_context(scope, &session.history, &session.draft_input),
+            &writer_logical_context(scope, self.config, &session.history, &session.draft_input),
             crate::components::writing::client::WriterOptions {
                 thinking_enabled: self.config.thinking_enabled,
             },
@@ -93,7 +93,7 @@ impl<W: StructuredClient> Writing<'_, W> {
         &self,
         scope: &TurnContext<'_>,
     ) -> Result<(nekos_inference::types::StructuredRequest, LogicalContext)> {
-        let context = writer_logical_context(scope, self.history, "");
+        let context = writer_logical_context(scope, self.config, self.history, "");
         let instructions = crate::components::prompt::render_player_character(
             &self.config.instructions,
             &scope.context.session.player_character,
@@ -192,7 +192,7 @@ impl<W: StructuredClient> Writing<'_, W> {
                 &self.config.instructions,
                 &scope.context.session.player_character,
             ),
-            &writer_logical_context(scope, history, &input),
+            &writer_logical_context(scope, self.config, history, &input),
             crate::components::writing::client::WriterOptions {
                 thinking_enabled: self.config.thinking_enabled,
             },
@@ -234,24 +234,45 @@ fn extract_native_response<T: serde::Serialize>(
     Ok((output, response))
 }
 
+fn writer_history_entries(
+    scope: &TurnContext<'_>,
+    history: &[ModelContent],
+) -> Vec<HistoryEntry> {
+    let committed_len = scope.context.transcript.len();
+    history
+        .chunks(2)
+        .enumerate()
+        .map(|(pair_idx, pair)| {
+            let id = if let Some(turn) = scope.context.transcript.get(pair_idx) {
+                turn.turn.id.clone()
+            } else {
+                format!("revision:{}:{}", scope.attempt_id, pair_idx - committed_len)
+            };
+            HistoryEntry::new(id, pair.to_vec())
+        })
+        .collect()
+}
+
 fn writer_logical_context(
     scope: &TurnContext<'_>,
+    config: &CheckedWritingConfig,
     history: &[ModelContent],
     input: &str,
 ) -> LogicalContext {
     LogicalContext {
         input_binding: nekos_inference::InputBinding::Whole,
-        authority: Some(logical_authority(
+        authority: Some(full_logical_authority(
             scope.context,
             scope.attempt_id,
             scope.request_id,
             "writer",
-            HistorySelection::Full,
         )),
         kind: ContextKind::History,
-        base_scope: None,
+        prefix_scope: PrefixScope::Private,
+        compaction: config.history.compaction_policy(),
+        required_from_entry_id: None,
         fixed: vec![ModelContent::user_text(context_cache_prefix(scope.context))],
-        history: history.to_vec(),
+        history: writer_history_entries(scope, history),
         input: input.into(),
     }
 }
@@ -303,5 +324,104 @@ mod tests {
         };
         let (_, stripped) = extract_native_response(replay, false).unwrap();
         assert_eq!(stripped, native.without_thought_signatures());
+    }
+
+    #[test]
+    fn writer_logical_context_groups_committed_and_revision_pairs_with_compaction() {
+        use crate::components::context::{HistoryPolicy, StoryContext, TranscriptTurn};
+        use crate::components::writing::config::{WritingConfig, WritingConfigData};
+        use nekos_contracts::persistence::{ArchivedTurn, Session};
+        use nekos_inference::CompactionPolicy;
+
+        let ctx = StoryContext {
+            session: Session {
+                id: "sess-1".into(),
+                player_character: "嘉祥".into(),
+                scene_id: None,
+                fork_origin: None,
+                last_turn_id: Some("turn-2".into()),
+                context_revision: 3,
+            },
+            current_time: "2026-09-03T12:10:00+09:00".into(),
+            scene_context: "店内很安静。".into(),
+            transcript: vec![
+                TranscriptTurn {
+                    turn: ArchivedTurn {
+                        id: "turn-1".into(),
+                        session_id: "sess-1".into(),
+                        parent_turn_id: None,
+                        request_id: "req-1".into(),
+                        turn_sequence: 1,
+                        user_input: "嘉祥：早安。".into(),
+                        end_time: "2026-09-03T12:05:00+09:00".into(),
+                    },
+                    narrative: "香草：主人早安。".into(),
+                },
+                TranscriptTurn {
+                    turn: ArchivedTurn {
+                        id: "turn-2".into(),
+                        session_id: "sess-1".into(),
+                        parent_turn_id: Some("turn-1".into()),
+                        request_id: "req-2".into(),
+                        turn_sequence: 2,
+                        user_input: "嘉祥：准备开店。".into(),
+                        end_time: "2026-09-03T12:10:00+09:00".into(),
+                    },
+                    narrative: "巧克力：好耶！".into(),
+                },
+            ],
+        };
+        let scope = TurnContext::new(&ctx, "嘉祥：检查烤箱。", "req-3", "att-3");
+        let cfg = WritingConfig::new(WritingConfigData {
+            instructions: "writer prompt".into(),
+            history: HistoryPolicy::Compact {
+                compaction_limit: 50000,
+                retain_turns: 4,
+            },
+            thinking_enabled: true,
+            retain_attempt_thought_signatures: true,
+            turn_reminder: None,
+        })
+        .check()
+        .unwrap();
+
+        let mut draft_resp = ModelContent::model_text("draft reply");
+        draft_resp.parts[0]["thoughtSignature"] = "sig-draft".into();
+        let history = vec![
+            ModelContent::user_text("u1"),
+            ModelContent::model_text("a1"),
+            ModelContent::user_text("u2"),
+            ModelContent::model_text("a2"),
+            ModelContent::user_text("draft-in"),
+            draft_resp.clone(),
+            ModelContent::user_text("rev1-in"),
+            ModelContent::model_text("rev1-out"),
+        ];
+
+        let logical = writer_logical_context(&scope, &cfg, &history, "rev2-in");
+        assert_eq!(logical.kind, ContextKind::History);
+        assert_eq!(logical.prefix_scope, PrefixScope::Private);
+        assert_eq!(
+            logical.compaction,
+            CompactionPolicy::Compact {
+                limit_tokens: 50000,
+                retain_turns: 4,
+            }
+        );
+        assert!(logical.required_from_entry_id.is_none());
+        let auth = logical.authority.as_ref().unwrap();
+        assert_eq!(auth.lane, "writer");
+        assert_eq!(auth.committed_turn_ids, vec!["turn-1", "turn-2"]);
+        assert_eq!(logical.fixed.len(), 1);
+        assert_eq!(logical.history.len(), 4);
+        assert_eq!(logical.history[0].id, "turn-1");
+        assert_eq!(logical.history[0].messages, vec![history[0].clone(), history[1].clone()]);
+        assert_eq!(logical.history[1].id, "turn-2");
+        assert_eq!(logical.history[1].messages, vec![history[2].clone(), history[3].clone()]);
+        assert_eq!(logical.history[2].id, "revision:att-3:0");
+        assert_eq!(logical.history[2].messages, vec![history[4].clone(), draft_resp]);
+        assert_eq!(logical.history[3].id, "revision:att-3:1");
+        assert_eq!(logical.history[3].messages, vec![history[6].clone(), history[7].clone()]);
+        assert_eq!(logical.input.text(), "rev2-in");
     }
 }

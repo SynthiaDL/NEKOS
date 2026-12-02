@@ -6,7 +6,8 @@ use nekos_contracts::{
     persistence::{Boundary, CommitBatch, CommitReceipt, CommitStore, Document},
 };
 use nekos_inference::{
-    Backend, BackendFuture, BackendResponse, InferenceClient, LogicalContext, SessionEvents,
+    Backend, BackendFuture, BackendResponse, CacheStrategy, HistoryEntry, ImplicitPrefixTransport,
+    InferenceClient, LogicalContext,
     types::{
         CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredClient, StructuredRequest,
         execute_typed,
@@ -26,33 +27,13 @@ struct NewAuditResult {
     evidence: Vec<String>,
 }
 struct ProbeBackend;
-impl Backend for ProbeBackend {
-    fn name(&self) -> &'static str {
-        "contract-probe"
-    }
-    fn model(&self) -> &'static str {
-        "probe"
-    }
-    fn policy(&self) -> nekos_inference::SessionPolicy {
-        nekos_inference::SessionPolicy::new(
-            false,
-            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
-            None,
-        )
-    }
-    fn identity(&self) -> String {
-        "probe-v1".into()
-    }
-    fn supports_sessions(&self) -> bool {
-        false
-    }
-    fn generate<'a>(
+impl ImplicitPrefixTransport for ProbeBackend {
+    fn generate_with_prefix<'a>(
         &'a self,
         _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _context: &'a LogicalContext,
-        _handle: Option<&'a str>,
-        _events: &'a mut dyn SessionEvents,
-        _delivery: &'a nekos_inference::Delivery<'a>,
+        _active_entries: &'a [HistoryEntry],
+        _prompt_cache_key: Option<&'a str>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async {
             Ok(BackendResponse {
@@ -79,6 +60,25 @@ impl Backend for ProbeBackend {
                 }),
             })
         })
+    }
+}
+impl Backend for ProbeBackend {
+    fn cache_strategy(&self) -> CacheStrategy<'_> {
+        CacheStrategy::ImplicitCrossSession(self)
+    }
+    fn name(&self) -> &'static str {
+        "contract-probe"
+    }
+    fn model(&self) -> &'static str {
+        "probe"
+    }
+    fn policy(&self) -> nekos_inference::SessionPolicy {
+        nekos_inference::SessionPolicy::new(
+            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
+        )
+    }
+    fn identity(&self) -> String {
+        "probe-v1".into()
     }
 }
 fn request() -> StructuredRequest {
@@ -380,8 +380,13 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
         let mut context = LogicalContext::snapshot(request.input.clone(), None);
         context.kind = nekos_inference::ContextKind::History;
         context.history = vec![
-            ModelContent::user_text("previous question"),
-            ModelContent::model_text("previous answer"),
+            HistoryEntry::new(
+                "turn-1",
+                vec![
+                    ModelContent::user_text("previous question"),
+                    ModelContent::model_text("previous answer"),
+                ],
+            ),
         ];
         request.logical_context = Some(context);
         let output = execute_typed::<Greeting>(&client, request).await.unwrap();

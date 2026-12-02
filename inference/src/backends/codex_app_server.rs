@@ -29,6 +29,10 @@ const CALL_TIMEOUT_OVERHEAD: Duration = Duration::from_secs(60);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const USAGE_GRACE: Duration = Duration::from_secs(2);
 const BASE_DEVELOPER_INSTRUCTIONS: &str = "Return only the structured result. No tools.";
+const LINEAR_DEVELOPER_INSTRUCTIONS: &str = "Return only the structured result. No tools.\n\n\
+    Earlier messages in this thread contain already-synced committed history entries; keep them as cumulative background history. \
+    Each new [NEKOS_REQUEST] message appends any newly committed history entries plus the current request payload. \
+    Earlier [NEKOS_REQUEST] payloads and earlier assistant replies in this thread are obsolete—only the fixed reference data, cumulative committed history entries, and the latest [NEKOS_REQUEST] payload are authoritative for this response.";
 
 async fn bounded<T>(
     label: &str,
@@ -487,7 +491,6 @@ pub struct CodexTransport {
     effort: String,
     context_limit: crate::ContextLimitPolicy,
     cwd: PathBuf,
-    cache_read_ratio: crate::CacheReadRatio,
     turn_timeout: Duration,
 }
 
@@ -573,7 +576,6 @@ impl CodexTransport {
             effort,
             context_limit,
             cwd,
-            cache_read_ratio: crate::CacheReadRatio::new(0.1)?,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
         })
     }
@@ -584,10 +586,6 @@ impl CodexTransport {
         context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         Self::with_shared_rpc(&Self::new_rpc(binary), model, effort, context_limit)
-    }
-    pub fn with_cache_read_ratio(mut self, ratio: f64) -> Result<Self> {
-        self.cache_read_ratio = crate::CacheReadRatio::new(ratio)?;
-        Ok(self)
     }
     pub fn with_turn_timeout(mut self, timeout: Duration) -> Result<Self> {
         if timeout.is_zero() {
@@ -909,160 +907,7 @@ fn rpc_error(method: &str, thread: Option<&str>, error: &Value) -> Error {
     Error::AppServer(error.to_string())
 }
 
-impl crate::Backend for CodexTransport {
-    fn missing_session(&self, error: &Error) -> bool {
-        matches!(error, Error::CodexThreadMissing(_))
-    }
-    fn wait_for_cleanup(&self) -> crate::BackendFuture<'_, ()> {
-        Box::pin(async {
-            self.rpc.tasks.close();
-            self.rpc.tasks.wait().await;
-            Ok(())
-        })
-    }
-    fn shutdown(&self) -> crate::BackendFuture<'_, ()> {
-        Box::pin(async {
-            self.wait_for_cleanup().await?;
-            self.rpc.reset().await;
-            self.wait_for_cleanup().await
-        })
-    }
-    fn execution_timeout(&self) -> Option<std::time::Duration> {
-        Some(self.call_timeout())
-    }
-    fn policy(&self) -> crate::SessionPolicy {
-        crate::SessionPolicy::new(true, self.context_limit, Some(self.cache_read_ratio))
-    }
-    fn name(&self) -> &'static str {
-        "codex-app-server"
-    }
-    fn model(&self) -> &str {
-        &self.model
-    }
-    fn invalidate_configuration(&self) -> crate::BackendFuture<'_, ()> {
-        Box::pin(async move {
-            self.rpc.reset().await;
-            Ok(())
-        })
-    }
-    fn check_configuration(&self) -> Result<()> {
-        self.rpc.binary.check_identity()
-    }
-    fn check_cli_version(&self) -> crate::BackendFuture<'_, ()> {
-        Box::pin(async move {
-            let _ = self.ensure_version_probed().await;
-            Ok(())
-        })
-    }
-    fn configuration_summary(&self) -> Option<String> {
-        Some(format!(
-            "{}；{}；超时 {}s",
-            self.rpc.binary.summary(),
-            super::version::configuration_version_summary(
-                self.rpc.binary.version.cached_status().as_ref(),
-            ),
-            self.turn_timeout.as_secs()
-        ))
-    }
-    fn identity(&self) -> String {
-        crate::types::configuration_fingerprint(
-            &json!({"binary":self.rpc.binary.identity(),"cwd_root":self.cwd,"model":self.model,"effort":self.effort,"policy":ZERO_TOOL_POLICY_VERSION,"cache_read_ratio":self.cache_read_ratio}),
-        )
-    }
-    fn generate<'a>(
-        &'a self,
-        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
-        context: &'a crate::LogicalContext,
-        handle: Option<&'a str>,
-        events: &'a mut dyn crate::SessionEvents,
-        delivery: &'a crate::Delivery<'a>,
-    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
-        let request = request.request();
-        Box::pin(async move {
-            self.rpc.binary.check_identity()?;
-            delivery.inline_messages()?;
-            if context.kind == crate::ContextKind::History {
-                return Err(crate::types::CallOptions::unsupported(
-                    "codex-app-server",
-                    "native history",
-                ));
-            }
-            crate::backends::cli::validate_options(&request.options, "codex-app-server")?;
-            let cli_version = self.ensure_version_probed().await.version_string();
-            let session_reused = handle.is_some();
-            let fixed_system_block = if context.base_scope.is_none() {
-                context.fixed_system_reference_block()?
-            } else {
-                None
-            };
-            let include_fixed = fixed_system_block.is_none();
-            let started = Instant::now();
-            let thread = if let Some(h) = handle {
-                self.resume_conversation(h).await?;
-                h.to_owned()
-            } else {
-                let developer = match &fixed_system_block {
-                    Some(block) => format!("{BASE_DEVELOPER_INSTRUCTIONS}{block}"),
-                    None => BASE_DEVELOPER_INSTRUCTIONS.to_owned(),
-                };
-                let h = self
-                    .start_conversation(&request.instructions, &developer, &self.cwd)
-                    .await?;
-                events.initialized(&h).await?;
-                h
-            };
-            let mut schema = request.schema.clone();
-            crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
-            let wire_input = context.wire_input_for_session(include_fixed, session_reused);
-            let (value, usage, physical_input_tokens, _) = bounded(
-                "scoped inference",
-                self.call_timeout(),
-                self.run_turn::<Value>(
-                    &thread,
-                    &wire_input,
-                    schema,
-                    request
-                        .options
-                        .reasoning_effort
-                        .as_deref()
-                        .unwrap_or(&self.effort),
-                ),
-            )
-            .await?;
-            Ok(crate::BackendResponse {
-                physical_input_tokens,
-                output: ModelOutput {
-                    value,
-                    usage,
-                    metrics: ModelMetrics {
-                        duration_ms: super::elapsed_ms(started),
-                        request_attempts: 1,
-                        retry_wait_ms: 0,
-                        cli_version,
-                        instructions_bytes: Some(
-                            (request.instructions.len()
-                                + fixed_system_block.as_deref().map_or(0, str::len))
-                                as u64,
-                        ),
-                        session_reused: Some(session_reused),
-                        physical_input_tokens,
-                        context_window: Some(self.context_limit.context_window()),
-                        context_warning: None,
-                    },
-                    input: None,
-                    context: (),
-                },
-                response: None,
-                handle: Some(thread),
-            })
-        })
-    }
-    fn close<'a>(&'a self, handle: &'a str) -> crate::BackendFuture<'a, ()> {
-        Box::pin(self.archive_conversation(handle))
-    }
-    fn supports_ephemeral_fork(&self) -> bool {
-        true
-    }
+impl crate::IncrementalForkTransport for CodexTransport {
     fn sync_base_thread<'a>(
         &'a self,
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
@@ -1108,6 +953,9 @@ impl crate::Backend for CodexTransport {
                     cli_version,
                     instructions_bytes: Some(request.instructions.len() as u64),
                     session_reused: Some(handle.is_some()),
+                    cache_strategy: Some(crate::CacheStrategyKind::ExplicitCrossSession),
+                    prefix_cache_key: None,
+                    compacted: None,
                     physical_input_tokens,
                     context_window: Some(self.context_limit.context_window()),
                     context_warning: None,
@@ -1117,6 +965,7 @@ impl crate::Backend for CodexTransport {
             })
         })
     }
+
     fn create_ephemeral_fork<'a>(
         &'a self,
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
@@ -1134,6 +983,7 @@ impl crate::Backend for CodexTransport {
             .await
         })
     }
+
     fn generate_ephemeral_fork<'a>(
         &'a self,
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
@@ -1173,6 +1023,9 @@ impl crate::Backend for CodexTransport {
                         cli_version,
                         instructions_bytes: Some(request.instructions.len() as u64),
                         session_reused: Some(true),
+                        cache_strategy: Some(crate::CacheStrategyKind::ExplicitCrossSession),
+                        prefix_cache_key: None,
+                        compacted: None,
                         physical_input_tokens,
                         context_window: Some(self.context_limit.context_window()),
                         context_warning: None,
@@ -1184,6 +1037,174 @@ impl crate::Backend for CodexTransport {
                 handle: None,
             })
         })
+    }
+
+    fn generate_linear<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        context: &'a crate::LogicalContext,
+        handle: Option<&'a str>,
+        delta_entries: &'a [crate::HistoryEntry],
+        events: &'a mut dyn crate::SessionEvents,
+    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
+        let request = request.request();
+        Box::pin(async move {
+            self.rpc.binary.check_identity()?;
+            if context.kind.is_history() {
+                return Err(crate::types::CallOptions::unsupported(
+                    "codex-app-server",
+                    "native history",
+                ));
+            }
+            crate::backends::cli::validate_options(&request.options, "codex-app-server")?;
+            let cli_version = self.ensure_version_probed().await.version_string();
+            let session_reused = handle.is_some();
+            let fixed_system_block = context.fixed_system_reference_block()?;
+            let started = Instant::now();
+            let thread = if let Some(h) = handle {
+                self.resume_conversation(h).await?;
+                h.to_owned()
+            } else {
+                let developer = match &fixed_system_block {
+                    Some(block) => format!("{LINEAR_DEVELOPER_INSTRUCTIONS}{block}"),
+                    None => LINEAR_DEVELOPER_INSTRUCTIONS.to_owned(),
+                };
+                let h = self
+                    .start_conversation(&request.instructions, &developer, &self.cwd)
+                    .await?;
+                events.initialized(&h).await?;
+                h
+            };
+            let mut schema = request.schema.clone();
+            crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
+            let delta_text = crate::backends::cli::render_entries_for_wire(delta_entries)?;
+            let tail = context.snapshot_incremental_tail(session_reused, delta_text.is_some());
+            let wire_input = match delta_text {
+                Some(mut delta) => {
+                    delta.push_str("\n\n");
+                    delta.push_str(&tail);
+                    delta
+                }
+                None => tail,
+            };
+            let (value, usage, physical_input_tokens, _) = bounded(
+                "scoped inference",
+                self.call_timeout(),
+                self.run_turn::<Value>(
+                    &thread,
+                    &wire_input,
+                    schema,
+                    request
+                        .options
+                        .reasoning_effort
+                        .as_deref()
+                        .unwrap_or(&self.effort),
+                ),
+            )
+            .await?;
+            Ok(crate::BackendResponse {
+                physical_input_tokens,
+                output: ModelOutput {
+                    value,
+                    usage,
+                    metrics: ModelMetrics {
+                        duration_ms: super::elapsed_ms(started),
+                        request_attempts: 1,
+                        retry_wait_ms: 0,
+                        cli_version,
+                        instructions_bytes: Some(
+                            (request.instructions.len()
+                                + fixed_system_block.as_deref().map_or(0, str::len))
+                                as u64,
+                        ),
+                        session_reused: Some(session_reused),
+                        cache_strategy: Some(crate::CacheStrategyKind::ExplicitCrossSession),
+                        prefix_cache_key: None,
+                        compacted: None,
+                        physical_input_tokens,
+                        context_window: Some(self.context_limit.context_window()),
+                        context_warning: None,
+                    },
+                    input: None,
+                    context: (),
+                },
+                response: None,
+                handle: Some(thread),
+            })
+        })
+    }
+}
+
+impl crate::Backend for CodexTransport {
+    fn cache_strategy(&self) -> crate::CacheStrategy<'_> {
+        crate::CacheStrategy::ExplicitCrossSession(crate::ExplicitCacheTransport::IncrementalFork(
+            self,
+        ))
+    }
+    fn cache_idle_ttl(&self) -> Option<Duration> {
+        Some(Duration::from_secs(3600))
+    }
+    fn missing_session(&self, error: &Error) -> bool {
+        matches!(error, Error::CodexThreadMissing(_))
+    }
+    fn wait_for_cleanup(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async {
+            self.rpc.tasks.close();
+            self.rpc.tasks.wait().await;
+            Ok(())
+        })
+    }
+    fn shutdown(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async {
+            self.wait_for_cleanup().await?;
+            self.rpc.reset().await;
+            self.wait_for_cleanup().await
+        })
+    }
+    fn execution_timeout(&self) -> Option<std::time::Duration> {
+        Some(self.call_timeout())
+    }
+    fn policy(&self) -> crate::SessionPolicy {
+        crate::SessionPolicy::new(self.context_limit)
+    }
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn model(&self) -> &str {
+        &self.model
+    }
+    fn invalidate_configuration(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async move {
+            self.rpc.reset().await;
+            Ok(())
+        })
+    }
+    fn check_configuration(&self) -> Result<()> {
+        self.rpc.binary.check_identity()
+    }
+    fn check_cli_version(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async move {
+            let _ = self.ensure_version_probed().await;
+            Ok(())
+        })
+    }
+    fn configuration_summary(&self) -> Option<String> {
+        Some(format!(
+            "{}；{}；超时 {}s",
+            self.rpc.binary.summary(),
+            super::version::configuration_version_summary(
+                self.rpc.binary.version.cached_status().as_ref(),
+            ),
+            self.turn_timeout.as_secs()
+        ))
+    }
+    fn identity(&self) -> String {
+        crate::types::configuration_fingerprint(
+            &json!({"binary":self.rpc.binary.identity(),"cwd_root":self.cwd,"model":self.model,"effort":self.effort,"policy":ZERO_TOOL_POLICY_VERSION}),
+        )
+    }
+    fn close<'a>(&'a self, handle: &'a str) -> crate::BackendFuture<'a, ()> {
+        Box::pin(self.archive_conversation(handle))
     }
 }
 
@@ -1272,6 +1293,10 @@ mod tests {
             events,
             tokio_util::task::TaskTracker::new(),
         ));
+        #[allow(
+            clippy::async_yields_async,
+            reason = "register returns the oneshot receiver once registration is acknowledged"
+        )]
         let register = |id| {
             let tx = tx.clone();
             async move {

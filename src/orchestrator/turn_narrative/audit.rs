@@ -300,7 +300,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             .iter()
             .enumerate()
             .map(|(index, audit_config)| {
-                let client = super::ForkClient(
+                let client = super::super::clients::PrefixClient(
                     &self.audit_clients[&audit_config.id],
                     self.groups.get(
                         &crate::components::review::requests::ReviewBaseClientRef::Audit(

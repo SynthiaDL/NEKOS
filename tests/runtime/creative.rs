@@ -348,7 +348,11 @@ async fn prewarm_setups_respects_boundary_dedup_and_active_hook_cap() {
         *config.turn_pressure_mut() = 0.0;
         *config.minute_cap_mut() = 0.0;
         config.event_designer_mut().setups.max_active_hooks = 1;
-        config.event_designer_mut().setups.history_window = 2;
+        config.event_designer_mut().setups.history =
+            nekos::components::context::HistoryPolicy::Compact {
+                compaction_limit: 20_000,
+                retain_turns: 2,
+            };
     });
     let runtime = Arc::new(
         fixture_runtime(
@@ -363,7 +367,13 @@ async fn prewarm_setups_respects_boundary_dedup_and_active_hook_cap() {
     );
     let mut selected = runtime.open_foreground(&session.id).unwrap();
 
-    assert_eq!(runtime.debug_config().setups.unwrap().history_window, 2);
+    assert_eq!(
+        runtime.debug_config().setups.unwrap().history,
+        nekos::components::context::HistoryPolicy::Compact {
+            compaction_limit: 20_000,
+            retain_turns: 2,
+        }
+    );
 
     // First prewarm scans latest committed turn (3); calling again on same boundary is deduped.
     let worker = runtime

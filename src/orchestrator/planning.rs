@@ -20,7 +20,7 @@ pub(super) struct PlanningPipeline<'a, P> {
     pub(super) state: Option<&'a PlanningState>,
     pub(super) config: Option<&'a crate::components::planning::config::CheckedPlanningConfig>,
     pub(super) clients: &'a std::collections::BTreeMap<PlanningTask, P>,
-    pub(super) background_group: Option<&'a nekos_inference::ForkGroup>,
+    pub(super) background_group: Option<&'a nekos_inference::PrefixGroup>,
     pub(super) progress: &'a (dyn Fn(super::TurnProgress) + Send + Sync),
 }
 struct RecognizedWorld {
@@ -169,7 +169,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         }
         let recognizing = Recognizing { planner };
         let background_client =
-            super::turn_narrative::ForkClient(self.client(&background_task), self.background_group);
+            super::clients::PrefixClient(self.client(&background_task), self.background_group);
         let background = async {
             let call = PlanningCallExecutor {
                 client: &background_client,

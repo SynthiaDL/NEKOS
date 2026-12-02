@@ -11,7 +11,9 @@ pub use persistence::{
 pub use types::{CheckedOptionSet, OptionSet, SuggestedOption};
 
 use crate::components::{
-    context::TurnContext, error::Error as ComponentError, planning::OptionsWorldView,
+    context::{SnapshotIsolation, TurnContext},
+    error::Error as ComponentError,
+    planning::OptionsWorldView,
     prompt::render_player_character,
 };
 use nekos_inference::types::{
@@ -151,8 +153,9 @@ pub async fn generate_options(
         };
         let request = StructuredRequest {
             logical_context: Some(turn.snapshot(
-                "options",
-                config.history_window,
+                "options_generation",
+                config.history,
+                SnapshotIsolation::Linear,
                 CallInput::Text(input_text.clone()),
             )),
             name: "options".into(),
@@ -214,7 +217,7 @@ pub async fn generate_options(
 mod tests {
     use super::*;
     use crate::components::{
-        context::{HistorySelection, StoryContext, TranscriptTurn},
+        context::{HistoryPolicy, StoryContext, TranscriptTurn},
         planning::state::PlanningState,
     };
     use nekos_contracts::{
@@ -222,7 +225,7 @@ mod tests {
         persistence::{ArchivedTurn, Session},
     };
     use nekos_inference::{
-        ContextKind,
+        CompactionPolicy, ContextKind, PrefixScope,
         types::{CacheFuture, ConfiguredClient, ModelMetrics, NativeOutput},
     };
     use std::sync::{
@@ -299,7 +302,10 @@ mod tests {
         OptionsConfig::new(config::OptionsConfigData {
             enabled: true,
             option_count: 3,
-            history_window: HistorySelection::Recent { turns: 2 },
+            history: HistoryPolicy::Compact {
+                compaction_limit: 60000,
+                retain_turns: 2,
+            },
             thinking_enabled,
             protocol_repair_attempts,
             instructions: "扮演 {{PLAYER_CHARACTER}} 的参谋。".into(),
@@ -403,8 +409,21 @@ mod tests {
         );
         assert_eq!(req.options.thinking_enabled, Some(false));
         let lc = req.logical_context.as_ref().unwrap();
-        assert_eq!(lc.kind, ContextKind::Snapshot);
-        assert_eq!(lc.authority.as_ref().unwrap().lane, "options");
+        assert_eq!(
+            lc.kind,
+            ContextKind::Snapshot {
+                isolation: SnapshotIsolation::Linear,
+            }
+        );
+        assert_eq!(lc.prefix_scope, PrefixScope::Private);
+        assert_eq!(
+            lc.compaction,
+            CompactionPolicy::Compact {
+                limit_tokens: 60000,
+                retain_turns: 2,
+            }
+        );
+        assert_eq!(lc.authority.as_ref().unwrap().lane, "options_generation");
         let input_json: Value = serde_json::from_str(&req.input.text()).unwrap();
         assert_eq!(input_json["current_time"], "2026-09-03T12:05:00+09:00");
         assert!(input_json.get("player_character").is_none());

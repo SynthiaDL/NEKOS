@@ -1,4 +1,4 @@
-version = 14
+version = 15
 database = ".nekos/nekos_v3.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -32,13 +32,12 @@ init_timeout_seconds = 20
 turn_timeout_seconds = 90
 context_warn_ratio = 0.90
 context_error_ratio = 0.95
-model_context_windows = { "gemini-4-neon-low" = 512000, "gemini-4-hydrogen-low" = 512000, "gemini-3.8-flash-low" = 256000 }
+model_context_windows = { "gemini-4-neon-low" = 512000, "gemini-4-hydrogen-low" = 512000 }
 
 [llm_backends.codex_app_server]
 enabled = true
 bin = "codex"
 environment = { profile_dir = ".nekos/backends/codex_app_server", work_dir = "/home/dev/.local/state/nekos/work/codex-app-server", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
-cache_read_ratio = 0.1
 turn_timeout_seconds = 60
 context_warn_ratio = 0.90
 context_error_ratio = 0.95
@@ -188,7 +187,7 @@ thinking = "backend"
 
 [planning.coupling]
 backend = "antigravity"
-model = "gemini-3.8-flash-low"
+model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 thinking = "enabled"
 
@@ -206,7 +205,7 @@ thinking = "backend"
 
 [planning.payoff]
 backend = "antigravity"
-model = "gemini-3.8-flash-low"
+model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 thinking = "enabled"
 

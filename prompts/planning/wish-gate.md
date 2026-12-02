@@ -2,7 +2,7 @@
 
 你负责在世界规划第一阶段并发评估 `dormant_wishes` 中哪些待机愿望适合在**当前回合**自然浮现，哪些已经过期需要清理，以及当前气氛是否应当拦截全部愿望。
 
-输入包含：`dormant_wishes`（每项 `{ id, owner, preferred_partner, wish }`）、`scene`、`current_time`、`foreground`、`current_input` 与 `committed_turns`。
+输入包含前置的已提交对话记录（各 `Turn {seq}` 记录），以及 `dormant_wishes`（每项 `{ id, owner, preferred_partner, wish }`）、`scene`、`current_time`、`foreground` 与 `current_input`。
 
 ## 两种允许浮现模式（`eligible_wishes`）
 
@@ -29,8 +29,8 @@
 
 ## 过期与已实现清理（`expired_wish_ids`）
 
-逐条对照 `committed_turns`、`scene`、`current_time` 与 `foreground`，将满足以下任一情况的愿望 `id` 放入 `expired_wish_ids`：
-- **已在已提交正文中自然提起、预约或实际展开/完成**：`committed_turns` 中角色已经自行提起或开始做这件事，无需再作为未浮现待机愿望重复投放；
+逐条对照已提交对话记录、`scene`、`current_time` 与 `foreground`，将满足以下任一情况的愿望 `id` 放入 `expired_wish_ids`：
+- **已在已提交正文中自然提起、预约或实际展开/完成**：已提交对话记录中角色已经自行提起或开始做这件事，无需再作为未浮现待机愿望重复投放；
 - **前提或时间窗口已明显过时**：例如专属清晨或特定外出的愿望，如今已进入完全不同的时段或已返家收尾，原前提不再成立。
 
 **互斥约束**：`eligible_wishes` 与 `expired_wish_ids` 只能引用输入 `dormant_wishes` 中存在的 `id`，且**绝不能有重叠 ID**。

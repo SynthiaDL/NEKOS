@@ -291,15 +291,15 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         check: auditing::RevisionCheckInput<'_>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<RevisionCheckResults> {
+        use crate::components::review::requests::ReviewBaseClientRef;
         let turn = scope.turn();
         let mut verification_calls = Vec::new();
         let mut continuity_calls = Vec::new();
-        use crate::components::review::requests::ReviewBaseClientRef;
-        let verifier = ForkClient(
+        let verifier = super::clients::PrefixClient(
             self.verification_client,
             self.groups.get(&ReviewBaseClientRef::Verification),
         );
-        let continuity_client = ForkClient(
+        let continuity_client = super::clients::PrefixClient(
             self.revision_continuity_client,
             self.groups.get(&ReviewBaseClientRef::RevisionContinuity),
         );
@@ -405,59 +405,4 @@ fn log_writer_completion(
         reasoning_tokens = output.usage.reasoning_tokens,
         "writer completed"
     );
-}
-
-pub(super) struct ForkClient<'a, C>(pub(super) &'a C, pub(super) Option<&'a nekos_inference::ForkGroup>);
-
-impl<C: StructuredClient> StructuredClient for ForkClient<'_, C> {
-    fn effective_options(
-        &self,
-        options: nekos_inference::types::CallOptions,
-    ) -> nekos_inference::types::CallOptions {
-        self.0.effective_options(options)
-    }
-    fn runtime(&self) -> Option<&nekos_inference::Runtime> {
-        self.0.runtime()
-    }
-    fn cache_identity(&self) -> Option<String> {
-        self.0.cache_identity()
-    }
-    fn backend_name(&self) -> &'static str {
-        self.0.backend_name()
-    }
-    fn model_name(&self) -> &str {
-        self.0.model_name()
-    }
-    fn complete_native(
-        &self,
-        mut request: nekos_inference::types::StructuredRequest,
-    ) -> nekos_inference::types::CacheFuture<
-        '_,
-        nekos_inference::types::NativeOutput<serde_json::Value>,
-    > {
-        Box::pin(async move {
-            if let Some(group) = self.1 {
-                request.options = self.0.effective_options(request.options);
-                let context = request.take_logical_context()?;
-                return Ok(group
-                    .execute(
-                        self.0.runtime().expect("bound fork runtime"),
-                        request,
-                        &context,
-                    )
-                    .await?
-                    .into_native());
-            }
-            self.0.complete_native(request).await
-        })
-    }
-    fn complete(
-        &self,
-        request: nekos_inference::types::StructuredRequest,
-    ) -> nekos_inference::types::CacheFuture<
-        '_,
-        nekos_inference::types::ModelOutput<serde_json::Value>,
-    > {
-        Box::pin(async move { Ok(self.complete_native(request).await?.into_completion()) })
-    }
 }

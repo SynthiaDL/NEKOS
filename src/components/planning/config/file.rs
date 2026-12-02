@@ -1,5 +1,6 @@
 //! Planning instruction sources, drama policies and their file boundary.
 use super::PlanningConfig;
+use crate::components::context::{HistoryPolicy, PrefixScope};
 use crate::components::planning::PlanningTask;
 use crate::{
     components::prompt::instructions,
@@ -13,6 +14,8 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use strum::VariantArray;
+
+pub const PLANNING_CONFIG_VERSION: u32 = 14;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningConfigFile {
@@ -52,8 +55,25 @@ impl RawRelationships {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawBackgroundContext {
-    history_window: crate::components::context::HistorySelection,
-    ephemeral_base_scope: crate::components::context::EphemeralBaseScope,
+    history: HistoryPolicy,
+    prefix_scope: PrefixScope,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMetricWindowContext {
+    history: HistoryPolicy,
+    metric_window: usize,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOpportunityWindowContext {
+    history: HistoryPolicy,
+    opportunity_window: usize,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawHistoryContext {
+    history: HistoryPolicy,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,7 +82,15 @@ struct RawPlanner {
     characters: Vec<String>,
     instructions_files: BTreeMap<PlanningTask, Vec<PathBuf>>,
     background: RawBackgroundContext,
-    input_windows: BTreeMap<PlanningTask, usize>,
+    persona: RawMetricWindowContext,
+    relationships: RawOpportunityWindowContext,
+    characterizations: RawMetricWindowContext,
+    interaction: RawHistoryContext,
+    events: RawHistoryContext,
+    reactive_gate: RawHistoryContext,
+    environment_gate: RawHistoryContext,
+    wish_gate: RawHistoryContext,
+    input_constraints: RawHistoryContext,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,10 +112,10 @@ struct RawDrama {
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 13 {
+        if file.version != PLANNING_CONFIG_VERSION {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v13 is supported",
-                file.version
+                "unsupported planning config version {}; only v{} is supported",
+                file.version, PLANNING_CONFIG_VERSION
             )));
         }
         // Disabled Drama skips resource loading, but explicit policy mistakes still fail at startup.
@@ -226,20 +254,27 @@ fn planner(
         })?;
         loaded.insert(task, instructions(base, files)?);
     }
-    if raw.input_windows.contains_key(&PlanningTask::Background) {
-        return Err(Error::InvalidConfiguration(
-            "planner.input_windows.background is retired; configure planner.background instead"
-                .into(),
-        ));
-    }
     let config = PlanningConfig::from_data(super::PlanningConfigData {
         instructions: loaded,
         characters: raw.characters,
         background: super::BackgroundContextConfig {
-            history_window: raw.background.history_window,
-            ephemeral_base_scope: raw.background.ephemeral_base_scope,
+            history: raw.background.history,
+            prefix_scope: raw.background.prefix_scope,
         },
-        input_windows: raw.input_windows,
+        histories: super::PlannerHistoryConfig {
+            persona: raw.persona.history,
+            relationships: raw.relationships.history,
+            characterizations: raw.characterizations.history,
+            interaction: raw.interaction.history,
+            events: raw.events.history,
+            reactive_gate: raw.reactive_gate.history,
+            environment_gate: raw.environment_gate.history,
+            wish_gate: raw.wish_gate.history,
+            input_constraints: raw.input_constraints.history,
+        },
+        persona_metric_window: raw.persona.metric_window,
+        relationships_opportunity_window: raw.relationships.opportunity_window,
+        characterizations_metric_window: raw.characterizations.metric_window,
         relationships,
     });
     Ok(Some(config))
@@ -275,14 +310,14 @@ fn checked_drama(
 #[serde(deny_unknown_fields)]
 struct RawCreative {
     candidate_count: usize,
-    history_window: usize,
+    history: HistoryPolicy,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawComedyStep {
-    history_window: usize,
+    history: HistoryPolicy,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
 }
@@ -292,7 +327,7 @@ struct RawReactiveComedy {
     enabled: bool,
     probability: f64,
     candidate_count: usize,
-    history_window: usize,
+    history: HistoryPolicy,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
 }
@@ -302,7 +337,7 @@ struct RawComedyEscalation {
     enabled: bool,
     soft_beats: usize,
     hard_max_beats: usize,
-    history_window: usize,
+    history: HistoryPolicy,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
 }
@@ -319,7 +354,7 @@ struct RawEnvironment {
     cooldown_turns: usize,
     dedup_window: usize,
     candidate_count: usize,
-    history_window: usize,
+    history: HistoryPolicy,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
 }
@@ -328,7 +363,7 @@ struct RawEnvironment {
 struct RawSetups {
     candidate_count: usize,
     max_active_hooks: usize,
-    history_window: usize,
+    history: HistoryPolicy,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
 }
@@ -336,7 +371,7 @@ struct RawSetups {
 #[serde(deny_unknown_fields)]
 struct RawPayoff {
     candidate_count: usize,
-    history_window: usize,
+    history: HistoryPolicy,
     timeout_seconds: u64,
     empty_backoff_turns: usize,
     ordinary_priority_pressure: f64,
@@ -372,7 +407,7 @@ struct RawWish {
     minute_cap: f64,
     minutes_per_pressure: f64,
     probability_divisor: f64,
-    history_window: usize,
+    history: HistoryPolicy,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
     partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
@@ -384,7 +419,7 @@ fn creative(
     Ok(
         crate::components::planning::drama::events::CreativeTaskConfig {
             candidate_count: r.candidate_count,
-            history_window: r.history_window,
+            history: r.history,
             timeout_seconds: r.timeout_seconds,
             instructions: instructions(base, &r.instructions_files)?,
         },
@@ -396,7 +431,7 @@ fn comedy_step(
 ) -> Result<crate::components::planning::drama::events::ComedyStepConfig> {
     Ok(
         crate::components::planning::drama::events::ComedyStepConfig {
-            history_window: r.history_window,
+            history: r.history,
             timeout_seconds: r.timeout_seconds,
             instructions: instructions(base, &r.instructions_files)?,
         },
@@ -411,7 +446,7 @@ fn reactive_comedy(
             enabled: r.enabled,
             probability: r.probability,
             candidate_count: r.candidate_count,
-            history_window: r.history_window,
+            history: r.history,
             timeout_seconds: r.timeout_seconds,
             instructions: instructions(base, &r.instructions_files)?,
         },
@@ -426,7 +461,7 @@ fn comedy_escalation(
             enabled: r.enabled,
             soft_beats: r.soft_beats,
             hard_max_beats: r.hard_max_beats,
-            history_window: r.history_window,
+            history: r.history,
             timeout_seconds: r.timeout_seconds,
             instructions: instructions(base, &r.instructions_files)?,
         },
@@ -448,7 +483,7 @@ fn environment(
             cooldown_turns: r.cooldown_turns,
             dedup_window: r.dedup_window,
             candidate_count: r.candidate_count,
-            history_window: r.history_window,
+            history: r.history,
             timeout_seconds: r.timeout_seconds,
             instructions: instructions(base, &r.instructions_files)?,
         },
@@ -471,7 +506,7 @@ fn wish(
         minute_cap: r.minute_cap,
         minutes_per_pressure: r.minutes_per_pressure,
         probability_divisor: r.probability_divisor,
-        history_window: r.history_window,
+        history: r.history,
         timeout_seconds: r.timeout_seconds,
         instructions: instructions(base, &r.instructions_files)?,
         partner_selection: r.partner_selection.clone(),
@@ -484,7 +519,7 @@ fn setups(
     Ok(crate::components::planning::drama::events::SetupsConfig {
         candidate_count: r.candidate_count,
         max_active_hooks: r.max_active_hooks,
-        history_window: r.history_window,
+        history: r.history,
         timeout_seconds: r.timeout_seconds,
         instructions: instructions(base, &r.instructions_files)?,
     })
@@ -495,7 +530,7 @@ fn payoff(
 ) -> Result<crate::components::planning::drama::events::PayoffConfig> {
     Ok(crate::components::planning::drama::events::PayoffConfig {
         candidate_count: r.candidate_count,
-        history_window: r.history_window,
+        history: r.history,
         timeout_seconds: r.timeout_seconds,
         empty_backoff_turns: r.empty_backoff_turns,
         ordinary_priority_pressure: r.ordinary_priority_pressure,
@@ -527,6 +562,7 @@ fn designer(
 #[serde(deny_unknown_fields)]
 struct RawCoupling {
     enabled: bool,
+    history: HistoryPolicy,
     strong_coupling_allowed_facets: Vec<String>,
     instructions_files: Vec<PathBuf>,
 }
@@ -558,6 +594,7 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
         counterpart_selection: v.counterpart_selection,
         activity_coupling: crate::components::planning::drama::ActivityCouplingConfig {
             enabled: v.activity_coupling.enabled,
+            history: v.activity_coupling.history,
             strong_coupling_allowed_facets: v.activity_coupling.strong_coupling_allowed_facets,
             instructions: instructions(base, &v.activity_coupling.instructions_files)?,
         },
@@ -616,22 +653,57 @@ mod tests {
     fn checked_planning_toml_and_prompts_load_cleanly() {
         let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml"));
         let file = PlanningConfigFile::load(path).unwrap();
-        let (planner, drama) = file
-            .resolve(Path::new(env!("CARGO_MANIFEST_DIR")))
+        let checked = file
+            .resolve_checked(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .unwrap()
             .unwrap();
-        let planner = planner.unwrap();
+        assert_eq!(checked.background.history, HistoryPolicy::Full);
         assert_eq!(
-            planner.background.history_window,
-            crate::components::context::HistorySelection::Full
-        );
-        assert_eq!(
-            planner.background.ephemeral_base_scope.as_option(),
+            checked.background_prefix_scope().as_option(),
             Some("background_full")
         );
-        assert_eq!(planner.input_windows[&PlanningTask::WishGate], 6);
-        let drama = drama.unwrap();
+        assert_eq!(
+            checked.task_history(PlanningTask::WishGate),
+            Some(HistoryPolicy::Compact {
+                compaction_limit: 45000,
+                retain_turns: 6
+            })
+        );
+        assert_eq!(checked.persona_metric_window(), 8);
+        assert_eq!(checked.relationships_opportunity_window(), 8);
+        assert_eq!(checked.characterizations_metric_window(), 8);
+        let drama = checked.drama().unwrap();
         assert_eq!(drama.event_designer().setups.max_active_hooks, 30);
+        assert_eq!(
+            drama.intervention().activity_coupling.history,
+            HistoryPolicy::Compact {
+                compaction_limit: 12000,
+                retain_turns: 8
+            }
+        );
         assert!(drama.event_designer().wish.enabled);
         assert!(drama.facets().iter().any(|f| f.wish_eligible));
+    }
+
+    #[test]
+    fn rejects_v13_and_invalid_logical_window_combinations() {
+        let source = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/planning.toml"
+        ))
+        .unwrap();
+        let v13 = source.replacen("version = 14", "version = 13", 1);
+        assert!(PlanningConfigFile::parse(&v13).is_err());
+
+        let under_retained = source.replacen(
+            "history = { compaction_limit = 55000, retain_turns = 8 }\nmetric_window = 8",
+            "history = { compaction_limit = 55000, retain_turns = 4 }\nmetric_window = 8",
+            1,
+        );
+        let file = PlanningConfigFile::parse(&under_retained).unwrap();
+        let err = file
+            .resolve_checked(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .unwrap_err();
+        assert!(err.to_string().contains("planner.persona.metric_window"));
     }
 }

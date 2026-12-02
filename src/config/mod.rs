@@ -12,7 +12,7 @@ pub use client::{
     PreparedBinding, PreparedClient, prepare_client,
 };
 pub use credential::{ApiCredential, MissingCredential};
-pub use load::RuntimeConfigFile;
+pub use load::{RUNTIME_CONFIG_VERSION, RuntimeConfigFile};
 
 /// Parsed process logging settings, independent of LLM backend connections.
 #[derive(Clone, Debug)]

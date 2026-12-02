@@ -99,7 +99,7 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
     );
 
     // Obsolete planning version is rejected.
-    let obsolete_planning = planning_source.replacen("version = 13", "version = 12", 1);
+    let obsolete_planning = planning_source.replacen("version = 14", "version = 13", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",

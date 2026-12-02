@@ -1625,14 +1625,206 @@ fn v9_base_audit_migration_preserves_unknown_stage_identity() {
     apply(&path).unwrap();
     assert_eq!(check(&path).unwrap(), DatabaseState::Current);
     let db = Connection::open(path).unwrap();
-    let key: Option<String> = db
+    assert!(
+        db.prepare("SELECT ephemeral_base_key FROM generation_stages")
+            .is_err()
+    );
+    let migrated: (Option<String>, Option<String>, Option<i64>) = db
         .query_row(
-            "SELECT ephemeral_base_key FROM generation_stages WHERE attempt_id='old-sync'",
+            "SELECT prefix_cache_key, cache_strategy, compacted FROM generation_stages WHERE attempt_id='old-sync'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(migrated, (None, None, None));
+    apply(dir.path().join("legacy.sqlite")).unwrap();
+    assert_eq!(backup_paths(dir.path()).len(), 1);
+}
+
+#[test]
+fn v10_to_v11_preserves_prefix_cache_key_replaces_index_and_clears_ephemeral_caches() {
+    type StageAuditRow = (i64, Option<String>, Option<String>, Option<i64>);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v10.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_v6.sql"))
+        .unwrap();
+    db.execute_batch(
+        r#"ALTER TABLE generation_stages ADD COLUMN cli_version TEXT;
+         ALTER TABLE generation_stages ADD COLUMN instructions_bytes INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN session_reused INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN physical_input_tokens INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN context_window INTEGER;
+         ALTER TABLE generation_stages ADD COLUMN ephemeral_base_key TEXT;
+         CREATE INDEX idx_generation_stages_base_sync
+             ON generation_stages(ephemeral_base_key, created_at, attempt_id, stage_index)
+             WHERE ephemeral_base_key IS NOT NULL;
+         PRAGMA user_version = 10;
+         INSERT INTO sessions (id, player_character, initial_time) VALUES ('s', '嘉祥', 'now');
+         INSERT INTO session_last_turns (session_id, last_turn_id) VALUES ('s', NULL);
+         INSERT INTO generation_attempts (id, session_id, request_id, kind, status)
+             VALUES ('a1', 's', 'r1', 'prewarm', 'completed');
+         INSERT INTO generation_stages
+             (attempt_id, stage_index, stage, backend, model, output, usage_json, session_reused, ephemeral_base_key)
+             VALUES
+             ('a1', 0, 'ephemeral_base_sync', 'codex-app-server', 'model', 'ok',
+              '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":1,"visible_output_tokens":1,"reasoning_tokens":0,"total_tokens":11}',
+              0, 'base-key-1'),
+             ('a1', 1, 'writer', 'openai-compatible', 'model', 'ok',
+              '{"input_tokens":20,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":2,"visible_output_tokens":2,"reasoning_tokens":0,"total_tokens":22}',
+              NULL, NULL);
+         INSERT INTO backend_conversations
+             (scope_key, backend, model, session_id, lane, state, record_json)
+             VALUES
+             ('conv-1', 'codex-app-server', 'model', 's', 'writer', 'clean',
+              '{"owner_id":"owner-1","key":"conv-1","backend":"codex-app-server","model":"model","authority":{"session_id":"s","lane":"writer","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r1","committed_turn_ids":[]},"invocation_id":"inv-1","fingerprint":"fp-1","backend_identity":"id-1","handle":"h1","state":"clean","history_count":1,"history_digest":"d1","calls":1,"seed_chars":100,"cold_input_tokens":50,"last_input_tokens":60,"growth_tokens":10}');
+         INSERT INTO backend_prefix_caches (scope_key, record_json)
+             VALUES
+             ('prefix-1', '{"name":"cachedContents/old","expires_at":"2026-12-02T00:00:00Z","cached_tokens":100,"message_count":2,"digest":"digest-1"}');"#,
+    )
+    .unwrap();
+    drop(db);
+
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Legacy);
+    let audited = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(audited.layout, DatabaseState::Legacy);
+    assert!(audited.data_checked);
+    assert!(audited.issues.is_empty(), "{:?}", audited.issues);
+    assert_eq!(audited.legacy_records, 2);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let report = nekos_storage_migrate::apply_with_options(
+        &path,
+        nekos_storage_migrate::MigrationOptions {
+            reset_unverified_activities: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(report.invalidated_caches["backend_conversations"], 1);
+    assert_eq!(report.invalidated_caches["backend_prefix_caches"], 1);
+    assert!(report.backup.is_some());
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value::<i32, _>(None, "user_version", |r| r.get(0))
+            .unwrap(),
+        VERSION
+    );
+    assert!(
+        db.prepare("SELECT ephemeral_base_key FROM generation_stages")
+            .is_err()
+    );
+    let rows: Vec<StageAuditRow> = db
+        .prepare(
+            "SELECT stage_index, prefix_cache_key, cache_strategy, compacted
+             FROM generation_stages WHERE attempt_id='a1' ORDER BY stage_index",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            (0, Some("base-key-1".into()), None, None),
+            (1, None, None, None),
+        ]
+    );
+    let old_index_exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_generation_stages_base_sync')",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(key, None);
-    apply(dir.path().join("legacy.sqlite")).unwrap();
+    let new_index_exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_generation_stages_prefix_cache')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!old_index_exists);
+    assert!(new_index_exists);
+    for table in ["backend_conversations", "backend_prefix_caches"] {
+        assert_eq!(
+            db.query_row::<i64, _, _>(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap(),
+            0,
+            "{table} should be cleared"
+        );
+    }
+    assert!(
+        !db.prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+
+    let backups = backup_paths(dir.path());
+    assert_eq!(backups.len(), 1);
+    assert_eq!(check(&backups[0]).unwrap(), DatabaseState::Legacy);
+    let backup = Connection::open(&backups[0]).unwrap();
+    assert_eq!(
+        backup
+            .query_row::<Option<String>, _, _>(
+                "SELECT ephemeral_base_key FROM generation_stages WHERE attempt_id='a1' AND stage_index=0",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+        Some("base-key-1".into())
+    );
+    drop(backup);
+    drop(db);
+
+    let after = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(after.layout, DatabaseState::Current);
+    assert_eq!(after.legacy_records, 0);
+    assert!(after.issues.is_empty(), "{:?}", after.issues);
+    apply(&path).unwrap();
     assert_eq!(backup_paths(dir.path()).len(), 1);
+}
+
+#[test]
+fn current_v11_backend_cache_records_audit_cleanly_and_invalid_prefix_cache_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v11-caches.sqlite3");
+    let db = seed_current(&path);
+    db.execute_batch(
+        r#"INSERT INTO backend_conversations
+             (scope_key, backend, model, session_id, lane, state, record_json)
+             VALUES
+             ('conv-1', 'claude-cli', 'sonnet', 's', 'writer', 'clean',
+              '{"owner_id":"owner-1","key":"conv-1","backend":"claude-cli","model":"sonnet","authority":{"session_id":"s","lane":"writer","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r1","committed_turn_ids":[]},"invocation_id":"inv-1","fingerprint":"fp-1","backend_identity":"id-1","handle":"h1","state":"clean","anchor_entry_id":"e1","synced_entry_ids":["e1"],"history_count":1,"history_digest":"d1","calls":1,"compaction_generation":0,"last_input_tokens":100,"last_used_at":1764640000}');
+           INSERT INTO backend_prefix_caches (scope_key, record_json)
+             VALUES
+             ('implicit-1', '{"kind":"implicit_anchor","anchor_entry_id":"e1","active_turns":2,"compaction_generation":1,"last_input_tokens":200,"last_used_at":1764640000}'),
+             ('explicit-1', '{"kind":"explicit_remote","name":"cachedContents/1","expires_at":"2026-12-02T01:00:00Z","cached_tokens":500,"anchor_entry_id":null,"synced_entry_ids":["e1"],"message_count":1,"digest":"d1","compaction_generation":0,"last_input_tokens":null}');"#,
+    )
+    .unwrap();
+    drop(db);
+
+    let before = std::fs::read(&path).unwrap();
+    let audit = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(audit.layout, DatabaseState::Current);
+    assert_eq!(audit.legacy_records, 0);
+    assert!(audit.issues.is_empty(), "{:?}", audit.issues);
+    apply(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(backup_paths(dir.path()).is_empty());
+
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "INSERT INTO backend_prefix_caches VALUES ('broken', '{\"kind\":\"unknown\"}')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let broken = nekos_storage_migrate::audit(&path).unwrap();
+    assert!(broken.issues.iter().any(|issue| issue.contains("broken")));
+    assert!(apply(&path).is_err());
 }

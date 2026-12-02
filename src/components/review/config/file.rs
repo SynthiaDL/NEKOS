@@ -1,10 +1,9 @@
 //! Review, verification, repetition and expression-task configuration loading.
 use super::{
-    AuditConfig, AuditWorldMode, CheckedReviewConfig, EphemeralBaseScope, ReviewConfig,
+    AuditConfig, AuditWorldMode, CheckedReviewConfig, HistoryPolicy, PrefixScope, ReviewConfig,
     SingleReviewConfig,
 };
 use crate::components::{
-    context::HistorySelection,
     expression_tasks::config::RawTask,
     review::{AuditId, client::AuditTask},
 };
@@ -16,6 +15,8 @@ use crate::{
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+pub const REVIEW_CONFIG_VERSION: u32 = 9;
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawAudit {
@@ -23,9 +24,9 @@ struct RawAudit {
     task: AuditTask,
     instructions_files: Vec<PathBuf>,
     task_instructions_files: Vec<PathBuf>,
-    history_window: HistorySelection,
+    history: HistoryPolicy,
     world: AuditWorldMode,
-    ephemeral_base_scope: EphemeralBaseScope,
+    prefix_scope: PrefixScope,
 }
 
 #[derive(Clone, Deserialize)]
@@ -33,8 +34,8 @@ struct RawAudit {
 struct RawSingleReview {
     instructions_files: Vec<PathBuf>,
     task_instructions_files: Vec<PathBuf>,
-    history_window: HistorySelection,
-    ephemeral_base_scope: EphemeralBaseScope,
+    history: HistoryPolicy,
+    prefix_scope: PrefixScope,
 }
 
 #[derive(Clone, Deserialize)]
@@ -61,9 +62,9 @@ fn audit(base: &Path, r: RawAudit) -> Result<AuditConfig> {
         task: r.task,
         instructions: instructions(base, &r.instructions_files)?,
         task_instructions: optional_instructions(base, &r.task_instructions_files)?,
-        history: r.history_window,
+        history: r.history,
         world: r.world,
-        ephemeral_base_scope: r.ephemeral_base_scope,
+        prefix_scope: r.prefix_scope,
     })
 }
 
@@ -71,17 +72,17 @@ fn single_review(base: &Path, r: &RawSingleReview) -> Result<SingleReviewConfig>
     Ok(SingleReviewConfig {
         instructions: instructions(base, &r.instructions_files)?,
         task_instructions: optional_instructions(base, &r.task_instructions_files)?,
-        history: r.history_window,
-        ephemeral_base_scope: r.ephemeral_base_scope.clone(),
+        history: r.history,
+        prefix_scope: r.prefix_scope.clone(),
     })
 }
 
 impl ReviewConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 8 {
+        if file.version != REVIEW_CONFIG_VERSION {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported review config version {}; only v8 is supported",
+                "unsupported review config version {}; only v{REVIEW_CONFIG_VERSION} is supported",
                 file.version
             )));
         }
@@ -123,6 +124,7 @@ pub fn load_review_config(path: &Path) -> Result<CheckedReviewConfig> {
 struct RawRepetition {
     enabled: bool,
     actors: Vec<String>,
+    history: HistoryPolicy,
     instructions_files: Vec<PathBuf>,
     revision_guidance_file: PathBuf,
     recent_window: usize,
@@ -135,6 +137,7 @@ impl RawRepetition {
         Ok(super::super::repetition::RepetitionConfig {
             enabled: self.enabled,
             actors: self.actors,
+            history: self.history,
             instructions: instructions(base, &self.instructions_files)?,
             revision_guidance: files::read(base, &self.revision_guidance_file)?,
             recent_window: self.recent_window,

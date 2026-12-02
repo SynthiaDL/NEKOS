@@ -3,7 +3,7 @@ use super::{
     EventsResult, InputConstraintsResult, InteractionResult, PersonaResult, PlanningRequest,
     PlanningTask, Result, StructuredRequest, WorldPlanningSession, invalid,
 };
-use crate::components::context::TranscriptTurn;
+use crate::components::context::HistoryPolicy;
 use crate::components::planning::characterization::Candidate;
 use crate::components::planning::drama::Facet;
 use crate::components::planning::drama::brief::{DirectionBrief, SlimDirectionBrief};
@@ -12,25 +12,8 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 #[derive(Serialize)]
-pub(crate) struct CommittedTurn<'a> {
-    pub turn: u64,
-    user_input: &'a str,
-    narrative: &'a str,
-}
-impl<'a> From<&'a TranscriptTurn> for CommittedTurn<'a> {
-    fn from(t: &'a TranscriptTurn) -> Self {
-        Self {
-            turn: t.turn.turn_sequence,
-            user_input: &t.turn.user_input,
-            narrative: &t.narrative,
-        }
-    }
-}
-#[derive(Serialize)]
 struct CommonInput<'a, D> {
-    scene: &'a str,
     drama: D,
-    committed_turns: Vec<CommittedTurn<'a>>,
     committed_time: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     current_input: Option<&'a str>,
@@ -179,6 +162,7 @@ impl<'a> From<&'a Candidate> for CandidateView<'a> {
 }
 #[derive(Serialize)]
 struct CharacterizationInput<'a> {
+    metric_window: &'a [u64],
     characterization_candidates: Vec<CandidateView<'a>>,
     characterization_context: CharacterizationContext<'a>,
 }
@@ -197,23 +181,17 @@ struct RelationshipsInput {
 }
 #[derive(Serialize)]
 struct CouplingInput<'a> {
-    scene: &'a str,
-    committed_turns: Vec<CommittedTurn<'a>>,
     current_input: &'a str,
 }
 #[derive(Serialize)]
 struct ReactiveGateInput<'a> {
-    scene: &'a str,
     foreground: &'a [String],
-    committed_turns: Vec<CommittedTurn<'a>>,
     current_time: &'a str,
     current_input: &'a str,
 }
 #[derive(Serialize)]
 struct EnvironmentGateInput<'a> {
-    scene: &'a str,
     foreground: &'a [String],
-    committed_turns: Vec<CommittedTurn<'a>>,
     current_time: &'a str,
     current_input: &'a str,
 }
@@ -227,9 +205,7 @@ struct DormantWishGateView<'a> {
 }
 #[derive(Serialize)]
 struct WishGateInput<'a> {
-    scene: &'a str,
     foreground: &'a [String],
-    committed_turns: Vec<CommittedTurn<'a>>,
     current_time: &'a str,
     current_input: &'a str,
     dormant_wishes: Vec<DormantWishGateView<'a>>,
@@ -254,9 +230,7 @@ struct WishSeedTargetView<'a> {
 }
 #[derive(Serialize)]
 struct WishGenerationInput<'a> {
-    scene: &'a str,
     current_time: &'a str,
-    committed_turns: Vec<CommittedTurn<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     active_hooks: Vec<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -270,11 +244,9 @@ struct SetupActiveHookView<'a> {
 }
 #[derive(Serialize)]
 struct SetupGenerationInput<'a> {
-    scene: &'a str,
     current_time: &'a str,
     foreground: &'a [String],
     target_turns: &'a [usize],
-    committed_turns: Vec<CommittedTurn<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     active_hooks: Vec<SetupActiveHookView<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -410,11 +382,9 @@ struct PendingHookView<'a> {
 }
 #[derive(Serialize)]
 struct InputConstraintsInput<'a> {
-    scene: &'a str,
     foreground: &'a [String],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pending_hooks: Vec<PendingHookView<'a>>,
-    committed_turns: Vec<CommittedTurn<'a>>,
     committed_time: &'a str,
     current_input: &'a str,
 }
@@ -422,34 +392,19 @@ struct InputConstraintsInput<'a> {
 pub(crate) struct CharacterizationSnapshot {
     instructions: String,
     committed_time: String,
-    scene: String,
-    committed_turns: Vec<CharacterizationTurn>,
     foreground: Vec<String>,
     metric_window: Vec<u64>,
+    history: HistoryPolicy,
     directions: Vec<crate::components::planning::drama::Direction>,
-}
-struct CharacterizationTurn {
-    turn: u64,
-    user_input: String,
-    narrative: String,
 }
 impl CharacterizationSnapshot {
     pub(crate) fn request(self, candidates: &[&Candidate]) -> Result<PlanningRequest> {
         let input = RecognitionInput {
             common: CommonInput {
                 committed_time: &self.committed_time,
-                scene: &self.scene,
                 current_input: None,
-                committed_turns: self
-                    .committed_turns
-                    .iter()
-                    .map(|t| CommittedTurn {
-                        turn: t.turn,
-                        user_input: &t.user_input,
-                        narrative: &t.narrative,
-                    })
-                    .collect(),
                 drama: CharacterizationInput {
+                    metric_window: &self.metric_window,
                     characterization_candidates: candidates
                         .iter()
                         .map(|c| CandidateView::from(*c))
@@ -468,34 +423,16 @@ impl CharacterizationSnapshot {
                 &self.instructions,
                 &input,
             )?,
-            self.metric_window.clone(),
+            self.metric_window,
+            self.history,
         ))
     }
 }
 impl WorldPlanningSession<'_> {
-    pub(super) fn recent_committed_turns(&self, limit: usize) -> Vec<CommittedTurn<'_>> {
-        crate::components::context::recent_slice(&self.context().transcript, limit)
-            .iter()
-            .map(CommittedTurn::from)
-            .collect()
-    }
-    fn common<'a, D>(
-        &'a self,
-        drama: D,
-        turns: &BTreeSet<u64>,
-        include_input: bool,
-    ) -> CommonInput<'a, D> {
+    fn common<D>(&self, drama: D, include_input: bool) -> CommonInput<'_, D> {
         CommonInput {
             committed_time: &self.context().current_time,
-            scene: &self.context().scene_context,
             current_input: include_input.then_some(self.input()),
-            committed_turns: self
-                .context()
-                .transcript
-                .iter()
-                .filter(|t| turns.contains(&t.turn.turn_sequence))
-                .map(CommittedTurn::from)
-                .collect(),
             drama,
         }
     }
@@ -562,10 +499,7 @@ impl WorldPlanningSession<'_> {
             PlanningTask::Coupling,
             &instructions,
             &CouplingInput {
-                scene: &self.context().scene_context,
                 current_input: self.input(),
-                committed_turns: self
-                    .recent_committed_turns(self.input_window(PlanningTask::Coupling)),
             },
         )?;
         Ok(Some(request))
@@ -594,12 +528,9 @@ impl WorldPlanningSession<'_> {
             PlanningTask::ReactiveGate,
             &self.instructions[&PlanningTask::ReactiveGate],
             &ReactiveGateInput {
-                scene: &self.context().scene_context,
                 current_time: &self.context().current_time,
                 foreground: &self.state().background.foreground,
                 current_input: self.input(),
-                committed_turns: self
-                    .recent_committed_turns(self.input_window(PlanningTask::ReactiveGate)),
             },
         )?;
         Ok(Some(request))
@@ -630,9 +561,6 @@ impl WorldPlanningSession<'_> {
             &EnvironmentGateInput {
                 current_time: &self.context().current_time,
                 foreground: &self.state().background.foreground,
-                scene: &self.context().scene_context,
-                committed_turns: self
-                    .recent_committed_turns(self.input_window(PlanningTask::EnvironmentGate)),
                 current_input: self.input(),
             },
         )?;
@@ -674,10 +602,7 @@ impl WorldPlanningSession<'_> {
                 PlanningTask::WishGate,
                 &self.instructions[&PlanningTask::WishGate],
                 &WishGateInput {
-                    scene: &self.context().scene_context,
                     foreground: &self.state().background.foreground,
-                    committed_turns: self
-                        .recent_committed_turns(self.input_window(PlanningTask::WishGate)),
                     current_time: &self.context().current_time,
                     current_input: self.input(),
                     dormant_wishes,
@@ -730,14 +655,6 @@ impl WorldPlanningSession<'_> {
         ) else {
             return Ok(None);
         };
-        let committed_turns_slice = crate::components::context::recent_slice(
-            &self.context().transcript,
-            wish_cfg.history_window,
-        );
-        let turn_numbers: Vec<u64> = committed_turns_slice
-            .iter()
-            .map(|t| t.turn.turn_sequence)
-            .collect();
         let active_hooks = drama
             .creative
             .hooks
@@ -768,12 +685,7 @@ impl WorldPlanningSession<'_> {
             PlanningTask::WishGeneration,
             &instructions,
             &WishGenerationInput {
-                scene: &self.context().scene_context,
                 current_time: &self.context().current_time,
-                committed_turns: committed_turns_slice
-                    .iter()
-                    .map(CommittedTurn::from)
-                    .collect(),
                 active_hooks,
                 recent_wishes,
                 target: WishSeedTargetView {
@@ -787,7 +699,12 @@ impl WorldPlanningSession<'_> {
         )?;
         let wish_id = format!("wish_{turn}_{}", drama.creative.wishes.len() + 1);
         Ok(Some(WishGenerationPlan {
-            request: PlanningRequest::new(PlanningTask::WishGeneration, structured, turn_numbers),
+            request: PlanningRequest::new(
+                PlanningTask::WishGeneration,
+                structured,
+                vec![],
+                wish_cfg.history,
+            ),
             target,
             seed_trace,
             origin_turn: turn,
@@ -821,14 +738,7 @@ impl WorldPlanningSession<'_> {
             return Ok(None);
         }
         let target_turns = vec![scanned_turn];
-        let committed_turns_slice = crate::components::context::recent_slice(
-            &self.context().transcript,
-            setups_cfg.history_window,
-        );
-        let turn_numbers: Vec<u64> = committed_turns_slice
-            .iter()
-            .map(|t| t.turn.turn_sequence)
-            .collect();
+        let required_turns = vec![latest.turn.turn_sequence];
         let active_hooks = drama
             .creative
             .hooks
@@ -852,14 +762,9 @@ impl WorldPlanningSession<'_> {
             PlanningTask::Setups,
             &instructions,
             &SetupGenerationInput {
-                scene: &self.context().scene_context,
                 current_time: &latest.turn.end_time,
                 foreground: &self.state().background.foreground,
                 target_turns: &target_turns,
-                committed_turns: committed_turns_slice
-                    .iter()
-                    .map(CommittedTurn::from)
-                    .collect(),
                 active_hooks,
                 proposal_rejections:
                     crate::components::planning::proposals::scoped_planning_feedback_input(
@@ -881,7 +786,12 @@ impl WorldPlanningSession<'_> {
             &format!("setup-prewarm-v1:turn-{scanned_turn}"),
         )?;
         Ok(Some(SetupGenerationPlan {
-            request: PlanningRequest::new(PlanningTask::Setups, structured, turn_numbers),
+            request: PlanningRequest::new(
+                PlanningTask::Setups,
+                structured,
+                required_turns,
+                setups_cfg.history,
+            ),
             target_turns,
             scanned_turn,
             scanned_at: latest.turn.end_time.clone(),
@@ -894,14 +804,6 @@ impl WorldPlanningSession<'_> {
         if !self.drama_enabled() && !self.relationships.enabled {
             return Ok(None);
         }
-        let turns = self.recent_turns(PlanningTask::InputConstraints);
-        let committed_turns = self
-            .context()
-            .transcript
-            .iter()
-            .filter(|t| turns.contains(&t.turn.turn_sequence))
-            .map(CommittedTurn::from)
-            .collect();
         let pending_hooks = if self.drama_enabled() {
             self.state()
                 .drama
@@ -927,10 +829,8 @@ impl WorldPlanningSession<'_> {
             PlanningTask::InputConstraints,
             &self.instructions[&PlanningTask::InputConstraints],
             &InputConstraintsInput {
-                scene: &self.context().scene_context,
                 committed_time: &self.context().current_time,
                 foreground: &self.state().background.foreground,
-                committed_turns,
                 current_input: self.input(),
                 pending_hooks,
             },
@@ -938,7 +838,8 @@ impl WorldPlanningSession<'_> {
         Ok(Some(PlanningRequest::new(
             PlanningTask::InputConstraints,
             request,
-            turns,
+            vec![],
+            self.histories.input_constraints,
         )))
     }
     fn recognition_request<D: Serialize, O: schemars::JsonSchema>(
@@ -946,12 +847,14 @@ impl WorldPlanningSession<'_> {
         task: PlanningTask,
         drama: D,
         turns: BTreeSet<u64>,
+        history: HistoryPolicy,
         rules: &str,
     ) -> Result<PlanningRequest> {
         self.recognition_request_with_schema(
             task,
             drama,
             turns,
+            history,
             rules,
             serde_json::to_value(schemars::schema_for!(O))?,
         )
@@ -961,17 +864,19 @@ impl WorldPlanningSession<'_> {
         task: PlanningTask,
         drama: D,
         turns: BTreeSet<u64>,
+        history: HistoryPolicy,
         rules: &str,
         schema: serde_json::Value,
     ) -> Result<PlanningRequest> {
         let input = RecognitionInput {
-            common: self.common(drama, &turns, false),
+            common: self.common(drama, false),
             foreground: &self.state().background.foreground,
         };
         Ok(PlanningRequest::new(
             task,
             Self::request_with_schema(task, rules, &input, schema)?,
             turns.into_iter().collect(),
+            history,
         ))
     }
     pub(crate) fn characterization_snapshot(&self) -> Result<CharacterizationSnapshot> {
@@ -981,27 +886,13 @@ impl WorldPlanningSession<'_> {
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?;
         let context = self.context();
-        let recent = crate::components::context::recent_slice(
-            &context.transcript,
-            self.input_window(PlanningTask::Characterizations),
-        );
+        let metric_window = self.recent_turns_window(self.characterizations_metric_window);
         Ok(CharacterizationSnapshot {
             instructions: self.instructions[&PlanningTask::Characterizations].clone(),
             committed_time: context.current_time.clone(),
-            scene: context.scene_context.clone(),
-            committed_turns: recent
-                .iter()
-                .map(|t| CharacterizationTurn {
-                    turn: t.turn.turn_sequence,
-                    user_input: t.turn.user_input.clone(),
-                    narrative: t.narrative.clone(),
-                })
-                .collect(),
             foreground: self.state().background.foreground.clone(),
-            metric_window: recent
-                .iter()
-                .map(|entry| entry.turn.turn_sequence)
-                .collect(),
+            metric_window,
+            history: self.histories.characterizations,
             directions: state.directions.clone(),
         })
     }
@@ -1019,10 +910,8 @@ impl WorldPlanningSession<'_> {
         state: &crate::components::planning::drama::DramaState,
         rules: &str,
     ) -> Result<PlanningRequest> {
-        let mut turns: BTreeSet<_> = self
-            .recent_turns(PlanningTask::Persona)
-            .into_iter()
-            .collect();
+        let metric_window = self.recent_turns_window(self.persona_metric_window);
+        let mut turns: BTreeSet<_> = metric_window.iter().copied().collect();
         let appearances: Vec<_> = self
             .context()
             .transcript
@@ -1042,10 +931,11 @@ impl WorldPlanningSession<'_> {
         self.recognition_request::<_, PersonaResult>(
             PlanningTask::Persona,
             PersonaInput {
-                metric_window: self.recent_turns(PlanningTask::Persona),
+                metric_window,
                 appearance_turns: appearances,
             },
             turns,
+            self.histories.persona,
             &instructions,
         )
     }
@@ -1061,11 +951,7 @@ impl WorldPlanningSession<'_> {
             .filter(|t| t.turn.turn_sequence > state.activities.recognized_through_turn as u64)
             .map(|t| t.turn.turn_sequence)
             .collect();
-        let mut turns: BTreeSet<_> = self
-            .recent_turns(PlanningTask::Interaction)
-            .into_iter()
-            .collect();
-        turns.extend(&activities);
+        let mut turns: BTreeSet<_> = activities.iter().copied().collect();
         if let Some(last) = self.context().transcript.last() {
             turns.insert(last.turn.turn_sequence);
         }
@@ -1098,6 +984,7 @@ impl WorldPlanningSession<'_> {
                 }),
             },
             turns,
+            self.histories.interaction,
             rules,
         )
     }
@@ -1121,11 +1008,7 @@ impl WorldPlanningSession<'_> {
             .iter()
             .map(|t| t.turn.turn_sequence)
             .collect();
-        let mut turns: BTreeSet<_> = self
-            .recent_turns(PlanningTask::Events)
-            .into_iter()
-            .collect();
-        turns.extend(&event_turns);
+        let turns: BTreeSet<_> = event_turns.iter().copied().collect();
         let hooks = state
             .creative
             .hooks
@@ -1202,12 +1085,13 @@ impl WorldPlanningSession<'_> {
                 },
             },
             turns,
+            self.histories.events,
             rules,
             schema,
         )
     }
     fn relationships_request(&self) -> Result<PlanningRequest> {
-        let opportunity_turns = self.recent_turns(PlanningTask::Relationships);
+        let opportunity_turns = self.recent_turns_window(self.relationships_opportunity_window);
         let through = u64::try_from(self.state().relationships.through)
             .map_err(|_| invalid("relationship observation boundary exceeds turn range"))?;
         let realization_turns: Vec<_> = self
@@ -1250,6 +1134,7 @@ impl WorldPlanningSession<'_> {
                 realization_turns,
             },
             turns,
+            self.histories.relationships,
             &instructions,
         )
     }
@@ -1280,7 +1165,7 @@ impl WorldPlanningSession<'_> {
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
-    use crate::components::context::StoryContext;
+    use crate::components::context::{StoryContext, TranscriptTurn};
     use crate::components::planning::state::PlanningState;
     use nekos_contracts::persistence::{ArchivedTurn, Session};
 
@@ -1322,7 +1207,7 @@ mod snapshot_tests {
         let planner = WorldPlanningSession::new(
             world,
             &config,
-            context,
+            context.clone(),
             "uncommitted input".into(),
             "seed".into(),
         )
@@ -1336,11 +1221,12 @@ mod snapshot_tests {
         let selected = candidates.iter().collect::<Vec<_>>();
         let snapshot = planner.characterization_snapshot().unwrap();
         drop(planner);
-        let request = snapshot.request(&selected).unwrap();
+        let mut request = snapshot.request(&selected).unwrap();
         let after: serde_json::Value = serde_json::from_str(&request.request.input.text()).unwrap();
         assert_eq!(request.committed_turns, [1]);
         assert_eq!(after["committed_time"], "2026-10-20T12:00:00Z");
         assert_eq!(after["foreground"], serde_json::json!(["巧克力", "香草"]));
+        assert_eq!(after["drama"]["metric_window"], serde_json::json!([1]));
         assert_eq!(
             after["drama"]["characterization_candidates"]
                 .as_array()
@@ -1348,14 +1234,28 @@ mod snapshot_tests {
                 .len(),
             1
         );
-        assert_eq!(
-            after["committed_turns"][0]["narrative"],
-            "committed narrative"
-        );
+        assert!(after.get("scene").is_none());
+        assert!(after.get("committed_turns").is_none());
         assert!(after.get("current_input").is_none());
         assert!(after.get("player_character").is_none());
         assert!(after.get("characters").is_none());
-        assert!(request.request.instructions.contains("固定 NPC 名单（characters）"));
+        assert!(
+            request
+                .request
+                .instructions
+                .contains("固定 NPC 名单（characters）")
+        );
+        request.bind(&context, "att-1", "req-1").unwrap();
+        let logical = request.request.logical_context.as_ref().unwrap();
+        assert_eq!(logical.required_from_entry_id.as_deref(), Some("turn-1"));
+        assert_eq!(logical.history.len(), 1);
+        assert_eq!(logical.history[0].id, "turn-1");
+        assert!(
+            logical.fixed[0].parts[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("committed scene")
+        );
     }
 
     #[test]
@@ -1432,7 +1332,7 @@ mod snapshot_tests {
         let planner = WorldPlanningSession::new(
             world,
             &config,
-            context,
+            context.clone(),
             "uncommitted input".into(),
             "seed".into(),
         )
@@ -1442,9 +1342,15 @@ mod snapshot_tests {
             persisted["drama"]["creative"]["hooks"][0]["evidence"],
             serde_json::json!([{"turn": 1}, {"turn": 2}])
         );
-        for task in planner.recognition_tasks().unwrap() {
+        for mut task in planner.recognition_tasks().unwrap() {
             let input: serde_json::Value =
                 serde_json::from_str(&task.request.input.text()).unwrap();
+            assert!(input.get("scene").is_none());
+            assert!(input.get("committed_turns").is_none());
+            task.bind(&context, "att-1", "req-1").unwrap();
+            let logical = task.request.logical_context.as_ref().unwrap();
+            assert_eq!(logical.history.len(), 2);
+            assert_eq!(logical.required_from_entry_id.as_deref(), Some("turn-1"));
             match task.task {
                 PlanningTask::Persona => {
                     assert_eq!(input["drama"]["metric_window"], serde_json::json!([1, 2]));

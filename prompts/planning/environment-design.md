@@ -5,7 +5,7 @@
 输入包含：
 - `trigger_kind`：`"entry"`（新场所首次展开 / 新日常大时段定调）或 `"mid_scene"`（停留期中途推进）
 - `departure_tier`：`"everyday"`（日常有机分化档）或 `"offbeat"`（罕见反常长尾档）
-- `current_time`、`foreground`、`scene`、`committed_turns`、`current_input`、`recent_realized_environments` 与 `proposal_rejections`（当前主控人物为 `{{PLAYER_CHARACTER}}`，候选上限见下方 `candidate_count`）。
+- 前置的已提交对话记录（各 `Turn {seq}` 记录），以及 `current_time`、`foreground`、`scene`、`current_input`、`recent_realized_environments` 与 `proposal_rejections`（当前主控人物为 `{{PLAYER_CHARACTER}}`，候选上限见下方 `candidate_count`）。
 
 严格只返回符合请求 JSON Schema 的对象（`candidates` 数组，数量为 `0` 至下方 `candidate_count` 指定的上限），不使用工具，不输出评分或额外解释。
 
@@ -26,7 +26,7 @@
    - 每条候选只写清**单一核心现场状态或单一外部事件**，不把多个互不相干的背景槽点拼成清单。
 
 4. **三条硬边界**：
-   - **现实因果与预期可落空**：遵循现实世界常识，不引入超自然设定；严格服从 `scene` 与 `committed_turns` 中**已亲历确立的客观事实**，但人物台词中**未经现场验证的主观印象、旧记忆或计划设想**并非客观事实约束，允许实地情况与之不符。对反常或粗粝的现实景象保持其真实物理存在，不画蛇添足解释成假货或错觉。
+   - **现实因果与预期可落空**：遵循现实世界常识，不引入超自然设定；严格服从 `scene` 与已提交对话记录中**已亲历确立的客观事实**，但人物台词中**未经现场验证的主观印象、旧记忆或计划设想**并非客观事实约束，允许实地情况与之不符。对反常或粗粝的现实景象保持其真实物理存在，不画蛇添足解释成假货或错觉。
    - **角色底线与去童话滤镜**：玩家未明确给出时，不对 `{{PLAYER_CHARACTER}}` 及己方角色造成显著人身伤害，也不制造摧毁日常根基的重大灾祸；在此底线之上，不对现实世界原本存在的粗粝、尴尬、扫兴、荒诞或自然本貌做刻意的童话化美化过滤。
    - **只写外部客观现场**：所有字段仅描述外部环境、器物、他者或物理条件本身；严禁描写 `{{PLAYER_CHARACTER}}` 或己方角色的视线、表情、台词、心理、应对决定或后续剧情规定。禁用现代职场或理工公文黑话。对照 `recent_realized_environments` 与 `proposal_rejections` 避免重复近期已演出的套路或已被否决的前提。
 

@@ -6,7 +6,7 @@ use nekos::components::context::persistence::load_context;
 use nekos_inference::Error as InferenceError;
 
 use nekos_inference::{
-    Authority, Backend, LogicalContext, Runtime,
+    Authority, Backend, HistoryEntry, LogicalContext, Runtime, SnapshotIsolation,
     types::{CallOptions, ModelContent, StructuredRequest},
 };
 use nekos_storage::Storage;
@@ -93,6 +93,7 @@ fn context(lane: &str) -> LogicalContext {
             committed_turn_ids: vec!["selected-turn".into()],
         }),
     )
+    .with_isolation(SnapshotIsolation::Linear)
 }
 fn request() -> StructuredRequest {
     StructuredRequest {
@@ -117,10 +118,10 @@ async fn native_scoped_snapshot_policy_and_isolation() {
         let rt = rt.with_session(&rt.open_session("business-one").unwrap());
         let mut c = context("persona");
         c.fixed = vec![ModelContent::user_text("fixed canon")];
-        c.history = vec![ModelContent::user_text("SELECTED HISTORY")];
+        c.history = vec![HistoryEntry::user_text("selected-turn", "SELECTED HISTORY")];
         let first = rt.execute(request(), &c).await.unwrap();
         let second = rt.execute(request(), &c).await.unwrap();
-        assert_eq!(first.handle == second.handle, kind != "claude", "{kind}");
+        assert_eq!(first.handle, second.handle, "{kind}");
         let a = c.authority.as_mut().unwrap();
         a.lane = "audit".into();
         let other = rt.execute(request(), &c).await.unwrap();
@@ -129,7 +130,7 @@ async fn native_scoped_snapshot_policy_and_isolation() {
             .backend_conversations_for_session("business-one")
             .await
             .unwrap();
-        assert_eq!(rows.len(), if kind == "claude" { 0 } else { 2 });
+        assert_eq!(rows.len(), 2, "{kind}");
     }
 }
 #[tokio::test]
@@ -178,15 +179,23 @@ async fn process_writer_reuses_revision_and_rebuilds_after_rollback() {
         let mut c = context("writer");
         c.kind = nekos_inference::ContextKind::History;
         c.fixed = vec![ModelContent::user_text("CANON")];
-        c.history = vec![
-            ModelContent::user_text("AUTHORITATIVE"),
-            ModelContent::model_text("committed"),
-        ];
+        c.history = vec![HistoryEntry::new(
+            "turn-1",
+            vec![
+                ModelContent::user_text("AUTHORITATIVE"),
+                ModelContent::model_text("committed"),
+            ],
+        )];
         c.input = "current".into();
         let a = rt.execute(request(), &c).await.unwrap();
         let handle = a.handle.clone();
-        c.history.push(ModelContent::user_text(c.input.text()));
-        c.history.push(a.response.unwrap());
+        c.history.push(HistoryEntry::new(
+            "turn-2",
+            vec![
+                ModelContent::user_text(c.input.text()),
+                a.response.unwrap(),
+            ],
+        ));
         c.input = "revision".into();
         let shared = rt.clone();
         drop(rt);
@@ -202,7 +211,7 @@ async fn process_writer_reuses_revision_and_rebuilds_after_rollback() {
             .collect();
         assert_eq!(calls.len(), 2, "{kind}");
         assert_eq!(calls[0]["pid"], calls[1]["pid"], "{kind}");
-        c.history.truncate(2);
+        c.history.truncate(1);
         let d = rt.execute(request(), &c).await.unwrap();
         assert_ne!(handle, d.handle, "{kind}");
     }
@@ -266,7 +275,7 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
             .backend_conversations_for_session(&session.id)
             .await
             .unwrap();
-        assert_eq!(rows.len(), usize::from(kind != "claude"), "{kind}");
+        assert_eq!(rows.len(), 1, "{kind}");
         assert!(
             rows.iter()
                 .all(|r| r.state == nekos_inference::ConversationState::Pending)
@@ -338,7 +347,6 @@ async fn claude_physical_input_is_separate_from_billing_and_used_for_rotation() 
         .await
         .unwrap();
     assert_eq!(rows[0].last_input_tokens, Some(180));
-    assert_eq!(rows[0].cold_input_tokens, 180);
 }
 #[tokio::test]
 async fn migration_invalidates_legacy_handles_once_without_changing_story() {
@@ -410,16 +418,26 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
         let rt = Runtime::new(first_backend, s.clone());
         let first = rt.execute(request(), &c).await.unwrap();
         let handle = first.handle.clone();
-        c.history.push(ModelContent::user_text(c.input.text()));
-        c.history.push(first.response.unwrap());
+        c.history.push(HistoryEntry::new(
+            "turn-1",
+            vec![
+                ModelContent::user_text(c.input.text()),
+                first.response.unwrap(),
+            ],
+        ));
         drop(rt);
         let rt = Runtime::new(backend_in_environment(kind, &environment), s.clone());
         c.input = "authoritative revision".into();
         let out = rt.execute(request(), &c).await.unwrap();
         assert_ne!(handle, out.handle);
         assert_eq!(out.output.metrics.request_attempts, 2, "{kind}");
-        c.history.push(ModelContent::user_text(c.input.text()));
-        c.history.push(out.response.unwrap());
+        c.history.push(HistoryEntry::new(
+            "turn-2",
+            vec![
+                ModelContent::user_text(c.input.text()),
+                out.response.unwrap(),
+            ],
+        ));
         c.input = "forbidden".into();
         assert!(
             rt.execute(request(), &c).await.is_err(),
@@ -508,15 +526,20 @@ async fn cli_backends_populate_audit_metadata_on_cold_and_warm_calls() {
         let rt = rt.with_session(&rt.open_session("business-one").unwrap());
         let mut c = context(if kind == "codex" { "persona" } else { "writer" });
         if kind == "codex" {
-            c.kind = nekos_inference::ContextKind::Snapshot;
+            c.kind = nekos_inference::ContextKind::Snapshot {
+                isolation: SnapshotIsolation::Linear,
+            };
         } else {
             c.kind = nekos_inference::ContextKind::History;
         }
         c.fixed = vec![ModelContent::user_text("CANON")];
-        c.history = vec![
-            ModelContent::user_text("AUTHORITATIVE"),
-            ModelContent::model_text("committed"),
-        ];
+        c.history = vec![HistoryEntry::new(
+            "turn-1",
+            vec![
+                ModelContent::user_text("AUTHORITATIVE"),
+                ModelContent::model_text("committed"),
+            ],
+        )];
         c.input = "cold-turn".into();
 
         let first = rt.execute(request(), &c).await.unwrap();
@@ -541,8 +564,13 @@ async fn cli_backends_populate_audit_metadata_on_cold_and_warm_calls() {
         );
 
         if kind != "codex" {
-            c.history.push(ModelContent::user_text(c.input.text()));
-            c.history.push(first.response.unwrap());
+            c.history.push(HistoryEntry::new(
+                "turn-2",
+                vec![
+                    ModelContent::user_text(c.input.text()),
+                    first.response.unwrap(),
+                ],
+            ));
         }
         c.input = "warm-turn".into();
 
@@ -571,29 +599,36 @@ async fn cli_backends_populate_audit_metadata_on_cold_and_warm_calls() {
 }
 
 #[tokio::test]
-async fn codex_marginal_snapshot_rotates_immediately_instead_of_doubling_context() {
+async fn codex_strict_snapshot_uses_ephemeral_fork_without_mutating_base_thread() {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("db")).await.unwrap();
     let (backend, _fixture, _environment) = backend("codex");
-    let rt = Runtime::new(backend, storage);
+    let rt = Runtime::new(backend, storage.clone());
 
     let mut req = request();
     req.instructions = "Short instructions.".into();
-    let mut c = context("audit:continuity_reality");
-    c.history = vec![ModelContent::user_text("长对话历史记录。".repeat(200))];
+    let mut c = context("audit:continuity_reality").with_isolation(SnapshotIsolation::Strict);
+    c.history = vec![HistoryEntry::user_text(
+        "turn-1",
+        "长对话历史记录。".repeat(200),
+    )];
     c.input = "candidate".into();
 
     let first = rt.execute(req.clone(), &c).await.unwrap();
     let second = rt.execute(req, &c).await.unwrap();
-    assert_ne!(
-        first.handle, second.handle,
-        "marginal full-history snapshot (<10% reuse savings) must rotate instead of reusing"
-    );
-    assert_eq!(second.output.metrics.session_reused, Some(false));
+    assert!(first.handle.is_none());
+    assert!(second.handle.is_none());
+    assert_eq!(second.output.metrics.session_reused, Some(true));
+    let rows = storage
+        .backend_conversations_for_session("business-one")
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, nekos_inference::ConversationState::Clean);
 }
 
 #[tokio::test]
-async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revised() {
+async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_revised() {
     let dir = tempfile::tempdir().unwrap();
     let capture = dir.path().join("workers");
     let control = ControlSpec {
@@ -605,10 +640,13 @@ async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revise
     let rt = Runtime::new(backend, storage.clone());
 
     let rt = rt.with_session(&rt.open_session("business-one").unwrap());
-    // Exceed Antigravity's 128 KB inline history limit so Turn 1 spills into the agent file.
+    // Exceed Antigravity's 128 KB inline history limit so Turn 1 bootstraps in chunks.
     let long_history = "已提交的长对话历史。".repeat(12_000);
     let fixed = ModelContent::user_text("CANON");
-    let initial_history = vec![ModelContent::model_text(&long_history)];
+    let initial_history = vec![HistoryEntry::new(
+        "turn-0",
+        vec![ModelContent::model_text(&long_history)],
+    )];
 
     let mut turn1 = context("writer");
     turn1.kind = nekos_inference::ContextKind::History;
@@ -623,10 +661,13 @@ async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revise
 
     // Unrevised turn commits a compacted user entry; Reconcile aligns the digest.
     let mut committed_after_t1 = vec![fixed.clone()];
-    committed_after_t1.extend(initial_history.clone());
-    committed_after_t1.push(ModelContent::user_text(
-        "## 已提交回合\n\n### 用户输入\n\n你好",
-    ));
+    committed_after_t1.extend(
+        initial_history
+            .iter()
+            .flat_map(|entry| entry.messages.iter().cloned()),
+    );
+    let committed_t1_user = ModelContent::user_text("## 已提交回合\n\n### 用户输入\n\n你好");
+    committed_after_t1.push(committed_t1_user.clone());
     committed_after_t1.push(first_response.clone());
     rt.finish_attempt_with_history(
         "attempt-1",
@@ -639,7 +680,7 @@ async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revise
     .await
     .unwrap();
 
-    // Turn 2 must reuse the live worker & conversation via incremental sync without spilling again.
+    // Turn 2 must reuse the live worker & conversation via incremental sync without re-bootstrapping.
     let mut turn2 = context("writer");
     turn2.kind = nekos_inference::ContextKind::History;
     {
@@ -649,7 +690,11 @@ async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revise
         auth.request_id = "request-2".into();
     }
     turn2.fixed = vec![fixed.clone()];
-    turn2.history = committed_after_t1[1..].to_vec();
+    turn2.history = initial_history.clone();
+    turn2.history.push(HistoryEntry::new(
+        "turn-1",
+        vec![committed_t1_user.clone(), first_response.clone()],
+    ));
     turn2.input = "## 当前时间\n2026-09-05\n## 本轮用户输入\n继续".into();
 
     let second = rt.execute(request(), &turn2).await.unwrap();
@@ -687,13 +732,18 @@ async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revise
         auth.request_id = "request-3".into();
     }
     turn3.fixed = vec![fixed];
-    turn3.history = committed_after_t1[1..].to_vec();
-    turn3.history.push(ModelContent::user_text(
-        "## 已提交回合\n\n### 用户输入\n\n继续",
+    turn3.history = initial_history;
+    turn3.history.push(HistoryEntry::new(
+        "turn-1",
+        vec![committed_t1_user, first_response],
     ));
-    turn3
-        .history
-        .push(ModelContent::model_text("{\"greeting\":\"revised\"}"));
+    turn3.history.push(HistoryEntry::new(
+        "turn-2",
+        vec![
+            ModelContent::user_text("## 已提交回合\n\n### 用户输入\n\n继续"),
+            ModelContent::model_text("{\"greeting\":\"revised\"}"),
+        ],
+    ));
     turn3.input = "## 当前时间\n2026-09-05\n## 本轮用户输入\n第三轮".into();
 
     let third = rt.execute(request(), &turn3).await.unwrap();
@@ -703,39 +753,40 @@ async fn antigravity_writer_reuses_unrevised_spilled_turn_and_invalidates_revise
     );
     assert_eq!(third.output.metrics.session_reused, Some(false));
 
-    let mut calls: Vec<serde_json::Value> = std::fs::read_dir(&capture)
+    let calls: Vec<serde_json::Value> = std::fs::read_dir(&capture)
         .unwrap()
         .map(|entry| {
             let path = entry.unwrap().path();
-            (
-                path.file_name().unwrap().to_os_string(),
-                serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&path).unwrap())
-                    .unwrap(),
-            )
+            serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&path).unwrap())
+                .unwrap()
         })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .map(|(_, v)| v)
         .collect();
-    assert_eq!(calls.len(), 3);
-    calls.sort_by_key(|v| {
-        let input = v["input"].as_str().unwrap();
-        u8::from(input.contains("第三轮")) * 2 + u8::from(input.contains("继续"))
-    });
+    let t1_final = calls
+        .iter()
+        .find(|v| v["input"].as_str().unwrap().contains("## 本轮用户输入\n你好"))
+        .unwrap();
+    let t2_final = calls
+        .iter()
+        .find(|v| v["input"].as_str().unwrap().contains("## 本轮用户输入\n继续"))
+        .unwrap();
+    let t3_final = calls
+        .iter()
+        .find(|v| v["input"].as_str().unwrap().contains("## 本轮用户输入\n第三轮"))
+        .unwrap();
     assert_eq!(
-        calls[0]["pid"], calls[1]["pid"],
+        t1_final["pid"], t2_final["pid"],
         "unrevised Turn 2 must reuse Turn 1's live Antigravity worker process"
     );
     assert!(
-        calls[1]["input"]
+        t2_final["input"]
             .as_str()
             .unwrap()
             .contains("retain_messages=2 discard_messages=2 append_messages=2"),
         "Turn 2 must send incremental sync replacing only the compacted turn: {}",
-        calls[1]["input"]
+        t2_final["input"]
     );
     assert_ne!(
-        calls[1]["pid"], calls[2]["pid"],
+        t2_final["pid"], t3_final["pid"],
         "Turn 3 after revision invalidation must spawn a fresh worker process"
     );
 }

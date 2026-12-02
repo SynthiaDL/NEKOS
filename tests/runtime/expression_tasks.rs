@@ -4,7 +4,7 @@ use super::support::{
 use crate::common::TestPlanningClient;
 use nekos::{
     components::{
-        context::HistorySelection, expression_tasks::config::*, review::types::VerificationResult,
+        context::HistoryPolicy, expression_tasks::config::*, review::types::VerificationResult,
         sessions::create_session,
     },
     orchestrator::{Clients, Orchestrator},
@@ -33,6 +33,7 @@ fn extract_candidate(input: &str) -> Option<&str> {
 struct Classifier {
     failure: Option<&'static str>,
     calls: Arc<Mutex<Vec<String>>>,
+    logical_contexts: Arc<Mutex<Vec<nekos_inference::LogicalContext>>>,
 }
 impl StructuredClient for Classifier {
     fn model_name(&self) -> &'static str {
@@ -50,6 +51,9 @@ impl StructuredClient for Classifier {
             let rest = raw.strip_prefix("## task\n").expect("missing ## task");
             let task_meta: Value = serde_json::from_str(rest.lines().next().unwrap_or(""))?;
             self.calls.lock().unwrap().push(raw);
+            if let Some(logical) = request.logical_context {
+                self.logical_contexts.lock().unwrap().push(logical);
+            }
             if let Some(message) = self.failure {
                 return Err(nekos_inference::Error::RequestTimeout(message.into()));
             }
@@ -81,6 +85,10 @@ fn task(id: &str) -> TaskConfig {
         id: id.into(),
         enabled: true,
         writer_model: "fake-writer".into(),
+        history: HistoryPolicy::Compact {
+            compaction_limit: 45_000,
+            retain_turns: 5,
+        },
         instructions: "classification".into(),
         context: ContextConfig {
             scene: false,
@@ -210,12 +218,13 @@ async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels(
     ]);
     let classifier = Classifier::default();
     let calls = classifier.calls.clone();
+    let logical_contexts = classifier.logical_contexts.clone();
     let mut t = task("frequency-task");
     t.ruleset.rules[0].decision = DecisionConfig::Frequency {
         groups: vec![Group {
             id: GroupId::Personal("红豆".into()),
             actors: vec!["红豆".into()],
-            horizon: HistorySelection::Full,
+            horizon: Horizon::Full,
             speaking_turn_window: 8,
             minimum_samples: 0,
             allowed_hits: 8,
@@ -238,16 +247,20 @@ async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels(
             .unwrap();
     }
     let calls = calls.lock().unwrap();
+    let logical_contexts = logical_contexts.lock().unwrap();
     let historical_first: Vec<_> = calls
         .iter()
-        .filter(|c| extract_candidate(c) == Some("红豆：第一轮。"))
+        .zip(logical_contexts.iter())
+        .filter(|(c, _)| extract_candidate(c) == Some("红豆：第一轮。"))
         .collect();
     // Current recognition plus at most one source-correct historical recognition.
     assert!(historical_first.len() <= 2);
-    for c in historical_first {
+    for (c, logical) in historical_first {
         assert!(!c.contains("第二轮"));
         assert!(!c.contains("未来第三轮"));
-        assert!(c.contains("## history\n\n（无）"));
+        assert!(!c.contains("## history"));
+        assert_eq!(logical.fixed[0].parts[0]["text"], "## history\n");
+        assert!(logical.history.is_empty());
     }
 }
 
@@ -267,13 +280,14 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
     ]);
     let classifier = Classifier::default();
     let calls = classifier.calls.clone();
+    let logical_contexts = classifier.logical_contexts.clone();
     let mut t = task("review-world-task");
     t.context.world = WorldMode::Review;
     t.ruleset.rules[0].decision = DecisionConfig::Frequency {
         groups: vec![Group {
             id: GroupId::Personal("红豆".into()),
             actors: vec!["红豆".into()],
-            horizon: HistorySelection::Full,
+            horizon: Horizon::Full,
             speaking_turn_window: 8,
             minimum_samples: 0,
             allowed_hits: 8,
@@ -331,12 +345,13 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
         .unwrap();
 
     let calls = calls.lock().unwrap();
+    let logical_contexts = logical_contexts.lock().unwrap();
     assert_eq!(
         calls.len(),
         2,
         "turn-1 recognition must hit CandidateCache on turn 2"
     );
-    for call in calls.iter() {
+    for (index, (call, logical)) in calls.iter().zip(logical_contexts.iter()).enumerate() {
         let meta = parse_task_metadata(call);
         let world_text = meta["world"].as_str().expect("world string");
         assert!(!world_text.contains("## 世界状态"));
@@ -345,7 +360,9 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
         let parsed: Value = serde_json::from_str(world_text)
             .expect("WorldMode::Review must serialize pure ReviewView JSON");
         assert!(parsed.is_object());
-        assert!(call.contains("## history\n\n"));
+        assert!(!call.contains("## history"));
+        assert_eq!(logical.fixed[0].parts[0]["text"], "## history\n");
+        assert_eq!(logical.history.len(), index);
         assert!(call.contains("## current\n\n"));
     }
 }
@@ -471,7 +488,7 @@ async fn expression_partial_failures_preserve_completed_recognitions() {
                 groups: vec![Group {
                     id: GroupId::Personal("红豆".into()),
                     actors: vec!["红豆".into()],
-                    horizon: HistorySelection::Full,
+                    horizon: Horizon::Full,
                     speaking_turn_window: 8,
                     minimum_samples: 0,
                     allowed_hits: 8,

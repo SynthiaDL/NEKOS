@@ -167,9 +167,26 @@ pub struct ModelMetrics {
     pub cli_version: Option<String>,
     pub instructions_bytes: Option<u64>,
     pub session_reused: Option<bool>,
+    pub cache_strategy: Option<nekos_contracts::backend::CacheStrategyKind>,
+    pub prefix_cache_key: Option<String>,
+    pub compacted: Option<bool>,
     pub physical_input_tokens: Option<u64>,
     pub context_window: Option<u64>,
     pub context_warning: Option<Box<ContextWarning>>,
+}
+impl ModelMetrics {
+    pub fn record_strategy(
+        &mut self,
+        strategy: nekos_contracts::backend::CacheStrategyKind,
+        prefix_cache_key: Option<String>,
+        compacted: bool,
+        session_reused: bool,
+    ) {
+        self.cache_strategy = Some(strategy);
+        self.prefix_cache_key = prefix_cache_key;
+        self.compacted = Some(compacted);
+        self.session_reused = Some(session_reused);
+    }
 }
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct CallOptions {
@@ -321,8 +338,11 @@ impl StructuredRequest {
         #[derive(Serialize)]
         struct ContextKey<'a> {
             kind: crate::ContextKind,
+            prefix_scope: &'a crate::PrefixScope,
+            compaction: crate::CompactionPolicy,
+            required_from_entry_id: Option<&'a str>,
             fixed: &'a [ModelContent],
-            history: &'a [ModelContent],
+            history: &'a [crate::HistoryEntry],
         }
         #[derive(Serialize)]
         struct PreparationKey<'a> {
@@ -341,9 +361,12 @@ impl StructuredRequest {
             return Ok(None);
         };
         Ok(Some(configuration_fingerprint(&PreparationKey {
-            format: "nekos-preparation-v3-logical-context",
+            format: "nekos-preparation-v4-logical-context",
             logical_context: self.logical_context.as_ref().map(|c| ContextKey {
                 kind: c.kind,
+                prefix_scope: &c.prefix_scope,
+                compaction: c.compaction,
+                required_from_entry_id: c.required_from_entry_id.as_deref(),
                 fixed: &c.fixed,
                 history: &c.history,
             }),
@@ -478,7 +501,7 @@ pub trait StructuredClient: Send + Sync {
 
 /// A provider-native history message. Parts are intentionally opaque so fields such as
 /// Gemini's `thoughtSignature` survive storage and replay without being interpreted.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ModelContent {
     pub role: String,
     pub parts: Vec<serde_json::Value>,
@@ -544,18 +567,6 @@ pub struct CacheOutput {
 }
 
 pub type CacheFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
-/// Optional provider capability; inline clients do not implement remote prefix caches.
-pub trait ExplicitCache: Send + Sync {
-    fn create_cache<'a>(
-        &'a self,
-        instructions: &'a str,
-        contents: &'a [&'a ModelContent],
-        name: &'a str,
-        ttl: u64,
-    ) -> CacheFuture<'a, CacheOutput>;
-    fn renew_cache<'a>(&'a self, name: &'a str, ttl: u64) -> CacheFuture<'a, CacheOutput>;
-    fn count_tokens<'a>(&'a self, contents: &'a [&'a ModelContent]) -> CacheFuture<'a, u64>;
-}
 
 /// Apply client defaults without overriding explicit per-call options.
 pub struct ConfiguredClient<C> {

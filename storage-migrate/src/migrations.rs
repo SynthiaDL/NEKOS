@@ -530,6 +530,24 @@ pub(crate) fn migrate_v8_to_v9(tx: &rusqlite::Connection) -> rusqlite::Result<()
     )
 }
 
+pub(crate) fn migrate_v9_to_v10(tx: &rusqlite::Connection) -> rusqlite::Result<()> {
+    tx.execute_batch("ALTER TABLE generation_stages ADD COLUMN ephemeral_base_key TEXT")
+}
+
+pub(crate) fn migrate_v10_to_v11(tx: &rusqlite::Connection) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "DROP INDEX IF EXISTS idx_generation_stages_base_sync;
+         ALTER TABLE generation_stages RENAME COLUMN ephemeral_base_key TO prefix_cache_key;
+         ALTER TABLE generation_stages ADD COLUMN cache_strategy TEXT;
+         ALTER TABLE generation_stages ADD COLUMN compacted INTEGER;
+         CREATE INDEX IF NOT EXISTS idx_generation_stages_prefix_cache
+             ON generation_stages(prefix_cache_key, created_at, attempt_id, stage_index)
+             WHERE prefix_cache_key IS NOT NULL;
+         DELETE FROM backend_conversations;
+         DELETE FROM backend_prefix_caches;",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -649,8 +667,4 @@ mod tests {
         migrate_scene_layout(&mut db).unwrap();
         assert!(!table_has_column(&db, "scenes", "end_time").unwrap());
     }
-}
-
-pub(crate) fn migrate_v9_to_v10(tx: &rusqlite::Connection) -> rusqlite::Result<()> {
-    tx.execute_batch("ALTER TABLE generation_stages ADD COLUMN ephemeral_base_key TEXT")
 }

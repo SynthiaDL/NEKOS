@@ -10,7 +10,7 @@ use super::{
     types::{AuditResult, VerificationResult},
 };
 use crate::Result;
-use crate::components::context::TurnContext;
+use crate::components::context::{SnapshotIsolation, TurnContext};
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::CheckedTurnDraft;
 use nekos_inference::types::{CallInput, InputPart, StructuredClient};
@@ -158,10 +158,14 @@ pub(crate) async fn verify<R: StructuredClient>(
         InputPart::cached(shared),
         InputPart::text(verification_tail),
     ]);
-    let context = match config.ephemeral_base_scope.as_option() {
-        Some(scope) => turn.snapshot_with_base_scope("verification", config.history, scope, input),
-        None => turn.snapshot("verification", config.history, input),
-    };
+    let context = turn.snapshot_with_prefix_scope(
+        "verification",
+        config.history,
+        config.prefix_scope.clone(),
+        SnapshotIsolation::Strict,
+        None,
+        input,
+    );
     checked_verification(
         client,
         world_context.proposals(),

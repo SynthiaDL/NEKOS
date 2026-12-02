@@ -1,7 +1,7 @@
 //! Initial draft and revision prompt sources and writing policies.
 use super::{CheckedWritingConfig, WritingConfig};
 use crate::{
-    components::prompt::instructions,
+    components::{context::HistoryPolicy, prompt::instructions},
     config::{
         Error, Result,
         files::{self, read},
@@ -10,6 +10,8 @@ use crate::{
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+
+pub const WRITING_CONFIG_VERSION: u32 = 4;
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,6 +24,7 @@ pub struct WritingConfigFile {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawStageWritingConfig {
+    history: HistoryPolicy,
     instructions_files: Vec<PathBuf>,
     thinking_enabled: bool,
     retain_attempt_thought_signatures: bool,
@@ -42,6 +45,7 @@ impl RawStageWritingConfig {
         };
         Ok(WritingConfig::new(super::WritingConfigData {
             instructions: instructions(base, &self.instructions_files)?,
+            history: self.history,
             thinking_enabled: self.thinking_enabled,
             retain_attempt_thought_signatures: self.retain_attempt_thought_signatures,
             turn_reminder,
@@ -52,9 +56,9 @@ impl RawStageWritingConfig {
 impl WritingConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 3 {
+        if file.version != WRITING_CONFIG_VERSION {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported writing config version {}; only v3 is supported",
+                "unsupported writing config version {}; only v{WRITING_CONFIG_VERSION} is supported",
                 file.version
             )));
         }

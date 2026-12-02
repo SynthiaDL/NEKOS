@@ -265,7 +265,7 @@ fn cold_base_rebuilds_are_attributed_to_the_runtime_key_even_across_since() {
     let path = dir.path().join("bases.sqlite");
     let conn = create_current_db(&path);
     let version = "0.171.0".to_owned();
-    let sync = |id, time, key: Option<&str>, reused, cached| {
+    let sync = |id, time, key: Option<&str>, reused, compacted: Option<bool>, cached| {
         insert_stage(
             &conn,
             &StageSeed {
@@ -285,18 +285,19 @@ fn cold_base_rebuilds_are_attributed_to_the_runtime_key_even_across_since() {
             },
         );
         conn.execute(
-            "UPDATE generation_stages SET ephemeral_base_key=?1 WHERE attempt_id=?2",
-            params![key, id],
+            "UPDATE generation_stages SET cache_strategy='explicit_cross_session', prefix_cache_key=?1, compacted=?2 WHERE attempt_id=?3",
+            params![key, compacted.map(i64::from), id],
         )
         .unwrap();
     };
-    // Distinct schemas, interleaved warm updates and a legacy record without identity.
-    sync("a1", 1, Some("base-a"), false, 0);
-    sync("b1", 1, Some("base-b"), false, 0);
-    sync("c1", 1, Some("base-c"), false, 0);
-    sync("legacy", 2, None, false, 0);
-    sync("a2", 3, Some("base-a"), true, 900);
-    sync("b2", 3, Some("base-b"), true, 100);
+    // Distinct schemas, interleaved warm updates, intentional compaction rebuild, and a legacy record without identity.
+    sync("a1", 1, Some("base-a"), false, Some(false), 0);
+    sync("b1", 1, Some("base-b"), false, Some(false), 0);
+    sync("c1", 1, Some("base-c"), false, Some(false), 0);
+    sync("legacy", 2, None, false, Some(false), 0);
+    sync("a2", 3, Some("base-a"), true, Some(false), 900);
+    sync("b2", 3, Some("base-b"), true, Some(false), 100);
+    sync("b3", 3, Some("base-b"), false, Some(true), 0);
     let db = path.to_str().unwrap();
     let clean = run_db_audit(&["--db", db, "--json"]);
     assert_eq!(
@@ -305,11 +306,20 @@ fn cold_base_rebuilds_are_attributed_to_the_runtime_key_even_across_since() {
         "{}",
         String::from_utf8_lossy(&clean.stdout)
     );
-    assert_eq!(parse_json_stdout(&clean).unattributed_base_syncs, 1);
+    let clean_report = parse_json_stdout(&clean);
+    assert_eq!(clean_report.unattributed_base_syncs, 1);
+    assert_eq!(clean_report.cache_strategy_summary.len(), 1);
+    assert_eq!(
+        clean_report.cache_strategy_summary[0]
+            .cache_strategy
+            .as_deref(),
+        Some("explicit_cross_session")
+    );
+    assert_eq!(clean_report.cache_strategy_summary[0].compacted_count, 1);
     // A warm update does not erase evidence. Even high cached usage on a newly
     // created thread does not turn the cold start into logical base reuse.
-    sync("a3", 4, Some("base-a"), false, 950);
-    sync("a4", 4, Some("base-a"), false, 0);
+    sync("a3", 4, Some("base-a"), false, Some(false), 950);
+    sync("a4", 4, Some("base-a"), false, Some(false), 0);
     let result = run_db_audit(&[
         "--db",
         db,
@@ -328,6 +338,8 @@ fn cold_base_rebuilds_are_attributed_to_the_runtime_key_even_across_since() {
     for (a, (current, previous)) in report.anomalies.iter().zip([("a3", "a2"), ("a4", "a3")]) {
         assert_eq!(a.kind, AnomalyKind::EphemeralBaseColdRebuild);
         assert_eq!(a.scope_key.as_deref(), Some("base-a"));
+        assert_eq!(a.cache_strategy.as_deref(), Some("explicit_cross_session"));
+        assert_eq!(a.compacted, Some(false));
         assert_eq!(a.attempt_id.as_deref(), Some(current));
         assert_eq!(a.details["previous_attempt_id"], previous);
     }
@@ -987,7 +999,9 @@ fn handles_pre_v8_schema_gracefully() {
             "session_reused",
             "physical_input_tokens",
             "context_window",
-            "ephemeral_base_key",
+            "cache_strategy",
+            "prefix_cache_key",
+            "compacted",
         ]
     );
     assert_eq!(report.scanned_stages, 1);
@@ -1180,7 +1194,8 @@ fn detects_context_window_near_limit_and_exceeded_and_profiles_turn_context() {
         },
     );
     conn.execute(
-        "UPDATE generation_stages SET physical_input_tokens = 382500, context_window = 450000 \
+        "UPDATE generation_stages SET physical_input_tokens = 382500, context_window = 450000, \
+         cache_strategy = 'single_session_only', prefix_cache_key = 'writer-k1', compacted = 0 \
          WHERE attempt_id = 'att-ctx' AND stage_index = 0",
         [],
     )
@@ -1205,7 +1220,8 @@ fn detects_context_window_near_limit_and_exceeded_and_profiles_turn_context() {
         },
     );
     conn.execute(
-        "UPDATE generation_stages SET physical_input_tokens = 432000, context_window = 450000 \
+        "UPDATE generation_stages SET physical_input_tokens = 432000, context_window = 450000, \
+         cache_strategy = 'explicit_cross_session', prefix_cache_key = 'review-k1', compacted = 1 \
          WHERE attempt_id = 'att-ctx' AND stage_index = 1",
         [],
     )
@@ -1280,8 +1296,26 @@ fn detects_context_window_near_limit_and_exceeded_and_profiles_turn_context() {
     assert_eq!(profile.stages.len(), 2);
     assert_eq!(profile.stages[0].physical_input_tokens, Some(382_500));
     assert_eq!(profile.stages[0].context_window, Some(450_000));
+    assert_eq!(
+        profile.stages[0].cache_strategy.as_deref(),
+        Some("single_session_only")
+    );
+    assert_eq!(
+        profile.stages[0].prefix_cache_key.as_deref(),
+        Some("writer-k1")
+    );
+    assert_eq!(profile.stages[0].compacted, Some(false));
     assert_eq!(profile.stages[1].physical_input_tokens, Some(432_000));
     assert_eq!(profile.stages[1].context_window, Some(450_000));
+    assert_eq!(
+        profile.stages[1].cache_strategy.as_deref(),
+        Some("explicit_cross_session")
+    );
+    assert_eq!(
+        profile.stages[1].prefix_cache_key.as_deref(),
+        Some("review-k1")
+    );
+    assert_eq!(profile.stages[1].compacted, Some(true));
 
     let profile_text_out =
         run_db_audit(&["--db", db_arg, "--turn-inputs", "--session", "sess-ctx"]);
@@ -1291,7 +1325,298 @@ fn detects_context_window_near_limit_and_exceeded_and_profiles_turn_context() {
         "{profile_text}"
     );
     assert!(
+        profile_text.contains("cache=single_session_only"),
+        "{profile_text}"
+    );
+    assert!(
         profile_text.contains("ctx=432000/450000(96.0%)"),
         "{profile_text}"
     );
+    assert!(
+        profile_text.contains("cache=explicit_cross_session, compacted"),
+        "{profile_text}"
+    );
+}
+
+#[test]
+fn audits_compaction_estimator_and_alerts_on_drift() {
+    let payload_15k = "a".repeat(15_000);
+    let payload_10k = "b".repeat(10_000);
+    let payload_20k = "c".repeat(20_000);
+
+    // 1. Within-tolerance backend (~0.30 tok/B vs expected 1/3 ≈ 0.333 tok/B) passes cleanly,
+    //    while tiny prompts (<20kB), reused stages, history_prewarm, and ephemeral_base_sync are excluded.
+    let ok_dir = TempDir::new().expect("tempdir");
+    let ok_db = ok_dir.path().join("estimator_ok.sqlite");
+    let conn = create_current_db(&ok_db);
+    for (idx, tokens) in [(0_i64, 7_250_u64), (1, 7_500), (2, 7_750)] {
+        let attempt_id = format!("att-ok-{idx}");
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: &attempt_id,
+                stage_index: 0,
+                session_id: "sess-est-ok",
+                stage: "writer_draft",
+                backend: "openai",
+                model: "gpt-test",
+                input: Some(&payload_15k),
+                output: "ok",
+                usage: usage(tokens, 0, 200),
+                created_at: 1_700_000_000 + idx * 10,
+                cli_version: None,
+                instructions_bytes: Some(10_000),
+                session_reused: Some(false),
+            },
+        );
+        conn.execute(
+            "UPDATE generation_stages SET physical_input_tokens = ?1 WHERE attempt_id = ?2 AND stage_index = 0",
+            params![i64::try_from(tokens).unwrap(), attempt_id],
+        )
+        .expect("set physical_input_tokens");
+    }
+    // Excluded: tiny prompt (< 20,000 bytes) with extreme ratio 1.5 tok/B.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-small",
+            stage_index: 0,
+            session_id: "sess-est-ok",
+            stage: "options",
+            backend: "openai",
+            model: "gpt-test",
+            input: Some("small input"),
+            output: "ok",
+            usage: usage(3_000, 0, 100),
+            created_at: 1_700_000_040,
+            cli_version: None,
+            instructions_bytes: Some(1_989),
+            session_reused: Some(false),
+        },
+    );
+    conn.execute(
+        "UPDATE generation_stages SET physical_input_tokens = 3000 WHERE attempt_id = 'att-small' AND stage_index = 0",
+        [],
+    )
+    .expect("set small physical_input_tokens");
+    // Excluded: reused stage with extreme ratio 0.90 tok/B.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-reused",
+            stage_index: 0,
+            session_id: "sess-est-ok",
+            stage: "writer_reused",
+            backend: "openai",
+            model: "gpt-test",
+            input: Some(&payload_20k),
+            output: "ok",
+            usage: usage(27_000, 20_000, 100),
+            created_at: 1_700_000_050,
+            cli_version: None,
+            instructions_bytes: Some(10_000),
+            session_reused: Some(true),
+        },
+    );
+    conn.execute(
+        "UPDATE generation_stages SET physical_input_tokens = 27000 WHERE attempt_id = 'att-reused' AND stage_index = 0",
+        [],
+    )
+    .expect("set reused physical_input_tokens");
+    // Excluded: history_prewarm and ephemeral_base_sync cold starts.
+    for (attempt_id, stage_name, ts) in [
+        ("att-prewarm", "history_prewarm", 1_700_000_060_i64),
+        ("att-sync", "ephemeral_base_sync", 1_700_000_070),
+    ] {
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id,
+                stage_index: 0,
+                session_id: "sess-est-ok",
+                stage: stage_name,
+                backend: "openai",
+                model: "gpt-test",
+                input: Some(&payload_20k),
+                output: "ok",
+                usage: usage(27_000, 0, 50),
+                created_at: ts,
+                cli_version: None,
+                instructions_bytes: Some(10_000),
+                session_reused: Some(false),
+            },
+        );
+        conn.execute(
+            "UPDATE generation_stages SET physical_input_tokens = 27000, prefix_cache_key = 'k-excl' \
+             WHERE attempt_id = ?1 AND stage_index = 0",
+            params![attempt_id],
+        )
+        .expect("set excluded stage physical_input_tokens");
+    }
+    drop(conn);
+
+    let ok_arg = ok_db.to_str().unwrap();
+    let ok_json = run_db_audit(&["--db", ok_arg, "--json"]);
+    assert_eq!(ok_json.status.code(), Some(0));
+    let ok_report = parse_json_stdout(&ok_json);
+    assert!(ok_report.anomalies.is_empty(), "{:?}", ok_report.anomalies);
+    assert_eq!(ok_report.compaction_estimator_audit.len(), 1);
+    let ok_entry = &ok_report.compaction_estimator_audit[0];
+    assert_eq!(ok_entry.backend, "openai");
+    assert_eq!(ok_entry.samples, 3);
+    assert!((ok_entry.median_tokens_per_byte - 0.30).abs() < 1e-6);
+    assert!((ok_entry.expected_tokens_per_byte - (1.0 / 3.0)).abs() < 1e-6);
+    assert!((ok_entry.relative_error_percent - 10.0).abs() < 0.01);
+    assert!(!ok_entry.drifted);
+
+    let ok_text = String::from_utf8(run_db_audit(&["--db", ok_arg]).stdout).unwrap();
+    assert!(ok_text.contains("压缩估算系数审计"), "{ok_text}");
+    assert!(ok_text.contains("0.300 tok/B"), "{ok_text}");
+    assert!(ok_text.contains("状态=正常"), "{ok_text}");
+
+    // 2. Drifted ratios (high: 0.60 tok/B on openai; low: 0.15 tok/B on gemini) trigger
+    //    AnomalyKind::CompactionEstimatorDrift, while <3 samples on deepseek stays non-alerting.
+    let drift_dir = TempDir::new().expect("tempdir");
+    let drift_db = drift_dir.path().join("estimator_drift.sqlite");
+    let conn = create_current_db(&drift_db);
+    for idx in 0_i64..3 {
+        let attempt_id = format!("att-high-{idx}");
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: &attempt_id,
+                stage_index: 0,
+                session_id: "sess-est-drift",
+                stage: "writer_draft",
+                backend: "openai",
+                model: "gpt-test",
+                input: Some(&payload_15k),
+                output: "ok",
+                usage: usage(15_000, 0, 200),
+                created_at: 1_700_000_100 + idx * 10,
+                cli_version: None,
+                instructions_bytes: Some(10_000),
+                session_reused: Some(false),
+            },
+        );
+        conn.execute(
+            "UPDATE generation_stages SET physical_input_tokens = 15000 WHERE attempt_id = ?1 AND stage_index = 0",
+            params![attempt_id],
+        )
+        .expect("set high physical_input_tokens");
+    }
+    for idx in 0_i64..3 {
+        let attempt_id = format!("att-low-{idx}");
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: &attempt_id,
+                stage_index: 0,
+                session_id: "sess-est-drift",
+                stage: "planner",
+                backend: "gemini",
+                model: "gemini-test",
+                input: Some(&payload_10k),
+                output: "ok",
+                usage: usage(3_000, 0, 100),
+                created_at: 1_700_000_200 + idx * 10,
+                cli_version: None,
+                instructions_bytes: Some(10_000),
+                session_reused: Some(false),
+            },
+        );
+        conn.execute(
+            "UPDATE generation_stages SET physical_input_tokens = 3000 WHERE attempt_id = ?1 AND stage_index = 0",
+            params![attempt_id],
+        )
+        .expect("set low physical_input_tokens");
+    }
+    for idx in 0_i64..2 {
+        let attempt_id = format!("att-few-{idx}");
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: &attempt_id,
+                stage_index: 0,
+                session_id: "sess-est-drift",
+                stage: "audit",
+                backend: "deepseek",
+                model: "deepseek-test",
+                input: Some(&payload_15k),
+                output: "ok",
+                usage: usage(20_000, 0, 100),
+                created_at: 1_700_000_300 + idx * 10,
+                cli_version: None,
+                instructions_bytes: Some(10_000),
+                session_reused: Some(false),
+            },
+        );
+        conn.execute(
+            "UPDATE generation_stages SET physical_input_tokens = 20000 WHERE attempt_id = ?1 AND stage_index = 0",
+            params![attempt_id],
+        )
+        .expect("set deepseek physical_input_tokens");
+    }
+    drop(conn);
+
+    let drift_arg = drift_db.to_str().unwrap();
+    let drift_json = run_db_audit(&["--db", drift_arg, "--json"]);
+    assert_eq!(drift_json.status.code(), Some(1));
+    let drift_report = parse_json_stdout(&drift_json);
+    assert_eq!(drift_report.compaction_estimator_audit.len(), 3);
+
+    let deepseek_audit = drift_report
+        .compaction_estimator_audit
+        .iter()
+        .find(|a| a.backend == "deepseek")
+        .expect("deepseek audit");
+    assert_eq!(deepseek_audit.samples, 2);
+    assert!(!deepseek_audit.drifted);
+
+    let gemini_audit = drift_report
+        .compaction_estimator_audit
+        .iter()
+        .find(|a| a.backend == "gemini")
+        .expect("gemini audit");
+    assert_eq!(gemini_audit.samples, 3);
+    assert!((gemini_audit.median_tokens_per_byte - 0.15).abs() < 1e-6);
+    assert!((gemini_audit.relative_error_percent - 55.0).abs() < 0.01);
+    assert!(gemini_audit.drifted);
+
+    let openai_audit = drift_report
+        .compaction_estimator_audit
+        .iter()
+        .find(|a| a.backend == "openai")
+        .expect("openai audit");
+    assert_eq!(openai_audit.samples, 3);
+    assert!((openai_audit.median_tokens_per_byte - 0.60).abs() < 1e-6);
+    assert!((openai_audit.relative_error_percent - 80.0).abs() < 0.01);
+    assert!(openai_audit.drifted);
+
+    let drift_anomalies: Vec<_> = drift_report
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::CompactionEstimatorDrift)
+        .collect();
+    assert_eq!(drift_anomalies.len(), 2, "{:?}", drift_report.anomalies);
+    assert!(drift_anomalies.iter().any(|a| a.backend == "openai"));
+    assert!(drift_anomalies.iter().any(|a| a.backend == "gemini"));
+    assert!(
+        drift_anomalies
+            .iter()
+            .all(|a| a.detector == DetectorCategory::ContextWindow)
+    );
+
+    let drift_text_out = run_db_audit(&["--db", drift_arg]);
+    assert_eq!(drift_text_out.status.code(), Some(1));
+    let drift_text = String::from_utf8(drift_text_out.stdout).unwrap();
+    assert!(drift_text.contains("压缩估算系数审计"), "{drift_text}");
+    assert!(drift_text.contains("状态=偏差过大"), "{drift_text}");
+    assert!(drift_text.contains("状态=样本不足"), "{drift_text}");
+    assert!(
+        drift_text.contains("[compaction_estimator_drift]"),
+        "{drift_text}"
+    );
+    assert!(drift_text.contains("0.600 tok/B"), "{drift_text}");
+    assert!(drift_text.contains("0.150 tok/B"), "{drift_text}");
 }

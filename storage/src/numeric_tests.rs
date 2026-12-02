@@ -1,5 +1,6 @@
 //! Corrupt persisted integers must fail at the storage decoding boundary.
 use super::Storage;
+use nekos_contracts::backend::CacheStrategyKind;
 use nekos_contracts::persistence::{CheckedGenerationAttempt, GenerationStage};
 use tokio_rusqlite::rusqlite;
 
@@ -35,7 +36,9 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
         cli_version: Some("cli 1.0".into()),
         instructions_bytes: Some(u64::try_from(i64::MAX).unwrap()),
         session_reused: Some(true),
-        ephemeral_base_key: None,
+        cache_strategy: Some(CacheStrategyKind::ExplicitCrossSession),
+        prefix_cache_key: Some("prefix-key".into()),
+        compacted: Some(true),
         physical_input_tokens: Some(u64::try_from(i64::MAX).unwrap()),
         context_window: Some(u64::try_from(i64::MAX).unwrap()),
     };
@@ -54,6 +57,8 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
         ("instructions_bytes", -1),
         ("session_reused", -1),
         ("session_reused", 2),
+        ("compacted", -1),
+        ("compacted", 2),
         ("physical_input_tokens", -1),
         ("context_window", -1),
     ] {
@@ -83,6 +88,23 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
             .unwrap();
         storage.record_stage(stage.clone()).await.unwrap();
     }
+
+    storage
+        .connection
+        .call(|db| {
+            db.execute(
+                "UPDATE generation_stages SET cache_strategy = 'unknown_strategy'",
+                [],
+            )?;
+            Ok::<(), rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+    let error = storage.stages("attempt").await.unwrap_err();
+    assert!(
+        matches!(error, crate::Error::Database(_)),
+        "cache_strategy: {error}"
+    );
 }
 
 #[tokio::test]

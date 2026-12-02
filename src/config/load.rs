@@ -9,6 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub const RUNTIME_CONFIG_VERSION: u32 = 15;
+
 /// Parsed file references; loading credentials is a separate explicit operation.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,7 +57,7 @@ impl RuntimeConfigFile {
     pub fn load_backends(path: &Path) -> Result<super::LlmBackendsConfig> {
         let file =
             Self::parse(&super::files::read_path(path)?).map_err(|error| error.at_file(path))?;
-        if file.version != 14 {
+        if file.version != RUNTIME_CONFIG_VERSION {
             return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 file.version
@@ -77,7 +79,7 @@ impl RuntimeConfigFile {
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
         let result = (|| -> Result<StartupConfig> {
-            if self.version != 14 {
+            if self.version != RUNTIME_CONFIG_VERSION {
                 return Err(Error::InvalidConfiguration(format!(
                     "unsupported runtime config version {}",
                     self.version

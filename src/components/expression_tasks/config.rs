@@ -1,14 +1,115 @@
 //! Explicit per-instance inputs and model-specific rule sets.
-use crate::{
-    components::context::HistorySelection,
-    config::{Error, Result},
-};
+pub use crate::components::context::HistoryPolicy;
+use crate::config::{Error, Result};
 
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
+
+/// Logical turn lookback horizon for expression frequency statistics (`"full"` or `1..=1000`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Horizon {
+    Full,
+    Recent { turns: usize },
+}
+
+impl Horizon {
+    pub fn is_valid(self) -> bool {
+        match self {
+            Self::Full => true,
+            Self::Recent { turns } => turns > 0 && turns <= 1000,
+        }
+    }
+
+    pub fn start_index(self, history_len: usize) -> usize {
+        match self {
+            Self::Full => 0,
+            Self::Recent { turns } => history_len.saturating_sub(turns),
+        }
+    }
+
+    pub fn select<T>(self, history: &[T]) -> &[T] {
+        match self {
+            Self::Full => history,
+            Self::Recent { turns } => crate::components::context::recent_slice(history, turns),
+        }
+    }
+}
+
+impl Serialize for Horizon {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match *self {
+            Self::Full => serializer.serialize_str("full"),
+            Self::Recent { turns } => {
+                serializer.serialize_u64(u64::try_from(turns).expect("horizon fits in u64"))
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Horizon {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        const EXPECTED: &str = "expression horizon must be \"full\" or an integer in 1..=1000";
+        struct HorizonVisitor;
+        impl<'de> serde::de::Visitor<'de> for HorizonVisitor {
+            type Value = Horizon;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str(EXPECTED)
+            }
+
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<Self::Value, E> {
+                if value == "full" {
+                    Ok(Horizon::Full)
+                } else {
+                    Err(E::custom(EXPECTED))
+                }
+            }
+
+            fn visit_u64<E: serde::de::Error>(
+                self,
+                value: u64,
+            ) -> std::result::Result<Self::Value, E> {
+                match usize::try_from(value) {
+                    Ok(turns) if (1..=1000).contains(&turns) => Ok(Horizon::Recent { turns }),
+                    _ => Err(E::custom(EXPECTED)),
+                }
+            }
+
+            fn visit_i64<E: serde::de::Error>(
+                self,
+                value: i64,
+            ) -> std::result::Result<Self::Value, E> {
+                match u64::try_from(value) {
+                    Ok(unsigned) => self.visit_u64(unsigned),
+                    Err(_) => Err(E::custom(EXPECTED)),
+                }
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Err(serde::de::Error::custom(EXPECTED))
+            }
+        }
+        deserializer.deserialize_any(HorizonVisitor)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +134,7 @@ pub struct TaskConfigData {
     pub id: String,
     pub enabled: bool,
     pub writer_model: String,
+    pub history: HistoryPolicy,
     pub instructions: String,
     pub context: ContextConfig,
     pub ruleset: RuleSet,
@@ -51,6 +153,8 @@ pub struct TaskConfig<State = nekos_contracts::state::Unchecked> {
     data: TaskConfigData,
     _state: State,
 }
+
+pub type CheckedExpressionTaskConfig = TaskConfig<TaskChecked>;
 
 impl TaskConfig {
     pub fn new(data: TaskConfigData) -> Self {
@@ -80,6 +184,16 @@ impl TaskConfig {
                 "expression task requires ID, writer model, instructions and context window <=1000",
             ));
         }
+        if !self.data.history.is_valid() {
+            return Err(invalid("expression task requires a valid history policy"));
+        }
+        self.data
+            .history
+            .check_against_logical_window(
+                self.data.context.recent_turns,
+                "expression_tasks.context.recent_turns",
+            )
+            .map_err(invalid)?;
         Ok(())
     }
     fn check_with_validated_ruleset(self) -> Result<TaskConfig<TaskChecked>> {
@@ -152,7 +266,7 @@ pub enum GroupId {
 pub struct Group {
     pub id: GroupId,
     pub actors: Vec<String>,
-    pub horizon: HistorySelection,
+    pub horizon: Horizon,
     pub speaking_turn_window: usize,
     pub minimum_samples: usize,
     pub allowed_hits: usize,
@@ -183,7 +297,7 @@ enum RawDecision {
 enum Personal {
     Disabled,
     Enabled {
-        horizon: HistorySelection,
+        horizon: Horizon,
         speaking_turn_window: usize,
         minimum_samples: usize,
         allowed_hits: usize,
@@ -195,7 +309,7 @@ enum Personal {
 struct RawGroup {
     id: String,
     actors: Vec<String>,
-    horizon: HistorySelection,
+    horizon: Horizon,
     speaking_turn_window: usize,
     minimum_samples: usize,
     allowed_hits: usize,
@@ -330,7 +444,7 @@ impl RuleSet {
         Ok(())
     }
 }
-fn check_horizon(horizon: HistorySelection) -> Result<()> {
+fn check_horizon(horizon: Horizon) -> Result<()> {
     if !horizon.is_valid() {
         return Err(invalid("expression horizon must be 1..=1000 or full"));
     }
@@ -362,6 +476,7 @@ pub struct RawTask {
     id: String,
     enabled: bool,
     writer_model: String,
+    history: HistoryPolicy,
     instructions_files: Vec<PathBuf>,
     context: ContextConfig,
     ruleset_file: PathBuf,
@@ -377,6 +492,7 @@ impl RawTask {
             id: self.id,
             enabled: self.enabled,
             writer_model: self.writer_model,
+            history: self.history,
             instructions: crate::components::prompt::instructions(base, &self.instructions_files)?,
             context: self.context,
             ruleset,

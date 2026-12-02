@@ -17,7 +17,11 @@ pub struct LlmBackendsConfig {
 }
 
 impl LlmBackendsConfig {
-    pub(super) fn context_policy(
+    pub fn cache_strategy(backend: BackendKind) -> nekos_contracts::backend::CacheStrategyKind {
+        backend.cache_strategy()
+    }
+
+    pub fn context_policy(
         &self,
         backend: BackendKind,
         model: &str,
@@ -123,7 +127,6 @@ pub struct AntigravityConfig {
 pub struct CodexAppServerConfig {
     pub environment: nekos_inference::backends::environment::CliEnvironment,
     pub bin: String,
-    pub cache_read_ratio: f64,
     pub turn_timeout_seconds: u64,
     pub context_warn_ratio: f64,
     pub context_error_ratio: f64,
@@ -432,14 +435,6 @@ impl LlmBackendsFile {
                 "llm_backends.codex_app_server.turn_timeout_seconds",
                 config.turn_timeout_seconds,
             )?;
-            if !config.cache_read_ratio.is_finite()
-                || !(0.0..=1.0).contains(&config.cache_read_ratio)
-            {
-                return Err(Error::InvalidConfiguration(
-                    "cache_read_ratio must be within 0.0..=1.0".into(),
-                )
-                .at_field("llm_backends.codex_app_server.cache_read_ratio"));
-            }
             check_context_settings(
                 "codex_app_server",
                 config.context_warn_ratio,

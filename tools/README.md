@@ -29,7 +29,7 @@ python3 tools/count_rust.py
 
 | 工具 | 主要用途 | 说明 |
 | --- | --- | --- |
-| `db_audit` | 离线只读审计剧情 SQLite 库 | 唯一可打开剧情库的工具（`SQLITE_OPEN_READ_ONLY`）；检测缓存使用、系统 prompt 膨胀/版本漂移、CLI 版本、会话稳定性（关联尝试结束后仍在执行或等待结算的会话会被标记）以及调用时记录的上下文告警与拦截（支持自定义阈值、上游拒绝和发送前拦截，预热回放按原调用计一次），支持 `--turn-inputs [--turn N]` 剖析单轮动态输入、字段视野与单步上下文占用；无异常退出码 `0`，有异常/告警退出码 `1`。 |
+| `db_audit` | 离线只读审计剧情 SQLite 库 | 唯一可打开剧情库的工具（`SQLITE_OPEN_READ_ONLY`）；检测缓存使用、系统 prompt 膨胀/版本漂移、CLI 版本、会话稳定性（关联尝试结束后仍在执行或等待结算的会话会被标记）、压缩增量估算系数偏差（`delta_bytes / 3` 相对大冷启动实测 `tokens/byte` 漂移报警）以及调用时记录的上下文告警与拦截（支持自定义阈值、上游拒绝和发送前拦截，预热回放按原调用计一次），支持 `--turn-inputs [--turn N]` 剖析单轮动态输入、字段视野与单步上下文占用；无异常退出码 `0`，有异常/告警退出码 `1`。 |
 | `evidence` | 零配置查询与校验原作证据库 | 维护 [characterization-evidence.json](../docs/reference/characterization-evidence.json)：支持 `list`、`show [--with-sources]`、`upsert-source`（自动识别 TSV 列并计算 SHA-256）、`upsert-candidate` 等，以及 `check`（一次性校验结构、来源、生产目录、登记 Markdown 引用与本地 `raw_transcripts/` 摘录一致性；注：`check` 不证明语义支持或逐句覆盖）。日常编辑流程见[人物指南与来源](../docs/dev/authoring/characters.md#原作证据查询与日常编辑流程)。 |
 | `structured_probe` | 执行冻结的原始结构化请求 | 显式传入 `--backend`、`--model`、`--thinking`、`--instructions`、`--input`、`--schema`、`--output`（可选 `--effort`、`--provider`、`--max-output-tokens`），按当前 runtime 规则校验并调用。 |
 | `planner_latency_probe` | 识别任务耗时与语义校验探测 | 支持 `--component`（`drama_persona`、`drama_interaction`、`drama_events`、`drama_characterizations`、`relationships`）复用生产请求与语义校验，支持 `--request-file` 回放归档请求与 `--continuous` 追加历史。注：`drama_characterizations` 与 `relationships` 仅运行隔离识别与校验，不执行选角或概率抽取；`relationships` 在普通 Drama 关闭时亦可运行（仍须显式提供 `--backend`/`--model`）。 |
@@ -43,7 +43,7 @@ python3 tools/count_rust.py
 | `expression_task_probe` | 冻结上下文上重放单条 ExpressionTask | 复用生产请求与校验；`context.world=review` 时需提供 `--world` 文件；会发起真实模型调用。 |
 | `brief_dump` | 从 JSONL 快照输出规划简报 | 直接从 stdin 读取 `{key,turn,world}` 输出 `{key,directions:[{actor,facet,new}]}`（无 `--help` 参数），不兼容快照带行号报错。 |
 
-审计 Codex 共享基线时，可用 `db_audit --db <数据库> --session <会话 ID> --backend codex-app-server`。同一基线再次冷建会报告 `ephemeral_base_cold_rebuild`、完整基线键和前后两次同步的 attempt。使用 `--since` 时仍会向前查找该基线的上一次同步。旧记录缺少基线键时，报告会列出无法归属的同步数量。
+审计 Codex 共享基线与各后端缓存策略/压缩状态时，可用 `db_audit --db <数据库> --session <会话 ID> --backend codex-app-server`（报告展示 `cache_strategy` / `prefix_cache_key` / `compacted` 摘要）。同一基线非压缩原因再次冷建会报告 `ephemeral_base_cold_rebuild`、完整 `prefix_cache_key` 和前后两次同步的 attempt。使用 `--since` 时仍会向前查找该基线的上一次同步。旧记录缺少 `prefix_cache_key` 时，报告会列出无法归属的同步数量。
 
 > 命令行参数以各 `clap` 工具的 `--help` 及 [tools/src/bin/](src/bin) 源码为准（`brief_dump` 无 `--help`）。
 

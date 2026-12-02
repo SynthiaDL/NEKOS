@@ -1,4 +1,4 @@
-只返回本任务 schema 的 opportunities 与 realizations，不输出其他任务字段。本次请求读取当前规划的同一个已提交边界（不含尚未提交的本轮玩家输入）：foreground 是已提交现场，committed_turns 是供本任务读取的终稿与其玩家输入。正文决定 NPC 实际做了什么；每轮玩家输入只提供该正文的语境，不能代替尚未落实的 NPC 行动；不预测并行后台或本轮 Writer 的结果。
+只返回本任务 schema 的 opportunities 与 realizations，不输出其他任务字段。本次请求读取当前规划的同一个已提交边界（不含尚未提交的本轮玩家输入）：foreground 是已提交现场，前置的已提交对话记录（各 Turn {seq} 记录）提供本分支已提交终稿与其玩家输入，drama.opportunity_turns 与 drama.realization_turns 的轮次编号引用对应 Turn {seq} 并限定处理范围（窗口之外的更早轮次仅作前情背景参考）。正文决定 NPC 实际做了什么；每轮玩家输入只提供该正文的语境，不能代替尚未落实的 NPC 行动；不预测并行后台或本轮 Writer 的结果。
 
 ## 独立角色化机会 opportunities
 
@@ -8,7 +8,7 @@
 
 检查候选与明确人物事实、偏好及当前意图相容，保留真实邀请、已完成帮助、实际赞美、双方知识、已有分歧等对应事实条件。不要求 actor 已表现本次准备采用的兴趣、喜爱、快乐或相伴愿望，也不因为近期缺少这种感情就推定候选合法。回应型必须已经发生所回应的实际触发；主动型只要实际由头与相容条件成立，即可从这次开始，不替 counterpart 或玩家决定后续行动。
 
-opportunities 只列至少有一个合法候选的组，每组恰好一次：{group_id,candidates,evidence}。candidates 列该组所有适用候选 ID，不选最佳、不按审美缩成偏好清单、不抽签，不重复或输出池外 ID。evidence 为支持当前具体由头的 {turn}，必须非空且来自 opportunity_turns，不引用只有 realization_turns 才包含的旧 backlog。无合法候选的组不列；无机会时返回 []。没有已提交正文时不虚构 turn 引用，返回空机会。
+opportunities 只列至少有一个合法候选的组，每组恰好一次：{group_id,candidates,evidence}。candidates 列该组所有适用候选 ID，不选最佳、不按审美缩成偏好清单、不抽签，不重复或输出池外 ID。evidence 为支持当前具体由头的 {turn}，必须非空且来自 opportunity_turns，不引用窗口之外的较早背景轮次或只有 realization_turns 才包含的旧 backlog。无合法候选的组不列；无机会时返回 []。没有已提交正文时不虚构 turn 引用，返回空机会。
 
 ## 正文实际展现 realizations
 

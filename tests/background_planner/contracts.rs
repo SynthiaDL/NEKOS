@@ -96,11 +96,11 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
 fn obsolete_configuration_versions_and_fields_are_rejected() {
     let source = std::fs::read_to_string("planning.toml").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17] {
+    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17] {
         let path = dir.path().join("planning.toml");
         std::fs::write(
             &path,
-            source.replacen("version = 13", &format!("version = {version}"), 1),
+            source.replacen("version = 14", &format!("version = {version}"), 1),
         )
         .unwrap();
         let error = anyhow::Error::new(
@@ -271,12 +271,12 @@ fn checked_planning_prompts_render_the_session_player_character() {
 }
 
 #[test]
-fn background_task_binds_configured_history_window_and_ephemeral_base_scope() {
-    use nekos::components::context::{EphemeralBaseScope, HistorySelection, TranscriptTurn};
+fn background_task_binds_configured_history_policy_and_prefix_scope() {
+    use nekos::components::context::{HistoryPolicy, PrefixScope, SnapshotIsolation, TranscriptTurn};
     use nekos::components::planning::WorldPlanningSession;
     use nekos::components::planning::config::{BackgroundContextConfig, CheckedPlanningConfig};
     use nekos_contracts::persistence::ArchivedTurn;
-    use nekos_inference::ContextKind;
+    use nekos_inference::{CompactionPolicy, ContextKind};
 
     let runtime_fixture = crate::common::RuntimeFixture::new();
     let config =
@@ -296,24 +296,33 @@ fn background_task_binds_configured_history_window_and_ephemeral_base_scope() {
         })
         .collect();
 
-    // 1. Default full history + shared base_scope ("background_full")
+    // 1. Default full history + shared prefix_scope ("background_full")
     let planner = super::support::planner_with_history(true, transcript.clone());
     let mut task = planner.background_task().unwrap();
-    assert_eq!(task.committed_turns, vec![1, 2, 3]);
+    assert!(task.committed_turns.is_empty());
     task.bind(planner.context(), "att", "req").unwrap();
     let logical = task.request.logical_context.as_ref().unwrap();
-    assert_eq!(logical.kind, ContextKind::Snapshot);
     assert_eq!(
-        logical.base_scope.as_deref(),
-        Some("[\"background_full\",\"full\"]")
+        logical.kind,
+        ContextKind::Snapshot {
+            isolation: SnapshotIsolation::Strict
+        }
     );
+    assert_eq!(
+        logical.prefix_scope,
+        PrefixScope::Shared("background_full".into())
+    );
+    assert_eq!(logical.compaction, CompactionPolicy::Full);
     assert_eq!(logical.history.len(), 3);
 
-    // 2. Sliding recent window + base_scope = none
+    // 2. Compact policy + prefix_scope = Private
     let mut planning = config.planner.clone().unwrap();
     planning.background = BackgroundContextConfig {
-        history_window: HistorySelection::Recent { turns: 1 },
-        ephemeral_base_scope: EphemeralBaseScope::None,
+        history: HistoryPolicy::Compact {
+            compaction_limit: 20_000,
+            retain_turns: 1,
+        },
+        prefix_scope: PrefixScope::Private,
     };
     let checked = CheckedPlanningConfig::new(planning, config.drama_designer.clone()).unwrap();
     let session = WorldPlanningSession::new(
@@ -325,13 +334,25 @@ fn background_task_binds_configured_history_window_and_ephemeral_base_scope() {
     )
     .unwrap();
     let mut recent = session.background_task().unwrap();
-    assert_eq!(recent.committed_turns, vec![3]);
+    assert!(recent.committed_turns.is_empty());
     recent.bind(session.context(), "att2", "req2").unwrap();
     let recent_logical = recent.request.logical_context.as_ref().unwrap();
-    assert_eq!(recent_logical.kind, ContextKind::Snapshot);
-    assert_eq!(recent_logical.base_scope, None);
-    assert_eq!(recent_logical.history.len(), 1);
-    recent.committed_turns = vec![1];
+    assert_eq!(
+        recent_logical.kind,
+        ContextKind::Snapshot {
+            isolation: SnapshotIsolation::Strict
+        }
+    );
+    assert_eq!(recent_logical.prefix_scope, PrefixScope::Private);
+    assert_eq!(
+        recent_logical.compaction,
+        CompactionPolicy::Compact {
+            limit_tokens: 20_000,
+            retain_turns: 1
+        }
+    );
+    assert_eq!(recent_logical.history.len(), 3);
+    recent.committed_turns = vec![99];
     assert!(recent.bind(session.context(), "att2", "req2").is_err());
 }
 
@@ -395,7 +416,8 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
     let char_logical = char_req.request.logical_context.as_ref().unwrap();
     assert_eq!(char_logical.fixed.len(), 1);
     let fixed_text = char_logical.fixed[0].parts[0]["text"].as_str().unwrap();
-    assert!(fixed_text.starts_with("## scene"));
+    assert!(fixed_text.contains("## 场景前情\n\nLa Soleil 客厅午后"));
+    assert!(fixed_text.contains("## 已提交对话记录"));
     assert!(!fixed_text.contains("\"scene\""));
     assert!(!fixed_text.contains("characterization_candidates"));
     assert!(
@@ -416,6 +438,8 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
         assert!(input.get("player_character").is_none(), "{label}");
         assert!(input.get("characters").is_none(), "{label}");
         assert!(input.get("candidate_count").is_none(), "{label}");
+        assert!(input.get("scene").is_none(), "{label}");
+        assert!(input.get("committed_turns").is_none(), "{label}");
         if let Some(drama) = input.get("drama") {
             assert!(drama.get("catalog").is_none(), "{label}");
             assert!(drama.get("relationship_groups").is_none(), "{label}");
@@ -441,12 +465,20 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
             task.bind(session.context(), "att", "req").unwrap();
         }
         let logical = task.request.logical_context.as_ref().unwrap();
-        assert_eq!(logical.fixed.len(), 1, "{label} should fix only scene");
+        assert_eq!(
+            logical.fixed.len(),
+            1,
+            "{label} should fix player + scene + history header"
+        );
+        let fixed_text = logical.fixed[0].parts[0]["text"].as_str().unwrap();
+        assert!(fixed_text.contains("## 场景前情\n\nLa Soleil 客厅午后"), "{label}");
+        assert_eq!(logical.history.len(), 1, "{label}");
+        assert_eq!(logical.history[0].id, "t1", "{label}");
         assert!(
-            logical.fixed[0].parts[0]["text"]
+            logical.history[0].messages[0].parts[0]["text"]
                 .as_str()
                 .unwrap()
-                .starts_with("## scene"),
+                .contains("### Turn 1 | 时间："),
             "{label}"
         );
     }

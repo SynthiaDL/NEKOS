@@ -68,29 +68,29 @@ impl StructuredClient for RelationshipClient {
             } else {
                 vec![]
             };
+            assert!(input.get("committed_turns").is_none());
+            let history = &request
+                .logical_context
+                .as_ref()
+                .expect("relationships request binds logical context")
+                .history;
             let realizations: Vec<_> = input["drama"]["realization_turns"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|turn| {
-                    assert!(
-                        input["committed_turns"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|entry| entry["turn"] == *turn)
-                    );
-                    let realized = input["committed_turns"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|entry| {
-                            entry["turn"] == *turn
-                                && entry["narrative"]
-                                    .as_str()
-                                    .unwrap()
-                                    .contains("最喜欢巧克力")
-                        });
+                    let turn_num = turn.as_u64().unwrap();
+                    let header = format!("### Turn {turn_num} | ");
+                    let entry_text = history
+                        .iter()
+                        .filter_map(|e| e.messages.first()?.parts.first()?["text"].as_str())
+                        .find(|text| text.contains(&header))
+                        .unwrap_or_else(|| panic!("missing history entry for turn {turn_num}"));
+                    let narrative = entry_text
+                        .split_once("\n\n场景：\n")
+                        .expect("history entry must include narrative section")
+                        .1;
+                    let realized = narrative.contains("最喜欢巧克力");
                     json!({"turn": turn, "groups": if realized { vec![GROUP] } else { vec![] }})
                 })
                 .collect();

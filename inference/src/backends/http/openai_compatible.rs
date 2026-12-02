@@ -300,22 +300,30 @@ impl OpenAiClient {
         let mut schema = request.schema.clone();
         normalize_strict_schema_for_provider(&mut schema);
         let (mut body, url) = match self.provider_mode.protocol() {
-            OpenAiProtocol::Responses => (
-                json!({
-                    "model": self.model,
-                    "instructions": instructions,
-                    "input": [{
-                        "role": "user",
-                        "content": request_content(input)
-                    }],
-                    "store": false,
-                    "prompt_cache_key": cache_key,
-                    "prompt_cache_options": {"mode": "explicit"},
-                    "reasoning": {"effort": reasoning_effort},
-                    "text": {"format": {"type": "json_schema", "name": name, "strict": true, "schema": schema}}
-                }),
-                format!("{}/responses", self.api_base),
-            ),
+            OpenAiProtocol::Responses => {
+                let mut items: Vec<Value> = history
+                    .iter()
+                    .copied()
+                    .map(openrouter_message)
+                    .collect();
+                items.push(json!({
+                    "role": "user",
+                    "content": request_content(input)
+                }));
+                (
+                    json!({
+                        "model": self.model,
+                        "instructions": instructions,
+                        "input": items,
+                        "store": false,
+                        "prompt_cache_key": cache_key,
+                        "prompt_cache_options": {"mode": "explicit"},
+                        "reasoning": {"effort": reasoning_effort},
+                        "text": {"format": {"type": "json_schema", "name": name, "strict": true, "schema": schema}}
+                    }),
+                    format!("{}/responses", self.api_base),
+                )
+            }
             OpenAiProtocol::ChatCompletions => (
                 self.encode_chat_request(
                     request,
@@ -454,6 +462,9 @@ impl OpenAiClient {
             cli_version: None,
             instructions_bytes: Some(request.request().instructions.len() as u64),
             session_reused: Some(false),
+            cache_strategy: Some(crate::CacheStrategyKind::ImplicitCrossSession),
+            prefix_cache_key: None,
+            compacted: None,
             physical_input_tokens,
             context_window: Some(self.context_limit.context_window()),
             context_warning: None,
@@ -784,76 +795,39 @@ impl StructuredClient for OpenAiClient {
     }
 }
 
-impl crate::Backend for OpenAiClient {
-    fn supports_sessions(&self) -> bool {
-        false
-    }
-
-    fn name(&self) -> &'static str {
-        self.backend_name()
-    }
-
-    fn model(&self) -> &str {
-        self.model_name()
-    }
-
-    fn configuration_summary(&self) -> Option<String> {
-        Some(format!(
-            "{}：{}",
-            self.backend_name(),
-            self.network.summary()
-        ))
-    }
-    fn identity(&self) -> String {
-        StructuredClient::cache_identity(self).unwrap()
-    }
-
-    fn policy(&self) -> crate::SessionPolicy {
-        crate::SessionPolicy::new(false, self.context_limit, None)
-    }
-
-    fn generate<'a>(
+impl crate::ImplicitPrefixTransport for OpenAiClient {
+    fn generate_with_prefix<'a>(
         &'a self,
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         context: &'a crate::LogicalContext,
-        _handle: Option<&'a str>,
-        _events: &'a mut dyn crate::SessionEvents,
-        delivery: &'a crate::Delivery<'a>,
+        active_entries: &'a [crate::HistoryEntry],
+        prompt_cache_key: Option<&'a str>,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         Box::pin(async move {
-            let messages = delivery.inline_messages()?;
-            let input = context.http_input();
-            let mut derived_cache_key = None;
-            let messages = if context.uses_native_messages() {
-                messages
+            let uses_native = context.uses_native_messages_for(active_entries);
+            let input = context.http_input_for_entries(active_entries);
+            let native_messages = if uses_native {
+                context.messages_for_entries(active_entries)
             } else {
-                &[][..]
+                Vec::new()
             };
-            if self.backend_name() == "openai"
-                && request.request().options.cache_key.is_none()
-                && let Some(a) = &context.authority
-            {
-                derived_cache_key = Some(crate::types::configuration_fingerprint(&(
-                    "logical-http-prefix-v1",
-                    &a.session_id,
-                    &a.lane,
-                    a.context_revision,
-                    &request.request().instructions,
-                    &context.fixed,
-                )));
-            }
+            let cache_key = if self.backend_name() == "openai" {
+                request
+                    .request()
+                    .options
+                    .cache_key
+                    .as_deref()
+                    .or(prompt_cache_key)
+            } else {
+                request.request().options.cache_key.as_deref()
+            };
             let out = self
                 .complete_native(
                     request,
-                    messages,
-                    context.kind == crate::ContextKind::History,
+                    &native_messages,
+                    context.kind.is_history(),
                     &input,
-                    request
-                        .request()
-                        .options
-                        .cache_key
-                        .as_deref()
-                        .or(derived_cache_key.as_deref()),
+                    cache_key,
                 )
                 .await?;
             let ModelOutput {
@@ -877,6 +851,44 @@ impl crate::Backend for OpenAiClient {
                 handle: None,
             })
         })
+    }
+}
+
+impl crate::Backend for OpenAiClient {
+    fn cache_strategy(&self) -> crate::CacheStrategy<'_> {
+        crate::CacheStrategy::ImplicitCrossSession(self)
+    }
+
+    fn cache_idle_ttl(&self) -> Option<Duration> {
+        match self.provider_mode {
+            HttpProviderMode::OpenRouter { .. } if self.model.starts_with("anthropic/") => {
+                Some(Duration::from_secs(300))
+            }
+            _ => Some(Duration::from_secs(3600)),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        self.backend_name()
+    }
+
+    fn model(&self) -> &str {
+        self.model_name()
+    }
+
+    fn configuration_summary(&self) -> Option<String> {
+        Some(format!(
+            "{}：{}",
+            self.backend_name(),
+            self.network.summary()
+        ))
+    }
+    fn identity(&self) -> String {
+        StructuredClient::cache_identity(self).unwrap()
+    }
+
+    fn policy(&self) -> crate::SessionPolicy {
+        crate::SessionPolicy::new(self.context_limit)
     }
 }
 
@@ -1120,5 +1132,50 @@ mod tests {
             };
             assert_eq!(limited[field], 123);
         }
+    }
+
+    #[test]
+    fn cache_idle_ttl_matches_provider_policy() {
+        use crate::Backend;
+        use std::time::Duration;
+
+        let openai = OpenAiClient::new(
+            "key".into(),
+            "http://localhost",
+            "gpt-5".into(),
+            1,
+            "none".into(),
+            super::NetworkSettings::new(None).unwrap(),
+            crate::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(openai.cache_idle_ttl(), Some(Duration::from_secs(3600)));
+
+        let deepseek = openai.clone().with_deepseek().unwrap();
+        assert_eq!(deepseek.cache_idle_ttl(), Some(Duration::from_secs(3600)));
+
+        let openrouter_other = openai
+            .with_openrouter_provider("route".into())
+            .unwrap();
+        assert_eq!(
+            openrouter_other.cache_idle_ttl(),
+            Some(Duration::from_secs(3600))
+        );
+
+        let openrouter_claude = OpenAiClient::new_openrouter(
+            "key".into(),
+            "http://localhost",
+            "anthropic/claude-sonnet-4".into(),
+            1,
+            "none".into(),
+            "anthropic".into(),
+            super::NetworkSettings::new(None).unwrap(),
+            crate::ContextLimitPolicy::new(200_000, 0.8, 0.9).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            openrouter_claude.cache_idle_ttl(),
+            Some(Duration::from_secs(300))
+        );
     }
 }

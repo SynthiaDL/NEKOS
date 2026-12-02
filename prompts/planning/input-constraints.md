@@ -1,4 +1,4 @@
-只返回本任务 schema 的顶层字段，不输出其他任务字段。`committed_turns` 是已提交正文，`current_input` 尚未提交。当前主控玩家角色为 `{{PLAYER_CHARACTER}}`，固定 NPC 名单见下方 `characters`。
+只返回本任务 schema 的顶层字段，不输出其他任务字段。前置的已提交对话记录（各 `Turn {seq}` 记录）是已提交正文（重点参照近期轮次，更早轮次仅作前情背景参考），`current_input` 尚未提交。当前主控玩家角色为 `{{PLAYER_CHARACTER}}`，固定 NPC 名单见下方 `characters`。
 
 ### 本轮必须回应 required_actors
 

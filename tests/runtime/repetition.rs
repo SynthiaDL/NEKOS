@@ -216,7 +216,16 @@ async fn no_findings_calls_repetition_once_without_revision_or_verification() {
         assert_eq!(requests.len(), 1);
         let raw = requests[0].input.text();
         assert!(!raw.contains("## metadata"));
-        assert!(raw.starts_with("## history\n\n（无）\n\n## current\n\n### turn: 1\n\n"));
+        assert!(!raw.contains("## history"));
+        assert!(raw.starts_with("## current\n\n### turn: 1\n\n"));
+        assert!(
+            requests[0]
+                .logical_context
+                .as_ref()
+                .unwrap()
+                .history
+                .is_empty()
+        );
     }
     assert_eq!(draft_requests.lock().unwrap().len(), 1);
     assert!(verifications.lock().unwrap().is_empty());
@@ -291,16 +300,9 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
     assert!(metadata.get("policy").is_none());
     assert!(metadata.get("actors").is_none());
     assert_eq!(metadata["recent_from_turn"], 1);
-    let (history_section, current_section) = raw
-        .split_once("\n\n## history\n\n")
-        .unwrap()
-        .1
-        .split_once("\n\n## current\n\n")
-        .unwrap();
-    assert_eq!(
-        history_section,
-        "### turn: 1\n\n[user_input]\n先喝一口茶\n\n[narrative]\n巧克力：主人又夸我啦！"
-    );
+    assert_eq!(metadata["replay_from_turn"], 1);
+    assert!(!raw.contains("## history"));
+    let (_, current_section) = raw.split_once("\n\n## current\n\n").unwrap();
     assert_eq!(
         current_section,
         format!("### turn: 2\n\n[user_input]\n{user_input}\n\n[narrative]\n{fragment}")
@@ -309,13 +311,18 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
     assert!(!raw.contains("\"actors\""));
     assert!(!raw.contains("\"scene\""));
     assert!(!raw.contains("\\n"));
-    assert!(
-        requests[0]
-            .logical_context
-            .as_ref()
-            .unwrap()
-            .fixed
-            .is_empty()
+    let logical = requests[0].logical_context.as_ref().unwrap();
+    assert_eq!(logical.fixed.len(), 1);
+    assert_eq!(logical.history.len(), 1);
+    let history_entry_text = logical.history[0].messages[0].parts[0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(history_entry_text.contains("### Turn 1 | 时间："));
+    assert!(history_entry_text.contains("先喝一口茶"));
+    assert!(history_entry_text.contains("巧克力：主人又夸我啦！"));
+    assert_eq!(
+        logical.required_from_entry_id.as_deref(),
+        Some(logical.history[0].id.as_str())
     );
     assert!(requests[0].instructions.contains("- `recent_window`: 8"));
     assert!(requests[0].instructions.contains("- `focus_window`: 4"));

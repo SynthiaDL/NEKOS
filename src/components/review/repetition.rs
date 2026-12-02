@@ -2,7 +2,7 @@
 use crate::{
     Result,
     components::{
-        context::{StoryContext, TurnContext, authority_for_turn_ids},
+        context::{HistoryPolicy, PrefixScope, SnapshotIsolation, StoryContext, TurnContext},
         error::Error as ComponentError,
         planning::RepetitionView,
         prompt::render_player_character,
@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use nekos_inference::{
-    ContextKind, InputBinding, LogicalContext,
+    LogicalContext,
     types::{
         CallInput, CallOptions, ModelOutput, StructuredClient, StructuredRequest, execute_typed,
     },
@@ -23,6 +23,7 @@ use std::{collections::BTreeSet, fmt::Write as _};
 pub struct RepetitionConfig {
     pub enabled: bool,
     pub actors: Vec<String>,
+    pub history: HistoryPolicy,
     pub instructions: String,
     pub revision_guidance: String,
     pub recent_window: usize,
@@ -56,6 +57,14 @@ impl RepetitionConfig {
                     .into(),
             ));
         }
+        if !self.history.is_valid() {
+            return Err(crate::config::Error::InvalidConfiguration(
+                "repetition requires a valid history policy".into(),
+            ));
+        }
+        self.history
+            .check_against_logical_window(self.replay_window, "repetition.replay_window")
+            .map_err(crate::config::Error::InvalidConfiguration)?;
         Ok(())
     }
     pub(crate) fn is_active_for(&self, player_character: &str) -> bool {
@@ -94,6 +103,8 @@ pub fn prepare(
         planner_context: Option<&'a RepetitionView<'a>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         recent_from_turn: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        replay_from_turn: Option<u64>,
     }
     let player = input.context.session.player_character.trim();
     let actors: Vec<String> = config
@@ -121,27 +132,20 @@ pub fn prepare(
                 .collect()
         });
     let recent_from_turn = recent.first().map(|t| t.turn.turn_sequence);
-    let mut sections = Vec::with_capacity(3);
-    if input.planner_context.is_some() || recent_from_turn.is_some() {
+    let replay_from_turn = replay.first().map(|t| t.turn.turn_sequence);
+    let replay_from_entry_id = replay.first().map(|t| t.turn.id.clone());
+    let mut sections = Vec::with_capacity(2);
+    if input.planner_context.is_some()
+        || recent_from_turn.is_some()
+        || replay_from_turn.is_some()
+    {
         let metadata = Metadata {
             planner_context: input.planner_context.as_ref(),
             recent_from_turn,
+            replay_from_turn,
         };
         sections.push(format!("## metadata\n{}", serde_json::to_string(&metadata)?));
     }
-    let mut history_section = String::from("## history");
-    if replay.is_empty() {
-        history_section.push_str("\n\n（无）");
-    } else {
-        for turn in replay {
-            let _ = write!(
-                history_section,
-                "\n\n### turn: {}\n\n[user_input]\n{}\n\n[narrative]\n{}",
-                turn.turn.turn_sequence, turn.turn.user_input, turn.narrative,
-            );
-        }
-    }
-    sections.push(history_section);
     sections.push(format!(
         "## current\n\n### turn: {}\n\n[user_input]\n{}\n\n[narrative]\n{}",
         input.context.next_turn_sequence(),
@@ -161,23 +165,23 @@ pub fn prepare(
         "\n\n## 本任务固定配置\n\n- `recent_window`: {}\n- `focus_window`: {}\n- `replay_window`: {}\n- `actors`: {actors_json}",
         config.recent_window, config.focus_window, config.replay_window,
     );
+    let turn = TurnContext::new(
+        input.context,
+        input.user_input,
+        input.request_id,
+        input.attempt_id,
+    );
+    let context = turn.snapshot_with_prefix_scope(
+        "repetition",
+        config.history,
+        PrefixScope::Private,
+        SnapshotIsolation::Strict,
+        replay_from_entry_id,
+        CallInput::Text(sections.join("\n\n")),
+    );
     Ok(RepetitionRequest {
         instructions,
-        context: LogicalContext {
-            input_binding: InputBinding::Whole,
-            authority: Some(authority_for_turn_ids(
-                input.context,
-                input.attempt_id,
-                input.request_id,
-                "repetition",
-                replay.iter().map(|t| t.turn.id.clone()).collect(),
-            )),
-            kind: ContextKind::Snapshot,
-            base_scope: None,
-            fixed: vec![],
-            history: vec![],
-            input: CallInput::Text(sections.join("\n\n")),
-        },
+        context,
         actors: actors.into_iter().collect(),
         recent_turns: recent.iter().map(|t| t.turn.turn_sequence).collect(),
         replay_turns: replay.iter().map(|t| t.turn.turn_sequence).collect(),
@@ -410,6 +414,10 @@ mod tests {
         RepetitionConfig {
             enabled: true,
             actors: vec!["npc".into()],
+            history: HistoryPolicy::Compact {
+                compaction_limit: 55_000,
+                retain_turns: 16,
+            },
             instructions: "for {{PLAYER_CHARACTER}}".into(),
             revision_guidance: "## 重复修正的局部授权\n局部授权说明".into(),
             recent_window: 8,
@@ -514,21 +522,14 @@ mod tests {
         assert!(metadata.get("recent_history").is_none());
         assert!(metadata.get("replay_history").is_none());
         assert_eq!(metadata["recent_from_turn"], 13);
+        assert_eq!(metadata["replay_from_turn"], 5);
         assert!(metadata.get("policy").is_none());
         assert!(metadata.get("actors").is_none());
         assert!(metadata.get("planner_context").is_none());
-        let (history_section, current_section) = raw_text
-            .split_once("\n\n## history\n\n")
-            .unwrap()
-            .1
-            .split_once("\n\n## current\n\n")
-            .unwrap();
-        assert_eq!(history_section.matches("### turn: ").count(), 16);
-        assert!(history_section.starts_with(
-            "### turn: 5\n\n[user_input]\nline 1\n\"quoted\" input-5\n\n[narrative]\nnpc: \"quoted\"\nline 2"
-        ));
-        assert!(!history_section.contains("### turn: 4"));
-        assert!(history_section.contains("### turn: 20\n\n[user_input]\ninput-20\n\n[narrative]\nnarrative-20"));
+        assert!(!raw_text.contains("## history"));
+        assert!(!raw_text.contains("narrative-5"));
+        assert!(!raw_text.contains("narrative-20"));
+        let (_, current_section) = raw_text.split_once("\n\n## current\n\n").unwrap();
         assert_eq!(
             current_section,
             "### turn: 21\n\n[user_input]\ncurrent \"input\"\nnext line\n\n[narrative]\nnpc: \"repeats\"\nthe extra comment"
@@ -540,7 +541,33 @@ mod tests {
         assert!(!raw_text.contains("\"scene\""));
         assert!(!raw_text.contains("elapsed_minutes"));
         assert!(!raw_text.contains("\"options\""));
-        assert!(request.context.fixed.is_empty());
+        assert_eq!(
+            request.context.kind,
+            nekos_inference::ContextKind::Snapshot {
+                isolation: SnapshotIsolation::Strict
+            }
+        );
+        assert_eq!(request.context.prefix_scope, PrefixScope::Private);
+        assert_eq!(
+            request.context.compaction,
+            nekos_inference::CompactionPolicy::Compact {
+                limit_tokens: 55_000,
+                retain_turns: 16,
+            }
+        );
+        assert_eq!(
+            request.context.required_from_entry_id.as_deref(),
+            Some("t5")
+        );
+        assert!(!request.context.fixed.is_empty());
+        assert_eq!(request.context.history.len(), 20);
+        assert_eq!(request.context.history[4].id, "t5");
+        let turn5_text = request.context.history[4].messages[0].parts[0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(turn5_text.contains("### Turn 5 | "));
+        assert!(turn5_text.contains("line 1\n\"quoted\" input-5"));
+        assert!(turn5_text.contains("npc: \"quoted\"\nline 2"));
         assert!(request.instructions.starts_with("for player\n\n## 本任务固定配置"));
         assert!(request.instructions.contains("- `recent_window`: 8"));
         assert!(request.instructions.contains("- `focus_window`: 4"));
@@ -548,7 +575,7 @@ mod tests {
         assert!(request.instructions.contains("- `actors`: [\"npc\"]"));
         assert_eq!(
             request.context.authority.unwrap().committed_turn_ids,
-            (5..=20).map(|n| format!("t{n}")).collect::<Vec<_>>()
+            (1..=20).map(|n| format!("t{n}")).collect::<Vec<_>>()
         );
     }
     #[test]
@@ -559,6 +586,11 @@ mod tests {
         assert!(request.accept(older.clone()).is_err());
         older.feedback[0].evidence[0].dimension = Dimension::Replay;
         assert!(request.accept(older.clone()).is_ok());
+        // Turns earlier than replay_from_turn remain in physical history for prefix continuity
+        // but must still be rejected as replay evidence.
+        let mut before_replay_window = older.clone();
+        before_replay_window.feedback[0].evidence[0].turns = vec![4];
+        assert!(request.accept(before_replay_window).is_err());
         older.feedback[0].evidence.push(Evidence {
             dimension: Dimension::Recent,
             turns: vec![5],
@@ -645,7 +677,9 @@ mod tests {
         let request = request(&context);
         let raw_text = request.context.input.text();
         assert!(parse_metadata(&raw_text).is_none());
-        assert!(raw_text.starts_with("## history\n\n（无）\n\n## current\n\n### turn: 1\n\n"));
+        assert!(raw_text.starts_with("## current\n\n### turn: 1\n\n"));
+        assert_eq!(request.context.required_from_entry_id, None);
+        assert!(request.context.history.is_empty());
         let mut clear = result();
         clear.feedback.clear();
         assert!(!request.accept(clear).unwrap().requires_revision());
@@ -728,6 +762,7 @@ mod tests {
         let metadata = parse_metadata(&raw_text).expect("metadata with planner_context");
         assert!(metadata.get("planner_context").is_some());
         assert_eq!(metadata["recent_from_turn"], 13);
+        assert_eq!(metadata["replay_from_turn"], 5);
 
         let mut empty_story = context;
         empty_story.transcript.clear();
@@ -757,7 +792,10 @@ mod tests {
         let empty_meta = parse_metadata(&empty_raw).expect("metadata when planner_context is set");
         assert!(empty_meta.get("planner_context").is_some());
         assert!(empty_meta.get("recent_from_turn").is_none());
-        assert!(empty_raw.contains("\n\n## history\n\n（无）\n\n## current\n\n"));
+        assert!(empty_meta.get("replay_from_turn").is_none());
+        assert!(empty_raw.contains("\n\n## current\n\n"));
+        assert!(!empty_raw.contains("## history"));
+        assert_eq!(empty_with_planner.context.required_from_entry_id, None);
     }
     #[test]
     fn feedback_authorizes_adjustment_without_enforcing_aesthetic_goal_in_verification() {

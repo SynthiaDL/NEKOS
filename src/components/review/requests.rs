@@ -3,14 +3,13 @@ use super::{
     AuditId,
     client::{AuditTask, audit_schema},
     config::{
-        AuditConfig, AuditWorldMode, CheckedReviewConfig, EphemeralBaseScope, SingleReviewConfig,
+        AuditConfig, AuditWorldMode, CheckedReviewConfig, HistoryPolicy, PrefixScope,
+        SingleReviewConfig,
     },
-    inputs::{review_candidate_input, review_shared_input},
+    inputs::review_shared_input,
 };
 use crate::Result;
-use crate::components::context::HistorySelection;
-use crate::components::context::StoryContext;
-use crate::components::context::TurnContext;
+use crate::components::context::{SnapshotIsolation, StoryContext, TurnContext};
 use crate::components::prompt::render_player_character;
 use crate::components::writing::CheckedTurnDraft;
 use nekos_inference::LogicalContext;
@@ -72,17 +71,13 @@ pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest
         }
         AuditWorldMode::None => std::borrow::Cow::Borrowed(""),
     };
-    let mut shared = if audit.history == HistorySelection::Full {
-        review_shared_input(
-            input.context,
-            input.context.transcript.len(),
-            input.user_input,
-            input.draft,
-            &world,
-        )
-    } else {
-        candidate_input(&turn, &world, input.draft)
-    };
+    let mut shared = review_shared_input(
+        input.context,
+        input.context.transcript.len(),
+        input.user_input,
+        input.draft,
+        &world,
+    );
     append_task_instructions(
         &mut shared,
         &audit.task_instructions,
@@ -92,7 +87,7 @@ pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest
         audit.task,
         &audit.instructions,
         audit.history,
-        &audit.ephemeral_base_scope,
+        &audit.prefix_scope,
         &turn,
         &format!("audit:{}", audit.id),
         shared,
@@ -127,7 +122,7 @@ pub(crate) fn continuity_request(
         AuditTask::Continuity,
         &config.instructions,
         config.history,
-        &config.ephemeral_base_scope,
+        &config.prefix_scope,
         &turn,
         "revision_continuity",
         shared,
@@ -142,30 +137,25 @@ fn append_task_instructions(shared: &mut String, task_instructions: &str, player
 fn request_with_shared(
     task: AuditTask,
     instructions: &str,
-    history: HistorySelection,
-    base_scope: &EphemeralBaseScope,
+    history: HistoryPolicy,
+    prefix_scope: &PrefixScope,
     turn: &TurnContext<'_>,
     lane: &str,
     shared: String,
 ) -> AuditRequest {
     let input = CallInput::Parts(vec![InputPart::cached(shared)]);
-    let context = match base_scope.as_option() {
-        Some(scope) => turn.snapshot_with_base_scope(lane, history, scope, input),
-        None => turn.snapshot(lane, history, input),
-    };
+    let context = turn.snapshot_with_prefix_scope(
+        lane,
+        history,
+        prefix_scope.clone(),
+        SnapshotIsolation::Strict,
+        None,
+        input,
+    );
     AuditRequest {
         task,
         instructions: render_player_character(instructions, &turn.context.session.player_character),
         context,
-    }
-}
-fn candidate_input(turn: &TurnContext<'_>, world: &str, draft: &CheckedTurnDraft) -> String {
-    let world = world.trim_start_matches('\n');
-    let candidate = review_candidate_input(turn.context, turn.input, draft);
-    if world.is_empty() {
-        candidate
-    } else {
-        format!("{world}\n\n{candidate}")
     }
 }
 
@@ -182,8 +172,8 @@ pub(crate) struct ReviewBasePrewarmTarget {
     pub(crate) context: LogicalContext,
 }
 
-/// Build prewarm targets for every review stage configured with an `ephemeral_base_scope`,
-/// sharing the exact `TurnContext::snapshot_with_base_scope`, instructions, and schema
+/// Build prewarm targets for every review stage configured with a shared `prefix_scope`,
+/// sharing the exact `TurnContext::snapshot_with_prefix_scope`, instructions, and schema
 /// construction used by live review calls.
 pub(crate) fn review_base_prewarm_targets(
     review: &CheckedReviewConfig,
@@ -196,16 +186,22 @@ pub(crate) fn review_base_prewarm_targets(
                     lane: &str,
                     task: AuditTask,
                     instructions: &str,
-                    history: HistorySelection,
-                    base_scope: &EphemeralBaseScope|
+                    history: HistoryPolicy,
+                    prefix_scope: &PrefixScope|
      -> Result<()> {
-        let Some(scope) = base_scope.as_option() else {
+        if prefix_scope.as_option().is_none() {
             return Ok(());
-        };
+        }
         let rendered_instructions =
             render_player_character(instructions, &context.session.player_character);
-        let logical =
-            turn.snapshot_with_base_scope(lane, history, scope, CallInput::Text(String::new()));
+        let logical = turn.snapshot_with_prefix_scope(
+            lane,
+            history,
+            prefix_scope.clone(),
+            SnapshotIsolation::Strict,
+            None,
+            CallInput::Text(String::new()),
+        );
         let request = StructuredRequest {
             logical_context: Some(logical.clone()),
             name: lane.into(),
@@ -228,7 +224,7 @@ pub(crate) fn review_base_prewarm_targets(
             audit.task,
             &audit.instructions,
             audit.history,
-            &audit.ephemeral_base_scope,
+            &audit.prefix_scope,
         )?;
     }
     push(
@@ -237,7 +233,7 @@ pub(crate) fn review_base_prewarm_targets(
         AuditTask::General,
         &review.verification.instructions,
         review.verification.history,
-        &review.verification.ephemeral_base_scope,
+        &review.verification.prefix_scope,
     )?;
     push(
         ReviewBaseClientRef::RevisionContinuity,
@@ -245,7 +241,7 @@ pub(crate) fn review_base_prewarm_targets(
         AuditTask::Continuity,
         &review.revision_continuity.instructions,
         review.revision_continuity.history,
-        &review.revision_continuity.ephemeral_base_scope,
+        &review.revision_continuity.prefix_scope,
     )?;
     Ok(targets)
 }
@@ -291,14 +287,18 @@ mod tests {
         let draft = crate::components::writing::TurnDraft::new(77, "candidate".into())
             .check("player")
             .unwrap();
+        let policy = HistoryPolicy::Compact {
+            compaction_limit: 55_000,
+            retain_turns: 1,
+        };
         let config = AuditConfig {
             id: AuditId::new("arbitrary-name").unwrap(),
             task: AuditTask::Continuity,
             instructions: "for {{PLAYER_CHARACTER}}".into(),
             task_instructions: String::new(),
-            history: HistorySelection::Recent { turns: 1 },
+            history: policy,
             world: AuditWorldMode::Review,
-            ephemeral_base_scope: EphemeralBaseScope::None,
+            prefix_scope: PrefixScope::Private,
         };
         let request = audit_request(
             &config,
@@ -315,14 +315,33 @@ mod tests {
         assert_eq!(request.task, AuditTask::Continuity);
         assert_eq!(request.instructions, "for player");
         assert_eq!(
-            request.context.authority.unwrap().committed_turn_ids,
-            ["t2"]
+            request.context.kind,
+            nekos_inference::ContextKind::Snapshot {
+                isolation: SnapshotIsolation::Strict
+            }
         );
-        let history = request.context.history[0].parts[0]["text"]
-            .as_str()
-            .unwrap();
-        assert!(history.contains("old-narrative-2"));
-        assert!(!history.contains("old-narrative-1"));
+        assert_eq!(request.context.prefix_scope, PrefixScope::Private);
+        assert_eq!(request.context.compaction, policy.compaction_policy());
+        assert_eq!(request.context.required_from_entry_id, None);
+        assert_eq!(
+            request.context.authority.unwrap().committed_turn_ids,
+            ["t1", "t2"]
+        );
+        assert_eq!(
+            request
+                .context
+                .history
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["t1", "t2"]
+        );
+        assert!(
+            request.context.history[1].messages[0].parts[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("old-narrative-2")
+        );
         let input = request.context.input.text();
         assert!(input.contains("candidate"));
         assert!(input.contains("world"));
@@ -376,11 +395,15 @@ mod tests {
         let draft = crate::components::writing::TurnDraft::new(77, "candidate".into())
             .check("player")
             .unwrap();
+        let policy = HistoryPolicy::Compact {
+            compaction_limit: 55_000,
+            retain_turns: 1,
+        };
         let config = SingleReviewConfig {
             instructions: "check".into(),
             task_instructions: String::new(),
-            history: HistorySelection::Recent { turns: 1 },
-            ephemeral_base_scope: EphemeralBaseScope::None,
+            history: policy,
+            prefix_scope: PrefixScope::Private,
         };
         let request = continuity_request(
             &config,
@@ -399,8 +422,45 @@ mod tests {
         assert!(text.starts_with("world"));
         assert!(text.contains("## 本轮计时契约"));
         assert_eq!(
-            request.context.authority.unwrap().committed_turn_ids,
-            ["t2"]
+            request.context.kind,
+            nekos_inference::ContextKind::Snapshot {
+                isolation: SnapshotIsolation::Strict
+            }
         );
+        assert_eq!(request.context.compaction, policy.compaction_policy());
+        assert_eq!(
+            request.context.authority.unwrap().committed_turn_ids,
+            ["t1", "t2"]
+        );
+    }
+
+    #[test]
+    fn prewarm_targets_include_only_shared_prefix_scopes_with_strict_isolation() {
+        let checked = crate::components::review::config::file::ReviewConfigFile::parse(
+            include_str!("../../../review.toml"),
+        )
+        .unwrap()
+        .resolve(std::path::Path::new("."))
+        .unwrap();
+        let targets = review_base_prewarm_targets(&checked, &context(), "req-1").unwrap();
+        // review.toml has 3 shared review_full audits + verification + revision_continuity = 5.
+        assert_eq!(targets.len(), 5);
+        for target in &targets {
+            assert_eq!(
+                target.context.prefix_scope,
+                PrefixScope::Shared("review_full".into())
+            );
+            assert_eq!(
+                target.context.kind,
+                nekos_inference::ContextKind::Snapshot {
+                    isolation: SnapshotIsolation::Strict
+                }
+            );
+            assert_eq!(
+                target.context.compaction,
+                nekos_inference::CompactionPolicy::Full
+            );
+            assert_eq!(target.context.required_from_entry_id, None);
+        }
     }
 }

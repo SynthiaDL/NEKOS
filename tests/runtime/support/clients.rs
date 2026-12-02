@@ -246,6 +246,7 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
         planner: None,
         writer: WritingConfig::new(nekos::components::writing::config::WritingConfigData {
             instructions: "writer style".into(),
+            history: nekos::components::context::HistoryPolicy::Full,
             thinking_enabled: true,
             retain_attempt_thought_signatures: true,
             turn_reminder: None,
@@ -253,6 +254,7 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
         revision_writer: WritingConfig::new(
             nekos::components::writing::config::WritingConfigData {
                 instructions: "writer style".into(),
+                history: nekos::components::context::HistoryPolicy::Full,
                 thinking_enabled: true,
                 retain_attempt_thought_signatures: true,
                 turn_reminder: None,
@@ -262,6 +264,10 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
             repetition: nekos::components::review::repetition::RepetitionConfig {
                 enabled: false,
                 actors: vec!["巧克力".into(), "香草".into()],
+                history: nekos::components::context::HistoryPolicy::Compact {
+                    compaction_limit: 50_000,
+                    retain_turns: 16,
+                },
                 instructions: "repetition instructions".into(),
                 revision_guidance: "## 重复修正的局部授权\n局部重复修正说明。".into(),
                 recent_window: 8,
@@ -280,26 +286,28 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
                         nekos::components::review::client::AuditTask::General
                     },
                     history: if index == 0 {
-                        nekos::components::context::HistorySelection::Full
+                        nekos::components::context::HistoryPolicy::Full
                     } else {
-                        nekos::components::context::HistorySelection::Recent { turns: 5 }
+                        nekos::components::context::HistoryPolicy::Compact {
+                            compaction_limit: 50_000,
+                            retain_turns: 5,
+                        }
                     },
                     world: nekos::components::review::config::AuditWorldMode::Review,
-                    ephemeral_base_scope:
-                        nekos::components::review::config::EphemeralBaseScope::None,
+                    prefix_scope: nekos::components::context::PrefixScope::Private,
                 })
                 .collect(),
             verification: nekos::components::review::config::VerificationConfig {
                 instructions: "critic".into(),
                 task_instructions: String::new(),
-                history: nekos::components::context::HistorySelection::Full,
-                ephemeral_base_scope: nekos::components::review::config::EphemeralBaseScope::None,
+                history: nekos::components::context::HistoryPolicy::Full,
+                prefix_scope: nekos::components::context::PrefixScope::Private,
             },
             revision_continuity: nekos::components::review::config::SingleReviewConfig {
                 instructions: "critic".into(),
                 task_instructions: String::new(),
-                history: nekos::components::context::HistorySelection::Full,
-                ephemeral_base_scope: nekos::components::review::config::EphemeralBaseScope::None,
+                history: nekos::components::context::HistoryPolicy::Full,
+                prefix_scope: nekos::components::context::PrefixScope::Private,
             },
         }),
         ..baseline

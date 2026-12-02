@@ -2,13 +2,17 @@
 pub mod persistence;
 
 use nekos_contracts::persistence::{ArchivedTurn, Session};
-use nekos_inference::Authority;
-use nekos_inference::ContextKind;
-use nekos_inference::LogicalContext;
-use nekos_inference::types::CallInput;
-use nekos_inference::types::ModelContent;
-use serde::Deserialize;
+pub use nekos_inference::{
+    Authority, CompactionPolicy, ContextKind, HistoryEntry, LogicalContext, PrefixScope,
+    SnapshotIsolation,
+};
+use nekos_inference::types::{CallInput, ModelContent};
+use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
+
+pub const MIN_COMPACTION_LIMIT_TOKENS: u64 = 1024;
+pub const MAX_RETAIN_TURNS: usize = 1000;
+
 #[derive(Clone, Copy)]
 pub struct TurnContext<'a> {
     pub context: &'a StoryContext,
@@ -16,6 +20,7 @@ pub struct TurnContext<'a> {
     pub request_id: &'a str,
     pub attempt_id: &'a str,
 }
+
 impl<'a> TurnContext<'a> {
     pub fn new(
         context: &'a StoryContext,
@@ -30,129 +35,183 @@ impl<'a> TurnContext<'a> {
             attempt_id,
         }
     }
+
     pub fn snapshot(
         &self,
         lane: &str,
-        history: HistorySelection,
+        history: HistoryPolicy,
+        isolation: SnapshotIsolation,
         input: CallInput,
     ) -> LogicalContext {
-        LogicalContext {
-            input_binding: nekos_inference::InputBinding::Whole,
-            authority: Some(logical_authority(
-                self.context,
-                self.attempt_id,
-                self.request_id,
-                lane,
-                history,
-            )),
-            kind: ContextKind::Snapshot,
-            base_scope: None,
-            fixed: vec![ModelContent::user_text(context_cache_prefix(self.context))],
-            history: vec![ModelContent::user_text(history.render(self.context))],
+        self.snapshot_with_prefix_scope(
+            lane,
+            history,
+            PrefixScope::Private,
+            isolation,
+            None,
             input,
-        }
+        )
     }
-    pub fn snapshot_with_base_scope(
+
+    pub fn snapshot_with_prefix_scope(
         &self,
         lane: &str,
-        history: HistorySelection,
-        base_scope: &str,
+        history: HistoryPolicy,
+        prefix_scope: PrefixScope,
+        isolation: SnapshotIsolation,
+        required_from_entry_id: Option<String>,
         input: CallInput,
     ) -> LogicalContext {
         LogicalContext {
             input_binding: nekos_inference::InputBinding::Whole,
-            authority: Some(logical_authority(
+            authority: Some(full_logical_authority(
                 self.context,
                 self.attempt_id,
                 self.request_id,
                 lane,
-                history,
             )),
-            kind: ContextKind::Snapshot,
-            base_scope: Some(
-                serde_json::to_string(&(base_scope, history))
-                    .expect("serializable base history selection"),
-            ),
-            fixed: vec![ModelContent::user_text(context_cache_prefix(self.context))],
-            history: history.render_items(self.context),
+            kind: ContextKind::Snapshot { isolation },
+            prefix_scope,
+            compaction: history.compaction_policy(),
+            required_from_entry_id,
+            fixed: snapshot_fixed_messages(self.context),
+            history: render_history_entries(self.context),
             input,
         }
     }
 }
-/// Selection of committed transcript only; each function owns its selection.
+
+/// Explicit history compaction policy owned per function in TOML config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HistorySelection {
+pub enum HistoryPolicy {
     Full,
-    Recent { turns: usize },
+    Compact {
+        compaction_limit: u64,
+        retain_turns: usize,
+    },
 }
-/// Optional shared ephemeral fork base scope for backends supporting base-thread reuse.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EphemeralBaseScope {
-    None,
-    Shared(String),
-}
-impl EphemeralBaseScope {
-    pub fn as_option(&self) -> Option<&str> {
+
+impl HistoryPolicy {
+    pub fn is_valid(self) -> bool {
         match self {
-            Self::None => None,
-            Self::Shared(scope) => Some(scope.as_str()),
+            Self::Full => true,
+            Self::Compact {
+                compaction_limit,
+                retain_turns,
+            } => {
+                compaction_limit >= MIN_COMPACTION_LIMIT_TOKENS
+                    && (1..=MAX_RETAIN_TURNS).contains(&retain_turns)
+            }
         }
     }
-    pub fn as_str(&self) -> &str {
+
+    pub fn compaction_policy(self) -> CompactionPolicy {
         match self {
-            Self::None => "none",
-            Self::Shared(scope) => scope.as_str(),
+            Self::Full => CompactionPolicy::Full,
+            Self::Compact {
+                compaction_limit,
+                retain_turns,
+            } => CompactionPolicy::Compact {
+                limit_tokens: compaction_limit,
+                retain_turns,
+            },
         }
     }
-}
-impl serde::Serialize for EphemeralBaseScope {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-impl<'de> Deserialize<'de> for EphemeralBaseScope {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        if raw == "none" {
-            return Ok(Self::None);
+
+    pub fn compaction_limit(self) -> Option<u64> {
+        match self {
+            Self::Full => None,
+            Self::Compact {
+                compaction_limit, ..
+            } => Some(compaction_limit),
         }
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed != raw {
-            return Err(serde::de::Error::custom(
-                "ephemeral_base_scope must be \"none\" or a non-empty trimmed scope name",
+    }
+
+    pub fn retain_turns(self) -> Option<usize> {
+        match self {
+            Self::Full => None,
+            Self::Compact { retain_turns, .. } => Some(retain_turns),
+        }
+    }
+
+    pub fn check_against_logical_window(
+        self,
+        logical_window: usize,
+        label: &str,
+    ) -> std::result::Result<(), String> {
+        if let Self::Compact { retain_turns, .. } = self
+            && retain_turns < logical_window
+        {
+            return Err(format!(
+                "history.retain_turns ({retain_turns}) must be >= {label} ({logical_window})"
             ));
         }
-        Ok(Self::Shared(raw))
+        Ok(())
+    }
+
+    pub fn check_against_context_limit(
+        self,
+        error_tokens: u64,
+    ) -> std::result::Result<(), String> {
+        if let Self::Compact {
+            compaction_limit, ..
+        } = self
+            && compaction_limit >= error_tokens
+        {
+            return Err(format!(
+                "history.compaction_limit ({compaction_limit}) must be < context error threshold ({error_tokens})"
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn summary(self) -> String {
+        match self {
+            Self::Full => "full".into(),
+            Self::Compact {
+                compaction_limit,
+                retain_turns,
+            } => format!("compact(limit={compaction_limit}, retain={retain_turns})"),
+        }
     }
 }
-impl serde::Serialize for HistorySelection {
+
+#[derive(Serialize)]
+struct CompactPolicyWire {
+    compaction_limit: u64,
+    retain_turns: usize,
+}
+
+impl Serialize for HistoryPolicy {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        match self {
+        match *self {
             Self::Full => serializer.serialize_str("full"),
-            Self::Recent { turns } => serializer
-                .serialize_u64(u64::try_from(*turns).expect("history turn count fits in u64")),
+            Self::Compact {
+                compaction_limit,
+                retain_turns,
+            } => CompactPolicyWire {
+                compaction_limit,
+                retain_turns,
+            }
+            .serialize(serializer),
         }
     }
 }
-impl<'de> Deserialize<'de> for HistorySelection {
+
+impl<'de> Deserialize<'de> for HistoryPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
-        const EXPECTED: &str = "history selection must be \"full\" or an integer in 1..=1000";
-        struct HistorySelectionVisitor;
-        impl<'de> serde::de::Visitor<'de> for HistorySelectionVisitor {
-            type Value = HistorySelection;
+        const EXPECTED: &str = "history policy must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }";
+        struct HistoryPolicyVisitor;
+        impl<'de> serde::de::Visitor<'de> for HistoryPolicyVisitor {
+            type Value = HistoryPolicy;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("\"full\" or an integer in 1..=1000")
+                formatter.write_str(EXPECTED)
             }
 
             fn visit_str<E: serde::de::Error>(
@@ -160,31 +219,9 @@ impl<'de> Deserialize<'de> for HistorySelection {
                 value: &str,
             ) -> std::result::Result<Self::Value, E> {
                 if value == "full" {
-                    Ok(HistorySelection::Full)
+                    Ok(HistoryPolicy::Full)
                 } else {
                     Err(E::custom(EXPECTED))
-                }
-            }
-
-            fn visit_u64<E: serde::de::Error>(
-                self,
-                value: u64,
-            ) -> std::result::Result<Self::Value, E> {
-                match usize::try_from(value) {
-                    Ok(turns) if (1..=1000).contains(&turns) => {
-                        Ok(HistorySelection::Recent { turns })
-                    }
-                    _ => Err(E::custom(EXPECTED)),
-                }
-            }
-
-            fn visit_i64<E: serde::de::Error>(
-                self,
-                value: i64,
-            ) -> std::result::Result<Self::Value, E> {
-                match u64::try_from(value) {
-                    Ok(unsigned) => self.visit_u64(unsigned),
-                    Err(_) => Err(E::custom(EXPECTED)),
                 }
             }
 
@@ -192,39 +229,50 @@ impl<'de> Deserialize<'de> for HistorySelection {
                 self,
                 mut map: A,
             ) -> std::result::Result<Self::Value, A::Error> {
-                while map
-                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
-                    .is_some()
-                {}
-                Err(serde::de::Error::custom(EXPECTED))
+                let mut compaction_limit: Option<u64> = None;
+                let mut retain_turns: Option<usize> = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "compaction_limit" => {
+                            if compaction_limit.is_some() {
+                                return Err(serde::de::Error::duplicate_field("compaction_limit"));
+                            }
+                            compaction_limit = Some(map.next_value()?);
+                        }
+                        "retain_turns" => {
+                            if retain_turns.is_some() {
+                                return Err(serde::de::Error::duplicate_field("retain_turns"));
+                            }
+                            retain_turns = Some(map.next_value()?);
+                        }
+                        other => {
+                            return Err(serde::de::Error::unknown_field(
+                                other,
+                                &["compaction_limit", "retain_turns"],
+                            ));
+                        }
+                    }
+                }
+                let compaction_limit = compaction_limit
+                    .ok_or_else(|| serde::de::Error::missing_field("compaction_limit"))?;
+                let retain_turns =
+                    retain_turns.ok_or_else(|| serde::de::Error::missing_field("retain_turns"))?;
+                let policy = HistoryPolicy::Compact {
+                    compaction_limit,
+                    retain_turns,
+                };
+                if !policy.is_valid() {
+                    return Err(serde::de::Error::custom(EXPECTED));
+                }
+                Ok(policy)
             }
         }
-        deserializer.deserialize_any(HistorySelectionVisitor)
+        deserializer.deserialize_any(HistoryPolicyVisitor)
     }
-}
-pub fn recent_slice<T>(items: &[T], limit: usize) -> &[T] {
-    &items[items.len().saturating_sub(limit)..]
 }
 
-impl HistorySelection {
-    pub fn is_valid(self) -> bool {
-        match self {
-            Self::Full => true,
-            Self::Recent { turns } => turns > 0 && turns <= 1000,
-        }
-    }
-    pub fn start_index(self, history_len: usize) -> usize {
-        match self {
-            Self::Full => 0,
-            Self::Recent { turns } => history_len.saturating_sub(turns),
-        }
-    }
-    pub fn select<T>(self, history: &[T]) -> &[T] {
-        match self {
-            Self::Full => history,
-            Self::Recent { turns } => recent_slice(history, turns),
-        }
-    }
+pub fn recent_slice<T>(items: &[T], limit: usize) -> &[T] {
+    &items[items.len().saturating_sub(limit)..]
 }
 
 pub fn context_cache_prefix(context: &StoryContext) -> String {
@@ -234,6 +282,26 @@ pub fn context_cache_prefix(context: &StoryContext) -> String {
     output.push_str("\n\n## 场景前情\n\n");
     output.push_str(or_none(&context.scene_context));
     output
+}
+
+pub fn snapshot_fixed_messages(context: &StoryContext) -> Vec<ModelContent> {
+    let mut fixed = context_cache_prefix(context);
+    fixed.push_str("\n\n## 已提交对话记录\n");
+    vec![ModelContent::user_text(fixed)]
+}
+
+pub fn render_history_entry(entry: &TranscriptTurn) -> HistoryEntry {
+    let mut text = String::new();
+    append_transcript(&mut text, std::slice::from_ref(entry));
+    HistoryEntry::user_text(entry.turn.id.clone(), text)
+}
+
+pub fn render_history_entries(context: &StoryContext) -> Vec<HistoryEntry> {
+    context
+        .transcript
+        .iter()
+        .map(render_history_entry)
+        .collect()
 }
 
 pub fn render_transcript_prefix(context: &StoryContext, end_index_exclusive: usize) -> String {
@@ -257,8 +325,8 @@ pub(crate) fn append_transcript(output: &mut String, entries: &[TranscriptTurn])
     for entry in entries {
         let _ = write!(
             output,
-            "\n### 时间：{}\n\n用户：\n{}\n\n场景：\n{}\n",
-            entry.turn.end_time, entry.turn.user_input, entry.narrative
+            "\n### Turn {} | 时间：{}\n\n用户：\n{}\n\n场景：\n{}\n",
+            entry.turn.turn_sequence, entry.turn.end_time, entry.turn.user_input, entry.narrative
         );
     }
 }
@@ -271,25 +339,25 @@ fn or_none(value: &str) -> &str {
     }
 }
 
-pub(crate) fn logical_authority(
+pub(crate) fn full_logical_authority(
     context: &StoryContext,
     attempt_id: &str,
     request_id: &str,
     lane: &str,
-    history: HistorySelection,
 ) -> Authority {
     authority_for_turn_ids(
         context,
         attempt_id,
         request_id,
         lane,
-        history
-            .select(&context.transcript)
+        context
+            .transcript
             .iter()
             .map(|e| e.turn.id.clone())
             .collect(),
     )
 }
+
 pub(crate) fn authority_for_turn_ids(
     context: &StoryContext,
     attempt_id: &str,
@@ -305,43 +373,6 @@ pub(crate) fn authority_for_turn_ids(
         parent_turn_id: context.session.last_turn_id.clone(),
         context_revision: context.session.context_revision,
         committed_turn_ids,
-    }
-}
-
-impl HistorySelection {
-    pub fn render(self, context: &crate::components::context::StoryContext) -> String {
-        match self {
-            Self::Full => crate::components::context::render_transcript_prefix(
-                context,
-                context.transcript.len(),
-            ),
-            Self::Recent { turns } => {
-                crate::components::context::recent_transcript_input(context, turns)
-            }
-        }
-    }
-    pub fn render_items(
-        self,
-        context: &crate::components::context::StoryContext,
-    ) -> Vec<ModelContent> {
-        let heading = match self {
-            Self::Full => "## 对话记录\n",
-            Self::Recent { .. } => "\n\n## 最近已提交对话记录\n",
-        };
-        // One item per committed turn keeps the empty history and growing windows
-        // exact prefixes. Evicting a turn from a recent window still breaks reuse.
-        self.select(&context.transcript)
-            .iter()
-            .enumerate()
-            .map(|(index, turn)| {
-                let mut item = String::new();
-                if index == 0 {
-                    item.push_str(heading);
-                }
-                append_transcript(&mut item, std::slice::from_ref(turn));
-                ModelContent::user_text(item)
-            })
-            .collect()
     }
 }
 
@@ -390,42 +421,48 @@ impl StoryContext {
 
 #[cfg(test)]
 mod tests {
-    use super::HistorySelection;
+    use super::HistoryPolicy;
     use serde_json::json;
 
     #[test]
-    fn history_selection_rejects_invalid_values_without_untagged_enum_leaks() {
+    fn history_policy_rejects_invalid_values_without_untagged_enum_leaks() {
         assert_eq!(
-            serde_json::from_value::<HistorySelection>(json!("full")).unwrap(),
-            HistorySelection::Full
+            serde_json::from_value::<HistoryPolicy>(json!("full")).unwrap(),
+            HistoryPolicy::Full
         );
         assert_eq!(
-            serde_json::from_value::<HistorySelection>(json!(1000)).unwrap(),
-            HistorySelection::Recent { turns: 1000 }
+            serde_json::from_value::<HistoryPolicy>(json!({
+                "compaction_limit": 60000,
+                "retain_turns": 8
+            }))
+            .unwrap(),
+            HistoryPolicy::Compact {
+                compaction_limit: 60000,
+                retain_turns: 8
+            }
         );
         for bad in [
             json!(0),
-            json!(-1),
-            json!(1001),
-            json!("0"),
+            json!(8),
             json!("recent"),
-            json!({"mode": "full"}),
             json!(false),
+            json!({"compaction_limit": 512, "retain_turns": 8}),
+            json!({"compaction_limit": 60000, "retain_turns": 0}),
+            json!({"compaction_limit": 60000, "retain_turns": 1001}),
+            json!({"compaction_limit": 60000}),
+            json!({"retain_turns": 8}),
+            json!({"compaction_limit": 60000, "retain_turns": 8, "extra": true}),
         ] {
-            let err = serde_json::from_value::<HistorySelection>(bad.clone())
+            let err = serde_json::from_value::<HistoryPolicy>(bad.clone())
                 .unwrap_err()
                 .to_string();
-            assert!(
-                err.contains("\"full\" or an integer in 1..=1000"),
-                "unexpected error for {bad}: {err}"
-            );
-            assert!(!err.contains("untagged enum"), "{err}");
+            assert!(!err.contains("untagged enum"), "unexpected error for {bad}: {err}");
         }
     }
 
     #[test]
     fn recent_slice_and_story_context_turn_helpers_cover_boundaries() {
-        use super::{StoryContext, TranscriptTurn, recent_slice};
+        use super::{StoryContext, TranscriptTurn, recent_slice, render_history_entries};
         use nekos_contracts::persistence::{ArchivedTurn, Session};
 
         assert_eq!(recent_slice::<i32>(&[], 0), &[] as &[i32]);
@@ -470,5 +507,10 @@ mod tests {
         assert_eq!(ctx.next_turn_sequence(), 2);
         assert_eq!(ctx.next_turn_number(), 2);
         assert_eq!(ctx.committed_evidence().unwrap(), vec![(1, "n1")]);
+        let entries = render_history_entries(&ctx);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "t1");
+        let rendered = entries[0].messages[0].parts[0]["text"].as_str().unwrap();
+        assert!(rendered.contains("### Turn 1 | 时间：2026-10-01T08:05:00Z"));
     }
 }

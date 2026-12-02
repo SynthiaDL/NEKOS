@@ -503,17 +503,18 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
         let (key, payload) = row?;
         let location = format!("backend_conversations/{key}");
         match serde_json::from_str::<Value>(&payload) {
-            Ok(record) if record.is_object() => {
-                if let Err(error) = validate_conversation(&record) {
-                    plan.inspection
-                        .issues
-                        .push(format!("{location}: {error:#}"));
-                } else if record.get("owner_id").is_none() {
+            Ok(record) if record.is_object() => match validate_conversation(&record) {
+                Ok(true) => {
                     plan.clear_caches = true;
                     plan.inspection.legacy_records += 1;
                     plan.inspection.legacy_locations.push(location);
                 }
-            }
+                Ok(false) => {}
+                Err(error) => plan
+                    .inspection
+                    .issues
+                    .push(format!("{location}: {error:#}")),
+            },
             _ => plan
                 .inspection
                 .issues
@@ -523,16 +524,24 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
     let mut caches = db.prepare("SELECT scope_key,record_json FROM backend_prefix_caches")?;
     for row in caches.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (key, payload) = row?;
-        if !serde_json::from_str::<Value>(&payload).is_ok_and(|v| {
-            v["name"].is_string()
-                && v["expires_at"].is_string()
-                && v["cached_tokens"].as_u64().is_some()
-                && v["message_count"].as_u64().is_some()
-                && v["digest"].is_string()
-        }) {
-            plan.inspection
+        let location = format!("backend_prefix_caches/{key}");
+        match serde_json::from_str::<Value>(&payload) {
+            Ok(record) if record.is_object() => match validate_prefix_cache(&record) {
+                Ok(true) => {
+                    plan.clear_caches = true;
+                    plan.inspection.legacy_records += 1;
+                    plan.inspection.legacy_locations.push(location);
+                }
+                Ok(false) => {}
+                Err(error) => plan
+                    .inspection
+                    .issues
+                    .push(format!("{location}: {error:#}")),
+            },
+            _ => plan
+                .inspection
                 .issues
-                .push(format!("backend_prefix_caches/{key}: invalid cache record"));
+                .push(format!("{location}: invalid cache record")),
         }
     }
     plan.inspection.reset_required = plan
@@ -687,11 +696,8 @@ pub fn migrate(db: &Connection, invalidate: bool, reset: bool) -> Result<crate::
     })
 }
 
-fn validate_conversation(record: &Value) -> Result<()> {
-    ensure!(
-        record.get("owner_id").is_none_or(Value::is_string),
-        "invalid owner_id"
-    );
+fn validate_conversation(record: &Value) -> Result<bool> {
+    let object = record.as_object().context("invalid conversation record")?;
     for key in [
         "key",
         "backend",
@@ -701,42 +707,51 @@ fn validate_conversation(record: &Value) -> Result<()> {
         "backend_identity",
         "history_digest",
     ] {
-        ensure!(record[key].is_string(), "invalid conversation {key}");
+        ensure!(
+            object.get(key).is_some_and(Value::is_string),
+            "invalid conversation {key}"
+        );
     }
     ensure!(
-        record
+        object
             .get("last_input_tokens")
             .is_some_and(|v| v.is_null() || v.is_u64()),
         "invalid conversation last_input_tokens"
     );
-    for key in [
-        "history_count",
-        "calls",
-        "seed_chars",
-        "cold_input_tokens",
-        "growth_tokens",
-    ] {
-        ensure!(record[key].as_u64().is_some(), "invalid conversation {key}");
+    for key in ["history_count", "calls"] {
+        ensure!(
+            object.get(key).and_then(Value::as_u64).is_some(),
+            "invalid conversation {key}"
+        );
     }
     ensure!(
         matches!(
-            record["state"].as_str(),
+            object.get("state").and_then(Value::as_str),
             Some("clean" | "pending" | "in_flight" | "stale")
         ),
         "invalid conversation state"
     );
     ensure!(
-        record
+        object
             .get("handle")
             .is_none_or(|v| v.is_null() || v.is_string()),
         "invalid conversation handle"
     );
-    let authority = &record["authority"];
+    let authority = object
+        .get("authority")
+        .and_then(Value::as_object)
+        .context("invalid conversation authority")?;
     for key in ["session_id", "lane", "request_id"] {
-        ensure!(authority[key].is_string(), "invalid authority {key}");
+        ensure!(
+            authority.get(key).is_some_and(Value::is_string),
+            "invalid authority {key}"
+        );
     }
     ensure!(
-        authority["context_revision"].as_u64().is_some(),
+        authority
+            .get("context_revision")
+            .and_then(Value::as_u64)
+            .is_some(),
         "invalid context revision"
     );
     for key in ["parent_turn_id", "attempt_id"] {
@@ -748,12 +763,172 @@ fn validate_conversation(record: &Value) -> Result<()> {
         );
     }
     ensure!(
-        authority["committed_turn_ids"]
-            .as_array()
+        authority
+            .get("committed_turn_ids")
+            .and_then(Value::as_array)
             .is_some_and(|a| a.iter().all(Value::is_string)),
         "invalid authority committed turns"
     );
-    Ok(())
+    let has_v11_fields = object.contains_key("anchor_entry_id")
+        || object.contains_key("synced_entry_ids")
+        || object.contains_key("compaction_generation")
+        || object.contains_key("last_used_at");
+    let has_legacy_fields = object.contains_key("seed_chars")
+        || object.contains_key("cold_input_tokens")
+        || object.contains_key("growth_tokens");
+    if has_v11_fields && !has_legacy_fields {
+        ensure!(
+            object.get("owner_id").is_some_and(Value::is_string),
+            "invalid owner_id"
+        );
+        ensure!(
+            object
+                .get("anchor_entry_id")
+                .is_some_and(|v| v.is_null() || v.is_string()),
+            "invalid conversation anchor_entry_id"
+        );
+        ensure!(
+            object
+                .get("synced_entry_ids")
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.iter().all(Value::is_string)),
+            "invalid conversation synced_entry_ids"
+        );
+        ensure!(
+            object
+                .get("compaction_generation")
+                .and_then(Value::as_u64)
+                .is_some(),
+            "invalid conversation compaction_generation"
+        );
+        ensure!(
+            object
+                .get("last_used_at")
+                .is_some_and(|v| v.is_null() || v.is_i64()),
+            "invalid conversation last_used_at"
+        );
+        return Ok(false);
+    }
+    if has_legacy_fields && !has_v11_fields {
+        ensure!(
+            object.get("owner_id").is_none_or(Value::is_string),
+            "invalid owner_id"
+        );
+        for key in ["seed_chars", "cold_input_tokens", "growth_tokens"] {
+            ensure!(
+                object.get(key).and_then(Value::as_u64).is_some(),
+                "invalid conversation {key}"
+            );
+        }
+        return Ok(true);
+    }
+    bail!("invalid conversation schema version")
+}
+
+fn validate_prefix_cache(record: &Value) -> Result<bool> {
+    let object = record.as_object().context("invalid cache record")?;
+    if let Some(kind) = object.get("kind") {
+        match kind.as_str() {
+            Some("implicit_anchor") => {
+                ensure!(
+                    object.keys().all(|k| matches!(
+                        k.as_str(),
+                        "kind"
+                            | "anchor_entry_id"
+                            | "active_turns"
+                            | "compaction_generation"
+                            | "last_input_tokens"
+                            | "last_used_at"
+                    )),
+                    "invalid cache record"
+                );
+                ensure!(
+                    object
+                        .get("anchor_entry_id")
+                        .is_some_and(|v| v.is_null() || v.is_string())
+                        && object.get("active_turns").and_then(Value::as_u64).is_some()
+                        && object
+                            .get("compaction_generation")
+                            .and_then(Value::as_u64)
+                            .is_some()
+                        && object
+                            .get("last_input_tokens")
+                            .is_some_and(|v| v.is_null() || v.is_u64())
+                        && object
+                            .get("last_used_at")
+                            .is_some_and(|v| v.is_null() || v.is_i64()),
+                    "invalid cache record"
+                );
+                return Ok(false);
+            }
+            Some("explicit_remote") => {
+                ensure!(
+                    object.keys().all(|k| matches!(
+                        k.as_str(),
+                        "kind"
+                            | "name"
+                            | "expires_at"
+                            | "cached_tokens"
+                            | "anchor_entry_id"
+                            | "synced_entry_ids"
+                            | "message_count"
+                            | "digest"
+                            | "compaction_generation"
+                            | "last_input_tokens"
+                    )),
+                    "invalid cache record"
+                );
+                ensure!(
+                    object.get("name").is_some_and(Value::is_string)
+                        && object.get("expires_at").is_some_and(Value::is_string)
+                        && object
+                            .get("cached_tokens")
+                            .and_then(Value::as_u64)
+                            .is_some()
+                        && object
+                            .get("anchor_entry_id")
+                            .is_some_and(|v| v.is_null() || v.is_string())
+                        && object
+                            .get("synced_entry_ids")
+                            .and_then(Value::as_array)
+                            .is_some_and(|a| a.iter().all(Value::is_string))
+                        && object
+                            .get("message_count")
+                            .and_then(Value::as_u64)
+                            .is_some()
+                        && object.get("digest").is_some_and(Value::is_string)
+                        && object
+                            .get("compaction_generation")
+                            .and_then(Value::as_u64)
+                            .is_some()
+                        && object
+                            .get("last_input_tokens")
+                            .is_some_and(|v| v.is_null() || v.is_u64()),
+                    "invalid cache record"
+                );
+                return Ok(false);
+            }
+            _ => bail!("invalid cache record"),
+        }
+    }
+    ensure!(
+        object.keys().all(|k| matches!(
+            k.as_str(),
+            "name" | "expires_at" | "cached_tokens" | "message_count" | "digest"
+        )) && object.get("name").is_some_and(Value::is_string)
+            && object.get("expires_at").is_some_and(Value::is_string)
+            && object
+                .get("cached_tokens")
+                .and_then(Value::as_u64)
+                .is_some()
+            && object
+                .get("message_count")
+                .and_then(Value::as_u64)
+                .is_some()
+            && object.get("digest").is_some_and(Value::is_string),
+        "invalid cache record"
+    );
+    Ok(true)
 }
 
 #[cfg(test)]

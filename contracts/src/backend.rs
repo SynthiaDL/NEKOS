@@ -37,6 +37,32 @@ impl ConversationState {
         }
     }
 }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheStrategyKind {
+    ImplicitCrossSession,
+    ExplicitCrossSession,
+    SingleSessionOnly,
+}
+impl CacheStrategyKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ImplicitCrossSession => "implicit_cross_session",
+            Self::ExplicitCrossSession => "explicit_cross_session",
+            Self::SingleSessionOnly => "single_session_only",
+        }
+    }
+    pub fn decode(raw: &str) -> Result<Self, crate::persistence::DocumentError> {
+        match raw {
+            "implicit_cross_session" => Ok(Self::ImplicitCrossSession),
+            "explicit_cross_session" => Ok(Self::ExplicitCrossSession),
+            "single_session_only" => Ok(Self::SingleSessionOnly),
+            _ => Err(crate::persistence::DocumentError::InvalidStoredDocument(
+                format!("invalid cache strategy: {raw}"),
+            )),
+        }
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackendConversation {
     pub owner_id: String,
@@ -49,19 +75,34 @@ pub struct BackendConversation {
     pub backend_identity: String,
     pub handle: Option<String>,
     pub state: ConversationState,
+    pub anchor_entry_id: Option<String>,
+    pub synced_entry_ids: Vec<String>,
     pub history_count: usize,
     pub history_digest: String,
     pub calls: u64,
-    pub seed_chars: u64,
-    pub cold_input_tokens: u64,
+    pub compaction_generation: u64,
     pub last_input_tokens: Option<u64>,
-    pub growth_tokens: u64,
+    pub last_used_at: Option<i64>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PrefixCache {
-    pub name: String,
-    pub expires_at: String,
-    pub cached_tokens: u64,
-    pub message_count: usize,
-    pub digest: String,
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PrefixCache {
+    ImplicitAnchor {
+        anchor_entry_id: Option<String>,
+        active_turns: usize,
+        compaction_generation: u64,
+        last_input_tokens: Option<u64>,
+        last_used_at: Option<i64>,
+    },
+    ExplicitRemote {
+        name: String,
+        expires_at: String,
+        cached_tokens: u64,
+        anchor_entry_id: Option<String>,
+        synced_entry_ids: Vec<String>,
+        message_count: usize,
+        digest: String,
+        compaction_generation: u64,
+        last_input_tokens: Option<u64>,
+    },
 }

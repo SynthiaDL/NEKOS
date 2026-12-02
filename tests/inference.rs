@@ -2,8 +2,10 @@ use nekos_inference::Error as InferenceError;
 
 use nekos_contracts::Usage;
 use nekos_inference::{
-    AttemptCompletion, Authority, Backend, BackendFuture, BackendResponse, ContextKind,
-    LogicalContext, Runtime, SessionEvents, SessionPolicy,
+    AttemptCompletion, Authority, Backend, BackendFuture, BackendResponse, CacheStrategy,
+    CompactionPolicy, ContextKind, ExplicitCacheTransport, HistoryEntry,
+    ImmutablePrefixCacheTransport, IncrementalForkTransport, LogicalContext, PrefixScope, Runtime,
+    SessionEvents, SessionPolicy, SessionSyncInput, SingleSessionTransport, SnapshotIsolation,
     types::{CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredRequest},
 };
 use nekos_storage::Storage;
@@ -27,35 +29,19 @@ struct Fake {
     kind: &'static str,
     calls: Arc<Calls>,
     delay: bool,
+    tokens: u64,
 }
-impl Backend for Fake {
-    fn name(&self) -> &'static str {
-        self.kind
-    }
-    fn model(&self) -> &'static str {
-        "fixture"
-    }
-    fn identity(&self) -> String {
-        format!("{}-fixture", self.kind)
-    }
-    fn policy(&self) -> SessionPolicy {
-        SessionPolicy::new(
-            self.kind == "codex-app-server",
-            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
-            (self.kind == "codex-app-server")
-                .then_some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
-        )
-    }
-    fn generate<'a>(
+impl SingleSessionTransport for Fake {
+    fn generate_session<'a>(
         &'a self,
         r: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         c: &'a LogicalContext,
         h: Option<&'a str>,
+        sync: SessionSyncInput<'a>,
         events: &'a mut dyn SessionEvents,
-        delivery: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
-            let messages = delivery.inline_messages()?;
+            let messages = c.messages_for_entries(sync.active_entries);
             let handle = h.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
             events.initialized(&handle).await?;
             self.calls.calls.lock().unwrap().push((
@@ -89,13 +75,13 @@ impl Backend for Fake {
             };
             let _ = r;
             Ok(BackendResponse {
-                physical_input_tokens: (c.input.text() != "usage-omitted").then_some(100),
+                physical_input_tokens: (c.input.text() != "usage-omitted").then_some(self.tokens),
                 response: Some(response),
                 handle: Some(handle),
                 output: ModelOutput {
                     value,
                     usage: Usage {
-                        input_tokens: 100,
+                        input_tokens: self.tokens,
                         ..Usage::ZERO
                     },
                     metrics: ModelMetrics::default(),
@@ -104,6 +90,32 @@ impl Backend for Fake {
                 },
             })
         })
+    }
+    fn prewarm_session<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _: &'a LogicalContext,
+        _: SessionSyncInput<'a>,
+        _: &'a mut dyn SessionEvents,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async { unreachable!("Fake does not support prewarm") })
+    }
+}
+impl Backend for Fake {
+    fn cache_strategy(&self) -> CacheStrategy<'_> {
+        CacheStrategy::SingleSessionOnly(self)
+    }
+    fn name(&self) -> &'static str {
+        self.kind
+    }
+    fn model(&self) -> &'static str {
+        "fixture"
+    }
+    fn identity(&self) -> String {
+        format!("{}-fixture", self.kind)
+    }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap())
     }
     fn close<'a>(&'a self, h: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async move {
@@ -130,6 +142,7 @@ fn context(session: &str, lane: &str, attempt: &str) -> LogicalContext {
             committed_turn_ids: vec![],
         }),
     )
+    .with_isolation(SnapshotIsolation::Linear)
 }
 fn request() -> StructuredRequest {
     StructuredRequest {
@@ -149,6 +162,7 @@ fn runtime(kind: &'static str, store: Storage) -> (Runtime, Arc<Calls>) {
                 kind,
                 calls: calls.clone(),
                 delay: false,
+                tokens: 100,
             }),
             store,
         ),
@@ -187,6 +201,7 @@ async fn delayed_cleanup_preserves_the_newer_invocation() {
             kind: "codex-app-server",
             calls: calls.clone(),
             delay: true,
+            tokens: 100,
         }),
         Storage::open_in_memory().await.unwrap(),
     );
@@ -222,10 +237,18 @@ async fn delayed_cleanup_preserves_the_newer_invocation() {
 #[tokio::test]
 async fn claude_snapshots_are_fresh_even_when_the_context_is_identical() {
     let (rt, calls) = in_memory_runtime("claude-code").await;
-    let c = context("one", "audit", "a");
+    let mut c = context("one", "audit", "a").with_isolation(SnapshotIsolation::Strict);
     let a = rt.execute(request(), &c).await.unwrap();
     let b = rt.execute(request(), &c).await.unwrap();
     assert_ne!(a.handle, b.handle);
+    assert_eq!(calls.closed.lock().unwrap().len(), 1);
+    rt.finish_attempt("a", AttemptCompletion::TurnCommitted("turn-1"))
+        .await
+        .unwrap();
+    c.authority.as_mut().unwrap().parent_turn_id = Some("turn-1".into());
+    c.authority.as_mut().unwrap().attempt_id = Some("b".into());
+    let third = rt.execute(request(), &c).await.unwrap();
+    assert_ne!(b.handle, third.handle);
     assert_eq!(calls.closed.lock().unwrap().len(), 2);
     assert!(calls.calls.lock().unwrap().iter().all(|c| c.1.is_none()));
 }
@@ -266,8 +289,10 @@ async fn writer_reuses_only_exact_history_prefix_and_preserves_native_parts() {
         c.fixed = vec![ModelContent::user_text("canon")];
         let a = rt.execute(request(), &c).await.unwrap();
         let h = a.handle.clone();
-        c.history.push(ModelContent::user_text(c.input.text()));
-        c.history.push(a.response.unwrap());
+        c.history.push(HistoryEntry::new(
+            "turn-1",
+            vec![ModelContent::user_text(c.input.text()), a.response.unwrap()],
+        ));
         c.input = "revision".into();
         let b = rt.execute(request(), &c).await.unwrap();
         assert_eq!(h, b.handle);
@@ -342,36 +367,53 @@ async fn cancelled_call_discards_durable_handle_and_rebuilds() {
 }
 #[tokio::test]
 async fn limit_rotation_rebuilds_using_only_current_selected_context() {
-    let (mut rt, calls) = in_memory_runtime("codex-app-server").await;
-    let mut p = rt.policy().clone();
-    p.context_limit = nekos_inference::ContextLimitPolicy::new(150, 0.8, 1.0).unwrap();
-    p.cache_read_ratio = None;
-    rt = rt.with_policy(p).unwrap();
-    let mut c = context("one", "audit", "a");
+    let calls = Arc::new(Calls::default());
+    let rt = Runtime::new(
+        Arc::new(Fake {
+            kind: "codex-app-server",
+            calls: calls.clone(),
+            delay: false,
+            tokens: 1_000,
+        }),
+        Storage::open_in_memory().await.unwrap(),
+    );
+    let mut c =
+        context("one", "audit", "a").with_compaction(CompactionPolicy::compact(1_024, 1).unwrap());
+    c.history = vec![HistoryEntry::user_text("t1", "old-1")];
     let a = rt.execute(request(), &c).await.unwrap().handle;
+    c.history
+        .push(HistoryEntry::user_text("t2", "x".repeat(300)));
     c.input = "new selected window".into();
     let b = rt.execute(request(), &c).await.unwrap();
     assert_ne!(a, b.handle);
+    assert_eq!(b.output.metrics.compacted, Some(true));
     assert_eq!(b.output.value["answer"], "new selected window");
+    assert_eq!(b.output.value["messages"].as_array().unwrap().len(), 1);
     assert!(!calls.closed.lock().unwrap().is_empty());
 }
 #[tokio::test]
 async fn snapshot_rotation_accounts_for_the_next_input_before_growth_is_observed() {
-    // Each cold fixture call reports 100 tokens. The first request is below
-    // the limit, but appending another complete snapshot reaches it.
-    for (limit, expanded, should_rotate) in
-        [(200, false, true), (201, false, false), (250, true, true)]
+    // Each cold fixture call reports 1000 tokens. Next call appends a new entry ("t2") plus input;
+    // estimated tokens = 1000 + (delta_bytes / 3) accounts for the next input before growth is observed.
+    for (limit, input_len, should_rotate) in
+        [(1_024, 71, false), (1_024, 72, true), (1_100, 300, true)]
     {
-        let (mut rt, calls) = in_memory_runtime("codex-app-server").await;
-        let mut policy = rt.policy().clone();
-        policy.context_limit = nekos_inference::ContextLimitPolicy::new(limit, 0.8, 1.0).unwrap();
-        policy.cache_read_ratio = None;
-        rt = rt.with_policy(policy).unwrap();
-        let mut c = context("one", "audit", "a");
+        let calls = Arc::new(Calls::default());
+        let rt = Runtime::new(
+            Arc::new(Fake {
+                kind: "codex-app-server",
+                calls: calls.clone(),
+                delay: false,
+                tokens: 1_000,
+            }),
+            Storage::open_in_memory().await.unwrap(),
+        );
+        let mut c = context("one", "audit", "a")
+            .with_compaction(CompactionPolicy::compact(limit, 1).unwrap());
+        c.history = vec![HistoryEntry::user_text("t1", "turn-1")];
         let first = rt.execute(request(), &c).await.unwrap().handle;
-        if expanded {
-            c.input = "larger current snapshot ".repeat(1000).into();
-        }
+        c.history.push(HistoryEntry::user_text("t2", ""));
+        c.input = "x".repeat(input_len).into();
         let second = rt.execute(request(), &c).await.unwrap();
         assert_eq!(first != second.handle, should_rotate);
         assert_eq!(calls.calls.lock().unwrap()[1].1.is_none(), should_rotate);
@@ -391,6 +433,7 @@ async fn same_scope_serializes_and_distinct_lanes_overlap_across_managers() {
             kind: "codex-app-server",
             calls: calls.clone(),
             delay: true,
+            tokens: 100,
         });
         let dir = tempfile::tempdir().unwrap();
         let store = Storage::open(dir.path().join("db")).await.unwrap();
@@ -419,10 +462,7 @@ async fn lifecycle_isolates_different_backends_sharing_storage() {
     let dir = tempfile::tempdir().unwrap();
     let s = Storage::open(dir.path().join("db")).await.unwrap();
     let (a, _) = runtime("codex-app-server", s.clone());
-    let (mut b, closed) = runtime("claude-code", s.clone());
-    let mut policy = b.policy().clone();
-    policy.reuse_snapshots = true;
-    b = b.with_policy(policy).unwrap();
+    let (b, closed) = runtime("claude-code", s.clone());
     let c = context("one", "audit", "a");
     a.execute(request(), &c).await.unwrap();
     b.execute(request(), &c).await.unwrap();
@@ -443,7 +483,7 @@ async fn lifecycle_isolates_different_backends_sharing_storage() {
 fn http_snapshot_keeps_cache_boundaries_and_selected_window() {
     let mut c = context("one", "audit", "a");
     c.fixed = vec![ModelContent::user_text("canon")];
-    c.history = vec![ModelContent::user_text("selected turns only")];
+    c.history = vec![HistoryEntry::user_text("t1", "selected turns only")];
     c.input = nekos_inference::types::CallInput::Parts(vec![
         nekos_inference::types::InputPart::cached("candidate"),
         nekos_inference::types::InputPart::text("question"),
@@ -460,22 +500,16 @@ fn http_snapshot_keeps_cache_boundaries_and_selected_window() {
     assert!(!parts[3].cache_boundary);
 }
 #[tokio::test]
-async fn session_policy_derives_rotation_limits_from_explicit_context_policy_and_rejects_invalid_ratios()
+async fn session_policy_derives_rotation_limits_from_explicit_context_policy_and_rejects_invalid_compaction()
  {
     let limit = nekos_inference::ContextLimitPolicy::new(450_000, 0.80, 0.90).unwrap();
-    let p = SessionPolicy::new(
-        true,
-        limit,
-        Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
-    );
-    assert_eq!(
-        p.cache_read_ratio,
-        Some(nekos_inference::CacheReadRatio::new(0.1).unwrap())
-    );
-    assert!(p.reuse_snapshots);
+    let p = SessionPolicy::new(limit);
     assert_eq!(p.context_limit.error_tokens(), 405_000);
 
-    assert!(nekos_inference::CacheReadRatio::new(1.0).is_err());
+    assert!(CompactionPolicy::compact(1_024, 1).is_ok());
+    assert!(CompactionPolicy::compact(1_023, 1).is_err());
+    assert!(CompactionPolicy::compact(4_096, 0).is_err());
+    assert!(CompactionPolicy::compact(4_096, 1_001).is_err());
 }
 
 #[derive(Default)]
@@ -487,14 +521,14 @@ struct CacheBackend {
     created: AtomicUsize,
     fail: bool,
 }
-impl nekos_inference::types::ExplicitCache for CacheBackend {
+impl ImmutablePrefixCacheTransport for CacheBackend {
     fn create_cache<'a>(
         &'a self,
         _i: &'a str,
         m: &'a [&'a ModelContent],
         _name: &'a str,
         _ttl: u64,
-    ) -> nekos_inference::types::CacheFuture<'a, nekos_inference::types::CacheOutput> {
+    ) -> BackendFuture<'a, nekos_inference::types::CacheOutput> {
         Box::pin(async move {
             if self.fail {
                 return Err(InferenceError::Api {
@@ -526,49 +560,20 @@ impl nekos_inference::types::ExplicitCache for CacheBackend {
         &'a self,
         _n: &'a str,
         _ttl: u64,
-    ) -> nekos_inference::types::CacheFuture<'a, nekos_inference::types::CacheOutput> {
+    ) -> BackendFuture<'a, nekos_inference::types::CacheOutput> {
         Box::pin(async {
             Err(InferenceError::InvalidModelOutput(
                 "unexpected renewal".into(),
             ))
         })
     }
-    fn count_tokens<'a>(
-        &'a self,
-        _m: &'a [&'a ModelContent],
-    ) -> nekos_inference::types::CacheFuture<'a, u64> {
+    fn count_tokens<'a>(&'a self, _m: &'a [&'a ModelContent]) -> BackendFuture<'a, u64> {
         Box::pin(async { Ok(10) })
     }
-}
-impl Backend for CacheBackend {
-    fn supports_sessions(&self) -> bool {
-        false
-    }
-    fn name(&self) -> &'static str {
-        "gemini"
-    }
-    fn model(&self) -> &'static str {
-        "fixture"
-    }
-    fn identity(&self) -> String {
-        "cache-fixture".into()
-    }
-    fn policy(&self) -> SessionPolicy {
-        SessionPolicy::new(
-            false,
-            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
-            None,
-        )
-    }
-    fn explicit_cache(&self) -> Option<&dyn nekos_inference::types::ExplicitCache> {
-        Some(self)
-    }
-    fn generate<'a>(
+    fn generate_with_delivery<'a>(
         &'a self,
         _r: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         c: &'a LogicalContext,
-        _h: Option<&'a str>,
-        _e: &'a mut dyn SessionEvents,
         delivery: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
@@ -601,6 +606,23 @@ impl Backend for CacheBackend {
         })
     }
 }
+impl Backend for CacheBackend {
+    fn cache_strategy(&self) -> CacheStrategy<'_> {
+        CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(self))
+    }
+    fn name(&self) -> &'static str {
+        "gemini"
+    }
+    fn model(&self) -> &'static str {
+        "fixture"
+    }
+    fn identity(&self) -> String {
+        "cache-fixture".into()
+    }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap())
+    }
+}
 #[tokio::test]
 async fn explicit_cache_and_inline_fallback_deliver_identical_complete_histories() {
     for fail in [false, true] {
@@ -616,16 +638,24 @@ async fn explicit_cache_and_inline_fallback_deliver_identical_complete_histories
         let mut c = context("one", "writer", "a");
         c.kind = ContextKind::History;
         c.fixed = vec![ModelContent::user_text("CANON")];
-        c.history = vec![
-            ModelContent::user_text("COMMITTED"),
-            ModelContent::model_text("original"),
-        ];
+        c.history = vec![HistoryEntry::new(
+            "t1",
+            vec![
+                ModelContent::user_text("COMMITTED"),
+                ModelContent::model_text("original"),
+            ],
+        )];
         rt.execute(request(), &c).await.unwrap();
-        c.history.push(ModelContent::user_text("draft"));
-        c.history.push(ModelContent {
-            role: "model".into(),
-            parts: vec![json!({"text":"candidate","thoughtSignature":"native-signature"})],
-        });
+        c.history.push(HistoryEntry::new(
+            "t2",
+            vec![
+                ModelContent::user_text("draft"),
+                ModelContent {
+                    role: "model".into(),
+                    parts: vec![json!({"text":"candidate","thoughtSignature":"native-signature"})],
+                },
+            ],
+        ));
         let out = rt.execute(request(), &c).await.unwrap();
         assert_eq!(
             out.output.value["messages"][4]["parts"][0]["thoughtSignature"],
@@ -686,78 +716,15 @@ async fn explicit_cache_rebuilds_on_incompatible_history_in_the_same_session() {
     let mut c = context("one", "writer", "a");
     c.kind = ContextKind::History;
     c.fixed = vec![ModelContent::user_text("CANON")];
-    c.history = vec![ModelContent::user_text("old branch")];
+    c.history = vec![HistoryEntry::user_text("t1", "old branch")];
     rt.execute(request(), &c).await.unwrap();
-    c.history = vec![ModelContent::user_text("revised branch")];
+    c.history = vec![HistoryEntry::user_text("t1", "revised branch")];
     rt.execute(request(), &c).await.unwrap();
     assert_eq!(backend.created.load(Ordering::SeqCst), 2);
 }
 
 #[test]
-fn json_context_projection_preserves_every_field_and_rebinds_only_dynamic_input() {
-    let full = json!({"scene":"bakery","drama":{"catalog":[{"id":"a"}],"active":"now"},"committed_turns":[{"turn":1,"narrative":"one"}],"current_input":"next"});
-    let mut c = LogicalContext::json_snapshot(
-        &full.to_string().into(),
-        None,
-        &["scene", "drama.catalog"],
-        &["committed_turns"],
-    )
-    .unwrap();
-    let mut rebuilt: Value = serde_json::from_str(&c.input.text()).unwrap();
-    let nekos_inference::InputBinding::JsonProjection(bindings) = &c.input_binding else {
-        panic!()
-    };
-    for (path, value) in bindings {
-        let (last, parent) = path.split_last().unwrap();
-        let mut node = &mut rebuilt;
-        for key in parent {
-            node = &mut node[key];
-        }
-        node[last] = value.clone();
-    }
-    assert_eq!(rebuilt, full);
-    let old = c.fingerprint();
-    let mut changed = full;
-    changed["protocol_correction"] = json!({"error":"repair"});
-    c.bind_input(&changed.to_string().into()).unwrap();
-    assert!(c.input.text().contains("protocol_correction"));
-    assert_ne!(old, c.fingerprint());
-    changed["drama"]["catalog"] = json!([]);
-    assert!(c.bind_input(&changed.to_string().into()).is_err());
-    assert!(
-        c.wire_input().find("catalog").unwrap() < c.wire_input().find("committed_turns").unwrap()
-    );
-    assert!(
-        c.wire_input()
-            .contains("## drama.catalog\n\n[{\"id\":\"a\"}]")
-    );
-    assert!(c.wire_input().contains("## scene\n\nbakery"));
-    assert!(
-        c.wire_input()
-            .contains("## committed_turns\n\n### turn: 1\n\n[narrative]\none")
-    );
-}
-
-#[test]
-fn json_snapshot_renders_unescaped_markdown_and_rebinds_protocol_correction() {
-    #[derive(serde::Serialize)]
-    struct Turn<'a> {
-        turn: u64,
-        user_input: &'a str,
-        narrative: &'a str,
-    }
-    #[derive(serde::Serialize)]
-    struct Drama<'a> {
-        catalog: Vec<Value>,
-        active: &'a str,
-    }
-    #[derive(serde::Serialize)]
-    struct Full<'a> {
-        scene: &'a str,
-        drama: Drama<'a>,
-        committed_turns: Vec<Turn<'a>>,
-        current_input: &'a str,
-    }
+fn logical_context_projection_preserves_fixed_entries_and_rebinds_only_dynamic_input() {
     let authority = Authority {
         session_id: "01960000-0000-7000-8000-000000000301".into(),
         lane: "planning:persona".into(),
@@ -770,73 +737,30 @@ fn json_snapshot_renders_unescaped_markdown_and_rebinds_protocol_correction() {
             "01960000-0000-7000-8000-000000000306".into(),
         ],
     };
-    let full_struct = Full {
-        scene: "第一段背景。\n\n她说：\"欢迎来到蛋糕店。\"",
-        drama: Drama {
-            catalog: vec![json!({"id": "a"})],
-            active: "now",
-        },
-        committed_turns: vec![
-            Turn {
-                turn: 1,
-                user_input: "推开门\n\"早安\"",
-                narrative: "风铃轻轻响起。\n\n巧克力笑着挥手：\"欢迎光临！\"",
-            },
-            Turn {
-                turn: 2,
-                user_input: "点一杯拿铁",
-                narrative: "香草端来热拿铁。\n杯口冒着白气。",
-            },
-        ],
-        current_input: "继续聊天",
-    };
-    let full_wire = serde_json::to_string(&full_struct).unwrap();
-    let full: Value = serde_json::from_str(&full_wire).unwrap();
-    let mut ctx = LogicalContext::json_snapshot(
-        &full_wire.into(),
-        Some(authority),
-        &["scene", "drama.catalog"],
-        &["committed_turns"],
-    )
-    .unwrap();
+    let expected_fixed = "## 主控人物\n\n主角\n\n## 场景前情\n\n第一段背景。\n\n她说：\"欢迎来到蛋糕店。\"\n\n## 已提交对话记录\n";
+    let turn_1 = "\n### Turn 1 | 时间：2026-01-01T00:00:00Z\n\n用户：\n推开门\n\"早安\"\n\n场景：\n风铃轻轻响起。\n\n巧克力笑着挥手：\"欢迎光临！\"\n";
+    let turn_2 = "\n### Turn 2 | 时间：2026-01-01T00:05:00Z\n\n用户：\n点一杯拿铁\n\n场景：\n香草端来热拿铁。\n杯口冒着白气。\n";
+    let dynamic_payload = json!({"drama": {"active": "now"}, "current_input": "继续聊天"});
+    let mut ctx = LogicalContext::snapshot(dynamic_payload.to_string().into(), Some(authority));
+    ctx.fixed = vec![ModelContent::user_text(expected_fixed)];
+    ctx.history = vec![
+        HistoryEntry::user_text("01960000-0000-7000-8000-000000000305", turn_1),
+        HistoryEntry::user_text("01960000-0000-7000-8000-000000000306", turn_2),
+    ];
 
-    let fixed_text = ctx.fixed[0].parts[0]["text"].as_str().unwrap();
-    let history_text = ctx.history[0].parts[0]["text"].as_str().unwrap();
-
-    let expected_fixed = "## scene\n\n第一段背景。\n\n她说：\"欢迎来到蛋糕店。\"\n\n## drama.catalog\n\n[{\"id\":\"a\"}]";
-    let expected_history = concat!(
-        "## committed_turns\n\n",
-        "### turn: 1\n\n",
-        "[user_input]\n推开门\n\"早安\"\n\n",
-        "[narrative]\n风铃轻轻响起。\n\n巧克力笑着挥手：\"欢迎光临！\"\n\n",
-        "### turn: 2\n\n",
-        "[user_input]\n点一杯拿铁\n\n",
-        "[narrative]\n香草端来热拿铁。\n杯口冒着白气。"
-    );
-
-    assert_eq!(fixed_text, expected_fixed);
-    assert_eq!(history_text, expected_history);
-    assert!(!fixed_text.contains("\\n"));
-    assert!(!fixed_text.contains("\\\""));
-    assert!(!history_text.contains("\\n"));
-    assert!(!history_text.contains("\\\""));
-    assert!(!fixed_text.contains("FIXED REQUEST FIELDS"));
-    assert!(!history_text.contains("SELECTED COMMITTED HISTORY"));
-
+    let expected_history = format!("{turn_1}\n\n{turn_2}");
     let cold_full = ctx.wire_input_for_session(true, false);
     assert_eq!(
         cold_full,
-        format!(
-            "{expected_fixed}\n\n{expected_history}\n\n{}",
-            ctx.input.text()
-        )
+        format!("{expected_fixed}\n\n{expected_history}\n\n{}", ctx.input.text())
     );
+    assert!(!cold_full.contains("\\n"));
     let cold_without_fixed = ctx.wire_input_for_session(false, false);
     assert_eq!(
         cold_without_fixed,
         format!("{expected_history}\n\n{}", ctx.input.text())
     );
-    let expected_anchor = "[NEKOS_REQUEST rev=4 turns=2]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n";
+    let expected_anchor = "[NEKOS_REQUEST rev=4 turns=2]\nKeep the cumulative committed history entries from earlier turns plus the newly appended entries above; ignore earlier request payloads and earlier replies in this thread.\n";
     let reused_without_fixed = ctx.wire_input_for_session(false, true);
     assert_eq!(
         reused_without_fixed,
@@ -846,7 +770,7 @@ fn json_snapshot_renders_unescaped_markdown_and_rebinds_protocol_correction() {
         )
     );
 
-    let mut repaired = full;
+    let mut repaired = dynamic_payload;
     repaired["protocol_correction"] = json!({"error": "schema repair"});
     let old_fingerprint = ctx.fingerprint();
     ctx.bind_input(&repaired.to_string().into()).unwrap();
@@ -855,46 +779,36 @@ fn json_snapshot_renders_unescaped_markdown_and_rebinds_protocol_correction() {
         ctx.fixed[0].parts[0]["text"].as_str().unwrap(),
         expected_fixed
     );
-    assert_eq!(
-        ctx.history[0].parts[0]["text"].as_str().unwrap(),
-        expected_history
-    );
     assert!(ctx.input.text().contains("protocol_correction"));
     assert!(
         ctx.wire_input_for_session(false, true)
             .ends_with(&ctx.input.text().into_owned())
     );
 
-    let empty_turns_input = json!({
-        "scene": "空历史场景",
-        "committed_turns": [],
-        "current_input": "第一轮"
-    });
-    let empty_ctx = LogicalContext::json_snapshot(
-        &empty_turns_input.to_string().into(),
-        None,
-        &["scene"],
-        &["committed_turns"],
-    )
-    .unwrap();
-    assert_eq!(
-        empty_ctx.fixed[0].parts[0]["text"].as_str().unwrap(),
-        "## scene\n\n空历史场景"
-    );
-    assert_eq!(
-        empty_ctx.history[0].parts[0]["text"].as_str().unwrap(),
-        "## committed_turns\n\n[]"
-    );
+    // JsonProjection binding validates pinned fields and strips them from dynamic input.
+    let mut projected = LogicalContext::snapshot("{}".into(), None);
+    projected.input_binding = nekos_inference::InputBinding::JsonProjection(vec![(
+        vec!["drama".into(), "catalog".into()],
+        json!([{"id": "a"}]),
+    )]);
+    let mut full = json!({"drama": {"catalog": [{"id": "a"}], "active": "now"}, "current_input": "next"});
+    projected.bind_input(&full.to_string().into()).unwrap();
+    assert!(!projected.input.text().contains("catalog"));
+    full["drama"]["catalog"] = json!([]);
+    assert!(projected.bind_input(&full.to_string().into()).is_err());
 }
 #[test]
 fn snapshot_native_fields_are_preserved_instead_of_flattened_to_text() {
     let mut c = context("one", "audit", "a");
-    c.history = vec![ModelContent {
-        role: "model".into(),
-        parts: vec![
-            json!({"text":"candidate","thoughtSignature":"opaque","custom_provider_field":{"x":1}}),
-        ],
-    }];
+    c.history = vec![HistoryEntry::new(
+        "t1",
+        vec![ModelContent {
+            role: "model".into(),
+            parts: vec![
+                json!({"text":"candidate","thoughtSignature":"opaque","custom_provider_field":{"x":1}}),
+            ],
+        }],
+    )];
     assert!(c.uses_native_messages());
     assert_eq!(c.http_input().text(), c.input.text());
     assert_eq!(c.messages()[0].parts[0]["thoughtSignature"], "opaque");
@@ -976,11 +890,19 @@ fn borrowed_logical_delivery_preserves_message_identity_and_wire_shape() {
     use nekos_inference::Delivery;
     let mut c = context("one", "audit", "a");
     c.fixed = vec![ModelContent::user_text("canon")];
-    c.history = vec![ModelContent {
-        role: "model".into(),
-        parts: vec![json!({"text":"history","thoughtSignature":"opaque","provider":{"x":1}})],
-    }];
-    let owned: Vec<_> = c.fixed.iter().chain(&c.history).cloned().collect();
+    c.history = vec![HistoryEntry::new(
+        "t1",
+        vec![ModelContent {
+            role: "model".into(),
+            parts: vec![json!({"text":"history","thoughtSignature":"opaque","provider":{"x":1}})],
+        }],
+    )];
+    let owned: Vec<_> = c
+        .fixed
+        .iter()
+        .chain(c.history.iter().flat_map(|e| e.messages.iter()))
+        .cloned()
+        .collect();
     let messages = c.messages();
     let delivery = Delivery::Inline {
         messages: &messages,
@@ -989,7 +911,7 @@ fn borrowed_logical_delivery_preserves_message_identity_and_wire_shape() {
     assert!(std::ptr::eq(delivered[0], std::ptr::from_ref(&c.fixed[0])));
     assert!(std::ptr::eq(
         delivered[1],
-        std::ptr::from_ref(&c.history[0])
+        std::ptr::from_ref(&c.history[0].messages[0])
     ));
     assert_eq!(
         serde_json::to_value(delivered).unwrap(),
@@ -1006,7 +928,10 @@ fn borrowed_logical_delivery_preserves_message_identity_and_wire_shape() {
     let Delivery::Cached { tail, .. } = tail else {
         unreachable!()
     };
-    assert!(std::ptr::eq(tail[0], std::ptr::from_ref(&c.history[0])));
+    assert!(std::ptr::eq(
+        tail[0],
+        std::ptr::from_ref(&c.history[0].messages[0])
+    ));
     assert_eq!(tail[0].parts[0]["provider"]["x"], 1);
 }
 
@@ -1018,12 +943,15 @@ fn http_input_borrows_unmodified_inputs() {
         panic!("empty context should borrow")
     };
     assert!(std::ptr::eq(input, std::ptr::from_ref(&c.input)));
-    c.history.push(ModelContent::model_text("native history"));
+    c.history.push(HistoryEntry::new(
+        "t1",
+        vec![ModelContent::model_text("native history")],
+    ));
     let Cow::Borrowed(input) = c.http_input() else {
         panic!("native delivery should borrow")
     };
     assert!(std::ptr::eq(input, std::ptr::from_ref(&c.input)));
-    c.history = vec![ModelContent::user_text("flattened history")];
+    c.history = vec![HistoryEntry::user_text("t1", "flattened history")];
     assert!(matches!(c.http_input(), Cow::Owned(_)));
 }
 
@@ -1210,46 +1138,9 @@ struct ForkBackend {
     syncs: Mutex<Vec<(Option<String>, String, String)>>,
     forks: Mutex<Vec<(String, String)>>,
     next_base: AtomicUsize,
+    sync_tokens: std::sync::atomic::AtomicU64,
 }
-impl Backend for ForkBackend {
-    fn name(&self) -> &'static str {
-        "codex-app-server"
-    }
-    fn missing_session(&self, error: &InferenceError) -> bool {
-        matches!(error, InferenceError::CodexThreadMissing(_))
-    }
-    fn model(&self) -> &str {
-        "gpt-6.1-sol"
-    }
-    fn identity(&self) -> String {
-        "fork-fixture".into()
-    }
-    fn policy(&self) -> SessionPolicy {
-        SessionPolicy::new(
-            true,
-            nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
-            Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
-        )
-    }
-    fn supports_ephemeral_fork(&self) -> bool {
-        true
-    }
-    fn check_configuration(&self) -> nekos_inference::Result<()> {
-        if self.invalid.load(Ordering::SeqCst) {
-            return Err(InferenceError::InvalidConfiguration("rotated".into()));
-        }
-        Ok(())
-    }
-    fn generate<'a>(
-        &'a self,
-        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
-        _: &'a LogicalContext,
-        _: Option<&'a str>,
-        _: &'a mut dyn SessionEvents,
-        _: &'a nekos_inference::Delivery<'a>,
-    ) -> BackendFuture<'a, BackendResponse> {
-        Box::pin(async { unreachable!("ephemeral fork path should bypass generate") })
-    }
+impl IncrementalForkTransport for ForkBackend {
     fn sync_base_thread<'a>(
         &'a self,
         request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
@@ -1259,18 +1150,17 @@ impl Backend for ForkBackend {
     ) -> BackendFuture<'a, ModelOutput<Value, String>> {
         let schema_key = request.request().schema.to_string();
         Box::pin(async move {
-            let id = match handle {
-                Some(existing) => existing.to_owned(),
-                None => {
-                    let n = self.next_base.fetch_add(1, Ordering::SeqCst) + 1;
-                    let id = format!("base-{n}");
-                    if self.before_init.swap(false, Ordering::SeqCst) {
-                        self.starting.notify_one();
-                        self.allow_init.notified().await;
-                    }
-                    events.initialized(&id).await?;
-                    id
+            let id = if let Some(existing) = handle {
+                existing.to_owned()
+            } else {
+                let n = self.next_base.fetch_add(1, Ordering::SeqCst) + 1;
+                let id = format!("base-{n}");
+                if self.before_init.swap(false, Ordering::SeqCst) {
+                    self.starting.notify_one();
+                    self.allow_init.notified().await;
                 }
+                events.initialized(&id).await?;
+                id
             };
             self.syncs.lock().unwrap().push((
                 handle.map(str::to_owned),
@@ -1281,14 +1171,21 @@ impl Backend for ForkBackend {
                 self.syncing.notify_one();
                 std::future::pending::<()>().await;
             }
+            let tokens = match self.sync_tokens.load(Ordering::SeqCst) {
+                0 => 10,
+                n => n,
+            };
             Ok(ModelOutput {
                 value: json!({}),
                 usage: Usage {
-                    input_tokens: 10,
-                    total_tokens: 10,
+                    input_tokens: tokens,
+                    total_tokens: tokens,
                     ..Usage::ZERO
                 },
-                metrics: ModelMetrics::default(),
+                metrics: ModelMetrics {
+                    physical_input_tokens: Some(tokens),
+                    ..ModelMetrics::default()
+                },
                 input: Some(delta_text.into()),
                 context: id,
             })
@@ -1311,13 +1208,6 @@ impl Backend for ForkBackend {
                 return Err(InferenceError::RequestTimeout("missing reply".into()));
             }
             Ok(base_handle.to_owned())
-        })
-    }
-    fn close<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
-        Box::pin(async move {
-            self.closed.lock().unwrap().push(handle.to_owned());
-            self.archived.notify_one();
-            Ok(())
         })
     }
     fn generate_ephemeral_fork<'a>(
@@ -1350,6 +1240,49 @@ impl Backend for ForkBackend {
                 response: None,
                 handle: None,
             })
+        })
+    }
+    fn generate_linear<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _: &'a LogicalContext,
+        _: Option<&'a str>,
+        _: &'a [HistoryEntry],
+        _: &'a mut dyn SessionEvents,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async { unreachable!("ephemeral fork path should bypass generate_linear") })
+    }
+}
+impl Backend for ForkBackend {
+    fn cache_strategy(&self) -> CacheStrategy<'_> {
+        CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(self))
+    }
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn missing_session(&self, error: &InferenceError) -> bool {
+        matches!(error, InferenceError::CodexThreadMissing(_))
+    }
+    fn model(&self) -> &'static str {
+        "gpt-6.1-sol"
+    }
+    fn identity(&self) -> String {
+        "fork-fixture".into()
+    }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap())
+    }
+    fn check_configuration(&self) -> nekos_inference::Result<()> {
+        if self.invalid.load(Ordering::SeqCst) {
+            return Err(InferenceError::InvalidConfiguration("rotated".into()));
+        }
+        Ok(())
+    }
+    fn close<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
+        Box::pin(async move {
+            self.closed.lock().unwrap().push(handle.to_owned());
+            self.archived.notify_one();
+            Ok(())
         })
     }
 }
@@ -1390,12 +1323,15 @@ impl nekos_inference::PrewarmRecorder for SyncUsage {
 
 #[tokio::test]
 async fn review_base_reuses_the_opening_thread_as_committed_history_grows() {
-    use nekos::components::context::{HistorySelection, StoryContext, TranscriptTurn, TurnContext};
+    use nekos::components::context::{HistoryPolicy, StoryContext, TranscriptTurn, TurnContext};
     use nekos_contracts::persistence::ArchivedTurn;
 
-    for selection in [
-        HistorySelection::Full,
-        HistorySelection::Recent { turns: 2 },
+    for policy in [
+        HistoryPolicy::Full,
+        HistoryPolicy::Compact {
+            compaction_limit: 1_024,
+            retain_turns: 2,
+        },
     ] {
         let backend = Arc::new(ForkBackend::default());
         let store = Storage::open_in_memory().await.unwrap();
@@ -1403,7 +1339,7 @@ async fn review_base_reuses_the_opening_thread_as_committed_history_grows() {
             .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
             .await
             .unwrap();
-        let mut story = StoryContext {
+        let mut narrative_ctx = StoryContext {
             session,
             current_time: "2026-01-01T00:00:00Z".into(),
             scene_context: "opening".into(),
@@ -1413,25 +1349,32 @@ async fn review_base_reuses_the_opening_thread_as_committed_history_grows() {
         for turn in 0..=3 {
             if turn > 0 {
                 let id = format!("turn-{turn}");
-                story.transcript.push(TranscriptTurn {
+                narrative_ctx.transcript.push(TranscriptTurn {
                     turn: ArchivedTurn {
                         id: id.clone(),
-                        session_id: story.session.id.clone(),
-                        parent_turn_id: story.session.last_turn_id.replace(id),
+                        session_id: narrative_ctx.session.id.clone(),
+                        parent_turn_id: narrative_ctx.session.last_turn_id.replace(id),
                         request_id: format!("req-{turn}"),
                         turn_sequence: turn,
                         user_input: format!("INPUT_{turn}"),
-                        end_time: story.current_time.clone(),
+                        end_time: narrative_ctx.current_time.clone(),
                     },
                     narrative: format!("STORY_{turn}"),
                 });
             }
-            let ctx = TurnContext::new(&story, "tail", "req", "attempt").snapshot_with_base_scope(
-                "review",
-                selection,
-                "scope",
-                "tail".into(),
-            );
+            if turn == 2 {
+                // Report >= compaction_limit on turn 2 so turn 3 triggers compaction under Compact policy.
+                backend.sync_tokens.store(1_050, Ordering::SeqCst);
+            }
+            let ctx = TurnContext::new(&narrative_ctx, "tail", "req", "attempt")
+                .snapshot_with_prefix_scope(
+                    "review",
+                    policy,
+                    PrefixScope::Shared("scope".into()),
+                    SnapshotIsolation::Strict,
+                    None,
+                    "tail".into(),
+                );
             rt.execute(request(), &ctx).await.unwrap();
         }
         let syncs = backend.syncs.lock().unwrap();
@@ -1440,9 +1383,9 @@ async fn review_base_reuses_the_opening_thread_as_committed_history_grows() {
         assert_eq!(syncs[1].0.as_deref(), Some("base-1"));
         assert_eq!(syncs[2].0.as_deref(), Some("base-1"));
         assert!(syncs[2].1.contains("STORY_2") && !syncs[2].1.contains("STORY_1"));
-        match selection {
-            HistorySelection::Full => assert_eq!(syncs[3].0.as_deref(), Some("base-1")),
-            HistorySelection::Recent { .. } => {
+        match policy {
+            HistoryPolicy::Full => assert_eq!(syncs[3].0.as_deref(), Some("base-1")),
+            HistoryPolicy::Compact { .. } => {
                 assert!(syncs[3].0.is_none());
                 assert!(syncs[3].1.contains("STORY_2") && syncs[3].1.contains("STORY_3"));
                 assert!(!syncs[3].1.contains("STORY_1"));
@@ -1466,16 +1409,16 @@ async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_
         runtime.register_prewarm_recorder(usage.clone());
     }
 
-    let mut c1 =
-        context("sess-1", "audit:provenance_authority", "att-1").with_base_scope("review_full");
+    let mut c1 = context("sess-1", "audit:provenance_authority", "att-1")
+        .with_prefix_scope(PrefixScope::Shared("review_full".into()));
     c1.fixed = vec![ModelContent::user_text("SCENE_PREFIX")];
-    c1.history = vec![ModelContent::user_text("TURN_1")];
+    c1.history = vec![HistoryEntry::user_text("t1", "TURN_1")];
     c1.input = "TAIL_PROV".into();
 
-    let mut c2 =
-        context("sess-1", "audit:interaction_continuity", "att-1").with_base_scope("review_full");
+    let mut c2 = context("sess-1", "audit:interaction_continuity", "att-1")
+        .with_prefix_scope(PrefixScope::Shared("review_full".into()));
     c2.fixed = vec![ModelContent::user_text("SCENE_PREFIX")];
-    c2.history = vec![ModelContent::user_text("TURN_1")];
+    c2.history = vec![HistoryEntry::user_text("t1", "TURN_1")];
     c2.input = "TAIL_INTR".into();
 
     let req_audit = request();
@@ -1488,20 +1431,20 @@ async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_
     assert_eq!(backend.syncs.lock().unwrap().len(), 1);
 
     // 2. Different outputSchema (ContinuityAuditWire) gets its own base-2 without colliding with base-1.
-    let mut c3 =
-        context("sess-1", "audit:continuity_reality", "att-1").with_base_scope("review_full");
+    let mut c3 = context("sess-1", "audit:continuity_reality", "att-1")
+        .with_prefix_scope(PrefixScope::Shared("review_full".into()));
     c3.fixed = vec![ModelContent::user_text("SCENE_PREFIX")];
-    c3.history = vec![ModelContent::user_text("TURN_1")];
+    c3.history = vec![HistoryEntry::user_text("t1", "TURN_1")];
     c3.input = "TAIL_CONT".into();
     rt_cont.execute(req_continuity, &c3).await.unwrap();
     assert_eq!(backend.syncs.lock().unwrap().len(), 2);
 
     // 3. Advancing history by +1 turn via a third AuditWire client incrementally syncs ONLY TURN_2 onto base-1,
     //    and a subsequent client on the same history reuses base-1 with ZERO extra sync.
-    c1.history.push(ModelContent::user_text("TURN_2"));
+    c1.history.push(HistoryEntry::user_text("t2", "TURN_2"));
     c1.input = "TAIL_VERIFY_T2".into();
     rt_verify.execute(req_audit.clone(), &c1).await.unwrap();
-    c2.history.push(ModelContent::user_text("TURN_2"));
+    c2.history.push(HistoryEntry::user_text("t2", "TURN_2"));
     c2.input = "TAIL_INTR_T2".into();
     rt_intr.execute(req_audit, &c2).await.unwrap();
     let syncs = backend.syncs.lock().unwrap();
@@ -1524,42 +1467,13 @@ async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_
 }
 
 #[tokio::test]
-async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks() {
+async fn prewarm_prefix_advances_shared_base_thread_for_zero_sync_forks() {
     struct PrewarmForkBackend {
         syncs: Mutex<Vec<(Option<String>, String)>>,
         forks: Mutex<Vec<(String, String)>>,
         next_base: AtomicUsize,
     }
-    impl Backend for PrewarmForkBackend {
-        fn name(&self) -> &'static str {
-            "codex-app-server"
-        }
-        fn model(&self) -> &str {
-            "gpt-6.1-sol"
-        }
-        fn identity(&self) -> String {
-            "prewarm-fork-fixture".into()
-        }
-        fn policy(&self) -> SessionPolicy {
-            SessionPolicy::new(
-                true,
-                nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap(),
-                Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
-            )
-        }
-        fn supports_ephemeral_fork(&self) -> bool {
-            true
-        }
-        fn generate<'a>(
-            &'a self,
-            _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
-            _: &'a LogicalContext,
-            _: Option<&'a str>,
-            _: &'a mut dyn SessionEvents,
-            _: &'a nekos_inference::Delivery<'a>,
-        ) -> BackendFuture<'a, BackendResponse> {
-            Box::pin(async { unreachable!("ephemeral fork path should bypass generate") })
-        }
+    impl IncrementalForkTransport for PrewarmForkBackend {
         fn sync_base_thread<'a>(
             &'a self,
             _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
@@ -1568,14 +1482,13 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
             events: &'a mut dyn SessionEvents,
         ) -> BackendFuture<'a, ModelOutput<Value, String>> {
             Box::pin(async move {
-                let id = match handle {
-                    Some(existing) => existing.to_owned(),
-                    None => {
-                        let n = self.next_base.fetch_add(1, Ordering::SeqCst) + 1;
-                        let id = format!("base-{n}");
-                        events.initialized(&id).await?;
-                        id
-                    }
+                let id = if let Some(existing) = handle {
+                    existing.to_owned()
+                } else {
+                    let n = self.next_base.fetch_add(1, Ordering::SeqCst) + 1;
+                    let id = format!("base-{n}");
+                    events.initialized(&id).await?;
+                    id
                 };
                 self.syncs
                     .lock()
@@ -1629,6 +1542,33 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
                 })
             })
         }
+        fn generate_linear<'a>(
+            &'a self,
+            _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+            _: &'a LogicalContext,
+            _: Option<&'a str>,
+            _: &'a [HistoryEntry],
+            _: &'a mut dyn SessionEvents,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async { unreachable!("ephemeral fork path should bypass generate_linear") })
+        }
+    }
+    impl Backend for PrewarmForkBackend {
+        fn cache_strategy(&self) -> CacheStrategy<'_> {
+            CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(self))
+        }
+        fn name(&self) -> &'static str {
+            "codex-app-server"
+        }
+        fn model(&self) -> &'static str {
+            "gpt-6.1-sol"
+        }
+        fn identity(&self) -> String {
+            "prewarm-fork-fixture".into()
+        }
+        fn policy(&self) -> SessionPolicy {
+            SessionPolicy::new(nekos_inference::ContextLimitPolicy::new(450_000, 0.8, 0.9).unwrap())
+        }
     }
 
     let backend = Arc::new(PrewarmForkBackend {
@@ -1650,15 +1590,15 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
     rt_audit.register_prewarm_recorder(usage.clone());
 
     let mut base_ctx = context(&session.id, "audit:provenance_authority", "prewarm-1")
-        .with_base_scope("review_full");
+        .with_prefix_scope(PrefixScope::Shared("review_full".into()));
     base_ctx.fixed = vec![ModelContent::user_text("SCENE_PREFIX")];
-    base_ctx.history = vec![ModelContent::user_text("TURN_1")];
+    base_ctx.history = vec![HistoryEntry::user_text("t1", "TURN_1")];
     base_ctx.input = "".into();
 
     // 1. Prewarm creates base-1 with ZERO forks.
     assert!(
         rt_prewarm
-            .prewarm_ephemeral_base(request(), &base_ctx, cancelled.clone())
+            .prewarm_prefix(request(), &base_ctx, cancelled.clone())
             .await
             .unwrap()
     );
@@ -1674,10 +1614,10 @@ async fn prewarm_ephemeral_base_advances_shared_base_thread_for_zero_sync_forks(
 
     // 3. After advancing history, prewarm incrementally syncs ONLY TURN_2 onto base-1,
     //    and the next audit again runs with ZERO extra sync.
-    base_ctx.history.push(ModelContent::user_text("TURN_2"));
+    base_ctx.history.push(HistoryEntry::user_text("t2", "TURN_2"));
     assert!(
         rt_prewarm
-            .prewarm_ephemeral_base(request(), &base_ctx, cancelled.clone())
+            .prewarm_prefix(request(), &base_ctx, cancelled.clone())
             .await
             .unwrap()
     );
@@ -1711,50 +1651,16 @@ struct HistoryPrewarmBackend {
     generates: Mutex<Vec<(Option<String>, String)>>,
     next_handle: AtomicUsize,
 }
-impl Backend for HistoryPrewarmBackend {
-    fn name(&self) -> &'static str {
-        "antigravity"
-    }
-    fn model(&self) -> &str {
-        "gemini-4-argon-low"
-    }
-    fn identity(&self) -> String {
-        "history-prewarm-fixture".into()
-    }
-    fn policy(&self) -> SessionPolicy {
-        SessionPolicy::new(
-            true,
-            nekos_inference::ContextLimitPolicy::new(512_000, 0.8, 0.9).unwrap(),
-            None,
-        )
-    }
-    fn execution_timeout(&self) -> Option<std::time::Duration> {
-        self.deadline
-    }
-    fn check_configuration(&self) -> nekos_inference::Result<()> {
-        if self.invalid.load(Ordering::SeqCst) {
-            return Err(InferenceError::InvalidConfiguration("rotated".into()));
-        }
-        Ok(())
-    }
-    fn close<'a>(&'a self, id: &'a str) -> BackendFuture<'a, ()> {
-        Box::pin(async move {
-            self.closed.lock().unwrap().push(id.into());
-            Ok(())
-        })
-    }
-    fn supports_history_prewarm(&self) -> bool {
-        true
-    }
-    fn prewarm_history<'a>(
+impl SingleSessionTransport for HistoryPrewarmBackend {
+    fn prewarm_session<'a>(
         &'a self,
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
-        _: &'a LogicalContext,
+        context: &'a LogicalContext,
+        sync: SessionSyncInput<'a>,
         events: &'a mut dyn SessionEvents,
-        delivery: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
-            let messages = delivery.inline_messages()?;
+            let messages = context.messages_for_entries(sync.active_entries);
             let n = self.next_handle.fetch_add(1, Ordering::SeqCst) + 1;
             let handle = format!("warm-{n}");
             events.initialized(&handle).await?;
@@ -1782,13 +1688,13 @@ impl Backend for HistoryPrewarmBackend {
             })
         })
     }
-    fn generate<'a>(
+    fn generate_session<'a>(
         &'a self,
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         context: &'a LogicalContext,
         handle: Option<&'a str>,
+        _: SessionSyncInput<'a>,
         _: &'a mut dyn SessionEvents,
-        _: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
             self.generates
@@ -1813,6 +1719,38 @@ impl Backend for HistoryPrewarmBackend {
         })
     }
 }
+impl Backend for HistoryPrewarmBackend {
+    fn cache_strategy(&self) -> CacheStrategy<'_> {
+        CacheStrategy::SingleSessionOnly(self)
+    }
+    fn name(&self) -> &'static str {
+        "antigravity"
+    }
+    fn model(&self) -> &'static str {
+        "gemini-4-argon-low"
+    }
+    fn identity(&self) -> String {
+        "history-prewarm-fixture".into()
+    }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(nekos_inference::ContextLimitPolicy::new(512_000, 0.8, 0.9).unwrap())
+    }
+    fn execution_timeout(&self) -> Option<std::time::Duration> {
+        self.deadline
+    }
+    fn check_configuration(&self) -> nekos_inference::Result<()> {
+        if self.invalid.load(Ordering::SeqCst) {
+            return Err(InferenceError::InvalidConfiguration("rotated".into()));
+        }
+        Ok(())
+    }
+    fn close<'a>(&'a self, id: &'a str) -> BackendFuture<'a, ()> {
+        Box::pin(async move {
+            self.closed.lock().unwrap().push(id.into());
+            Ok(())
+        })
+    }
+}
 
 #[tokio::test]
 async fn prewarm_history_seeds_cold_session_and_skips_already_warm_session() {
@@ -1830,10 +1768,13 @@ async fn prewarm_history_seeds_cold_session_and_skips_already_warm_session() {
     let mut ctx = context(&session.id, "writer", "att-prewarm");
     ctx.kind = ContextKind::History;
     ctx.fixed = vec![ModelContent::user_text("SCENE")];
-    ctx.history = vec![
-        ModelContent::user_text("U1"),
-        ModelContent::model_text("M1"),
-    ];
+    ctx.history = vec![HistoryEntry::new(
+        "t1",
+        vec![
+            ModelContent::user_text("U1"),
+            ModelContent::model_text("M1"),
+        ],
+    )];
     ctx.input = "".into();
 
     // 1. Cold state -> prewarm seeds warm-1 aligned to the 3 prefix messages.
@@ -1997,7 +1938,8 @@ async fn history_prewarm_excludes_live_writer_in_another_process() {
 }
 
 fn fork_context(session: &str) -> LogicalContext {
-    let mut c = context(session, "audit", "attempt").with_base_scope("full");
+    let mut c =
+        context(session, "audit", "attempt").with_prefix_scope(PrefixScope::Shared("full".into()));
     c.fixed = vec![ModelContent::user_text("prefix")];
     c
 }
@@ -2016,7 +1958,7 @@ async fn foreground_forks_can_finish_out_of_order_and_drain_cancelled_rpc() {
     let rt = Runtime::new(backend.clone(), store);
     let context = fork_context(&session.id);
     let group = rt
-        .fork_group(request(), context.clone(), &owner, &tracker)
+        .prefix_group(request(), context.clone(), &owner, &tracker)
         .unwrap();
     let bypass = rt.execute(request(), &context).await;
     assert!(matches!(bypass, Err(InferenceError::Storage(nekos_storage::Error::SessionBusy(_)))));
@@ -2056,7 +1998,7 @@ async fn foreground_rebuilds_a_missing_parent_once_and_retires_an_uncertain_pare
     let rt = Runtime::new(backend.clone(), store.clone());
     let ctx = fork_context(&session.id);
     let group = rt
-        .fork_group(request(), ctx.clone(), &owner, &tracker)
+        .prefix_group(request(), ctx.clone(), &owner, &tracker)
         .unwrap();
     group.warm().await.unwrap();
     backend.reject_first_base.store(true, Ordering::SeqCst);
@@ -2080,7 +2022,7 @@ async fn base_advance_waits_for_fork_ack_but_overlaps_child_generation() {
     let backend = Arc::new(ForkBackend::default());
     let context = fork_context("fork-order");
     let mut advanced = context.clone();
-    advanced.history.push(ModelContent::user_text("next"));
+    advanced.history.push(HistoryEntry::user_text("t1", "next"));
     let rt = Runtime::new(backend.clone(), Storage::open_in_memory().await.unwrap());
     let rt = rt.with_session(&rt.open_session("fork-order").unwrap());
     backend.block_fork.store(true, Ordering::SeqCst);
@@ -2118,7 +2060,7 @@ async fn cancelled_base_sync_retires_handle_before_next_owner() {
         if !cold {
             rt.execute(request(), &context).await.unwrap();
         }
-        context.history.push(ModelContent::user_text("next"));
+        context.history.push(HistoryEntry::user_text("t1", "next"));
         backend.before_init.store(cold, Ordering::SeqCst);
         backend.block_sync.store(!cold, Ordering::SeqCst);
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -2166,7 +2108,7 @@ async fn base_prewarm_settles_cold_start_on_discard_or_identity_change() {
         let ctx = fork_context(&session.id);
         let cancelled = tokio_util::sync::CancellationToken::new();
         let interest = cancelled.clone().drop_guard();
-        let mut worker = Box::pin(rt.prewarm_ephemeral_base(request(), &ctx, cancelled));
+        let mut worker = Box::pin(rt.prewarm_prefix(request(), &ctx, cancelled));
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             tokio::select! {
                 res = &mut worker => panic!("unexpected {res:?}"),
@@ -2216,7 +2158,7 @@ async fn queued_base_prewarm_rechecks_head_after_fork_releases_lease() {
             res = &mut live => panic!("unexpected {res:?}"),
             () = backend.fork_entered.notified() => {}
         }
-        let mut prewarm = Box::pin(rt.prewarm_ephemeral_base(request(), &ctx, cancelled));
+        let mut prewarm = Box::pin(rt.prewarm_prefix(request(), &ctx, cancelled));
         assert!(futures::poll!(&mut prewarm).is_pending());
         storage
             .commit_batch(nekos_contracts::persistence::CommitBatch {
@@ -2261,30 +2203,14 @@ impl ContextLimitBackend {
     }
 }
 
-impl Backend for ContextLimitBackend {
-    fn name(&self) -> &'static str {
-        "codex-app-server"
-    }
-    fn model(&self) -> &'static str {
-        "ctx-model"
-    }
-    fn identity(&self) -> String {
-        "ctx-limit-fixture".into()
-    }
-    fn policy(&self) -> SessionPolicy {
-        SessionPolicy::new(
-            true,
-            self.policy,
-            Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
-        )
-    }
-    fn generate<'a>(
+impl SingleSessionTransport for ContextLimitBackend {
+    fn generate_session<'a>(
         &'a self,
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _: &'a LogicalContext,
         handle: Option<&'a str>,
+        _: SessionSyncInput<'a>,
         events: &'a mut dyn SessionEvents,
-        _: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
             let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
@@ -2313,6 +2239,32 @@ impl Backend for ContextLimitBackend {
                 },
             })
         })
+    }
+    fn prewarm_session<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _: &'a LogicalContext,
+        _: SessionSyncInput<'a>,
+        _: &'a mut dyn SessionEvents,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async { unreachable!("ContextLimitBackend does not prewarm") })
+    }
+}
+impl Backend for ContextLimitBackend {
+    fn cache_strategy(&self) -> CacheStrategy<'_> {
+        CacheStrategy::SingleSessionOnly(self)
+    }
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn model(&self) -> &'static str {
+        "ctx-model"
+    }
+    fn identity(&self) -> String {
+        "ctx-limit-fixture".into()
+    }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(self.policy)
     }
     fn close<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async move {
@@ -2413,10 +2365,13 @@ async fn observed_session_limit_blocks_history_call_before_invoking_backend() {
     let rt = rt.with_policy(changed).unwrap();
     let mut next_ctx = context("ctx-observed", "writer_draft", "att-2");
     next_ctx.kind = ContextKind::History;
-    next_ctx.history = vec![
-        ModelContent::user_text("current"),
-        first.response.expect("history call returns model response"),
-    ];
+    next_ctx.history = vec![HistoryEntry::new(
+        "turn-1",
+        vec![
+            ModelContent::user_text("current"),
+            first.response.expect("history call returns model response"),
+        ],
+    )];
     next_ctx.input = "turn-2".into();
     next_ctx.authority.as_mut().unwrap().parent_turn_id = Some("turn-1".into());
     let err = rt.execute(request(), &next_ctx).await.unwrap_err();
@@ -2449,36 +2404,7 @@ struct ContextForkBackend {
     closed: Mutex<Vec<String>>,
 }
 
-impl Backend for ContextForkBackend {
-    fn name(&self) -> &'static str {
-        "codex-app-server"
-    }
-    fn model(&self) -> &'static str {
-        "gpt-6.1-sol"
-    }
-    fn identity(&self) -> String {
-        "ctx-fork-fixture".into()
-    }
-    fn policy(&self) -> SessionPolicy {
-        SessionPolicy::new(
-            true,
-            self.policy,
-            Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
-        )
-    }
-    fn supports_ephemeral_fork(&self) -> bool {
-        true
-    }
-    fn generate<'a>(
-        &'a self,
-        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
-        _: &'a LogicalContext,
-        _: Option<&'a str>,
-        _: &'a mut dyn SessionEvents,
-        _: &'a nekos_inference::Delivery<'a>,
-    ) -> BackendFuture<'a, BackendResponse> {
-        Box::pin(async { unreachable!("ephemeral fork path should bypass generate") })
-    }
+impl IncrementalForkTransport for ContextForkBackend {
     fn sync_base_thread<'a>(
         &'a self,
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
@@ -2549,6 +2475,33 @@ impl Backend for ContextForkBackend {
             })
         })
     }
+    fn generate_linear<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _: &'a LogicalContext,
+        _: Option<&'a str>,
+        _: &'a [HistoryEntry],
+        _: &'a mut dyn SessionEvents,
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async { unreachable!("ephemeral fork path should bypass generate_linear") })
+    }
+}
+impl Backend for ContextForkBackend {
+    fn cache_strategy(&self) -> CacheStrategy<'_> {
+        CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(self))
+    }
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn model(&self) -> &'static str {
+        "gpt-6.1-sol"
+    }
+    fn identity(&self) -> String {
+        "ctx-fork-fixture".into()
+    }
+    fn policy(&self) -> SessionPolicy {
+        SessionPolicy::new(self.policy)
+    }
     fn close<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async move {
             self.closed.lock().unwrap().push(handle.to_owned());
@@ -2584,9 +2537,8 @@ async fn ephemeral_base_sync_and_fork_enforce_context_limit_and_track_tokens() {
         .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].state, nekos_inference::ConversationState::Clean);
-    assert_eq!(rows[0].cold_input_tokens, 82_000);
     assert_eq!(rows[0].last_input_tokens, Some(82_000));
-    assert_eq!(rows[0].growth_tokens, 0);
+    assert_eq!(rows[0].calls, 1);
 
     // Fork exceeding error threshold fails with billable stage usage while preserving clean base.
     backend.fork_tokens.store(91_000, Ordering::SeqCst);
@@ -2609,7 +2561,9 @@ async fn ephemeral_base_sync_and_fork_enforce_context_limit_and_track_tokens() {
     backend.sync_tokens.store(92_000, Ordering::SeqCst);
     backend.fork_tokens.store(85_000, Ordering::SeqCst);
     let mut advanced = ctx.clone();
-    advanced.history.push(ModelContent::user_text("next-turn"));
+    advanced
+        .history
+        .push(HistoryEntry::user_text("t1", "next-turn"));
     let sync_err = rt.execute(request(), &advanced).await.unwrap_err();
     match sync_err {
         InferenceError::ContextLimit(ctx_err) => {
@@ -2639,13 +2593,11 @@ async fn missing_usage_preserves_last_measured_input_on_the_same_session() {
             kind: "codex-app-server",
             calls: Arc::default(),
             delay: false,
+            tokens: 100,
         }),
         storage.clone(),
     );
     let mut ctx = context("observations", "audit", "attempt");
-    let mut policy = rt.policy().clone();
-    policy.cache_read_ratio = None;
-    let rt = rt.with_policy(policy).unwrap();
     let first = rt.execute(request(), &ctx).await.unwrap();
     ctx.input = "usage-omitted".into();
     let next = rt.execute(request(), &ctx).await.unwrap();
@@ -2675,7 +2627,7 @@ fn snapshot_wire_input_omits_authority_uuids_and_anchors_only_reused_sessions() 
     };
     let mut ctx = LogicalContext::snapshot("payload".into(), Some(authority.clone()));
     ctx.fixed = vec![ModelContent::user_text("fixed-section")];
-    ctx.history = vec![ModelContent::user_text("history-section")];
+    ctx.history = vec![HistoryEntry::user_text("t1", "history-section")];
 
     let cold = ctx.wire_input();
     assert_eq!(cold, ctx.wire_input_for_session(true, false));
@@ -2684,7 +2636,7 @@ fn snapshot_wire_input_omits_authority_uuids_and_anchors_only_reused_sessions() 
     assert!(!cold.contains("[NEKOS_AUTHORITY"));
 
     let reused = ctx.wire_input_for_session(true, true);
-    let expected_anchor = "[NEKOS_REQUEST rev=5 turns=3]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n";
+    let expected_anchor = "[NEKOS_REQUEST rev=5 turns=3]\nKeep the cumulative committed history entries from earlier turns plus the newly appended entries above; ignore earlier request payloads and earlier replies in this thread.\n";
     assert_eq!(
         reused,
         format!("fixed-section\n\nhistory-section\n\n{expected_anchor}payload")
@@ -2714,30 +2666,14 @@ async fn runtime_session_reuse_anchors_wire_input_while_persisting_full_authorit
         sent: Arc<Mutex<Vec<(bool, String)>>>,
     }
 
-    impl Backend for WireRecordingBackend {
-        fn name(&self) -> &'static str {
-            "codex-app-server"
-        }
-        fn model(&self) -> &'static str {
-            "fixture"
-        }
-        fn identity(&self) -> String {
-            "wire-recording-fixture".into()
-        }
-        fn policy(&self) -> SessionPolicy {
-            SessionPolicy::new(
-                true,
-                nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
-                None,
-            )
-        }
-        fn generate<'a>(
+    impl SingleSessionTransport for WireRecordingBackend {
+        fn generate_session<'a>(
             &'a self,
             _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
             context: &'a LogicalContext,
             handle: Option<&'a str>,
+            _sync: SessionSyncInput<'a>,
             events: &'a mut dyn SessionEvents,
-            _delivery: &'a nekos_inference::Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             Box::pin(async move {
                 let session_reused = handle.is_some();
@@ -2764,6 +2700,32 @@ async fn runtime_session_reuse_anchors_wire_input_while_persisting_full_authorit
                     },
                 })
             })
+        }
+        fn prewarm_session<'a>(
+            &'a self,
+            _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+            _: &'a LogicalContext,
+            _: SessionSyncInput<'a>,
+            _: &'a mut dyn SessionEvents,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async { unreachable!("WireRecordingBackend does not prewarm") })
+        }
+    }
+    impl Backend for WireRecordingBackend {
+        fn cache_strategy(&self) -> CacheStrategy<'_> {
+            CacheStrategy::SingleSessionOnly(self)
+        }
+        fn name(&self) -> &'static str {
+            "codex-app-server"
+        }
+        fn model(&self) -> &'static str {
+            "fixture"
+        }
+        fn identity(&self) -> String {
+            "wire-recording-fixture".into()
+        }
+        fn policy(&self) -> SessionPolicy {
+            SessionPolicy::new(nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap())
         }
     }
 
@@ -2793,7 +2755,8 @@ async fn runtime_session_reuse_anchors_wire_input_while_persisting_full_authorit
             request_id: req_1_uuid.into(),
             committed_turn_ids: vec![turn_1_uuid.into(), turn_2_uuid.into()],
         }),
-    );
+    )
+    .with_isolation(SnapshotIsolation::Linear);
 
     // Call 1: cold fresh snapshot session.
     rt.execute(request(), &ctx).await.unwrap();
@@ -2804,29 +2767,31 @@ async fn runtime_session_reuse_anchors_wire_input_while_persisting_full_authorit
     ctx.authority.as_mut().unwrap().context_revision = 3;
     rt.execute(request(), &ctx).await.unwrap();
 
-    let recorded = sent.lock().unwrap();
-    assert_eq!(recorded.len(), 3);
-    assert_eq!(recorded[0], (false, "current".into()));
-    assert_eq!(
-        recorded[1],
-        (
-            true,
-            "[NEKOS_REQUEST rev=2 turns=2]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\ncurrent".into()
-        )
-    );
-    assert_eq!(recorded[2], (false, "current".into()));
-    for (_, wire) in recorded.iter() {
-        for secret in [
-            "[NEKOS_AUTHORITY",
-            session_uuid,
-            parent_uuid,
-            attempt_uuid,
-            req_1_uuid,
-            req_2_uuid,
-            turn_1_uuid,
-            turn_2_uuid,
-        ] {
-            assert!(!wire.contains(secret));
+    {
+        let recorded = sent.lock().unwrap();
+        assert_eq!(recorded.len(), 3);
+        assert_eq!(recorded[0], (false, "current".into()));
+        assert_eq!(
+            recorded[1],
+            (
+                true,
+                "[NEKOS_REQUEST rev=2 turns=2]\nKeep the cumulative committed history entries from earlier turns; ignore earlier request payloads and earlier replies in this thread.\ncurrent".into()
+            )
+        );
+        assert_eq!(recorded[2], (false, "current".into()));
+        for (_, wire) in recorded.iter() {
+            for secret in [
+                "[NEKOS_AUTHORITY",
+                session_uuid,
+                parent_uuid,
+                attempt_uuid,
+                req_1_uuid,
+                req_2_uuid,
+                turn_1_uuid,
+                turn_2_uuid,
+            ] {
+                assert!(!wire.contains(secret));
+            }
         }
     }
 
@@ -2849,30 +2814,14 @@ async fn snapshot_fixed_change_creates_new_session_and_omits_fixed_from_wire_inp
         sent: Arc<Mutex<Vec<(bool, String, String)>>>,
     }
 
-    impl Backend for SystemFixedRecordingBackend {
-        fn name(&self) -> &'static str {
-            "antigravity"
-        }
-        fn model(&self) -> &'static str {
-            "fixture"
-        }
-        fn identity(&self) -> String {
-            "system-fixed-recording-fixture".into()
-        }
-        fn policy(&self) -> SessionPolicy {
-            SessionPolicy::new(
-                true,
-                nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
-                None,
-            )
-        }
-        fn generate<'a>(
+    impl SingleSessionTransport for SystemFixedRecordingBackend {
+        fn generate_session<'a>(
             &'a self,
             _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
             context: &'a LogicalContext,
             handle: Option<&'a str>,
+            _sync: SessionSyncInput<'a>,
             events: &'a mut dyn SessionEvents,
-            _delivery: &'a nekos_inference::Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             Box::pin(async move {
                 let session_reused = handle.is_some();
@@ -2903,6 +2852,32 @@ async fn snapshot_fixed_change_creates_new_session_and_omits_fixed_from_wire_inp
                 })
             })
         }
+        fn prewarm_session<'a>(
+            &'a self,
+            _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+            _: &'a LogicalContext,
+            _: SessionSyncInput<'a>,
+            _: &'a mut dyn SessionEvents,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async { unreachable!("SystemFixedRecordingBackend does not prewarm") })
+        }
+    }
+    impl Backend for SystemFixedRecordingBackend {
+        fn cache_strategy(&self) -> CacheStrategy<'_> {
+            CacheStrategy::SingleSessionOnly(self)
+        }
+        fn name(&self) -> &'static str {
+            "antigravity"
+        }
+        fn model(&self) -> &'static str {
+            "fixture"
+        }
+        fn identity(&self) -> String {
+            "system-fixed-recording-fixture".into()
+        }
+        fn policy(&self) -> SessionPolicy {
+            SessionPolicy::new(nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap())
+        }
     }
 
     let storage = Storage::open_in_memory().await.unwrap();
@@ -2922,9 +2897,10 @@ async fn snapshot_fixed_change_creates_new_session_and_omits_fixed_from_wire_inp
             request_id: "01960000-0000-7000-8000-000000000203".into(),
             committed_turn_ids: vec!["01960000-0000-7000-8000-000000000204".into()],
         }),
-    );
+    )
+    .with_isolation(SnapshotIsolation::Linear);
     ctx.fixed = vec![ModelContent::user_text("固定场景A")];
-    ctx.history = vec![ModelContent::user_text("历史1")];
+    ctx.history = vec![HistoryEntry::user_text("t1", "历史1")];
 
     // Call 1: cold session.
     rt.execute(request(), &ctx).await.unwrap();
@@ -2948,7 +2924,7 @@ async fn snapshot_fixed_change_creates_new_session_and_omits_fixed_from_wire_inp
     assert_eq!(recorded[1].1, recorded[0].1);
     assert_eq!(
         recorded[1].2,
-        "历史1\n\n[NEKOS_REQUEST rev=2 turns=1]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\n输入2"
+        "历史1\n\n[NEKOS_REQUEST rev=2 turns=1]\nKeep the cumulative committed history entries from earlier turns plus the newly appended entries above; ignore earlier request payloads and earlier replies in this thread.\n输入2"
     );
     assert!(!recorded[2].0);
     assert_ne!(recorded[2].1, recorded[0].1);

@@ -287,7 +287,7 @@ fn preparation_replays_across_attempts_but_not_changed_logical_messages() {
     a.session_id = "fork".into();
     assert_eq!(key, r.preparation_key(&Echo(Some("client"))).unwrap());
     r.logical_context.as_mut().unwrap().history.push(
-        nekos_inference::types::ModelContent::user_text("changed history"),
+        nekos_inference::HistoryEntry::user_text("turn-1", "changed history"),
     );
     assert_ne!(key, r.preparation_key(&Echo(Some("client"))).unwrap());
 }

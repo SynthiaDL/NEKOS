@@ -43,7 +43,7 @@ impl Drop for WorkerDirectory {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
                 Err(_) if attempt < 10 => std::thread::sleep(Duration::from_millis(50)),
                 Err(error) => {
-                    tracing::warn!(%error, path=%self.0.display(), "worker directory cleanup failed")
+                    tracing::warn!(%error, path=%self.0.display(), "worker directory cleanup failed");
                 }
             }
         }
@@ -124,6 +124,187 @@ impl Drop for WorkerProcess {
     }
 }
 
+pub(crate) const SNAPSHOT_INCREMENTAL_PROTOCOL: &str = "## NEKOS incremental snapshot protocol\n\
+    Earlier messages in this conversation contain already-synced committed history entries; keep them as cumulative background history. \
+    When history arrives in multiple [NEKOS_HISTORY_BOOTSTRAP] turns, accumulate every chunk in order and acknowledge with minimal valid JSON until the final request arrives. \
+    Each new [NEKOS_REQUEST] message appends any newly committed history entries plus the current request payload. \
+    Earlier [NEKOS_REQUEST] payloads and earlier assistant replies in this conversation are obsolete—only the fixed reference data, cumulative committed history entries, and the latest [NEKOS_REQUEST] payload are authoritative for this response.";
+
+pub(crate) fn chunk_text_by_bytes(text: &str, max_bytes: usize) -> Vec<String> {
+    assert!(max_bytes > 0, "chunk max_bytes must be positive");
+    if text.len() <= max_bytes {
+        return vec![text.to_owned()];
+    }
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < text.len() {
+        let remaining = text.len() - start;
+        if remaining <= max_bytes {
+            chunks.push(text[start..].to_owned());
+            break;
+        }
+        let mut end = start + max_bytes;
+        while end > start && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end == start {
+            // Single character exceeds max_bytes; advance by one full char.
+            let ch = text[start..].chars().next().expect("non-empty slice");
+            end = start + ch.len_utf8();
+        } else {
+            // Prefer splitting on a newline in the upper half of the chunk.
+            let mut min_newline = start + (end - start) / 2;
+            while min_newline < end && !text.is_char_boundary(min_newline) {
+                min_newline += 1;
+            }
+            if let Some(pos) = text[min_newline..end].rfind('\n') {
+                end = min_newline + pos + 1;
+            }
+        }
+        chunks.push(text[start..end].to_owned());
+        start = end;
+    }
+    chunks
+}
+
+pub(crate) fn render_entries_for_wire(entries: &[crate::HistoryEntry]) -> Result<Option<String>> {
+    let flat: Vec<&ModelContent> = entries
+        .iter()
+        .flat_map(|entry| entry.messages.iter())
+        .collect();
+    if flat.is_empty() {
+        return Ok(None);
+    }
+    if flat.iter().all(|m| m.is_plain_user_text()) {
+        Ok(Some(
+            flat.iter()
+                .flat_map(|m| &m.parts)
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        ))
+    } else {
+        Ok(Some(serde_json::to_string(&flat)?))
+    }
+}
+
+pub(crate) fn build_snapshot_bootstrap_chunks(
+    entries: &[crate::HistoryEntry],
+    max_chunk_bytes: usize,
+) -> Result<Vec<String>> {
+    const ACK_FOOTER: &str = "\n\n请仅确认已收到上述历史分块，按当前输出 schema 返回最小合法 JSON，不要展开分析或创作。";
+    let mut raw_chunks: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for entry in entries {
+        let Some(rendered) = render_entries_for_wire(std::slice::from_ref(entry))? else {
+            continue;
+        };
+        if rendered.len() > max_chunk_bytes {
+            if !current.is_empty() {
+                raw_chunks.push(std::mem::take(&mut current));
+            }
+            raw_chunks.extend(chunk_text_by_bytes(&rendered, max_chunk_bytes));
+            continue;
+        }
+        let needed = if current.is_empty() {
+            rendered.len()
+        } else {
+            current.len() + 2 + rendered.len()
+        };
+        if needed > max_chunk_bytes && !current.is_empty() {
+            raw_chunks.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push_str("\n\n");
+        }
+        current.push_str(&rendered);
+    }
+    if !current.is_empty() {
+        raw_chunks.push(current);
+    }
+    let total = raw_chunks.len();
+    Ok(raw_chunks
+        .into_iter()
+        .enumerate()
+        .map(|(idx, body)| {
+            format!(
+                "[NEKOS_HISTORY_BOOTSTRAP chunk={}/{total}]\n{body}{ACK_FOOTER}",
+                idx + 1
+            )
+        })
+        .collect())
+}
+
+pub(crate) fn build_history_bootstrap_chunks(
+    history: &[&ModelContent],
+    retained: usize,
+    discard: usize,
+    max_chunk_bytes: usize,
+    backend: &str,
+) -> Result<Vec<String>> {
+    const ACK_FOOTER: &str = "\n[NEKOS_CURRENT_INPUT]\n请仅确认已收到上述历史分块，按当前输出 schema 返回最小合法 JSON，不要创作剧情或展开分析。";
+    let mut raw_chunks: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for (index, message) in history.iter().enumerate().skip(retained) {
+        let texts: Vec<_> = message
+            .parts
+            .iter()
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect();
+        if texts.len() != message.parts.len() {
+            return Err(Error::InvalidModelOutput(format!(
+                "{backend} reference conversations only support text history"
+            )));
+        }
+        let joined = texts.join("\n");
+        let block = format!(
+            "[NEKOS_HISTORY role={}]\n[NEKOS_HISTORY_INDEX={index}]\n{joined}\n",
+            message.role
+        );
+        if block.len() > max_chunk_bytes {
+            if !current.is_empty() {
+                raw_chunks.push(std::mem::take(&mut current));
+            }
+            let part_budget = max_chunk_bytes.saturating_sub(128).max(1);
+            let parts = chunk_text_by_bytes(&joined, part_budget);
+            let part_count = parts.len();
+            for (part_idx, part_text) in parts.into_iter().enumerate() {
+                raw_chunks.push(format!(
+                    "[NEKOS_HISTORY role={} part={}/{part_count}]\n[NEKOS_HISTORY_INDEX={index}]\n{part_text}\n",
+                    message.role,
+                    part_idx + 1
+                ));
+            }
+            continue;
+        }
+        if current.len() + block.len() > max_chunk_bytes && !current.is_empty() {
+            raw_chunks.push(std::mem::take(&mut current));
+        }
+        current.push_str(&block);
+    }
+    if !current.is_empty() {
+        raw_chunks.push(current);
+    }
+    let total = raw_chunks.len();
+    Ok(raw_chunks
+        .into_iter()
+        .enumerate()
+        .map(|(idx, body)| {
+            let header = if idx == 0 {
+                format!(
+                    "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={discard} bootstrap_chunk=1/{total}]\n"
+                )
+            } else {
+                format!(
+                    "[NEKOS_WRITER_HISTORY_SYNC bootstrap_chunk={}/{total}]\n",
+                    idx + 1
+                )
+            };
+            format!("{header}{body}{ACK_FOOTER}")
+        })
+        .collect())
+}
+
 pub(crate) fn history_text(
     history: &[&ModelContent],
     start: usize,
@@ -151,21 +332,16 @@ pub(crate) fn history_text(
     Ok(body)
 }
 
-pub(crate) fn history_sync_input(
+pub(crate) fn history_sync_input_with_counts(
     history: &[&ModelContent],
-    previous: &[ModelContent],
+    retained: usize,
+    discard: usize,
     input: &str,
     backend: &str,
 ) -> Result<String> {
-    let retained = history
-        .iter()
-        .zip(previous)
-        .take_while(|(a, b)| **a == *b)
-        .count();
     Ok(format!(
-        "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={} append_messages={}]\n{}[NEKOS_CURRENT_INPUT]\n{input}",
-        previous.len() - retained,
-        history.len() - retained,
+        "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={discard} append_messages={}]\n{}[NEKOS_CURRENT_INPUT]\n{input}",
+        history.len().saturating_sub(retained),
         history_text(history, retained, backend)?
     ))
 }
@@ -267,12 +443,11 @@ impl StderrDiagnostics {
         let Some(mut task) = self.task.take() else {
             return String::new();
         };
-        match tokio::time::timeout(limit, &mut task).await {
-            Ok(result) => result.unwrap_or_default(),
-            Err(_) => {
-                self.stop.cancel();
-                task.await.unwrap_or_default()
-            }
+        if let Ok(result) = tokio::time::timeout(limit, &mut task).await {
+            result.unwrap_or_default()
+        } else {
+            self.stop.cancel();
+            task.await.unwrap_or_default()
         }
     }
 }
@@ -296,7 +471,8 @@ pub(crate) struct CallProfile<'a> {
 }
 pub(crate) struct PreparedCall<'a> {
     pub effort: &'a str,
-    pub history: Option<&'a [&'a ModelContent]>,
+    pub is_history: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub include_fixed: bool,
     pub instructions: String,
     pub schema: Value,
@@ -306,10 +482,8 @@ pub(crate) struct PreparedCall<'a> {
 pub(crate) fn prepare_call<'a>(
     request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
     context: &crate::LogicalContext,
-    messages: &'a [&'a ModelContent],
     profile: &CallProfile<'a>,
 ) -> Result<PreparedCall<'a>> {
-    use crate::ContextKind;
     let request = request.request();
     validate_options(&request.options, profile.backend)?;
     let effort = request
@@ -318,8 +492,8 @@ pub(crate) fn prepare_call<'a>(
         .as_deref()
         .unwrap_or(profile.default_effort);
     validate_effort(effort, profile.display_name)?;
-    let history = (context.kind == ContextKind::History).then_some(messages);
-    let fixed_in_system = context.kind == ContextKind::Snapshot
+    let is_history = context.kind.is_history();
+    let fixed_in_system = context.kind.is_snapshot()
         && matches!(profile.fixed_reference, FixedReference::System);
     let include_fixed = !fixed_in_system;
     let fixed = if fixed_in_system {
@@ -330,10 +504,10 @@ pub(crate) fn prepare_call<'a>(
     let instructions = format!(
         "{}\n\n{}{}",
         request.instructions,
-        if history.is_some() {
+        if is_history {
             profile.history_protocol
         } else {
-            "Each request is independent. Only its supplied authority and context are valid; old native-session requests and results must not supply facts."
+            SNAPSHOT_INCREMENTAL_PROTOCOL
         },
         fixed
     );
@@ -341,7 +515,7 @@ pub(crate) fn prepare_call<'a>(
     crate::backends::http::normalize_strict_schema_for_provider(&mut schema);
     Ok(PreparedCall {
         effort,
-        history,
+        is_history,
         include_fixed,
         instructions,
         schema,
@@ -352,14 +526,21 @@ pub(crate) fn prepare_call<'a>(
 mod tests {
     #[test]
     fn fixed_selection_preserves_snapshot_wire_rendering() {
-        use crate::{Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent};
+        use crate::{
+            Authority, ContextKind, HistoryEntry, InputBinding, LogicalContext, PrefixScope,
+            SnapshotIsolation, CompactionPolicy, types::ModelContent,
+        };
         let mut context = LogicalContext {
             input_binding: InputBinding::Whole,
             authority: None,
-            kind: ContextKind::Snapshot,
-            base_scope: None,
+            kind: ContextKind::Snapshot {
+                isolation: SnapshotIsolation::Strict,
+            },
+            prefix_scope: PrefixScope::Private,
+            compaction: CompactionPolicy::Full,
+            required_from_entry_id: None,
             fixed: vec![ModelContent::model_text("native fixed reference")],
-            history: vec![ModelContent::user_text("committed history")],
+            history: vec![HistoryEntry::user_text("t1", "committed history")],
             input: "current input".into(),
         };
         let full = context.wire_input();
@@ -383,10 +564,8 @@ mod tests {
             "committed history\n\ncurrent input"
         );
         let reused = context.wire_input_for_session(false, true);
-        assert_eq!(
-            reused,
-            "committed history\n\n[NEKOS_REQUEST rev=1 turns=1]\nOnly this message's supplied context is authoritative; ignore earlier turns in this thread.\ncurrent input"
-        );
+        assert!(reused.contains("[NEKOS_REQUEST rev=1 turns=1]"));
+        assert!(reused.ends_with("current input"));
         for secret in [
             "sess-uuid",
             "parent-uuid",
@@ -426,7 +605,7 @@ mod tests {
 
         // Empty fixed emits no Component fixed reference data header.
         let empty_ctx = LogicalContext::snapshot("current".into(), None);
-        let prepared = prepare_call(&invocation, &empty_ctx, &[], &system_profile).unwrap();
+        let prepared = prepare_call(&invocation, &empty_ctx, &system_profile).unwrap();
         assert!(!prepared.include_fixed);
         assert!(
             !prepared
@@ -440,7 +619,7 @@ mod tests {
             ModelContent::user_text("世界设定：都市日常。"),
             ModelContent::user_text("角色档案：巧克力与香草"),
         ];
-        let prepared = prepare_call(&invocation, &plain_ctx, &[], &system_profile).unwrap();
+        let prepared = prepare_call(&invocation, &plain_ctx, &system_profile).unwrap();
         assert!(!prepared.include_fixed);
         assert!(prepared.instructions.ends_with(
             "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n世界设定：都市日常。\n\n角色档案：巧克力与香草"
@@ -450,7 +629,7 @@ mod tests {
         // Non-plain fixed content falls back to JSON serialization.
         let mut native_ctx = LogicalContext::snapshot("current".into(), None);
         native_ctx.fixed = vec![ModelContent::model_text("native fixed")];
-        let prepared = prepare_call(&invocation, &native_ctx, &[], &system_profile).unwrap();
+        let prepared = prepare_call(&invocation, &native_ctx, &system_profile).unwrap();
         assert!(!prepared.include_fixed);
         let expected_json = serde_json::to_string(&native_ctx.fixed).unwrap();
         assert!(prepared.instructions.ends_with(&format!(
@@ -462,7 +641,7 @@ mod tests {
             fixed_reference: FixedReference::Input,
             ..system_profile
         };
-        let prepared_input = prepare_call(&invocation, &plain_ctx, &[], &input_profile).unwrap();
+        let prepared_input = prepare_call(&invocation, &plain_ctx, &input_profile).unwrap();
         assert!(prepared_input.include_fixed);
         assert!(
             !prepared_input
@@ -472,15 +651,32 @@ mod tests {
 
         let mut history_ctx = plain_ctx;
         history_ctx.kind = ContextKind::History;
-        let messages = history_ctx.messages();
-        let prepared_history =
-            prepare_call(&invocation, &history_ctx, &messages, &system_profile).unwrap();
+        let prepared_history = prepare_call(&invocation, &history_ctx, &system_profile).unwrap();
         assert!(prepared_history.include_fixed);
+        assert!(prepared_history.is_history);
         assert!(
             !prepared_history
                 .instructions
                 .contains("## Component fixed reference data")
         );
+    }
+
+    #[test]
+    fn bootstrap_chunkers_respect_utf8_boundaries_and_byte_limits() {
+        let long_cn = "已提交的长对话历史。\n".repeat(4_000);
+        let chunks = super::chunk_text_by_bytes(&long_cn, 10_000);
+        assert!(chunks.len() >= 10);
+        assert!(chunks.iter().all(|c| c.len() <= 10_000));
+        assert_eq!(chunks.concat(), long_cn);
+
+        let entries = vec![
+            crate::HistoryEntry::user_text("t1", "中文记录一".repeat(10_000)),
+            crate::HistoryEntry::user_text("t2", "中文记录二".repeat(10_000)),
+        ];
+        let snapshot_chunks = super::build_snapshot_bootstrap_chunks(&entries, 100_000).unwrap();
+        assert!(snapshot_chunks.len() >= 3);
+        assert!(snapshot_chunks.iter().all(|c| c.len() <= 128_000));
+        assert!(snapshot_chunks[0].contains("[NEKOS_HISTORY_BOOTSTRAP chunk=1/"));
     }
 
     #[tokio::test]

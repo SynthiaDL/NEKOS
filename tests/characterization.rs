@@ -465,11 +465,13 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
             request.task == nekos::components::planning::PlanningTask::Characterizations
         );
         if request.task == nekos::components::planning::PlanningTask::Characterizations {
-            let turns: Vec<_> = input["committed_turns"]
+            assert!(input.get("committed_turns").is_none());
+            assert_eq!(request.committed_turns, (23..=30).collect::<Vec<_>>());
+            let turns: Vec<_> = input["drama"]["metric_window"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|t| t["turn"].as_u64().unwrap())
+                .map(|t| t.as_u64().unwrap())
                 .collect();
             assert_eq!(turns, (23..=30).collect::<Vec<_>>());
             assert_eq!(

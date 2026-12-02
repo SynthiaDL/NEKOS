@@ -52,7 +52,7 @@ flowchart BT
 
 ```mermaid
 flowchart TD
-    idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水 + 伏笔扫描（Setups）\n按需独立记录同步调用：Codex 共享基线（Review / Background）+ Antigravity 初稿历史会话"]
+    idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水 + 伏笔扫描（Setups）\n按需预热共享显式前缀（PrefixGroup：Codex 基线线程 / Gemini cachedContents）+ 初稿历史会话"]
     input["玩家输入台词或 :continue\n（前台进程持有 .session-ID.lock）"]
     b1["Batch-1 并发识别与门控（plan_world）\n复用预热或并发执行后验识别 + 并发执行 Background / Coupling\nReactiveGate / EnvironmentGate / WishGate / InputConstraints"]
     local["本地确定性推进与七级互斥调度\n验证结果 → 推进活动许可与伏笔状态 → 等待并合入同边界的预热伏笔 → 按唯一优先级调度\nComedyEscalation > ReactiveComedy > 高压普通抽签\n> Payoff > Environment > WishSurface > 普通抽签"]
@@ -92,8 +92,8 @@ flowchart TD
 | `CommitBatch` / `tombstone` | 持久化原子提交单元；文档沿 `head` 的 parent 链稀疏继承，`tombstone` 显式终止继承（与无记录、JSON `null` 互斥）。 |
 | `AttemptKind` / `AttemptStatus` | 一次执行尝试的诊断记录，类型分 `Turn` / `Options` / `Prewarm`，状态分 `Running` / `Completed` / `Duplicate` / `Failed` / `Cancelled`。 |
 | `AttemptTrace` / `TurnProgress` | 结构化阶段追踪（动态输入、完整 `Usage`、本地抽签/门控诊断）与终端无关的实时进度事件。 |
-| `History` vs `Snapshot` Lane | 物理会话的两种逻辑上下文模式：`History` 增量承接已提交对话历史（Writer）；`Snapshot` 面向只读快照请求（规划、审校、Options）。 |
-| `ephemeral fork` | Codex `app-server` 对长历史 `Snapshot` 任务（审校项与 `Background`）的优化：按 `(session, base_scope, instructions 指纹, schema 指纹)` 维护热基线并派生短命子线程。 |
+| `History` vs `Snapshot` Lane | 物理会话的两种逻辑上下文模式：`History` 增量承接已提交对话历史（Writer）；`Snapshot` 面向只读快照请求（规划、审校、Options），区分 `Strict` / `Linear` 隔离语义并统一由 `HistoryPolicy` 与后端无关的 `prefix_scope` 控制压缩和共享。 |
+| `CacheStrategy` / `PrefixGroup` | `inference/` 统一缓存策略（`ImplicitCrossSession`、`ExplicitCrossSession` 的 `ImmutableHandle`/`IncrementalFork`、`SingleSessionOnly`）、三信号 Compaction 状态机与泛化单写多读前缀组（取代旧 `ForkGroup`），统一管理共享基线/远端缓存预热与并发扇出。 |
 | `Native Response` / `Thought Signature` | 模型原生回复对象与思考签名，仅同后端同模型链复用（`thought_signatures` 仅在同一 attempt 返修内按配置保留，提交时剥离）；跨模型/跨后端返修只传可见文本，提交时归属终稿产出模型。 |
 | `Direction` | 给 Writer 的待演出提案，演出或退出后转入历史记账；所有事实识别直接以已提交正文为准，不再维护独立事件账本。 |
 | `Hook`（`Setups` / `Payoff`） | 提交后空闲预热扫描最新已提交正文产生的伏笔（带 `created_at` 与活跃池上限），由 `Events` 维护生命周期并在后续回合由 `Payoff` 回收（支持空候选退避）。 |
@@ -118,7 +118,7 @@ flowchart TD
 | [src/components/scenes.rs](../../src/components/scenes.rs) / [turns/](../../src/components/turns) | 场景文件边界校验与导入；回合完成、时间合法性校验与历史查询 | [运行时与配置架构](architecture/runtime.md) |
 | [src/config/](../../src/config) | 五份 TOML 解析、凭据来源绑定、跨组件一致性校验与客户端 transport 准备 | [运行时与配置架构](architecture/runtime.md) |
 | [src/cli/](../../src/cli) | 启动装配、`backend inspect/auth`、四层解耦 REPL（`command`/`execute`/`terminal`/`selector`） | [CLI 契约与交互架构](architecture/cli.md) |
-| [inference/src/](../../inference/src) | 统一推理契约、CLI/HTTP 后端、物理会话所有权、成本轮换、`ephemeral fork` 与隔离环境 | [模型后端](architecture/backends.md) |
+| [inference/src/](../../inference/src) | 统一推理契约、CLI/HTTP 后端、三类 `CacheStrategy`、Compaction 状态机、`PrefixGroup`、物理会话所有权与隔离环境 | [模型后端](architecture/backends.md) |
 | [storage/src/](../../storage/src) | SQLite 持久化引擎、分支链读取、乐观并发提交、前台会话锁与非事实表 | [持久化与分支边界](architecture/persistence.md) |
 | [storage-migrate/](../../storage-migrate/README.md) | 离线显式数据库与业务文档升级工具 | [迁移工具说明](../../storage-migrate/README.md) |
 | [tools/](../../tools/README.md) | 离线探测、A/B 回放、`db_audit` 与 `evidence` 校验工具 | [工具说明](../../tools/README.md) |
@@ -130,7 +130,7 @@ flowchart TD
 | 你要做什么 | 应改动的位置 | 必做的同步事项 |
 | --- | --- | --- |
 | **新增一项业务能力 / 规划子阶段** | 对应 `src/components/<owner>/` + `src/orchestrator/` + `src/config/` | 在跟踪 TOML 补齐显式配置与独立 prompt；接入 `AttemptTrace` / `TurnProgress` / `:debug config` / `:debug` 视图；若改动模型视野，更新 [tests/projection_matrix.rs](../../tests/projection_matrix.rs) |
-| **新增或调整审校项（Audit）** | [review.toml](../../review.toml) + [runtime.toml](../../runtime.toml) + `prompts/review/`（如需新任务语义再改 `components/review/`） | 确认全局恰好存在一项 `continuity` 审校；核对 `world` 可见性与 `ephemeral_base_scope` 缓存分组 |
+| **新增或调整审校项（Audit）** | [review.toml](../../review.toml) + [runtime.toml](../../runtime.toml) + `prompts/review/`（如需新任务语义再改 `components/review/`） | 确认全局恰好存在一项 `continuity` 审校；核对 `world` 可见性、`history` 策略与 `prefix_scope` 前缀分组（同共享组须保持一致的 `history` 策略） |
 | **修改持久化文档格式或 SQL 布局** | 组件持久化边界 / `storage-schema/` + [storage-migrate/](../../storage-migrate/README.md) | 递增对应版本号；主程序严格拒绝旧格式；在 `storage-migrate` 新增步进式迁移（如 `migrate_vN_to_vM`）及回归测试 |
 | **新增或改动模型后端** | `inference/src/backends/` + `src/config/backends.rs` + `src/config/client.rs` + `src/cli/backend.rs` | 在 `runtime.toml` 显式声明 backend 段；CLI 后端须接入统一受管环境、进程树隔离、`backend inspect/auth` 与 `version.rs` 版本探测；不引入任何业务分支判断 |
 | **修改内置 Nekopara 人物指南/目录** | `prompts/` + [docs/reference/characterization-evidence.json](../reference/characterization-evidence.json) | 遵循[人物指南、事实与来源](authoring/characters.md)，运行 `cargo run -p nekos-tools --bin evidence -- check` |
@@ -145,7 +145,7 @@ flowchart TD
   - [tests/repo_hygiene.rs](../../tests/repo_hygiene.rs)：校验跟踪配置与场景文件加载、维护文档相对链接有效性（禁止链接 `worklog/`）、用户文档与发布 README 的发布包自包含白名单、证据库对齐及 JSON 候选目录（`drama-characterizations.json` / `relationship-groups.json`）的规范 ID 卫生。
   - [test-fakes/](../../test-fakes)：离线假 CLI 对端（`FakeCliFixture`），用于确定性测试并发、取消、隔离与协议错误。
 - **离线诊断工具**：
-  - `cargo run -p nekos-tools --bin db_audit -- --db <path> --turn-inputs`：只读审计真实存档的缓存命中、输入膨胀、字段视野与 CLI 版本漂移。
+  - `cargo run -p nekos-tools --bin db_audit -- --db <path> --turn-inputs`：只读审计真实存档的缓存策略与压缩分布、缓存命中、估算漂移、输入膨胀、字段视野与 CLI 版本漂移。
   - `cargo run -p nekos-tools --bin evidence -- check`：校验人物指南证据库与原作摘录一致性。
 
 下一步：改动前务必核对[核心不变量总表](invariants.md)与[开发规则与设计变更](development.md)。

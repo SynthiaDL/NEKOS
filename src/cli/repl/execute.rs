@@ -97,7 +97,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     }
 
     pub fn current_session_id(&self) -> Option<&str> {
-        self.foreground.as_ref().map(|owner| owner.session_id())
+        self.foreground.as_ref().map(ForegroundSession::session_id)
     }
 
     async fn select_session(

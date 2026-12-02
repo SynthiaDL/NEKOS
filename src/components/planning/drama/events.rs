@@ -1,4 +1,5 @@
 //! Provisional setups, hooks, comedy beats, environment beats, and character wishes.
+use crate::components::context::HistoryPolicy;
 use crate::components::error::Error;
 use crate::components::error::Result;
 use crate::components::planning::drama::pick;
@@ -14,7 +15,7 @@ fn invalid(s: &str) -> Error {
 #[serde(deny_unknown_fields)]
 pub struct CreativeTaskConfig {
     pub candidate_count: usize,
-    pub history_window: usize,
+    pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
 }
@@ -23,7 +24,7 @@ pub struct CreativeTaskConfig {
 pub struct SetupsConfig {
     pub candidate_count: usize,
     pub max_active_hooks: usize,
-    pub history_window: usize,
+    pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
 }
@@ -35,8 +36,10 @@ impl SetupsConfig {
         if self.max_active_hooks == 0 || self.max_active_hooks > 200 {
             return Err(invalid("setups.max_active_hooks must be in 1..=200"));
         }
-        if self.history_window == 0 || self.history_window > 1000 {
-            return Err(invalid("setups.history_window must be in 1..=1000"));
+        if !self.history.is_valid() {
+            return Err(invalid(
+                "setups.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
+            ));
         }
         if self.timeout_seconds == 0 {
             return Err(invalid("setups.timeout_seconds must be >= 1"));
@@ -51,7 +54,7 @@ impl SetupsConfig {
 #[serde(deny_unknown_fields)]
 pub struct PayoffConfig {
     pub candidate_count: usize,
-    pub history_window: usize,
+    pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub empty_backoff_turns: usize,
     pub ordinary_priority_pressure: f64,
@@ -62,8 +65,10 @@ impl PayoffConfig {
         if self.candidate_count == 0 || self.candidate_count > 20 {
             return Err(invalid("payoff.candidate_count must be in 1..=20"));
         }
-        if self.history_window == 0 || self.history_window > 1000 {
-            return Err(invalid("payoff.history_window must be in 1..=1000"));
+        if !self.history.is_valid() {
+            return Err(invalid(
+                "payoff.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
+            ));
         }
         if self.timeout_seconds == 0 {
             return Err(invalid("payoff.timeout_seconds must be >= 1"));
@@ -82,7 +87,7 @@ impl PayoffConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ComedyStepConfig {
-    pub history_window: usize,
+    pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
 }
@@ -108,7 +113,7 @@ pub struct ReactiveComedyConfig {
     pub enabled: bool,
     pub probability: f64,
     pub candidate_count: usize,
-    pub history_window: usize,
+    pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
 }
@@ -122,6 +127,11 @@ impl ReactiveComedyConfig {
         if self.candidate_count == 0 {
             return Err(invalid("reactive_comedy.candidate_count must be >= 1"));
         }
+        if !self.history.is_valid() {
+            return Err(invalid(
+                "reactive_comedy.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
+            ));
+        }
         if self.timeout_seconds == 0 {
             return Err(invalid("reactive_comedy.timeout_seconds must be >= 1"));
         }
@@ -134,7 +144,7 @@ pub struct ComedyEscalationConfig {
     pub enabled: bool,
     pub soft_beats: usize,
     pub hard_max_beats: usize,
-    pub history_window: usize,
+    pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
 }
@@ -146,6 +156,11 @@ impl ComedyEscalationConfig {
         if self.hard_max_beats < self.soft_beats {
             return Err(invalid(
                 "comedy_escalation.hard_max_beats must be >= soft_beats",
+            ));
+        }
+        if !self.history.is_valid() {
+            return Err(invalid(
+                "comedy_escalation.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
             ));
         }
         if self.timeout_seconds == 0 {
@@ -167,7 +182,7 @@ pub struct EnvironmentConfig {
     pub cooldown_turns: usize,
     pub dedup_window: usize,
     pub candidate_count: usize,
-    pub history_window: usize,
+    pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
 }
@@ -208,6 +223,11 @@ impl EnvironmentConfig {
         if self.candidate_count == 0 {
             return Err(invalid("environment.candidate_count must be >= 1"));
         }
+        if !self.history.is_valid() {
+            return Err(invalid(
+                "environment.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
+            ));
+        }
         if self.timeout_seconds == 0 {
             return Err(invalid("environment.timeout_seconds must be >= 1"));
         }
@@ -232,7 +252,7 @@ pub struct WishConfig {
     pub minute_cap: f64,
     pub minutes_per_pressure: f64,
     pub probability_divisor: f64,
-    pub history_window: usize,
+    pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
     pub partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
@@ -270,8 +290,10 @@ impl WishConfig {
         if !self.probability_divisor.is_finite() || self.probability_divisor <= 0.0 {
             return Err(invalid("wish.probability_divisor must be finite and > 0.0"));
         }
-        if self.history_window == 0 || self.history_window > 1000 {
-            return Err(invalid("wish.history_window must be in 1..=1000"));
+        if !self.history.is_valid() {
+            return Err(invalid(
+                "wish.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
+            ));
         }
         if self.timeout_seconds == 0 {
             return Err(invalid("wish.timeout_seconds must be >= 1"));

@@ -1,6 +1,6 @@
 use nekos_inference::{
-    Backend, BackendFuture, BackendResponse, Delivery, Error, InferenceClient, LogicalContext,
-    SessionEvents,
+    Backend, BackendFuture, BackendResponse, CacheStrategy, Error, HistoryEntry,
+    ImplicitPrefixTransport, InferenceClient, LogicalContext,
     types::{
         CallOptions, Invocation, ModelMetrics, ModelOutput, OptionsChecked, StructuredClient,
         StructuredRequest,
@@ -16,46 +16,13 @@ struct ChangingBackend {
     calls: AtomicUsize,
     invalidations: AtomicUsize,
 }
-impl Backend for ChangingBackend {
-    fn name(&self) -> &'static str {
-        "epoch-fixture"
-    }
-    fn model(&self) -> &'static str {
-        "fixture"
-    }
-    fn identity(&self) -> String {
-        "epoch-fixture-v1".into()
-    }
-    fn policy(&self) -> nekos_inference::SessionPolicy {
-        nekos_inference::SessionPolicy::new(
-            false,
-            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
-            None,
-        )
-    }
-    fn supports_sessions(&self) -> bool {
-        false
-    }
-    fn check_configuration(&self) -> nekos_inference::Result<()> {
-        if self.valid.load(Ordering::SeqCst) {
-            Ok(())
-        } else {
-            Err(Error::InvalidConfiguration("authentication changed".into()))
-        }
-    }
-    fn invalidate_configuration(&self) -> BackendFuture<'_, ()> {
-        Box::pin(async {
-            self.invalidations.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-    }
-    fn generate<'a>(
+impl ImplicitPrefixTransport for ChangingBackend {
+    fn generate_with_prefix<'a>(
         &'a self,
         _request: &'a Invocation<OptionsChecked>,
         _context: &'a LogicalContext,
-        _handle: Option<&'a str>,
-        _events: &'a mut dyn SessionEvents,
-        _delivery: &'a Delivery<'a>,
+        _active_entries: &'a [HistoryEntry],
+        _prompt_cache_key: Option<&'a str>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async {
             self.calls.fetch_add(1, Ordering::SeqCst);
@@ -72,6 +39,38 @@ impl Backend for ChangingBackend {
                     context: (),
                 },
             })
+        })
+    }
+}
+impl Backend for ChangingBackend {
+    fn cache_strategy(&self) -> CacheStrategy<'_> {
+        CacheStrategy::ImplicitCrossSession(self)
+    }
+    fn name(&self) -> &'static str {
+        "epoch-fixture"
+    }
+    fn model(&self) -> &'static str {
+        "fixture"
+    }
+    fn identity(&self) -> String {
+        "epoch-fixture-v1".into()
+    }
+    fn policy(&self) -> nekos_inference::SessionPolicy {
+        nekos_inference::SessionPolicy::new(
+            nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
+        )
+    }
+    fn check_configuration(&self) -> nekos_inference::Result<()> {
+        if self.valid.load(Ordering::SeqCst) {
+            Ok(())
+        } else {
+            Err(Error::InvalidConfiguration("authentication changed".into()))
+        }
+    }
+    fn invalidate_configuration(&self) -> BackendFuture<'_, ()> {
+        Box::pin(async {
+            self.invalidations.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         })
     }
 }

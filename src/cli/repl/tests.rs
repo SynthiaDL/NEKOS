@@ -769,13 +769,14 @@ async fn debug_config_and_lanes_return_structured_data() {
         backend_identity: "backend".into(),
         handle: Some("handle".into()),
         state: ConversationState::Clean,
+        anchor_entry_id: None,
+        synced_entry_ids: vec![],
         history_count: 0,
         history_digest: String::new(),
         calls: 1,
-        seed_chars: 0,
-        cold_input_tokens: 0,
+        compaction_generation: 0,
         last_input_tokens: None,
-        growth_tokens: 0,
+        last_used_at: None,
         authority: Authority {
             session_id: session_id.clone(),
             lane: "writer".into(),
@@ -1238,10 +1239,24 @@ fn debug_state_and_config_and_planning_render_details() {
     let state_str = String::from_utf8(state_out).unwrap();
     assert!(state_str.contains("revision=42"), "{state_str}");
 
-    // 2. render_config includes repetition_binding
+    // 2. render_config includes backend cache strategies, history policies, prefix scopes, and windows
+    use nekos::components::context::HistoryPolicy;
+    use nekos::orchestrator::{
+        DebugBackendCacheStrategy, DebugExpressionTaskBinding, DebugPlanningWindowsConfig,
+    };
     let mut config_out = Vec::new();
     let config = DebugConfigInfo {
         backend_environments: vec!["test：直连；内置根证书".into()],
+        backend_cache_strategies: vec![
+            DebugBackendCacheStrategy {
+                backend: "antigravity".into(),
+                cache_strategy: nekos_contracts::backend::CacheStrategyKind::SingleSessionOnly,
+            },
+            DebugBackendCacheStrategy {
+                backend: "codex-app-server".into(),
+                cache_strategy: nekos_contracts::backend::CacheStrategyKind::ExplicitCrossSession,
+            },
+        ],
         context_limits: vec![nekos::orchestrator::DebugContextLimit {
             backend: "backend_w".into(),
             model: "model_w".into(),
@@ -1257,22 +1272,29 @@ fn debug_state_and_config_and_planning_render_details() {
             backend: "backend_w".into(),
             model: "model_w".into(),
         },
+        writer_history: HistoryPolicy::Full,
         revision_writer_binding: DebugModelBinding {
             backend: "backend_rw".into(),
             model: "model_rw".into(),
         },
+        revision_writer_history: HistoryPolicy::Full,
         verification_binding: DebugModelBinding {
             backend: "backend_v".into(),
             model: "model_v".into(),
         },
+        verification_history: HistoryPolicy::Full,
+        verification_prefix_scope: "review_full".into(),
         revision_continuity_binding: DebugModelBinding {
             backend: "backend_c".into(),
             model: "model_c".into(),
         },
+        revision_continuity_history: HistoryPolicy::Full,
+        revision_continuity_prefix_scope: "review_full".into(),
         audit_bindings: vec![DebugAuditBinding {
             id: "continuity".into(),
             world: nekos::components::review::config::AuditWorldMode::Review,
-            ephemeral_base_scope: "review_full".into(),
+            history: HistoryPolicy::Full,
+            prefix_scope: "review_full".into(),
             binding: DebugModelBinding {
                 backend: "audit_backend".into(),
                 model: "audit_model".into(),
@@ -1280,15 +1302,26 @@ fn debug_state_and_config_and_planning_render_details() {
         }],
         repetition: DebugRepetitionConfig {
             enabled: true,
-            replay_window: 5,
+            history: HistoryPolicy::Compact {
+                compaction_limit: 55_000,
+                retain_turns: 16,
+            },
+            recent_window: 8,
+            focus_window: 4,
+            replay_window: 16,
         },
         repetition_binding: Some(DebugModelBinding {
             backend: "rep_backend".into(),
             model: "rep_model".into(),
         }),
-        expression_tasks: vec![DebugTaskBinding {
+        expression_tasks: vec![DebugExpressionTaskBinding {
             id: "expression".into(),
             enabled: true,
+            history: HistoryPolicy::Compact {
+                compaction_limit: 55_000,
+                retain_turns: 5,
+            },
+            recent_turns: 5,
             binding: DebugModelBinding {
                 backend: "expression_backend".into(),
                 model: "expression_model".into(),
@@ -1296,12 +1329,18 @@ fn debug_state_and_config_and_planning_render_details() {
         }],
         planner_enabled: true,
         background_context: Some(nekos::orchestrator::DebugBackgroundContextConfig {
-            history_window: nekos::components::context::HistorySelection::Full,
-            ephemeral_base_scope: "background_full".into(),
+            history: HistoryPolicy::Full,
+            prefix_scope: "background_full".into(),
+        }),
+        planning_windows: Some(DebugPlanningWindowsConfig {
+            persona_metric_window: 8,
+            relationships_opportunity_window: 8,
+            characterizations_metric_window: 8,
         }),
         planning_tasks: vec![DebugTaskBinding {
             id: "background".into(),
             enabled: false,
+            history: Some(HistoryPolicy::Full),
             binding: DebugModelBinding {
                 backend: "planning_backend".into(),
                 model: "planning_model".into(),
@@ -1336,14 +1375,20 @@ fn debug_state_and_config_and_planning_render_details() {
         setups: Some(nekos::orchestrator::DebugSetupsConfig {
             candidate_count: 5,
             max_active_hooks: 30,
-            history_window: 8,
+            history: HistoryPolicy::Compact {
+                compaction_limit: 65_000,
+                retain_turns: 8,
+            },
         }),
         payoff: Some(nekos::orchestrator::DebugPayoffConfig {
             candidate_count: 5,
             empty_backoff_turns: 3,
             ordinary_priority_pressure: 6.0,
         }),
-        reactive_gate_window: Some(4),
+        reactive_gate_history: Some(HistoryPolicy::Compact {
+            compaction_limit: 55_000,
+            retain_turns: 4,
+        }),
         environment: Some(nekos::orchestrator::DebugEnvironmentConfig {
             enabled: true,
             entry_probability: 0.5,
@@ -1356,7 +1401,10 @@ fn debug_state_and_config_and_planning_render_details() {
             dedup_window: 8,
             candidate_count: 4,
         }),
-        environment_gate_window: Some(8),
+        environment_gate_history: Some(HistoryPolicy::Compact {
+            compaction_limit: 55_000,
+            retain_turns: 8,
+        }),
         wish: Some(nekos::orchestrator::DebugWishConfig {
             enabled: true,
             target_pool_size: 2,
@@ -1380,11 +1428,14 @@ fn debug_state_and_config_and_planning_render_details() {
                     allow_solo: true,
                 },
         }),
-        wish_gate_window: Some(6),
+        wish_gate_history: Some(HistoryPolicy::Compact {
+            compaction_limit: 55_000,
+            retain_turns: 6,
+        }),
         options: nekos::orchestrator::DebugOptionsConfig {
             enabled: true,
             option_count: 3,
-            history_window: nekos::components::context::HistorySelection::Full,
+            history: HistoryPolicy::Full,
             thinking_enabled: true,
             protocol_repair_attempts: 1,
             binding: Some(DebugModelBinding {
@@ -1396,18 +1447,24 @@ fn debug_state_and_config_and_planning_render_details() {
     render_config(&mut config_out, &config).unwrap();
     let config_str = String::from_utf8(config_out).unwrap();
     for expected in [
+        "后端缓存策略:",
+        "  - antigravity: single_session_only",
+        "  - codex-app-server: explicit_cross_session",
         "模型上下文策略:",
         "backend_w:model_w: 上限 512000 tokens（告警 80.0% / 409600，错误 90.0% / 460800）",
         "对象采样: core_partner_bias，每个核心对象占命名权重=0.25，包含当前玩家=true",
         "采样搭档: 甲↔乙",
-        "正文初稿模型: backend_w:model_w",
-        "正文返修模型: backend_rw:model_rw",
-        "终验模型: backend_v:model_v",
-        "连续性检查模型: backend_c:model_c",
-        "重复检查: 启用=true, 回放窗口=5, 绑定=rep_backend:rep_model",
-        "  - continuity (world=review, base=review_full): audit_backend:audit_model",
-        "  - expression (启用=true): expression_backend:expression_model",
-        "  - background (启用=false): planning_backend:planning_model",
+        "正文初稿模型: backend_w:model_w (history=full)",
+        "正文返修模型: backend_rw:model_rw (history=full)",
+        "终验模型: backend_v:model_v (history=full, prefix_scope=review_full)",
+        "连续性检查模型: backend_c:model_c (history=full, prefix_scope=review_full)",
+        "重复检查: 启用=true, history=compact(limit=55000, retain=16), recent_window=8, focus_window=4, replay_window=16, 绑定=rep_backend:rep_model",
+        "  - continuity (world=review, history=full, prefix_scope=review_full): audit_backend:audit_model",
+        "  - expression (启用=true, history=compact(limit=55000, retain=5), recent_turns=5): expression_backend:expression_model",
+        "背景更新上下文: history=full, prefix_scope=background_full",
+        "规划逻辑窗口: persona.metric_window=8, relationships.opportunity_window=8, characterizations.metric_window=8",
+        "  - background (启用=false, history=full): planning_backend:planning_model",
+        "伏笔设定: 候选数=5, 活跃上限=30, history=compact(limit=65000, retain=8)",
     ] {
         assert!(
             config_str.contains(expected),
@@ -1420,7 +1477,7 @@ fn debug_state_and_config_and_planning_render_details() {
         "{config_str}"
     );
     assert!(
-        config_str.contains("建议选项: 启用=true, 数量=3, 历史窗口=full, thinking=true, 纠错预算=1, 绑定=opt_backend:opt_model"),
+        config_str.contains("建议选项: 启用=true, 数量=3, history=full, thinking=true, 纠错预算=1, 绑定=opt_backend:opt_model"),
         "{config_str}"
     );
     assert!(
@@ -1431,13 +1488,13 @@ fn debug_state_and_config_and_planning_render_details() {
     );
     assert!(
         config_str.contains(
-            "环境多样性: 启用=true, 入场概率=0.5, 罕见概率=0.2, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 冷却轮数=2, 去重窗口=8, 候选数=4, 门控窗口=8"
+            "环境多样性: 启用=true, 入场概率=0.5, 罕见概率=0.2, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 冷却轮数=2, 去重窗口=8, 候选数=4, 门控历史=compact(limit=55000, retain=8)"
         ),
         "{config_str}"
     );
     assert!(
         config_str.contains(
-            "人物愿望: 启用=true, 目标池=2, 休眠上限=4, 最大留存=16, 未采纳上限=2, 生成冷却=2, 浮现冷却=2, 去重窗口=8, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 具备愿望资格侧面=18/41, 门控窗口=6"
+            "人物愿望: 启用=true, 目标池=2, 休眠上限=4, 最大留存=16, 未采纳上限=2, 生成冷却=2, 浮现冷却=2, 去重窗口=8, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 具备愿望资格侧面=18/41, 门控历史=compact(limit=55000, retain=6)"
         ),
         "{config_str}"
     );
@@ -1661,7 +1718,9 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             cli_version: Some("1.5.12".into()),
             instructions_bytes: Some(256),
             session_reused: Some(false),
-            ephemeral_base_key: None,
+            cache_strategy: None,
+            prefix_cache_key: None,
+            compacted: None,
             physical_input_tokens: Some(120_000),
             context_window: Some(512_000),
         },
@@ -1680,7 +1739,9 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             cli_version: Some("1.5.12".into()),
             instructions_bytes: Some(512),
             session_reused: Some(true),
-            ephemeral_base_key: None,
+            cache_strategy: None,
+            prefix_cache_key: None,
+            compacted: None,
             physical_input_tokens: None,
             context_window: None,
         },
@@ -1694,7 +1755,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             }).to_string(),
             usage: Usage::ZERO, duration_ms: 0, request_attempts: 0, retry_wait_ms: 0,
             cli_version: None, instructions_bytes: None, session_reused: None,
-            ephemeral_base_key: None,
+            cache_strategy: None, prefix_cache_key: None, compacted: None,
             physical_input_tokens: None, context_window: None,
         },
     ];
@@ -2032,13 +2093,14 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
         backend_identity: "id".into(),
         handle: Some("thread-1".into()),
         state: ConversationState::Clean,
+        anchor_entry_id: Some("turn-1".into()),
+        synced_entry_ids: vec!["turn-1".into()],
         history_count: 10,
         history_digest: "d".into(),
         calls: 2,
-        seed_chars: 1000,
-        cold_input_tokens: 300_000,
+        compaction_generation: 1,
         last_input_tokens: Some(360_000),
-        growth_tokens: 60_000,
+        last_used_at: Some(time::OffsetDateTime::now_utc().unix_timestamp() - 125),
     };
     let mut context_windows = BTreeMap::new();
     context_windows.insert(("codex-app-server".into(), "gpt-6.1-sol".into()), 450_000);
@@ -2068,8 +2130,11 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
         lanes_str.contains("last_input_tokens=360000/450000 (80.0%)"),
         "{lanes_str}"
     );
+    assert!(lanes_str.contains("compaction_gen=1"), "{lanes_str}");
+    assert!(lanes_str.contains("synced_turns=1"), "{lanes_str}");
+    assert!(lanes_str.contains("idle=2m"), "{lanes_str}");
 
-    // 4. :debug attempt renders context occupancy and diagnostic stage labels.
+    // 4. :debug attempt renders context occupancy, cache strategy, prefix key, and compaction.
     let attempt = CheckedGenerationAttempt::running(
         "att-ctx".into(),
         "sess-1".into(),
@@ -2093,7 +2158,9 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
             cli_version: None,
             instructions_bytes: None,
             session_reused: Some(true),
-            ephemeral_base_key: Some("base-key".into()),
+            cache_strategy: Some(nekos_contracts::backend::CacheStrategyKind::ExplicitCrossSession),
+            prefix_cache_key: Some("base-key".into()),
+            compacted: Some(true),
             physical_input_tokens: Some(380_000),
             context_window: Some(450_000),
         },
@@ -2112,7 +2179,9 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
             cli_version: None,
             instructions_bytes: None,
             session_reused: None,
-            ephemeral_base_key: None,
+            cache_strategy: None,
+            prefix_cache_key: None,
+            compacted: None,
             physical_input_tokens: None,
             context_window: None,
         },
@@ -2131,7 +2200,9 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
             cli_version: None,
             instructions_bytes: None,
             session_reused: None,
-            ephemeral_base_key: None,
+            cache_strategy: None,
+            prefix_cache_key: None,
+            compacted: None,
             physical_input_tokens: None,
             context_window: None,
         },
@@ -2143,7 +2214,12 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
         attempt_str.contains("上下文占用=380000/450000 (84.4%)"),
         "{attempt_str}"
     );
-    assert!(attempt_str.contains("共享基线键=base-key"), "{attempt_str}");
+    assert!(
+        attempt_str.contains("缓存策略=explicit_cross_session"),
+        "{attempt_str}"
+    );
+    assert!(attempt_str.contains("前缀缓存键=base-key"), "{attempt_str}");
+    assert!(attempt_str.contains("触发压缩=是"), "{attempt_str}");
     assert!(attempt_str.contains("[模型上下文告警]"), "{attempt_str}");
     assert!(
         attempt_str.contains("[模型上下文超限拦截]"),

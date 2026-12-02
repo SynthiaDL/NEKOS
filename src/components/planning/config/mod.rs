@@ -1,7 +1,10 @@
 //! Runtime settings owned by planning capabilities.
 pub mod file;
+pub use file::PLANNING_CONFIG_VERSION;
 use super::PlanningTask;
-use crate::components::context::{EphemeralBaseScope, HistorySelection, StoryContext, TurnContext};
+use crate::components::context::{
+    HistoryPolicy, PrefixScope, SnapshotIsolation, StoryContext, TurnContext,
+};
 use nekos_contracts::state::Unchecked;
 use nekos_inference::LogicalContext;
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
@@ -10,8 +13,21 @@ pub type PlanningInstructions = BTreeMap<PlanningTask, String>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackgroundContextConfig {
-    pub history_window: HistorySelection,
-    pub ephemeral_base_scope: EphemeralBaseScope,
+    pub history: HistoryPolicy,
+    pub prefix_scope: PrefixScope,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannerHistoryConfig {
+    pub persona: HistoryPolicy,
+    pub relationships: HistoryPolicy,
+    pub characterizations: HistoryPolicy,
+    pub interaction: HistoryPolicy,
+    pub events: HistoryPolicy,
+    pub reactive_gate: HistoryPolicy,
+    pub environment_gate: HistoryPolicy,
+    pub wish_gate: HistoryPolicy,
+    pub input_constraints: HistoryPolicy,
 }
 
 #[derive(Debug, Clone)]
@@ -19,7 +35,10 @@ pub struct PlanningConfigData {
     pub instructions: PlanningInstructions,
     pub characters: Vec<String>,
     pub background: BackgroundContextConfig,
-    pub input_windows: BTreeMap<PlanningTask, usize>,
+    pub histories: PlannerHistoryConfig,
+    pub persona_metric_window: usize,
+    pub relationships_opportunity_window: usize,
+    pub characterizations_metric_window: usize,
     pub relationships: super::relationship::Config,
 }
 
@@ -105,7 +124,6 @@ impl PlanningConfig {
     }
 
     fn validate(&self) -> crate::config::Result<()> {
-        use strum::VariantArray;
         if !crate::components::has_unique_trimmed_names(&self.data.characters) {
             return Err(crate::config::Error::InvalidConfiguration(
                 "planner.characters requires unique nonempty names".into(),
@@ -123,22 +141,76 @@ impl PlanningConfig {
                     .into(),
             ));
         }
-        if !self.data.background.history_window.is_valid() {
-            return Err(crate::config::Error::InvalidConfiguration(
-                "planner.background.history_window must be \"full\" or in 1..=1000".into(),
-            ));
+        if let PrefixScope::Shared(scope) = &self.data.background.prefix_scope {
+            let trimmed = scope.trim();
+            if trimmed.is_empty() || trimmed != scope || scope == "none" {
+                return Err(crate::config::Error::InvalidConfiguration(
+                    "planner.background.prefix_scope must be \"none\" or a non-empty trimmed scope name"
+                        .into(),
+                ));
+            }
         }
-        for task in PlanningTask::VARIANTS
-            .iter()
-            .copied()
-            .filter(|t| t.uses_input_window())
-        {
-            if self.data.input_windows.get(&task).is_none_or(|w| *w > 1000) {
+        for (field, policy) in [
+            ("planner.background.history", self.data.background.history),
+            ("planner.persona.history", self.data.histories.persona),
+            (
+                "planner.relationships.history",
+                self.data.histories.relationships,
+            ),
+            (
+                "planner.characterizations.history",
+                self.data.histories.characterizations,
+            ),
+            (
+                "planner.interaction.history",
+                self.data.histories.interaction,
+            ),
+            ("planner.events.history", self.data.histories.events),
+            (
+                "planner.reactive_gate.history",
+                self.data.histories.reactive_gate,
+            ),
+            (
+                "planner.environment_gate.history",
+                self.data.histories.environment_gate,
+            ),
+            ("planner.wish_gate.history", self.data.histories.wish_gate),
+            (
+                "planner.input_constraints.history",
+                self.data.histories.input_constraints,
+            ),
+        ] {
+            if !policy.is_valid() {
                 return Err(crate::config::Error::InvalidConfiguration(format!(
-                    "missing or invalid planner.input_windows.{}",
-                    task.configuration_key()
+                    "{field} must be \"full\" or {{ compaction_limit >= 1024, retain_turns in 1..=1000 }}"
                 )));
             }
+        }
+        for (field, window, policy) in [
+            (
+                "planner.persona.metric_window",
+                self.data.persona_metric_window,
+                self.data.histories.persona,
+            ),
+            (
+                "planner.relationships.opportunity_window",
+                self.data.relationships_opportunity_window,
+                self.data.histories.relationships,
+            ),
+            (
+                "planner.characterizations.metric_window",
+                self.data.characterizations_metric_window,
+                self.data.histories.characterizations,
+            ),
+        ] {
+            if window == 0 || window > 1000 {
+                return Err(crate::config::Error::InvalidConfiguration(format!(
+                    "{field} must be in 1..=1000"
+                )));
+            }
+            policy
+                .check_against_logical_window(window, field)
+                .map_err(crate::config::Error::InvalidConfiguration)?;
         }
         Ok(())
     }
@@ -258,13 +330,78 @@ impl PlanningConfig<ConfigChecked> {
         planning_enabled(Some(self), self.state.drama.as_ref(), task)
     }
 
-    /// Build the ephemeral-base prewarm target for `background_update` when configured with a scope.
+    pub fn task_history(&self, task: PlanningTask) -> Option<HistoryPolicy> {
+        match task {
+            PlanningTask::Background => Some(self.data.background.history),
+            PlanningTask::Persona => Some(self.data.histories.persona),
+            PlanningTask::Interaction => Some(self.data.histories.interaction),
+            PlanningTask::Events => Some(self.data.histories.events),
+            PlanningTask::Characterizations => Some(self.data.histories.characterizations),
+            PlanningTask::Relationships => Some(self.data.histories.relationships),
+            PlanningTask::ReactiveGate => Some(self.data.histories.reactive_gate),
+            PlanningTask::EnvironmentGate => Some(self.data.histories.environment_gate),
+            PlanningTask::WishGate => Some(self.data.histories.wish_gate),
+            PlanningTask::InputConstraints => Some(self.data.histories.input_constraints),
+            PlanningTask::Coupling => self
+                .drama()
+                .map(|drama| drama.intervention().activity_coupling.history),
+            PlanningTask::Setups => self.drama().map(|drama| drama.event_designer().setups.history),
+            PlanningTask::Comedy => self.drama().map(|drama| drama.event_designer().comedy.history),
+            PlanningTask::Payoff => self.drama().map(|drama| drama.event_designer().payoff.history),
+            PlanningTask::ComedyReview => self
+                .drama()
+                .map(|drama| drama.event_designer().comedy_review.history),
+            PlanningTask::ComedyRevision => self
+                .drama()
+                .map(|drama| drama.event_designer().comedy_revision.history),
+            PlanningTask::ReactiveComedy => self
+                .drama()
+                .map(|drama| drama.event_designer().reactive_comedy.history),
+            PlanningTask::ComedyEscalation => self
+                .drama()
+                .map(|drama| drama.event_designer().comedy_escalation.history),
+            PlanningTask::EnvironmentDesign => self
+                .drama()
+                .map(|drama| drama.event_designer().environment.history),
+            PlanningTask::WishGeneration => self
+                .drama()
+                .map(|drama| drama.event_designer().wish.history),
+        }
+    }
+
+    pub fn all_task_histories(&self) -> Vec<(PlanningTask, HistoryPolicy)> {
+        use strum::VariantArray;
+        PlanningTask::VARIANTS
+            .iter()
+            .copied()
+            .filter(|task| self.enabled(*task))
+            .filter_map(|task| self.task_history(task).map(|history| (task, history)))
+            .collect()
+    }
+
+    pub fn background_prefix_scope(&self) -> &PrefixScope {
+        &self.data.background.prefix_scope
+    }
+
+    pub fn persona_metric_window(&self) -> usize {
+        self.data.persona_metric_window
+    }
+
+    pub fn relationships_opportunity_window(&self) -> usize {
+        self.data.relationships_opportunity_window
+    }
+
+    pub fn characterizations_metric_window(&self) -> usize {
+        self.data.characterizations_metric_window
+    }
+
+    /// Build the shared-prefix prewarm target for `background_update` when configured with a shared scope.
     pub(crate) fn background_base_prewarm_target(
         &self,
         context: &StoryContext,
         request_id: &str,
     ) -> crate::Result<Option<(StructuredRequest, LogicalContext)>> {
-        let Some(scope) = self.data.background.ephemeral_base_scope.as_option() else {
+        let PrefixScope::Shared(_) = &self.data.background.prefix_scope else {
             return Ok(None);
         };
         let instructions = super::planner::requests::render_instructions_with_characters(
@@ -273,10 +410,12 @@ impl PlanningConfig<ConfigChecked> {
             &self.data.characters,
         )?;
         let turn = TurnContext::new(context, "", request_id, request_id);
-        let logical = turn.snapshot_with_base_scope(
+        let logical = turn.snapshot_with_prefix_scope(
             PlanningTask::Background.label(),
-            self.data.background.history_window,
-            scope,
+            self.data.background.history,
+            self.data.background.prefix_scope.clone(),
+            SnapshotIsolation::Strict,
+            None,
             CallInput::Text(String::new()),
         );
         let schema = serde_json::to_value(schemars::schema_for!(
@@ -366,10 +505,10 @@ mod tests {
             scene_context: "scene".into(),
             transcript: vec![],
         };
-        let (prewarm, _) = checked
+        let (prewarm, logical) = checked
             .background_base_prewarm_target(&context, "req-prewarm")
             .unwrap()
-            .expect("tracked planning.toml sets ephemeral_base_scope");
+            .expect("tracked planning.toml sets shared prefix_scope");
         let session = super::super::WorldPlanningSession::new(
             super::super::state::PlanningState::default(),
             &checked,
@@ -378,8 +517,63 @@ mod tests {
             "seed".into(),
         )
         .unwrap();
-        let task = session.background_task().unwrap();
+        let mut task = session.background_task().unwrap();
+        task.bind(session.context(), "req-prewarm", "req-prewarm")
+            .unwrap();
         assert_eq!(prewarm.instructions, task.request.instructions);
         assert_eq!(prewarm.schema, task.request.schema);
+        let task_logical = task.request.logical_context.as_ref().unwrap();
+        assert_eq!(logical.prefix_scope, task_logical.prefix_scope);
+        assert_eq!(logical.compaction, task_logical.compaction);
+        assert_eq!(logical.kind, task_logical.kind);
+    }
+
+    #[test]
+    fn checked_settings_validate_logical_windows_and_expose_task_histories() {
+        let (planning, drama) = loaded();
+        let checked = CheckedPlanningConfig::new(planning.clone(), drama.clone()).unwrap();
+        assert_eq!(
+            checked.background_prefix_scope(),
+            &PrefixScope::Shared("background_full".into())
+        );
+        assert_eq!(checked.persona_metric_window(), 8);
+        assert_eq!(checked.relationships_opportunity_window(), 8);
+        assert_eq!(checked.characterizations_metric_window(), 8);
+        let all = checked.all_task_histories();
+        assert!(all.iter().any(|(t, _)| *t == PlanningTask::Background));
+        assert!(all.iter().any(|(t, _)| *t == PlanningTask::Coupling));
+        assert!(all.iter().any(|(t, _)| *t == PlanningTask::WishGeneration));
+        assert!(!all.iter().any(|(t, _)| *t == PlanningTask::ComedyReview));
+        assert_eq!(
+            checked.task_history(PlanningTask::Coupling),
+            Some(HistoryPolicy::Compact {
+                compaction_limit: 12000,
+                retain_turns: 8
+            })
+        );
+
+        let mut bad_window = planning.clone();
+        bad_window.persona_metric_window = 0;
+        assert!(CheckedPlanningConfig::new(bad_window, drama.clone()).is_err());
+
+        let mut too_large = planning.clone();
+        too_large.relationships_opportunity_window = 1001;
+        assert!(CheckedPlanningConfig::new(too_large, drama.clone()).is_err());
+
+        let mut under_retained = planning.clone();
+        under_retained.histories.characterizations = HistoryPolicy::Compact {
+            compaction_limit: 65000,
+            retain_turns: 4,
+        };
+        under_retained.characterizations_metric_window = 8;
+        let err = CheckedPlanningConfig::new(under_retained, drama.clone()).unwrap_err();
+        assert!(err.to_string().contains("planner.characterizations.metric_window"));
+
+        let mut bad_policy = planning;
+        bad_policy.histories.events = HistoryPolicy::Compact {
+            compaction_limit: 512,
+            retain_turns: 4,
+        };
+        assert!(CheckedPlanningConfig::new(bad_policy, drama).is_err());
     }
 }

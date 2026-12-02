@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::context::TranscriptTurn;
+use crate::components::planning::PlanningTask;
 use crate::components::planning::characterization::Candidate;
 use crate::components::planning::config::{CheckedPlanningConfig, PlanningConfig};
 use crate::components::planning::relationship::{Config as RelationshipConfig, Group};
@@ -61,11 +62,15 @@ fn config() -> CheckedPlanningConfig {
         })
         .collect(),
     };
+    let compact = crate::components::context::HistoryPolicy::Compact {
+        compaction_limit: 65000,
+        retain_turns: 8,
+    };
     let config = PlanningConfig::from_data(crate::components::planning::config::PlanningConfigData {
         characters: vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()],
         background: crate::components::planning::config::BackgroundContextConfig {
-            history_window: crate::components::context::HistorySelection::Full,
-            ephemeral_base_scope: crate::components::context::EphemeralBaseScope::None,
+            history: crate::components::context::HistoryPolicy::Full,
+            prefix_scope: crate::components::context::PrefixScope::Private,
         },
         instructions: PlanningTask::VARIANTS
             .iter()
@@ -73,12 +78,20 @@ fn config() -> CheckedPlanningConfig {
             .filter(|task| task.uses_planner_instructions())
             .map(|task| (task, format!("fixture {}", task.configuration_key())))
             .collect(),
-        input_windows: PlanningTask::VARIANTS
-            .iter()
-            .copied()
-            .filter(|task| task.uses_input_window())
-            .map(|task| (task, 1))
-            .collect(),
+        histories: crate::components::planning::config::PlannerHistoryConfig {
+            persona: compact,
+            relationships: compact,
+            characterizations: compact,
+            interaction: compact,
+            events: compact,
+            reactive_gate: compact,
+            environment_gate: compact,
+            wish_gate: compact,
+            input_constraints: compact,
+        },
+        persona_metric_window: 1,
+        relationships_opportunity_window: 1,
+        characterizations_metric_window: 1,
         relationships,
     });
     CheckedPlanningConfig::new(config, None).unwrap()
@@ -180,10 +193,12 @@ fn background(planner: &WorldPlanningSession) -> Background<BackgroundChecked> {
 fn request_separates_recent_opportunity_from_realization_backlog() {
     let config = config();
     let planner = planner(&config, "session");
-    let tasks = planner.recognition_tasks().unwrap();
+    let mut tasks = planner.recognition_tasks().unwrap();
     assert_eq!(tasks.len(), 1, "relationships works without ordinary drama");
     assert_eq!(tasks[0].task, PlanningTask::Relationships);
     let input: serde_json::Value = serde_json::from_str(&tasks[0].request.input.text()).unwrap();
+    assert!(input.get("scene").is_none());
+    assert!(input.get("committed_turns").is_none());
     assert!(input.get("current_input").is_none());
     assert!(input.get("player_character").is_none());
     assert!(input.get("characters").is_none());
@@ -208,6 +223,10 @@ fn request_separates_recent_opportunity_from_realization_backlog() {
         input["drama"]["realization_turns"],
         serde_json::json!([2, 3])
     );
+    tasks[0].bind(planner.context(), "att", "req").unwrap();
+    let logical = tasks[0].request.logical_context.as_ref().unwrap();
+    assert_eq!(logical.required_from_entry_id.as_deref(), Some("turn-2"));
+    assert_eq!(logical.history.len(), 3);
     assert!(planner.prepare_relationships(result(&config)).is_ok());
 }
 
@@ -440,6 +459,10 @@ fn ordinary_config() -> CheckedPlanningConfig {
                 crate::components::planning::drama::CounterpartSelectionConfig::Uniform {},
             activity_coupling: ActivityCouplingConfig {
                 enabled: false,
+                history: crate::components::context::HistoryPolicy::Compact {
+                    compaction_limit: 22000,
+                    retain_turns: 8,
+                },
                 instructions: "fixture coupling".into(),
                 strong_coupling_allowed_facets: vec![],
             },
@@ -806,18 +829,23 @@ fn time_jump_discards_old_opportunity_but_settles_prose_then_resumes() {
 }
 
 fn fixture_creative_config() -> crate::components::planning::drama::events::CreativePlanningConfig {
+    use crate::components::context::HistoryPolicy;
     use crate::components::planning::drama::events::{
         ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
         EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig,
     };
+    let history = HistoryPolicy::Compact {
+        compaction_limit: 65000,
+        retain_turns: 8,
+    };
     let step = ComedyStepConfig {
-        history_window: 8,
+        history,
         timeout_seconds: 180,
         instructions: "fixture step instructions".into(),
     };
     let task = CreativeTaskConfig {
         candidate_count: 5,
-        history_window: 8,
+        history,
         timeout_seconds: 180,
         instructions: "fixture creative instructions".into(),
     };
@@ -831,13 +859,13 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
         setups: crate::components::planning::drama::events::SetupsConfig {
             candidate_count: 5,
             max_active_hooks: 30,
-            history_window: 8,
+            history,
             timeout_seconds: 180,
             instructions: "fixture setups instructions".into(),
         },
         payoff: PayoffConfig {
             candidate_count: 5,
-            history_window: 8,
+            history,
             timeout_seconds: 180,
             empty_backoff_turns: 3,
             ordinary_priority_pressure: 6.0,
@@ -849,7 +877,7 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             enabled: false,
             probability: 1.0,
             candidate_count: 3,
-            history_window: 8,
+            history,
             timeout_seconds: 180,
             instructions: "reactive fixture".into(),
         },
@@ -857,7 +885,7 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             enabled: false,
             soft_beats: 3,
             hard_max_beats: 5,
-            history_window: 8,
+            history,
             timeout_seconds: 180,
             instructions: "escalation fixture".into(),
         },
@@ -872,7 +900,7 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             cooldown_turns: 2,
             dedup_window: 8,
             candidate_count: 4,
-            history_window: 8,
+            history,
             timeout_seconds: 180,
             instructions: "environment fixture".into(),
         },
@@ -889,7 +917,7 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             minute_cap: 30.0,
             minutes_per_pressure: 10.0,
             probability_divisor: 16.0,
-            history_window: 8,
+            history,
             timeout_seconds: 180,
             instructions: "wish fixture".into(),
             partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig::Uniform {

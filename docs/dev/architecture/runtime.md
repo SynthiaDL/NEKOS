@@ -53,9 +53,9 @@ NEKOS 将业务演进集中在 workflow、业务组件与 CLI；模型调用（`
 
 一轮正式正文回合分为三个主阶段，并配合空闲期预热（完整流程图见[系统全貌导览](../overview.md#2-一轮回合的端到端生命周期)）：
 
-1. **交互空闲预热**：在 REPL 等待输入间隙，以独立 `AttemptKind::Prewarm` 提前执行不依赖 `current_input` 的纯后验识别任务（`Persona`、`Interaction`、`Events`、`Relationships`）、共享后端基线（审校项与 `Background`）/草稿会话预热，以及后台待机愿望蓄水与伏笔扫描（`Setups`）。
+1. **交互空闲预热**：在 REPL 等待输入间隙，以独立 `AttemptKind::Prewarm` 提前执行不依赖 `current_input` 的纯后验识别任务（`Persona`、`Interaction`、`Events`、`Relationships`）、共享显式前缀（通过 `PrefixGroup` 预热审校项与 `Background` 的 Codex 基线线程或 Gemini `cachedContents`）与草稿历史预热（Antigravity / Claude 会话或 Gemini 远端缓存），以及后台待机愿望蓄水与伏笔扫描（`Setups`）。
    - 唯一前台会话对象持有各路预热任务，正文、选项、换主控和切档通过该对象进入。正文接管边界和动态输入匹配的后验识别结果，以及同一边界已登记的伏笔扫描。匹配调用失败或交付通道异常关闭时，本轮失败，玩家可显式重试。识别、愿望与伏笔交付后，后台即可退出，前台根据提交、放弃或兼容分支移交的结果结算预热尝试。回放阶段用量为零，尝试用量只计一次。
-   - 规划可与 Writer 预热并行，到初稿调用时才等待已登记的历史预热及其清理。预热失败后初稿按需冷建。审校与 `Background` 按各自基线分别等待准备完成，再并发创建子线程。切档和退出时先取消旧任务并等待收尾。
+   - 规划可与 Writer 预热并行，到初稿调用时才等待已登记的历史预热及其清理。预热失败后初稿按需冷建。审校与 `Background` 按各自 `PrefixGroup` 分别等待共享前缀准备完成，再并发扇出。切档和退出时先取消旧任务并等待收尾。
    - 待机愿望蓄水暂存内存，只要其来源祖先仍在当前已提交历史链上且主控角色未变，就不会因玩家快速推进而被中止，而是等待后续兼容回合原子合入。REPL 切换会话时取消尚未完成的旧任务。已生成且与目标分支兼容的愿望移交给新会话，原预热尝试完成只读结算并释放源会话锁。伏笔扫描与世界识别并行。本轮完成 `Events` 核验后等待已接管的扫描，随后合入结果。没有匹配扫描时直接继续。扫描超时或失败时本轮报错，玩家可显式重试。取消回合会同时结束等待并结算预热尝试，已完成调用的诊断与用量保留。
 2. **世界规划（`plan_world`）**：并发运行识别、门控与输入约束；接受校验后在临时规划状态上原子推进并合入本轮接管的伏笔扫描结果，按需执行选角后人物特质、独立关系取向与主创作任务（喜剧 / payoff / 环境 / 愿望浮现）。
 3. **正文生成与审校（`TurnNarrativePipeline`）**：生成初稿 → 并发执行各项审校、单次重复修正与 ExpressionTasks → 若需返修则按预算修订，每次修订后并发执行终验与连续性检查（均须通过，由唯一连续性审校提供最终经过时间）。并发诊断按确定性顺序落盘，传播错误前先保留已完成并行任务的诊断。
@@ -76,15 +76,17 @@ NEKOS 将业务演进集中在 workflow、业务组件与 CLI；模型调用（`
 | 文件 | 归属内容 |
 | --- | --- |
 | [runtime.toml](../../../runtime.toml) | 启动路径、日志过滤、基础设施后端（`llm_backends.*`）、各功能独立模型绑定与 `[workflow]` 调度策略 |
-| [planning.toml](../../../planning.toml) | 规划指令、输入窗口、Drama 选角/活动/关系/创作策略 |
-| [writing.toml](../../../writing.toml) | 初稿与返修指令、回合提醒与写作策略 |
-| [review.toml](../../../review.toml) | 各项审校（含唯一 `continuity` 与 `world` 可见性）、终验、重复修正与 ExpressionTasks |
-| [options.toml](../../../options.toml) | 按需建议选项的开关、数量、窗口、纠错预算与指令 |
+| [planning.toml](../../../planning.toml) | 规划指令、历史压缩策略、Drama 选角/活动/关系/创作策略 |
+| [writing.toml](../../../writing.toml) | 初稿与返修的历史策略、指令、回合提醒与写作策略 |
+| [review.toml](../../../review.toml) | 各项审校（含唯一 `continuity`、`world` 可见性、历史策略与 `prefix_scope`）、终验、重复修正与 ExpressionTasks |
+| [options.toml](../../../options.toml) | 按需建议选项的开关、数量、历史策略、纠错预算与指令 |
 
 关键装配约束：
 
 1. **启动入口与零隐式覆盖**：CLI 仅接受 `--config` 或 `NEKOS_CONFIG`；不自动读取 `.env`（需外部显式导出，参照 [.env.example](../../../.env.example)）。相对路径统一相对于声明它的配置文件解析。
-2. **启动期快速失败**：配置文件解析、跨组件名册一致性、后端启用状态、各启用后端的模型上下文窗口与告警/错误比例（覆盖全部启用功能的模型）、模型选项合法性（各后端按标签严格 `deny_unknown_fields` 解码）与所有已启用客户端的 transport 准备，全部在**打开数据库之前**完成；已禁用功能或后端不准备客户端、不要求凭据，但仍校验业务配置文件与资源合法性。
-3. **凭据隔离**：HTTP 凭据通过各后端的 `api_key_env` 显式引用环境变量；真实凭据值绝不进入 Git、`:debug config` 或错误诊断，缺失时在需要该后端处报告具体变量名。
-4. **独立客户端与缓存身份**：每个功能拥有独立 `backend:model` 与选项绑定，互不继承；支持同一后端复用共享底层连接池/常驻进程而不耦合业务配置。内置客户端的 `cache_identity` 包含不含凭据的配置、环境、认证代际与网络指纹，确保切换模型、代理、profile 或可执行文件路径后旧会话与准备缓存自动失效。
-5. **后端环境与网络隔离**：启用的 CLI 后端须显式配置互不重叠的 `profile_dir`、`work_dir`（位于 Git/VCS 仓库外且祖先不含对应后端会无界扫描或隐式加载的配置标记）、`execution_path` 与 `allowed_exceptions`；启用的 HTTP 后端各自显式声明直连或代理（禁用环境代理与系统 CA 继承，统一使用内置根证书并校验主机名与证书链）。隔离边界与例外审批见[模型后端](backends.md)与[后端隔离决策](../decisions/backend-isolation-proposal.md)。
+2. **只增前缀、显式 `HistoryPolicy` 与后端无关 `prefix_scope`**：所有带对话历史的功能统一使用按回合追加的规范前缀，不再逐轮滑动截断（避免每轮破坏前缀缓存），而是按功能显式配置 `history`（`Full` 永不压缩，或 `Compact { compaction_limit, retain_turns }` 在触发 Compaction 后回收至保留尾窗）；审校、终验、返修连续性与 `Background` 等支持跨调用复用前缀的功能显式声明后端无关的 `prefix_scope`（`"none"` 私有或具名共享作用域），由底层 `CacheStrategy` 与 `PrefixGroup` 适配具体共享方式（详见[模型后端](backends.md)）。
+3. **启动期快速失败与跨配置校验**：配置文件解析、跨组件名册一致性、后端启用状态、各启用后端的模型上下文窗口与告警/错误比例（覆盖全部启用功能的模型）、模型选项合法性（各后端按标签严格 `deny_unknown_fields` 解码）、历史策略跨配置约束——包括每个启用功能的 `compaction_limit` 严格低于所绑定模型的上下文错误阈值、带逻辑分析窗口的功能满足 `retain_turns >= 逻辑窗口`（如 `persona`/`characterizations` 的 `metric_window`、`relationships` 的 `opportunity_window`、`repetition` 的 `replay_window`、`expression_tasks` 的 `recent_turns`），以及共享同一非 `"none"` `prefix_scope` 的各阶段 `history` 策略完全一致——与所有已启用客户端的 transport 准备，全部在**打开数据库之前**完成；已禁用功能或后端不准备客户端、不要求凭据，但仍校验业务配置文件与资源合法性。
+4. **凭据隔离**：HTTP 凭据通过各后端的 `api_key_env` 显式引用环境变量；真实凭据值绝不进入 Git、`:debug config` 或错误诊断，缺失时在需要该后端处报告具体变量名。
+5. **独立客户端与缓存身份**：每个功能拥有独立 `backend:model` 与选项绑定，互不继承；支持同一后端复用共享底层连接池/常驻进程而不耦合业务配置。内置客户端的 `cache_identity` 包含不含凭据的配置、环境、认证代际与网络指纹，确保切换模型、代理、profile 或可执行文件路径后旧会话与准备缓存自动失效。
+6. **缓存与压缩可观察性**：`:debug config` 脱敏展示各启用后端的 `cache_strategy` 与各功能的 `history` / `prefix_scope`；`AttemptTrace` 与落盘阶段元数据记录每步的 `cache_strategy`、`prefix_cache_key` 与 `compacted`；离线审计 [tools/src/db_audit.rs](../../../tools/src/db_audit.rs) 汇总缓存策略与压缩分布、区分计划内压缩与异常冷建，并核对 `delta_bytes / 3` 估算漂移。
+7. **后端环境与网络隔离**：启用的 CLI 后端须显式配置互不重叠的 `profile_dir`、`work_dir`（位于 Git/VCS 仓库外且祖先不含对应后端会无界扫描或隐式加载的配置标记）、`execution_path` 与 `allowed_exceptions`；启用的 HTTP 后端各自显式声明直连或代理（禁用环境代理与系统 CA 继承，统一使用内置根证书并校验主机名与证书链）。隔离边界与例外审批见[模型后端](backends.md)与[后端隔离决策](../decisions/backend-isolation-proposal.md)。

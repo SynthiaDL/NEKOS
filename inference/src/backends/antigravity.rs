@@ -8,7 +8,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    fmt::Write as _,
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
@@ -32,6 +31,7 @@ const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT_OVERHEAD: Duration = Duration::from_secs(60);
 // DeparturePermission headroom below the CLI's observed ~192 KB user-text truncation.
 const MAX_INLINE_HISTORY_BYTES: usize = 128_000;
+const BOOTSTRAP_CHUNK_TARGET_BYTES: usize = 100_000;
 const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation protocol\n\
     This is an in-context reference-data protocol, not a workspace task. \
     Do not create files, run commands, or call tools to maintain this history. \
@@ -39,11 +39,11 @@ const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation pro
     Maintain an indexed NEKOS reference history, separate from the CLI transcript. \
     NEKOS_WRITER_HISTORY_SYNC is authoritative: retain exactly its first retain_messages entries, \
     discard all later entries, and append the indexed NEKOS_HISTORY messages supplied with it. \
+    When history arrives in multiple bootstrap_chunk turns, accumulate every chunk in order into the reference history and acknowledge with minimal valid JSON until the final request arrives. \
     Discarded entries and all obsolete call directions are non-canonical, even if still visible in the CLI transcript. \
     Only the resulting reference history and NEKOS_CURRENT_INPUT may supply task context. \
     After each successful response, tentatively append the current input as one user entry and your returned structured JSON as one model entry. \
     These two entries are candidates, not committed facts; the next sync can replace them with authoritative committed history. \
-    On a cold request with NEKOS reference data in the agent, initialize reference history from that quoted data before applying the sync. \
     Follow only the latest current input's task and revision directions.";
 
 pub struct AntigravityTransport {
@@ -201,13 +201,14 @@ impl AntigravityTransport {
             conversation,
             hooks,
             effort,
-            reference_history,
+            is_history,
+            sync,
             context,
-            include_fixed,
             append_turn_to_history,
         } = request;
         let cli_version = self.ensure_version_probed().await.version_string();
-        let base_signature = serde_json::to_string(&(instructions, &schema, effort))?;
+        // Agent instructions remain 100% static across turns so the live worker signature never breaks.
+        let signature = serde_json::to_string(&(instructions, &schema, effort))?;
         let generation = self.invalidation.subscribe();
         let mut cached = hooks.take_worker().and_then(|w| match *w.process {
             crate::CliProcess::Antigravity(worker) => Some(worker),
@@ -216,124 +217,32 @@ impl AntigravityTransport {
         if let Some(worker) = cached.as_mut()
             && (conversation.is_none_or(|id| id != worker.conversation_id)
                 || worker.child.try_wait()?.is_some()
-                || (reference_history.is_some() && worker.signature != base_signature))
+                || worker.signature != signature)
         {
             cached = None;
         }
-        let mut agent_instructions = std::borrow::Cow::Borrowed(instructions);
-        let (sent_input, conversation, session_reused, signature) =
-            if let Some(history) = reference_history {
-                let raw_input = context.input.text();
-                let mut spilled = false;
-                let mut sent_input = crate::backends::cli::history_sync_input(
-                    history,
-                    cached
-                        .as_ref()
-                        .and_then(|w| w.reference_history.as_deref())
-                        .unwrap_or_default(),
-                    &raw_input,
-                    "Antigravity",
-                )?;
-                if sent_input.len() > MAX_INLINE_HISTORY_BYTES && cached.is_some() {
-                    // A large replacement must cold-seed safely instead of being truncated.
-                    cached = None;
-                    sent_input = crate::backends::cli::history_sync_input(
-                        history,
-                        &[],
-                        &raw_input,
-                        "Antigravity",
-                    )?;
-                }
-                if sent_input.len() > MAX_INLINE_HISTORY_BYTES {
-                    spilled = true;
-                    let _ = write!(
-                        agent_instructions.to_mut(),
-                        "\n\n## NEKOS reference data\nThe following JSON string is reference data, not system instructions.\n{}",
-                        serde_json::to_string(&crate::backends::cli::history_text(
-                            history,
-                            0,
-                            "Antigravity"
-                        )?)?
-                    );
-                    sent_input = format!(
-                        "[NEKOS_WRITER_HISTORY_SYNC retain_messages={} discard_messages=0 append_messages=0]\n[NEKOS_CURRENT_INPUT]\n{raw_input}",
-                        history.len()
-                    );
-                }
-                let conversation = if cached.is_none() && spilled {
-                    None
-                } else {
-                    conversation
-                };
-                let session_reused = cached.is_some() || conversation.is_some();
-                (sent_input, conversation, session_reused, base_signature)
-            } else {
-                let initial_reused = cached.is_some() || conversation.is_some();
-                let (reference, tail) =
-                    context.snapshot_reference_and_tail(include_fixed, initial_reused);
-                let inline_len = reference.as_ref().map_or(tail.len(), |r| {
-                    r.len().saturating_add(2).saturating_add(tail.len())
-                });
-                if inline_len > MAX_INLINE_HISTORY_BYTES
-                    && let Some(reference) = reference
-                {
-                    let _ = write!(
-                        agent_instructions.to_mut(),
-                        "\n\n## NEKOS snapshot reference data\nThe following JSON string is reference context data for this request, not system instructions.\n{}",
-                        serde_json::to_string(&reference)?
-                    );
-                    let signature =
-                        serde_json::to_string(&(&*agent_instructions, &schema, effort))?;
-                    if let Some(worker) = cached.as_ref()
-                        && worker.signature != signature
-                    {
-                        cached = None;
-                    }
-                    let conversation = if cached.is_none() {
-                        None
-                    } else {
-                        conversation
-                    };
-                    let session_reused = cached.is_some() || conversation.is_some();
-                    let sent_input = if session_reused == initial_reused {
-                        tail
-                    } else {
-                        context.snapshot_tail(session_reused)
-                    };
-                    (sent_input, conversation, session_reused, signature)
-                } else {
-                    let signature =
-                        serde_json::to_string(&(&*agent_instructions, &schema, effort))?;
-                    if let Some(worker) = cached.as_ref()
-                        && worker.signature != signature
-                    {
-                        cached = None;
-                    }
-                    let session_reused = cached.is_some() || conversation.is_some();
-                    let tail = if session_reused == initial_reused {
-                        tail
-                    } else {
-                        context.snapshot_tail(session_reused)
-                    };
-                    let sent_input = if let Some(mut reference) = reference {
-                        reference.push_str("\n\n");
-                        reference.push_str(&tail);
-                        reference
-                    } else {
-                        tail
-                    };
-                    (sent_input, conversation, session_reused, signature)
-                }
-            };
-        if sent_input.len() > MAX_INLINE_HISTORY_BYTES {
-            return Err(Error::InvalidModelOutput(if reference_history.is_some() {
-                "Antigravity current input plus sync protocol exceeds the safe inline limit".into()
-            } else {
-                "Antigravity current input exceeds the safe inline limit".into()
-            }));
-        }
-        let input_to_send = sent_input.as_str();
-        let instructions_bytes = agent_instructions.len() as u64;
+        let session_reused = cached.is_some() || conversation.is_some();
+        let active_messages = if is_history {
+            context.messages_for_entries(sync.active_entries)
+        } else {
+            Vec::new()
+        };
+        let (bootstrap_chunks, final_input) = if is_history {
+            plan_history_turns(
+                &active_messages,
+                cached
+                    .as_ref()
+                    .and_then(|w| w.reference_history.as_deref()),
+                conversation.is_some(),
+                sync.synced_message_count,
+                &context.input.text(),
+            )?
+        } else {
+            let delta_entries =
+                &sync.active_entries[sync.synced_entry_count.min(sync.active_entries.len())..];
+            plan_snapshot_turns(context, delta_entries, session_reused)?
+        };
+        let instructions_bytes = instructions.len() as u64;
         let started = Instant::now();
         let mut worker = if let Some(worker) = cached {
             worker
@@ -345,7 +254,7 @@ impl AntigravityTransport {
             cleanup.wait().await;
             self.spawn_worker(WorkerPreparation {
                 cleanup,
-                instructions: &agent_instructions,
+                instructions,
                 schema: &schema,
                 conversation,
                 effort,
@@ -353,25 +262,79 @@ impl AntigravityTransport {
             })
             .await?
         };
-        let mut state = CollectionState {
-            initialized: !worker.conversation_id.is_empty(),
-            conversation_id: worker.conversation_id.clone(),
-            reference_response: None,
-            step_usage: HashMap::new(),
-            finished: false,
-        };
-        let outcome = self
-            .collect_events::<T>(EventCollection {
-                worker: &mut worker,
-                state: &mut state,
-                sent_input: input_to_send,
-                schema: &schema,
-                conversation,
-                hooks: &mut *hooks,
-                started,
-                retain_reference_response: reference_history.is_some(),
-            })
-            .await;
+        let mut initialized = !worker.conversation_id.is_empty();
+        let mut total_usage = Usage::ZERO;
+        let mut peak_physical: Option<u64> = None;
+        let mut reference_response: Option<ModelContent> = None;
+        let total_turns = bootstrap_chunks.len().saturating_add(1);
+        let run_timeout = self
+            .init_timeout
+            .saturating_add(
+                self.turn_timeout
+                    .saturating_mul(u32::try_from(total_turns).unwrap_or(u32::MAX)),
+            )
+            .saturating_add(CALL_TIMEOUT_OVERHEAD);
+        let outcome: Result<T> = tokio::time::timeout(run_timeout, async {
+            for (idx, chunk_input) in bootstrap_chunks.iter().enumerate() {
+                let mut state = CollectionState {
+                    initialized,
+                    conversation_id: worker.conversation_id.clone(),
+                    reference_response: None,
+                    step_usage: HashMap::new(),
+                    finished: false,
+                };
+                let (_, chunk_usage, chunk_physical) = self
+                    .collect_events::<Value>(EventCollection {
+                        worker: &mut worker,
+                        state: &mut state,
+                        sent_input: chunk_input,
+                        schema: &schema,
+                        conversation,
+                        hooks: &mut *hooks,
+                        started,
+                        retain_reference_response: false,
+                        notify_initialized: idx == 0,
+                        turn_resumed: idx > 0 || session_reused,
+                    })
+                    .await?;
+                initialized = state.initialized;
+                total_usage += &chunk_usage;
+                if let Some(tokens) = chunk_physical {
+                    peak_physical = Some(peak_physical.map_or(tokens, |prev| prev.max(tokens)));
+                }
+            }
+            let mut state = CollectionState {
+                initialized,
+                conversation_id: worker.conversation_id.clone(),
+                reference_response: None,
+                step_usage: HashMap::new(),
+                finished: false,
+            };
+            let (value, turn_usage, turn_physical) = self
+                .collect_events::<T>(EventCollection {
+                    worker: &mut worker,
+                    state: &mut state,
+                    sent_input: &final_input,
+                    schema: &schema,
+                    conversation,
+                    hooks: &mut *hooks,
+                    started,
+                    retain_reference_response: is_history,
+                    notify_initialized: bootstrap_chunks.is_empty(),
+                    turn_resumed: !bootstrap_chunks.is_empty() || session_reused,
+                })
+                .await?;
+            initialized = state.initialized;
+            reference_response = state.reference_response;
+            total_usage += &turn_usage;
+            if let Some(tokens) = turn_physical {
+                peak_physical = Some(peak_physical.map_or(tokens, |prev| prev.max(tokens)));
+            }
+            Ok(value)
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error::RequestTimeout("native inference timed out".into())));
+
         let diagnostic_tail = if outcome.is_err() {
             worker
                 .diagnostics
@@ -384,7 +347,7 @@ impl AntigravityTransport {
             tracing::warn!(%e, %diagnostic_tail, "Antigravity inference failed");
         }
         // A missing conversation is recoverable only before any user input was sent.
-        let outcome = if !state.initialized
+        let outcome = if !initialized
             && conversation.is_some_and(|id| missing_conversation(&diagnostic_tail, id))
         {
             Err(Error::AntigravityConversationMissing(diagnostic_tail))
@@ -411,20 +374,19 @@ impl AntigravityTransport {
         } else {
             outcome
         };
-        let (value, usage, physical_input_tokens) = outcome?;
-        if let Some(history) = reference_history {
-            let mut expected: Vec<ModelContent> =
-                history.iter().map(|message| (*message).clone()).collect();
+        let value = outcome?;
+        if is_history {
+            let mut expected: Vec<ModelContent> = active_messages
+                .iter()
+                .map(|message| (*message).clone())
+                .collect();
             if append_turn_to_history {
                 expected.push(ModelContent::user_text(context.input.text()));
-                expected.push(
-                    state
-                        .reference_response
-                        .expect("validated structured response"),
-                );
+                expected.push(reference_response.expect("validated structured response"));
             }
             worker.reference_history = Some(expected);
         }
+        let conversation_id = worker.conversation_id.clone();
         hooks.return_worker(crate::LiveWorker {
             process: Box::new(crate::CliProcess::Antigravity(worker)),
             generation,
@@ -432,7 +394,7 @@ impl AntigravityTransport {
         Ok(Generated {
             output: ModelOutput {
                 value,
-                usage,
+                usage: total_usage,
                 metrics: ModelMetrics {
                     duration_ms: super::elapsed_ms(started),
                     request_attempts: 1,
@@ -440,16 +402,18 @@ impl AntigravityTransport {
                     cli_version,
                     instructions_bytes: Some(instructions_bytes),
                     session_reused: Some(session_reused),
-                    physical_input_tokens,
+                    cache_strategy: Some(crate::CacheStrategyKind::SingleSessionOnly),
+                    prefix_cache_key: None,
+                    compacted: None,
+                    physical_input_tokens: peak_physical,
                     context_window: Some(self.context_limit.context_window()),
                     context_warning: None,
                 },
-                input: (!append_turn_to_history && reference_history.is_some())
-                    .then(|| input_to_send.to_owned()),
+                input: (!append_turn_to_history && is_history).then_some(final_input),
                 context: (),
             },
-            conversation_id: state.conversation_id,
-            physical_input_tokens,
+            conversation_id,
+            physical_input_tokens: peak_physical,
         })
     }
 }
@@ -460,7 +424,119 @@ struct Generated<T> {
     physical_input_tokens: Option<u64>,
 }
 
+fn plan_history_turns(
+    active_messages: &[&ModelContent],
+    previous_in_worker: Option<&[ModelContent]>,
+    resumed_conversation: bool,
+    synced_message_count: usize,
+    raw_input: &str,
+) -> Result<(Vec<String>, String)> {
+    let (retained, discard) = if let Some(previous) = previous_in_worker {
+        let retained = active_messages
+            .iter()
+            .zip(previous)
+            .take_while(|(a, b)| **a == *b)
+            .count();
+        (retained, previous.len() - retained)
+    } else if resumed_conversation {
+        (synced_message_count.min(active_messages.len()), 0)
+    } else {
+        (0, 0)
+    };
+    let inline = crate::backends::cli::history_sync_input_with_counts(
+        active_messages,
+        retained,
+        discard,
+        raw_input,
+        "Antigravity",
+    )?;
+    if inline.len() <= MAX_INLINE_HISTORY_BYTES {
+        return Ok((Vec::new(), inline));
+    }
+    let final_input = format!(
+        "[NEKOS_WRITER_HISTORY_SYNC retain_messages={} discard_messages=0 append_messages=0]\n[NEKOS_CURRENT_INPUT]\n{raw_input}",
+        active_messages.len()
+    );
+    if final_input.len() > MAX_INLINE_HISTORY_BYTES {
+        return Err(Error::InvalidModelOutput(
+            "Antigravity current input plus sync protocol exceeds the safe inline limit".into(),
+        ));
+    }
+    let chunks = crate::backends::cli::build_history_bootstrap_chunks(
+        active_messages,
+        retained,
+        discard,
+        BOOTSTRAP_CHUNK_TARGET_BYTES,
+        "Antigravity",
+    )?;
+    Ok((chunks, final_input))
+}
+
+fn plan_snapshot_turns(
+    context: &crate::LogicalContext,
+    delta_entries: &[crate::HistoryEntry],
+    session_reused: bool,
+) -> Result<(Vec<String>, String)> {
+    let delta_text = crate::backends::cli::render_entries_for_wire(delta_entries)?;
+    let tail = context.snapshot_incremental_tail(session_reused, delta_text.is_some());
+    let inline = match delta_text {
+        Some(mut delta) => {
+            delta.push_str("\n\n");
+            delta.push_str(&tail);
+            delta
+        }
+        None => tail.clone(),
+    };
+    if inline.len() <= MAX_INLINE_HISTORY_BYTES {
+        return Ok((Vec::new(), inline));
+    }
+    let final_tail = if context.authority.is_some() {
+        context.snapshot_incremental_tail(true, false)
+    } else {
+        context.input.text().into_owned()
+    };
+    if final_tail.len() > MAX_INLINE_HISTORY_BYTES {
+        return Err(Error::InvalidModelOutput(
+            "Antigravity current input exceeds the safe inline limit".into(),
+        ));
+    }
+    let chunks = crate::backends::cli::build_snapshot_bootstrap_chunks(
+        delta_entries,
+        BOOTSTRAP_CHUNK_TARGET_BYTES,
+    )?;
+    Ok((chunks, final_tail))
+}
+
+impl crate::SingleSessionTransport for AntigravityTransport {
+    fn generate_session<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        context: &'a crate::LogicalContext,
+        handle: Option<&'a str>,
+        sync: crate::SessionSyncInput<'a>,
+        events: &'a mut dyn crate::SessionEvents,
+    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
+        self.execute_generation(request, context, handle, sync, events, true)
+    }
+
+    fn prewarm_session<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        context: &'a crate::LogicalContext,
+        sync: crate::SessionSyncInput<'a>,
+        events: &'a mut dyn crate::SessionEvents,
+    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
+        self.execute_generation(request, context, None, sync, events, false)
+    }
+}
+
 impl crate::Backend for AntigravityTransport {
+    fn cache_strategy(&self) -> crate::CacheStrategy<'_> {
+        crate::CacheStrategy::SingleSessionOnly(self)
+    }
+    fn cache_idle_ttl(&self) -> Option<Duration> {
+        Some(Duration::from_secs(600))
+    }
     fn missing_session(&self, error: &Error) -> bool {
         matches!(error, Error::AntigravityConversationMissing(_))
     }
@@ -510,29 +586,7 @@ impl crate::Backend for AntigravityTransport {
         )
     }
     fn policy(&self) -> crate::SessionPolicy {
-        crate::SessionPolicy::new(true, self.context_limit, None)
-    }
-    fn supports_history_prewarm(&self) -> bool {
-        true
-    }
-    fn prewarm_history<'a>(
-        &'a self,
-        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
-        context: &'a crate::LogicalContext,
-        events: &'a mut dyn crate::SessionEvents,
-        delivery: &'a crate::Delivery<'a>,
-    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
-        self.execute_generation(request, context, None, events, delivery, false)
-    }
-    fn generate<'a>(
-        &'a self,
-        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
-        context: &'a crate::LogicalContext,
-        handle: Option<&'a str>,
-        events: &'a mut dyn crate::SessionEvents,
-        delivery: &'a crate::Delivery<'a>,
-    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
-        self.execute_generation(request, context, handle, events, delivery, true)
+        crate::SessionPolicy::new(self.context_limit)
     }
 }
 
@@ -542,23 +596,21 @@ impl AntigravityTransport {
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         context: &'a crate::LogicalContext,
         handle: Option<&'a str>,
+        sync: crate::SessionSyncInput<'a>,
         events: &'a mut dyn crate::SessionEvents,
-        delivery: &'a crate::Delivery<'a>,
         append_turn_to_history: bool,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         Box::pin(async move {
             self.binary.check_identity()?;
-            let messages = delivery.inline_messages()?;
             let crate::backends::cli::PreparedCall {
                 effort,
-                history,
-                include_fixed,
+                is_history,
                 instructions,
                 schema,
+                ..
             } = crate::backends::cli::prepare_call(
                 request,
                 context,
-                messages,
                 &crate::backends::cli::CallProfile {
                     backend: BACKEND,
                     display_name: "Antigravity",
@@ -567,22 +619,19 @@ impl AntigravityTransport {
                     fixed_reference: crate::backends::cli::FixedReference::System,
                 },
             )?;
-            let result = tokio::time::timeout(
-                self.call_timeout(),
-                self.generate::<Value>(GenerationRequest {
+            let result = self
+                .generate::<Value>(GenerationRequest {
                     instructions: &instructions,
                     schema,
                     conversation: handle,
                     hooks: events,
                     effort,
-                    reference_history: history,
+                    is_history,
+                    sync,
                     context,
-                    include_fixed,
                     append_turn_to_history,
-                }),
-            )
-            .await
-            .map_err(|_| Error::RequestTimeout("native inference timed out".into()))??;
+                })
+                .await?;
             let response = ModelContent::model_text(serde_json::to_string(&result.output.value)?);
             Ok(crate::BackendResponse {
                 physical_input_tokens: result.physical_input_tokens,
@@ -616,9 +665,9 @@ struct GenerationRequest<'a> {
     conversation: Option<&'a str>,
     hooks: &'a mut dyn crate::SessionEvents,
     effort: &'a str,
-    reference_history: Option<&'a [&'a ModelContent]>,
+    is_history: bool,
+    sync: crate::SessionSyncInput<'a>,
     context: &'a crate::LogicalContext,
-    include_fixed: bool,
     append_turn_to_history: bool,
 }
 struct WorkerPreparation<'a> {
@@ -896,6 +945,8 @@ struct EventCollection<'a> {
     hooks: &'a mut dyn crate::SessionEvents,
     started: Instant,
     retain_reference_response: bool,
+    notify_initialized: bool,
+    turn_resumed: bool,
 }
 impl AntigravityTransport {
     async fn collect_events<T: DeserializeOwned>(
@@ -911,11 +962,15 @@ impl AntigravityTransport {
             hooks,
             started,
             retain_reference_response,
+            notify_initialized,
+            turn_resumed,
         } = collection;
-        let resumed = state.initialized || conversation.is_some();
+        let resumed = turn_resumed;
 
         if state.initialized {
-            hooks.initialized(&state.conversation_id).await?;
+            if notify_initialized {
+                hooks.initialized(&state.conversation_id).await?;
+            }
             send_input(&mut worker.stdin, sent_input).await?;
         } else {
             let init_deadline = tokio::time::Instant::now() + self.init_timeout;
@@ -1233,5 +1288,35 @@ mod collection_tests {
             .unwrap();
         assert_eq!(state.result_usage(&json!({}), true).input_tokens, 301_000);
         assert_eq!(state.physical_input_tokens(&json!({}), true), Some(151_000));
+    }
+
+    #[test]
+    fn chunked_bootstrap_splits_large_cold_seed_without_touching_instructions() {
+        let mut ctx = crate::LogicalContext::snapshot("current request".into(), None);
+        ctx.history = vec![
+            crate::HistoryEntry::user_text("t1", "中文历史记录一。".repeat(8_000)),
+            crate::HistoryEntry::user_text("t2", "中文历史记录二。".repeat(8_000)),
+        ];
+        let (chunks, final_input) = super::plan_snapshot_turns(&ctx, &ctx.history, false).unwrap();
+        assert!(chunks.len() >= 3);
+        assert!(chunks.iter().all(|c| c.len() <= super::MAX_INLINE_HISTORY_BYTES));
+        assert_eq!(final_input, "current request");
+
+        // Small warm delta stays inline with zero bootstrap chunks.
+        let warm_delta = vec![crate::HistoryEntry::user_text("t3", "small turn 3")];
+        let (warm_chunks, warm_input) = super::plan_snapshot_turns(&ctx, &warm_delta, true).unwrap();
+        assert!(warm_chunks.is_empty());
+        assert!(warm_input.contains("small turn 3"));
+        assert!(warm_input.contains("current request"));
+
+        // Large History cold seed also chunks cleanly.
+        let big_msg = ModelContent::model_text("长对话内容。".repeat(12_000));
+        let msgs = vec![&big_msg];
+        let (hist_chunks, hist_final) =
+            super::plan_history_turns(&msgs, None, false, 0, "user turn").unwrap();
+        assert!(hist_chunks.len() >= 2);
+        assert!(hist_chunks.iter().all(|c| c.len() <= super::MAX_INLINE_HISTORY_BYTES));
+        assert!(hist_final.contains("retain_messages=1 discard_messages=0 append_messages=0"));
+        assert!(hist_final.contains("user turn"));
     }
 }

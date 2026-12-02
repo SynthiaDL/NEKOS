@@ -54,29 +54,29 @@ impl PlanningTask {
         }
     }
 
-    /// Uses `planner.input_windows`; background and designer tasks own separate history settings.
-    pub fn uses_input_window(self) -> bool {
+    /// Snapshot isolation semantics owned by the planning task.
+    pub fn snapshot_isolation(self) -> nekos_inference::SnapshotIsolation {
         match self {
+            Self::Background | Self::ComedyReview | Self::ComedyRevision => {
+                nekos_inference::SnapshotIsolation::Strict
+            }
             Self::Persona
             | Self::Interaction
             | Self::Events
             | Self::Characterizations
             | Self::Relationships
             | Self::Coupling
-            | Self::ReactiveGate
-            | Self::EnvironmentGate
-            | Self::WishGate
-            | Self::InputConstraints => true,
-            Self::Background
             | Self::Setups
             | Self::Comedy
             | Self::Payoff
-            | Self::ComedyReview
-            | Self::ComedyRevision
+            | Self::ReactiveGate
             | Self::ReactiveComedy
             | Self::ComedyEscalation
+            | Self::EnvironmentGate
             | Self::EnvironmentDesign
-            | Self::WishGeneration => false,
+            | Self::WishGate
+            | Self::WishGeneration
+            | Self::InputConstraints => nekos_inference::SnapshotIsolation::Linear,
         }
     }
 

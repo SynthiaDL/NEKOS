@@ -6,8 +6,8 @@ use super::{
 use crate::{
     Error, Result,
     types::{
-        CacheFuture, CacheOutput, ExplicitCache, ModelContent, ModelMetrics, ModelOutput,
-        NativeOutput, StructuredClient, StructuredRequest,
+        CacheOutput, ModelContent, ModelMetrics, ModelOutput, NativeOutput, StructuredClient,
+        StructuredRequest,
     },
 };
 use nekos_contracts::Usage;
@@ -188,6 +188,9 @@ impl GeminiClient {
                 cli_version: None,
                 instructions_bytes: Some(system_instruction.len() as u64),
                 session_reused: Some(matches!(delivery, crate::Delivery::Cached { .. })),
+                cache_strategy: Some(crate::CacheStrategyKind::ExplicitCrossSession),
+                prefix_cache_key: None,
+                compacted: None,
                 physical_input_tokens,
                 context_window: Some(self.context_limit.context_window()),
                 context_warning: None,
@@ -424,82 +427,44 @@ impl StructuredClient for GeminiClient {
     }
 }
 
-impl ExplicitCache for GeminiClient {
+impl crate::ImmutablePrefixCacheTransport for GeminiClient {
     fn create_cache<'a>(
         &'a self,
         instructions: &'a str,
         contents: &'a [&'a ModelContent],
-        name: &'a str,
-        ttl: u64,
-    ) -> CacheFuture<'a, CacheOutput> {
+        display_name: &'a str,
+        ttl_seconds: u64,
+    ) -> crate::BackendFuture<'a, CacheOutput> {
         Box::pin(GeminiClient::create_cache(
             self,
             instructions,
             contents,
-            name,
-            ttl,
+            display_name,
+            ttl_seconds,
         ))
     }
 
-    fn renew_cache<'a>(&'a self, name: &'a str, ttl: u64) -> CacheFuture<'a, CacheOutput> {
-        Box::pin(GeminiClient::renew_cache(self, name, ttl))
+    fn renew_cache<'a>(
+        &'a self,
+        name: &'a str,
+        ttl_seconds: u64,
+    ) -> crate::BackendFuture<'a, CacheOutput> {
+        Box::pin(GeminiClient::renew_cache(self, name, ttl_seconds))
     }
 
-    fn count_tokens<'a>(&'a self, contents: &'a [&'a ModelContent]) -> CacheFuture<'a, u64> {
+    fn count_tokens<'a>(&'a self, contents: &'a [&'a ModelContent]) -> crate::BackendFuture<'a, u64> {
         Box::pin(GeminiClient::count_tokens(self, contents))
     }
-}
 
-impl crate::Backend for GeminiClient {
-    fn supports_sessions(&self) -> bool {
-        false
-    }
-
-    fn name(&self) -> &'static str {
-        "gemini"
-    }
-
-    fn model(&self) -> &str {
-        self.model_name()
-    }
-
-    fn configuration_summary(&self) -> Option<String> {
-        Some(format!(
-            "{}：{}",
-            self.backend_name(),
-            self.network.summary()
-        ))
-    }
-    fn identity(&self) -> String {
-        StructuredClient::cache_identity(self).unwrap()
-    }
-
-    fn policy(&self) -> crate::SessionPolicy {
-        crate::SessionPolicy::new(false, self.context_limit, None)
-    }
-
-    fn explicit_cache(&self) -> Option<&dyn ExplicitCache> {
-        Some(self)
-    }
-
-    fn generate<'a>(
+    fn generate_with_delivery<'a>(
         &'a self,
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         context: &'a crate::LogicalContext,
-        _handle: Option<&'a str>,
-        _events: &'a mut dyn crate::SessionEvents,
         delivery: &'a crate::Delivery<'a>,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         Box::pin(async move {
-            let input = context.http_input();
-            let empty = crate::Delivery::Inline { messages: &[] };
-            let delivery = if context.uses_native_messages() {
-                delivery
-            } else {
-                &empty
-            };
             let out = self
-                .complete_with_delivery(request, delivery, &input)
+                .complete_with_delivery(request, delivery, &context.input)
                 .await?;
             let ModelOutput {
                 value,
@@ -522,6 +487,41 @@ impl crate::Backend for GeminiClient {
                 handle: None,
             })
         })
+    }
+}
+
+impl crate::Backend for GeminiClient {
+    fn cache_strategy(&self) -> crate::CacheStrategy<'_> {
+        crate::CacheStrategy::ExplicitCrossSession(crate::ExplicitCacheTransport::ImmutableHandle(
+            self,
+        ))
+    }
+
+    fn cache_idle_ttl(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    fn name(&self) -> &'static str {
+        "gemini"
+    }
+
+    fn model(&self) -> &str {
+        self.model_name()
+    }
+
+    fn configuration_summary(&self) -> Option<String> {
+        Some(format!(
+            "{}：{}",
+            self.backend_name(),
+            self.network.summary()
+        ))
+    }
+    fn identity(&self) -> String {
+        StructuredClient::cache_identity(self).unwrap()
+    }
+
+    fn policy(&self) -> crate::SessionPolicy {
+        crate::SessionPolicy::new(self.context_limit)
     }
 }
 

@@ -1,6 +1,7 @@
 //! Generation attempts and durable stage diagnostics.
 use super::Storage;
 use crate::Result;
+use nekos_contracts::backend::CacheStrategyKind;
 use nekos_contracts::persistence::{
     AttemptKind, AttemptStatus, Boundary, CheckedGenerationAttempt, Document, DocumentError,
     GenerationAttempt, GenerationAttemptData, GenerationStage,
@@ -38,7 +39,7 @@ impl Storage {
         let usage = serde_json::to_string(&stage.usage)?;
         self.connection
             .call(move |db| {
-                insert_stage(db, stage, &usage)?;
+                insert_stage(db, &stage, &usage)?;
                 Ok(())
             })
             .await?;
@@ -74,9 +75,9 @@ impl Storage {
                 VALUES (?1, ?2, ?3, ?4, 'prewarm', ?5, ?6, unixepoch())",
                     rusqlite::params![first.attempt_id, session, head, request_id, status, failure],
                 )?;
-                insert_stage(&tx, first, &first_usage)?;
+                insert_stage(&tx, &first, &first_usage)?;
                 if let Some((stage, usage)) = diagnostic.zip(diagnostic_usage) {
-                    insert_stage(&tx, stage, &usage)?;
+                    insert_stage(&tx, &stage, &usage)?;
                 }
                 tx.commit()?;
                 Ok(())
@@ -281,7 +282,8 @@ impl Storage {
                 let mut statement = db.prepare(
                     "SELECT attempt_id, stage_index, stage, backend, model, input, output, usage_json,
                             duration_ms, request_attempts, retry_wait_ms, cli_version,
-                            instructions_bytes, session_reused, physical_input_tokens, context_window, ephemeral_base_key
+                            instructions_bytes, session_reused, physical_input_tokens, context_window,
+                            cache_strategy, prefix_cache_key, compacted
                      FROM generation_stages
                      WHERE attempt_id = ?1
                      ORDER BY stage_index",
@@ -308,7 +310,9 @@ impl Storage {
                     cli_version: row.cli_version,
                     instructions_bytes: row.instructions_bytes,
                     session_reused: row.session_reused,
-                    ephemeral_base_key: row.ephemeral_base_key,
+                    cache_strategy: row.cache_strategy,
+                    prefix_cache_key: row.prefix_cache_key,
+                    compacted: row.compacted,
                     physical_input_tokens: row.physical_input_tokens,
                     context_window: row.context_window,
                 })
@@ -333,27 +337,48 @@ struct StageRow {
     cli_version: Option<String>,
     instructions_bytes: Option<u64>,
     session_reused: Option<bool>,
-    ephemeral_base_key: Option<String>,
+    cache_strategy: Option<CacheStrategyKind>,
+    prefix_cache_key: Option<String>,
+    compacted: Option<bool>,
     physical_input_tokens: Option<u64>,
     context_window: Option<u64>,
 }
 
+fn decode_optional_bool(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+    column: &str,
+) -> rusqlite::Result<Option<bool>> {
+    match row.get::<_, Option<i64>>(index)? {
+        None => Ok(None),
+        Some(0) => Ok(Some(false)),
+        Some(1) => Ok(Some(true)),
+        Some(invalid) => Err(rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Integer,
+            Box::new(DocumentError::InvalidStoredDocument(format!(
+                "invalid generation_stages.{column} value: {invalid}"
+            ))),
+        )),
+    }
+}
+
 impl StageRow {
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
-        let session_reused = match row.get::<_, Option<i64>>(13)? {
-            None => None,
-            Some(0) => Some(false),
-            Some(1) => Some(true),
-            Some(invalid) => {
-                return Err(rusqlite::Error::FromSqlConversionFailure(
-                    13,
-                    rusqlite::types::Type::Integer,
-                    Box::new(DocumentError::InvalidStoredDocument(format!(
-                        "invalid generation_stages.session_reused value: {invalid}"
-                    ))),
-                ));
-            }
-        };
+        let session_reused = decode_optional_bool(row, 13, "session_reused")?;
+        let cache_strategy = row
+            .get::<_, Option<String>>(16)?
+            .map(|raw| {
+                CacheStrategyKind::decode(&raw).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        16,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })
+            })
+            .transpose()?;
+        let compacted = decode_optional_bool(row, 18, "compacted")?;
         Ok(Self {
             attempt_id: row.get(0)?,
             stage_index: row.get(1)?,
@@ -371,7 +396,9 @@ impl StageRow {
             session_reused,
             physical_input_tokens: row.get(14)?,
             context_window: row.get(15)?,
-            ephemeral_base_key: row.get(16)?,
+            cache_strategy,
+            prefix_cache_key: row.get(17)?,
+            compacted,
         })
     }
 }
@@ -408,15 +435,16 @@ fn finish_read_only(db: &rusqlite::Connection, attempt: &str) -> rusqlite::Resul
 
 fn insert_stage(
     db: &rusqlite::Connection,
-    stage: GenerationStage,
+    stage: &GenerationStage,
     usage: &str,
 ) -> rusqlite::Result<()> {
     db.execute(
         "INSERT INTO generation_stages
          (attempt_id, stage_index, stage, backend, model, input, output, usage_json,
           duration_ms, request_attempts, retry_wait_ms, cli_version,
-          instructions_bytes, session_reused, physical_input_tokens, context_window, ephemeral_base_key)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+          instructions_bytes, session_reused, physical_input_tokens, context_window,
+          cache_strategy, prefix_cache_key, compacted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         rusqlite::params![
             stage.attempt_id,
             i64::from(stage.stage_index),
@@ -440,7 +468,9 @@ fn insert_stage(
             stage
                 .context_window
                 .map(|window| i64::try_from(window).unwrap_or(i64::MAX)),
-            stage.ephemeral_base_key,
+            stage.cache_strategy.map(CacheStrategyKind::as_str),
+            stage.prefix_cache_key,
+            stage.compacted.map(i64::from),
         ],
     )?;
     Ok(())
@@ -710,7 +740,9 @@ mod tests {
                 cli_version: None,
                 instructions_bytes: None,
                 session_reused: None,
-                ephemeral_base_key: None,
+                cache_strategy: None,
+                prefix_cache_key: None,
+                compacted: None,
                 physical_input_tokens: None,
                 context_window: None,
             },
@@ -729,7 +761,9 @@ mod tests {
                 cli_version: Some("claude-code 1.2.3".into()),
                 instructions_bytes: Some(4096),
                 session_reused: Some(false),
-                ephemeral_base_key: None,
+                cache_strategy: Some(CacheStrategyKind::ImplicitCrossSession),
+                prefix_cache_key: Some("prefix-1".into()),
+                compacted: Some(false),
                 physical_input_tokens: Some(120_000),
                 context_window: Some(200_000),
             },
@@ -748,9 +782,32 @@ mod tests {
                 cli_version: Some("claude-code 1.2.3".into()),
                 instructions_bytes: Some(0),
                 session_reused: Some(true),
-                ephemeral_base_key: None,
+                cache_strategy: Some(CacheStrategyKind::ExplicitCrossSession),
+                prefix_cache_key: Some("prefix-2".into()),
+                compacted: Some(true),
                 physical_input_tokens: Some(0),
                 context_window: Some(200_000),
+            },
+            GenerationStage {
+                attempt_id: "attempt".into(),
+                stage_index: 3,
+                stage: "writer".into(),
+                backend: "codex-app-server".into(),
+                model: "gpt-test".into(),
+                input: Some("in-3".into()),
+                output: "out-3".into(),
+                usage: nekos_contracts::Usage::ZERO,
+                duration_ms: 40,
+                request_attempts: 1,
+                retry_wait_ms: 0,
+                cli_version: None,
+                instructions_bytes: None,
+                session_reused: Some(true),
+                cache_strategy: Some(CacheStrategyKind::SingleSessionOnly),
+                prefix_cache_key: None,
+                compacted: Some(false),
+                physical_input_tokens: None,
+                context_window: None,
             },
         ];
 
@@ -760,17 +817,26 @@ mod tests {
 
         assert_eq!(storage.stages("attempt").await.unwrap(), stages);
 
-        let raw_flags: Vec<Option<i64>> = storage
+        let raw_flags: Vec<(Option<i64>, Option<String>, Option<i64>)> = storage
             .connection
             .call(|db| {
                 let mut stmt = db.prepare(
-                    "SELECT session_reused FROM generation_stages
+                    "SELECT session_reused, cache_strategy, compacted FROM generation_stages
                      WHERE attempt_id = 'attempt' ORDER BY stage_index",
                 )?;
-                stmt.query_map([], |row| row.get(0))?.collect()
+                stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                    .collect()
             })
             .await
             .unwrap();
-        assert_eq!(raw_flags, vec![None, Some(0), Some(1)]);
+        assert_eq!(
+            raw_flags,
+            vec![
+                (None, None, None),
+                (Some(0), Some("implicit_cross_session".into()), Some(0)),
+                (Some(1), Some("explicit_cross_session".into()), Some(1)),
+                (Some(1), Some("single_session_only".into()), Some(0)),
+            ]
+        );
     }
 }

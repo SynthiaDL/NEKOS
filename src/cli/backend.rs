@@ -10,15 +10,31 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
         BackendAction::Inspect { backend } | BackendAction::Auth { backend, .. } => backend,
     };
     if matches!(action, BackendAction::Inspect { .. }) {
-        let network = match name.as_str() {
-            "gemini" => config.gemini.as_ref().map(|c| &c.network),
-            "openai" => config.openai.as_ref().map(|c| &c.network),
-            "openrouter" => config.openrouter.as_ref().map(|c| &c.network),
-            "deepseek" => config.deepseek.as_ref().map(|c| &c.network),
+        let http = match name.as_str() {
+            "gemini" => config
+                .gemini
+                .as_ref()
+                .map(|c| (nekos::config::BackendKind::Gemini, &c.network)),
+            "openai" => config
+                .openai
+                .as_ref()
+                .map(|c| (nekos::config::BackendKind::OpenAi, &c.network)),
+            "openrouter" => config
+                .openrouter
+                .as_ref()
+                .map(|c| (nekos::config::BackendKind::OpenRouter, &c.network)),
+            "deepseek" => config
+                .deepseek
+                .as_ref()
+                .map(|c| (nekos::config::BackendKind::DeepSeek, &c.network)),
             _ => None,
         };
-        if let Some(network) = network {
-            println!("后端：{name}\n网络：{}", network.summary());
+        if let Some((kind, network)) = http {
+            println!(
+                "后端：{name}\n缓存策略：{}\n网络：{}",
+                kind.cache_strategy().as_str(),
+                network.summary()
+            );
             return Ok(ExitCode::SUCCESS);
         }
         if matches!(
@@ -28,19 +44,28 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
             anyhow::bail!("后端 {name} 未启用");
         }
     }
-    let (binary, environment) = match name.as_str() {
-        "claude-code" => config
-            .claude_code
-            .as_ref()
-            .map(|c| (&c.bin, &c.environment)),
-        "antigravity" => config
-            .antigravity
-            .as_ref()
-            .map(|c| (&c.bin, &c.environment)),
-        "codex-app-server" => config
-            .codex_app_server
-            .as_ref()
-            .map(|c| (&c.bin, &c.environment)),
+    let (kind, binary, environment) = match name.as_str() {
+        "claude-code" => config.claude_code.as_ref().map(|c| {
+            (
+                nekos::config::BackendKind::ClaudeCode,
+                &c.bin,
+                &c.environment,
+            )
+        }),
+        "antigravity" => config.antigravity.as_ref().map(|c| {
+            (
+                nekos::config::BackendKind::Antigravity,
+                &c.bin,
+                &c.environment,
+            )
+        }),
+        "codex-app-server" => config.codex_app_server.as_ref().map(|c| {
+            (
+                nekos::config::BackendKind::CodexAppServer,
+                &c.bin,
+                &c.environment,
+            )
+        }),
         _ => anyhow::bail!("此命令当前仅支持 CLI 后端"),
     }
     .ok_or_else(|| anyhow::anyhow!("后端 {name} 未启用"))?;
@@ -55,7 +80,8 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
             "部分隔离"
         };
         println!(
-            "后端：{name}\n程序：{binary}\n隔离状态：{isolation_status}\n配置目录：{}\n工作目录：{}\n允许例外：{:?}",
+            "后端：{name}\n缓存策略：{}\n程序：{binary}\n隔离状态：{isolation_status}\n配置目录：{}\n工作目录：{}\n允许例外：{:?}",
+            kind.cache_strategy().as_str(),
             environment.profile_dir.display(),
             environment.work_dir.display(),
             environment.allowed_exceptions
@@ -78,15 +104,14 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
         }
         let raw_version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
         println!("版本：{raw_version}");
-        use nekos_inference::backends::version::CliVersionStatus;
-        match CliVersionStatus::from_raw(&raw_version) {
-            CliVersionStatus::Detected { version, .. } => {
+        match nekos_inference::backends::version::CliVersionStatus::from_raw(&raw_version) {
+            nekos_inference::backends::version::CliVersionStatus::Detected { version, .. } => {
                 println!("已解析版本：{version}");
             }
-            CliVersionStatus::Unparseable { .. } => {
+            nekos_inference::backends::version::CliVersionStatus::Unparseable { .. } => {
                 println!("已解析版本：无法解析（仅提示；无法从 --version 输出解析语义版本号）");
             }
-            CliVersionStatus::ProbeFailed { error } => {
+            nekos_inference::backends::version::CliVersionStatus::ProbeFailed { error } => {
                 println!("已解析版本：探测失败（{error}）");
             }
         }

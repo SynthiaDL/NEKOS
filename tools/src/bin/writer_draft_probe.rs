@@ -215,10 +215,25 @@ async fn main() -> nekos::Result<()> {
                 }
             };
             let attempt = format!("draft-{variant}-{name}-{run}");
+            let committed_len = context.transcript.len();
+            let history_entries: Vec<nekos_inference::HistoryEntry> = history
+                .chunks(2)
+                .enumerate()
+                .map(|(pair_idx, pair)| {
+                    let id = if let Some(turn) = context.transcript.get(pair_idx) {
+                        turn.turn.id.clone()
+                    } else {
+                        format!("revision:{attempt}:{}", pair_idx - committed_len)
+                    };
+                    nekos_inference::HistoryEntry::new(id, pair.to_vec())
+                })
+                .collect();
             let logical = LogicalContext {
                 input_binding: InputBinding::Whole,
                 kind: ContextKind::History,
-                base_scope: None,
+                prefix_scope: nekos_inference::PrefixScope::Private,
+                compaction: writer_prompt.history.compaction_policy(),
+                required_from_entry_id: None,
                 authority: Some(Authority {
                     session_id: context.session.id.clone(),
                     lane: format!("writer:{variant}{name}{run}"),
@@ -233,7 +248,7 @@ async fn main() -> nekos::Result<()> {
                         .collect(),
                 }),
                 fixed: vec![ModelContent::user_text(context_cache_prefix(&context))],
-                history,
+                history: history_entries,
                 input: input.into(),
             };
             if writer.is_none() {

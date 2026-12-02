@@ -94,6 +94,7 @@ pub struct TurnCancelled;
 
 pub struct Orchestrator<W, R, P> {
     bindings_identity: std::sync::Arc<()>,
+    configured_backend_strategies: Vec<DebugBackendCacheStrategy>,
     clients: Clients<W, R, P>,
     storage: Storage,
     workflow: config::CheckedWorkflowConfig,
@@ -163,6 +164,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         }
         Self {
             bindings_identity: std::sync::Arc::new(()),
+            configured_backend_strategies: Vec::new(),
             clients,
             storage,
             workflow,
@@ -335,7 +337,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 Ok(artifacts) => {
                     drop(snapshot);
                     progress(TurnProgress::Committing);
-                    self.commit_turn_artifacts(
+                    Box::pin(self.commit_turn_artifacts(
                         &mut session.cache,
                         context,
                         input,
@@ -343,7 +345,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                         &attempt_id,
                         trace,
                         artifacts,
-                    )
+                    ))
                     .await
                 }
                 Err(err) if err.downcast_ref::<TurnCancelled>().is_some() => {
@@ -557,7 +559,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             .as_deref()
             .map(crate::components::planning::state::PlanningState::options_view);
         let turn_ctx = crate::components::context::TurnContext::new(
-            &initial_context,
+            initial_context,
             "",
             request_id,
             &attempt_id,
@@ -631,7 +633,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 let (_, context_warnings) = trace.into_parts();
                 self.persist_generated_options(
                     &mut session.cache,
-                    &initial_context,
+                    initial_context,
                     player_hint,
                     &attempt_id,
                     option_set,
@@ -714,7 +716,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         writer_worker: Option<PrewarmWorker>,
         lanes: &nekos_inference::SessionLanes,
         groups: &prewarm::ReviewGroups,
-        background_group: Option<&nekos_inference::ForkGroup>,
+        background_group: Option<&nekos_inference::PrefixGroup>,
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         trace: &mut AttemptTrace<'_>,
     ) -> Result<GeneratedTurnArtifacts> {
@@ -817,6 +819,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn commit_turn_artifacts(
         &self,
         cache: &mut session_cache::SessionStorageCache,
@@ -954,8 +957,15 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
     pub fn debug_config(&self) -> DebugConfigInfo {
         use strum::VariantArray;
+        let mut backend_cache_strategies = std::collections::BTreeMap::new();
+        for entry in &self.configured_backend_strategies {
+            backend_cache_strategies.insert(entry.backend.clone(), entry.cache_strategy);
+        }
         let mut context_limits = std::collections::BTreeMap::new();
         for runtime in self.inference_runtimes() {
+            backend_cache_strategies
+                .entry(runtime.backend().name().to_owned())
+                .or_insert_with(|| runtime.cache_strategy());
             let policy = runtime.policy().context_limit;
             let key = (
                 runtime.backend().name().to_owned(),
@@ -981,15 +991,33 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect(),
+            backend_cache_strategies: backend_cache_strategies
+                .into_iter()
+                .map(|(backend, cache_strategy)| DebugBackendCacheStrategy {
+                    backend,
+                    cache_strategy,
+                })
+                .collect(),
             context_limits: context_limits.into_values().collect(),
             database_path: self.storage.path().to_path_buf(),
             max_revision_rounds: self.workflow.max_revision_rounds,
             writer_binding: DebugModelBinding::from_client(&self.clients.draft),
+            writer_history: self.writer.history,
             revision_writer_binding: DebugModelBinding::from_client(&self.clients.revision),
+            revision_writer_history: self.revision_writer.history,
             verification_binding: DebugModelBinding::from_client(&self.clients.verification),
+            verification_history: self.review.verification.history,
+            verification_prefix_scope: self.review.verification.prefix_scope.as_str().to_owned(),
             revision_continuity_binding: DebugModelBinding::from_client(
                 &self.clients.revision_continuity,
             ),
+            revision_continuity_history: self.review.revision_continuity.history,
+            revision_continuity_prefix_scope: self
+                .review
+                .revision_continuity
+                .prefix_scope
+                .as_str()
+                .to_owned(),
             audit_bindings: self
                 .clients
                 .audits
@@ -1002,9 +1030,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                             crate::components::review::config::AuditWorldMode::Review,
                             |a| a.world,
                         ),
-                        ephemeral_base_scope: cfg.map_or_else(
+                        history: cfg.map_or(
+                            crate::components::context::HistoryPolicy::Full,
+                            |a| a.history,
+                        ),
+                        prefix_scope: cfg.map_or_else(
                             || "none".into(),
-                            |a| a.ephemeral_base_scope.as_str().to_owned(),
+                            |a| a.prefix_scope.as_str().to_owned(),
                         ),
                         binding: DebugModelBinding::from_client(client),
                     }
@@ -1012,6 +1044,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .collect(),
             repetition: DebugRepetitionConfig {
                 enabled: self.review.repetition.enabled,
+                history: self.review.repetition.history,
+                recent_window: self.review.repetition.recent_window,
+                focus_window: self.review.repetition.focus_window,
                 replay_window: self.review.repetition.replay_window,
             },
             repetition_binding: self
@@ -1027,28 +1062,37 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     let client = self.clients.expression_tasks.get(&t.id);
                     let backend = client.map_or("-", |c| c.backend_name()).to_string();
                     let model = client.map_or("-", |c| c.model_name()).to_string();
-                    DebugTaskBinding {
+                    DebugExpressionTaskBinding {
                         id: t.id.clone(),
                         enabled: t.enabled,
+                        history: t.history,
+                        recent_turns: t.context.recent_turns,
                         binding: DebugModelBinding { backend, model },
                     }
                 })
                 .collect(),
             planner_enabled: self.planner.is_some(),
             background_context: self.planner.as_ref().map(|p| DebugBackgroundContextConfig {
-                history_window: p.background.history_window,
-                ephemeral_base_scope: p.background.ephemeral_base_scope.as_str().to_owned(),
+                history: p.background.history,
+                prefix_scope: p.background_prefix_scope().as_str().to_owned(),
+            }),
+            planning_windows: self.planner.as_ref().map(|p| DebugPlanningWindowsConfig {
+                persona_metric_window: p.persona_metric_window(),
+                relationships_opportunity_window: p.relationships_opportunity_window(),
+                characterizations_metric_window: p.characterizations_metric_window(),
             }),
             planning_tasks: crate::components::planning::PlanningTask::VARIANTS
                 .iter()
                 .map(|&t| {
                     let enabled = self.planner.as_ref().is_some_and(|p| p.enabled(t));
+                    let history = self.planner.as_ref().and_then(|p| p.task_history(t));
                     let client = self.clients.planning.get(&t);
                     let backend = client.map_or("-", |c| c.backend_name()).to_string();
                     let model = client.map_or("-", |c| c.model_name()).to_string();
                     DebugTaskBinding {
                         id: t.configuration_key().to_string(),
                         enabled,
+                        history,
                         binding: DebugModelBinding { backend, model },
                     }
                 })
@@ -1091,7 +1135,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 Some(DebugSetupsConfig {
                     candidate_count: setups.candidate_count,
                     max_active_hooks: setups.max_active_hooks,
-                    history_window: setups.history_window,
+                    history: p.task_history(crate::components::planning::PlanningTask::Setups)?,
                 })
             }),
             payoff: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
@@ -1102,10 +1146,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     ordinary_priority_pressure: po.ordinary_priority_pressure,
                 }
             }),
-            reactive_gate_window: self.planner.as_ref().and_then(|p| {
-                p.input_windows
-                    .get(&crate::components::planning::PlanningTask::ReactiveGate)
-                    .copied()
+            reactive_gate_history: self.planner.as_ref().and_then(|p| {
+                p.task_history(crate::components::planning::PlanningTask::ReactiveGate)
             }),
             environment: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
                 let env = &d.event_designer().environment;
@@ -1122,10 +1164,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     candidate_count: env.candidate_count,
                 }
             }),
-            environment_gate_window: self.planner.as_ref().and_then(|p| {
-                p.input_windows
-                    .get(&crate::components::planning::PlanningTask::EnvironmentGate)
-                    .copied()
+            environment_gate_history: self.planner.as_ref().and_then(|p| {
+                p.task_history(crate::components::planning::PlanningTask::EnvironmentGate)
             }),
             wish: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
                 let wish = &d.event_designer().wish;
@@ -1147,15 +1187,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     partner_selection: wish.partner_selection.clone(),
                 }
             }),
-            wish_gate_window: self.planner.as_ref().and_then(|p| {
-                p.input_windows
-                    .get(&crate::components::planning::PlanningTask::WishGate)
-                    .copied()
+            wish_gate_history: self.planner.as_ref().and_then(|p| {
+                p.task_history(crate::components::planning::PlanningTask::WishGate)
             }),
             options: DebugOptionsConfig {
                 enabled: self.options.enabled,
                 option_count: self.options.option_count,
-                history_window: self.options.history_window,
+                history: self.options.history,
                 thinking_enabled: self.options.thinking_enabled,
                 protocol_repair_attempts: self.options.protocol_repair_attempts,
                 binding: self
@@ -1166,6 +1204,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             },
         }
     }
+}
+
+/// Credential-free backend cache strategy summary for configuration inspection.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugBackendCacheStrategy {
+    pub backend: String,
+    pub cache_strategy: nekos_contracts::backend::CacheStrategyKind,
 }
 
 /// Credential-free model identity for configuration inspection.
@@ -1188,7 +1233,17 @@ impl DebugModelBinding {
 pub struct DebugAuditBinding {
     pub id: String,
     pub world: crate::components::review::config::AuditWorldMode,
-    pub ephemeral_base_scope: String,
+    pub history: crate::components::context::HistoryPolicy,
+    pub prefix_scope: String,
+    pub binding: DebugModelBinding,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugExpressionTaskBinding {
+    pub id: String,
+    pub enabled: bool,
+    pub history: crate::components::context::HistoryPolicy,
+    pub recent_turns: usize,
     pub binding: DebugModelBinding,
 }
 
@@ -1196,12 +1251,16 @@ pub struct DebugAuditBinding {
 pub struct DebugTaskBinding {
     pub id: String,
     pub enabled: bool,
+    pub history: Option<crate::components::context::HistoryPolicy>,
     pub binding: DebugModelBinding,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugRepetitionConfig {
     pub enabled: bool,
+    pub history: crate::components::context::HistoryPolicy,
+    pub recent_window: usize,
+    pub focus_window: usize,
     pub replay_window: usize,
 }
 
@@ -1209,7 +1268,7 @@ pub struct DebugRepetitionConfig {
 pub struct DebugOptionsConfig {
     pub enabled: bool,
     pub option_count: usize,
-    pub history_window: crate::components::context::HistorySelection,
+    pub history: crate::components::context::HistoryPolicy,
     pub thinking_enabled: bool,
     pub protocol_repair_attempts: usize,
     pub binding: Option<DebugModelBinding>,
@@ -1241,15 +1300,22 @@ pub struct DebugComedyEscalationConfig {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugBackgroundContextConfig {
-    pub history_window: crate::components::context::HistorySelection,
-    pub ephemeral_base_scope: String,
+    pub history: crate::components::context::HistoryPolicy,
+    pub prefix_scope: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugPlanningWindowsConfig {
+    pub persona_metric_window: usize,
+    pub relationships_opportunity_window: usize,
+    pub characterizations_metric_window: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugSetupsConfig {
     pub candidate_count: usize,
     pub max_active_hooks: usize,
-    pub history_window: usize,
+    pub history: crate::components::context::HistoryPolicy,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1306,19 +1372,27 @@ pub struct DebugContextLimit {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugConfigInfo {
     pub backend_environments: Vec<String>,
+    pub backend_cache_strategies: Vec<DebugBackendCacheStrategy>,
     pub context_limits: Vec<DebugContextLimit>,
     pub database_path: std::path::PathBuf,
     pub max_revision_rounds: usize,
     pub writer_binding: DebugModelBinding,
+    pub writer_history: crate::components::context::HistoryPolicy,
     pub revision_writer_binding: DebugModelBinding,
+    pub revision_writer_history: crate::components::context::HistoryPolicy,
     pub verification_binding: DebugModelBinding,
+    pub verification_history: crate::components::context::HistoryPolicy,
+    pub verification_prefix_scope: String,
     pub revision_continuity_binding: DebugModelBinding,
+    pub revision_continuity_history: crate::components::context::HistoryPolicy,
+    pub revision_continuity_prefix_scope: String,
     pub audit_bindings: Vec<DebugAuditBinding>,
     pub repetition: DebugRepetitionConfig,
     pub repetition_binding: Option<DebugModelBinding>,
-    pub expression_tasks: Vec<DebugTaskBinding>,
+    pub expression_tasks: Vec<DebugExpressionTaskBinding>,
     pub planner_enabled: bool,
     pub background_context: Option<DebugBackgroundContextConfig>,
+    pub planning_windows: Option<DebugPlanningWindowsConfig>,
     pub planning_tasks: Vec<DebugTaskBinding>,
     pub drama_enabled: bool,
     pub counterpart_selection:
@@ -1328,11 +1402,11 @@ pub struct DebugConfigInfo {
     pub comedy_escalation: Option<DebugComedyEscalationConfig>,
     pub setups: Option<DebugSetupsConfig>,
     pub payoff: Option<DebugPayoffConfig>,
-    pub reactive_gate_window: Option<usize>,
+    pub reactive_gate_history: Option<crate::components::context::HistoryPolicy>,
     pub environment: Option<DebugEnvironmentConfig>,
-    pub environment_gate_window: Option<usize>,
+    pub environment_gate_history: Option<crate::components::context::HistoryPolicy>,
     pub wish: Option<DebugWishConfig>,
-    pub wish_gate_window: Option<usize>,
+    pub wish_gate_history: Option<crate::components::context::HistoryPolicy>,
     pub options: DebugOptionsConfig,
 }
 
@@ -1370,6 +1444,44 @@ impl
         storage: Storage,
         config: crate::config::StartupConfig<crate::config::StartupReady>,
     ) -> Result<Self> {
+        let llm_backends = config.llm_backends();
+        let configured_backend_strategies: Vec<DebugBackendCacheStrategy> = [
+            (
+                llm_backends.claude_code.is_some(),
+                crate::config::BackendKind::ClaudeCode,
+            ),
+            (
+                llm_backends.antigravity.is_some(),
+                crate::config::BackendKind::Antigravity,
+            ),
+            (
+                llm_backends.codex_app_server.is_some(),
+                crate::config::BackendKind::CodexAppServer,
+            ),
+            (
+                llm_backends.gemini.is_some(),
+                crate::config::BackendKind::Gemini,
+            ),
+            (
+                llm_backends.openai.is_some(),
+                crate::config::BackendKind::OpenAi,
+            ),
+            (
+                llm_backends.openrouter.is_some(),
+                crate::config::BackendKind::OpenRouter,
+            ),
+            (
+                llm_backends.deepseek.is_some(),
+                crate::config::BackendKind::DeepSeek,
+            ),
+        ]
+        .into_iter()
+        .filter(|(enabled, _)| *enabled)
+        .map(|(_, kind)| DebugBackendCacheStrategy {
+            backend: kind.wire_id().to_owned(),
+            cache_strategy: kind.cache_strategy(),
+        })
+        .collect();
         let crate::config::PreparedStartupParts {
             workflow,
             planner,
@@ -1422,7 +1534,7 @@ impl
                 .map(|(task, binding)| Ok((task, binding.build_structured(&storage)?)))
                 .collect::<Result<_>>()?,
         };
-        Ok(Self::assembled(
+        let mut orchestrator = Self::assembled(
             storage,
             clients,
             workflow,
@@ -1431,6 +1543,8 @@ impl
             revision_writer,
             review,
             options,
-        ))
+        );
+        orchestrator.configured_backend_strategies = configured_backend_strategies;
+        Ok(orchestrator)
     }
 }

@@ -6,7 +6,7 @@
 //! then verifies every downstream consumer's exact visibility boundary in one place.
 
 use nekos::components::{
-    context::{HistorySelection, StoryContext, TranscriptTurn},
+    context::{HistoryPolicy, PrefixScope, SnapshotIsolation, StoryContext, TranscriptTurn, TurnContext},
     planning::{
         RepetitionView,
         background::{BackgroundAction, BackgroundState, BackgroundUpdate, Perceptible},
@@ -27,7 +27,7 @@ use nekos::components::{
     review::{
         AuditId,
         client::AuditTask,
-        config::{AuditConfig, AuditWorldMode, EphemeralBaseScope},
+        config::{AuditConfig, AuditWorldMode},
         inputs::{
             proposal_feedback_input, render_continuity_timing_input,
             render_world_input as render_review_world_input,
@@ -395,9 +395,9 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             task: AuditTask::Continuity,
             instructions: "check".into(),
             task_instructions: String::new(),
-            history: HistorySelection::Full,
+            history: HistoryPolicy::Full,
             world: AuditWorldMode::Review,
-            ephemeral_base_scope: EphemeralBaseScope::Shared("review_full".into()),
+            prefix_scope: PrefixScope::Shared("review_full".into()),
         },
         AuditInput {
             context: &story,
@@ -420,9 +420,9 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             task: AuditTask::General,
             instructions: "check".into(),
             task_instructions: String::new(),
-            history: HistorySelection::Full,
+            history: HistoryPolicy::Full,
             world: AuditWorldMode::Review,
-            ephemeral_base_scope: EphemeralBaseScope::Shared("review_full".into()),
+            prefix_scope: PrefixScope::Shared("review_full".into()),
         },
         AuditInput {
             context: &story,
@@ -445,9 +445,12 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             task: AuditTask::General,
             instructions: "check".into(),
             task_instructions: String::new(),
-            history: HistorySelection::Recent { turns: 5 },
+            history: HistoryPolicy::Compact {
+                compaction_limit: 45_000,
+                retain_turns: 5,
+            },
             world: AuditWorldMode::None,
-            ephemeral_base_scope: EphemeralBaseScope::None,
+            prefix_scope: PrefixScope::Private,
         },
         AuditInput {
             context: &story,
@@ -649,4 +652,390 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     // 3. ReviewView no longer projects event ledger summaries or retired direction references.
     assert!(!review_world.contains("retired-open-dir"));
     assert!(!review_world.contains("retired_direction_references"));
+}
+
+#[test]
+fn expression_tasks_source_fingerprint_is_compaction_invariant_and_isolates_scene_and_world() {
+    use nekos::components::expression_tasks::{
+        config::{ContextConfig, DecisionConfig, Rule, RuleSet, TaskConfig, TaskConfigData, WorldMode},
+        prepare_current,
+    };
+
+    let make_story = |scene: &str, old_narrative: &str, recent_narrative: &str| StoryContext {
+        session: Session {
+            id: "sess-expr".into(),
+            player_character: "嘉祥".into(),
+            scene_id: None,
+            fork_origin: None,
+            last_turn_id: Some("turn-7".into()),
+            context_revision: 0,
+        },
+        current_time: "2026-09-03T12:15:00+09:00".into(),
+        scene_context: scene.into(),
+        transcript: (1..=7)
+            .map(|seq| TranscriptTurn {
+                turn: ArchivedTurn {
+                    id: format!("turn-{seq}"),
+                    session_id: "sess-expr".into(),
+                    parent_turn_id: (seq > 1).then(|| format!("turn-{}", seq - 1)),
+                    request_id: format!("req-{seq}"),
+                    turn_sequence: seq,
+                    user_input: format!("用户输入-{seq}"),
+                    end_time: format!("2026-09-03T12:0{seq}:00+09:00"),
+                },
+                narrative: if seq == 1 {
+                    old_narrative.into()
+                } else if seq == 7 {
+                    recent_narrative.into()
+                } else {
+                    format!("红豆：第{seq}轮普通对话。")
+                },
+            })
+            .collect(),
+    };
+
+    let make_task = |history: HistoryPolicy, scene: bool, world: WorldMode| {
+        TaskConfig::new(TaskConfigData {
+            id: "expr_test".into(),
+            enabled: true,
+            writer_model: "gemini-4-neon-low".into(),
+            history,
+            instructions: "expression rules".into(),
+            context: ContextConfig {
+                scene,
+                recent_turns: 2,
+                include_target_narrative: true,
+                world,
+            },
+            ruleset: RuleSet {
+                version: 2,
+                speakers: vec!["红豆".into()],
+                aliases: BTreeMap::new(),
+                rules: vec![Rule {
+                    id: "rule_a".into(),
+                    enabled: true,
+                    actors: vec!["红豆".into()],
+                    definition: "check".into(),
+                    repair: "fix".into(),
+                    decision: DecisionConfig::Always,
+                }],
+            },
+        })
+        .check()
+        .unwrap()
+    };
+
+    let story_base = make_story("SECRET_SCENE_TEXT", "红豆：很久以前的对话。", "红豆：最近一句。");
+    let turn_base = TurnContext::new(&story_base, "嘉祥：继续。", "req-8", "att-8");
+    let compact_task = make_task(
+        HistoryPolicy::Compact {
+            compaction_limit: 45_000,
+            retain_turns: 5,
+        },
+        false,
+        WorldMode::None,
+    );
+    let base = prepare_current(&compact_task, &turn_base, "红豆：本轮台词。", "SECRET_REVIEW_WORLD")
+        .unwrap();
+
+    // 1. scene=false & world=none strictly isolate scene and world out of fixed, metadata, and input.
+    assert_eq!(base.context.fixed.len(), 1);
+    let fixed_text = base.context.fixed[0].parts[0]["text"].as_str().unwrap();
+    assert_eq!(fixed_text, "## history\n");
+    assert!(!fixed_text.contains("SECRET_SCENE_TEXT"));
+    let input_text = base.context.input.text();
+    assert!(!input_text.contains("SECRET_SCENE_TEXT"));
+    assert!(!input_text.contains("SECRET_REVIEW_WORLD"));
+    assert!(!input_text.contains("## history"));
+    let meta_line = input_text
+        .strip_prefix("## task\n")
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap();
+    let meta: serde_json::Value = serde_json::from_str(meta_line).unwrap();
+    assert!(meta.get("scene").is_none());
+    assert!(meta.get("world").is_none());
+
+    // 2. Per-turn HistoryEntry + required_from_entry_id pin for recent_turns=2 -> turn-6.
+    assert_eq!(base.context.history.len(), 7);
+    assert_eq!(base.context.required_from_entry_id.as_deref(), Some("turn-6"));
+    for (idx, entry) in base.context.history.iter().enumerate() {
+        let seq = idx + 1;
+        assert_eq!(entry.id, format!("turn-{seq}"));
+        let text = entry.messages[0].parts[0]["text"].as_str().unwrap();
+        assert!(text.contains(&format!("### Turn {seq} | 时间：")));
+    }
+
+    // 3. SourceFingerprint is invariant across physical HistoryPolicy changes, turns older than recent_turns,
+    //    and unsubscribed scene/world edits.
+    let full_task = make_task(HistoryPolicy::Full, false, WorldMode::None);
+    let with_full =
+        prepare_current(&full_task, &turn_base, "红豆：本轮台词。", "SECRET_REVIEW_WORLD").unwrap();
+    assert_eq!(base.source, with_full.source);
+
+    let story_old_edit =
+        make_story("DIFFERENT_SCENE", "红豆：远古回合改写。", "红豆：最近一句。");
+    let turn_old_edit = TurnContext::new(&story_old_edit, "嘉祥：继续。", "req-8", "att-8");
+    let with_old_edit = prepare_current(
+        &compact_task,
+        &turn_old_edit,
+        "红豆：本轮台词。",
+        "DIFFERENT_WORLD",
+    )
+    .unwrap();
+    assert_eq!(base.source, with_old_edit.source);
+
+    // 4. Changes within recent_turns or candidate narrative DO change SourceFingerprint.
+    let story_recent_edit =
+        make_story("SECRET_SCENE_TEXT", "红豆：很久以前的对话。", "红豆：最近一句改了。");
+    let turn_recent_edit = TurnContext::new(&story_recent_edit, "嘉祥：继续。", "req-8", "att-8");
+    let with_recent_edit = prepare_current(
+        &compact_task,
+        &turn_recent_edit,
+        "红豆：本轮台词。",
+        "SECRET_REVIEW_WORLD",
+    )
+    .unwrap();
+    assert_ne!(base.source, with_recent_edit.source);
+
+    let with_diff_candidate =
+        prepare_current(&compact_task, &turn_base, "红豆：另一句台词。", "SECRET_REVIEW_WORLD")
+            .unwrap();
+    assert_ne!(base.source, with_diff_candidate.source);
+
+    // 5. Subscribing to scene=true and world=review includes both and binds them into SourceFingerprint.
+    let subscribed = make_task(HistoryPolicy::Full, true, WorldMode::Review);
+    let sub_a =
+        prepare_current(&subscribed, &turn_base, "红豆：本轮台词。", "WORLD_A").unwrap();
+    let sub_b =
+        prepare_current(&subscribed, &turn_base, "红豆：本轮台词。", "WORLD_B").unwrap();
+    let sub_scene =
+        prepare_current(&subscribed, &turn_old_edit, "红豆：本轮台词。", "WORLD_A").unwrap();
+    assert_eq!(
+        sub_a.context.fixed[0].parts[0]["text"].as_str().unwrap(),
+        "## scene\n\nSECRET_SCENE_TEXT\n\n## history\n"
+    );
+    assert!(sub_a.context.input.text().contains("WORLD_A"));
+    assert_ne!(sub_a.source, sub_b.source);
+    assert_ne!(sub_a.source, sub_scene.source);
+}
+
+#[test]
+fn per_turn_history_entry_projection_matrix_invariants_across_planning_and_review() {
+    use nekos::components::{
+        expression_tasks::prepare_current,
+        planning::{
+            PlanningTask, WorldPlanningSession, config::file::PlanningConfigFile,
+        },
+        review::{
+            config::file::ReviewConfigFile,
+            repetition::{self, RepetitionInput},
+        },
+    };
+    use nekos_inference::ContextKind;
+    use std::path::Path;
+
+    let checked_planning = PlanningConfigFile::load(Path::new("planning.toml"))
+        .unwrap()
+        .resolve_checked(Path::new("."))
+        .unwrap()
+        .unwrap();
+    let checked_review = ReviewConfigFile::parse(include_str!("../review.toml"))
+        .unwrap()
+        .resolve(Path::new("."))
+        .unwrap();
+
+    let story = StoryContext {
+        session: Session {
+            id: "sess-history-matrix".into(),
+            player_character: "嘉祥".into(),
+            scene_id: None,
+            fork_origin: None,
+            last_turn_id: Some("turn-10".into()),
+            context_revision: 3,
+        },
+        current_time: "2026-09-03T12:20:00+09:00".into(),
+        scene_context: "La Soleil 午后客厅".into(),
+        transcript: (1..=10)
+            .map(|seq| TranscriptTurn {
+                turn: ArchivedTurn {
+                    id: format!("turn-{seq}"),
+                    session_id: "sess-history-matrix".into(),
+                    parent_turn_id: (seq > 1).then(|| format!("turn-{}", seq - 1)),
+                    request_id: format!("req-{seq}"),
+                    turn_sequence: seq,
+                    user_input: format!("嘉祥：第{seq}轮输入。"),
+                    end_time: format!("2026-09-03T12:{seq:02}:00+09:00"),
+                },
+                narrative: format!("红豆：第{seq}轮正文。"),
+            })
+            .collect(),
+    };
+    let draft = TurnDraft::new(10, "红豆：本轮候选正文。".into())
+        .check("嘉祥")
+        .unwrap();
+
+    let assert_per_turn_entries = |label: &str, entries: &[nekos_inference::HistoryEntry]| {
+        assert_eq!(entries.len(), 10, "{label}: expected 10 per-turn HistoryEntry items");
+        for (idx, entry) in entries.iter().enumerate() {
+            let seq = idx + 1;
+            assert_eq!(entry.id, format!("turn-{seq}"), "{label}: entry id mismatch");
+            assert_eq!(entry.messages.len(), 1, "{label}: expected single message per turn");
+            let text = entry.messages[0].parts[0]["text"].as_str().unwrap();
+            assert!(
+                text.contains(&format!("### Turn {seq} | 时间：2026-09-03T12:{seq:02}:00+09:00")),
+                "{label}: missing turn header in entry {seq}: {text}"
+            );
+            assert!(text.contains(&format!("嘉祥：第{seq}轮输入。")), "{label}");
+            assert!(text.contains(&format!("红豆：第{seq}轮正文。")), "{label}");
+        }
+    };
+
+    // 1. Planning tasks: background + recognitions + gates + creative planners.
+    let mut state = PlanningState::default();
+    state.background.foreground = vec!["红豆".into(), "椰子".into()];
+    state.drama.as_mut().unwrap().creative.wishes.push(CharacterWish {
+        id: "wish-1".into(),
+        owner: "红豆".into(),
+        facet_id: "azuki_1".into(),
+        preferred_partner: Some("椰子".into()),
+        wish: "一起试喝新茶".into(),
+        origin_turn: 1,
+        status: WishStatus::Dormant,
+        surfaced_turn: None,
+        unperformed_attempts: 0,
+        closed_reason: None,
+    });
+    let session = WorldPlanningSession::new(
+        state,
+        &checked_planning,
+        story.clone(),
+        "嘉祥：继续。".into(),
+        "matrix-seed".into(),
+    )
+    .unwrap();
+
+    let mut planning_requests = vec![session.background_task().unwrap()];
+    planning_requests.extend(session.recognition_tasks().unwrap());
+    planning_requests.push(session.input_constraints_task().unwrap().unwrap());
+    planning_requests.push(session.coupling_task().unwrap().unwrap());
+    planning_requests.push(session.reactive_gate_task().unwrap().unwrap());
+    planning_requests.push(session.environment_gate_task().unwrap().unwrap());
+    planning_requests.push(session.wish_gate_task().unwrap().unwrap());
+    planning_requests.push(session.setup_generation_plan().unwrap().unwrap().request);
+    planning_requests.push(session.wish_generation_plan().unwrap().unwrap().request);
+    planning_requests.push(session.characterization_task().unwrap().unwrap());
+
+    for mut task in planning_requests {
+        let label = task.task.label();
+        let dynamic: serde_json::Value = serde_json::from_str(&task.request.input.text()).unwrap();
+        assert!(dynamic.get("scene").is_none(), "{label} must not embed scene in dynamic JSON");
+        assert!(
+            dynamic.get("committed_turns").is_none(),
+            "{label} must not embed committed_turns in dynamic JSON"
+        );
+        task.bind(session.context(), "att-matrix", "req-matrix").unwrap();
+        let logical = task.request.logical_context.as_ref().unwrap();
+        assert_eq!(
+            logical.kind,
+            ContextKind::Snapshot {
+                isolation: task.task.snapshot_isolation()
+            },
+            "{label}"
+        );
+        if task.task == PlanningTask::Background {
+            assert_eq!(logical.prefix_scope, PrefixScope::Shared("background_full".into()));
+            assert_eq!(logical.compaction, nekos_inference::CompactionPolicy::Full);
+        } else {
+            assert_eq!(logical.prefix_scope, PrefixScope::Private, "{label}");
+        }
+        assert_eq!(logical.fixed.len(), 1, "{label}");
+        let fixed = logical.fixed[0].parts[0]["text"].as_str().unwrap();
+        assert!(fixed.contains("## 主控人物\n\n嘉祥"), "{label}");
+        assert!(fixed.contains("## 场景前情\n\nLa Soleil 午后客厅"), "{label}");
+        assert!(fixed.contains("## 已提交对话记录"), "{label}");
+        assert_per_turn_entries(label, &logical.history);
+        let expected_required = task
+            .committed_turns
+            .iter()
+            .copied()
+            .min()
+            .map(|seq| format!("turn-{seq}"));
+        assert_eq!(logical.required_from_entry_id, expected_required, "{label}");
+    }
+
+    // 2. Review tasks: audits, repetition, and expression_tasks.
+    for audit in &checked_review.audits {
+        let req = audit_request(
+            audit,
+            AuditInput {
+                context: &story,
+                user_input: "嘉祥：继续。",
+                draft: &draft,
+                world_context_text: "",
+                continuity_timing_text: "",
+                attempt_id: "att-matrix",
+                request_id: "req-matrix",
+            },
+        );
+        let label = format!("audit:{}", audit.id);
+        assert_eq!(
+            req.context.kind,
+            ContextKind::Snapshot {
+                isolation: SnapshotIsolation::Strict
+            },
+            "{label}"
+        );
+        assert_eq!(req.context.prefix_scope, audit.prefix_scope, "{label}");
+        assert_eq!(req.context.compaction, audit.history.compaction_policy(), "{label}");
+        assert!(!req.context.input.text().contains("### Turn 1 | 时间："), "{label}");
+        assert_per_turn_entries(&label, &req.context.history);
+    }
+
+    let rep = repetition::prepare(
+        &checked_review.repetition,
+        &RepetitionInput {
+            context: &story,
+            user_input: "嘉祥：继续。",
+            draft: &draft,
+            planner_context: None,
+            attempt_id: "att-matrix",
+            request_id: "req-matrix",
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        rep.context.kind,
+        ContextKind::Snapshot {
+            isolation: SnapshotIsolation::Strict
+        }
+    );
+    assert_eq!(rep.context.prefix_scope, PrefixScope::Private);
+    assert_eq!(rep.context.required_from_entry_id.as_deref(), Some("turn-1"));
+    assert!(!rep.context.input.text().contains("## history"));
+    assert!(rep.context.input.text().contains("\"replay_from_turn\":1"));
+    assert!(rep.context.input.text().contains("\"recent_from_turn\":3"));
+    assert_per_turn_entries("repetition", &rep.context.history);
+
+    let turn_ctx = TurnContext::new(&story, "嘉祥：继续。", "req-matrix", "att-matrix");
+    for expr_task in &checked_review.expression_tasks {
+        let req = prepare_current(expr_task, &turn_ctx, &draft.narrative, "").unwrap();
+        let label = format!("expression_task:{}", expr_task.id);
+        assert_eq!(
+            req.context.kind,
+            ContextKind::Snapshot {
+                isolation: SnapshotIsolation::Strict
+            },
+            "{label}"
+        );
+        assert_eq!(req.context.prefix_scope, PrefixScope::Private, "{label}");
+        assert_eq!(
+            req.context.required_from_entry_id.as_deref(),
+            Some("turn-6"),
+            "{label}"
+        );
+        assert!(!req.context.input.text().contains("## history"), "{label}");
+        assert_per_turn_entries(&label, &req.context.history);
+    }
 }

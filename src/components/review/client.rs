@@ -184,41 +184,21 @@ mod task_contract_tests {
 
     use nekos_contracts::Usage;
     use nekos_inference::{
-        Authority, Backend, BackendFuture, BackendResponse, InferenceClient, LogicalContext,
-        SessionEvents,
+        Authority, Backend, BackendFuture, BackendResponse, CacheStrategy, HistoryEntry,
+        ImplicitPrefixTransport, InferenceClient, LogicalContext,
         types::{ModelMetrics, ModelOutput},
     };
     use std::sync::{Arc, Mutex};
     struct SchemaProbe {
         schemas: Mutex<Vec<Value>>,
     }
-    impl Backend for SchemaProbe {
-        fn name(&self) -> &'static str {
-            "schema-probe"
-        }
-        fn model(&self) -> &'static str {
-            "probe"
-        }
-        fn identity(&self) -> String {
-            "schema-probe".into()
-        }
-        fn policy(&self) -> nekos_inference::SessionPolicy {
-            nekos_inference::SessionPolicy::new(
-                false,
-                nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
-                None,
-            )
-        }
-        fn supports_sessions(&self) -> bool {
-            false
-        }
-        fn generate<'a>(
+    impl ImplicitPrefixTransport for SchemaProbe {
+        fn generate_with_prefix<'a>(
             &'a self,
             request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
             _: &'a LogicalContext,
+            _: &'a [HistoryEntry],
             _: Option<&'a str>,
-            _: &'a mut dyn SessionEvents,
-            _delivery: &'a nekos_inference::Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             let request = request.request();
             Box::pin(async move {
@@ -245,6 +225,25 @@ mod task_contract_tests {
                     physical_input_tokens: None,
                 })
             })
+        }
+    }
+    impl Backend for SchemaProbe {
+        fn cache_strategy(&self) -> CacheStrategy<'_> {
+            CacheStrategy::ImplicitCrossSession(self)
+        }
+        fn name(&self) -> &'static str {
+            "schema-probe"
+        }
+        fn model(&self) -> &'static str {
+            "probe"
+        }
+        fn identity(&self) -> String {
+            "schema-probe".into()
+        }
+        fn policy(&self) -> nekos_inference::SessionPolicy {
+            nekos_inference::SessionPolicy::new(
+                nekos_inference::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
+            )
         }
     }
     #[tokio::test]

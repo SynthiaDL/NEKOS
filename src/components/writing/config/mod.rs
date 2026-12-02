@@ -1,11 +1,16 @@
 //! Writer prompt and generation policies.
 pub mod file;
-use crate::config::{Error, Result};
+pub use file::WRITING_CONFIG_VERSION;
+use crate::{
+    components::context::HistoryPolicy,
+    config::{Error, Result},
+};
 use nekos_contracts::state::Unchecked;
 
 #[derive(Debug, Clone)]
 pub struct WritingConfigData {
     pub instructions: String,
+    pub history: HistoryPolicy,
     pub thinking_enabled: bool,
     pub retain_attempt_thought_signatures: bool,
     pub turn_reminder: Option<String>,
@@ -45,6 +50,12 @@ impl WritingConfig {
         if self.data.instructions.trim().is_empty() {
             return Err(Error::InvalidConfiguration(
                 "writer instructions must not be empty".into(),
+            ));
+        }
+        if !self.data.history.is_valid() {
+            return Err(Error::InvalidConfiguration(
+                "writer history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }"
+                    .into(),
             ));
         }
         if let Some(reminder) = &self.data.turn_reminder
@@ -118,5 +129,59 @@ mod tests {
         let mut raw = checked.into_unchecked();
         raw.instructions = " \t\n".into();
         assert!(raw.check().is_err());
+    }
+
+    #[test]
+    fn tracked_writing_toml_v4_validates_history_policy_and_rejects_old_or_invalid() {
+        let parsed = file::WritingConfigFile::parse(include_str!("../../../../writing.toml"))
+            .unwrap();
+        let draft = parsed.draft(std::path::Path::new(".")).unwrap();
+        let revision = parsed.revision(std::path::Path::new(".")).unwrap();
+        assert_eq!(draft.history, HistoryPolicy::Full);
+        assert_eq!(revision.history, HistoryPolicy::Full);
+
+        let old_version =
+            include_str!("../../../../writing.toml").replace("version = 4", "version = 3");
+        let err = file::WritingConfigFile::parse(&old_version).err().unwrap();
+        assert!(err.to_string().contains("unsupported writing config version"));
+
+        let missing_history =
+            include_str!("../../../../writing.toml").replacen("history = \"full\"\n", "", 1);
+        assert!(file::WritingConfigFile::parse(&missing_history).is_err());
+
+        let compact = include_str!("../../../../writing.toml").replace(
+            "history = \"full\"",
+            "history = { compaction_limit = 60000, retain_turns = 8 }",
+        );
+        let compact_draft = file::WritingConfigFile::parse(&compact)
+            .unwrap()
+            .draft(std::path::Path::new("."))
+            .unwrap();
+        assert_eq!(
+            compact_draft.history,
+            HistoryPolicy::Compact {
+                compaction_limit: 60000,
+                retain_turns: 8,
+            }
+        );
+
+        for bad in [
+            HistoryPolicy::Compact {
+                compaction_limit: 512,
+                retain_turns: 8,
+            },
+            HistoryPolicy::Compact {
+                compaction_limit: 60000,
+                retain_turns: 0,
+            },
+            HistoryPolicy::Compact {
+                compaction_limit: 60000,
+                retain_turns: 1001,
+            },
+        ] {
+            let mut raw = draft.clone().into_unchecked();
+            raw.history = bad;
+            assert!(raw.check().is_err(), "expected rejection for {bad:?}");
+        }
     }
 }

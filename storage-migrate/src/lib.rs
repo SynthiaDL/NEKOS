@@ -180,10 +180,32 @@ pub fn apply_with_options(
         if version < 10 {
             migrations::migrate_v9_to_v10(&tx).context("add base synchronization identity")?;
         }
+        let mut pre_cleared_caches = std::collections::BTreeMap::<String, u64>::new();
+        if version < 11 {
+            for (category, query) in [
+                (
+                    "backend_conversations",
+                    "SELECT count(*) FROM backend_conversations",
+                ),
+                (
+                    "backend_prefix_caches",
+                    "SELECT count(*) FROM backend_prefix_caches",
+                ),
+            ] {
+                let count: u64 = tx.query_row(query, [], |r| r.get(0))?;
+                pre_cleared_caches.insert(category.to_owned(), count);
+            }
+            migrations::migrate_v10_to_v11(&tx)
+                .context("upgrade prefix cache audit columns and clear ephemeral cache tables")?;
+        }
         tx.execute_batch(SQL)?;
         validate(&tx).context("validate migrated database layout")?;
-        let report = data::migrate(&tx, version < VERSION, options.reset_unverified_activities)
-            .context("migrate persistent data formats")?;
+        let mut report =
+            data::migrate(&tx, version < VERSION, options.reset_unverified_activities)
+                .context("migrate persistent data formats")?;
+        for (category, count) in pre_cleared_caches {
+            *report.invalidated_caches.entry(category).or_default() += count;
+        }
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             bail!("migrated database contains invalid foreign key references");
         }

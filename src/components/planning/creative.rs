@@ -3,7 +3,7 @@ use super::designer::OpeningMode;
 use super::identity::{CreativePreparationId, OpeningRevisionId, PlanningBoundaryId};
 use super::tasks::{PlanningRequest, PlanningTask};
 use crate::Result;
-use crate::components::context::StoryContext;
+use crate::components::context::{HistoryPolicy, StoryContext};
 use crate::components::error::Error as ComponentError;
 use crate::components::planning::WorldPlanningSession;
 use crate::components::planning::drama::ConfigChecked;
@@ -127,6 +127,27 @@ impl ComedyTask {
 struct PayoffHookView<'a> {
     detail: &'a str,
     trigger_window: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    earliest_time: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    evidence: Vec<usize>,
+}
+
+impl<'a> PayoffHookView<'a> {
+    fn from_hook(hook: &'a crate::components::planning::drama::events::Hook) -> Self {
+        let evidence: BTreeSet<usize> = hook
+            .evidence
+            .iter()
+            .chain(hook.proposal.existing_evidence.iter())
+            .map(|citation| citation.turn)
+            .collect();
+        Self {
+            detail: &hook.proposal.detail,
+            trigger_window: &hook.proposal.trigger_window,
+            earliest_time: hook.proposal.earliest_time.as_deref(),
+            evidence: evidence.into_iter().collect(),
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -247,11 +268,7 @@ impl Serialize for OpeningPlan {
     ) -> std::result::Result<S::Ok, S::Error> {
         match self {
             Self::Comedy { task, .. } => task.view().serialize(serializer),
-            Self::Payoff { hook, .. } => PayoffHookView {
-                detail: &hook.proposal.detail,
-                trigger_window: &hook.proposal.trigger_window,
-            }
-            .serialize(serializer),
+            Self::Payoff { hook, .. } => PayoffHookView::from_hook(hook).serialize(serializer),
             Self::ReactiveComedy { task, .. } => task.serialize(serializer),
             Self::ComedyEscalation { task, .. } => task.view().serialize(serializer),
             Self::EnvironmentDesign { task, .. } => task.serialize(serializer),
@@ -269,13 +286,11 @@ enum CreativeRequest<'a> {
 }
 #[derive(Serialize)]
 struct CreativeInput<'a, T> {
-    scene: &'a str,
     foreground: &'a [String],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     visible_changes: Vec<crate::components::planning::output::VisibleChangeBrief<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     proposal_rejections: Vec<crate::components::planning::proposals::ReviewFeedbackView<'a>>,
-    committed_turns: Vec<super::planner::requests::CommittedTurn<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     current_time: Option<&'a str>,
     current_input: &'a str,
@@ -333,7 +348,7 @@ enum SelectedContent {
 
 struct CreativeStepSettings<'a> {
     candidate_count: Option<usize>,
-    history_window: usize,
+    history: HistoryPolicy,
     timeout_seconds: u64,
     instructions: &'a str,
 }
@@ -368,10 +383,9 @@ impl SelectedOpening {
             SelectedContent::Comedy { task, .. } => serde_json::to_value(task.view())?,
             SelectedContent::ReactiveComedy { task, .. } => serde_json::to_value(task)?,
             SelectedContent::Escalation { task, .. } => serde_json::to_value(task.view())?,
-            SelectedContent::Payoff { hook, .. } => serde_json::to_value(PayoffHookView {
-                detail: &hook.proposal.detail,
-                trigger_window: &hook.proposal.trigger_window,
-            })?,
+            SelectedContent::Payoff { hook, .. } => {
+                serde_json::to_value(PayoffHookView::from_hook(hook))?
+            }
             SelectedContent::Environment { task, .. } => serde_json::to_value(task)?,
         })
     }
@@ -621,43 +635,43 @@ impl<'a> CreativePlanning<'a> {
         match task {
             PlanningTask::Comedy => CreativeStepSettings {
                 candidate_count: Some(ed.comedy.candidate_count),
-                history_window: ed.comedy.history_window,
+                history: ed.comedy.history,
                 timeout_seconds: ed.comedy.timeout_seconds,
                 instructions: &ed.comedy.instructions,
             },
             PlanningTask::Payoff => CreativeStepSettings {
                 candidate_count: Some(ed.payoff.candidate_count),
-                history_window: ed.payoff.history_window,
+                history: ed.payoff.history,
                 timeout_seconds: ed.payoff.timeout_seconds,
                 instructions: &ed.payoff.instructions,
             },
             PlanningTask::ComedyReview => CreativeStepSettings {
                 candidate_count: None,
-                history_window: ed.comedy_review.history_window,
+                history: ed.comedy_review.history,
                 timeout_seconds: ed.comedy_review.timeout_seconds,
                 instructions: &ed.comedy_review.instructions,
             },
             PlanningTask::ComedyRevision => CreativeStepSettings {
                 candidate_count: Some(1),
-                history_window: ed.comedy_revision.history_window,
+                history: ed.comedy_revision.history,
                 timeout_seconds: ed.comedy_revision.timeout_seconds,
                 instructions: &ed.comedy_revision.instructions,
             },
             PlanningTask::ReactiveComedy => CreativeStepSettings {
                 candidate_count: Some(ed.reactive_comedy.candidate_count),
-                history_window: ed.reactive_comedy.history_window,
+                history: ed.reactive_comedy.history,
                 timeout_seconds: ed.reactive_comedy.timeout_seconds,
                 instructions: &ed.reactive_comedy.instructions,
             },
             PlanningTask::ComedyEscalation => CreativeStepSettings {
                 candidate_count: None,
-                history_window: ed.comedy_escalation.history_window,
+                history: ed.comedy_escalation.history,
                 timeout_seconds: ed.comedy_escalation.timeout_seconds,
                 instructions: &ed.comedy_escalation.instructions,
             },
             PlanningTask::EnvironmentDesign => CreativeStepSettings {
                 candidate_count: Some(ed.environment.candidate_count),
-                history_window: ed.environment.history_window,
+                history: ed.environment.history,
                 timeout_seconds: ed.environment.timeout_seconds,
                 instructions: &ed.environment.instructions,
             },
@@ -744,32 +758,10 @@ impl<'a> CreativePlanning<'a> {
         };
         let CreativeStepSettings {
             candidate_count,
-            history_window,
+            history,
             instructions,
             ..
         } = self.step_settings(kind);
-        let mut selected_turns: BTreeSet<u64> =
-            crate::components::context::recent_slice(&self.context.transcript, history_window)
-                .iter()
-                .map(|t| t.turn.turn_sequence)
-                .collect();
-        if let CreativeRequest::Generate(OpeningPlan::Payoff { hook, .. }) = request {
-            for citation in hook
-                .evidence
-                .iter()
-                .chain(hook.proposal.existing_evidence.iter())
-            {
-                if let Ok(turn) = u64::try_from(citation.turn) {
-                    selected_turns.insert(turn);
-                }
-            }
-        }
-        let selected: Vec<_> = self
-            .context
-            .transcript
-            .iter()
-            .filter(|t| selected_turns.contains(&t.turn.turn_sequence))
-            .collect();
         let visible_changes = self
             .visible_changes
             .as_deref()
@@ -778,12 +770,10 @@ impl<'a> CreativePlanning<'a> {
             .map(crate::components::planning::output::VisibleChangeBrief::from)
             .collect();
         let payload = CreativeInput {
-            scene: &self.context.scene_context,
             current_time: self.through_time.as_deref(),
             foreground,
             visible_changes,
             current_input: &self.input,
-            committed_turns: selected.iter().map(|t| (*t).into()).collect(),
             proposal_rejections:
                 crate::components::planning::proposals::scoped_planning_feedback_input(
                     &self.state.creative.proposal_rejections,
@@ -810,7 +800,8 @@ impl<'a> CreativePlanning<'a> {
                 input: serde_json::to_string(&payload)?.into(),
                 schema,
             },
-            selected.iter().map(|t| t.turn.turn_sequence).collect(),
+            vec![],
+            history,
         );
         task.bind(self.context, self.attempt, self.request_id)?;
         Ok(task)
@@ -1503,8 +1494,10 @@ mod tests {
     }
 
     #[test]
-    fn payoff_task_unions_older_hook_evidence_turns_with_history_window() {
-        use crate::components::context::TranscriptTurn;
+    fn payoff_task_uses_canonical_history_policy_and_self_contained_hook_view() {
+        use crate::components::context::{
+            ContextKind, PrefixScope, SnapshotIsolation, TranscriptTurn,
+        };
         use crate::components::planning::drama::events::{Hook, HookCandidate, HookStatus};
         use nekos_contracts::persistence::ArchivedTurn;
 
@@ -1513,8 +1506,8 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let history_window = config.event_designer().payoff.history_window;
-        let total_turns = history_window + 4;
+        let retain_turns = config.event_designer().payoff.history.retain_turns().unwrap();
+        let total_turns = retain_turns + 4;
         let transcript: Vec<TranscriptTurn> = (1..=total_turns)
             .map(|n| TranscriptTurn {
                 turn: ArchivedTurn {
@@ -1542,8 +1535,6 @@ mod tests {
             current_time: "2026-10-01T12:30:00Z".into(),
             scene_context: String::new(),
         };
-        // Cite turn 1 (existing_evidence), turn 2 (evidence, duplicated), and a recent turn
-        // inside history_window to verify union, deduplication, and chronological ordering.
         let recent_turn = total_turns - 1;
         let hook = Hook {
             id: "old-hook".into(),
@@ -1551,7 +1542,7 @@ mod tests {
                 detail: "early setup detail".into(),
                 existing_evidence: Some(Citation { turn: 1 }),
                 trigger_window: "later".into(),
-                earliest_time: None,
+                earliest_time: Some("2026-10-01T12:15:00Z".into()),
             },
             status: HookStatus::Ready,
             evidence: vec![
@@ -1584,14 +1575,21 @@ mod tests {
         };
 
         let task = creative.opening_task().unwrap().unwrap();
-        let mut expected: Vec<u64> = vec![1, 2];
-        expected.extend(((total_turns - history_window + 1) as u64)..=(total_turns as u64));
-        assert_eq!(task.committed_turns, expected);
+        assert!(task.committed_turns.is_empty());
 
         let payload: Value = serde_json::from_str(&task.request.input.text()).unwrap();
+        assert!(payload.get("scene").is_none());
+        assert!(payload.get("committed_turns").is_none());
         assert!(payload.get("recent_events").is_none());
         assert!(payload.get("player_character").is_none());
         assert!(payload.get("candidate_count").is_none());
+        assert_eq!(payload["task"]["detail"], "early setup detail");
+        assert_eq!(payload["task"]["trigger_window"], "later");
+        assert_eq!(payload["task"]["earliest_time"], "2026-10-01T12:15:00Z");
+        assert_eq!(
+            payload["task"]["evidence"],
+            json!([1, 2, recent_turn])
+        );
         assert!(
             task.request
                 .instructions
@@ -1600,22 +1598,22 @@ mod tests {
                     config.event_designer().payoff.candidate_count
                 ))
         );
-        let payload_turns: Vec<u64> = payload["committed_turns"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["turn"].as_u64().unwrap())
-            .collect();
-        assert_eq!(payload_turns, expected);
-        let authority = task
-            .request
-            .logical_context
-            .as_ref()
-            .unwrap()
-            .authority
-            .as_ref()
-            .unwrap();
-        let expected_ids: Vec<String> = expected.iter().map(|n| format!("turn-{n}")).collect();
+        let logical = task.request.logical_context.as_ref().unwrap();
+        assert_eq!(
+            logical.kind,
+            ContextKind::Snapshot {
+                isolation: SnapshotIsolation::Linear
+            }
+        );
+        assert_eq!(logical.prefix_scope, PrefixScope::Private);
+        assert_eq!(
+            logical.compaction,
+            config.event_designer().payoff.history.compaction_policy()
+        );
+        assert_eq!(logical.required_from_entry_id, None);
+        assert_eq!(logical.history.len(), total_turns);
+        let authority = logical.authority.as_ref().unwrap();
+        let expected_ids: Vec<String> = (1..=total_turns).map(|n| format!("turn-{n}")).collect();
         assert_eq!(authority.committed_turn_ids, expected_ids);
     }
 
@@ -1936,8 +1934,16 @@ mod tests {
             assert_eq!(selected.foreground(), expected_foreground);
             if selected.comedy_opening().is_some() {
                 let request = creative.task(CreativeRequest::Review(&selected)).unwrap();
+                assert_eq!(
+                    request.request.logical_context.as_ref().unwrap().kind,
+                    crate::components::context::ContextKind::Snapshot {
+                        isolation: crate::components::context::SnapshotIsolation::Strict
+                    }
+                );
                 let review: Value = serde_json::from_str(&request.request.input.text()).unwrap();
                 assert!(review.get("facet_comedy").is_none());
+                assert!(review.get("scene").is_none());
+                assert!(review.get("committed_turns").is_none());
                 for field in ["task", "foreground"] {
                     assert_eq!(review[field], generation[field], "{field}");
                 }

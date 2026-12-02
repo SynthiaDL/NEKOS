@@ -267,33 +267,33 @@ impl<'a> PreparedAdvance<'a> {
 impl WorldPlanningSession<'_> {
     pub fn background_task(&self) -> Result<PlanningRequest> {
         let request = self.background_request()?;
-        let committed_turns = self
-            .background
-            .history_window
-            .select(&self.context.transcript)
-            .iter()
-            .map(|t| t.turn.turn_sequence)
-            .collect();
-        Ok(
-            PlanningRequest::new(PlanningTask::Background, request, committed_turns)
-                .with_snapshot_binding(self.background.clone()),
+        Ok(PlanningRequest::new(
+            PlanningTask::Background,
+            request,
+            vec![],
+            self.background.history,
         )
+        .with_prefix_scope(self.background.prefix_scope.clone()))
     }
     pub fn coupling_task(&self) -> Result<Option<PlanningRequest>> {
-        Ok(self.coupling_request()?.map(|request| {
-            PlanningRequest::new(
-                PlanningTask::Coupling,
-                request,
-                self.recent_turns(PlanningTask::Coupling),
-            )
-        }))
+        let Some(request) = self.coupling_request()? else {
+            return Ok(None);
+        };
+        let history = self.drama_config()?.intervention().activity_coupling.history;
+        Ok(Some(PlanningRequest::new(
+            PlanningTask::Coupling,
+            request,
+            vec![],
+            history,
+        )))
     }
     pub fn reactive_gate_task(&self) -> Result<Option<PlanningRequest>> {
         Ok(self.reactive_gate_request()?.map(|request| {
             PlanningRequest::new(
                 PlanningTask::ReactiveGate,
                 request,
-                self.recent_turns(PlanningTask::ReactiveGate),
+                vec![],
+                self.histories.reactive_gate,
             )
         }))
     }
@@ -302,7 +302,8 @@ impl WorldPlanningSession<'_> {
             PlanningRequest::new(
                 PlanningTask::EnvironmentGate,
                 request,
-                self.recent_turns(PlanningTask::EnvironmentGate),
+                vec![],
+                self.histories.environment_gate,
             )
         }))
     }
@@ -311,18 +312,10 @@ impl WorldPlanningSession<'_> {
             PlanningRequest::new(
                 PlanningTask::WishGate,
                 request,
-                self.recent_turns(PlanningTask::WishGate),
+                vec![],
+                self.histories.wish_gate,
             )
         }))
-    }
-    pub(super) fn recent_turns(&self, task: PlanningTask) -> Vec<u64> {
-        crate::components::context::recent_slice(
-            &self.context.transcript,
-            self.input_windows[&task],
-        )
-        .iter()
-        .map(|t| t.turn.turn_sequence)
-        .collect()
     }
     pub fn characterization_template(&self) -> Result<Option<CharacterizationTemplate>> {
         if !self.drama_enabled() || !self.drama_config()?.characterizations().enabled {
@@ -507,7 +500,7 @@ impl WorldPlanningSession<'_> {
             ));
         }
         let recent: BTreeSet<_> = self
-            .recent_turns(PlanningTask::Relationships)
+            .recent_turns_window(self.relationships_opportunity_window)
             .into_iter()
             .map(usize::try_from)
             .collect::<std::result::Result<_, _>>()

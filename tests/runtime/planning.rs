@@ -535,30 +535,14 @@ async fn background_only_workflow_commits_without_drama_clients() {
 }
 
 struct RecognitionBackend(EndpointClient);
-impl nekos_inference::Backend for RecognitionBackend {
-    fn name(&self) -> &'static str {
-        "codex-app-server"
-    }
-    fn model(&self) -> &str {
-        "prewarm-fixture"
-    }
-    fn identity(&self) -> String {
-        self.model().to_owned()
-    }
-    fn policy(&self) -> nekos_inference::SessionPolicy {
-        nekos_inference::SessionPolicy::new(
-            true,
-            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
-            Some(nekos_inference::CacheReadRatio::new(0.1).unwrap()),
-        )
-    }
-    fn generate<'a>(
+impl nekos_inference::SingleSessionTransport for RecognitionBackend {
+    fn generate_session<'a>(
         &'a self,
         request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _: &'a nekos_inference::LogicalContext,
         handle: Option<&'a str>,
+        _: nekos_inference::SessionSyncInput<'a>,
         events: &'a mut dyn nekos_inference::SessionEvents,
-        _: &'a nekos_inference::Delivery<'a>,
     ) -> nekos_inference::BackendFuture<'a, nekos_inference::BackendResponse> {
         use nekos_inference::types::StructuredClient;
         Box::pin(async move {
@@ -571,6 +555,34 @@ impl nekos_inference::Backend for RecognitionBackend {
                 output: self.0.complete(request.request().clone()).await?,
             })
         })
+    }
+    fn prewarm_session<'a>(
+        &'a self,
+        _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
+        _: &'a nekos_inference::LogicalContext,
+        _: nekos_inference::SessionSyncInput<'a>,
+        _: &'a mut dyn nekos_inference::SessionEvents,
+    ) -> nekos_inference::BackendFuture<'a, nekos_inference::BackendResponse> {
+        Box::pin(async { unreachable!("recognition fixture does not prewarm history") })
+    }
+}
+impl nekos_inference::Backend for RecognitionBackend {
+    fn cache_strategy(&self) -> nekos_inference::CacheStrategy<'_> {
+        nekos_inference::CacheStrategy::SingleSessionOnly(self)
+    }
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn model(&self) -> &'static str {
+        "prewarm-fixture"
+    }
+    fn identity(&self) -> String {
+        self.model().to_owned()
+    }
+    fn policy(&self) -> nekos_inference::SessionPolicy {
+        nekos_inference::SessionPolicy::new(
+            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+        )
     }
 }
 

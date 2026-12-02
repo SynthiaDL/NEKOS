@@ -190,9 +190,10 @@ impl ClaudeTransport {
             conversation,
             hooks,
             effort,
-            reference_history,
+            is_history,
+            sync,
             context,
-            include_fixed,
+            append_turn_to_history,
         } = request;
         self.authenticate().await?;
         let cli_version = self.ensure_version_probed().await.version_string();
@@ -209,29 +210,52 @@ impl ClaudeTransport {
                 effort,
                 self.context_limit.error_tokens(),
             ) || conversation.is_none_or(|id| id != worker.conversation_id)
-                || worker.child.try_wait()?.is_some()
-                || reference_history.is_some_and(|history| {
-                    worker.reference_history.as_ref().is_none_or(|previous| {
-                        history.len() < previous.len()
-                            || !history.iter().copied().zip(previous).all(|(a, b)| a == b)
-                    })
-                }))
+                || worker.child.try_wait()?.is_some())
         {
             cached = None;
         }
         let session_reused = cached.is_some() || conversation.is_some();
-        let sent_input = if let Some(history) = reference_history {
-            crate::backends::cli::history_sync_input(
-                history,
-                cached
-                    .as_ref()
-                    .and_then(|w| w.reference_history.as_deref())
-                    .unwrap_or_default(),
+        let active_messages = if is_history {
+            context.messages_for_entries(sync.active_entries)
+        } else {
+            Vec::new()
+        };
+        let sent_input = if is_history {
+            let (retained, discard) = if let Some(previous) = cached
+                .as_ref()
+                .and_then(|w| w.reference_history.as_deref())
+            {
+                let retained = active_messages
+                    .iter()
+                    .zip(previous)
+                    .take_while(|(a, b)| **a == *b)
+                    .count();
+                (retained, previous.len() - retained)
+            } else if conversation.is_some() {
+                (sync.synced_message_count.min(active_messages.len()), 0)
+            } else {
+                (0, 0)
+            };
+            crate::backends::cli::history_sync_input_with_counts(
+                &active_messages,
+                retained,
+                discard,
                 &context.input.text(),
                 "Claude Code",
             )?
         } else {
-            context.wire_input_for_session(include_fixed, session_reused)
+            let delta_entries =
+                &sync.active_entries[sync.synced_entry_count.min(sync.active_entries.len())..];
+            let delta_text = crate::backends::cli::render_entries_for_wire(delta_entries)?;
+            let tail = context.snapshot_incremental_tail(session_reused, delta_text.is_some());
+            match delta_text {
+                Some(mut delta) => {
+                    delta.push_str("\n\n");
+                    delta.push_str(&tail);
+                    delta
+                }
+                None => tail,
+            }
         };
         let started = Instant::now();
         let mut worker = if let Some(worker) = cached {
@@ -310,11 +334,15 @@ impl ClaudeTransport {
             }
         }
         let (value, usage, raw, physical_usage) = outcome?;
-        if let Some(history) = reference_history {
-            let mut expected: Vec<ModelContent> =
-                history.iter().map(|message| (*message).clone()).collect();
-            expected.push(ModelContent::user_text(context.input.text()));
-            expected.push(ModelContent::model_text(serde_json::to_string(&raw)?));
+        if is_history {
+            let mut expected: Vec<ModelContent> = active_messages
+                .iter()
+                .map(|message| (*message).clone())
+                .collect();
+            if append_turn_to_history {
+                expected.push(ModelContent::user_text(context.input.text()));
+                expected.push(ModelContent::model_text(serde_json::to_string(&raw)?));
+            }
             worker.reference_history = Some(expected);
         }
         tracing::debug!(backend = BACKEND, model = %self.model, session_id = %id,
@@ -335,11 +363,14 @@ impl ClaudeTransport {
                     cli_version,
                     instructions_bytes: Some(instructions.len() as u64),
                     session_reused: Some(session_reused),
+                    cache_strategy: Some(crate::CacheStrategyKind::SingleSessionOnly),
+                    prefix_cache_key: None,
+                    compacted: None,
                     physical_input_tokens: physical_usage,
                     context_window: Some(self.context_limit.context_window()),
                     context_warning: None,
                 },
-                input: None,
+                input: (!append_turn_to_history && is_history).then_some(sent_input),
                 context: (),
             },
             conversation_id: id,
@@ -354,7 +385,36 @@ struct Generated<T> {
     physical_usage: Option<u64>,
 }
 
+impl crate::SingleSessionTransport for ClaudeTransport {
+    fn generate_session<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        context: &'a crate::LogicalContext,
+        handle: Option<&'a str>,
+        sync: crate::SessionSyncInput<'a>,
+        events: &'a mut dyn crate::SessionEvents,
+    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
+        self.execute_generation(request, context, handle, sync, events, true)
+    }
+
+    fn prewarm_session<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        context: &'a crate::LogicalContext,
+        sync: crate::SessionSyncInput<'a>,
+        events: &'a mut dyn crate::SessionEvents,
+    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
+        self.execute_generation(request, context, None, sync, events, false)
+    }
+}
+
 impl crate::Backend for ClaudeTransport {
+    fn cache_strategy(&self) -> crate::CacheStrategy<'_> {
+        crate::CacheStrategy::SingleSessionOnly(self)
+    }
+    fn cache_idle_ttl(&self) -> Option<Duration> {
+        Some(Duration::from_secs(300))
+    }
     fn missing_session(&self, error: &Error) -> bool {
         matches!(error, Error::ClaudeConversationMissing(_))
     }
@@ -404,29 +464,31 @@ impl crate::Backend for ClaudeTransport {
         )
     }
     fn policy(&self) -> crate::SessionPolicy {
-        crate::SessionPolicy::new(false, self.context_limit, None)
+        crate::SessionPolicy::new(self.context_limit)
     }
-    fn generate<'a>(
+}
+
+impl ClaudeTransport {
+    fn execute_generation<'a>(
         &'a self,
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         context: &'a crate::LogicalContext,
         handle: Option<&'a str>,
+        sync: crate::SessionSyncInput<'a>,
         events: &'a mut dyn crate::SessionEvents,
-        delivery: &'a crate::Delivery<'a>,
+        append_turn_to_history: bool,
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         Box::pin(async move {
             self.binary.check_identity()?;
-            let messages = delivery.inline_messages()?;
             let crate::backends::cli::PreparedCall {
                 effort,
-                history,
-                include_fixed,
+                is_history,
                 instructions,
                 schema,
+                ..
             } = crate::backends::cli::prepare_call(
                 request,
                 context,
-                messages,
                 &crate::backends::cli::CallProfile {
                     backend: BACKEND,
                     display_name: "Claude Code",
@@ -443,9 +505,10 @@ impl crate::Backend for ClaudeTransport {
                     conversation: handle,
                     hooks: events,
                     effort,
-                    reference_history: history,
+                    is_history,
+                    sync,
                     context,
-                    include_fixed,
+                    append_turn_to_history,
                 }),
             )
             .await
@@ -482,9 +545,10 @@ struct GenerationRequest<'a> {
     conversation: Option<&'a str>,
     hooks: &'a mut dyn crate::SessionEvents,
     effort: &'a str,
-    reference_history: Option<&'a [&'a ModelContent]>,
+    is_history: bool,
+    sync: crate::SessionSyncInput<'a>,
     context: &'a crate::LogicalContext,
-    include_fixed: bool,
+    append_turn_to_history: bool,
 }
 struct WorkerPreparation<'a> {
     cleanup: tokio_util::task::TaskTracker,

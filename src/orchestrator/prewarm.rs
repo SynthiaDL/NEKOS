@@ -13,9 +13,65 @@ use nekos_contracts::persistence::{AttemptKind, CheckedGenerationAttempt};
 use nekos_inference::types::StructuredClient;
 use std::sync::Arc;
 pub(super) type ReviewGroups =
-    std::collections::BTreeMap<ReviewBaseClientRef, nekos_inference::ForkGroup>;
+    std::collections::BTreeMap<ReviewBaseClientRef, nekos_inference::PrefixGroup>;
 use tokio::sync::oneshot;
 use tokio_util::sync::{CancellationToken, DropGuard};
+
+type PrefixGroupDedupKey = (
+    &'static str,
+    String,
+    String,
+    String,
+    (bool, u64, usize),
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+);
+
+fn prefix_group_dedup_key(
+    rt: &nekos_inference::Runtime,
+    request: &nekos_inference::types::StructuredRequest,
+    context: &nekos_inference::LogicalContext,
+) -> Option<PrefixGroupDedupKey> {
+    use nekos_inference::{CacheStrategy, CompactionPolicy, ExplicitCacheTransport, PrefixScope};
+    let include_schema = match rt.backend().cache_strategy() {
+        CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::IncrementalFork(_)) => true,
+        CacheStrategy::ExplicitCrossSession(ExplicitCacheTransport::ImmutableHandle(_)) => false,
+        CacheStrategy::ImplicitCrossSession(_) | CacheStrategy::SingleSessionOnly(_) => {
+            return None;
+        }
+    };
+    let scope = match &context.prefix_scope {
+        PrefixScope::Shared(name) => format!("shared:{name}"),
+        PrefixScope::Private => format!(
+            "lane:{}",
+            context
+                .authority
+                .as_ref()
+                .map_or(request.name.as_str(), |a| a.lane.as_str())
+        ),
+    };
+    let compaction = match context.compaction {
+        CompactionPolicy::Full => (false, 0, 0),
+        CompactionPolicy::Compact {
+            limit_tokens,
+            retain_turns,
+        } => (true, limit_tokens, retain_turns),
+    };
+    let fixed_digest = nekos_inference::types::configuration_fingerprint(&context.fixed);
+    Some((
+        rt.backend().name(),
+        rt.backend().model().to_owned(),
+        rt.identity(),
+        scope,
+        compaction,
+        context.required_from_entry_id.clone(),
+        fixed_digest,
+        request.instructions.clone(),
+        include_schema.then(|| request.schema.to_string()),
+    ))
+}
 
 /// Generation completion can be observed independently of foreground settlement.
 pub type PrewarmWorker =
@@ -43,7 +99,7 @@ fn spawn_worker(
 pub struct ForegroundSession {
     pub(super) cache: super::session_cache::SessionStorageCache,
     pub(super) groups: ReviewGroups,
-    pub(super) background_group: Option<nekos_inference::ForkGroup>,
+    pub(super) background_group: Option<nekos_inference::PrefixGroup>,
     tasks: tokio_util::task::TaskTracker,
     pub(super) lanes: nekos_inference::SessionLanes,
     group_boundary: Option<Boundary>,
@@ -436,7 +492,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         }
         session.drain_groups().await;
         let mut bases = std::collections::BTreeMap::new();
-        for target in
+        for mut target in
             review_base_prewarm_targets(&self.review, context, &uuid::Uuid::now_v7().to_string())?
         {
             let client = match &target.client {
@@ -444,54 +500,40 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 ReviewBaseClientRef::Verification => &self.clients.verification,
                 ReviewBaseClientRef::RevisionContinuity => &self.clients.revision_continuity,
             };
-            let Some(rt) = client
-                .runtime()
-                .filter(|rt| rt.backend().supports_ephemeral_fork())
-            else {
+            let Some(rt) = client.runtime() else {
                 continue;
             };
-            let key = (
-                rt.backend().name(),
-                rt.backend().model().to_owned(),
-                rt.identity(),
-                target.context.base_scope.clone(),
-                target.request.instructions.clone(),
-                target.request.schema.to_string(),
-            );
+            let Some(key) = prefix_group_dedup_key(rt, &target.request, &target.context) else {
+                continue;
+            };
+            target.request.options = client.effective_options(target.request.options);
             let group = match bases.entry(key) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => entry.insert(rt.fork_group(
-                    target.request,
-                    target.context,
-                    &session.lanes,
-                    &session.group_tasks,
-                )?),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(rt.prefix_group(
+                        target.request,
+                        target.context,
+                        &session.lanes,
+                        &session.group_tasks,
+                    )?)
+                }
             };
             session.groups.insert(target.client, group.clone());
         }
         if let Some(planner) = &self.planner
-            && let Some((request, logical)) = planner
+            && let Some((mut request, logical)) = planner
                 .background_base_prewarm_target(context, &uuid::Uuid::now_v7().to_string())?
             && let Some(client) = self.clients.planning.get(&PlanningTask::Background)
-            && let Some(rt) = client
-                .runtime()
-                .filter(|rt| rt.backend().supports_ephemeral_fork())
+            && let Some(rt) = client.runtime()
+            && let Some(key) = prefix_group_dedup_key(rt, &request, &logical)
         {
-            let key = (
-                rt.backend().name(),
-                rt.backend().model().to_owned(),
-                rt.identity(),
-                logical.base_scope.clone(),
-                request.instructions.clone(),
-                request.schema.to_string(),
-            );
-            let group =
-                match bases.entry(key) {
-                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
-                        rt.fork_group(request, logical, &session.lanes, &session.group_tasks)?,
-                    ),
-                };
+            request.options = client.effective_options(request.options);
+            let group = match bases.entry(key) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
+                    rt.prefix_group(request, logical, &session.lanes, &session.group_tasks)?,
+                ),
+            };
             session.background_group = Some(group.clone());
         }
         session.group_boundary = Some(boundary);
@@ -585,8 +627,8 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             drop(runtime);
             let attempt = PrewarmAttempt {
                 id,
-                cleanup,
                 storage,
+                cleanup,
             };
             attempt
                 .deliver(failure, cancelled, delivery, cleanup_tasks)
@@ -715,9 +757,9 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         Ok(Some(worker))
     }
 
-    /// Speculatively cold-seed the `writer_draft` native history session for the current committed
-    /// boundary when no compatible warm session exists (e.g. after a revision invalidated the prior
-    /// draft session). No-op when the backend does not support history prewarm or the session is
+    /// Speculatively cold-seed the `writer_draft` native history session (`SingleSessionOnly`) or
+    /// explicit remote prefix cache (`ExplicitCrossSession(ImmutableHandle)`) for the current
+    /// committed boundary when no compatible warm session/cache exists. No-op when unsupported or
     /// already warm.
     pub async fn prewarm_writer_draft(
         self: &Arc<Self>,
@@ -727,7 +769,13 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let Some(rt) = self.clients.draft.runtime() else {
             return Ok(None);
         };
-        if !rt.backend().supports_history_prewarm() {
+        if !matches!(
+            rt.backend().cache_strategy(),
+            nekos_inference::CacheStrategy::SingleSessionOnly(_)
+                | nekos_inference::CacheStrategy::ExplicitCrossSession(
+                    nekos_inference::ExplicitCacheTransport::ImmutableHandle(_)
+                )
+        ) {
             return Ok(None);
         }
         let snapshot = self.foreground_snapshot(session).await?;
@@ -856,7 +904,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             enum CallOutcome {
                 Aborted,
                 TimedOut,
-                Finished(Result<PreparedOutput>),
+                Finished(Box<Result<PreparedOutput>>),
             }
             runtime
                 .storage
@@ -890,7 +938,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                     std::time::Duration::from_secs(plan.timeout_seconds),
                     call.start(&plan.request),
                 ) => match res {
-                    Ok(inner) => CallOutcome::Finished(inner),
+                    Ok(inner) => CallOutcome::Finished(Box::new(inner)),
                     Err(_) => CallOutcome::TimedOut,
                 },
             };
@@ -906,55 +954,57 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                         plan.request.request.name, plan.timeout_seconds
                     ));
                 }
-                CallOutcome::Finished(Err(err)) => {
-                    if let Err(record_error) = trace
-                        .record_context_limit_error(&plan.request.request.name, &err)
-                        .await
-                    {
-                        tracing::error!(attempt_id = %id, error = %record_error, "failed to persist wish prewarm context limit diagnostic stage");
+                CallOutcome::Finished(outcome) => match *outcome {
+                    Err(err) => {
+                        if let Err(record_error) = trace
+                            .record_context_limit_error(&plan.request.request.name, &err)
+                            .await
+                        {
+                            tracing::error!(attempt_id = %id, error = %record_error, "failed to persist wish prewarm context limit diagnostic stage");
+                        }
+                        failure = Some(format!("{err:#}"));
                     }
-                    failure = Some(format!("{err:#}"));
-                }
-                CallOutcome::Finished(Ok(raw)) => {
-                    let accepted: Result<ReadyWish> = async {
-                        if matches!(raw.origin, OutputOrigin::Model) {
+                    Ok(raw) => {
+                        let accepted: Result<ReadyWish> = async {
+                            if matches!(raw.origin, OutputOrigin::Model) {
+                                trace
+                                    .record_model_stage(
+                                        &plan.request.request.name,
+                                        client.backend_name(),
+                                        client.model_name(),
+                                        &raw.output,
+                                    )
+                                    .await?;
+                            }
+                            let ready = plan.accept(raw.output.value)?;
                             trace
-                                .record_model_stage(
-                                    &plan.request.request.name,
-                                    client.backend_name(),
-                                    client.model_name(),
-                                    &raw.output,
+                                .record_stage(
+                                    "drama_wish_seed",
+                                    "local",
+                                    "wish-seed-v1",
+                                    serde_json::to_string(&ready.seed_trace)?,
+                                    nekos_inference::types::ModelMetrics::default(),
                                 )
                                 .await?;
+                            Ok(ready)
                         }
-                        let ready = plan.accept(raw.output.value)?;
-                        trace
-                            .record_stage(
-                                "drama_wish_seed",
-                                "local",
-                                "wish-seed-v1",
-                                serde_json::to_string(&ready.seed_trace)?,
-                                nekos_inference::types::ModelMetrics::default(),
-                            )
-                            .await?;
-                        Ok(ready)
-                    }
-                    .await;
-                    match accepted {
-                        Ok(ready) => {
-                            if publish.send(ready).is_ok() {
-                                on_published(&id);
+                        .await;
+                        match accepted {
+                            Ok(ready) => {
+                                if publish.send(ready).is_ok() {
+                                    on_published(&id);
+                                }
                             }
+                            Err(err) => failure = Some(format!("{err:#}")),
                         }
-                        Err(err) => failure = Some(format!("{err:#}")),
                     }
-                }
+                },
             }
             drop(runtime);
             let attempt = PrewarmAttempt {
                 id,
-                cleanup,
                 storage,
+                cleanup,
             };
             attempt
                 .deliver(failure, cancelled, delivery, cleanup_tasks)

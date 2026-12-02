@@ -2,13 +2,12 @@
 pub mod file;
 pub use super::repetition::RepetitionConfig;
 use super::{AuditId, client::AuditTask};
+pub use crate::components::context::{HistoryPolicy, PrefixScope};
 use crate::{
-    components::{
-        context::HistorySelection,
-        expression_tasks::config::{TaskChecked, TaskConfig},
-    },
+    components::expression_tasks::config::{TaskChecked, TaskConfig},
     config::{Error, Result},
 };
+pub use file::REVIEW_CONFIG_VERSION;
 
 use nekos_contracts::state::Unchecked;
 use serde::Deserialize;
@@ -55,7 +54,6 @@ impl AuditWorldMode {
         }
     }
 }
-pub use crate::components::context::EphemeralBaseScope;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuditConfig {
@@ -63,18 +61,19 @@ pub struct AuditConfig {
     pub task: AuditTask,
     pub instructions: String,
     pub task_instructions: String,
-    pub history: HistorySelection,
+    pub history: HistoryPolicy,
     pub world: AuditWorldMode,
-    pub ephemeral_base_scope: EphemeralBaseScope,
+    pub prefix_scope: PrefixScope,
 }
 #[derive(Debug, Clone)]
 pub struct SingleReviewConfig {
     pub instructions: String,
     pub task_instructions: String,
-    pub history: HistorySelection,
-    pub ephemeral_base_scope: EphemeralBaseScope,
+    pub history: HistoryPolicy,
+    pub prefix_scope: PrefixScope,
 }
 pub type VerificationConfig = SingleReviewConfig;
+pub type RevisionContinuityConfig = SingleReviewConfig;
 impl ReviewConfig {
     pub fn new(data: ReviewConfigData) -> Self {
         Self {
@@ -102,7 +101,7 @@ impl ReviewConfig {
         for a in &self.data.audits {
             if a.instructions.trim().is_empty() || !a.history.is_valid() {
                 return Err(Error::InvalidConfiguration(
-                    "audit requires instructions and positive history_window".into(),
+                    "audit requires instructions and valid history policy".into(),
                 ));
             }
             if matches!(a.id.as_str(), "revision_continuity" | "verification") {
@@ -131,8 +130,50 @@ impl ReviewConfig {
         for stage in [&self.data.verification, &self.data.revision_continuity] {
             if stage.instructions.trim().is_empty() || !stage.history.is_valid() {
                 return Err(Error::InvalidConfiguration(
-                    "review functions require instructions and positive windows".into(),
+                    "review functions require instructions and valid history policies".into(),
                 ));
+            }
+        }
+        let mut shared_scopes = std::collections::BTreeMap::<&str, (String, HistoryPolicy)>::new();
+        let stages = [
+            (
+                "verification".to_owned(),
+                &self.data.verification.prefix_scope,
+                self.data.verification.history,
+            ),
+            (
+                "revision_continuity".to_owned(),
+                &self.data.revision_continuity.prefix_scope,
+                self.data.revision_continuity.history,
+            ),
+        ]
+        .into_iter()
+        .chain(self.data.audits.iter().map(|a| {
+            (
+                format!("audits.{}", a.id),
+                &a.prefix_scope,
+                a.history,
+            )
+        }));
+        for (stage, prefix_scope, history) in stages {
+            let PrefixScope::Shared(scope) = prefix_scope else {
+                continue;
+            };
+            if scope.trim().is_empty() || scope.trim() != scope || scope == "none" {
+                return Err(Error::InvalidConfiguration(format!(
+                    "{stage}: prefix_scope must be \"none\" or a non-empty trimmed scope name"
+                )));
+            }
+            if let Some((first_stage, first_history)) = shared_scopes.get(scope.as_str()) {
+                if *first_history != history {
+                    return Err(Error::InvalidConfiguration(format!(
+                        "shared prefix_scope {scope:?} has mismatched history policies between {first_stage} ({}) and {stage} ({})",
+                        first_history.summary(),
+                        history.summary()
+                    )));
+                }
+            } else {
+                shared_scopes.insert(scope.as_str(), (stage, history));
             }
         }
         Ok(continuity_index)
@@ -173,6 +214,24 @@ impl ReviewConfig<ConfigChecked> {
     }
     pub fn continuity_index(&self) -> usize {
         self.state.continuity_index
+    }
+    pub fn all_history_policies(&self) -> Vec<(String, HistoryPolicy)> {
+        let mut policies = Vec::with_capacity(
+            3 + self.data.audits.len() + self.data.expression_tasks.len(),
+        );
+        policies.push(("verification".into(), self.data.verification.history));
+        policies.push((
+            "revision_continuity".into(),
+            self.data.revision_continuity.history,
+        ));
+        for audit in &self.data.audits {
+            policies.push((format!("audits.{}", audit.id), audit.history));
+        }
+        policies.push(("repetition".into(), self.data.repetition.history));
+        for task in &self.data.expression_tasks {
+            policies.push((format!("expression_tasks.{}", task.id), task.history));
+        }
+        policies
     }
     pub fn into_unchecked(self) -> ReviewConfig {
         ReviewConfig {
@@ -258,15 +317,16 @@ mod tests {
         let shared_audits: Vec<_> = checked
             .audits
             .iter()
-            .filter(|a| a.ephemeral_base_scope == EphemeralBaseScope::Shared("review_full".into()))
+            .filter(|a| a.prefix_scope == PrefixScope::Shared("review_full".into()))
             .collect();
         assert_eq!(shared_audits.len(), 3);
         for audit in shared_audits {
             assert_eq!(
                 &audit.instructions, expected,
-                "audit {} must share identical instructions for review_full ephemeral base reuse",
+                "audit {} must share identical instructions for review_full shared prefix reuse",
                 audit.id
             );
+            assert_eq!(audit.history, checked.verification.history);
             assert!(audit.task_instructions.starts_with("## 本次专项检查"));
         }
         assert!(checked.verification.task_instructions.starts_with("## 本次专项检查"));
@@ -282,5 +342,83 @@ mod tests {
             .find(|t| t.id == "argon_expression")
             .expect("argon_expression task");
         assert!(!argon.context.scene);
+        let policies = checked.all_history_policies();
+        assert_eq!(
+            policies.len(),
+            3 + checked.audits.len() + checked.expression_tasks.len()
+        );
+        assert!(policies.iter().any(|(k, _)| k == "verification"));
+        assert!(policies.iter().any(|(k, _)| k == "repetition"));
+        assert!(
+            policies
+                .iter()
+                .any(|(k, _)| k == "expression_tasks.argon_expression")
+        );
+    }
+
+    #[test]
+    fn shared_prefix_scope_requires_identical_history_policies() {
+        let compact = HistoryPolicy::Compact {
+            compaction_limit: 55_000,
+            retain_turns: 5,
+        };
+        let mut mismatch_audit = config();
+        let shared = mismatch_audit
+            .audits
+            .iter_mut()
+            .find(|a| a.prefix_scope == PrefixScope::Shared("review_full".into()))
+            .unwrap();
+        shared.history = compact;
+        let err = mismatch_audit.check().unwrap_err().to_string();
+        assert!(err.contains("review_full"), "{err}");
+        assert!(err.contains("mismatched history policies"), "{err}");
+
+        let mut mismatch_stage = config();
+        mismatch_stage.revision_continuity.history = compact;
+        let err = mismatch_stage.check().unwrap_err().to_string();
+        assert!(err.contains("review_full"), "{err}");
+
+        // Private scopes may freely use distinct history policies, as may distinct shared scopes.
+        let mut allowed = config();
+        allowed.verification.prefix_scope = PrefixScope::Private;
+        allowed.verification.history = compact;
+        let first_private = allowed
+            .audits
+            .iter_mut()
+            .find(|a| a.prefix_scope == PrefixScope::Private)
+            .unwrap();
+        first_private.history = HistoryPolicy::Full;
+        allowed.check().unwrap();
+    }
+
+    #[test]
+    fn repetition_history_retain_turns_cannot_be_smaller_than_replay_window() {
+        let mut bad = config();
+        bad.repetition.replay_window = 16;
+        bad.repetition.history = HistoryPolicy::Compact {
+            compaction_limit: 55_000,
+            retain_turns: 15,
+        };
+        let err = bad.check().unwrap_err().to_string();
+        assert!(err.contains("repetition.replay_window"), "{err}");
+
+        let mut ok_exact = config();
+        ok_exact.repetition.replay_window = 16;
+        ok_exact.repetition.history = HistoryPolicy::Compact {
+            compaction_limit: 55_000,
+            retain_turns: 16,
+        };
+        ok_exact.check().unwrap();
+
+        let mut ok_full = config();
+        ok_full.repetition.history = HistoryPolicy::Full;
+        ok_full.check().unwrap();
+    }
+
+    #[test]
+    fn review_config_rejects_obsolete_version() {
+        let obsolete = include_str!("../../../../review.toml").replacen("version = 9", "version = 8", 1);
+        let err = file::ReviewConfigFile::parse(&obsolete).err().unwrap().to_string();
+        assert!(err.contains("only v9 is supported"), "{err}");
     }
 }

@@ -9,13 +9,15 @@ use std::fmt::Write as _;
 use std::path::Path;
 use time::{Date, OffsetDateTime, format_description, format_description::well_known::Rfc3339};
 
-const AUDIT_COLUMNS: [&str; 6] = [
+const AUDIT_COLUMNS: [&str; 8] = [
     "cli_version",
     "instructions_bytes",
     "session_reused",
     "physical_input_tokens",
     "context_window",
-    "ephemeral_base_key",
+    "cache_strategy",
+    "prefix_cache_key",
+    "compacted",
 ];
 const UNSETTLED_CONVERSATION_STATES: [&str; 2] = ["in_flight", "pending"];
 const BILLING_SPIKE_MIN_RATIO: u64 = 3;
@@ -27,6 +29,9 @@ const PROMPT_BLOAT_EXTRA_TOKENS: u64 = 2_000;
 const BASELINE_DRIFT_RATIO_FACTOR: f64 = 1.5;
 const BASELINE_DRIFT_EXTRA_TOKENS: f64 = 1_000.0;
 const COLD_START_CHURN_THRESHOLD: usize = 3;
+const COMPACTION_ESTIMATOR_MIN_BYTES: u64 = 20_000;
+const COMPACTION_ESTIMATOR_MIN_SAMPLES: usize = 3;
+const COMPACTION_ESTIMATOR_MAX_RELATIVE_ERROR: f64 = 0.35;
 
 #[derive(Debug, Clone, Default)]
 pub struct AuditFilters {
@@ -89,6 +94,7 @@ pub enum AnomalyKind {
     ConversationStuckState,
     ContextWindowNearLimit,
     ContextWindowExceeded,
+    CompactionEstimatorDrift,
 }
 
 impl AnomalyKind {
@@ -106,6 +112,7 @@ impl AnomalyKind {
             Self::ConversationStuckState => "conversation_stuck_state",
             Self::ContextWindowNearLimit => "context_window_near_limit",
             Self::ContextWindowExceeded => "context_window_exceeded",
+            Self::CompactionEstimatorDrift => "compaction_estimator_drift",
         }
     }
 }
@@ -139,6 +146,25 @@ pub struct CliVersionSummary {
     pub anomaly_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CacheStrategySummary {
+    pub backend: String,
+    pub cache_strategy: Option<String>,
+    pub stage_count: usize,
+    pub reused_count: usize,
+    pub compacted_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CompactionEstimatorAudit {
+    pub backend: String,
+    pub samples: usize,
+    pub median_tokens_per_byte: f64,
+    pub expected_tokens_per_byte: f64,
+    pub relative_error_percent: f64,
+    pub drifted: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Anomaly {
     pub kind: AnomalyKind,
@@ -151,6 +177,10 @@ pub struct Anomaly {
     pub stage_index: Option<i64>,
     pub cli_version: Option<String>,
     pub scope_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_strategy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacted: Option<bool>,
     pub created_at: Option<i64>,
     pub message: String,
     pub details: serde_json::Value,
@@ -167,6 +197,8 @@ pub struct AuditReport {
     pub unattributed_base_syncs: usize,
     pub scanned_conversations: usize,
     pub cli_version_summary: Vec<CliVersionSummary>,
+    pub cache_strategy_summary: Vec<CacheStrategySummary>,
+    pub compaction_estimator_audit: Vec<CompactionEstimatorAudit>,
     pub anomalies: Vec<Anomaly>,
 }
 
@@ -178,6 +210,7 @@ struct StageRow {
     stage: String,
     backend: String,
     model: String,
+    has_input: bool,
     input_bytes: u64,
     output_non_empty: bool,
     usage_json: String,
@@ -186,14 +219,17 @@ struct StageRow {
     cli_version: Option<String>,
     instructions_bytes: Option<u64>,
     session_reused: Option<bool>,
-    ephemeral_base_key: Option<String>,
+    physical_input_tokens: Option<u64>,
+    cache_strategy: Option<String>,
+    prefix_cache_key: Option<String>,
+    compacted: Option<bool>,
     previous_base_attempt: Option<String>,
     context_diagnostic: Option<serde_json::Value>,
 }
 
 impl StageRow {
     fn unattributed_base_sync(&self) -> bool {
-        self.ephemeral_base_key.is_none() && self.stage == "ephemeral_base_sync"
+        self.prefix_cache_key.is_none() && self.stage == "ephemeral_base_sync"
     }
 
     fn normalized_cli_version(&self) -> Option<String> {
@@ -293,8 +329,10 @@ pub fn audit_database(db_path: &Path, filters: &AuditFilters) -> Result<AuditRep
     detect_cli_version_anomalies(&stages, &mut anomalies);
     detect_session_stability_anomalies(&stages, &conversations, &mut anomalies);
     detect_context_window_anomalies(&stages, &mut anomalies);
+    let compaction_estimator_audit = audit_compaction_estimator(&stages, &mut anomalies);
 
     let cli_version_summary = build_cli_version_summary(&stages, &anomalies);
+    let cache_strategy_summary = build_cache_strategy_summary(&stages);
 
     Ok(AuditReport {
         db_path: db_path.display().to_string(),
@@ -311,6 +349,8 @@ pub fn audit_database(db_path: &Path, filters: &AuditFilters) -> Result<AuditRep
         unattributed_base_syncs: stages.iter().filter(|s| s.unattributed_base_sync()).count(),
         scanned_conversations: conversations.len(),
         cli_version_summary,
+        cache_strategy_summary,
+        compaction_estimator_audit,
         anomalies,
     })
 }
@@ -393,21 +433,50 @@ fn load_stages(
     } else {
         "prior.provider"
     };
+    let cache_strategy_expr = if columns.contains("cache_strategy") {
+        "gs.cache_strategy"
+    } else {
+        "NULL"
+    };
+    let compacted_expr = if columns.contains("compacted") {
+        "gs.compacted"
+    } else {
+        "NULL"
+    };
+    let physical_input_tokens_expr = if columns.contains("physical_input_tokens") {
+        "gs.physical_input_tokens"
+    } else {
+        "NULL"
+    };
     // Compare even the first cold start inside --since with earlier syncs. The
     // runtime key already includes the session, backend, model and configuration.
-    let (base_key_expr, previous_base_expr) = if columns.contains("ephemeral_base_key") {
-        (
-            "gs.ephemeral_base_key",
-            "CASE WHEN gs.ephemeral_base_key IS NOT NULL AND gs.session_reused = 0 THEN (
-                SELECT prior.attempt_id FROM generation_stages prior
-                WHERE prior.ephemeral_base_key = gs.ephemeral_base_key
-                  AND (prior.created_at, prior.attempt_id, prior.stage_index)
-                    < (gs.created_at, gs.attempt_id, gs.stage_index)
-                ORDER BY prior.created_at DESC, prior.attempt_id DESC, prior.stage_index DESC LIMIT 1
-             ) END",
-        )
+    let prefix_key_col = if columns.contains("prefix_cache_key") {
+        Some("prefix_cache_key")
+    } else if columns.contains("ephemeral_base_key") {
+        Some("ephemeral_base_key")
     } else {
-        ("NULL", "NULL")
+        None
+    };
+    let not_compacted_cond = if columns.contains("compacted") {
+        " AND COALESCE(gs.compacted, 0) = 0"
+    } else {
+        ""
+    };
+    let (prefix_key_expr, previous_base_expr) = match prefix_key_col {
+        Some(col) => (
+            format!("gs.{col}"),
+            format!(
+                "CASE WHEN gs.stage = 'ephemeral_base_sync' AND gs.{col} IS NOT NULL AND gs.session_reused = 0{not_compacted_cond} THEN (
+                    SELECT prior.attempt_id FROM generation_stages prior
+                    WHERE prior.stage = 'ephemeral_base_sync'
+                      AND prior.{col} = gs.{col}
+                      AND (prior.created_at, prior.attempt_id, prior.stage_index)
+                        < (gs.created_at, gs.attempt_id, gs.stage_index)
+                    ORDER BY prior.created_at DESC, prior.attempt_id DESC, prior.stage_index DESC LIMIT 1
+                 ) END"
+            ),
+        ),
+        None => ("NULL".to_owned(), "NULL".to_owned()),
     };
     let mut sql = format!(
         "SELECT gs.attempt_id, gs.stage_index, {session_expr}, gs.stage, {backend_col}, gs.model, \
@@ -416,7 +485,8 @@ fn load_stages(
          CASE WHEN gs.stage = 'context_warning' AND gs.model = 'context_guard' THEN EXISTS ( \
              SELECT 1 FROM generation_stages prior WHERE prior.attempt_id = gs.attempt_id \
              AND prior.stage_index = gs.stage_index - 1 AND {previous_backend} = 'local' AND prior.model = 'prewarm' \
-         ) ELSE 0 END, {base_key_expr}, {previous_base_expr} \
+         ) ELSE 0 END, {prefix_key_expr}, {previous_base_expr}, {cache_strategy_expr}, {compacted_expr}, \
+         {physical_input_tokens_expr} \
          FROM generation_stages gs {join_clause}"
     );
 
@@ -473,6 +543,15 @@ fn load_stages(
                 } else {
                     None
                 };
+            let compacted_raw: Option<i64> = row.get(17)?;
+            let compacted = match compacted_raw {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                _ => None,
+            };
+            let physical_input_tokens_raw: Option<i64> = row.get(18)?;
+            let physical_input_tokens =
+                physical_input_tokens_raw.and_then(|v| u64::try_from(v).ok());
             Ok(StageRow {
                 attempt_id: row.get(0)?,
                 stage_index: row.get(1)?,
@@ -480,6 +559,7 @@ fn load_stages(
                 stage: row.get(3)?,
                 backend,
                 model,
+                has_input: input.is_some(),
                 input_bytes: input.as_deref().map_or(0, |s| s.len() as u64),
                 output_non_empty: !output.is_empty(),
                 usage_json,
@@ -488,7 +568,10 @@ fn load_stages(
                 cli_version: row.get(10)?,
                 instructions_bytes,
                 session_reused,
-                ephemeral_base_key: row.get(14)?,
+                physical_input_tokens,
+                cache_strategy: row.get(16)?,
+                prefix_cache_key: row.get(14)?,
+                compacted,
                 previous_base_attempt: row.get(15)?,
                 context_diagnostic,
             })
@@ -578,7 +661,9 @@ fn stage_anomaly(
         attempt_id: Some(stage.attempt_id.clone()),
         stage_index: Some(stage.stage_index),
         cli_version: stage.normalized_cli_version(),
-        scope_key: stage.ephemeral_base_key.clone(),
+        scope_key: stage.prefix_cache_key.clone(),
+        cache_strategy: stage.cache_strategy.clone(),
+        compacted: stage.compacted,
         created_at: Some(stage.created_at),
         message,
         details,
@@ -675,6 +760,8 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
                     "input_tokens": usage.input_tokens,
                     "cached_input_tokens": usage.cached_input_tokens,
                     "session_reused": true,
+                    "cache_strategy": stage.cache_strategy,
+                    "compacted": stage.compacted,
                 }),
             ));
         }
@@ -694,7 +781,7 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
                 &stage.backend,
                 &stage.model,
                 &stage.stage,
-                &stage.ephemeral_base_key,
+                &stage.prefix_cache_key,
             ))
             .or_default()
             .push(stage);
@@ -737,6 +824,8 @@ fn detect_cache_usage_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anomaly
                             "previous_stage_index": prev_stage.stage_index,
                             "input_tokens": usage.input_tokens,
                             "cached_input_tokens": usage.cached_input_tokens,
+                            "cache_strategy": stage.cache_strategy,
+                            "compacted": stage.compacted,
                         }),
                     ));
                 }
@@ -893,6 +982,8 @@ fn detect_prompt_injection_anomalies(stages: &[StageRow], anomalies: &mut Vec<An
                     stage_index: None,
                     cli_version: Some(ver.clone()),
                     scope_key: None,
+                    cache_strategy: None,
+                    compacted: None,
                     created_at: None,
                     message: format!(
                         "跨 CLI 版本冷启动基线漂移：版本 {ver} 的中位 token/字节比 ({ver_ratio:.2}) 较基线版本 {base_version} ({base_ratio:.2}) 上升 {ratio_increase_pct:.1}%（中位输入 token 增加 {extra_tokens:.0}）"
@@ -976,10 +1067,7 @@ fn detect_session_stability_anomalies(
                 serde_json::json!({ "previous_attempt_id": previous }),
             ));
         }
-        if stage.ephemeral_base_key.is_some()
-            || stage.unattributed_base_sync()
-            || !is_cli_backend(&stage.backend)
-        {
+        if stage.stage == "ephemeral_base_sync" || !is_cli_backend(&stage.backend) {
             continue;
         }
         let Some(session_id) = stage.session_id.as_deref() else {
@@ -994,7 +1082,7 @@ fn detect_session_stability_anomalies(
     for group_stages in cli_groups.values() {
         let mut run: Vec<&StageRow> = Vec::new();
         for stage in group_stages {
-            if stage.session_reused == Some(false) {
+            if stage.session_reused == Some(false) && stage.compacted != Some(true) {
                 run.push(stage);
             } else {
                 flush_cold_start_run(&run, anomalies);
@@ -1022,6 +1110,8 @@ fn detect_session_stability_anomalies(
                 stage_index: None,
                 cli_version: None,
                 scope_key: Some(conv.scope_key.clone()),
+                cache_strategy: None,
+                compacted: None,
                 created_at: Some(conv.updated_at),
                 message: format!(
                     "backend_conversations 处于停滞状态 state={}（scope_key={}，lane={}）",
@@ -1074,6 +1164,98 @@ fn detect_context_window_anomalies(stages: &[StageRow], anomalies: &mut Vec<Anom
     }
 }
 
+fn audit_compaction_estimator(
+    stages: &[StageRow],
+    anomalies: &mut Vec<Anomaly>,
+) -> Vec<CompactionEstimatorAudit> {
+    let mut ratios_by_backend: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for stage in stages {
+        if stage.backend == "local"
+            || matches!(
+                stage.stage.as_str(),
+                "history_prewarm" | "ephemeral_base_sync"
+            )
+            || stage.session_reused != Some(false)
+            || !stage.has_input
+        {
+            continue;
+        }
+        let (Some(instructions_bytes), Some(physical_input_tokens)) =
+            (stage.instructions_bytes, stage.physical_input_tokens)
+        else {
+            continue;
+        };
+        let total_bytes = instructions_bytes.saturating_add(stage.input_bytes);
+        if total_bytes < COMPACTION_ESTIMATOR_MIN_BYTES {
+            continue;
+        }
+        ratios_by_backend
+            .entry(stage.backend.as_str())
+            .or_default()
+            .push(ratio_u64(physical_input_tokens, total_bytes));
+    }
+
+    let bytes_per_token = nekos_inference::COMPACTION_DELTA_BYTES_PER_TOKEN;
+    let expected_tokens_per_byte = 1.0 / u64_to_f64(bytes_per_token);
+    let mut audits = Vec::with_capacity(ratios_by_backend.len());
+    for (backend, mut ratios) in ratios_by_backend {
+        let samples = ratios.len();
+        let median_tokens_per_byte = median_f64(&mut ratios);
+        let relative_error =
+            (median_tokens_per_byte - expected_tokens_per_byte).abs() / expected_tokens_per_byte;
+        let relative_error_percent = relative_error * 100.0;
+        let drifted = samples >= COMPACTION_ESTIMATOR_MIN_SAMPLES
+            && relative_error > COMPACTION_ESTIMATOR_MAX_RELATIVE_ERROR;
+
+        if drifted {
+            let direction = if median_tokens_per_byte > expected_tokens_per_byte {
+                "偏高"
+            } else {
+                "偏低"
+            };
+            anomalies.push(Anomaly {
+                kind: AnomalyKind::CompactionEstimatorDrift,
+                detector: DetectorCategory::ContextWindow,
+                backend: backend.to_owned(),
+                model: None,
+                stage: None,
+                session_id: None,
+                attempt_id: None,
+                stage_index: None,
+                cli_version: None,
+                scope_key: None,
+                cache_strategy: None,
+                compacted: None,
+                created_at: None,
+                message: format!(
+                    "后端 {backend} 压缩增量估算系数偏差过大：实测冷启动中位数 {median_tokens_per_byte:.3} tok/B vs 预期 1/{bytes_per_token} ({expected_tokens_per_byte:.3} tok/B)，{direction} {relative_error_percent:.1}%（样本={samples}，阈值 ±{:.0}%）；请核查 COMPACTION_DELTA_BYTES_PER_TOKEN 或后端编码变化",
+                    COMPACTION_ESTIMATOR_MAX_RELATIVE_ERROR * 100.0
+                ),
+                details: serde_json::json!({
+                    "backend": backend,
+                    "samples": samples,
+                    "median_tokens_per_byte": median_tokens_per_byte,
+                    "expected_tokens_per_byte": expected_tokens_per_byte,
+                    "expected_bytes_per_token": bytes_per_token,
+                    "relative_error_percent": relative_error_percent,
+                    "max_relative_error_percent": COMPACTION_ESTIMATOR_MAX_RELATIVE_ERROR * 100.0,
+                    "min_sample_bytes": COMPACTION_ESTIMATOR_MIN_BYTES,
+                }),
+            });
+        }
+
+        audits.push(CompactionEstimatorAudit {
+            backend: backend.to_owned(),
+            samples,
+            median_tokens_per_byte,
+            expected_tokens_per_byte,
+            relative_error_percent,
+            drifted,
+        });
+    }
+    audits
+}
+
 fn flush_cold_start_run(run: &[&StageRow], anomalies: &mut Vec<Anomaly>) {
     if run.len() < COLD_START_CHURN_THRESHOLD {
         return;
@@ -1105,7 +1287,10 @@ fn build_cli_version_summary(stages: &[StageRow], anomalies: &[Anomaly]) -> Vec<
 
     let mut anomaly_counts: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
     for anomaly in anomalies {
-        if anomaly.kind == AnomalyKind::ConversationStuckState {
+        if matches!(
+            anomaly.kind,
+            AnomalyKind::ConversationStuckState | AnomalyKind::CompactionEstimatorDrift
+        ) {
             continue;
         }
         *anomaly_counts
@@ -1142,6 +1327,39 @@ fn build_cli_version_summary(stages: &[StageRow], anomalies: &[Anomaly]) -> Vec<
                 anomaly_count,
             }
         })
+        .collect()
+}
+
+fn build_cache_strategy_summary(stages: &[StageRow]) -> Vec<CacheStrategySummary> {
+    let mut counts: BTreeMap<(String, Option<String>), (usize, usize, usize)> = BTreeMap::new();
+    for stage in stages {
+        if stage.backend == "local" {
+            continue;
+        }
+        let entry = counts
+            .entry((stage.backend.clone(), stage.cache_strategy.clone()))
+            .or_insert((0, 0, 0));
+        entry.0 += 1;
+        if stage.session_reused == Some(true) {
+            entry.1 += 1;
+        }
+        if stage.compacted == Some(true) {
+            entry.2 += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .map(
+            |((backend, cache_strategy), (stage_count, reused_count, compacted_count))| {
+                CacheStrategySummary {
+                    backend,
+                    cache_strategy,
+                    stage_count,
+                    reused_count,
+                    compacted_count,
+                }
+            },
+        )
         .collect()
 }
 
@@ -1220,6 +1438,50 @@ pub fn render_chinese_report(report: &AuditReport) -> String {
         }
     }
 
+    if !report.cache_strategy_summary.is_empty() {
+        let _ = writeln!(out, "\n--- 缓存策略与压缩摘要 ---");
+        for item in &report.cache_strategy_summary {
+            let strategy = item.cache_strategy.as_deref().unwrap_or("<NULL>");
+            let _ = writeln!(
+                out,
+                "- backend={} | cache_strategy={} | 阶段数={} | 复用={} | 触发压缩={}",
+                item.backend,
+                strategy,
+                item.stage_count,
+                item.reused_count,
+                item.compacted_count
+            );
+        }
+    }
+
+    if !report.compaction_estimator_audit.is_empty() {
+        let bytes_per_token = nekos_inference::COMPACTION_DELTA_BYTES_PER_TOKEN;
+        let _ = writeln!(
+            out,
+            "\n--- 压缩估算系数审计（delta_bytes / {bytes_per_token}）---"
+        );
+        for item in &report.compaction_estimator_audit {
+            let status = if item.drifted {
+                "偏差过大"
+            } else if item.samples < COMPACTION_ESTIMATOR_MIN_SAMPLES {
+                "样本不足"
+            } else {
+                "正常"
+            };
+            let _ = writeln!(
+                out,
+                "- backend={} | 样本={} | 实测中位数={:.3} tok/B | 预期=1/{} ({:.3} tok/B) | 相对误差={:.1}% | 状态={}",
+                item.backend,
+                item.samples,
+                item.median_tokens_per_byte,
+                bytes_per_token,
+                item.expected_tokens_per_byte,
+                item.relative_error_percent,
+                status
+            );
+        }
+    }
+
     let _ = writeln!(out, "\n--- 异常明细 ---");
     if report.anomalies.is_empty() {
         let _ = writeln!(out, "未发现异常。");
@@ -1261,7 +1523,13 @@ pub fn render_chinese_report(report: &AuditReport) -> String {
                 }
             }
             if let Some(scope_key) = &anomaly.scope_key {
-                loc.push(format!("scope_key={scope_key}"));
+                loc.push(format!("prefix_cache_key={scope_key}"));
+            }
+            if let Some(strategy) = &anomaly.cache_strategy {
+                loc.push(format!("cache_strategy={strategy}"));
+            }
+            if let Some(compacted) = anomaly.compacted {
+                loc.push(format!("compacted={compacted}"));
             }
             let _ = writeln!(
                 out,
@@ -1331,6 +1599,12 @@ pub struct TurnStageProfile {
     pub output_tokens: u64,
     pub physical_input_tokens: Option<u64>,
     pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_strategy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_cache_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacted: Option<bool>,
     pub sections: Vec<String>,
     pub has_world: bool,
     pub has_background_actors: bool,
@@ -1435,9 +1709,26 @@ pub fn profile_turn_inputs(
     } else {
         "NULL"
     };
+    let cache_strategy_expr = if stage_columns.contains("cache_strategy") {
+        "cache_strategy"
+    } else {
+        "NULL"
+    };
+    let prefix_key_expr = if stage_columns.contains("prefix_cache_key") {
+        "prefix_cache_key"
+    } else if stage_columns.contains("ephemeral_base_key") {
+        "ephemeral_base_key"
+    } else {
+        "NULL"
+    };
+    let compacted_expr = if stage_columns.contains("compacted") {
+        "compacted"
+    } else {
+        "NULL"
+    };
     let query_sql = format!(
         "SELECT stage_index, stage, backend, model, duration_ms, input, usage_json, \
-         {physical_expr}, {window_expr} \
+         {physical_expr}, {window_expr}, {cache_strategy_expr}, {prefix_key_expr}, {compacted_expr} \
          FROM generation_stages \
          WHERE attempt_id = ?1 \
          ORDER BY stage_index ASC"
@@ -1458,6 +1749,9 @@ pub fn profile_turn_inputs(
                 row.get::<_, String>(6)?,
                 row.get::<_, Option<i64>>(7)?,
                 row.get::<_, Option<i64>>(8)?,
+                row.get::<_, Option<String>>(9)?,
+                row.get::<_, Option<String>>(10)?,
+                row.get::<_, Option<i64>>(11)?,
             ))
         })
         .map_err(|err| format!("读取 generation_stages 失败: {err}"))?;
@@ -1474,6 +1768,9 @@ pub fn profile_turn_inputs(
             usage_json,
             physical_raw,
             window_raw,
+            cache_strategy,
+            prefix_cache_key,
+            compacted_raw,
         ) = row.map_err(|err| format!("解析阶段记录失败: {err}"))?;
         let Some(input_text) = input.filter(|s| !s.is_empty()) else {
             continue;
@@ -1481,6 +1778,11 @@ pub fn profile_turn_inputs(
         let usage: Option<Usage> = serde_json::from_str(&usage_json).ok();
         let physical_input_tokens = physical_raw.and_then(|v| u64::try_from(v).ok());
         let context_window = window_raw.and_then(|v| u64::try_from(v).ok());
+        let compacted = match compacted_raw {
+            Some(0) => Some(false),
+            Some(1) => Some(true),
+            _ => None,
+        };
         stages.push(inspect_stage_input(
             stage_index,
             stage,
@@ -1491,6 +1793,9 @@ pub fn profile_turn_inputs(
             usage.as_ref(),
             physical_input_tokens,
             context_window,
+            cache_strategy,
+            prefix_cache_key,
+            compacted,
         ));
     }
 
@@ -1516,6 +1821,9 @@ fn inspect_stage_input(
     usage: Option<&Usage>,
     physical_input_tokens: Option<u64>,
     context_window: Option<u64>,
+    cache_strategy: Option<String>,
+    prefix_cache_key: Option<String>,
+    compacted: Option<bool>,
 ) -> TurnStageProfile {
     let sections: Vec<String> = input
         .lines()
@@ -1575,6 +1883,9 @@ fn inspect_stage_input(
         output_tokens: usage.map_or(0, |u| u.output_tokens),
         physical_input_tokens,
         context_window,
+        cache_strategy,
+        prefix_cache_key,
+        compacted,
         sections,
         has_world: world_json_bytes > 0,
         has_background_actors,
@@ -1677,6 +1988,12 @@ pub fn render_turn_profile_report(profile: &TurnInputProfile) -> String {
                 "ctx={tokens}/{window}({:.1}%)",
                 ratio_u64(tokens, window) * 100.0
             ));
+        }
+        if let Some(strategy) = &s.cache_strategy {
+            flags.push(format!("cache={strategy}"));
+        }
+        if s.compacted == Some(true) {
+            flags.push("compacted".into());
         }
         let flag_str = if flags.is_empty() {
             "-".to_owned()

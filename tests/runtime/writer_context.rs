@@ -147,8 +147,8 @@ async fn writer_component_context_is_independent_of_explicit_cache_capability() 
 async fn draft_waits_for_its_registered_history_preparation() {
     use nekos_inference::types::{Invocation, ModelContent, OptionsChecked};
     use nekos_inference::{
-        Backend, BackendFuture, BackendResponse, Delivery, LogicalContext, SessionEvents,
-        SessionPolicy,
+        Backend, BackendFuture, BackendResponse, CacheStrategy, LogicalContext, SessionEvents,
+        SessionPolicy, SessionSyncInput, SingleSessionTransport,
     };
     use std::sync::Arc;
     use tokio::sync::Notify;
@@ -169,32 +169,13 @@ async fn draft_waits_for_its_registered_history_preparation() {
             handle: Some("prepared-writer".into()),
         }
     }
-    impl Backend for Writer {
-        fn name(&self) -> &'static str {
-            "fixture"
-        }
-        fn model(&self) -> &str {
-            "writer"
-        }
-        fn identity(&self) -> String {
-            "history-preparation".into()
-        }
-        fn policy(&self) -> SessionPolicy {
-            SessionPolicy::new(
-                true,
-                nekos_inference::ContextLimitPolicy::new(512000, 0.8, 0.9).unwrap(),
-                None,
-            )
-        }
-        fn supports_history_prewarm(&self) -> bool {
-            true
-        }
-        fn prewarm_history<'a>(
+    impl SingleSessionTransport for Writer {
+        fn prewarm_session<'a>(
             &'a self,
             _: &'a Invocation<OptionsChecked>,
             _: &'a LogicalContext,
+            _: SessionSyncInput<'a>,
             events: &'a mut dyn SessionEvents,
-            _: &'a Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             Box::pin(async {
                 events.initialized("prepared-writer").await?;
@@ -208,20 +189,13 @@ async fn draft_waits_for_its_registered_history_preparation() {
                 Ok(response())
             })
         }
-        fn close<'a>(&'a self, _: &'a str) -> BackendFuture<'a, ()> {
-            Box::pin(async {
-                self.cleaned
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                Ok(())
-            })
-        }
-        fn generate<'a>(
+        fn generate_session<'a>(
             &'a self,
             _: &'a Invocation<OptionsChecked>,
             _: &'a LogicalContext,
             handle: Option<&'a str>,
+            _: SessionSyncInput<'a>,
             _: &'a mut dyn SessionEvents,
-            _: &'a Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             Box::pin(async move {
                 if self.fail_prewarm {
@@ -231,6 +205,32 @@ async fn draft_waits_for_its_registered_history_preparation() {
                     assert_eq!(handle, Some("prepared-writer"));
                 }
                 Ok(response())
+            })
+        }
+    }
+    impl Backend for Writer {
+        fn cache_strategy(&self) -> CacheStrategy<'_> {
+            CacheStrategy::SingleSessionOnly(self)
+        }
+        fn name(&self) -> &'static str {
+            "fixture"
+        }
+        fn model(&self) -> &'static str {
+            "writer"
+        }
+        fn identity(&self) -> String {
+            "history-preparation".into()
+        }
+        fn policy(&self) -> SessionPolicy {
+            SessionPolicy::new(
+                nekos_inference::ContextLimitPolicy::new(512_000, 0.8, 0.9).unwrap(),
+            )
+        }
+        fn close<'a>(&'a self, _: &'a str) -> BackendFuture<'a, ()> {
+            Box::pin(async {
+                self.cleaned
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
             })
         }
     }

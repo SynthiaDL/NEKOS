@@ -56,7 +56,7 @@ fn active_facet_citations_must_belong_to_the_committed_branch() {
 
 #[test]
 fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundaries() {
-    use nekos::components::context::TranscriptTurn;
+    use nekos::components::context::{HistoryPolicy, TranscriptTurn};
     use nekos::components::planning::PlanningRequest;
     use nekos::components::planning::PlanningTask;
     use nekos_contracts::persistence::ArchivedTurn;
@@ -99,17 +99,20 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
             options: CallOptions::default(),
         },
         vec![3, 1],
+        HistoryPolicy::Compact {
+            compaction_limit: 70_000,
+            retain_turns: 4,
+        },
     );
     task.bind(&context, "attempt", "request").unwrap();
-    let authority = task
-        .request
-        .logical_context
-        .as_ref()
-        .unwrap()
-        .authority
-        .as_ref()
-        .unwrap();
-    assert_eq!(authority.committed_turn_ids, vec!["turn-1", "turn-3"]);
+    let logical = task.request.logical_context.as_ref().unwrap();
+    assert_eq!(logical.required_from_entry_id.as_deref(), Some("turn-1"));
+    assert_eq!(logical.history.len(), 3);
+    let authority = logical.authority.as_ref().unwrap();
+    assert_eq!(
+        authority.committed_turn_ids,
+        vec!["turn-1", "turn-2", "turn-3"]
+    );
     assert_eq!(authority.parent_turn_id.as_deref(), Some("turn-3"));
     assert_eq!(authority.context_revision, 7);
     assert_eq!(authority.lane, "renamed_persona_replay");

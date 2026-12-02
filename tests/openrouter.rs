@@ -315,9 +315,11 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
         nekos::components::review::client::AuditTask::General,
         "审校。只检查来源。",
         &nekos_inference::LogicalContext {
-            kind: nekos_inference::ContextKind::Snapshot,
+            kind: nekos_inference::ContextKind::Snapshot {
+                isolation: nekos_inference::SnapshotIsolation::Strict,
+            },
             fixed: vec![nekos_inference::types::ModelContent::user_text("前缀")],
-            history: vec![nekos_inference::types::ModelContent::user_text("历史")],
+            history: vec![nekos_inference::HistoryEntry::user_text("turn-1", "历史")],
             ..nekos_inference::LogicalContext::snapshot(
                 nekos_inference::types::CallInput::Parts(vec![
                     nekos_inference::types::InputPart::cached("候选"),

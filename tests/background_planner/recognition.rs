@@ -41,26 +41,34 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
         );
     });
     let tasks = planner.recognition_tasks().unwrap();
-    for task in tasks {
-        let text = task.request.input.text();
+    for mut task in tasks {
+        let text = task.request.input.text().into_owned();
         let input: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let turns: Vec<_> = input["committed_turns"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["turn"].as_u64().unwrap())
-            .collect();
-        for turn in &turns {
-            assert_eq!(text.matches(&format!("正文标记-{turn:02}。")).count(), 1);
+        assert!(input.get("committed_turns").is_none());
+        assert!(input.get("scene").is_none());
+        task.bind(planner.context(), "att", "req").unwrap();
+        let logical = task.request.logical_context.as_ref().unwrap();
+        assert_eq!(logical.history.len(), 12);
+        for turn in 1..=12usize {
+            let entry = &logical.history[turn - 1];
+            assert_eq!(entry.id, format!("turn-{turn}"));
+            let entry_text = entry.messages[0].parts[0]["text"].as_str().unwrap();
+            assert!(entry_text.contains(&format!("### Turn {turn} | 时间：")));
+            assert_eq!(entry_text.matches(&format!("正文标记-{turn:02}。")).count(), 1);
         }
         match task.task {
             PlanningTask::Persona => {
-                assert_eq!(turns, (5..=12).collect::<Vec<_>>());
+                assert_eq!(task.committed_turns, (5..=12).collect::<Vec<_>>());
+                assert_eq!(logical.required_from_entry_id.as_deref(), Some("turn-5"));
                 assert!(input.get("current_input").is_none());
             }
-            PlanningTask::Interaction => assert_eq!(turns, (1..=12).collect::<Vec<_>>()),
+            PlanningTask::Interaction => {
+                assert_eq!(task.committed_turns, (1..=12).collect::<Vec<_>>());
+                assert_eq!(logical.required_from_entry_id.as_deref(), Some("turn-1"));
+            }
             PlanningTask::Events => {
-                assert_eq!(turns, vec![10, 11, 12]);
+                assert_eq!(task.committed_turns, vec![10, 11, 12]);
+                assert_eq!(logical.required_from_entry_id.as_deref(), Some("turn-10"));
                 assert_eq!(
                     input["drama"]["event_turns"],
                     serde_json::json!([10, 11, 12])
@@ -72,7 +80,12 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
         assert_eq!(input["foreground"], serde_json::json!(["巧克力"]));
         assert!(!text.contains("后台动作标记"));
         assert!(!text.contains("后台地点标记"));
-        assert!(input.get("scene").is_some()); // User-established scene facts remain constraints.
+        assert!(
+            logical.fixed[0].parts[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("## 场景前情")
+        ); // User-established scene facts remain constraints in LogicalContext.fixed.
         assert!(input.get("contract").is_none());
     }
     // Events must not lose an old backlog merely because the metric window or
@@ -87,18 +100,22 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
             .recognized_through_turn = 12;
     });
     let tasks = planner.recognition_tasks().unwrap();
-    let events: serde_json::Value = serde_json::from_str(
-        &tasks
-            .iter()
-            .find(|task| task.task == PlanningTask::Events)
-            .unwrap()
+    let mut events_task = tasks
+        .into_iter()
+        .find(|task| task.task == PlanningTask::Events)
+        .unwrap();
+    assert_eq!(events_task.committed_turns, (2..=12).collect::<Vec<_>>());
+    events_task.bind(planner.context(), "att2", "req2").unwrap();
+    assert_eq!(
+        events_task
             .request
-            .input
-            .text(),
-    )
-    .unwrap();
-    assert_eq!(events["committed_turns"][0]["turn"], 2);
-    assert_eq!(events["committed_turns"].as_array().unwrap().len(), 11);
+            .logical_context
+            .as_ref()
+            .unwrap()
+            .required_from_entry_id
+            .as_deref(),
+        Some("turn-2")
+    );
     super::support::edit_initial_state(&mut planner, |initial| {
         initial.observed_through_turn_id = Some("other-branch-turn".into());
     });

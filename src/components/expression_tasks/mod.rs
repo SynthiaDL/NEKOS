@@ -9,7 +9,7 @@ use crate::{
 };
 use config::{TaskChecked, TaskConfig, WorldMode};
 use nekos_inference::{
-    ContextKind, InputBinding, LogicalContext,
+    ContextKind, InputBinding, LogicalContext, PrefixScope, SnapshotIsolation,
     types::{CallInput, ModelContent, configuration_fingerprint},
 };
 use nekos_storage::Storage;
@@ -119,7 +119,7 @@ fn request(
         definition: String,
     }
     #[derive(serde::Serialize)]
-    struct HistoryEntry<'a> {
+    struct SourceHistoryEntry<'a> {
         time: &'a str,
         input: &'a str,
         narrative: &'a str,
@@ -137,7 +137,7 @@ fn request(
         player: &'a str,
         scene: Option<&'a str>,
         world: Option<&'a str>,
-        history: &'a [HistoryEntry<'a>],
+        history: &'a [SourceHistoryEntry<'a>],
         time: &'a str,
         input: &'a str,
         speech: &'a BTreeMap<String, String>,
@@ -196,9 +196,9 @@ fn request(
         }
     };
     let recent = crate::components::context::recent_slice(prior, task.context.recent_turns);
-    let history: Vec<_> = recent
+    let source_history: Vec<_> = recent
         .iter()
-        .map(|t| HistoryEntry {
+        .map(|t| SourceHistoryEntry {
             time: &t.turn.end_time,
             input: &t.turn.user_input,
             narrative: &t.narrative,
@@ -210,11 +210,13 @@ fn request(
         .then_some(scope.context.scene_context.as_str());
     let world_opt = (task.context.world == WorldMode::Review).then_some(world);
     let candidate = task.context.include_target_narrative.then_some(narrative);
+    // Keep SourceFingerprint bound strictly to the deterministic logical context
+    // (`recent_turns` window + target turn), decoupled from physical compaction prefixes.
     let source = configuration_fingerprint(&SourceFingerprint {
         player: &scope.context.session.player_character,
         scene,
         world: world_opt,
-        history: &history,
+        history: &source_history,
         time,
         input,
         speech: &speech,
@@ -226,24 +228,8 @@ fn request(
         speech: filtered_speech,
         world: world_opt,
     };
-    let mut sections = Vec::with_capacity(4);
+    let mut sections = Vec::with_capacity(2);
     sections.push(format!("## task\n{}", serde_json::to_string(&metadata)?));
-    if let Some(scene) = scene {
-        sections.push(format!("## scene\n\n{scene}"));
-    }
-    let mut history_section = String::from("## history");
-    if history.is_empty() {
-        history_section.push_str("\n\n（无）");
-    } else {
-        for entry in &history {
-            let _ = write!(
-                history_section,
-                "\n\n### time: {}\n\n[input]\n{}\n\n[narrative]\n{}",
-                entry.time, entry.input, entry.narrative,
-            );
-        }
-    }
-    sections.push(history_section);
     let mut current_section = format!("## current\n\n[input]\n{input}");
     if let Some(candidate) = candidate {
         let _ = write!(current_section, "\n\n[candidate]\n{candidate}");
@@ -267,7 +253,25 @@ fn request(
             Some(turn_id.clone()),
         ),
     };
-    let ids = recent
+    let eligible_prior = if task.context.recent_turns == 0 {
+        &[]
+    } else {
+        prior
+    };
+    let fixed = match (scene, task.context.recent_turns > 0) {
+        (Some(scene), true) => vec![ModelContent::user_text(format!(
+            "## scene\n\n{scene}\n\n## history\n"
+        ))],
+        (Some(scene), false) => vec![ModelContent::user_text(format!("## scene\n\n{scene}"))],
+        (None, true) => vec![ModelContent::user_text("## history\n")],
+        (None, false) => vec![],
+    };
+    let history_entries: Vec<_> = eligible_prior
+        .iter()
+        .map(crate::components::context::render_history_entry)
+        .collect();
+    let required_from_entry_id = recent.first().map(|t| t.turn.id.clone());
+    let ids = eligible_prior
         .iter()
         .map(|t| t.turn.id.clone())
         .chain(historical_turn_id.iter().cloned())
@@ -283,12 +287,16 @@ fn request(
         authority.parent_turn_id = Some(head);
     }
     let context = LogicalContext {
-        authority: Some(authority),
-        kind: ContextKind::Snapshot,
-        base_scope: None,
         input_binding: InputBinding::Whole,
-        fixed: vec![],
-        history: Vec::<ModelContent>::new(),
+        authority: Some(authority),
+        kind: ContextKind::Snapshot {
+            isolation: SnapshotIsolation::Strict,
+        },
+        prefix_scope: PrefixScope::Private,
+        compaction: task.history.compaction_policy(),
+        required_from_entry_id,
+        fixed,
+        history: history_entries,
         input: CallInput::Text(rendered_input),
     };
     Ok(Request {

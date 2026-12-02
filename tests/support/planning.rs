@@ -158,14 +158,33 @@ pub fn advance_with_gates<T>(
 }
 
 fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
+    use nekos::components::context::{HistoryPolicy, PrefixScope};
     let characters = ctx.config.characters().to_vec();
+    let compact = |limit, retain| HistoryPolicy::Compact {
+        compaction_limit: limit,
+        retain_turns: retain,
+    };
     Ok(CheckedPlanningConfig::new(
         PlanningConfig::from_data(nekos::components::planning::config::PlanningConfigData {
             characters,
             background: nekos::components::planning::config::BackgroundContextConfig {
-                history_window: nekos::components::context::HistorySelection::Full,
-                ephemeral_base_scope: nekos::components::context::EphemeralBaseScope::None,
+                history: HistoryPolicy::Full,
+                prefix_scope: PrefixScope::Private,
             },
+            histories: nekos::components::planning::config::PlannerHistoryConfig {
+                persona: compact(55_000, 8),
+                relationships: compact(60_000, 8),
+                characterizations: compact(65_000, 8),
+                interaction: compact(55_000, 8),
+                events: compact(70_000, 8),
+                reactive_gate: compact(40_000, 4),
+                environment_gate: compact(40_000, 8),
+                wish_gate: compact(45_000, 6),
+                input_constraints: compact(22_000, 4),
+            },
+            persona_metric_window: 8,
+            relationships_opportunity_window: 8,
+            characterizations_metric_window: 8,
             relationships: nekos::components::planning::relationship::Config {
                 enabled: false,
                 base_probability: 0.0,
@@ -186,20 +205,6 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
             ]
             .into_iter()
             .map(|task| (task, "fixture instructions".into()))
-            .collect(),
-            input_windows: [
-                (PlanningTask::Persona, 8),
-                (PlanningTask::Interaction, 8),
-                (PlanningTask::Events, 8),
-                (PlanningTask::Characterizations, 8),
-                (PlanningTask::Relationships, 8),
-                (PlanningTask::Coupling, 8),
-                (PlanningTask::ReactiveGate, 4),
-                (PlanningTask::EnvironmentGate, 8),
-                (PlanningTask::WishGate, 6),
-                (PlanningTask::InputConstraints, 4),
-            ]
-            .into_iter()
             .collect(),
         }),
         Some(ctx.config.clone()),

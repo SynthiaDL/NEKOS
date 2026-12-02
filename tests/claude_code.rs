@@ -31,12 +31,17 @@ fn client(
 }
 fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::LogicalContext {
     use nekos_inference::{
-        Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent,
+        Authority, CompactionPolicy, ContextKind, HistoryEntry, InputBinding, LogicalContext,
+        PrefixScope, SnapshotIsolation, types::ModelContent,
     };
     LogicalContext {
         input_binding: InputBinding::Whole,
-        kind: ContextKind::Snapshot,
-        base_scope: None,
+        kind: ContextKind::Snapshot {
+            isolation: SnapshotIsolation::Strict,
+        },
+        prefix_scope: PrefixScope::Private,
+        compaction: CompactionPolicy::Full,
+        required_from_entry_id: None,
         authority: Some(Authority {
             session_id: session.into(),
             attempt_id: Some(attempt.into()),
@@ -47,7 +52,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::Logical
             committed_turn_ids: vec!["recent-turn".into()],
         }),
         fixed: vec![ModelContent::user_text("prefix")],
-        history: vec![ModelContent::user_text("history")],
+        history: vec![HistoryEntry::user_text("recent-turn", "history")],
         input: "".into(),
     }
 }
@@ -362,7 +367,8 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
         nekos_inference::types::ModelContent::user_text("STATIC CATALOG"),
         nekos_inference::types::ModelContent::user_text("固定场景：咖啡馆"),
     ];
-    logical.history = vec![nekos_inference::types::ModelContent::user_text(
+    logical.history = vec![nekos_inference::HistoryEntry::user_text(
+        "h1",
         "SELECTED HISTORY",
     )];
     let schema = serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false});
@@ -391,7 +397,8 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
 
     // Empty fixed emits no Component fixed reference data header.
     let mut empty_fixed = nekos_inference::LogicalContext::snapshot(input.into(), None);
-    empty_fixed.history = vec![nekos_inference::types::ModelContent::user_text(
+    empty_fixed.history = vec![nekos_inference::HistoryEntry::user_text(
+        "h1",
         "SELECTED HISTORY",
     )];
     client

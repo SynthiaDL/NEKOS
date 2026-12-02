@@ -1,7 +1,6 @@
 use super::config::*;
 use super::policy::*;
 use super::*;
-use crate::components::context::HistorySelection;
 use crate::components::context::StoryContext;
 
 fn task() -> TaskConfig {
@@ -9,6 +8,10 @@ fn task() -> TaskConfig {
         id: "arbitrary-task".into(),
         enabled: true,
         writer_model: "writer".into(),
+        history: HistoryPolicy::Compact {
+            compaction_limit: 55_000,
+            retain_turns: 5,
+        },
         instructions: "classify".into(),
         context: ContextConfig {
             scene: false,
@@ -32,7 +35,7 @@ fn task() -> TaskConfig {
                         .map(|actor| Group {
                             id: GroupId::Personal(actor.into()),
                             actors: vec![actor.into()],
-                            horizon: HistorySelection::Full,
+                            horizon: Horizon::Full,
                             speaking_turn_window: 2,
                             minimum_samples: 0,
                             allowed_hits: 0,
@@ -60,7 +63,7 @@ fn label(actor: &str, present: bool) -> Label {
 fn group(id: &str, probability_step: f64) -> Group {
     Group {
         id: GroupId::Named(id.into()),
-        horizon: HistorySelection::Full,
+        horizon: Horizon::Full,
         actors: vec!["红豆".into(), "香草".into()],
         speaking_turn_window: 2,
         minimum_samples: 0,
@@ -110,7 +113,40 @@ fn historical_request_uses_the_sample_boundary_and_only_its_preceding_window() {
     .unwrap();
     let authority = req.context.authority.unwrap();
     assert_eq!(authority.parent_turn_id.as_deref(), Some("t3"));
-    assert_eq!(authority.committed_turn_ids, ["t2", "t3"]);
+    assert_eq!(authority.committed_turn_ids, ["t1", "t2", "t3"]);
+    assert_eq!(
+        req.context.kind,
+        ContextKind::Snapshot {
+            isolation: SnapshotIsolation::Strict
+        }
+    );
+    assert_eq!(req.context.prefix_scope, PrefixScope::Private);
+    assert_eq!(
+        req.context.compaction,
+        nekos_inference::CompactionPolicy::Compact {
+            limit_tokens: 55_000,
+            retain_turns: 5,
+        }
+    );
+    assert_eq!(req.context.required_from_entry_id.as_deref(), Some("t2"));
+    assert_eq!(req.context.fixed.len(), 1);
+    let fixed_text = req.context.fixed[0].parts[0]["text"].as_str().unwrap();
+    assert_eq!(fixed_text, "## history\n");
+    assert!(!fixed_text.contains("scene"));
+    assert_eq!(
+        req.context
+            .history
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>(),
+        ["t1", "t2"]
+    );
+    let entry2_text = req.context.history[1].messages[0].parts[0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(entry2_text.contains("Turn 2 | 时间：time2"));
+    assert!(entry2_text.contains("input2"));
+    assert!(entry2_text.contains("红豆：第2轮"));
     let raw = req.context.input.text();
     let meta = parse_task_metadata(&raw);
     assert!(meta.get("target").is_none());
@@ -121,17 +157,9 @@ fn historical_request_uses_the_sample_boundary_and_only_its_preceding_window() {
     assert_eq!(meta["time"], "time3");
     assert!(meta["speech"].as_object().unwrap().is_empty());
     assert!(!raw.contains("## scene"));
-    let (history_section, current_section) = raw
-        .split_once("\n\n## history\n\n")
-        .unwrap()
-        .1
-        .split_once("\n\n## current\n\n")
-        .unwrap();
-    assert_eq!(history_section.matches("### time: ").count(), 1);
-    assert_eq!(
-        history_section,
-        "### time: time2\n\n[input]\ninput2\n\n[narrative]\n红豆：第2轮"
-    );
+    assert!(!raw.contains("## history"));
+    assert!(!raw.contains("红豆：第2轮"));
+    let (_, current_section) = raw.split_once("\n\n## current\n\n").unwrap();
     assert!(!raw.contains("\"turn_id\""));
     assert_eq!(current_section, "[input]\ninput3\n\n[candidate]\n红豆：第3轮");
     assert!(req.instructions.contains("## 启用的分类规则定义"));
@@ -156,6 +184,11 @@ fn historical_request_uses_the_sample_boundary_and_only_its_preceding_window() {
     assert!(filtered_meta["speech"].get("香草").is_none());
     assert!(filtered_raw.contains("[candidate]\n红豆：\"台词一\"\n香草：台词二"));
     assert!(!filtered_raw.contains("红豆：\\\"台词一\\\"\\n香草：台词二"));
+    assert_eq!(
+        filtered.context.required_from_entry_id.as_deref(),
+        Some("t4")
+    );
+    assert_eq!(filtered.context.history.len(), 4);
 }
 
 #[test]
@@ -169,13 +202,157 @@ fn markdown_sections_handle_scene_world_and_omitted_candidate() {
     story.scene_context = "第一行场景\n\"引号\"第二行".into();
     let scope = TurnContext::new(&story, "玩家输入\n续行", "request", "attempt");
     let req = prepare_current(&checked, &scope, "红豆：你好", "{\"ok\":true}").unwrap();
+    let fixed_text = req.context.fixed[0].parts[0]["text"].as_str().unwrap();
+    assert_eq!(fixed_text, "## scene\n\n第一行场景\n\"引号\"第二行\n\n## history\n");
+    assert!(req.context.history.is_empty());
+    assert_eq!(req.context.required_from_entry_id, None);
     let raw = req.context.input.text();
     let meta = parse_task_metadata(&raw);
     assert_eq!(meta["world"], "{\"ok\":true}");
     assert_eq!(meta["classify"], json!({"arbitrary-rule": ["红豆"]}));
     assert_eq!(meta["speech"], json!({"红豆": "你好"}));
-    assert!(raw.contains("\n\n## scene\n\n第一行场景\n\"引号\"第二行\n\n## history\n\n（无）\n\n## current\n\n[input]\n玩家输入\n续行"));
+    assert!(!raw.contains("## scene"));
+    assert!(!raw.contains("## history"));
+    assert!(raw.contains("\n\n## current\n\n[input]\n玩家输入\n续行"));
     assert!(!raw.contains("[candidate]"));
+}
+
+#[test]
+fn source_fingerprint_is_invariant_to_earlier_turns_and_history_compaction_policy() {
+    let make_story = |earlier_text: Option<&str>| {
+        let mut story = config_scope();
+        story.scene_context = "secret-scene-should-not-leak".into();
+        let mut turns = Vec::new();
+        if let Some(text) = earlier_text {
+            turns.push(
+                serde_json::from_value(json!({
+                    "turn": {"id":"t1", "session_id":"s", "parent_turn_id":null,
+                        "request_id":"r1", "turn_sequence":1, "user_input":"old-input",
+                        "end_time":"time1"},
+                    "narrative": text
+                }))
+                .unwrap(),
+            );
+        }
+        turns.push(
+            serde_json::from_value(json!({
+                "turn": {"id":"t2", "session_id":"s", "parent_turn_id":null,
+                    "request_id":"r2", "turn_sequence":2, "user_input":"recent-input",
+                    "end_time":"time2"},
+                "narrative": "红豆：最近一轮"
+            }))
+            .unwrap(),
+        );
+        story.transcript = turns;
+        story.session.last_turn_id = Some("t2".into());
+        story
+    };
+
+    let mut t1 = task();
+    t1.context.recent_turns = 1;
+    t1.history = HistoryPolicy::Compact {
+        compaction_limit: 55_000,
+        retain_turns: 5,
+    };
+    let checked_compact = t1.clone().check().unwrap();
+    t1.history = HistoryPolicy::Full;
+    let checked_full = t1.check().unwrap();
+
+    let story_without_earlier = make_story(None);
+    let story_with_earlier_a = make_story(Some("红豆：更早内容A"));
+    let story_with_earlier_b = make_story(Some("红豆：更早内容B"));
+
+    let req_without = prepare_current(
+        &checked_compact,
+        &TurnContext::new(&story_without_earlier, "当前输入", "req", "att"),
+        "红豆：候选台词",
+        "",
+    )
+    .unwrap();
+    let req_a = prepare_current(
+        &checked_compact,
+        &TurnContext::new(&story_with_earlier_a, "当前输入", "req", "att"),
+        "红豆：候选台词",
+        "",
+    )
+    .unwrap();
+    let req_b = prepare_current(
+        &checked_full,
+        &TurnContext::new(&story_with_earlier_b, "当前输入", "req", "att"),
+        "红豆：候选台词",
+        "",
+    )
+    .unwrap();
+
+    assert_eq!(req_without.source, req_a.source);
+    assert_eq!(req_a.source, req_b.source);
+    assert_eq!(req_a.context.history.len(), 2);
+    assert_eq!(req_a.context.required_from_entry_id.as_deref(), Some("t2"));
+    assert!(
+        !req_a.context.fixed[0].parts[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("secret-scene-should-not-leak")
+    );
+    assert!(!req_a.context.input.text().contains("secret-scene-should-not-leak"));
+
+    // Changing a turn INSIDE recent_turns must still change SourceFingerprint.
+    let mut story_recent_changed = story_with_earlier_a;
+    story_recent_changed.transcript[1].narrative = "红豆：最近一轮已改".into();
+    let req_changed = prepare_current(
+        &checked_compact,
+        &TurnContext::new(&story_recent_changed, "当前输入", "req", "att"),
+        "红豆：候选台词",
+        "",
+    )
+    .unwrap();
+    assert_ne!(req_a.source, req_changed.source);
+}
+
+#[test]
+fn expression_task_history_validation_and_zero_recent_turns_isolation() {
+    let mut too_small = task();
+    too_small.context.recent_turns = 5;
+    too_small.history = HistoryPolicy::Compact {
+        compaction_limit: 55_000,
+        retain_turns: 4,
+    };
+    let err = too_small.check().unwrap_err().to_string();
+    assert!(err.contains("expression_tasks.context.recent_turns"), "{err}");
+
+    let mut invalid_limit = task();
+    invalid_limit.history = HistoryPolicy::Compact {
+        compaction_limit: 512,
+        retain_turns: 5,
+    };
+    assert!(invalid_limit.check().is_err());
+
+    let mut zero_recent = task();
+    zero_recent.context.recent_turns = 0;
+    zero_recent.history = HistoryPolicy::Compact {
+        compaction_limit: 55_000,
+        retain_turns: 1,
+    };
+    let checked = zero_recent.check().unwrap();
+    let mut story = config_scope();
+    story.transcript.push(
+        serde_json::from_value(json!({
+            "turn": {"id":"t1", "session_id":"s", "parent_turn_id":null,
+                "request_id":"r1", "turn_sequence":1, "user_input":"u1", "end_time":"time1"},
+            "narrative": "红豆：第一轮"
+        }))
+        .unwrap(),
+    );
+    let req = prepare_current(
+        &checked,
+        &TurnContext::new(&story, "input", "req", "att"),
+        "红豆：第二轮",
+        "",
+    )
+    .unwrap();
+    assert!(req.context.fixed.is_empty());
+    assert!(req.context.history.is_empty());
+    assert_eq!(req.context.required_from_entry_id, None);
 }
 
 #[test]
@@ -223,7 +400,8 @@ fn static_rules_in_instructions_exclude_disabled_rules_and_runtime_player() {
     let meta = parse_task_metadata(&raw);
     assert!(meta.get("rules").is_none());
     assert_eq!(meta["classify"], json!({"arbitrary-rule": ["香草"]}));
-    assert!(raw.contains("## history\n\n（无）"));
+    assert!(!raw.contains("## history"));
+    assert!(req.context.history.is_empty());
 }
 
 #[test]

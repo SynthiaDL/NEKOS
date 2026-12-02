@@ -74,14 +74,16 @@ CREATE TABLE IF NOT EXISTS generation_stages (
     session_reused INTEGER,
     physical_input_tokens INTEGER,
     context_window INTEGER,
-    ephemeral_base_key TEXT,
+    cache_strategy TEXT,
+    prefix_cache_key TEXT,
+    compacted INTEGER,
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     PRIMARY KEY(attempt_id, stage_index)
 );
 
-CREATE INDEX IF NOT EXISTS idx_generation_stages_base_sync
-    ON generation_stages(ephemeral_base_key, created_at, attempt_id, stage_index)
-    WHERE ephemeral_base_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_generation_stages_prefix_cache
+    ON generation_stages(prefix_cache_key, created_at, attempt_id, stage_index)
+    WHERE prefix_cache_key IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_turns_parent ON turns(parent_turn_id);
 
