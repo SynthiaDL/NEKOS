@@ -797,12 +797,23 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
 }
 
 #[tokio::test]
-async fn foreground_reports_a_failed_idle_recognition_without_replaying_it() {
+async fn recognition_retries_only_a_timeout_already_published_at_submission() {
     use nekos_inference::types::{CacheFuture, StructuredClient, StructuredRequest};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    #[derive(Default)]
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Case {
+        Recovers,
+        TimesOutAgain,
+        LateTimeout,
+        OtherError,
+        ContextLimit,
+    }
+
     struct RecoveringEvents {
+        case: Case,
+        started: tokio::sync::Notify,
+        release: tokio::sync::Notify,
         calls: AtomicUsize,
         healthy: EndpointClient,
     }
@@ -817,47 +828,144 @@ async fn foreground_reports_a_failed_idle_recognition_without_replaying_it() {
             &self,
             req: StructuredRequest,
         ) -> CacheFuture<'_, ModelOutput<serde_json::Value>> {
-            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                return Box::pin(async {
-                    Err(nekos_inference::Error::Incomplete("idle failure".into()))
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 || self.case == Case::TimesOutAgain {
+                let error = match self.case {
+                    Case::OtherError => nekos_inference::Error::Incomplete("idle failure".into()),
+                    Case::ContextLimit => super::support::rejected_context(&req.input.text(), 93),
+                    _ => nekos_inference::Error::RequestTimeout("recognition timeout".into()),
+                };
+                return Box::pin(async move {
+                    if self.case == Case::LateTimeout {
+                        self.started.notify_one();
+                        self.release.notified().await;
+                    }
+                    Err(error)
                 });
             }
             self.healthy.complete(req)
         }
     }
-    let fixture = crate::common::RuntimeFixture::new();
-    let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
-    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
-        .await
-        .unwrap();
-    let events = Arc::new(RecoveringEvents::default());
-    let rt = Arc::new(
-        fixture_runtime(
-            storage.clone(),
-            FakeWriter::successful(1),
-            FakeReviewClient::passing(1),
-            endpoint_prompts(&fixture),
-        )
-        .unwrap()
-        .with_fixture_recognition(Arc::new(EndpointClient::default()))
-        .fixture_client(
-            [nekos::components::planning::PlanningTask::Events],
-            events.clone(),
-        ),
-    );
-    let mut selected = rt.open_foreground(&session.id).unwrap();
-    rt.prewarm_world_recognition(&mut selected)
-        .await
-        .unwrap()
-        .unwrap()
-        .await
-        .unwrap();
-    let error = rt
-        .run_turn_in(&mut selected, "继续", "r", &|_| {}, None)
-        .await
-        .unwrap_err();
-    assert!(format!("{error:#}").contains("idle failure"));
-    assert_eq!(events.calls.load(Ordering::SeqCst), 1);
+    for case in [
+        Case::Recovers,
+        Case::TimesOutAgain,
+        Case::LateTimeout,
+        Case::OtherError,
+        Case::ContextLimit,
+    ] {
+        let fixture = crate::common::RuntimeFixture::new();
+        let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+            .await
+            .unwrap();
+        let events = Arc::new(RecoveringEvents {
+            case,
+            started: Default::default(),
+            release: Default::default(),
+            calls: 0.into(),
+            healthy: EndpointClient::default(),
+        });
+        let siblings = Arc::new(EndpointClient::default());
+        let rt = Arc::new(
+            fixture_runtime(
+                storage.clone(),
+                FakeWriter::successful(1),
+                FakeReviewClient::passing(1),
+                endpoint_prompts(&fixture),
+            )
+            .unwrap()
+            .with_fixture_recognition(siblings.clone())
+            .fixture_client(
+                [nekos::components::planning::PlanningTask::Events],
+                events.clone(),
+            ),
+        );
+        let mut selected = rt.open_foreground(&session.id).unwrap();
+        let worker = rt
+            .prewarm_world_recognition(&mut selected)
+            .await
+            .unwrap()
+            .unwrap();
+        let turn = if case == Case::LateTimeout {
+            events.started.notified().await;
+            let submitted_at = std::time::Instant::now();
+            events.release.notify_one();
+            // Simulate the option lookup finishing after the timeout has been delivered.
+            worker.await.unwrap();
+            rt.run_submitted_turn_in(&mut selected, "继续", "r", &|_| {}, None, submitted_at)
+                .await
+        } else {
+            worker.await.unwrap();
+            rt.run_turn_in(&mut selected, "继续", "r", &|_| {}, None)
+                .await
+        };
+        let attempts = storage.attempts(&session.id).await.unwrap();
+        let idle = attempts
+            .iter()
+            .find(|a| a.kind == nekos_contracts::persistence::AttemptKind::Prewarm)
+            .unwrap();
+        assert!(matches!(
+            &idle.status,
+            nekos_contracts::persistence::AttemptStatus::Failed { error }
+                if error.contains("drama_events")
+        ));
+        let retried = matches!(case, Case::Recovers | Case::TimesOutAgain);
+        assert_eq!(
+            events.calls.load(Ordering::SeqCst),
+            if retried { 2 } else { 1 },
+            "{case:?}"
+        );
+        assert_eq!(
+            siblings
+                .call_names
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|n| *n == "drama_persona")
+                .count(),
+            1
+        );
+        let foreground = attempts
+            .iter()
+            .find(|a| a.kind == nekos_contracts::persistence::AttemptKind::Turn)
+            .unwrap();
+        let stages = storage.stages(&foreground.id).await.unwrap();
+        assert_eq!(
+            stages
+                .iter()
+                .filter(|s| s.stage == "recognition_prewarm_timeout_retry")
+                .count(),
+            usize::from(retried)
+        );
+        let head = storage.get_session(&session.id).await.unwrap().last_turn_id;
+        if case == Case::Recovers {
+            assert_eq!(head.as_deref(), Some(turn.unwrap().turn.turn_id.as_str()));
+            assert!(
+                stages
+                    .iter()
+                    .any(|s| s.stage == "drama_events" && s.model == "recovering-events")
+            );
+            assert!(
+                stages
+                    .iter()
+                    .any(|s| s.stage == "drama_persona_prewarm_replay"
+                        && s.usage == nekos_contracts::Usage::ZERO)
+            );
+        } else {
+            let error = turn.unwrap_err();
+            assert!(head.is_none());
+            let err = error.downcast_ref::<nekos_inference::Error>().unwrap();
+            assert!(matches!(
+                (case, err),
+                (Case::ContextLimit, nekos_inference::Error::ContextLimit(_))
+                    | (Case::OtherError, nekos_inference::Error::Incomplete(_))
+                    | (
+                        Case::LateTimeout | Case::TimesOutAgain,
+                        nekos_inference::Error::RequestTimeout(_)
+                    )
+            ));
+        }
+        selected.close().await;
+    }
 }
 
 #[tokio::test]

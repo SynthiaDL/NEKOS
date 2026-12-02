@@ -256,6 +256,20 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<TurnExecution> {
+        self.run_submitted_turn_in(session, input, request_id, progress, cancel, Instant::now())
+            .await
+    }
+
+    /// Preserve the command's submission time when resolving an option or retry requires I/O.
+    pub async fn run_submitted_turn_in(
+        &self,
+        session: &mut ForegroundSession,
+        input: &str,
+        request_id: &str,
+        progress: &(dyn Fn(TurnProgress) + Send + Sync),
+        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+        submitted_at: Instant,
+    ) -> Result<TurnExecution> {
         let owner = session.checked_owner(&self.storage)?;
         let result = Box::pin(async {
             let session_id = owner.session_id();
@@ -310,7 +324,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 input,
                 request_id,
                 &root_session_id,
-                prewarmed,
+                prewarm::SubmittedRecognitions { submitted_at, outputs: prewarmed },
                 ready_wish,
                 setup,
                 writer_worker,
@@ -710,7 +724,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         input: &str,
         request_id: &str,
         root_session_id: &str,
-        prewarmed: prewarm::PrewarmOutputs,
+        prewarmed: prewarm::SubmittedRecognitions,
         prewarmed_wish: Option<crate::components::planning::drama::wish::ReadyWish>,
         prewarmed_setup: Option<prewarm::SetupReceiver>,
         writer_worker: Option<PrewarmWorker>,

@@ -93,6 +93,63 @@ pub struct RepetitionRequest {
     narrative: String,
 }
 
+fn render_instructions(
+    config: &RepetitionConfig,
+    player_character: &str,
+) -> Result<(Vec<String>, String)> {
+    let player = player_character.trim();
+    let actors: Vec<String> = config
+        .actors
+        .iter()
+        .filter(|actor| actor.as_str() != player)
+        .cloned()
+        .collect();
+    let mut instructions = render_player_character(&config.instructions, player_character);
+    while instructions.ends_with('\n') {
+        instructions.pop();
+    }
+    let actors_json = serde_json::to_string(&actors)?;
+    let _ = write!(
+        instructions,
+        "\n\n## 本任务固定配置\n\n- `recent_window`: {}\n- `focus_window`: {}\n- `replay_window`: {}\n- `actors`: {actors_json}",
+        config.recent_window, config.focus_window, config.replay_window,
+    );
+    Ok((actors, instructions))
+}
+
+/// Build the idle prewarm target for `repetition`'s private strict prefix base, sharing the exact
+/// instructions, schema, compaction policy, and `required_from_entry_id` used by `prepare()`.
+pub(crate) fn prewarm_target(
+    config: &RepetitionConfig,
+    context: &StoryContext,
+    request_id: &str,
+) -> Result<Option<(StructuredRequest, LogicalContext)>> {
+    if !config.is_active_for(&context.session.player_character) {
+        return Ok(None);
+    }
+    let (_, instructions) = render_instructions(config, &context.session.player_character)?;
+    let replay = crate::components::context::recent_slice(&context.transcript, config.replay_window);
+    let replay_from_entry_id = replay.first().map(|t| t.turn.id.clone());
+    let turn = TurnContext::new(context, "", request_id, request_id);
+    let logical = turn.snapshot_with_prefix_scope(
+        "repetition",
+        config.history,
+        PrefixScope::Private,
+        SnapshotIsolation::Strict,
+        replay_from_entry_id,
+        CallInput::Text(String::new()),
+    );
+    let request = StructuredRequest {
+        logical_context: Some(logical.clone()),
+        name: "repetition".into(),
+        instructions,
+        input: CallInput::Text(String::new()),
+        schema: serde_json::to_value(schema_for!(RepetitionResult))?,
+        options: CallOptions::default(),
+    };
+    Ok(Some((request, logical)))
+}
+
 pub fn prepare(
     config: &RepetitionConfig,
     input: &RepetitionInput<'_>,
@@ -106,13 +163,8 @@ pub fn prepare(
         #[serde(skip_serializing_if = "Option::is_none")]
         replay_from_turn: Option<u64>,
     }
-    let player = input.context.session.player_character.trim();
-    let actors: Vec<String> = config
-        .actors
-        .iter()
-        .filter(|actor| actor.as_str() != player)
-        .cloned()
-        .collect();
+    let (actors, instructions) =
+        render_instructions(config, &input.context.session.player_character)?;
     let history = &input.context.transcript;
     let recent = crate::components::context::recent_slice(history, config.recent_window);
     let replay = crate::components::context::recent_slice(history, config.replay_window);
@@ -152,19 +204,6 @@ pub fn prepare(
         input.user_input,
         input.draft.narrative,
     ));
-    let mut instructions = render_player_character(
-        &config.instructions,
-        &input.context.session.player_character,
-    );
-    while instructions.ends_with('\n') {
-        instructions.pop();
-    }
-    let actors_json = serde_json::to_string(&actors)?;
-    let _ = write!(
-        instructions,
-        "\n\n## 本任务固定配置\n\n- `recent_window`: {}\n- `focus_window`: {}\n- `replay_window`: {}\n- `actors`: {actors_json}",
-        config.recent_window, config.focus_window, config.replay_window,
-    );
     let turn = TurnContext::new(
         input.context,
         input.user_input,

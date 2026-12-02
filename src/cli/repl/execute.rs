@@ -253,6 +253,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
         execution: &mut Execution,
     ) -> Result<()> {
+        let submitted_at = std::time::Instant::now();
         let events = &mut execution.events;
         match command {
             Command::Quit => unreachable!("quit is handled before applying commands"),
@@ -262,6 +263,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                     uuid::Uuid::now_v7().to_string(),
                     progress,
                     cancel,
+                    submitted_at,
                     execution,
                 )
                 .await?;
@@ -280,7 +282,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                         if current_boundary != boundary {
                             anyhow::bail!("当前会话状态已改变，无法重试");
                         }
-                        self.execute_turn(&input, request_id, progress, cancel, execution)
+                        self.execute_turn(&input, request_id, progress, cancel, submitted_at, execution)
                             .await?;
                     }
                     RetryableAction::Options {
@@ -337,6 +339,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                         uuid::Uuid::now_v7().to_string(),
                         progress,
                         cancel,
+                        submitted_at,
                         execution,
                     )
                     .await?;
@@ -478,6 +481,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                     uuid::Uuid::now_v7().to_string(),
                     progress,
                     cancel,
+                    submitted_at,
                     execution,
                 )
                 .await?;
@@ -492,6 +496,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         request_id: String,
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+        submitted_at: std::time::Instant,
         execution: &mut Execution,
     ) -> Result<()> {
         let session_id = self.session_id()?.to_owned();
@@ -499,12 +504,13 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
 
         let result = self
             .runtime
-            .run_turn_in(
+            .run_submitted_turn_in(
                 self.foreground.as_mut().expect("selected session"),
                 input,
                 &request_id,
                 progress,
                 cancel,
+                submitted_at,
             )
             .await;
 

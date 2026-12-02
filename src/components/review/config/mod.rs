@@ -336,6 +336,19 @@ mod tests {
                 .task_instructions
                 .starts_with("## 本次专项检查")
         );
+        let compact_audits: Vec<_> = checked
+            .audits
+            .iter()
+            .filter(|a| a.prefix_scope == PrefixScope::Shared("review_compact".into()))
+            .collect();
+        assert_eq!(compact_audits.len(), 2);
+        assert_eq!(
+            compact_audits[0].instructions,
+            compact_audits[1].instructions
+        );
+        assert_eq!(compact_audits[0].history, compact_audits[1].history);
+        assert!(!compact_audits[0].task_instructions.trim().is_empty());
+        assert!(!compact_audits[1].task_instructions.trim().is_empty());
         let argon = checked
             .expression_tasks
             .iter()
@@ -382,12 +395,8 @@ mod tests {
         let mut allowed = config();
         allowed.verification.prefix_scope = PrefixScope::Private;
         allowed.verification.history = compact;
-        let first_private = allowed
-            .audits
-            .iter_mut()
-            .find(|a| a.prefix_scope == PrefixScope::Private)
-            .unwrap();
-        first_private.history = HistoryPolicy::Full;
+        allowed.audits[0].prefix_scope = PrefixScope::Private;
+        allowed.audits[0].history = HistoryPolicy::Full;
         allowed.check().unwrap();
     }
 

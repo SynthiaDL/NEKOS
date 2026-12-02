@@ -130,6 +130,7 @@ impl Drop for PendingRequest<'_> {
 }
 
 struct Process {
+    cli_version: Option<String>,
     stdin: mpsc::Sender<RpcFrame>,
     events: broadcast::Sender<Arc<Value>>,
     registrations: mpsc::UnboundedSender<Registration>,
@@ -231,10 +232,13 @@ impl Rpc {
     }
 
     async fn connect(&self) -> Result<Arc<Process>> {
-        let mut child = self.binary.spawn(|command| {
-            configure_app_server(command);
-            Ok(())
-        })?;
+        let (mut child, cli_version) = self
+            .binary
+            .spawn_versioned(|command| {
+                configure_app_server(command);
+                Ok(())
+            })
+            .await?;
         let stdin = child
             .stdin
             .take()
@@ -256,6 +260,7 @@ impl Rpc {
             }
         });
         let process = Arc::new(Process {
+            cli_version,
             stdin,
             events,
             registrations,
@@ -687,8 +692,9 @@ impl CodexTransport {
         text: &str,
         schema: Value,
         effort: &str,
-    ) -> Result<(T, Usage, Option<u64>, String)> {
+    ) -> Result<(T, Usage, Option<u64>, Option<String>)> {
         let process = self.rpc.process().await?;
+        let cli_version = process.cli_version.clone();
         let events = process.events.subscribe();
         let params = json!({
             "threadId": thread_id, "input": [{"type":"text", "text":text}],
@@ -726,7 +732,7 @@ impl CodexTransport {
         });
         let result = worker.await?;
         drop(interest);
-        result
+        result.map(|(value, usage, tokens, _)| (value, usage, tokens, cli_version))
     }
     async fn read_turn<T: DeserializeOwned>(
         mut events: broadcast::Receiver<Arc<Value>>,
@@ -919,7 +925,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
         Box::pin(async move {
             self.rpc.binary.check_identity()?;
             crate::backends::cli::validate_options(&request.options, "codex-app-server")?;
-            let cli_version = self.ensure_version_probed().await.version_string();
+            self.ensure_version_probed().await;
             let started = Instant::now();
             let thread = if let Some(h) = handle {
                 self.resume_conversation(h).await?;
@@ -937,7 +943,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
             };
             let mut schema = request.schema.clone();
             crate::backends::schema::normalize_strict_schema_for_provider(&mut schema);
-            let (value, usage, physical_input_tokens, _) = bounded(
+            let (value, usage, physical_input_tokens, cli_version) = bounded(
                 "base thread sync",
                 self.call_timeout(),
                 self.run_turn::<Value>(&thread, delta_text, schema, "low"),
@@ -992,11 +998,11 @@ impl crate::IncrementalForkTransport for CodexTransport {
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         let request = request.request();
         Box::pin(async move {
-            let cli_version = self.ensure_version_probed().await.version_string();
+            self.ensure_version_probed().await;
             let started = Instant::now();
             let mut schema = request.schema.clone();
             crate::backends::schema::normalize_strict_schema_for_provider(&mut schema);
-            let (value, usage, physical_input_tokens, _) = bounded(
+            let (value, usage, physical_input_tokens, cli_version) = bounded(
                 "ephemeral fork inference",
                 self.call_timeout(),
                 self.run_turn::<Value>(
@@ -1057,7 +1063,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
                 ));
             }
             crate::backends::cli::validate_options(&request.options, "codex-app-server")?;
-            let cli_version = self.ensure_version_probed().await.version_string();
+            self.ensure_version_probed().await;
             let session_reused = handle.is_some();
             let fixed_system_block = context.fixed_system_reference_block()?;
             let started = Instant::now();
@@ -1087,7 +1093,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
                 }
                 None => tail,
             };
-            let (value, usage, physical_input_tokens, _) = bounded(
+            let (value, usage, physical_input_tokens, cli_version) = bounded(
                 "scoped inference",
                 self.call_timeout(),
                 self.run_turn::<Value>(

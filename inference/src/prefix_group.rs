@@ -18,10 +18,23 @@ enum ForkCommand {
     Fork(Box<Request>, ForkReply),
 }
 
+impl ForkCommand {
+    fn fail(self, error: Error) {
+        match self {
+            Self::Warm(reply) => {
+                let _ = reply.send(Err(error));
+            }
+            Self::Fork(_, reply) => {
+                let _ = reply.send(Err(error));
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 enum PrefixGroupInner {
     IncrementalFork(mpsc::UnboundedSender<ForkCommand>),
-    Direct,
+    Direct(SessionLanes),
 }
 
 #[derive(Clone)]
@@ -45,7 +58,7 @@ impl PrefixGroup {
                     .map_err(|_| closed())?;
                 ready.await.map_err(|_| closed())?
             }
-            PrefixGroupInner::Direct => Ok(()),
+            PrefixGroupInner::Direct(_) => Ok(()),
         }
     }
 
@@ -55,9 +68,11 @@ impl PrefixGroup {
         request: StructuredRequest,
         context: &LogicalContext,
     ) -> Result<BackendResponse> {
-        let checked = Invocation::new(request.clone()).check()?;
+        let checked = rt.check_invocation(request, context)?;
         let scope = context.authority.as_ref().ok_or_else(closed)?;
         if self.context.authority.as_ref().map(Authority::boundary) != Some(scope.boundary())
+            || self.context.kind != context.kind
+            || self.context.prefix_scope != context.prefix_scope
             || self.context.fixed != context.fixed
             || self.context.history != context.history
             || self.context.compaction != context.compaction
@@ -97,7 +112,11 @@ impl PrefixGroup {
                     attach_lane_to_context_error(e, &scope.lane, rt.policy.context_limit)
                 })
             }
-            PrefixGroupInner::Direct => rt.execute(request, context).await,
+            PrefixGroupInner::Direct(session) => {
+                rt.with_session(session)
+                    .execute_checked(&checked, context)
+                    .await
+            }
         }
     }
 }
@@ -114,7 +133,7 @@ impl Runtime {
         session: &SessionLanes,
         tracker: &TaskTracker,
     ) -> Result<PrefixGroup> {
-        let request = Invocation::new(request).check()?;
+        let request = self.check_invocation(request, &context)?;
         let scope = context.authority.as_ref().ok_or_else(closed)?;
         session.owner().check(&self.store, &scope.session_id)?;
 
@@ -169,7 +188,7 @@ impl Runtime {
             CacheStrategy::SingleSessionOnly(_) | CacheStrategy::ExplicitCrossSession(_) => {
                 let (_, key) = self.session_fingerprint_and_key(&request, &context, scope)?;
                 Ok(PrefixGroup {
-                    inner: PrefixGroupInner::Direct,
+                    inner: PrefixGroupInner::Direct(session.clone()),
                     key,
                     context: Arc::new(context),
                 })
@@ -251,6 +270,7 @@ impl ForkBaseService {
         let mut synced: Option<BaseSyncOutcome> = None;
         let mut active = JoinSet::new();
         let mut retry = Vec::new();
+        let mut base_limit: Option<Box<super::ContextLimitError>> = None;
         let mut rebuilt = false;
         let mut uncertain = false;
         let mut closed = false;
@@ -273,6 +293,12 @@ impl ForkBaseService {
                             self.launch(&mut active, base.clone(), req, reply);
                         }
                         synced = Some(base);
+                    }
+                    Err(Error::ContextLimit(limit)) => {
+                        for (_, reply) in retry.drain(..) {
+                            let _ = reply.send(Err(Error::ContextLimit(limit.clone())));
+                        }
+                        base_limit = Some(limit);
                     }
                     Err(error) => {
                         if let Some((_, reply)) = retry.pop() {
@@ -297,6 +323,10 @@ impl ForkBaseService {
                 },
                 command = inbox.recv(), if !closed && retry.is_empty() && !uncertain => {
                     let Some(mut command) = command else { closed = true; continue };
+                    if let Some(limit) = &base_limit {
+                        command.fail(Error::ContextLimit(limit.clone()));
+                        continue;
+                    }
                     if synced.is_none() {
                         let cancel = async {
                             match &mut command {
@@ -314,6 +344,11 @@ impl ForkBaseService {
                         };
                         match prepared {
                             Ok(base) => synced = Some(base),
+                            Err(Error::ContextLimit(limit)) => {
+                                base_limit = Some(limit.clone());
+                                command.fail(Error::ContextLimit(limit));
+                                continue;
+                            }
                             Err(error) => {
                                 match command {
                                     ForkCommand::Warm(reply) => { let _ = reply.send(Err(error)); }

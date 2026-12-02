@@ -119,12 +119,12 @@ impl<C: StructuredClient + ?Sized> StructuredClient for BoundClient<'_, C> {
 }
 
 /// Wrap a session-bound client with a shared prefix group when explicit cross-session caching applies.
-pub(super) struct PrefixClient<'a, C>(
+pub(super) struct PrefixClient<'a, C: ?Sized>(
     pub(super) &'a C,
     pub(super) Option<&'a nekos_inference::PrefixGroup>,
 );
 
-impl<C: StructuredClient> StructuredClient for PrefixClient<'_, C> {
+impl<C: StructuredClient + ?Sized> StructuredClient for PrefixClient<'_, C> {
     fn effective_options(
         &self,
         options: nekos_inference::types::CallOptions,

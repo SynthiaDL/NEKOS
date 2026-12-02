@@ -102,7 +102,12 @@ mod tests {
         let mut u = update();
         u.updates.clear();
         u.foreground.push("b".into());
-        assert!(state.apply(&u, &cast(), "player", NOW).is_err());
+        let err = state.apply(&u, &cast(), "player", NOW).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("moved from offscreen background.actors into foreground")
+        );
+        assert!(err.to_string().contains("\"b\""));
         u.visible.push(Perceptible {
             actor: "b".into(),
             observation: "走进起居室".into(),
@@ -186,19 +191,22 @@ impl BackgroundState {
         player: &str,
         committed_time: &str,
     ) -> Result<Self> {
-        let invalid = || {
-            Error::InvalidModelOutput(
-                "background planner: invalid endpoint, cast coverage or perception".into(),
-            )
-        };
+        let invalid =
+            |detail: String| Error::InvalidModelOutput(format!("background planner: {detail}"));
         let jump = update.advances_time_from(committed_time)?;
         if timestamp(&update.target_time)? < timestamp(committed_time)? {
-            return Err(invalid());
+            return Err(invalid(format!(
+                "target_time {} cannot precede committed_time {committed_time}",
+                update.target_time
+            )));
         }
         let npcs: BTreeSet<_> = characters.iter().filter(|a| a.as_str() != player).collect();
         let foreground: BTreeSet<_> = update.foreground.iter().collect();
         if foreground.len() != update.foreground.len() || !foreground.is_subset(&npcs) {
-            return Err(invalid());
+            return Err(invalid(
+                "foreground must contain unique known NPC names excluding the player character"
+                    .into(),
+            ));
         }
         let mut next = if jump { Self::default() } else { self.clone() };
         let mut changed = BTreeSet::new();
@@ -209,20 +217,25 @@ impl BackgroundState {
                 || a.action.trim().is_empty()
                 || foreground.contains(&a.actor)
             {
-                return Err(invalid());
+                return Err(invalid(format!(
+                    "updates entry for {:?} must be a unique non-blank offscreen NPC not in foreground",
+                    a.actor
+                )));
             }
             next.actors.insert(a.actor.clone(), a.clone());
         }
         next.actors.retain(|a, _| !foreground.contains(a));
         next.foreground.clone_from(&update.foreground);
-        if next
+        let covered: BTreeSet<_> = next
             .actors
             .keys()
             .chain(next.foreground.iter())
-            .collect::<BTreeSet<_>>()
-            != npcs
-        {
-            return Err(invalid());
+            .collect();
+        if covered != npcs {
+            let missing: Vec<&str> = npcs.difference(&covered).map(|s| s.as_str()).collect();
+            return Err(invalid(format!(
+                "cast coverage mismatch: every offscreen NPC must be covered in updates on init/jump (missing: {missing:?})"
+            )));
         }
         let mut visible = BTreeSet::new();
         for v in &update.visible {
@@ -231,16 +244,23 @@ impl BackgroundState {
                 || v.observation.trim().is_empty()
                 || v.perception_basis.trim().is_empty()
             {
-                return Err(invalid());
+                return Err(invalid(format!(
+                    "visible entry for {:?} must be a unique known NPC with non-blank observation and perception_basis",
+                    v.actor
+                )));
             }
         }
         // Newly foreground actors need a visible entrance (or an explicit input/history basis).
-        if update
+        let missing_visible: Vec<&str> = update
             .foreground
             .iter()
-            .any(|a| self.actors.contains_key(a) && !visible.contains(a))
-        {
-            return Err(invalid());
+            .filter(|a| self.actors.contains_key(a.as_str()) && !visible.contains(a))
+            .map(String::as_str)
+            .collect();
+        if !missing_visible.is_empty() {
+            return Err(invalid(format!(
+                "actor(s) {missing_visible:?} moved from offscreen background.actors into foreground and require a matching entry in visible with observation and perception_basis (citing the entrance, prior committed narrative, or current input basis)"
+            )));
         }
         Ok(next)
     }

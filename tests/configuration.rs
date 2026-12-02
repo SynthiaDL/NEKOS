@@ -2208,14 +2208,17 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
         assert!(rendered.contains("planning.persona"), "{rendered}");
         assert!(rendered.contains("compaction_limit"), "{rendered}");
 
-        // Audit (self_reference on codex-app-server)
+        // Audit (self_reference on codex-app-server; detach from shared review_compact scope
+        // so compaction_limit >= error_tokens is exercised directly rather than scope mismatch)
         let mut cfg = base.clone();
-        cfg.review
+        let self_ref = cfg
+            .review
             .audits
             .iter_mut()
             .find(|a| a.id.as_str() == "self_reference")
-            .unwrap()
-            .history = HistoryPolicy::Compact {
+            .unwrap();
+        self_ref.prefix_scope = nekos::components::context::PrefixScope::Private;
+        self_ref.history = HistoryPolicy::Compact {
             compaction_limit: bad_limit,
             retain_turns: 5,
         };

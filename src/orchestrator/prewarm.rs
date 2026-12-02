@@ -347,6 +347,11 @@ pub(super) struct PrewarmedSetup {
     pub(super) lifecycle: PrewarmLifecycle,
 }
 
+pub(super) struct SubmittedRecognitions {
+    pub(super) submitted_at: std::time::Instant,
+    pub(super) outputs: PrewarmOutputs,
+}
+
 pub(super) type PrewarmOutputs = std::collections::BTreeMap<PlanningTask, PrewarmReceiver>;
 
 enum PrewarmConclusion {
@@ -466,14 +471,35 @@ impl PrewarmLifecycle {
 
 pub(super) struct PrewarmReceiver {
     pub(super) input: String,
-    result: oneshot::Receiver<Result<PreparedOutput>>,
+    result: oneshot::Receiver<RecognitionDelivery>,
+}
+
+struct RecognitionDelivery {
+    published_at: std::time::Instant,
+    result: Result<PreparedOutput>,
 }
 
 impl PrewarmReceiver {
-    pub(super) async fn adopt(self) -> Result<PreparedOutput> {
-        self.result.await.map_err(|_| {
+    pub(super) async fn adopt(
+        self,
+        submitted_at: std::time::Instant,
+    ) -> Result<Option<PreparedOutput>> {
+        let delivery = self.result.await.map_err(|_| {
             anyhow::anyhow!("adopted prewarm worker stopped before reporting its result")
-        })?
+        })?;
+        match delivery.result {
+            Err(error)
+                if delivery.published_at < submitted_at
+                    && matches!(
+                        error.downcast_ref::<nekos_inference::Error>(),
+                        Some(nekos_inference::Error::RequestTimeout(_))
+                    ) =>
+            {
+                tracing::debug!(%error, "retrying recognition that timed out before submission");
+                Ok(None)
+            }
+            result => result.map(Some),
+        }
     }
 }
 
@@ -492,10 +518,22 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         for mut target in
             review_base_prewarm_targets(&self.review, context, &uuid::Uuid::now_v7().to_string())?
         {
-            let client = match &target.client {
+            let client: &dyn StructuredClient = match &target.client {
                 ReviewBaseClientRef::Audit(id) => &self.clients.audits[id],
                 ReviewBaseClientRef::Verification => &self.clients.verification,
                 ReviewBaseClientRef::RevisionContinuity => &self.clients.revision_continuity,
+                ReviewBaseClientRef::Repetition => {
+                    let Some(c) = self.clients.repetition.as_deref() else {
+                        continue;
+                    };
+                    c
+                }
+                ReviewBaseClientRef::ExpressionTask(id) => {
+                    let Some(c) = self.clients.expression_tasks.get(id).map(Box::as_ref) else {
+                        continue;
+                    };
+                    c
+                }
             };
             let Some(rt) = client.runtime() else {
                 continue;
@@ -645,7 +683,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
     }
     async fn run_prewarm_calls(
         &self,
-        jobs: Vec<(PlanningRequest, oneshot::Sender<Result<PreparedOutput>>)>,
+        jobs: Vec<(PlanningRequest, oneshot::Sender<RecognitionDelivery>)>,
         id: &str,
         lanes: &nekos_inference::SessionLanes,
     ) -> (bool, Option<String>) {
@@ -670,7 +708,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             })
             .collect();
         let mut cancelled = false;
-        let mut failure = None;
+        let mut failures = Vec::new();
         while let Some((task, client, sender, result)) = pending.next().await {
             let Some(result) = result else {
                 cancelled = true;
@@ -694,11 +732,19 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             .await;
             let result = trace.capture(&task.request.name, result).await;
             if let Err(error) = &result {
-                failure = Some(format!("{error:#}"));
+                failures.push(format!("{error:#}"));
             }
-            cancelled |= sender.send(result).is_err();
+            cancelled |= sender
+                .send(RecognitionDelivery {
+                    published_at: std::time::Instant::now(),
+                    result,
+                })
+                .is_err();
         }
-        (cancelled, failure)
+        (
+            cancelled,
+            (!failures.is_empty()).then(|| failures.join("\n")),
+        )
     }
 
     pub async fn prewarm_review_bases(
@@ -1167,14 +1213,21 @@ mod tests {
                 input: String::new(),
                 result,
             }
-            .adopt(),
+            .adopt(std::time::Instant::now()),
         );
         assert!(adopted.as_mut().now_or_never().is_none());
         assert!(
             sender
-                .send(Err(anyhow::anyhow!("in-flight failure")))
+                .send(RecognitionDelivery {
+                    published_at: std::time::Instant::now(),
+                    result: Err(
+                        nekos_inference::Error::RequestTimeout("in-flight failure".into()).into()
+                    )
+                })
                 .is_ok()
         );
-        assert!(matches!(adopted.await, Err(error) if error.to_string() == "in-flight failure"));
+        assert!(
+            matches!(adopted.await, Err(error) if matches!(error.downcast_ref::<nekos_inference::Error>(), Some(nekos_inference::Error::RequestTimeout(_))))
+        );
     }
 }

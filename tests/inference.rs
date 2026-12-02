@@ -2209,6 +2209,73 @@ impl Backend for ContextForkBackend {
 }
 
 #[tokio::test]
+async fn group_replays_the_recorded_base_limit_to_all_callers() {
+    let backend = Arc::new(ContextForkBackend {
+        policy: nekos_inference::ContextLimitPolicy::new(100_000, 0.80, 0.90).unwrap(),
+        sync_tokens: 90_000.into(),
+        fork_tokens: 0.into(),
+        next_base: AtomicUsize::new(0),
+        closed: Mutex::new(Vec::new()),
+    });
+    let store = Storage::open_in_memory().await.unwrap();
+    let session = store
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+        .await
+        .unwrap();
+    let rt = Runtime::new(backend.clone(), store);
+    let usage = Arc::new(SyncUsage::default());
+    rt.register_prewarm_recorder(usage.clone());
+    let lanes = rt.open_session(&session.id).unwrap();
+    let tracker = tokio_util::task::TaskTracker::new();
+    let ctx = fork_context(&session.id);
+    let group = rt
+        .prefix_group(request(), ctx.clone(), &lanes, &tracker)
+        .unwrap();
+    let mut history = ctx.clone();
+    history.kind = ContextKind::History;
+    assert!(matches!(
+        group.execute(&rt, request(), &history).await,
+        Err(InferenceError::UnsupportedCallOption { .. })
+    ));
+    assert_eq!(backend.next_base.load(Ordering::SeqCst), 0);
+
+    let Err(InferenceError::ContextLimit(original)) = group.warm().await else {
+        panic!("expected base limit")
+    };
+    assert!(original.recorded_attempt.is_some());
+    let (warm, fork) = tokio::join!(group.warm(), group.execute(&rt, request(), &ctx));
+    for err in [warm.unwrap_err(), fork.unwrap_err()] {
+        let InferenceError::ContextLimit(limit) = err else {
+            panic!("expected recorded base limit")
+        };
+        assert_eq!(limit.recorded_attempt, original.recorded_attempt);
+        assert_eq!(limit.physical_input_tokens, Some(90_000));
+        assert!(limit.stage_record.is_none());
+    }
+    assert_eq!(backend.next_base.load(Ordering::SeqCst), 1);
+    assert_eq!(usage.0.lock().unwrap().len(), 1);
+    drop(group);
+    tracker.close();
+    tracker.wait().await;
+    lanes.close().await;
+}
+
+#[tokio::test]
+async fn direct_group_uses_its_foreground_session() {
+    let (rt, calls) = in_memory_runtime("claude").await;
+    let ctx = context("direct", "lane", "attempt");
+    let lanes = rt.open_session("direct").unwrap();
+    let tracker = tokio_util::task::TaskTracker::new();
+    let group = rt
+        .prefix_group(request(), ctx.clone(), &lanes, &tracker)
+        .unwrap();
+    group.execute(&rt, request(), &ctx).await.unwrap();
+    assert_eq!(calls.calls.lock().unwrap().len(), 1);
+    drop(group);
+    lanes.close().await;
+}
+
+#[tokio::test]
 async fn ephemeral_base_sync_and_fork_enforce_context_limit_and_track_tokens() {
     let backend = Arc::new(ContextForkBackend {
         policy: nekos_inference::ContextLimitPolicy::new(100_000, 0.80, 0.90).unwrap(),

@@ -13,7 +13,7 @@ use nekos_inference::types::StructuredClient;
 use nekos_storage::Storage;
 mod creative;
 
-use super::prewarm::PrewarmOutputs;
+use super::prewarm::SubmittedRecognitions;
 
 pub(super) struct PlanningPipeline<'a, P> {
     pub(super) storage: &'a Storage,
@@ -49,7 +49,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         input: &str,
         root_session_id: &str,
         trace: &mut AttemptTrace<'_>,
-        prewarmed: PrewarmOutputs,
+        prewarmed: SubmittedRecognitions,
         prewarmed_wish: Option<crate::components::planning::drama::wish::ReadyWish>,
         prewarmed_setup: Option<super::prewarm::SetupReceiver>,
     ) -> Result<(std::sync::Arc<StoryContext>, Option<PlannedWorld>)> {
@@ -141,7 +141,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         planner: &WorldPlanningSession<'_>,
         context: &StoryContext,
         trace: &mut AttemptTrace<'_>,
-        mut prewarmed: PrewarmOutputs,
+        mut prewarmed: SubmittedRecognitions,
     ) -> Result<RecognizedWorld> {
         let attempt_id = trace.attempt_id().to_owned();
         let request_id = trace.request_id().to_owned();
@@ -183,18 +183,36 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             record_events(self.client(&background_task), events, trace).await?;
             result
         };
-        let recognition = futures::future::join_all(tasks.iter().map(|task| {
-            let cached = prewarmed
-                .remove(&task.task)
-                .filter(|entry| entry.input == task.request.input.text());
-            async move {
-                if let Some(entry) = cached {
-                    return entry.adopt().await;
+        let mut retry_stages = vec![None; tasks.len()];
+        let recognition = futures::future::join_all(tasks.iter().zip(&mut retry_stages).map(
+            |(task, retry_stage)| {
+                let cached = prewarmed
+                    .outputs
+                    .remove(&task.task)
+                    .filter(|entry| entry.input == task.request.input.text());
+                async move {
+                    if let Some(entry) = cached {
+                        if let Some(output) = entry.adopt(prewarmed.submitted_at).await? {
+                            return Ok(output);
+                        }
+                        *retry_stage = Some(&task.request.name);
+                    }
+                    self.call(task).start(task).await
                 }
-                self.call(task).start(task).await
-            }
-        }));
+            },
+        ));
         let (background, raw) = tokio::join!(background, recognition);
+        for name in retry_stages.into_iter().flatten() {
+            trace
+                .record_stage(
+                    "recognition_prewarm_timeout_retry",
+                    "local",
+                    "workflow",
+                    serde_json::json!({"stage": name}).to_string(),
+                    ModelMetrics::default(),
+                )
+                .await?;
+        }
         let background = match background {
             Ok(value) => value,
             Err(error) => {

@@ -104,6 +104,132 @@ impl CandidateCache {
         self.narrative == narrative
     }
 }
+#[derive(serde::Serialize)]
+struct RuleDefinition<'a> {
+    id: &'a str,
+    actors: Vec<&'a str>,
+    definition: String,
+}
+
+fn render_task_instructions(
+    task: &TaskConfig<TaskChecked>,
+    player_character: &str,
+) -> Result<(bool, String)> {
+    let canonical_player = task
+        .ruleset
+        .canonical(player_character.trim())
+        .unwrap_or_else(|| player_character.trim());
+    let definitions: Vec<_> = task
+        .ruleset
+        .rules
+        .iter()
+        .filter(|r| r.enabled)
+        .filter_map(|r| {
+            let actors: Vec<&str> = r
+                .actors
+                .iter()
+                .map(String::as_str)
+                .filter(|actor| *actor != canonical_player)
+                .collect();
+            (!actors.is_empty()).then(|| RuleDefinition {
+                id: &r.id,
+                actors,
+                definition: crate::components::prompt::render_player_character(
+                    &r.definition,
+                    player_character,
+                ),
+            })
+        })
+        .collect();
+    let has_rules = !definitions.is_empty();
+    let mut instructions =
+        crate::components::prompt::render_player_character(&task.instructions, player_character);
+    while instructions.ends_with('\n') {
+        instructions.pop();
+    }
+    let rules_json = serde_json::to_string(&definitions)?;
+    instructions.push_str("\n\n## 启用的分类规则定义\n\n");
+    instructions.push_str(&rules_json);
+    Ok((has_rules, instructions))
+}
+
+fn fixed_messages(scene: Option<&str>, include_history: bool) -> Vec<ModelContent> {
+    match (scene, include_history) {
+        (Some(scene), true) => vec![ModelContent::user_text(format!(
+            "## scene\n\n{scene}\n\n## history\n"
+        ))],
+        (Some(scene), false) => vec![ModelContent::user_text(format!("## scene\n\n{scene}"))],
+        (None, true) => vec![ModelContent::user_text("## history\n")],
+        (None, false) => vec![],
+    }
+}
+
+/// Build the idle prewarm target for an expression task's `RequestTarget::Candidate` lane,
+/// sharing the exact static instructions, schema, fixed projection (`scene` flag), and
+/// `compaction` / `required_from_entry_id` used by live candidate recognition.
+pub(crate) fn prewarm_target(
+    task: &TaskConfig<TaskChecked>,
+    context: &crate::components::context::StoryContext,
+    request_id: &str,
+) -> Result<Option<(nekos_inference::types::StructuredRequest, LogicalContext)>> {
+    if !task.enabled || task.context.recent_turns == 0 {
+        return Ok(None);
+    }
+    let (has_rules, instructions) =
+        render_task_instructions(task, &context.session.player_character)?;
+    if !has_rules {
+        return Ok(None);
+    }
+    let lane = format!("expression_task:{}:current", task.id);
+    let scene = task
+        .context
+        .scene
+        .then_some(context.scene_context.as_str());
+    let fixed = fixed_messages(scene, true);
+    let history_entries: Vec<_> = context
+        .transcript
+        .iter()
+        .map(crate::components::context::render_history_entry)
+        .collect();
+    let recent =
+        crate::components::context::recent_slice(&context.transcript, task.context.recent_turns);
+    let required_from_entry_id = recent.first().map(|t| t.turn.id.clone());
+    let ids = context
+        .transcript
+        .iter()
+        .map(|t| t.turn.id.clone())
+        .collect();
+    let authority = crate::components::context::authority_for_turn_ids(
+        context,
+        request_id,
+        request_id,
+        &lane,
+        ids,
+    );
+    let logical = LogicalContext {
+        input_binding: InputBinding::Whole,
+        authority: Some(authority),
+        kind: ContextKind::Snapshot {
+            isolation: SnapshotIsolation::Strict,
+        },
+        prefix_scope: PrefixScope::Private,
+        compaction: task.history.compaction_policy(),
+        required_from_entry_id,
+        fixed,
+        history: history_entries,
+        input: CallInput::Text(String::new()),
+    };
+    let request = nekos_inference::types::StructuredRequest {
+        name: "expression_task_recognition_v1".into(),
+        instructions,
+        input: CallInput::Text(String::new()),
+        logical_context: Some(logical.clone()),
+        schema: serde_json::to_value(schemars::schema_for!(policy::Recognition))?,
+        options: nekos_inference::types::CallOptions::default(),
+    };
+    Ok(Some((request, logical)))
+}
+
 fn request(
     task: &TaskConfig<TaskChecked>,
     scope: &TurnContext<'_>,
@@ -112,12 +238,6 @@ fn request(
     expected: BTreeMap<String, BTreeSet<String>>,
     target: RequestTarget,
 ) -> Result<Request> {
-    #[derive(serde::Serialize)]
-    struct RuleDefinition<'a> {
-        id: &'a str,
-        actors: Vec<&'a str>,
-        definition: String,
-    }
     #[derive(serde::Serialize)]
     struct SourceHistoryEntry<'a> {
         time: &'a str,
@@ -152,32 +272,7 @@ fn request(
         .values()
         .flat_map(|actors| actors.iter().map(String::as_str))
         .collect();
-    let canonical_player = task
-        .ruleset
-        .canonical(scope.context.session.player_character.trim())
-        .unwrap_or_else(|| scope.context.session.player_character.trim());
-    let definitions: Vec<_> = task
-        .ruleset
-        .rules
-        .iter()
-        .filter(|r| r.enabled)
-        .filter_map(|r| {
-            let actors: Vec<&str> = r
-                .actors
-                .iter()
-                .map(String::as_str)
-                .filter(|actor| *actor != canonical_player)
-                .collect();
-            (!actors.is_empty()).then(|| RuleDefinition {
-                id: &r.id,
-                actors,
-                definition: crate::components::prompt::render_player_character(
-                    &r.definition,
-                    &scope.context.session.player_character,
-                ),
-            })
-        })
-        .collect();
+    let (_, instructions) = render_task_instructions(task, &scope.context.session.player_character)?;
     let filtered_speech: BTreeMap<&str, &str> = speech
         .iter()
         .filter(|(actor, _)| expected_actors.contains(actor.as_str()))
@@ -236,16 +331,6 @@ fn request(
     }
     sections.push(current_section);
     let rendered_input = sections.join("\n\n");
-    let mut instructions = crate::components::prompt::render_player_character(
-        &task.instructions,
-        &scope.context.session.player_character,
-    );
-    while instructions.ends_with('\n') {
-        instructions.pop();
-    }
-    let rules_json = serde_json::to_string(&definitions)?;
-    instructions.push_str("\n\n## 启用的分类规则定义\n\n");
-    instructions.push_str(&rules_json);
     let (lane, historical_turn_id) = match &target {
         RequestTarget::Candidate => (format!("expression_task:{}:current", task.id), None),
         RequestTarget::Historical { turn_id, .. } => (
@@ -258,14 +343,7 @@ fn request(
     } else {
         prior
     };
-    let fixed = match (scene, task.context.recent_turns > 0) {
-        (Some(scene), true) => vec![ModelContent::user_text(format!(
-            "## scene\n\n{scene}\n\n## history\n"
-        ))],
-        (Some(scene), false) => vec![ModelContent::user_text(format!("## scene\n\n{scene}"))],
-        (None, true) => vec![ModelContent::user_text("## history\n")],
-        (None, false) => vec![],
-    };
+    let fixed = fixed_messages(scene, task.context.recent_turns > 0);
     let history_entries: Vec<_> = eligible_prior
         .iter()
         .map(crate::components::context::render_history_entry)

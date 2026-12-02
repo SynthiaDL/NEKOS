@@ -68,6 +68,7 @@ impl WorkerSignature {
 // The invocation owns the worker while a turn is running. Cancellation
 // drops it (kill_on_drop), so a partially consumed stream is never reused.
 pub(crate) struct Worker {
+    cli_version: Option<String>,
     child: crate::backends::cli::WorkerProcess,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
@@ -196,7 +197,7 @@ impl ClaudeTransport {
             append_turn_to_history,
         } = request;
         self.authenticate().await?;
-        let cli_version = self.ensure_version_probed().await.version_string();
+        self.ensure_version_probed().await;
         let generation = self.invalidation.subscribe();
         let mut cached = hooks.take_worker().and_then(|w| match *w.process {
             crate::CliProcess::Claude(worker) => Some(worker),
@@ -348,6 +349,7 @@ impl ClaudeTransport {
         tracing::debug!(backend = BACKEND, model = %self.model, session_id = %id,
             process_id = worker.child.id(), input_bytes = sent_input.len(),
             elapsed_ms = started.elapsed().as_millis(), "Claude structured result received");
+        let cli_version = worker.cli_version.clone();
         hooks.return_worker(crate::LiveWorker {
             process: Box::new(crate::CliProcess::Claude(worker)),
             generation,
@@ -586,49 +588,51 @@ impl ClaudeTransport {
         .await?;
         let id = conversation.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
         let encoded_schema = serde_json::to_string(&schema)?;
-        let child = self.binary.spawn(|command| {
-            command
-                .current_dir(directory.path())
-                .args([
-                    "-p",
-                    "--safe-mode",
-                    "--setting-sources",
-                    "",
-                    "--tools",
-                    "",
-                    "--strict-mcp-config",
-                    "--mcp-config",
-                    "{\"mcpServers\":{}}",
-                    "--no-chrome",
-                    "--disable-slash-commands",
-                    "--permission-mode",
-                    "dontAsk",
-                    "--input-format",
-                    "stream-json",
-                    "--output-format",
-                    "stream-json",
-                    "--verbose",
-                    "--model",
-                    &self.model,
-                    "--effort",
-                    effort,
-                    "--system-prompt-file",
-                ])
-                .arg(&system_file)
-                .arg("--json-schema")
-                .arg(&encoded_schema);
-            if conversation.is_some() {
-                command.args(["--resume", &id]);
-            } else {
-                command.args(["--session-id", &id]);
-            }
-            command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            Ok(())
-        });
-        let child = child?;
+        let (child, cli_version) = self
+            .binary
+            .spawn_versioned(|command| {
+                command
+                    .current_dir(directory.path())
+                    .args([
+                        "-p",
+                        "--safe-mode",
+                        "--setting-sources",
+                        "",
+                        "--tools",
+                        "",
+                        "--strict-mcp-config",
+                        "--mcp-config",
+                        "{\"mcpServers\":{}}",
+                        "--no-chrome",
+                        "--disable-slash-commands",
+                        "--permission-mode",
+                        "dontAsk",
+                        "--input-format",
+                        "stream-json",
+                        "--output-format",
+                        "stream-json",
+                        "--verbose",
+                        "--model",
+                        &self.model,
+                        "--effort",
+                        effort,
+                        "--system-prompt-file",
+                    ])
+                    .arg(&system_file)
+                    .arg("--json-schema")
+                    .arg(&encoded_schema);
+                if conversation.is_some() {
+                    command.args(["--resume", &id]);
+                } else {
+                    command.args(["--session-id", &id]);
+                }
+                command
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                Ok(())
+            })
+            .await?;
         let mut child = crate::backends::cli::WorkerProcess::new(
             child,
             directory,
@@ -649,6 +653,7 @@ impl ClaudeTransport {
             .ok_or_else(|| Error::ClaudeCode("stderr unavailable".into()))?;
         let diagnostics = crate::backends::cli::StderrDiagnostics::spawn(stderr, BACKEND);
         Ok(Worker {
+            cli_version,
             child,
             stdin,
             lines: BufReader::new(stdout).lines(),

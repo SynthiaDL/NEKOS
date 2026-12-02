@@ -60,6 +60,7 @@ pub struct AntigravityTransport {
 // The invocation owns the worker while a turn is running. Cancellation
 // drops it (kill_on_drop), so a partially consumed stream is never reused.
 pub(crate) struct Worker {
+    cli_version: Option<String>,
     child: crate::backends::cli::WorkerProcess,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
@@ -206,7 +207,7 @@ impl AntigravityTransport {
             context,
             append_turn_to_history,
         } = request;
-        let cli_version = self.ensure_version_probed().await.version_string();
+        self.ensure_version_probed().await;
         // Agent instructions remain 100% static across turns so the live worker signature never breaks.
         let signature = serde_json::to_string(&(instructions, &schema, effort))?;
         let generation = self.invalidation.subscribe();
@@ -387,6 +388,7 @@ impl AntigravityTransport {
             worker.reference_history = Some(expected);
         }
         let conversation_id = worker.conversation_id.clone();
+        let cli_version = worker.cli_version.clone();
         hooks.return_worker(crate::LiveWorker {
             process: Box::new(crate::CliProcess::Antigravity(worker)),
             generation,
@@ -701,34 +703,37 @@ impl AntigravityTransport {
         )
         .await?;
         let encoded_schema = serde_json::to_string(&schema)?;
-        let child = self.binary.spawn(|command| {
-            command
-                .current_dir(directory.path())
-                .args([
-                    "--input-format",
-                    "stream-json",
-                    "--output-format",
-                    "stream-json",
-                    "--agent",
-                    AGENT,
-                    "--disable-slash-commands",
-                    "--model",
-                    &self.model,
-                    "--effort",
-                    effort,
-                    "--print-timeout",
-                    "0",
-                    "--json-schema",
-                ])
-                .arg(&encoded_schema)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            if let Some(id) = conversation {
-                command.arg("--conversation").arg(id);
-            }
-            Ok(())
-        })?;
+        let (child, cli_version) = self
+            .binary
+            .spawn_versioned(|command| {
+                command
+                    .current_dir(directory.path())
+                    .args([
+                        "--input-format",
+                        "stream-json",
+                        "--output-format",
+                        "stream-json",
+                        "--agent",
+                        AGENT,
+                        "--disable-slash-commands",
+                        "--model",
+                        &self.model,
+                        "--effort",
+                        effort,
+                        "--print-timeout",
+                        "0",
+                        "--json-schema",
+                    ])
+                    .arg(&encoded_schema)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                if let Some(id) = conversation {
+                    command.arg("--conversation").arg(id);
+                }
+                Ok(())
+            })
+            .await?;
         let mut child = crate::backends::cli::WorkerProcess::new(
             child,
             directory,
@@ -749,6 +754,7 @@ impl AntigravityTransport {
             .ok_or_else(|| Error::Antigravity("stderr unavailable".into()))?;
         let diagnostics = crate::backends::cli::StderrDiagnostics::spawn(stderr, BACKEND);
         Ok(Worker {
+            cli_version,
             child,
             stdin,
             lines: BufReader::new(stdout).lines(),

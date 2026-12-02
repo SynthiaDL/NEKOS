@@ -55,14 +55,25 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 &world_context.expression_world_input,
             )
             .await?;
+            let candidate_group = self.groups.get(
+                &crate::components::review::requests::ReviewBaseClientRef::ExpressionTask(
+                    task.id.clone(),
+                ),
+            );
             let requests = prepared.take_requests();
             let outputs =
                 futures::future::join_all(requests.into_iter().map(|request| async move {
                     let output = if request.is_empty() {
                         Ok(None)
                     } else {
+                        // Only RequestTarget::Candidate shares the current boundary; historical
+                        // backfill requests must stay isolated on their own earlier boundary.
+                        let group = matches!(request.target, RequestTarget::Candidate)
+                            .then_some(candidate_group)
+                            .flatten();
+                        let exec_client = super::super::clients::PrefixClient(client, group);
                         expression_tasks::client::recognize(
-                            client,
+                            &exec_client,
                             &request.instructions,
                             request.context.clone(),
                         )
@@ -147,10 +158,14 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         );
         let repetition = async {
             match &repetition_check {
-                Some(check) => check
-                    .assess(self.repetition_client.expect("enabled repetition bound"))
-                    .await
-                    .map(Some),
+                Some(check) => {
+                    let client = super::super::clients::PrefixClient(
+                        self.repetition_client.expect("enabled repetition bound"),
+                        self.groups
+                            .get(&crate::components::review::requests::ReviewBaseClientRef::Repetition),
+                    );
+                    check.assess(&client).await.map(Some)
+                }
                 None => Ok(None),
             }
         };

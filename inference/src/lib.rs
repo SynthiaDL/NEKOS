@@ -914,13 +914,33 @@ impl Runtime {
         Ok(())
     }
 
+    fn check_invocation(
+        &self,
+        request: StructuredRequest,
+        context: &LogicalContext,
+    ) -> Result<types::Invocation<types::OptionsChecked>> {
+        let request = types::Invocation::new(request).check()?;
+        validate_compaction_policy(context.compaction)?;
+        if context.kind.is_history()
+            && matches!(
+                self.backend.cache_strategy(),
+                CacheStrategy::ExplicitCrossSession(_)
+            )
+        {
+            return Err(types::CallOptions::unsupported(
+                self.backend.name(),
+                "native history",
+            ));
+        }
+        Ok(request)
+    }
+
     pub async fn execute(
         &self,
         request: StructuredRequest,
         context: &LogicalContext,
     ) -> Result<BackendResponse> {
-        let request = types::Invocation::new(request).check()?;
-        validate_compaction_policy(context.compaction)?;
+        let request = self.check_invocation(request, context)?;
         if self.session.is_none() && let Some(scope) = &context.authority {
             let session = self.open_session(&scope.session_id)?;
             let result = self
@@ -1141,12 +1161,6 @@ impl Runtime {
     ) -> Result<BackendResponse> {
         match self.backend.cache_strategy() {
             CacheStrategy::ExplicitCrossSession(transport) => {
-                if context.kind.is_history() {
-                    return Err(types::CallOptions::unsupported(
-                        self.backend.name(),
-                        "native history",
-                    ));
-                }
                 let use_fork = matches!(
                     context.kind,
                     ContextKind::Snapshot {

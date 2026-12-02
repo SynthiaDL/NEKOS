@@ -459,3 +459,44 @@ async fn cli_version_via_sidecar_is_recorded_without_blocking_inference() {
     );
     assert_eq!(output.metrics.session_reused, Some(false));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn live_worker_reports_its_launch_version_after_binary_replacement() {
+    use nekos_inference::{
+        SnapshotIsolation,
+        types::{CallOptions, StructuredRequest},
+    };
+
+    let (_dir, storage, session) = fixture().await;
+    let (client, _env, fake) = client(&storage, "fixture", &ControlSpec::default());
+    let bin = fake.binary_path();
+    let sidecar = bin.with_extension("version");
+    std::fs::write(&sidecar, "2.0.0").unwrap();
+    let lanes = client.runtime().open_session(&session).unwrap();
+    let rt = client.runtime().with_session(&lanes);
+    let request = StructuredRequest {
+        logical_context: None,
+        name: "version".into(),
+        instructions: "Return greeting.".into(),
+        input: "Hello".into(),
+        schema: json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
+        options: CallOptions::default(),
+    };
+    let mut ctx = context(&session, "attempt", "audit").with_isolation(SnapshotIsolation::Linear);
+    ctx.input = request.input.clone();
+    let first = rt.execute(request.clone(), &ctx).await.unwrap();
+    assert_eq!(first.output.metrics.cli_version.as_deref(), Some("2.0.0"));
+
+    let replacement = bin.with_extension("new");
+    std::fs::copy(bin, &replacement).unwrap();
+    std::fs::write(sidecar, "2.0.1").unwrap();
+    std::fs::rename(replacement, bin).unwrap();
+    let reused = rt.execute(request.clone(), &ctx).await.unwrap();
+    assert_eq!(reused.output.metrics.cli_version.as_deref(), Some("2.0.0"));
+    assert!(rt.configuration_summary().unwrap().contains("2.0.1"));
+    ctx.authority.as_mut().unwrap().lane = "other".into();
+    let fresh = rt.execute(request, &ctx).await.unwrap();
+    assert_eq!(fresh.output.metrics.cli_version.as_deref(), Some("2.0.1"));
+    lanes.close().await;
+}

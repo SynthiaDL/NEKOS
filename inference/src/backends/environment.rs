@@ -744,6 +744,22 @@ impl PreparedEnvironment {
     pub fn command_for_authentication(&self) -> Result<Command> {
         self.build_command_with_authentication_policy(true)
     }
+    /// Attribute a probed version only when the executable stays stable through spawn.
+    pub(super) async fn spawn_versioned(
+        &self,
+        configure: impl FnOnce(&mut Command) -> Result<()>,
+    ) -> Result<(ManagedChild, Option<String>)> {
+        let before = self.observe_binary_revision();
+        let status = self.version.probe_or_refresh(self).await;
+        let child = self.spawn(configure)?;
+        let version = if before.is_some() && before == self.observe_binary_revision() {
+            status.version_string()
+        } else {
+            None
+        };
+        Ok((child, version))
+    }
+
     /// Validate identity and spawn while holding the shared authentication lock,
     /// eliminating the TOCTOU window between `command()` and `spawn()`.
     pub fn spawn(

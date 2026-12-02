@@ -164,6 +164,8 @@ pub(crate) enum ReviewBaseClientRef {
     Audit(AuditId),
     Verification,
     RevisionContinuity,
+    Repetition,
+    ExpressionTask(String),
 }
 
 pub(crate) struct ReviewBasePrewarmTarget {
@@ -173,8 +175,8 @@ pub(crate) struct ReviewBasePrewarmTarget {
 }
 
 /// Build prewarm targets for every review stage configured with a shared `prefix_scope`,
-/// sharing the exact `TurnContext::snapshot_with_prefix_scope`, instructions, and schema
-/// construction used by live review calls.
+/// plus private strict bases for enabled `repetition` and `expression_tasks` (when `recent_turns > 0`),
+/// sharing the exact `LogicalContext`, instructions, and schema construction used by live review calls.
 pub(crate) fn review_base_prewarm_targets(
     review: &CheckedReviewConfig,
     context: &StoryContext,
@@ -243,6 +245,26 @@ pub(crate) fn review_base_prewarm_targets(
         review.revision_continuity.history,
         &review.revision_continuity.prefix_scope,
     )?;
+    if let Some((request, logical)) =
+        super::repetition::prewarm_target(&review.repetition, context, request_id)?
+    {
+        targets.push(ReviewBasePrewarmTarget {
+            client: ReviewBaseClientRef::Repetition,
+            request,
+            context: logical,
+        });
+    }
+    for task in &review.expression_tasks {
+        if let Some((request, logical)) =
+            crate::components::expression_tasks::prewarm_target(task, context, request_id)?
+        {
+            targets.push(ReviewBasePrewarmTarget {
+                client: ReviewBaseClientRef::ExpressionTask(task.id.clone()),
+                request,
+                context: logical,
+            });
+        }
+    }
     Ok(targets)
 }
 
@@ -435,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn prewarm_targets_include_only_shared_prefix_scopes_with_strict_isolation() {
+    fn prewarm_targets_cover_shared_review_scopes_repetition_and_expression_tasks() {
         let checked = crate::components::review::config::file::ReviewConfigFile::parse(
             include_str!("../../../review.toml"),
         )
@@ -443,24 +465,66 @@ mod tests {
         .resolve(std::path::Path::new("."))
         .unwrap();
         let targets = review_base_prewarm_targets(&checked, &context(), "req-1").unwrap();
-        // review.toml has 3 shared review_full audits + verification + revision_continuity = 5.
-        assert_eq!(targets.len(), 5);
-        for target in &targets {
+        // review.toml: 3 review_full audits + verification + revision_continuity (5)
+        // + 2 review_compact audits (self_reference + stable_character)
+        // + 1 repetition + 1 argon_expression = 9.
+        assert_eq!(targets.len(), 9);
+        let full_targets: Vec<_> = targets
+            .iter()
+            .filter(|t| t.context.prefix_scope == PrefixScope::Shared("review_full".into()))
+            .collect();
+        assert_eq!(full_targets.len(), 5);
+        for target in &full_targets {
             assert_eq!(
-                target.context.prefix_scope,
-                PrefixScope::Shared("review_full".into())
+                target.context.compaction,
+                nekos_inference::CompactionPolicy::Full
             );
+            assert_eq!(target.context.required_from_entry_id, None);
+        }
+        let compact_targets: Vec<_> = targets
+            .iter()
+            .filter(|t| t.context.prefix_scope == PrefixScope::Shared("review_compact".into()))
+            .collect();
+        assert_eq!(compact_targets.len(), 2);
+        assert_eq!(
+            compact_targets[0].request.instructions,
+            compact_targets[1].request.instructions
+        );
+        assert_eq!(
+            compact_targets[0].request.schema,
+            compact_targets[1].request.schema
+        );
+        assert_eq!(
+            compact_targets[0].context.compaction,
+            compact_targets[1].context.compaction
+        );
+        let rep = targets
+            .iter()
+            .find(|t| t.client == ReviewBaseClientRef::Repetition)
+            .expect("repetition prewarm target");
+        assert_eq!(rep.context.prefix_scope, PrefixScope::Private);
+        assert_eq!(rep.context.required_from_entry_id.as_deref(), Some("t1"));
+        let expr = targets
+            .iter()
+            .find(|t| t.client == ReviewBaseClientRef::ExpressionTask("argon_expression".into()))
+            .expect("argon_expression prewarm target");
+        assert_eq!(expr.context.prefix_scope, PrefixScope::Private);
+        assert_eq!(expr.context.required_from_entry_id.as_deref(), Some("t1"));
+        assert!(
+            expr.context.fixed.iter().all(|m| {
+                !m.parts
+                    .iter()
+                    .any(|p| p["text"].as_str().unwrap_or("").contains("scene"))
+            }),
+            "argon_expression prewarm must preserve scene = false isolation"
+        );
+        for target in &targets {
             assert_eq!(
                 target.context.kind,
                 nekos_inference::ContextKind::Snapshot {
                     isolation: SnapshotIsolation::Strict
                 }
             );
-            assert_eq!(
-                target.context.compaction,
-                nekos_inference::CompactionPolicy::Full
-            );
-            assert_eq!(target.context.required_from_entry_id, None);
         }
     }
 }
