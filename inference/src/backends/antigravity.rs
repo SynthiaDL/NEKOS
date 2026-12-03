@@ -455,10 +455,13 @@ fn plan_history_turns(
     if inline.len() <= MAX_INLINE_HISTORY_BYTES {
         return Ok((Vec::new(), inline));
     }
-    let final_input = format!(
-        "[NEKOS_WRITER_HISTORY_SYNC retain_messages={} discard_messages=0 append_messages=0]\n[NEKOS_CURRENT_INPUT]\n{raw_input}",
-        active_messages.len()
-    );
+    let final_input = crate::backends::cli::history_sync_input_with_counts(
+        active_messages,
+        active_messages.len(),
+        0,
+        raw_input,
+        "Antigravity",
+    )?;
     if final_input.len() > MAX_INLINE_HISTORY_BYTES {
         return Err(Error::InvalidModelOutput(
             "Antigravity current input plus sync protocol exceeds the safe inline limit".into(),
@@ -1322,7 +1325,8 @@ mod collection_tests {
             super::plan_history_turns(&msgs, None, false, 0, "user turn").unwrap();
         assert!(hist_chunks.len() >= 2);
         assert!(hist_chunks.iter().all(|c| c.len() <= super::MAX_INLINE_HISTORY_BYTES));
-        assert!(hist_final.contains("retain_messages=1 discard_messages=0 append_messages=0"));
+        assert!(hist_final.contains("[NEKOS_WRITER_HISTORY_SYNC retain_messages=1 discard_messages=0]"));
+        assert!(hist_final.contains("[NEKOS_WRITER_HISTORY_SYNC_END append_messages=0]"));
         assert!(hist_final.contains("user turn"));
     }
 }

@@ -184,7 +184,7 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
     assert_eq!(
         final_row["input"].as_str().unwrap(),
         format!(
-            "[NEKOS_WRITER_HISTORY_SYNC retain_messages=1 discard_messages=0 append_messages=0]\n[NEKOS_CURRENT_INPUT]\n{input}"
+            "[NEKOS_WRITER_HISTORY_SYNC retain_messages=1 discard_messages=0]\n[NEKOS_WRITER_HISTORY_SYNC_END append_messages=0]\n[NEKOS_CURRENT_INPUT]\n{input}"
         )
     );
     // Agent prompt stays 100% static without history spills.

@@ -227,9 +227,9 @@ pub(crate) fn build_snapshot_bootstrap_chunks(
         .into_iter()
         .enumerate()
         .map(|(idx, body)| {
+            let chunk = idx + 1;
             format!(
-                "[NEKOS_HISTORY_BOOTSTRAP chunk={}/{total}]\n{body}{ACK_FOOTER}",
-                idx + 1
+                "[NEKOS_HISTORY_BOOTSTRAP chunk={chunk}]\n{body}\n[NEKOS_HISTORY_BOOTSTRAP_END chunk={chunk}/{total}]{ACK_FOOTER}"
             )
         })
         .collect())
@@ -290,17 +290,17 @@ pub(crate) fn build_history_bootstrap_chunks(
         .into_iter()
         .enumerate()
         .map(|(idx, body)| {
+            let chunk = idx + 1;
             let header = if idx == 0 {
                 format!(
-                    "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={discard} bootstrap_chunk=1/{total}]\n"
+                    "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={discard} bootstrap_chunk=1]\n"
                 )
             } else {
-                format!(
-                    "[NEKOS_WRITER_HISTORY_SYNC bootstrap_chunk={}/{total}]\n",
-                    idx + 1
-                )
+                format!("[NEKOS_WRITER_HISTORY_SYNC bootstrap_chunk={chunk}]\n")
             };
-            format!("{header}{body}{ACK_FOOTER}")
+            format!(
+                "{header}{body}[NEKOS_WRITER_HISTORY_SYNC_CHUNK_END bootstrap_chunk={chunk}/{total}]{ACK_FOOTER}"
+            )
         })
         .collect())
 }
@@ -339,9 +339,9 @@ pub(crate) fn history_sync_input_with_counts(
     input: &str,
     backend: &str,
 ) -> Result<String> {
+    let appended = history.len().saturating_sub(retained);
     Ok(format!(
-        "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={discard} append_messages={}]\n{}[NEKOS_CURRENT_INPUT]\n{input}",
-        history.len().saturating_sub(retained),
+        "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={discard}]\n{}[NEKOS_WRITER_HISTORY_SYNC_END append_messages={appended}]\n[NEKOS_CURRENT_INPUT]\n{input}",
         history_text(history, retained, backend)?
     ))
 }
@@ -667,7 +667,85 @@ mod tests {
         let snapshot_chunks = super::build_snapshot_bootstrap_chunks(&entries, 100_000).unwrap();
         assert!(snapshot_chunks.len() >= 3);
         assert!(snapshot_chunks.iter().all(|c| c.len() <= 128_000));
-        assert!(snapshot_chunks[0].contains("[NEKOS_HISTORY_BOOTSTRAP chunk=1/"));
+        assert!(snapshot_chunks[0].starts_with("[NEKOS_HISTORY_BOOTSTRAP chunk=1]\n"));
+        assert!(snapshot_chunks[0].contains("[NEKOS_HISTORY_BOOTSTRAP_END chunk=1/"));
+    }
+
+    #[test]
+    fn history_sync_and_bootstrap_keep_dynamic_counts_out_of_prefix() {
+        use crate::ModelContent;
+
+        let m0 = ModelContent::user_text("第一轮用户输入");
+        let m1 = ModelContent::model_text("第一轮正文输出");
+        let m2 = ModelContent::user_text("第二轮用户输入");
+        let m3 = ModelContent::model_text("第二轮正文输出");
+        let short = super::history_sync_input_with_counts(&[&m0, &m1], 0, 0, "req A", "Antigravity")
+            .unwrap();
+        let longer = super::history_sync_input_with_counts(
+            &[&m0, &m1, &m2, &m3],
+            0,
+            0,
+            "req B",
+            "Antigravity",
+        )
+        .unwrap();
+        let short_prefix = short
+            .split_once("[NEKOS_WRITER_HISTORY_SYNC_END")
+            .expect("sync end marker")
+            .0;
+        assert!(
+            longer.starts_with(short_prefix),
+            "appending history messages must preserve the full cold-seed prefix byte-for-byte"
+        );
+        assert!(short.contains("[NEKOS_WRITER_HISTORY_SYNC_END append_messages=2]\n[NEKOS_CURRENT_INPUT]\nreq A"));
+        assert!(longer.contains("[NEKOS_WRITER_HISTORY_SYNC_END append_messages=4]\n[NEKOS_CURRENT_INPUT]\nreq B"));
+
+        // Bootstrap chunk 1 prefix must stay identical even when total chunk count grows (2 -> 3).
+        let big_a = ModelContent::user_text("历史块一。".repeat(4_000));
+        let big_b = ModelContent::model_text("历史块二。".repeat(4_000));
+        let big_c = ModelContent::user_text("历史块三。".repeat(4_000));
+        let two_chunks =
+            super::build_history_bootstrap_chunks(&[&big_a, &big_b], 0, 0, 70_000, "Antigravity")
+                .unwrap();
+        let three_chunks = super::build_history_bootstrap_chunks(
+            &[&big_a, &big_b, &big_c],
+            0,
+            0,
+            70_000,
+            "Antigravity",
+        )
+        .unwrap();
+        assert_eq!(two_chunks.len(), 2);
+        assert_eq!(three_chunks.len(), 3);
+        let c1_body_two = two_chunks[0]
+            .split_once("[NEKOS_WRITER_HISTORY_SYNC_CHUNK_END")
+            .unwrap()
+            .0;
+        let c1_body_three = three_chunks[0]
+            .split_once("[NEKOS_WRITER_HISTORY_SYNC_CHUNK_END")
+            .unwrap()
+            .0;
+        assert_eq!(c1_body_two, c1_body_three);
+        assert!(two_chunks[0].contains("[NEKOS_WRITER_HISTORY_SYNC_CHUNK_END bootstrap_chunk=1/2]"));
+        assert!(three_chunks[0].contains("[NEKOS_WRITER_HISTORY_SYNC_CHUNK_END bootstrap_chunk=1/3]"));
+
+        // Snapshot bootstrap chunk 1 prefix must also stay identical when total grows.
+        let e1 = crate::HistoryEntry::user_text("e1", "快照块一。".repeat(4_000));
+        let e2 = crate::HistoryEntry::user_text("e2", "快照块二。".repeat(4_000));
+        let e3 = crate::HistoryEntry::user_text("e3", "快照块三。".repeat(4_000));
+        let snap_two = super::build_snapshot_bootstrap_chunks(&[e1.clone(), e2.clone()], 70_000).unwrap();
+        let snap_three = super::build_snapshot_bootstrap_chunks(&[e1, e2, e3], 70_000).unwrap();
+        assert_eq!(snap_two.len(), 2);
+        assert_eq!(snap_three.len(), 3);
+        let s1_two = snap_two[0]
+            .split_once("[NEKOS_HISTORY_BOOTSTRAP_END")
+            .unwrap()
+            .0;
+        let s1_three = snap_three[0]
+            .split_once("[NEKOS_HISTORY_BOOTSTRAP_END")
+            .unwrap()
+            .0;
+        assert_eq!(s1_two, s1_three);
     }
 
     #[tokio::test]

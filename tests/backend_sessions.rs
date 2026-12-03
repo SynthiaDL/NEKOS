@@ -767,13 +767,11 @@ async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_r
         t1_final["pid"], t2_final["pid"],
         "unrevised Turn 2 must reuse Turn 1's live Antigravity worker process"
     );
+    let t2_input = t2_final["input"].as_str().unwrap();
     assert!(
-        t2_final["input"]
-            .as_str()
-            .unwrap()
-            .contains("retain_messages=2 discard_messages=2 append_messages=2"),
-        "Turn 2 must send incremental sync replacing only the compacted turn: {}",
-        t2_final["input"]
+        t2_input.contains("[NEKOS_WRITER_HISTORY_SYNC retain_messages=2 discard_messages=2]")
+            && t2_input.contains("[NEKOS_WRITER_HISTORY_SYNC_END append_messages=2]"),
+        "Turn 2 must send incremental sync replacing only the compacted turn: {t2_input}"
     );
     assert_ne!(
         t2_final["pid"], t3_final["pid"],

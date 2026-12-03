@@ -33,7 +33,7 @@ Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管�
 2. **`SingleSessionOnly`（Antigravity / Claude Code）**：统一线性增量 delta 同步，核心保障包括：
    - **前缀超集推进**：只要当前有效历史条目以已同步条目序列为前缀且摘要一致，即便任务间歇多轮才再次运行，也直接复用既有会话并仅发送增量 delta；
    - **严隔离同边界退避**：`SnapshotIsolation::Strict` 拒绝向未提交的 `Pending` 会话追加，且在同一 `Boundary` 无新提交回合时拒绝复用已运行过的 `Clean` 会话；
-   - **Antigravity 超 128 KB 分块增量引导**：单次历史超过安全内联阈值（128 KB）时，保持代理系统指令完全静态以维持活 worker 签名与缓存，改用多个有序分块引导 turn 逐块同步历史后再发送最终请求，而非改写系统指令。
+   - **Antigravity 超 128 KB 分块增量引导与跨会话前缀稳定**：单次历史超过安全内联阈值（128 KB）时，保持代理系统指令完全静态以维持活 worker 签名与缓存，改用多个有序分块引导 turn 逐块同步历史后再发送最终请求，而非改写系统指令；同时将同步与分块协议中的动态计数（`append_messages`、`/{total}`）后置到历史正文尾部标记，避免全新会话冷预热（如返修后的 `history_prewarm`）或分块总数增长破坏跨会话隐式前缀缓存。
 
 ### 统一 Compaction 状态机与 `PrefixGroup`
 
