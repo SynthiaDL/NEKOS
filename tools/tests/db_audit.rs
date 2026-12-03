@@ -1941,6 +1941,20 @@ fn separates_idle_ttl_cache_misses_from_hot_misses_including_parallel_forks_and_
         .expect("codex summary");
     assert_eq!(cx_summary.idle_ttl_miss_count, 2);
 
+    // The first fork finished before the cutoff but after the second fork started.
+    // The second fork's last eligible activity is still the sync at t=1000.
+    let overlap = parse_json_stdout(&run_db_audit(&[
+        "--db", db_arg, "--since", "5006", "--json",
+    ]));
+    let misses: Vec<_> = overlap
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::CacheMissOnReuse)
+        .collect();
+    assert_eq!(misses.len(), 1);
+    assert_eq!(misses[0].attempt_id.as_deref(), Some("cx-hot"));
+    assert_eq!(overlap.cache_strategy_summary[0].idle_ttl_miss_count, 1);
+
     let text_out = run_db_audit(&["--db", db_arg, "--since", "2000"]);
     let text = String::from_utf8(text_out.stdout).expect("utf8");
     assert!(text.contains("空闲超时未命中=1"), "{text}");
@@ -2025,7 +2039,7 @@ fn detects_shared_base_cache_lag_and_partial_cache_collapse_without_small_prompt
         1_020,
     );
 
-    // 2. Frozen shared base across 3 advancing syncs (50k -> 55k -> 60k) while forks freeze at 27,520.
+    // 2. Frozen shared base across 3 advancing syncs (50k -> 55k -> 60k) while the last two forks freeze at 27,520.
     //    Should emit ONE aggregated SharedBaseCacheLag (frozen=true), and NOT duplicate CacheRatioDrop.
     seed(
         "frz-sync-1",
@@ -2050,7 +2064,7 @@ fn detects_shared_base_cache_lag_and_partial_cache_collapse_without_small_prompt
         true,
         false,
         52_000,
-        27_520,
+        20_000,
         2_030,
     );
     seed(
@@ -2134,6 +2148,20 @@ fn detects_shared_base_cache_lag_and_partial_cache_collapse_without_small_prompt
         35_072,
         3_000,
     );
+    // The same stage is absent for more than the TTL, but the prefix stays hot.
+    seed(
+        "lin-prewarm",
+        0,
+        "prewarm",
+        "codex-app-server",
+        "explicit_cross_session",
+        "key-linear",
+        true,
+        false,
+        36_400,
+        35_072,
+        6_590,
+    );
     seed(
         "lin-2",
         0,
@@ -2145,7 +2173,7 @@ fn detects_shared_base_cache_lag_and_partial_cache_collapse_without_small_prompt
         false,
         37_221,
         29_312,
-        3_071,
+        6_661,
     );
 
     // 4. Small prompt normal growth (turn_input_constraints: cached increases 4500 -> 4864 while
@@ -2235,6 +2263,7 @@ fn detects_shared_base_cache_lag_and_partial_cache_collapse_without_small_prompt
     assert_eq!(lags[0].details["frozen"], true);
     assert_eq!(lags[0].details["frozen_cached_tokens"], 27_520);
     assert_eq!(lags[0].details["max_deficit_tokens"], 32_480);
+    assert_eq!(lags[0].details["max_deficit_ratio"], 0.6);
 
     let drops: Vec<_> = report
         .anomalies

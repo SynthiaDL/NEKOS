@@ -294,7 +294,7 @@ struct BaseSyncSnapshot {
 
 #[derive(Debug, Default)]
 struct PriorKeyContext {
-    last_activity: BTreeMap<String, PriorActivity>,
+    activity: BTreeMap<String, Vec<PriorActivity>>,
     last_base_sync: BTreeMap<String, BaseSyncSnapshot>,
 }
 
@@ -678,12 +678,18 @@ fn load_prior_key_context(
         return Ok(PriorKeyContext::default());
     };
 
-    let keys: BTreeSet<&str> = stages
+    let mut earliest_starts = BTreeMap::new();
+    for stage in stages
         .iter()
         .filter(|s| s.backend != "local" && !s.is_error_diagnostic_stage())
-        .filter_map(|s| s.prefix_cache_key.as_deref())
-        .collect();
-    if keys.is_empty() {
+    {
+        if let Some(key) = stage.prefix_cache_key.as_deref() {
+            let start = stage.started_at();
+            let earliest = earliest_starts.entry(key).or_insert(start);
+            *earliest = (*earliest).min(start);
+        }
+    }
+    if earliest_starts.is_empty() {
         return Ok(PriorKeyContext::default());
     }
 
@@ -707,7 +713,8 @@ fn load_prior_key_context(
         .map_err(|err| format!("准备共享基线前置同步查询失败: {err}"))?;
 
     let mut ctx = PriorKeyContext::default();
-    for key in keys {
+    for (key, earliest_start) in earliest_starts {
+        let mut activity = Vec::new();
         let activity_rows = activity_stmt
             .query_map(rusqlite::params![key, since], |row| {
                 Ok((
@@ -728,17 +735,20 @@ fn load_prior_key_context(
             if let Ok(usage) = serde_json::from_str::<Usage>(&usage_json)
                 && usage.input_tokens > 0
             {
-                ctx.last_activity.insert(
-                    key.to_owned(),
-                    PriorActivity {
-                        created_at,
-                        attempt_id,
-                        stage_index,
-                    },
-                );
-                break;
+                activity.push(PriorActivity {
+                    created_at,
+                    attempt_id,
+                    stage_index,
+                });
+                // Later completions can overlap a call that straddles the cutoff.
+                if created_at <= earliest_start {
+                    break;
+                }
             }
         }
+
+        activity.reverse();
+        ctx.activity.insert(key.to_owned(), activity);
 
         let sync_rows = sync_stmt
             .query_map(rusqlite::params![key, since], |row| {
@@ -936,10 +946,8 @@ impl<'a> SharedBaseLagEpisode<'a> {
         self.max_cached_tokens = self.max_cached_tokens.max(cached_tokens);
         self.min_sync_input_tokens = self.min_sync_input_tokens.min(sync.input_tokens);
         self.max_sync_input_tokens = self.max_sync_input_tokens.max(sync.input_tokens);
-        if deficit > self.max_deficit_tokens {
-            self.max_deficit_tokens = deficit;
-            self.max_deficit_ratio = deficit_ratio;
-        }
+        self.max_deficit_tokens = self.max_deficit_tokens.max(deficit);
+        self.max_deficit_ratio = self.max_deficit_ratio.max(deficit_ratio);
         self.min_coverage_ratio = self
             .min_coverage_ratio
             .min(ratio_u64(cached_tokens, sync.input_tokens));
@@ -982,7 +990,7 @@ impl<'a> SharedBaseLagEpisode<'a> {
             )
         } else if let Some(frozen_val) = frozen_cached_tokens {
             format!(
-                "共享基线派生缓存滞后/冻结：连续 {} 次复用调用落后于最新基线同步（cached 停滞在 {}，基线 sync_in={}..{}，最大缺口 {} tokens / {:.1}%，涉及阶段 {}，起止 attempt={}#{} -> {}#{}）",
+                "共享基线派生缓存滞后/冻结：连续 {} 次复用调用落后于最新基线同步（cached 停滞在 {}，基线 sync_in={}..{}，最大缺口 {} tokens，最大缺口比例 {:.1}%，涉及阶段 {}，起止 attempt={}#{} -> {}#{}）",
                 self.count,
                 frozen_val,
                 self.min_sync_input_tokens,
@@ -997,7 +1005,7 @@ impl<'a> SharedBaseLagEpisode<'a> {
             )
         } else {
             format!(
-                "共享基线派生缓存滞后：连续 {} 次复用调用落后于最新基线同步（cached={}..{} vs sync_in={}..{}，最大缺口 {} tokens / {:.1}%，涉及阶段 {}，起止 attempt={}#{} -> {}#{}）",
+                "共享基线派生缓存滞后：连续 {} 次复用调用落后于最新基线同步（cached={}..{} vs sync_in={}..{}，最大缺口 {} tokens，最大缺口比例 {:.1}%，涉及阶段 {}，起止 attempt={}#{} -> {}#{}）",
                 self.count,
                 self.min_cached_tokens,
                 self.max_cached_tokens,
@@ -1062,12 +1070,10 @@ fn detect_cache_usage_anomalies(
 ) -> BTreeMap<(String, Option<String>), usize> {
     let mut idle_ttl_misses: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
     let mut timeline: BTreeMap<CacheTimelineKey<'_>, Vec<PriorActivity>> = BTreeMap::new();
-    for (key, prior) in &prior_key_context.last_activity {
-        timeline
-            .entry(CacheTimelineKey::PrefixKey(key.as_str()))
-            .or_default()
-            .push(prior.clone());
+    for (key, activity) in &prior_key_context.activity {
+        timeline.insert(CacheTimelineKey::PrefixKey(key), activity.clone());
     }
+    let mut stage_idle_secs = BTreeMap::new();
     let mut latest_base_sync: BTreeMap<&str, BaseSyncSnapshot> = BTreeMap::new();
     for (key, sync) in &prior_key_context.last_base_sync {
         latest_base_sync.insert(key.as_str(), sync.clone());
@@ -1197,6 +1203,9 @@ fn detect_cache_usage_anomalies(
         let idle_secs = prev_activity
             .as_ref()
             .map(|prior| started_at.saturating_sub(prior.created_at));
+        if let Some(idle) = idle_secs {
+            stage_idle_secs.insert((stage.attempt_id.as_str(), stage.stage_index), idle);
+        }
         let idle_ttl_secs = backend_cache_idle_ttl_secs(&stage.backend);
         let idle_ttl_expired = idle_secs
             .zip(idle_ttl_secs)
@@ -1369,13 +1378,11 @@ fn detect_cache_usage_anomalies(
                                     .any(|ord| *ord > prev_ord && *ord < curr_ord)
                             })
                         });
-                        let idle_since_prev = if stage.created_at > 0 && prev_stage.created_at > 0 {
-                            Some(stage.started_at().saturating_sub(prev_stage.created_at))
-                        } else {
-                            None
-                        };
+                        let idle_secs = stage_idle_secs
+                            .get(&(stage.attempt_id.as_str(), stage.stage_index))
+                            .copied();
                         let idle_ttl_secs = backend_cache_idle_ttl_secs(&stage.backend);
-                        let idle_ttl_expired = idle_since_prev
+                        let idle_ttl_expired = idle_secs
                             .zip(idle_ttl_secs)
                             .is_some_and(|(idle, ttl)| idle >= ttl);
 
@@ -1398,8 +1405,7 @@ fn detect_cache_usage_anomalies(
                                 } else {
                                     "partial_prefix_eviction"
                                 };
-                                let idle_note =
-                                    format_idle_gap_note(idle_since_prev, idle_ttl_secs);
+                                let idle_note = format_idle_gap_note(idle_secs, idle_ttl_secs);
                                 let message = if classic_drop {
                                     format!(
                                         "复用会话缓存命中率骤降：从 {:.1}%（{}/{}）降至 {:.1}%（{}/{}，{idle_note}，上一阶段 attempt={} stage_index={}）",
@@ -1444,7 +1450,7 @@ fn detect_cache_usage_anomalies(
                                         "input_tokens": usage.input_tokens,
                                         "cached_input_tokens": usage.cached_input_tokens,
                                         "cached_token_drop": lost_cached,
-                                        "idle_secs": idle_since_prev,
+                                        "idle_secs": idle_secs,
                                         "idle_ttl_secs": idle_ttl_secs,
                                         "cache_strategy": stage.cache_strategy,
                                         "compacted": stage.compacted,
