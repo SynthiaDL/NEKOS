@@ -128,6 +128,7 @@ mod tests {
             history_digest: "digest-1".into(),
             calls: 4,
             compaction_generation: 1,
+            sealed_prefix_count: None,
             last_input_tokens: Some(42_000),
             last_used_at: Some(1_764_640_000),
         };
@@ -146,6 +147,7 @@ mod tests {
             loaded.compaction_generation,
             conversation.compaction_generation
         );
+        assert_eq!(loaded.sealed_prefix_count, conversation.sealed_prefix_count);
         assert_eq!(loaded.last_used_at, conversation.last_used_at);
         assert_eq!(
             storage

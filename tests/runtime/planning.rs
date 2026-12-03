@@ -549,6 +549,7 @@ impl nekos_inference::SingleSessionTransport for RecognitionBackend {
             let handle = handle.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
             events.initialized(&handle).await?;
             Ok(nekos_inference::BackendResponse {
+                sealed_prefix_count: None,
                 physical_input_tokens: None,
                 response: None,
                 handle: Some(handle),

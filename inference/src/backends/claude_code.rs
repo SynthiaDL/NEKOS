@@ -521,6 +521,7 @@ impl ClaudeTransport {
                 output: result.output,
                 response: Some(response),
                 handle: Some(result.conversation_id),
+                sealed_prefix_count: None,
             })
         })
     }

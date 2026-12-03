@@ -586,6 +586,43 @@ pub(crate) fn migrate_v11_to_v12(tx: &rusqlite::Connection) -> rusqlite::Result<
     )
 }
 
+pub(crate) fn migrate_v12_to_v13(tx: &rusqlite::Connection) -> anyhow::Result<usize> {
+    let mut stmt = tx.prepare("SELECT scope_key, backend, record_json FROM backend_conversations")?;
+    let rows: Vec<(String, String, String)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    drop(stmt);
+
+    let mut updated = 0usize;
+    for (scope_key, backend, raw) in rows {
+        let Ok(mut record) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let Some(object) = record.as_object_mut() else {
+            continue;
+        };
+        if object.contains_key("sealed_prefix_count") {
+            continue;
+        }
+        let has_handle = object
+            .get("handle")
+            .is_some_and(serde_json::Value::is_string);
+        let value = if backend == "antigravity" && has_handle {
+            serde_json::Value::from(0_u64)
+        } else {
+            serde_json::Value::Null
+        };
+        object.insert("sealed_prefix_count".into(), value);
+        let encoded = serde_json::to_string(&record)?;
+        tx.execute(
+            "UPDATE backend_conversations SET record_json = ?1 WHERE scope_key = ?2",
+            rusqlite::params![encoded, scope_key],
+        )?;
+        updated += 1;
+    }
+    Ok(updated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

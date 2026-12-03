@@ -594,6 +594,7 @@ impl nekos_inference::SingleSessionTransport for OptionsBackend {
             events.initialized(&handle).await?;
             let value = self.client.responses.lock().unwrap().pop_front().unwrap();
             Ok(nekos_inference::BackendResponse {
+                sealed_prefix_count: None,
                 physical_input_tokens: Some(15),
                 response: None,
                 handle: Some(handle),

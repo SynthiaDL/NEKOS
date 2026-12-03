@@ -408,6 +408,7 @@ pub struct BackendResponse {
     pub output: ModelOutput<Value>,
     pub response: Option<ModelContent>,
     pub handle: Option<String>,
+    pub sealed_prefix_count: Option<usize>,
 }
 
 impl BackendResponse {
@@ -422,6 +423,7 @@ pub struct SessionSyncInput<'a> {
     pub active_entries: &'a [HistoryEntry],
     pub synced_entry_count: usize,
     pub synced_message_count: usize,
+    pub sealed_prefix_count: Option<usize>,
 }
 
 pub enum CacheStrategy<'a> {
@@ -529,6 +531,11 @@ pub trait Backend: Send + Sync {
     /// `None` disables idle-TTL compaction (e.g. backends with explicit remote expiry timestamps).
     fn cache_idle_ttl(&self) -> Option<std::time::Duration> {
         None
+    }
+    /// True when the backend seals older immutable history into a static prompt/file prefix
+    /// and therefore persists an explicit `sealed_prefix_count` per physical conversation.
+    fn uses_sealed_prefix(&self) -> bool {
+        false
     }
     fn close<'a>(&'a self, _handle: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async { Ok(()) })
@@ -862,7 +869,13 @@ impl Runtime {
                         Some(HistoryLaneOutcome::Reconcile {
                             committed_messages, ..
                         }) => {
-                            if r.history_count == committed_messages.len() {
+                            if r.history_count == committed_messages.len()
+                                && sealed_prefix_compatible(
+                                    self.backend.uses_sealed_prefix(),
+                                    r.sealed_prefix_count,
+                                    committed_messages.len(),
+                                )
+                            {
                                 r.history_digest = configuration_fingerprint(committed_messages);
                                 if r.anchor_entry_id.is_none() {
                                     r.anchor_entry_id = Some(turn.into());
@@ -1355,6 +1368,7 @@ impl Runtime {
                 history_digest: reusable.map_or_else(String::new, |r| r.history_digest.clone()),
                 calls: reusable.map_or(0, |r| r.calls),
                 compaction_generation: plan.compaction_generation,
+                sealed_prefix_count: None,
                 last_input_tokens: reusable.and_then(|r| r.last_input_tokens),
                 last_used_at: reusable.and_then(|r| r.last_used_at),
             };
@@ -1829,6 +1843,7 @@ impl Runtime {
                 history_digest: String::new(),
                 calls: 0,
                 compaction_generation: plan.compaction_generation,
+                sealed_prefix_count: None,
                 last_input_tokens: None,
                 last_used_at: None,
             },
@@ -1973,6 +1988,7 @@ impl Runtime {
                 active_entries,
                 synced_entry_count: 0,
                 synced_message_count: 0,
+                sealed_prefix_count: None,
             };
             let tasks = scratch_cleanup.unwrap_or_default();
             let mut events = OneShotEvents(tasks);
@@ -2077,8 +2093,20 @@ impl Runtime {
         let active_messages = context.messages_for_entries(active_entries);
         let error_tokens = self.policy.context_limit.error_tokens();
 
+        let active_prefix_len = if context.kind.is_history() {
+            active_messages.len()
+        } else {
+            active_entries.len()
+        };
         let mut reusable = structurally_compatible.filter(|r| {
             if plan.compacted || plan.anchor_reset {
+                return false;
+            }
+            if !sealed_prefix_compatible(
+                self.backend.uses_sealed_prefix(),
+                r.sealed_prefix_count,
+                active_prefix_len,
+            ) {
                 return false;
             }
             if !entries_start_with(active_entries, &r.synced_entry_ids) {
@@ -2143,6 +2171,7 @@ impl Runtime {
         let mut reused_handle = reusable.is_some();
         let synced_entry_count = reusable.map_or(0, |r| r.synced_entry_ids.len());
         let synced_message_count = reusable.map_or(0, |r| r.history_count);
+        let sealed_prefix_count = reusable.and_then(|r| r.sealed_prefix_count);
         let mut record = match reusable {
             Some(existing) => {
                 let mut r = existing.clone();
@@ -2169,6 +2198,7 @@ impl Runtime {
                 history_digest: String::new(),
                 calls: 0,
                 compaction_generation: plan.compaction_generation,
+                sealed_prefix_count: None,
                 last_input_tokens: None,
                 last_used_at: None,
             },
@@ -2185,6 +2215,7 @@ impl Runtime {
             active_entries,
             synced_entry_count,
             synced_message_count,
+            sealed_prefix_count,
         };
         let mut result = transport
             .generate_session(
@@ -2217,12 +2248,14 @@ impl Runtime {
             record.synced_entry_ids.clear();
             record.history_count = 0;
             record.history_digest.clear();
+            record.sealed_prefix_count = None;
             retirement.events().record = record.clone();
             self.save(record.clone()).await?;
             let fresh_sync = SessionSyncInput {
                 active_entries,
                 synced_entry_count: 0,
                 synced_message_count: 0,
+                sealed_prefix_count: None,
             };
             result = transport
                 .generate_session(request, context, None, fresh_sync, retirement.events())
@@ -2280,6 +2313,7 @@ impl Runtime {
                 record.calls = record.calls.saturating_add(1);
                 record.anchor_entry_id = plan.anchor_entry_id;
                 record.compaction_generation = plan.compaction_generation;
+                record.sealed_prefix_count = out.sealed_prefix_count;
                 if let Some(tokens) = out.physical_input_tokens {
                     record.last_input_tokens = Some(tokens);
                 }
@@ -2416,6 +2450,11 @@ impl Runtime {
         if let Some(r) = structurally_valid
             && !plan.compacted
             && !plan.anchor_reset
+            && sealed_prefix_compatible(
+                self.backend.uses_sealed_prefix(),
+                r.sealed_prefix_count,
+                messages.len(),
+            )
             && entries_start_with(active_entries, &r.synced_entry_ids)
             && messages
                 .get(..r.history_count)
@@ -2475,6 +2514,7 @@ impl Runtime {
             history_digest: String::new(),
             calls: 0,
             compaction_generation: plan.compaction_generation,
+            sealed_prefix_count: None,
             last_input_tokens: None,
             last_used_at: None,
         };
@@ -2490,13 +2530,16 @@ impl Runtime {
             active_entries,
             synced_entry_count: 0,
             synced_message_count: 0,
+            sealed_prefix_count: None,
         };
         let result = transport
             .prewarm_session(request, &prewarm_context, sync, retirement.events())
             .await;
         let mut handle = None;
+        let mut sealed_prefix_count = None;
         let result = result.map(|mut out| {
             handle = out.handle;
+            sealed_prefix_count = out.sealed_prefix_count;
             if handle.is_some() {
                 retirement.events().record.handle.clone_from(&handle);
             }
@@ -2547,6 +2590,7 @@ impl Runtime {
                 record.history_count = messages.len();
                 record.history_digest = configuration_fingerprint(&messages);
                 record.compaction_generation = plan.compaction_generation;
+                record.sealed_prefix_count = sealed_prefix_count;
                 if let Some(tokens) = out.metrics.physical_input_tokens {
                     record.last_input_tokens = Some(tokens);
                 }
@@ -2560,6 +2604,18 @@ impl Runtime {
                 Err(err)
             }
         }
+    }
+}
+
+fn sealed_prefix_compatible(
+    uses_sealed_prefix: bool,
+    sealed_prefix_count: Option<usize>,
+    active_len: usize,
+) -> bool {
+    match (uses_sealed_prefix, sealed_prefix_count) {
+        (true, Some(sealed)) => sealed <= active_len,
+        (true, None) | (false, Some(_)) => false,
+        (false, None) => true,
     }
 }
 
@@ -2927,6 +2983,7 @@ pub fn complete_unmanaged_native(
                         active_entries,
                         synced_entry_count: 0,
                         synced_message_count: 0,
+                        sealed_prefix_count: None,
                     };
                     transport
                         .generate_session(&request, &context, None, sync, &mut events)
@@ -3121,6 +3178,7 @@ mod tests {
             },
             response: Some(ModelContent::model_text(r#"{"ok":true}"#)),
             handle,
+            sealed_prefix_count: None,
         }
     }
 

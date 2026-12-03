@@ -75,6 +75,7 @@ impl SingleSessionTransport for Fake {
             };
             let _ = r;
             Ok(BackendResponse {
+                sealed_prefix_count: None,
                 physical_input_tokens: (c.input.text() != "usage-omitted").then_some(self.tokens),
                 response: Some(response),
                 handle: Some(handle),
@@ -924,6 +925,7 @@ impl IncrementalForkTransport for ForkBackend {
                 .unwrap()
                 .push((base_handle.to_owned(), tail_input.to_owned()));
             Ok(BackendResponse {
+                sealed_prefix_count: None,
                 physical_input_tokens: None,
                 output: ModelOutput {
                     value: json!({"answer": "ok", "messages": []}),
@@ -1224,6 +1226,7 @@ async fn prewarm_prefix_advances_shared_base_thread_for_zero_sync_forks() {
                     .unwrap()
                     .push((base_handle.to_owned(), tail_input.to_owned()));
                 Ok(BackendResponse {
+                sealed_prefix_count: None,
                     physical_input_tokens: None,
                     output: ModelOutput {
                         value: json!({"answer": "ok", "messages": []}),
@@ -1368,6 +1371,7 @@ impl SingleSessionTransport for HistoryPrewarmBackend {
                 self.release_ack.notified().await;
             }
             Ok(BackendResponse {
+                sealed_prefix_count: None,
                 physical_input_tokens: Some(150_000),
                 output: ModelOutput {
                     value: json!({"narrative": "[已同步]"}),
@@ -1400,6 +1404,7 @@ impl SingleSessionTransport for HistoryPrewarmBackend {
                 .unwrap()
                 .push((handle.map(str::to_owned), context.input.text().into_owned()));
             Ok(BackendResponse {
+                sealed_prefix_count: None,
                 physical_input_tokens: Some(155_000),
                 output: ModelOutput {
                     value: json!({"narrative": "draft body"}),
@@ -1917,6 +1922,7 @@ impl SingleSessionTransport for ContextLimitBackend {
             let tokens = self.next_physical_tokens.load(Ordering::SeqCst);
             let value = json!({"answer": "ok", "messages": []});
             Ok(BackendResponse {
+                sealed_prefix_count: None,
                 physical_input_tokens: Some(tokens),
                 response: Some(ModelContent {
                     role: "model".into(),
@@ -2152,6 +2158,7 @@ impl IncrementalForkTransport for ContextForkBackend {
         Box::pin(async move {
             let tokens = self.fork_tokens.load(Ordering::SeqCst);
             Ok(BackendResponse {
+                sealed_prefix_count: None,
                 physical_input_tokens: Some(tokens),
                 output: ModelOutput {
                     value: json!({"answer": "ok", "messages": []}),
@@ -2447,6 +2454,7 @@ async fn runtime_session_reuse_anchors_wire_input_while_persisting_full_authorit
                 let thread = handle.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
                 events.initialized(&thread).await?;
                 Ok(BackendResponse {
+                sealed_prefix_count: None,
                     physical_input_tokens: Some(100),
                     response: None,
                     handle: Some(thread),
@@ -2598,6 +2606,7 @@ async fn snapshot_fixed_change_creates_new_session_and_omits_fixed_from_wire_inp
                     .push((session_reused, thread.clone(), wire));
                 events.initialized(&thread).await?;
                 Ok(BackendResponse {
+                sealed_prefix_count: None,
                     physical_input_tokens: Some(100),
                     response: None,
                     handle: Some(thread),

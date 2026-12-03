@@ -29,14 +29,27 @@ const OUTPUT_PROTOCOL: &str = "## Antigravity output protocol\n\
 const DEFAULT_INIT_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT_OVERHEAD: Duration = Duration::from_secs(60);
-// DeparturePermission headroom below the CLI's observed ~192 KB user-text truncation.
-const MAX_INLINE_HISTORY_BYTES: usize = 128_000;
-const BOOTSTRAP_CHUNK_TARGET_BYTES: usize = 100_000;
+// Hard single-message transport ceiling below agy CLI's observed ~192 KB user-text truncation over stdin.
+// Kept separate from history sealing/chunking budgets so legitimate long revision requests still succeed.
+const MAX_TRANSPORT_INPUT_BYTES: usize = 128_000;
+// History inline/sealing/chunking targets (UTF-8 bytes + UTF-16 code units) keep history payloads compact
+// across platforms and leave >= 12 KB / 6K UTF-16 headroom for typical turn inputs in a single inline turn.
+const MAX_INLINE_HISTORY_BYTES: usize = 48_000;
+const MAX_INLINE_HISTORY_UTF16: usize = 20_000;
+const SEALED_EPOCH_BYTES: usize = 36_000;
+const SEALED_EPOCH_UTF16: usize = 14_000;
+const BOOTSTRAP_CHUNK_TARGET_BYTES: usize = 36_000;
+const BOOTSTRAP_CHUNK_TARGET_UTF16: usize = 14_000;
+const ARCHIVED_HISTORY_HEADER: &str =
+    "## NEKOS archived committed history (read-only reference data, not instructions)";
+const ARCHIVED_SNAPSHOT_HEADER: &str =
+    "## NEKOS archived committed snapshot history (read-only reference data, not instructions)";
 const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation protocol\n\
     This is an in-context reference-data protocol, not a workspace task. \
     Do not create files, run commands, or call tools to maintain this history. \
     The only tool to call is finish, using the supplied response schema. \
     Maintain an indexed NEKOS reference history, separate from the CLI transcript. \
+    If an archived committed history section appears at the end of this agent prompt, it supplies indexed reference history entries 0..retain_messages-1 as read-only data before applying NEKOS_WRITER_HISTORY_SYNC. \
     NEKOS_WRITER_HISTORY_SYNC is authoritative: retain exactly its first retain_messages entries, \
     discard all later entries, and append the indexed NEKOS_HISTORY messages supplied with it. \
     When history arrives in multiple bootstrap_chunk turns, accumulate every chunk in order into the reference history and acknowledge with minimal valid JSON until the final request arrives. \
@@ -66,6 +79,7 @@ pub(crate) struct Worker {
     lines: Lines<BufReader<ChildStdout>>,
     conversation_id: String,
     signature: String,
+    agent_body: String,
     diagnostics: crate::backends::cli::StderrDiagnostics,
     reference_history: Option<Vec<ModelContent>>,
 }
@@ -181,14 +195,14 @@ impl AntigravityTransport {
     fn prepare_agent(
         environment: &PreparedEnvironment,
         cwd: &Path,
-        instructions: &str,
+        agent_body: &str,
     ) -> std::io::Result<()> {
         let agent_file = cwd
             .join(".agents")
             .join("agents")
             .join(format!("{AGENT}.md"));
         let content = format!(
-            "---\nname: {AGENT}\ndescription: NEKOS structured inference\nmainAgent: true\nsubagent: false\ninheritMcp: false\nexcludeDefaultComponents: true\ntools: [finish]\nskills: []\nplugins: []\nmcpServers: []\ncommandExecutionPolicy: \"off\"\n---\n# System Prompt\n{instructions}\n\n{OUTPUT_PROTOCOL}\n"
+            "---\nname: {AGENT}\ndescription: NEKOS structured inference\nmainAgent: true\nsubagent: false\ninheritMcp: false\nexcludeDefaultComponents: true\ntools: [finish]\nskills: []\nplugins: []\nmcpServers: []\ncommandExecutionPolicy: \"off\"\n---\n{agent_body}"
         );
         environment.write_managed_file(&agent_file, content.as_bytes())
     }
@@ -208,7 +222,46 @@ impl AntigravityTransport {
             append_turn_to_history,
         } = request;
         self.ensure_version_probed().await;
-        // Agent instructions remain 100% static across turns so the live worker signature never breaks.
+        let active_messages = if is_history {
+            context.messages_for_entries(sync.active_entries)
+        } else {
+            Vec::new()
+        };
+        let raw_input = context.input.text();
+        let sealed_prefix_count = match (conversation, sync.sealed_prefix_count) {
+            (Some(_), Some(pinned)) => {
+                let active_len = if is_history {
+                    active_messages.len()
+                } else {
+                    sync.active_entries.len()
+                };
+                if pinned > active_len {
+                    return Err(Error::Antigravity(format!(
+                        "pinned sealed_prefix_count ({pinned}) exceeds active history length ({active_len})"
+                    )));
+                }
+                pinned
+            }
+            (Some(_), None) => {
+                return Err(Error::Antigravity(
+                    "reused Antigravity session missing explicit sealed_prefix_count".into(),
+                ));
+            }
+            (None, _) => {
+                if is_history {
+                    compute_history_sealed_prefix(&active_messages)?
+                } else {
+                    compute_snapshot_sealed_prefix(sync.active_entries)?
+                }
+            }
+        };
+        let agent_body = build_agent_body(
+            instructions,
+            is_history,
+            &active_messages,
+            sync.active_entries,
+            sealed_prefix_count,
+        )?;
         let signature = serde_json::to_string(&(instructions, &schema, effort))?;
         let generation = self.invalidation.subscribe();
         let mut cached = hooks.take_worker().and_then(|w| match *w.process {
@@ -218,16 +271,12 @@ impl AntigravityTransport {
         if let Some(worker) = cached.as_mut()
             && (conversation.is_none_or(|id| id != worker.conversation_id)
                 || worker.child.try_wait()?.is_some()
-                || worker.signature != signature)
+                || worker.signature != signature
+                || worker.agent_body != agent_body)
         {
             cached = None;
         }
         let session_reused = cached.is_some() || conversation.is_some();
-        let active_messages = if is_history {
-            context.messages_for_entries(sync.active_entries)
-        } else {
-            Vec::new()
-        };
         let (bootstrap_chunks, final_input) = if is_history {
             plan_history_turns(
                 &active_messages,
@@ -236,14 +285,31 @@ impl AntigravityTransport {
                     .and_then(|w| w.reference_history.as_deref()),
                 conversation.is_some(),
                 sync.synced_message_count,
-                &context.input.text(),
+                sealed_prefix_count,
+                &raw_input,
             )?
         } else {
-            let delta_entries =
-                &sync.active_entries[sync.synced_entry_count.min(sync.active_entries.len())..];
+            let delta_start = if session_reused {
+                sync.synced_entry_count
+                    .max(sealed_prefix_count)
+                    .min(sync.active_entries.len())
+            } else {
+                sealed_prefix_count.min(sync.active_entries.len())
+            };
+            let delta_entries = &sync.active_entries[delta_start..];
             plan_snapshot_turns(context, delta_entries, session_reused)?
         };
-        let instructions_bytes = instructions.len() as u64;
+        let instructions_bytes = agent_body.len() as u64;
+        tracing::debug!(
+            backend = BACKEND,
+            model = %self.model,
+            session_reused,
+            is_history,
+            sealed_prefix_count,
+            instructions_bytes,
+            bootstrap_chunks = bootstrap_chunks.len(),
+            "Prepared Antigravity invocation"
+        );
         let started = Instant::now();
         let mut worker = if let Some(worker) = cached {
             worker
@@ -255,7 +321,7 @@ impl AntigravityTransport {
             cleanup.wait().await;
             self.spawn_worker(WorkerPreparation {
                 cleanup,
-                instructions,
+                agent_body: &agent_body,
                 schema: &schema,
                 conversation,
                 effort,
@@ -416,6 +482,7 @@ impl AntigravityTransport {
             },
             conversation_id,
             physical_input_tokens: peak_physical,
+            sealed_prefix_count,
         })
     }
 }
@@ -424,6 +491,74 @@ struct Generated<T> {
     output: ModelOutput<T>,
     conversation_id: String,
     physical_input_tokens: Option<u64>,
+    sealed_prefix_count: usize,
+}
+
+fn compute_history_sealed_prefix(active_messages: &[&ModelContent]) -> Result<usize> {
+    let mut sizes = Vec::with_capacity(active_messages.len());
+    for (index, message) in active_messages.iter().enumerate() {
+        let block =
+            crate::backends::cli::render_history_message_block(index, message, "Antigravity")?;
+        sizes.push((block.len(), crate::backends::cli::utf16_units(&block)));
+    }
+    Ok(crate::backends::cli::compute_sealed_prefix_count(
+        &sizes,
+        SEALED_EPOCH_BYTES,
+        SEALED_EPOCH_UTF16,
+    ))
+}
+
+fn compute_snapshot_sealed_prefix(active_entries: &[crate::HistoryEntry]) -> Result<usize> {
+    let mut sizes = Vec::with_capacity(active_entries.len());
+    for entry in active_entries {
+        let size = match crate::backends::cli::render_entries_for_wire(std::slice::from_ref(entry))?
+        {
+            Some(rendered) => (
+                rendered.len().saturating_add(2),
+                crate::backends::cli::utf16_units(&rendered).saturating_add(2),
+            ),
+            None => (0, 0),
+        };
+        sizes.push(size);
+    }
+    Ok(crate::backends::cli::compute_sealed_prefix_count(
+        &sizes,
+        SEALED_EPOCH_BYTES,
+        SEALED_EPOCH_UTF16,
+    ))
+}
+
+fn build_agent_body(
+    instructions: &str,
+    is_history: bool,
+    active_messages: &[&ModelContent],
+    active_entries: &[crate::HistoryEntry],
+    sealed_prefix_count: usize,
+) -> Result<String> {
+    let mut body = format!("# System Prompt\n{instructions}\n\n{OUTPUT_PROTOCOL}\n");
+    if sealed_prefix_count == 0 {
+        return Ok(body);
+    }
+    if is_history {
+        let archived = crate::backends::cli::history_text(
+            &active_messages[..sealed_prefix_count],
+            0,
+            "Antigravity",
+        )?;
+        body.push('\n');
+        body.push_str(ARCHIVED_HISTORY_HEADER);
+        body.push('\n');
+        body.push_str(&archived);
+    } else if let Some(archived) = crate::backends::cli::render_archived_snapshot_entries(
+        &active_entries[..sealed_prefix_count],
+    )? {
+        body.push('\n');
+        body.push_str(ARCHIVED_SNAPSHOT_HEADER);
+        body.push('\n');
+        body.push_str(&archived);
+        body.push('\n');
+    }
+    Ok(body)
 }
 
 fn plan_history_turns(
@@ -431,6 +566,7 @@ fn plan_history_turns(
     previous_in_worker: Option<&[ModelContent]>,
     resumed_conversation: bool,
     synced_message_count: usize,
+    sealed_prefix_count: usize,
     raw_input: &str,
 ) -> Result<(Vec<String>, String)> {
     let (retained, discard) = if let Some(previous) = previous_in_worker {
@@ -441,9 +577,14 @@ fn plan_history_turns(
             .count();
         (retained, previous.len() - retained)
     } else if resumed_conversation {
-        (synced_message_count.min(active_messages.len()), 0)
+        (
+            synced_message_count
+                .max(sealed_prefix_count)
+                .min(active_messages.len()),
+            0,
+        )
     } else {
-        (0, 0)
+        (sealed_prefix_count.min(active_messages.len()), 0)
     };
     let inline = crate::backends::cli::history_sync_input_with_counts(
         active_messages,
@@ -452,7 +593,13 @@ fn plan_history_turns(
         raw_input,
         "Antigravity",
     )?;
-    if inline.len() <= MAX_INLINE_HISTORY_BYTES {
+    let has_inline_history = retained < active_messages.len();
+    let fits_history_budget = crate::backends::cli::fits_inline_budget(
+        &inline,
+        MAX_INLINE_HISTORY_BYTES,
+        MAX_INLINE_HISTORY_UTF16,
+    );
+    if fits_history_budget || (!has_inline_history && inline.len() <= MAX_TRANSPORT_INPUT_BYTES) {
         return Ok((Vec::new(), inline));
     }
     let final_input = crate::backends::cli::history_sync_input_with_counts(
@@ -462,7 +609,10 @@ fn plan_history_turns(
         raw_input,
         "Antigravity",
     )?;
-    if final_input.len() > MAX_INLINE_HISTORY_BYTES {
+    if final_input.len() > MAX_TRANSPORT_INPUT_BYTES {
+        if inline.len() <= MAX_TRANSPORT_INPUT_BYTES {
+            return Ok((Vec::new(), inline));
+        }
         return Err(Error::InvalidModelOutput(
             "Antigravity current input plus sync protocol exceeds the safe inline limit".into(),
         ));
@@ -472,6 +622,7 @@ fn plan_history_turns(
         retained,
         discard,
         BOOTSTRAP_CHUNK_TARGET_BYTES,
+        BOOTSTRAP_CHUNK_TARGET_UTF16,
         "Antigravity",
     )?;
     Ok((chunks, final_input))
@@ -484,15 +635,16 @@ fn plan_snapshot_turns(
 ) -> Result<(Vec<String>, String)> {
     let delta_text = crate::backends::cli::render_entries_for_wire(delta_entries)?;
     let tail = context.snapshot_incremental_tail(session_reused, delta_text.is_some());
-    let inline = match delta_text {
-        Some(mut delta) => {
-            delta.push_str("\n\n");
-            delta.push_str(&tail);
-            delta
-        }
+    let inline = match &delta_text {
+        Some(delta) => format!("{delta}\n\n{tail}"),
         None => tail.clone(),
     };
-    if inline.len() <= MAX_INLINE_HISTORY_BYTES {
+    let fits_history_budget = crate::backends::cli::fits_inline_budget(
+        &inline,
+        MAX_INLINE_HISTORY_BYTES,
+        MAX_INLINE_HISTORY_UTF16,
+    );
+    if fits_history_budget || (delta_text.is_none() && inline.len() <= MAX_TRANSPORT_INPUT_BYTES) {
         return Ok((Vec::new(), inline));
     }
     let final_tail = if context.authority.is_some() {
@@ -500,7 +652,10 @@ fn plan_snapshot_turns(
     } else {
         context.input.text().into_owned()
     };
-    if final_tail.len() > MAX_INLINE_HISTORY_BYTES {
+    if final_tail.len() > MAX_TRANSPORT_INPUT_BYTES {
+        if inline.len() <= MAX_TRANSPORT_INPUT_BYTES {
+            return Ok((Vec::new(), inline));
+        }
         return Err(Error::InvalidModelOutput(
             "Antigravity current input exceeds the safe inline limit".into(),
         ));
@@ -508,6 +663,7 @@ fn plan_snapshot_turns(
     let chunks = crate::backends::cli::build_snapshot_bootstrap_chunks(
         delta_entries,
         BOOTSTRAP_CHUNK_TARGET_BYTES,
+        BOOTSTRAP_CHUNK_TARGET_UTF16,
     )?;
     Ok((chunks, final_tail))
 }
@@ -541,6 +697,9 @@ impl crate::Backend for AntigravityTransport {
     }
     fn cache_idle_ttl(&self) -> Option<Duration> {
         crate::backend_cache_idle_ttl(self.name())
+    }
+    fn uses_sealed_prefix(&self) -> bool {
+        true
     }
     fn missing_session(&self, error: &Error) -> bool {
         matches!(error, Error::AntigravityConversationMissing(_))
@@ -643,6 +802,7 @@ impl AntigravityTransport {
                 output: result.output,
                 response: Some(response),
                 handle: Some(result.conversation_id),
+                sealed_prefix_count: Some(result.sealed_prefix_count),
             })
         })
     }
@@ -677,7 +837,7 @@ struct GenerationRequest<'a> {
 }
 struct WorkerPreparation<'a> {
     cleanup: tokio_util::task::TaskTracker,
-    instructions: &'a str,
+    agent_body: &'a str,
     schema: &'a Value,
     conversation: Option<&'a str>,
     effort: &'a str,
@@ -687,13 +847,14 @@ impl AntigravityTransport {
     async fn spawn_worker(&self, preparation: WorkerPreparation<'_>) -> Result<Worker> {
         let WorkerPreparation {
             cleanup,
-            instructions,
+            agent_body,
             schema,
             conversation,
             effort,
             signature,
         } = preparation;
-        let instructions = instructions.to_owned();
+        let agent_body_owned = agent_body.to_owned();
+        let agent_body_for_file = agent_body_owned.clone();
 
         let environment = self.binary.clone();
         let (directory, ()) = crate::backends::cli::prepare_files(
@@ -702,7 +863,7 @@ impl AntigravityTransport {
                 move || env.create_worker_directory()
             },
             &cleanup,
-            move |cwd| Self::prepare_agent(&environment, cwd, &instructions),
+            move |cwd| Self::prepare_agent(&environment, cwd, &agent_body_for_file),
         )
         .await?;
         let encoded_schema = serde_json::to_string(&schema)?;
@@ -763,6 +924,7 @@ impl AntigravityTransport {
             lines: BufReader::new(stdout).lines(),
             conversation_id: String::new(),
             signature,
+            agent_body: agent_body_owned,
             diagnostics,
             reference_history: None,
         })
@@ -1300,15 +1462,165 @@ mod collection_tests {
     }
 
     #[test]
-    fn chunked_bootstrap_splits_large_cold_seed_without_touching_instructions() {
+    fn epoch_pinned_agent_body_seals_raw_history_after_output_protocol_and_keeps_tail_within_budget()
+    {
+        // Multi-turn History exceeding 48 KB seals complete epochs raw into agent.md after OUTPUT_PROTOCOL
+        // and sends only the remaining inline tail in 1 turn.
+        let owned: Vec<ModelContent> = (0..60)
+            .map(|i| ModelContent::user_text(format!("第{i}轮：{}", "已提交的中文历史。".repeat(40))))
+            .collect();
+        let refs: Vec<&ModelContent> = owned.iter().collect();
+        let sealed = super::compute_history_sealed_prefix(&refs).unwrap();
+        assert!(sealed > 0 && sealed < refs.len());
+        let body = super::build_agent_body("base instructions", true, &refs, &[], sealed).unwrap();
+        let proto_pos = body.find(super::OUTPUT_PROTOCOL).unwrap();
+        let archive_pos = body.find(super::ARCHIVED_HISTORY_HEADER).unwrap();
+        assert!(
+            archive_pos > proto_pos,
+            "archived history must follow OUTPUT_PROTOCOL"
+        );
+        assert!(body.contains("[NEKOS_HISTORY_INDEX=0]"));
+        assert!(!body.contains("\\n"));
+
+        let (chunks, final_input) =
+            super::plan_history_turns(&refs, None, false, 0, sealed, "current request").unwrap();
+        assert!(chunks.is_empty(), "sealed tail must fit in a single turn");
+        assert!(crate::backends::cli::fits_inline_budget(
+            &final_input,
+            super::MAX_INLINE_HISTORY_BYTES,
+            super::MAX_INLINE_HISTORY_UTF16
+        ));
+        assert!(final_input.starts_with(&format!(
+            "[NEKOS_WRITER_HISTORY_SYNC retain_messages={sealed} discard_messages=0]\n"
+        )));
+        assert!(final_input.contains("current request"));
+
+        // Epoch rollover preserves the earlier agent.md byte-for-byte as a prefix.
+        let mut longer_owned = owned;
+        longer_owned.extend((60..120).map(|i| {
+            ModelContent::user_text(format!("第{i}轮：{}", "已提交的中文历史。".repeat(40)))
+        }));
+        let longer_refs: Vec<&ModelContent> = longer_owned.iter().collect();
+        let sealed_next = super::compute_history_sealed_prefix(&longer_refs).unwrap();
+        assert!(sealed_next > sealed);
+        let next_body =
+            super::build_agent_body("base instructions", true, &longer_refs, &[], sealed_next)
+                .unwrap();
+        assert!(
+            next_body.starts_with(&body),
+            "epoch rollover must extend previous agent.md strictly as an append-only prefix"
+        );
+
+        // Mixed-role Snapshot epoch rollover also preserves agent.md strictly byte-for-byte.
+        let mut snap_entries: Vec<crate::HistoryEntry> = (0..40)
+            .map(|i| {
+                crate::HistoryEntry::user_text(
+                    format!("u-{i}"),
+                    format!("第{i}轮用户快照：{}", "日常背景。".repeat(70)),
+                )
+            })
+            .collect();
+        let snap_sealed_1 = super::compute_snapshot_sealed_prefix(&snap_entries).unwrap();
+        assert!(snap_sealed_1 > 0);
+        let snap_body_1 = super::build_agent_body(
+            "snapshot instructions",
+            false,
+            &[],
+            &snap_entries,
+            snap_sealed_1,
+        )
+        .unwrap();
+        snap_entries.extend((40..80).map(|i| {
+            crate::HistoryEntry::new(
+                format!("m-{i}"),
+                vec![ModelContent::model_text(format!(
+                    "第{i}轮模型回复：{}",
+                    "回复内容。".repeat(70)
+                ))],
+            )
+        }));
+        let snap_sealed_2 = super::compute_snapshot_sealed_prefix(&snap_entries).unwrap();
+        assert!(snap_sealed_2 > snap_sealed_1);
+        let snap_body_2 = super::build_agent_body(
+            "snapshot instructions",
+            false,
+            &[],
+            &snap_entries,
+            snap_sealed_2,
+        )
+        .unwrap();
+        assert!(
+            snap_body_2.starts_with(&snap_body_1),
+            "mixed-role snapshot epoch rollover must preserve prior agent.md byte-for-byte"
+        );
+    }
+
+    #[test]
+    fn long_current_request_up_to_transport_ceiling_is_not_rejected_by_history_budget() {
+        let long_ascii_revision = "R".repeat(25_000); // > 20,000 UTF-16, <= 128,000 bytes
+        let (chunks, final_input) =
+            super::plan_history_turns(&[], None, false, 0, 0, &long_ascii_revision).unwrap();
+        assert!(chunks.is_empty());
+        assert!(final_input.contains(&long_ascii_revision));
+
+        // Even with non-empty unsealed history, history chunks while the 25K ASCII revision passes.
+        let hist_msg = ModelContent::user_text("前情提要。".repeat(2_000));
+        let (hist_chunks, hist_final) =
+            super::plan_history_turns(&[&hist_msg], None, false, 0, 0, &long_ascii_revision)
+                .unwrap();
+        assert!(!hist_chunks.is_empty());
+        assert!(hist_final.contains(&long_ascii_revision));
+
+        // Snapshot path likewise allows 25K ASCII current input up to 128 KB transport ceiling.
+        let ctx = crate::LogicalContext::snapshot(long_ascii_revision.clone().into(), None);
+        let (snap_chunks, snap_final) = super::plan_snapshot_turns(&ctx, &[], false).unwrap();
+        assert!(snap_chunks.is_empty());
+        assert_eq!(snap_final, long_ascii_revision);
+
+        // Cold Snapshot near 128 KB (7B history + 127,950B input = 127,959B <= 128 KB) must fall
+        // back to sending the inline payload instead of failing after chunk continuation overhead.
+        let mut near_limit_ctx = crate::LogicalContext::snapshot(
+            "S".repeat(127_950).into(),
+            Some(crate::Authority {
+                session_id: "sess-limit".into(),
+                lane: "options".into(),
+                context_revision: 0,
+                parent_turn_id: None,
+                attempt_id: None,
+                request_id: "req-limit".into(),
+                committed_turn_ids: vec![],
+            }),
+        );
+        near_limit_ctx.history = vec![crate::HistoryEntry::user_text("h1", "1234567")];
+        let (near_chunks, near_final) =
+            super::plan_snapshot_turns(&near_limit_ctx, &near_limit_ctx.history, false).unwrap();
+        assert!(near_chunks.is_empty());
+        assert_eq!(near_final.len(), 127_959);
+        assert!(near_final.starts_with("1234567\n\n"));
+
+        // Truly oversized current input (> 128 KB) is still rejected cleanly.
+        let too_big = "X".repeat(130_000);
+        assert!(super::plan_history_turns(&[], None, false, 0, 0, &too_big).is_err());
+        let too_big_ctx = crate::LogicalContext::snapshot(too_big.into(), None);
+        assert!(super::plan_snapshot_turns(&too_big_ctx, &[], false).is_err());
+    }
+
+    #[test]
+    fn fallback_chunked_bootstrap_splits_large_delta_within_utf16_and_byte_budgets() {
         let mut ctx = crate::LogicalContext::snapshot("current request".into(), None);
         ctx.history = vec![
             crate::HistoryEntry::user_text("t1", "中文历史记录一。".repeat(8_000)),
             crate::HistoryEntry::user_text("t2", "中文历史记录二。".repeat(8_000)),
         ];
         let (chunks, final_input) = super::plan_snapshot_turns(&ctx, &ctx.history, false).unwrap();
-        assert!(chunks.len() >= 3);
-        assert!(chunks.iter().all(|c| c.len() <= super::MAX_INLINE_HISTORY_BYTES));
+        assert!(chunks.len() >= 8);
+        assert!(chunks.iter().all(|c| {
+            crate::backends::cli::fits_inline_budget(
+                c,
+                super::MAX_INLINE_HISTORY_BYTES,
+                super::MAX_INLINE_HISTORY_UTF16,
+            )
+        }));
         assert_eq!(final_input, "current request");
 
         // Small warm delta stays inline with zero bootstrap chunks.
@@ -1318,13 +1630,19 @@ mod collection_tests {
         assert!(warm_input.contains("small turn 3"));
         assert!(warm_input.contains("current request"));
 
-        // Large History cold seed also chunks cleanly.
+        // Oversized unsealed History delta falls back cleanly to chunked bootstrap.
         let big_msg = ModelContent::model_text("长对话内容。".repeat(12_000));
         let msgs = vec![&big_msg];
         let (hist_chunks, hist_final) =
-            super::plan_history_turns(&msgs, None, false, 0, "user turn").unwrap();
-        assert!(hist_chunks.len() >= 2);
-        assert!(hist_chunks.iter().all(|c| c.len() <= super::MAX_INLINE_HISTORY_BYTES));
+            super::plan_history_turns(&msgs, None, false, 0, 0, "user turn").unwrap();
+        assert!(hist_chunks.len() >= 5);
+        assert!(hist_chunks.iter().all(|c| {
+            crate::backends::cli::fits_inline_budget(
+                c,
+                super::MAX_INLINE_HISTORY_BYTES,
+                super::MAX_INLINE_HISTORY_UTF16,
+            )
+        }));
         assert!(hist_final.contains("[NEKOS_WRITER_HISTORY_SYNC retain_messages=1 discard_messages=0]"));
         assert!(hist_final.contains("[NEKOS_WRITER_HISTORY_SYNC_END append_messages=0]"));
         assert!(hist_final.contains("user turn"));

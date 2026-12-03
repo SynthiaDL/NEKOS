@@ -38,6 +38,7 @@ impl SingleSessionTransport for ProbeBackend {
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async {
             Ok(BackendResponse {
+                sealed_prefix_count: None,
                 physical_input_tokens: None,
                 handle: None,
                 output: ModelOutput {

@@ -789,6 +789,7 @@ async fn debug_config_and_lanes_return_structured_data() {
         history_digest: String::new(),
         calls: 1,
         compaction_generation: 0,
+        sealed_prefix_count: None,
         last_input_tokens: None,
         last_used_at: None,
         authority: Authority {
@@ -2124,11 +2125,42 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
         history_digest: "d".into(),
         calls: 2,
         compaction_generation: 1,
+        sealed_prefix_count: None,
         last_input_tokens: Some(360_000),
         last_used_at: Some(time::OffsetDateTime::now_utc().unix_timestamp() - 125),
     };
+    let agy_lane = BackendConversation {
+        owner_id: "runtime".into(),
+        key: "k2".into(),
+        backend: "antigravity".into(),
+        model: "gemini-4-neon-low".into(),
+        authority: Authority {
+            session_id: "sess-1".into(),
+            lane: "writer".into(),
+            context_revision: 1,
+            parent_turn_id: Some("turn-1".into()),
+            attempt_id: None,
+            request_id: "req-2".into(),
+            committed_turn_ids: vec![],
+        },
+        invocation_id: "inv-2".into(),
+        fingerprint: "fp2".into(),
+        backend_identity: "id2".into(),
+        handle: Some("conv-1".into()),
+        state: ConversationState::Clean,
+        anchor_entry_id: Some("turn-1".into()),
+        synced_entry_ids: vec!["turn-1".into()],
+        history_count: 140,
+        history_digest: "d2".into(),
+        calls: 3,
+        compaction_generation: 0,
+        sealed_prefix_count: Some(120),
+        last_input_tokens: Some(64_000),
+        last_used_at: None,
+    };
     let mut context_windows = BTreeMap::new();
     context_windows.insert(("codex-app-server".into(), "gpt-6.1-sol".into()), 450_000);
+    context_windows.insert(("antigravity".into(), "gemini-4-neon-low".into()), 512_000);
     let mut out = Vec::new();
     let mut err = Vec::new();
     super::terminal::render(
@@ -2139,7 +2171,7 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
                     head: Some("turn-1".into()),
                     context_revision: 1,
                 },
-                lanes: vec![lane],
+                lanes: vec![lane, agy_lane],
                 context_windows,
             }],
             quit: false,
@@ -2158,6 +2190,15 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
     assert!(lanes_str.contains("compaction_gen=1"), "{lanes_str}");
     assert!(lanes_str.contains("synced_turns=1"), "{lanes_str}");
     assert!(lanes_str.contains("idle=2m"), "{lanes_str}");
+    assert!(lanes_str.contains("sealed_prefix=120"), "{lanes_str}");
+    assert!(
+        !lanes_str
+            .lines()
+            .find(|line| line.contains("lane=audit_base"))
+            .unwrap()
+            .contains("sealed_prefix="),
+        "non-antigravity lane must omit sealed_prefix: {lanes_str}"
+    );
 
     // 4. :debug attempt renders context occupancy, cache strategy, prefix key, and compaction.
     let attempt = CheckedGenerationAttempt::running(

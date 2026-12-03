@@ -21,7 +21,7 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 | 维度 | `antigravity`（`agy`） | `codex_app_server`（`codex`） | `claude_code`（`claude`） |
 | --- | --- | --- | --- |
 | **适用定位** | 适合主力写作与创意生成，以及轻量门控与背景识别 | 适合多路并发审校、连续性守门与共享长历史基线的任务 | 适合替代写作或审校槽位的单会话增量调用 |
-| **长会话缓存机制** | 单会话增量追加（`single_session_only`），支持空闲期预热写作初稿历史，长历史超过安全内联阈值时自动分块引导同步 | 跨调用共享前缀基线 + 瞬态 fork 扇出（`explicit_cross_session`），多路审校并发复用同一段已同步历史；私有线性快照直接单线程增量追加 | 单会话增量追加（`single_session_only`），支持空闲期预热写作初稿历史 |
+| **长会话缓存机制** | 单会话增量追加（`single_session_only`），支持空闲期预热写作初稿历史，长历史按固定分代将不可变冷前缀落盘到代理提示并单轮同步活尾部，兼容跨平台输入上限并保留跨会话前缀缓存 | 跨调用共享前缀基线 + 瞬态 fork 扇出（`explicit_cross_session`），多路审校并发复用同一段已同步历史；私有线性快照直接单线程增量追加 | 单会话增量追加（`single_session_only`），支持空闲期预热写作初稿历史 |
 | **认证子命令** | 支持 `backend auth antigravity login`（当前暂无独立 `status` / `logout`） | 支持 `login` / `status` / `logout` | 支持 `login` / `status` / `logout` |
 
 **几个容易踩坑的配置规则**：

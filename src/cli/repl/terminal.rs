@@ -1273,6 +1273,9 @@ fn render_lanes(
             (Some(tokens), _) => tokens.to_string(),
             (None, _) => "未知".to_owned(),
         };
+        let sealed_suffix = lane
+            .sealed_prefix_count
+            .map_or_else(String::new, |count| format!(" sealed_prefix={count}"));
         let idle_suffix = lane
             .last_used_at
             .filter(|&ts| ts > 0)
@@ -1281,7 +1284,7 @@ fn render_lanes(
             });
         writeln!(
             out,
-            "lane={} backend={} model={} state={} calls={} last_input_tokens={} compaction_gen={} anchor={} synced_turns={}{idle_suffix}",
+            "lane={} backend={} model={} state={} calls={} last_input_tokens={} compaction_gen={} anchor={} synced_turns={}{sealed_suffix}{idle_suffix}",
             lane.authority.lane,
             lane.backend,
             lane.model,

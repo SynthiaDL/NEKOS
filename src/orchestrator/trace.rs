@@ -518,6 +518,7 @@ mod tests {
             history_digest: String::new(),
             calls: 0,
             compaction_generation: 0,
+            sealed_prefix_count: None,
             last_input_tokens: None,
             last_used_at: None,
         };

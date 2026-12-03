@@ -2,7 +2,7 @@
 use crate::types::{CallOptions, ModelContent};
 use crate::{Error, Result};
 use serde_json::Value;
-use std::{fmt::Write as _, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::ChildStdin,
@@ -126,33 +126,95 @@ impl Drop for WorkerProcess {
 
 pub(crate) const SNAPSHOT_INCREMENTAL_PROTOCOL: &str = "## NEKOS incremental snapshot protocol\n\
     Earlier messages in this conversation contain already-synced committed history entries; keep them as cumulative background history. \
+    If an archived committed snapshot history section appears at the end of the agent prompt, treat it as the leading cumulative committed history entries before any inline entries. \
     When history arrives in multiple [NEKOS_HISTORY_BOOTSTRAP] turns, accumulate every chunk in order and acknowledge with minimal valid JSON until the final request arrives. \
     Each new [NEKOS_REQUEST] message appends any newly committed history entries plus the current request payload. \
     Earlier [NEKOS_REQUEST] payloads and earlier assistant replies in this conversation are obsolete—only the fixed reference data, cumulative committed history entries, and the latest [NEKOS_REQUEST] payload are authoritative for this response.";
 
-pub(crate) fn chunk_text_by_bytes(text: &str, max_bytes: usize) -> Vec<String> {
-    assert!(max_bytes > 0, "chunk max_bytes must be positive");
-    if text.len() <= max_bytes {
+#[inline]
+pub(crate) fn utf16_units(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+#[inline]
+pub(crate) fn fits_inline_budget(text: &str, max_bytes: usize, max_utf16: usize) -> bool {
+    text.len() <= max_bytes && utf16_units(text) <= max_utf16
+}
+
+/// Computes a strictly monotonic, append-only sealed-prefix anchor (`0..anchor`)
+/// from immutable history block sizes alone (independent of current-turn request
+/// length). Complete bins of `(epoch_bytes, epoch_utf16)` close greedily from
+/// index 0 so appending new blocks can never move the anchor backward and every
+/// rollover keeps `0..old_anchor` as an exact prefix of `0..new_anchor`.
+pub(crate) fn compute_sealed_prefix_count(
+    block_sizes: &[(usize, usize)],
+    epoch_bytes: usize,
+    epoch_utf16: usize,
+) -> usize {
+    let mut sealed = 0usize;
+    let mut bin_bytes = 0usize;
+    let mut bin_utf16 = 0usize;
+    for (idx, &(b, u)) in block_sizes.iter().enumerate() {
+        let overflows_bin = (bin_bytes > 0 || bin_utf16 > 0)
+            && (bin_bytes.saturating_add(b) > epoch_bytes
+                || bin_utf16.saturating_add(u) > epoch_utf16);
+        if overflows_bin {
+            sealed = idx;
+            bin_bytes = 0;
+            bin_utf16 = 0;
+        }
+        if b > epoch_bytes || u > epoch_utf16 {
+            sealed = idx + 1;
+            bin_bytes = 0;
+            bin_utf16 = 0;
+        } else {
+            bin_bytes = bin_bytes.saturating_add(b);
+            bin_utf16 = bin_utf16.saturating_add(u);
+        }
+    }
+    sealed
+}
+
+pub(crate) fn chunk_text_within_budget(
+    text: &str,
+    max_bytes: usize,
+    max_utf16: usize,
+) -> Vec<String> {
+    assert!(
+        max_bytes > 0 && max_utf16 > 0,
+        "chunk limits must be positive"
+    );
+    if fits_inline_budget(text, max_bytes, max_utf16) {
         return vec![text.to_owned()];
     }
     let mut chunks = Vec::new();
     let mut start = 0;
     while start < text.len() {
-        let remaining = text.len() - start;
-        if remaining <= max_bytes {
-            chunks.push(text[start..].to_owned());
+        let rest = &text[start..];
+        if fits_inline_budget(rest, max_bytes, max_utf16) {
+            chunks.push(rest.to_owned());
             break;
         }
-        let mut end = start + max_bytes;
-        while end > start && !text.is_char_boundary(end) {
-            end -= 1;
+        let mut end = start;
+        let mut bytes = 0usize;
+        let mut units = 0usize;
+        for (offset, ch) in rest.char_indices() {
+            let next_bytes = bytes + ch.len_utf8();
+            let next_units = units + ch.len_utf16();
+            if offset > 0 && (next_bytes > max_bytes || next_units > max_utf16) {
+                break;
+            }
+            bytes = next_bytes;
+            units = next_units;
+            end = start + offset + ch.len_utf8();
+            if bytes >= max_bytes || units >= max_utf16 {
+                break;
+            }
         }
         if end == start {
-            // Single character exceeds max_bytes; advance by one full char.
-            let ch = text[start..].chars().next().expect("non-empty slice");
+            let ch = rest.chars().next().expect("non-empty slice");
             end = start + ch.len_utf8();
         } else {
-            // Prefer splitting on a newline in the upper half of the chunk.
             let mut min_newline = start + (end - start) / 2;
             while min_newline < end && !text.is_char_boundary(min_newline) {
                 min_newline += 1;
@@ -188,36 +250,65 @@ pub(crate) fn render_entries_for_wire(entries: &[crate::HistoryEntry]) -> Result
     }
 }
 
+/// Renders archived snapshot entries independently (one entry per block, joined
+/// by `"\n\n"`) so appending new entries—including mixed `user`/`model` roles—
+/// strictly appends bytes without rewriting previously archived prefixes.
+pub(crate) fn render_archived_snapshot_entries(
+    entries: &[crate::HistoryEntry],
+) -> Result<Option<String>> {
+    let mut blocks = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(rendered) = render_entries_for_wire(std::slice::from_ref(entry))? {
+            blocks.push(rendered);
+        }
+    }
+    if blocks.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(blocks.join("\n\n")))
+    }
+}
+
 pub(crate) fn build_snapshot_bootstrap_chunks(
     entries: &[crate::HistoryEntry],
     max_chunk_bytes: usize,
+    max_chunk_utf16: usize,
 ) -> Result<Vec<String>> {
     const ACK_FOOTER: &str = "\n\n请仅确认已收到上述历史分块，按当前输出 schema 返回最小合法 JSON，不要展开分析或创作。";
     let mut raw_chunks: Vec<String> = Vec::new();
     let mut current = String::new();
+    let mut current_utf16 = 0usize;
     for entry in entries {
         let Some(rendered) = render_entries_for_wire(std::slice::from_ref(entry))? else {
             continue;
         };
-        if rendered.len() > max_chunk_bytes {
+        let rendered_utf16 = utf16_units(&rendered);
+        if rendered.len() > max_chunk_bytes || rendered_utf16 > max_chunk_utf16 {
             if !current.is_empty() {
                 raw_chunks.push(std::mem::take(&mut current));
+                current_utf16 = 0;
             }
-            raw_chunks.extend(chunk_text_by_bytes(&rendered, max_chunk_bytes));
+            raw_chunks.extend(chunk_text_within_budget(
+                &rendered,
+                max_chunk_bytes,
+                max_chunk_utf16,
+            ));
             continue;
         }
-        let needed = if current.is_empty() {
-            rendered.len()
-        } else {
-            current.len() + 2 + rendered.len()
-        };
-        if needed > max_chunk_bytes && !current.is_empty() {
+        let sep = if current.is_empty() { 0 } else { 2 };
+        if !current.is_empty()
+            && (current.len() + sep + rendered.len() > max_chunk_bytes
+                || current_utf16 + sep + rendered_utf16 > max_chunk_utf16)
+        {
             raw_chunks.push(std::mem::take(&mut current));
+            current_utf16 = 0;
         }
         if !current.is_empty() {
             current.push_str("\n\n");
+            current_utf16 += 2;
         }
         current.push_str(&rendered);
+        current_utf16 += rendered_utf16;
     }
     if !current.is_empty() {
         raw_chunks.push(current);
@@ -240,33 +331,25 @@ pub(crate) fn build_history_bootstrap_chunks(
     retained: usize,
     discard: usize,
     max_chunk_bytes: usize,
+    max_chunk_utf16: usize,
     backend: &str,
 ) -> Result<Vec<String>> {
     const ACK_FOOTER: &str = "\n[NEKOS_CURRENT_INPUT]\n请仅确认已收到上述历史分块，按当前输出 schema 返回最小合法 JSON，不要创作剧情或展开分析。";
     let mut raw_chunks: Vec<String> = Vec::new();
     let mut current = String::new();
+    let mut current_utf16 = 0usize;
     for (index, message) in history.iter().enumerate().skip(retained) {
-        let texts: Vec<_> = message
-            .parts
-            .iter()
-            .filter_map(|p| p.get("text").and_then(Value::as_str))
-            .collect();
-        if texts.len() != message.parts.len() {
-            return Err(Error::InvalidModelOutput(format!(
-                "{backend} reference conversations only support text history"
-            )));
-        }
-        let joined = texts.join("\n");
-        let block = format!(
-            "[NEKOS_HISTORY role={}]\n[NEKOS_HISTORY_INDEX={index}]\n{joined}\n",
-            message.role
-        );
-        if block.len() > max_chunk_bytes {
+        let block = render_history_message_block(index, message, backend)?;
+        let block_utf16 = utf16_units(&block);
+        if block.len() > max_chunk_bytes || block_utf16 > max_chunk_utf16 {
             if !current.is_empty() {
                 raw_chunks.push(std::mem::take(&mut current));
+                current_utf16 = 0;
             }
-            let part_budget = max_chunk_bytes.saturating_sub(128).max(1);
-            let parts = chunk_text_by_bytes(&joined, part_budget);
+            let joined = extract_history_message_text(message, backend)?;
+            let part_bytes = max_chunk_bytes.saturating_sub(128).max(1);
+            let part_utf16 = max_chunk_utf16.saturating_sub(128).max(1);
+            let parts = chunk_text_within_budget(&joined, part_bytes, part_utf16);
             let part_count = parts.len();
             for (part_idx, part_text) in parts.into_iter().enumerate() {
                 raw_chunks.push(format!(
@@ -277,10 +360,15 @@ pub(crate) fn build_history_bootstrap_chunks(
             }
             continue;
         }
-        if current.len() + block.len() > max_chunk_bytes && !current.is_empty() {
+        if !current.is_empty()
+            && (current.len() + block.len() > max_chunk_bytes
+                || current_utf16 + block_utf16 > max_chunk_utf16)
+        {
             raw_chunks.push(std::mem::take(&mut current));
+            current_utf16 = 0;
         }
         current.push_str(&block);
+        current_utf16 += block_utf16;
     }
     if !current.is_empty() {
         raw_chunks.push(current);
@@ -305,6 +393,32 @@ pub(crate) fn build_history_bootstrap_chunks(
         .collect())
 }
 
+fn extract_history_message_text(message: &ModelContent, backend: &str) -> Result<String> {
+    let texts: Vec<_> = message
+        .parts
+        .iter()
+        .filter_map(|p| p.get("text").and_then(Value::as_str))
+        .collect();
+    if texts.len() != message.parts.len() {
+        return Err(Error::InvalidModelOutput(format!(
+            "{backend} reference conversations only support text history"
+        )));
+    }
+    Ok(texts.join("\n"))
+}
+
+pub(crate) fn render_history_message_block(
+    index: usize,
+    message: &ModelContent,
+    backend: &str,
+) -> Result<String> {
+    let joined = extract_history_message_text(message, backend)?;
+    Ok(format!(
+        "[NEKOS_HISTORY role={}]\n[NEKOS_HISTORY_INDEX={index}]\n{joined}\n",
+        message.role
+    ))
+}
+
 pub(crate) fn history_text(
     history: &[&ModelContent],
     start: usize,
@@ -312,22 +426,7 @@ pub(crate) fn history_text(
 ) -> Result<String> {
     let mut body = String::new();
     for (index, message) in history.iter().enumerate().skip(start) {
-        let texts: Vec<_> = message
-            .parts
-            .iter()
-            .filter_map(|p| p.get("text").and_then(Value::as_str))
-            .collect();
-        if texts.len() != message.parts.len() {
-            return Err(Error::InvalidModelOutput(format!(
-                "{backend} reference conversations only support text history"
-            )));
-        }
-        let _ = writeln!(
-            body,
-            "[NEKOS_HISTORY role={}]\n[NEKOS_HISTORY_INDEX={index}]\n{}",
-            message.role,
-            texts.join("\n")
-        );
+        body.push_str(&render_history_message_block(index, message, backend)?);
     }
     Ok(body)
 }
@@ -655,20 +754,115 @@ mod tests {
     #[test]
     fn bootstrap_chunkers_respect_utf8_boundaries_and_byte_limits() {
         let long_cn = "已提交的长对话历史。\n".repeat(4_000);
-        let chunks = super::chunk_text_by_bytes(&long_cn, 10_000);
+        let chunks = super::chunk_text_within_budget(&long_cn, 10_000, 4_000);
         assert!(chunks.len() >= 10);
-        assert!(chunks.iter().all(|c| c.len() <= 10_000));
+        assert!(chunks.iter().all(|c| c.len() <= 10_000 && super::utf16_units(c) <= 4_000));
         assert_eq!(chunks.concat(), long_cn);
 
         let entries = vec![
             crate::HistoryEntry::user_text("t1", "中文记录一".repeat(10_000)),
             crate::HistoryEntry::user_text("t2", "中文记录二".repeat(10_000)),
         ];
-        let snapshot_chunks = super::build_snapshot_bootstrap_chunks(&entries, 100_000).unwrap();
-        assert!(snapshot_chunks.len() >= 3);
-        assert!(snapshot_chunks.iter().all(|c| c.len() <= 128_000));
+        let snapshot_chunks =
+            super::build_snapshot_bootstrap_chunks(&entries, 36_000, 14_000).unwrap();
+        assert!(snapshot_chunks.len() >= 8);
+        assert!(
+            snapshot_chunks
+                .iter()
+                .all(|c| c.len() <= 48_000 && super::utf16_units(c) <= 20_000)
+        );
         assert!(snapshot_chunks[0].starts_with("[NEKOS_HISTORY_BOOTSTRAP chunk=1]\n"));
         assert!(snapshot_chunks[0].contains("[NEKOS_HISTORY_BOOTSTRAP_END chunk=1/"));
+    }
+
+    #[test]
+    fn sealed_prefix_anchor_is_strictly_monotonic_independent_of_request_length() {
+        // Short history fits inside Bin 1 => anchor = 0.
+        let short = vec![(1_000, 400); 10];
+        assert_eq!(
+            super::compute_sealed_prefix_count(&short, 36_000, 14_000),
+            0
+        );
+
+        // Two 9,000-UTF16 blocks overflow the 14,000-UTF16 bin => anchor = 1;
+        // appending a 100-UTF16 block can never regress anchor back to 0.
+        let two_nine_k = vec![(9_000, 9_000), (9_000, 9_000)];
+        let a_two = super::compute_sealed_prefix_count(&two_nine_k, 36_000, 14_000);
+        assert_eq!(a_two, 1);
+        let with_tiny = vec![(9_000, 9_000), (9_000, 9_000), (100, 100)];
+        assert_eq!(
+            super::compute_sealed_prefix_count(&with_tiny, 36_000, 14_000),
+            1
+        );
+
+        // Growing history closes bin 1 at index 18 (18 * 2000 = 36_000 bytes) and stays pinned at 18
+        // across all turns while bin 2 accumulates, then advances cleanly 18 -> 36.
+        let mut blocks = vec![(2_000, 700); 25];
+        assert_eq!(
+            super::compute_sealed_prefix_count(&blocks, 36_000, 14_000),
+            18
+        );
+        blocks.extend(vec![(2_000, 700); 10]); // 35 blocks: bin 2 has 17 * 2000 = 34_000 <= 36_000
+        assert_eq!(
+            super::compute_sealed_prefix_count(&blocks, 36_000, 14_000),
+            18
+        );
+        blocks.extend(vec![(2_000, 700); 2]); // 37 blocks: bin 2 overflows at 36
+        assert_eq!(
+            super::compute_sealed_prefix_count(&blocks, 36_000, 14_000),
+            36
+        );
+
+        // Pure-ASCII UTF-16 budget triggers sealing even when byte count is under 36 KB.
+        let ascii_blocks = vec![(2_000, 2_000); 12]; // 24 KB bytes, 24K UTF-16
+        assert_eq!(
+            super::compute_sealed_prefix_count(&ascii_blocks, 36_000, 14_000),
+            7
+        );
+
+        // Single oversized message seals immediately as its own epoch.
+        let giant = vec![(80_000, 28_000)];
+        assert_eq!(
+            super::compute_sealed_prefix_count(&giant, 36_000, 14_000),
+            1
+        );
+    }
+
+    #[test]
+    fn archived_snapshot_rendering_preserves_exact_byte_prefix_across_mixed_roles() {
+        use crate::ModelContent;
+
+        let u1 = crate::HistoryEntry::user_text("e1", "第一轮纯用户记录");
+        let u2 = crate::HistoryEntry::user_text("e2", "第二轮纯用户记录");
+        let m3 = crate::HistoryEntry::new("e3", vec![ModelContent::model_text("第三轮模型输出")]);
+        let m4 = crate::HistoryEntry::new("e4", vec![ModelContent::model_text("第四轮模型输出")]);
+
+        let epoch1 = format!(
+            "{}\n",
+            super::render_archived_snapshot_entries(&[u1.clone(), u2.clone()])
+                .unwrap()
+                .unwrap()
+        );
+        let epoch2 = format!(
+            "{}\n",
+            super::render_archived_snapshot_entries(&[u1.clone(), u2.clone(), m3.clone()])
+                .unwrap()
+                .unwrap()
+        );
+        let epoch3 = format!(
+            "{}\n",
+            super::render_archived_snapshot_entries(&[u1, u2, m3, m4])
+                .unwrap()
+                .unwrap()
+        );
+        assert!(
+            epoch2.starts_with(&epoch1),
+            "appending a model entry after plain user entries must keep epoch1 as an exact byte prefix"
+        );
+        assert!(
+            epoch3.starts_with(&epoch2),
+            "appending a second model entry must keep epoch2 as an exact byte prefix without mutating JSON brackets"
+        );
     }
 
     #[test]
@@ -704,14 +898,21 @@ mod tests {
         let big_a = ModelContent::user_text("历史块一。".repeat(4_000));
         let big_b = ModelContent::model_text("历史块二。".repeat(4_000));
         let big_c = ModelContent::user_text("历史块三。".repeat(4_000));
-        let two_chunks =
-            super::build_history_bootstrap_chunks(&[&big_a, &big_b], 0, 0, 70_000, "Antigravity")
-                .unwrap();
+        let two_chunks = super::build_history_bootstrap_chunks(
+            &[&big_a, &big_b],
+            0,
+            0,
+            70_000,
+            30_000,
+            "Antigravity",
+        )
+        .unwrap();
         let three_chunks = super::build_history_bootstrap_chunks(
             &[&big_a, &big_b, &big_c],
             0,
             0,
             70_000,
+            30_000,
             "Antigravity",
         )
         .unwrap();
@@ -733,8 +934,11 @@ mod tests {
         let e1 = crate::HistoryEntry::user_text("e1", "快照块一。".repeat(4_000));
         let e2 = crate::HistoryEntry::user_text("e2", "快照块二。".repeat(4_000));
         let e3 = crate::HistoryEntry::user_text("e3", "快照块三。".repeat(4_000));
-        let snap_two = super::build_snapshot_bootstrap_chunks(&[e1.clone(), e2.clone()], 70_000).unwrap();
-        let snap_three = super::build_snapshot_bootstrap_chunks(&[e1, e2, e3], 70_000).unwrap();
+        let snap_two =
+            super::build_snapshot_bootstrap_chunks(&[e1.clone(), e2.clone()], 70_000, 30_000)
+                .unwrap();
+        let snap_three =
+            super::build_snapshot_bootstrap_chunks(&[e1, e2, e3], 70_000, 30_000).unwrap();
         assert_eq!(snap_two.len(), 2);
         assert_eq!(snap_three.len(), 3);
         let s1_two = snap_two[0]

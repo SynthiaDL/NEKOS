@@ -1107,6 +1107,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
                 },
                 response: None,
                 handle: None,
+                sealed_prefix_count: None,
             })
         })
     }
@@ -1202,6 +1203,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
                 },
                 response: None,
                 handle: Some(thread),
+                sealed_prefix_count: None,
             })
         })
     }

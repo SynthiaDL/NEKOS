@@ -33,7 +33,7 @@ Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管�
 2. **`SingleSessionOnly`（Antigravity / Claude Code）**：统一线性增量 delta 同步，核心保障包括：
    - **前缀超集推进**：只要当前有效历史条目以已同步条目序列为前缀且摘要一致，即便任务间歇多轮才再次运行，也直接复用既有会话并仅发送增量 delta；
    - **严隔离同边界退避**：`SnapshotIsolation::Strict` 拒绝向未提交的 `Pending` 会话追加，且在同一 `Boundary` 无新提交回合时拒绝复用已运行过的 `Clean` 会话；
-   - **Antigravity 超 128 KB 分块增量引导与跨会话前缀稳定**：单次历史超过安全内联阈值（128 KB）时，保持代理系统指令完全静态以维持活 worker 签名与缓存，改用多个有序分块引导 turn 逐块同步历史后再发送最终请求，而非改写系统指令；同时将同步与分块协议中的动态计数（`append_messages`、`/{total}`）后置到历史正文尾部标记，避免全新会话冷预热（如返修后的 `history_prewarm`）或分块总数增长破坏跨会话隐式前缀缓存。
+   - **Antigravity 分代锚定 `agent.md` 冷前缀、双阈值历史预算与单条传输上限分离**：由于 `agy` 无原生 `thread/fork` 且多轮分块引导会在第 1 块末尾的 `finish` 工具调用处截断跨会话隐式缓存，Antigravity 对超长 `History` 与 `Snapshot` 历史按纯历史块大小（独立于本轮请求长度，保证严格单调不倒退）以固定分代（UTF-8 字节与 UTF-16 码元双阈值）将已封存前导历史 `0..anchor` 逐条独立编码后以原始文本追加到 `agent.md` 末尾（`OUTPUT_PROTOCOL` 之后，混合角色 Snapshot 换代亦保持逐字节精确前缀），仅将活尾部 `anchor..N` 经单轮内联发送；物理会话在其整个生命周期内锁死创建时记录在 `backend_conversations` 的 `sealed_prefix_count`，确保活进程签名稳定且跨进程 `--conversation` 恢复能逐字节重构同一份 `agent.md`；新建会话（如返修后的 `history_prewarm`）换代时旧 `agent.md` 仍是新 `agent.md` 的精确前缀，且同步/分块协议中的动态计数（`append_messages`、`/{total}`）全部后置到尾部标记；单条请求传输硬上限与历史封存/分块预算相互独立，确保长返修请求不被历史预算误拒，分块引导 `bootstrap_chunk` 仅保留作为极端超大增量的双阈值兜底。**信任边界说明**：将已提交历史落入 `agent.md` 尾部只读区块意味着旧玩家输入与模型输出位于系统提示层而非独立 `user`/`model` 消息层；这是在无原生 `fork` 且受单条历史体积上限约束下、面向单人创作/选项槽位（全部审校槽位位于 Codex 侧）换取 200 KB+ 全程单轮跨会话缓存的显式设计取舍。
 
 ### 统一 Compaction 状态机与 `PrefixGroup`
 
@@ -61,7 +61,7 @@ Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管�
 
 - **Codex app-server**：专属 `CODEX_HOME`（文件凭据存储）与 `GIT_CEILING_DIRECTORIES`（指向 `work_dir` 截断 Git 向上发现），进程启动 `-c` 覆盖项（含 `thread_unload_delay_secs=0` 以便共享基线卸载立即生效）与全部线程生命周期 RPC（`thread/start`、`thread/resume`、`thread/fork`）均施加完整零工具与禁用项目发现配置（含 `project_root_markers = []`、`project_doc_max_bytes = 0`、禁用 `skills.bundled` 与默认工具/技能/环境指令，防止多进程并发刷新系统技能缓存、祖先 `.git` 触发项目配置/skill 加载以及跨进程 `thread/resume` 回退到默认工具并破坏前缀缓存；`thread/resume` 同时传 `excludeTurns: true`，且共享基线复用前先 `thread/unsubscribe` 并等待 `thread/closed` 再 `thread/resume`，对短暂 `"is closing"` 竞态做有限次退避重试）；`read_turn` 监听当前 `turnId` 的 `"error"` 通知，对不可恢复或长退避错误（限流、配额、鉴权、上下文超限等）立即失败。每个连接任务独占子进程和待回复表，按请求 ID 登记、撤销和分发响应。专用写任务完整投递帧，其他在途请求可独立完成，服务端请求单独处理。发送 `turn/start` 前先订阅通知，保留提前到达的正文、usage 与完成事件；订阅积压与管道关闭分别报告。开始请求可能已发出时，即使调用方离开，短命任务也会等待有时限的回复，拿到 turn ID 后向原进程发送中断。
 - **Claude Code**：基于 `stream-json` 与 `StructuredOutput`，空工具且严格 MCP；仅支持专属 profile 内的本机 `claude.ai` 登录。缺失会话诊断严格匹配精确错误文本，避免误把其他 `"not found"` 当会话丢失；计量只取当次 `result.usage`，不重复累计跨会话统计。
-- **Antigravity**：基于 `stream-json` 与精简 Agent（仅保留结构化返回工具 `finish`，禁用业务工具/subagent/MCP）；校验前仅剥离上游泄漏的顶层 `toolAction`/`toolSummary`（若 schema 未显式声明）；代理系统指令全程保持静态，单次历史超过 128 KB 时改用分块增量引导 turn 同步而非改写系统指令；支持空闲期对缺失/失效的 `writer_draft` 历史会话做轻量 ACK 预热；计费用量按 step 去重累加，单步上下文占用取各 step 峰值。
+- **Antigravity**：基于 `stream-json` 与精简 Agent（仅保留结构化返回工具 `finish`，禁用业务工具/subagent/MCP）；校验前仅剥离上游泄漏的顶层 `toolAction`/`toolSummary`（若 schema 未显式声明）；超长历史按确定性分代锚点将已封存冷前缀以原始文本落盘至 `agent.md` 尾部并持久化 `sealed_prefix_count`，单轮活尾部严控在 UTF-8 / UTF-16 双安全预算内，极端超大增量由分块引导兜底；支持空闲期对缺失/失效的 `writer_draft` 历史会话做轻量 ACK 预热；计费用量按 step 去重累加，单步上下文占用取各 step 峰值。
 
 ## 认证生命周期、可执行文件指纹与版本探测
 

@@ -38,6 +38,7 @@ impl SingleSessionTransport for MockTransport {
         let value = self.response.clone();
         Box::pin(async move {
             Ok(BackendResponse {
+                sealed_prefix_count: None,
                 output: ModelOutput {
                     value,
                     usage: Usage {
