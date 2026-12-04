@@ -47,7 +47,7 @@
     "id": "maple_cinnamon_company",
     "actor": "枫",
     "counterpart": "桂",
-    "definition": "枫实际表达享受与桂相伴、一起音乐或交流喜好，或在桂的欣赏、亲昵和逗弄中流露自身喜爱、害羞或想靠近；一般纠正或仅同场不够。",
+    "definition": "枫实际表达享受与桂相伴、随口斗嘴吐槽、一起音乐或交流喜好，或在桂的欣赏、亲昵和逗弄中流露自身喜爱、害羞或吐槽；一般工作纠正或仅同场不够。",
     "candidate_ids": [
       "maple_cinnamon:shared_music",
       "maple_cinnamon:admiring_fondness",
@@ -55,14 +55,15 @@
       "maple_cinnamon:different_preferences",
       "maple_cinnamon:mutual_company",
       "maple_cinnamon:weakspot_tease",
-      "maple_cinnamon:concrete_innuendo"
+      "maple_cinnamon:concrete_innuendo",
+      "maple_cinnamon:casual_banter"
     ]
   },
   {
     "id": "cinnamon_maple_company",
     "actor": "桂",
     "counterpart": "枫",
-    "definition": "桂实际欣赏枫的声音或具体模样，想加入音乐、主动亲近相伴，或在亲昵玩闹中显露对枫的喜爱；一般工作协作或仅同场不够。",
+    "definition": "桂实际欣赏枫的声音或具体模样，想加入音乐、与枫随口拌嘴拆台、主动结伴相处，或在亲昵玩闹中显露对枫的喜爱；一般工作协作或仅同场不够。",
     "candidate_ids": [
       "cinnamon_maple:shared_music",
       "cinnamon_maple:admiring_fondness",
@@ -70,7 +71,8 @@
       "cinnamon_maple:different_preferences",
       "cinnamon_maple:mutual_company",
       "cinnamon_maple:weakspot_tease",
-      "cinnamon_maple:concrete_innuendo"
+      "cinnamon_maple:concrete_innuendo",
+      "cinnamon_maple:casual_banter"
     ]
   },
   {

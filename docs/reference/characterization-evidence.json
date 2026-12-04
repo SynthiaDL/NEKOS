@@ -290,10 +290,11 @@
       "id": "cinnamon_maple:different_preferences",
       "source_refs": [
         "maple_cinnamon:V03_MC_17",
-        "maple_cinnamon:V03_MC_22"
+        "maple_cinnamon:V03_MC_22",
+        "maple:V4_diet_and_rich_taste"
       ],
       "source_assessment_scope": "Source references support motive interpretation; they do not establish canon frequency or every clause of a generated variant.",
-      "portability": "候选正文已按去脚本化准则压平为当下内在取向，去掉分步口令、动作菜单、孤证字面词与对手反应预设；适用仍须满足当前 prerequisite 与现场事实，不把原作场景当作必演脚本。"
+      "portability": "明确为桂顺着自身馋嘴或直爽趣味提出与枫不同的偏爱或唱反调（如 Vol4 偏爱枫糖浆与枫口味不同），避免退化为客气夸赞枫泡茶手艺；不同趣味须贴合桂自身设定，不要求枫同意或退让。"
     },
     {
       "id": "maple_cinnamon:mutual_company",
@@ -304,7 +305,7 @@
         "maple_cinnamon:V03_MC_14"
       ],
       "source_assessment_scope": "Source references support motive interpretation; they do not establish canon frequency or every clause of a generated variant.",
-      "portability": "候选正文已按去脚本化准则压平为当下内在取向，去掉分步口令、动作菜单、孤证字面词与对手反应预设；适用仍须满足当前 prerequisite 与现场事实，不把原作场景当作必演脚本。"
+      "portability": "收回到老搭档自在结伴、顺手照应的松弛基线，去掉易触发腻歪贴靠的表述；prerequisite 收紧为闲暇、歇脚、用餐或共同日常等非忙时工作空当，不预定桂加入或回以亲昵。"
     },
     {
       "id": "cinnamon_maple:mutual_company",
@@ -315,7 +316,7 @@
         "maple_cinnamon:V03_MC_14"
       ],
       "source_assessment_scope": "Source references support motive interpretation; they do not establish canon frequency or every clause of a generated variant.",
-      "portability": "候选正文已按去脚本化准则压平为当下内在取向，去掉分步口令、动作菜单、孤证字面词与对手反应预设；适用仍须满足当前 prerequisite 与现场事实，不把原作场景当作必演脚本。"
+      "portability": "收回到老搭档凑个伴、顺手照应的松弛默契，去掉易触发黏人依偎或客气夸赞的表述；prerequisite 收紧为闲暇、歇脚、用餐或共同日常等非忙时工作空当，不预定枫邀请、接纳或回以亲昵。"
     },
     {
       "id": "maple_cinnamon:weakspot_tease",
@@ -348,10 +349,11 @@
       "id": "cinnamon_maple:concrete_innuendo",
       "source_refs": [
         "maple_cinnamon:V03_MC_06",
-        "maple_cinnamon:V03_MC_15"
+        "maple_cinnamon:V03_MC_15",
+        "maple_cinnamon:V04_massage_innuendo"
       ],
       "source_assessment_scope": "Source references support motive interpretation; they do not establish canon frequency or every clause of a generated variant.",
-      "portability": "候选正文已按去脚本化准则压平为当下内在取向，去掉分步口令、动作菜单、孤证字面词与对手反应预设；适用仍须满足当前 prerequisite 与现场事实，不把原作场景当作必演脚本。"
+      "portability": "按 Vol3 与 Vol4 原作低门槛跑偏特征放宽现场引子范围（含具体字眼、食物、饮品、物件、动作或高唤醒情绪），排除小孩子在场与严肃低落场合；保持废萌轻喜剧反差而不滑向露骨成人描写，不要求枫吐槽或配合。"
     },
     {
       "id": "shigure_kashou:playful_domestic",
@@ -958,6 +960,27 @@
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
       "portability": "候选正文按去脚本化准则写为当下内在取向，不设分步口令、动作菜单、孤证字面词或对手反应预设；仅挂入普通角色化入口而不新增独立关系组，适用仍须满足当前 prerequisite 与现场事实，生成效果待重放验证。"
+    },
+    {
+      "id": "maple_cinnamon:casual_banter",
+      "source_refs": [
+        "maple_cinnamon:V01_banter",
+        "maple_cinnamon:V04_banter_tea",
+        "maple_cinnamon:V04_banter_tease_cake",
+        "maple:V4_diet_and_rich_taste"
+      ],
+      "source_assessment_scope": "Source references support everyday roommate banter and teasing motive between Maple and Cinnamon across Vol 1 and Vol 4; they do not establish canon frequency or every clause of a generated variant.",
+      "portability": "取枫与桂同室老搭档随口吐槽、打趣的熟稔基线，挂入 maple_4 与 maple_cinnamon_company 作为低门槛日常互动；仅拿此刻现场实际发生的吃喝、言行或话题打趣，不编造未发生的旧糗事，非严肃难过场合且不升格为真生气，不预定桂反驳或接话。"
+    },
+    {
+      "id": "cinnamon_maple:casual_banter",
+      "source_refs": [
+        "maple_cinnamon:V01_banter",
+        "maple_cinnamon:V04_banter_flight_and_food",
+        "maple:V4_diet_and_rich_taste"
+      ],
+      "source_assessment_scope": "Source references support everyday roommate banter, teasing, and playful contradiction motive between Cinnamon and Maple across Vol 1 and Vol 4; they do not establish canon frequency or every clause of a generated variant.",
+      "portability": "取桂与枫同室老搭档随口打趣、逗弄或唱反调的熟稔基线，挂入 cinnamon_4 与 cinnamon_maple_company 作为低门槛日常互动；仅拿此刻现场实际发生的吃喝、话题或枫的讲究劲调侃，不编造未发生的旧糗事，非严肃难过场合，不预定枫嘴硬、否认或回嘴。"
     }
   ],
   "facet_interpretations": [
@@ -23993,6 +24016,46 @@
       ],
       "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
     },
+    "maple_cinnamon:V01_banter": {
+      "id": "maple_cinnamon:V01_banter",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 1454,
+      "end_line": 1459,
+      "topic": "桂打趣枫高傲可爱，枫反讽她魔法少女打扮并扬言传网路，桂炸毛抗议",
+      "excerpt": [
+        {
+          "line": 1454,
+          "speaker": "桂",
+          "text": "不过这就是小枫可爱的地方啊～"
+        },
+        {
+          "line": 1455,
+          "speaker": "桂",
+          "text": "知道她这一面以后，就连平常的高傲模样看起来也会变可爱喔～♪"
+        },
+        {
+          "line": 1456,
+          "speaker": "枫",
+          "text": "嘶──！打扮跟魔法少女没两样的人没资格说我！"
+        },
+        {
+          "line": 1457,
+          "speaker": "枫",
+          "text": "小心我把你唱魔法咒文的模样拍起来传上YouChube喔！？"
+        },
+        {
+          "line": 1458,
+          "speaker": "桂",
+          "text": "咦咦！？这样太过分了吧～要是被放流到网路之海上的话我一辈子都会被当成笑柄耶～！？"
+        },
+        {
+          "line": 1459,
+          "speaker": "桂",
+          "text": "而且魔法少女又有什么关系！时雨明明就说过我打扮成这样很合适了！喵──！！"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
+    },
     "maple_cinnamon:V03_MC_01": {
       "id": "maple_cinnamon:V03_MC_01",
       "file": "raw_transcripts/v19385_zh_no_h.tsv",
@@ -26687,6 +26750,221 @@
         }
       ],
       "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "maple_cinnamon:V04_banter_flight_and_food": {
+      "id": "maple_cinnamon:V04_banter_flight_and_food",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 3820,
+      "end_line": 4134,
+      "topic": "桂轻快揭破枫嘴硬查航班，又在夸美食后一句没有了气得枫大叫",
+      "excerpt": [
+        {
+          "line": 3820,
+          "speaker": "枫",
+          "text": "呼……"
+        },
+        {
+          "line": 3821,
+          "speaker": "桂",
+          "text": "嘉祥总算平安回来了～♪小枫一定很开心吧～？"
+        },
+        {
+          "line": 3822,
+          "speaker": "枫",
+          "text": "咦？开心是开心啦……但我又没有特别担心……"
+        },
+        {
+          "line": 3823,
+          "speaker": "桂",
+          "text": "你不担心吗～？可是我看你不停上网查询飞机的位置，还以为你很担心呢～"
+        },
+        {
+          "line": 3824,
+          "speaker": "枫",
+          "text": "讨、讨厌！干嘛把这件事说出来！"
+        },
+        {
+          "line": 4130,
+          "speaker": "枫",
+          "text": "你们真是的，吃饭的时候就不能更优雅一点吗？"
+        },
+        {
+          "line": 4131,
+          "speaker": "桂",
+          "text": "好好吃啊～♪小枫，这个真好吃～！"
+        },
+        {
+          "line": 4132,
+          "speaker": "枫",
+          "text": "我来尝尝？"
+        },
+        {
+          "line": 4133,
+          "speaker": "桂",
+          "text": "啊，没有了。"
+        },
+        {
+          "line": 4134,
+          "speaker": "枫",
+          "text": "好过分！？唔喔——！！"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "maple_cinnamon:V04_banter_tea": {
+      "id": "maple_cinnamon:V04_banter_tea",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 364,
+      "end_line": 367,
+      "topic": "营业中枫吐槽桂顺理成章喝起红茶，桂笑着认账",
+      "excerpt": [
+        {
+          "line": 364,
+          "speaker": "枫",
+          "text": "我也喜欢这间店的蛋糕，和红茶真的是绝配。"
+        },
+        {
+          "line": 365,
+          "speaker": "桂",
+          "text": "就是说啊～……呼……"
+        },
+        {
+          "line": 366,
+          "speaker": "枫",
+          "text": "喂～别顺理成章地喝起红茶来，现在还在营业中！"
+        },
+        {
+          "line": 367,
+          "speaker": "桂",
+          "text": "啊哈～讲到甜点，我情不自禁地就～"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "maple_cinnamon:V04_banter_tease_cake": {
+      "id": "maple_cinnamon:V04_banter_tease_cake",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 2285,
+      "end_line": 2290,
+      "topic": "枫调侃桂老爱偷吃蛋糕可能重，桂炸毛大喊太过分",
+      "excerpt": [
+        {
+          "line": 2285,
+          "speaker": "枫",
+          "text": "你该不会是嫌我重吧？"
+        },
+        {
+          "line": 2286,
+          "speaker": "桂",
+          "text": "咿……！？"
+        },
+        {
+          "line": 2287,
+          "speaker": "枫",
+          "text": "啊，不过桂的话就不好说了。"
+        },
+        {
+          "line": 2288,
+          "speaker": "桂",
+          "text": "好过分！小枫太过分了～！"
+        },
+        {
+          "line": 2289,
+          "speaker": "枫",
+          "text": "谁教你老爱偷吃蛋糕。"
+        },
+        {
+          "line": 2290,
+          "speaker": "桂",
+          "text": "欸！？"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "maple_cinnamon:V04_massage_innuendo": {
+      "id": "maple_cinnamon:V04_massage_innuendo",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 2266,
+      "end_line": 2280,
+      "topic": "桂刚说完正经按摩劝解即秒歪滋润，枫吐槽她胡思乱想",
+      "excerpt": [
+        {
+          "line": 2266,
+          "speaker": "枫",
+          "text": "啊，帮嘉祥按摩应该不错吧？"
+        },
+        {
+          "line": 2267,
+          "speaker": "桂",
+          "text": "哇，听起来不错～！"
+        },
+        {
+          "line": 2268,
+          "speaker": "嘉祥",
+          "text": "按摩啊……俗话说，身与心是一体两面。"
+        },
+        {
+          "line": 2269,
+          "speaker": "桂",
+          "text": "假如身体能放松，紧绷的心灵也一定会轻松起来，那样就能一觉睡到天亮了～"
+        },
+        {
+          "line": 2270,
+          "speaker": "嘉祥",
+          "text": "也许是吧。"
+        },
+        {
+          "line": 2271,
+          "speaker": "桂",
+          "text": "哈啊……哈啊……小枫给嘉祥……按摩～两人的肢体在床上若即若离……按摩……嗯嗯！"
+        },
+        {
+          "line": 2272,
+          "speaker": "桂",
+          "text": "啊，不行，如果揉那里的话～人家要滋润起来了～～～～～～……！！"
+        },
+        {
+          "line": 2273,
+          "speaker": "枫",
+          "text": "什么……？"
+        },
+        {
+          "line": 2274,
+          "speaker": "嘉祥",
+          "text": "原来是指那种按摩吗……！？"
+        },
+        {
+          "line": 2275,
+          "speaker": "",
+          "text": "厨房太狭窄了，也没有地方可以坐下，于是我们三个来到了休息室。"
+        },
+        {
+          "line": 2276,
+          "speaker": "枫",
+          "text": "好，我们来帮你按摩。"
+        },
+        {
+          "line": 2277,
+          "speaker": "桂",
+          "text": "哈啊……哈啊……哈啊……按摩……"
+        },
+        {
+          "line": 2278,
+          "speaker": "桂",
+          "text": "摸摸这里～摸摸那里～……揉揉～捏捏～搓来搓去～"
+        },
+        {
+          "line": 2279,
+          "speaker": "桂",
+          "text": "啊嗯！人家又要滋润起来了～～～～…………！！"
+        },
+        {
+          "line": 2280,
+          "speaker": "枫",
+          "text": "喂！你在胡思乱想什么！？我们只是纯按摩而已！"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
     },
     "maple_coconut:V4_tea_and_sweat_care": {
       "id": "maple_coconut:V4_tea_and_sweat_care",
