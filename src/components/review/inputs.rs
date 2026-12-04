@@ -1,4 +1,5 @@
 //! Prompt rendering for narrative generation, auditing and proposal feedback.
+use super::config::ReviewPrompts;
 use crate::Result;
 use crate::components::context::append_transcript;
 use crate::components::planning::proposals::ProposalFeedbackView;
@@ -72,9 +73,14 @@ pub fn review_candidate_input(
     output
 }
 
-pub fn verification_repair_instructions(original: &str, review: &str) -> String {
+pub fn verification_repair_instructions(
+    original: &str,
+    review: &str,
+    prompts: &ReviewPrompts,
+) -> String {
     format!(
-        "上一版修订未通过终验。以当前待修订稿为准，处理最新终验指出的实质残留，并保持已经解决的原始要求不回退。\n\n## 原始修复要求\n\n{original}\n\n## 最新终验残留\n\n{}",
+        "{}\n\n## 原始修复要求\n\n{original}\n\n## 最新终验残留\n\n{}",
+        prompts.verification_followup_intro,
         review.trim()
     )
 }
@@ -102,10 +108,12 @@ pub fn verification_input(
 /// Review's authoritative world projection (without timing contract, which is continuity-only).
 pub fn render_world_input(
     state: Option<&crate::components::planning::ReviewView<'_>>,
+    prompts: &ReviewPrompts,
 ) -> Result<String> {
     match state {
         Some(view) => Ok(format!(
-            "\n\n## 世界状态（仅 background 与已提交历史为事实；drama 方向、selected_payoff 与 relationship_characterization 非事实且不要求落实或对方配合，方向退出不代表互动结束；离屏不自动被角色知晓）\n{}",
+            "\n\n## 世界状态（{}）\n{}",
+            prompts.world_header_note,
             serde_json::to_string(view)?
         )),
         None => Ok(String::new()),
@@ -115,24 +123,30 @@ pub fn render_world_input(
 /// Timing contract scoped strictly to continuity audits (`continuity_reality` and `revision_continuity`).
 pub fn render_continuity_timing_input(
     timing: Option<&crate::components::planning::output::TimingContract>,
+    prompts: &ReviewPrompts,
 ) -> String {
     timing.map_or_else(String::new, |t| {
         format!(
-            "\n\n## 本轮计时契约\n上一提交时间：{}；已结算/正文起点：{}（仅计本轮正文新增分钟数，不重计此前已结算跳时）。",
+            "\n\n## 本轮计时契约\n上一提交时间：{}；已结算/正文起点：{}（{}）。",
             t.previous_time(),
             t.narrative_start(),
+            prompts.continuity_timing_note,
         )
     })
 }
 
 /// Explicit review feedback supplied after applying tentative changes; omitted when both catalog and rejections are empty.
-pub fn proposal_feedback_input(feedback: &ProposalFeedbackView<'_>) -> String {
+pub fn proposal_feedback_input(
+    feedback: &ProposalFeedbackView<'_>,
+    prompts: &ReviewPrompts,
+) -> String {
     if feedback.is_empty() {
         return String::new();
     }
     format!(
-        "\n\n## 创作提案审查引用与否决反馈\n{}\n被否决的是创作指令及错误前提，不撤销已发生事实。不得为兑现提案恢复错误前提；允许保留相容内容。",
-        serde_json::to_string(feedback).expect("proposal feedback is serializable")
+        "\n\n## 创作提案审查引用与否决反馈\n{}\n{}",
+        serde_json::to_string(feedback).expect("proposal feedback is serializable"),
+        prompts.proposal_feedback_note,
     )
 }
 
@@ -187,7 +201,17 @@ mod tests {
             context_cache_prefix(&context),
             render_transcript_prefix(&context, 1)
         );
-        let tail = render_writer_turn_input(&context, "嘉祥：午饭吃什么？");
+        let draft_config = crate::components::writing::config::file::WritingConfigFile::parse(
+            include_str!("../../../writing.toml"),
+        )
+        .unwrap()
+        .draft(std::path::Path::new("."))
+        .unwrap();
+        let tail = render_writer_turn_input(
+            &context,
+            "嘉祥：午饭吃什么？",
+            draft_config.draft_task().unwrap(),
+        );
         assert!(base.contains("店内很安静。"));
         assert!(!base.contains("嘉祥：我回来了。"));
         assert!(anchored.contains("嘉祥：我回来了。"));
@@ -246,6 +270,14 @@ mod tests {
 
     #[test]
     fn repair_contract_is_present_once_in_initial_and_followup_requests() {
+        let prompts = super::super::config::file::tracked_prompts();
+        let revision_config = crate::components::writing::config::file::WritingConfigFile::parse(
+            include_str!("../../../writing.toml"),
+        )
+        .unwrap()
+        .revision(std::path::Path::new("."))
+        .unwrap();
+        let revision_prompts = revision_config.revision_prompts().unwrap();
         let context = context();
         let draft = TurnDraft::new(1, "时雨：合照很好看！".into())
             .check("嘉祥")
@@ -272,14 +304,16 @@ mod tests {
             &[],
         )
         .unwrap()
-        .repair();
-        let followup = super::verification_repair_instructions(&original, "手机仍在玄关。");
+        .repair(&prompts);
+        let followup =
+            super::verification_repair_instructions(&original, "手机仍在玄关。", &prompts);
         for instructions in [&original, &followup] {
             let request = crate::components::writing::inputs::writer_revision_input(
                 &context,
                 "嘉祥：看看照片。",
                 &draft,
                 instructions,
+                revision_prompts,
             );
             assert_eq!(request.matches("执行范围受控的返修").count(), 1);
             assert_eq!(request.matches("态度与情绪强度、关系指向、笑点").count(), 1);

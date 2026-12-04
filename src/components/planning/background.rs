@@ -283,7 +283,7 @@ mod tests {
 pub struct BackgroundAction {
     pub actor: String,
     pub location: String,
-    /// Current autonomous action, motive and any meaningful unresolved constraint, concisely.
+    // Current autonomous action, motive and any meaningful unresolved constraint, concisely.
     pub action: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -311,10 +311,10 @@ pub struct OffscreenExit {
 pub struct BackgroundUpdate {
     pub target_time: String,
     pub foreground: Vec<String>,
-    /// Normal turn: changed background actors only. Jump: all endpoint background actors.
+    // Normal turn: changed background actors only. Jump: all endpoint background actors.
     pub updates: Vec<BackgroundAction>,
     pub visible: Vec<Perceptible>,
-    /// Non-jump exits from previous foreground caused by player movement or prior-turn departure.
+    // Non-jump exits from previous foreground caused by player movement or prior-turn departure.
     pub offscreen_exits: Vec<OffscreenExit>,
 }
 impl BackgroundUpdate {

@@ -40,6 +40,10 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         PlanningCallExecutor {
             client: self.client(task),
             storage: self.storage,
+            protocol_correction: self
+                .config
+                .expect("planning pipeline requires checked planning config")
+                .protocol_correction(),
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -174,6 +178,10 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             let call = PlanningCallExecutor {
                 client: &background_client,
                 storage: self.storage,
+                protocol_correction: self
+                    .config
+                    .expect("planning pipeline requires checked planning config")
+                    .protocol_correction(),
             };
             let raw = call.start(&background_task).await?;
             let mut events = Vec::new();

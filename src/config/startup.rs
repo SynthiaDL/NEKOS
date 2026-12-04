@@ -95,6 +95,8 @@ impl<State> StartupConfig<State> {
         }
         crate::orchestrator::check_component_bindings(
             self.planner.as_ref(),
+            &self.writer,
+            &self.revision_writer,
             &self.review,
             &self.options,
             self.draft.model(),

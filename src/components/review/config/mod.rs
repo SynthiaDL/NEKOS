@@ -11,8 +11,21 @@ pub use file::REVIEW_CONFIG_VERSION;
 
 use nekos_contracts::state::Unchecked;
 use serde::Deserialize;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewPrompts {
+    pub world_header_note: String,
+    pub continuity_timing_note: String,
+    pub proposal_feedback_note: String,
+    pub verification_followup_intro: String,
+    pub no_hard_requirements: String,
+    pub findings_intro: String,
+    pub soft_adjustments_intro: String,
+    pub rejection_requirements_intro: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ReviewConfigData {
+    pub prompts: ReviewPrompts,
     pub repetition: super::repetition::RepetitionConfig,
     pub expression_tasks: Vec<TaskConfig<TaskChecked>>,
     pub audits: Vec<AuditConfig>,
@@ -83,6 +96,40 @@ impl ReviewConfig {
     }
 
     fn validate(&self) -> Result<usize> {
+        for (field, value) in [
+            ("world_header_note", &self.data.prompts.world_header_note),
+            (
+                "continuity_timing_note",
+                &self.data.prompts.continuity_timing_note,
+            ),
+            (
+                "proposal_feedback_note",
+                &self.data.prompts.proposal_feedback_note,
+            ),
+            (
+                "verification_followup_intro",
+                &self.data.prompts.verification_followup_intro,
+            ),
+            (
+                "no_hard_requirements",
+                &self.data.prompts.no_hard_requirements,
+            ),
+            ("findings_intro", &self.data.prompts.findings_intro),
+            (
+                "soft_adjustments_intro",
+                &self.data.prompts.soft_adjustments_intro,
+            ),
+            (
+                "rejection_requirements_intro",
+                &self.data.prompts.rejection_requirements_intro,
+            ),
+        ] {
+            if value.trim().is_empty() || value.trim() != value {
+                return Err(Error::InvalidConfiguration(format!(
+                    "review prompts.{field} must be a non-empty trimmed string"
+                )));
+            }
+        }
         let mut continuity = self
             .data
             .audits
@@ -432,8 +479,44 @@ mod tests {
 
     #[test]
     fn review_config_rejects_obsolete_version() {
-        let obsolete = include_str!("../../../../review.toml").replacen("version = 9", "version = 8", 1);
+        let obsolete =
+            include_str!("../../../../review.toml").replacen("version = 10", "version = 9", 1);
         let err = file::ReviewConfigFile::parse(&obsolete).err().unwrap().to_string();
-        assert!(err.contains("only v9 is supported"), "{err}");
+        assert!(err.contains("only v10 is supported"), "{err}");
+    }
+
+    #[test]
+    fn review_prompts_reject_empty_or_untrimmed_fields() {
+        let mut blank = config();
+        blank.prompts.world_header_note = "   ".into();
+        let err = blank.check().unwrap_err().to_string();
+        assert!(err.contains("prompts.world_header_note"), "{err}");
+
+        let mut untrimmed = config();
+        untrimmed.prompts.findings_intro = " 请落实 ".into();
+        let err = untrimmed.check().unwrap_err().to_string();
+        assert!(err.contains("prompts.findings_intro"), "{err}");
+    }
+
+    #[test]
+    fn disabled_repetition_and_expression_tasks_skip_prompt_file_reads() {
+        let disabled = include_str!("../../../../review.toml")
+            .replacen("enabled = true", "enabled = false", 1)
+            .replace(
+                "prompts/review/repetition-finding-intro.md",
+                "prompts/review/does-not-exist-finding-intro.md",
+            )
+            .replace(
+                "prompts/review/expression-preservation-note.md",
+                "prompts/review/does-not-exist-preservation-note.md",
+            );
+        let checked = file::ReviewConfigFile::parse(&disabled)
+            .unwrap()
+            .resolve(std::path::Path::new("."))
+            .unwrap();
+        assert!(!checked.repetition.enabled);
+        assert!(checked.repetition.finding_intro.is_empty());
+        assert!(!checked.expression_tasks[0].enabled);
+        assert!(checked.expression_tasks[0].preservation_note.is_empty());
     }
 }

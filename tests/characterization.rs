@@ -320,7 +320,8 @@ fn old_selection_and_mixed_direction_lifetime() {
     let ss = &state.directions[0].core.selections;
     assert!(ss[0].characterization.is_none());
     assert!(ss[1].characterization.is_some());
-    let brief = serde_json::to_value(state.writer_projection(2))
+    let drama = config();
+    let brief = serde_json::to_value(state.writer_projection(2, drama.writer_contracts()))
         .unwrap()
         .to_string();
     assert!(brief.contains("想相伴"));

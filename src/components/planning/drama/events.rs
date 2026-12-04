@@ -169,6 +169,27 @@ impl ComedyEscalationConfig {
         Ok(())
     }
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WishWriterContracts {
+    pub act_now: String,
+    pub mention_ahead: String,
+}
+impl WishWriterContracts {
+    pub(crate) fn validate(&self) -> Result<()> {
+        if self.act_now.trim().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "wish writer_contracts.act_now must not be empty".into(),
+            ));
+        }
+        if self.mention_ahead.trim().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "wish writer_contracts.mention_ahead must not be empty".into(),
+            ));
+        }
+        Ok(())
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentConfig {
@@ -185,6 +206,7 @@ pub struct EnvironmentConfig {
     pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
+    pub writer_contract: String,
 }
 impl EnvironmentConfig {
     pub(crate) fn validate(&self) -> Result<()> {
@@ -234,6 +256,11 @@ impl EnvironmentConfig {
         if self.enabled && self.instructions.trim().is_empty() {
             return Err(invalid("environment.instructions must not be empty"));
         }
+        if self.enabled && self.writer_contract.trim().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "environment.writer_contract must not be empty".into(),
+            ));
+        }
         Ok(())
     }
 }
@@ -255,6 +282,7 @@ pub struct WishConfig {
     pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
+    pub writer_contracts: Option<WishWriterContracts>,
     pub partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
 }
 impl WishConfig {
@@ -300,6 +328,14 @@ impl WishConfig {
         }
         if self.enabled && self.instructions.trim().is_empty() {
             return Err(invalid("wish.instructions must not be empty"));
+        }
+        if self.enabled {
+            let contracts = self.writer_contracts.as_ref().ok_or_else(|| {
+                Error::InvalidConfiguration(
+                    "wish.writer_contracts must be present when enabled".into(),
+                )
+            })?;
+            contracts.validate()?;
         }
         Ok(())
     }

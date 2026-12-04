@@ -162,11 +162,11 @@ fn public_background_boundary_rejects_silent_exit_and_accepts_split_exits() {
 fn obsolete_configuration_versions_and_fields_are_rejected() {
     let source = std::fs::read_to_string("planning.toml").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17] {
+    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17] {
         let path = dir.path().join("planning.toml");
         std::fs::write(
             &path,
-            source.replacen("version = 15", &format!("version = {version}"), 1),
+            source.replacen("version = 16", &format!("version = {version}"), 1),
         )
         .unwrap();
         let error = anyhow::Error::new(
@@ -389,6 +389,7 @@ fn background_task_binds_configured_history_policy_and_prefix_scope() {
             retain_turns: 1,
         },
         prefix_scope: PrefixScope::Private,
+        contract: planning.background.contract.clone(),
     };
     let checked = CheckedPlanningConfig::new(planning, config.drama_designer.clone()).unwrap();
     let session = WorldPlanningSession::new(

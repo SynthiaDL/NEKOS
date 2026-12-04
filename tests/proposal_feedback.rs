@@ -11,17 +11,38 @@ fn render_inputs(
     records: &[RejectionRecord],
     turn: usize,
 ) -> nekos::Result<(String, String)> {
+    let planning_cfg = nekos::components::planning::config::file::PlanningConfigFile::load(
+        std::path::Path::new("planning.toml"),
+    )
+    .unwrap()
+    .resolve_checked(std::path::Path::new("."))
+    .unwrap()
+    .unwrap();
+    let writer_contracts = planning_cfg.writer_contracts();
+    let writer_cfg = nekos::components::writing::config::file::WritingConfigFile::load(
+        std::path::Path::new("writing.toml"),
+    )
+    .unwrap()
+    .draft(std::path::Path::new("."))
+    .unwrap();
+    let review_cfg = nekos::components::review::config::file::load_review_config(
+        std::path::Path::new("review.toml"),
+    )
+    .unwrap();
     let metadata = nekos::components::review::inputs::proposal_feedback_input(
         &review_feedback_view(proposals, records, snapshot, turn),
+        &review_cfg.prompts,
     );
     let writer = match inputs {
         Some(inputs) => nekos::components::writing::inputs::render_world_input(
-            inputs.writing_view(snapshot, turn),
+            inputs.writing_view(snapshot, turn, &writer_contracts)?,
+            &writer_cfg.world_boundary,
         )?,
         None => String::new(),
     };
     let authority = nekos::components::review::inputs::render_world_input(
         snapshot.map(|state| state.review_view(turn, &[])).as_ref(),
+        &review_cfg.prompts,
     )?;
     Ok((writer, authority + &metadata))
 }
@@ -159,8 +180,11 @@ fn setup_rejection_is_hidden_from_writer_and_preserves_hook_history() {
     merge_rejections(&mut records, &catalog(&s, 2), &[r], "audit", 2).unwrap();
     apply(&mut s, &records);
     assert_eq!(s.creative.hooks.len(), 1);
+    let drama_contracts: nekos::components::planning::drama::brief::DramaWriterContracts =
+        serde_json::from_str(include_str!("../prompts/planning/drama-writer-contracts.json"))
+            .unwrap();
     assert!(
-        serde_json::to_value(s.writer_projection(2))
+        serde_json::to_value(s.writer_projection(2, &drama_contracts))
             .unwrap()
             .get("optional_setups")
             .is_none()

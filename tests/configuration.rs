@@ -97,17 +97,17 @@ fn audit_ids_are_checked_at_both_configuration_boundaries() {
 }
 
 #[test]
-fn review_requires_v9_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
+fn review_requires_v10_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
     let source = include_str!("../review.toml");
-    for stale in [3, 4, 5, 6, 7, 8] {
+    for stale in [3, 4, 5, 6, 7, 8, 9] {
         let error = ReviewConfigFile::parse(&source.replacen(
-            "version = 9",
+            "version = 10",
             &format!("version = {stale}"),
             1,
         ))
         .err()
         .unwrap();
-        assert!(error.to_string().contains("only v9 is supported"));
+        assert!(error.to_string().contains("only v10 is supported"));
     }
     // v4 split every function into instructions and a separate question file.
     for table in ["verification", "revision_continuity", "repetition"] {
@@ -561,7 +561,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
     let source = include_str!("../planning.toml").replace("\r\n", "\n");
-    let obsolete_version = source.replacen("version = 15", "version = 14", 1);
+    let obsolete_version = source.replacen("version = 16", "version = 15", 1);
     assert_ne!(obsolete_version, source);
     assert!(
         crate::common::config_with_source(
@@ -895,10 +895,10 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
     let runtime_fixture = RuntimeFixture::new();
     use nekos::components::writing::config::file::WritingConfigFile;
     let writing_source = include_str!("../writing.toml");
-    for stale in [1, 2, 3] {
+    for stale in [1, 2, 3, 4] {
         assert!(
             WritingConfigFile::parse(&writing_source.replacen(
-                "version = 4",
+                "version = 5",
                 &format!("version = {stale}"),
                 1,
             ))
@@ -941,11 +941,30 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
     )
     .unwrap();
     std::fs::write(directory.path().join("reminder.txt"), "draft reminder").unwrap();
+    std::fs::write(
+        directory.path().join("world-boundary.md"),
+        include_str!("../prompts/writing/world-boundary.md"),
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("draft-task.md"),
+        include_str!("../prompts/writing/draft-task.md"),
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("revision-prompts.json"),
+        include_str!("../prompts/writing/revision-prompts.json"),
+    )
+    .unwrap();
     let mut writing: toml::Value = toml::from_str(writing_source).unwrap();
     writing["draft"]["instructions_files"] = toml::Value::Array(vec!["draft.txt".into()]);
     writing["revision"]["instructions_files"] = toml::Value::Array(vec!["revision.txt".into()]);
     writing["draft"]["turn_reminder_file"] = "reminder.txt".into();
     writing["revision"]["turn_reminder_file"] = "none".into();
+    writing["draft"]["world_boundary_file"] = "world-boundary.md".into();
+    writing["draft"]["draft_task_file"] = "draft-task.md".into();
+    writing["revision"]["world_boundary_file"] = "world-boundary.md".into();
+    writing["revision"]["revision_prompts_file"] = "revision-prompts.json".into();
     let path = directory.path().join("writing.toml");
     std::fs::write(&path, toml::to_string(&writing).unwrap()).unwrap();
     let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
@@ -1634,6 +1653,9 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
                 writer_model: "writer".into(),
                 history: nekos::components::context::HistoryPolicy::Full,
                 instructions: "classify".into(),
+                preservation_note: include_str!("../prompts/review/expression-preservation-note.md")
+                    .trim()
+                    .into(),
                 context: nekos::components::expression_tasks::config::ContextConfig {
                     scene: false,
                     recent_turns: 1,
@@ -1709,7 +1731,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .and_then(|file| file.resolve(Path::new("runtime.toml")))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 15", "version = 14", 1);
+    let obsolete_planning = planning_source.replacen("version = 16", "version = 15", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -1846,7 +1868,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .and_then(|file| file.resolve(Path::new("runtime.toml")))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 15", "version = 14", 1);
+    let obsolete_planning = planning_source.replacen("version = 16", "version = 15", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -1951,9 +1973,9 @@ fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs
         PlanningConfigFile::parse(source).and_then(|file| file.resolve_checked(Path::new(".")))
     };
     assert!(resolve(source).is_ok());
-    for version in [0, 7, 8, 9, 10, 11, 12, 13, 14] {
+    for version in [0, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
         assert!(
-            resolve(&source.replacen("version = 15", &format!("version = {version}"), 1)).is_err()
+            resolve(&source.replacen("version = 16", &format!("version = {version}"), 1)).is_err()
         );
     }
     for (from, to) in [

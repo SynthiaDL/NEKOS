@@ -382,20 +382,49 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
 fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     let (state, inputs, story, draft) = rich_fixture();
     let turn = 3;
+    let planning_cfg = nekos::components::planning::config::file::PlanningConfigFile::load(
+        std::path::Path::new("planning.toml"),
+    )
+    .unwrap()
+    .resolve_checked(std::path::Path::new("."))
+    .unwrap()
+    .unwrap();
+    let writer_contracts = planning_cfg.writer_contracts();
+    let writer_cfg = nekos::components::writing::config::file::WritingConfigFile::load(
+        std::path::Path::new("writing.toml"),
+    )
+    .unwrap()
+    .draft(std::path::Path::new("."))
+    .unwrap();
+    let review_cfg = nekos::components::review::config::file::load_review_config(
+        std::path::Path::new("review.toml"),
+    )
+    .unwrap();
     let drama = state.drama.as_ref().unwrap();
     let proposals = catalog(drama, turn);
-    let metadata = proposal_feedback_input(&review_feedback_view(
-        &proposals,
-        &drama.creative.proposal_rejections,
-        Some(&state),
-        turn,
-    ));
+    let metadata = proposal_feedback_input(
+        &review_feedback_view(
+            &proposals,
+            &drama.creative.proposal_rejections,
+            Some(&state),
+            turn,
+        ),
+        &review_cfg.prompts,
+    );
 
-    let writer = render_writer_world_input(inputs.writing_view(Some(&state), turn)).unwrap();
+    let writer = render_writer_world_input(
+        inputs
+            .writing_view(Some(&state), turn, &writer_contracts)
+            .unwrap(),
+        &writer_cfg.world_boundary,
+    )
+    .unwrap();
 
     let review_view = state.review_view(turn, &inputs.background().visible);
-    let review_world = render_review_world_input(Some(&review_view)).unwrap() + &metadata;
-    let continuity_timing = render_continuity_timing_input(inputs.timing());
+    let review_world =
+        render_review_world_input(Some(&review_view), &review_cfg.prompts).unwrap() + &metadata;
+    let continuity_timing =
+        render_continuity_timing_input(inputs.timing(), &review_cfg.prompts);
 
     let audit_continuity = audit_request(
         &AuditConfig {
@@ -712,6 +741,9 @@ fn expression_tasks_source_fingerprint_is_compaction_invariant_and_isolates_scen
             writer_model: "gemini-4-neon-low".into(),
             history,
             instructions: "expression rules".into(),
+            preservation_note: include_str!("../prompts/review/expression-preservation-note.md")
+                .trim()
+                .into(),
             context: ContextConfig {
                 scene,
                 recent_turns: 2,

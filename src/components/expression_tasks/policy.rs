@@ -185,10 +185,11 @@ pub fn decide(
                 } else {
                     let _ = write!(
                         out.preservation,
-                        "\n[{} / {}] 返修其他问题时，{} 不新增以下表达：{}\n",
+                        "\n[{} / {}] {}（{}）：{}\n",
                         task.id,
                         r.id,
                         actor,
+                        task.preservation_note.trim(),
                         crate::components::prompt::render_player_character(&r.definition, player)
                     );
                 }

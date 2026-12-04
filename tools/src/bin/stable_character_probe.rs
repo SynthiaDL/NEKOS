@@ -96,7 +96,8 @@ async fn main() -> nekos::Result<()> {
         );
         let state =
             nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
-        let worlds = nekos_tools::world_inputs(&context, &state, None)?;
+        let world_prompts = nekos_tools::WorldInputPrompts::from_runtime(&runtime);
+        let worlds = nekos_tools::world_inputs(&context, &state, None, &world_prompts)?;
         let current_input = fixture.current_input;
         let draft = fixture.draft.check(&context.session.player_character)?;
 

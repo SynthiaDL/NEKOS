@@ -1,5 +1,5 @@
 //! Provider-independent audit and verification wire contracts.
-/// Common audit response; provider strictness is enforced on its schema.
+// Common audit response; provider strictness is enforced on its schema.
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct AuditWire {
     #[serde(default)]
@@ -7,7 +7,7 @@ pub(crate) struct AuditWire {
     pub requires_revision: bool,
     pub review: String,
 }
-/// Continuity audits must provide the narrative's elapsed time as a non-null integer.
+// Continuity audits must provide the narrative's elapsed time as a non-null integer.
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct ContinuityAuditWire {
     #[serde(default)]

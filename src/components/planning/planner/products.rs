@@ -1,5 +1,5 @@
 //! Post-planning world products, review feedback boundary and commit encoding.
-use crate::components::planning::output::{ReviewView, WorldInputs, WritingView};
+use crate::components::planning::output::{ReviewView, WorldInputs, WriterContracts, WritingView};
 use crate::components::planning::state::PlanningState;
 
 /// Tentative planning product with a private world representation.
@@ -14,6 +14,7 @@ use crate::components::planning::state::PlanningState;
 pub struct PlannedWorld {
     snapshot: PlanningState,
     inputs: WorldInputs,
+    writer_contracts: WriterContracts,
 }
 
 impl PlannedWorld {
@@ -21,8 +22,16 @@ impl PlannedWorld {
         &self.snapshot
     }
 
-    pub(super) fn new(snapshot: PlanningState, inputs: WorldInputs) -> Self {
-        Self { snapshot, inputs }
+    pub(super) fn new(
+        snapshot: PlanningState,
+        inputs: WorldInputs,
+        writer_contracts: WriterContracts,
+    ) -> Self {
+        Self {
+            snapshot,
+            inputs,
+            writer_contracts,
+        }
     }
 
     pub(in crate::components) fn into_commit(self) -> PlanningCommit {
@@ -114,10 +123,14 @@ impl PlanReview {
         self.plan.as_ref().map(|p| &p.inputs)
     }
 
-    pub fn writing_view(&self) -> Option<WritingView<'_>> {
+    pub fn writing_view(&self) -> crate::Result<Option<WritingView<'_>>> {
         self.plan
             .as_ref()
-            .map(|p| p.inputs.writing_view(Some(&p.snapshot), self.turn))
+            .map(|p| {
+                p.inputs
+                    .writing_view(Some(&p.snapshot), self.turn, &p.writer_contracts)
+            })
+            .transpose()
     }
 
     pub fn repetition_view(&self) -> Option<crate::components::planning::RepetitionView<'_>> {
@@ -220,6 +233,14 @@ mod tests {
                 offscreen_exits: vec![],
             })
             .with_timing(NOW, at),
+            WriterContracts {
+                drama: Some(
+                    crate::components::planning::drama::brief::test_drama_writer_contracts(),
+                ),
+                environment: None,
+                wish: None,
+                relationship: None,
+            },
         )
     }
 
@@ -269,7 +290,7 @@ mod tests {
         review.refresh();
         review.refresh();
         for view in [
-            serde_json::to_string(&review.writing_view()).unwrap(),
+            serde_json::to_string(&review.writing_view().unwrap()).unwrap(),
             serde_json::to_string(&review.review_view()).unwrap(),
         ] {
             assert!(!view.contains("rejected opening"));

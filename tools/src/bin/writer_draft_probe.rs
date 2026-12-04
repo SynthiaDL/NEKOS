@@ -123,8 +123,17 @@ async fn main() -> nekos::Result<()> {
             &context.transcript,
             responses.clone(),
         );
-        let worlds =
-            nekos_tools::world_inputs(&context, &snapshot, Some(&fixture.background))?;
+        let world_prompts = nekos_tools::WorldInputPrompts::with_overrides(
+            &runtime,
+            &writer_prompt.world_boundary,
+            &runtime.review().prompts,
+        );
+        let worlds = nekos_tools::world_inputs(
+            &context,
+            &snapshot,
+            Some(&fixture.background),
+            &world_prompts,
+        )?;
         let mut world = worlds.writer.clone();
         if let Ok(extra) =
             std::fs::read_to_string(dir.join(format!("variant-{variant}-{name}.append.txt")))
@@ -138,14 +147,19 @@ async fn main() -> nekos::Result<()> {
         let mut writer_prompt = writer_prompt.clone().into_unchecked();
         writer_prompt.turn_reminder.clone_from(&turn_reminder);
         let writer_prompt = writer_prompt.check()?;
-        let input = nekos::components::writing::requests::writer_draft_input(
-            &context,
-            &fixture.current_input,
-            &world,
-            worlds.writer_timing(),
-            &writer_prompt,
-        );
-        std::fs::write(dir.join(format!("input-{variant}-{name}.txt")), &input)?;
+        let input = if revise.is_none() {
+            let input = nekos::components::writing::requests::writer_draft_input(
+                &context,
+                &fixture.current_input,
+                &world,
+                worlds.writer_timing(),
+                &writer_prompt,
+            )?;
+            std::fs::write(dir.join(format!("input-{variant}-{name}.txt")), &input)?;
+            Some(input)
+        } else {
+            None
+        };
         std::fs::write(
             dir.join(format!("instructions-{variant}.txt")),
             &instructions,
@@ -192,7 +206,7 @@ async fn main() -> nekos::Result<()> {
                     &world,
                     worlds.writer_timing(),
                     &writer_prompt,
-                );
+                )?;
                 (history, revision)
             } else {
                 // Per-run extra input: `variant-<v>-<fixture>-<run>.append.txt` goes before the turn
@@ -207,11 +221,17 @@ async fn main() -> nekos::Result<()> {
                             &run_world,
                             worlds.writer_timing(),
                             &writer_prompt,
-                        );
+                        )?;
                         (history.clone(), run_input)
                     }
                     Err(_) if dir.join(format!("variant-{variant}.per-run")).exists() => continue,
-                    Err(_) => (history.clone(), input.clone()),
+                    Err(_) => (
+                        history.clone(),
+                        input
+                            .as_ref()
+                            .expect("draft mode always renders base input")
+                            .clone(),
+                    ),
                 }
             };
             let attempt = format!("draft-{variant}-{name}-{run}");

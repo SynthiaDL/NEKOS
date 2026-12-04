@@ -51,7 +51,7 @@ pub(crate) struct Written {
     pub(crate) response: ModelContent,
 }
 impl<W: StructuredClient> Writing<'_, W> {
-    pub(crate) fn prepare(&self, input: &WritingInput<'_>) -> WritingSession {
+    pub(crate) fn prepare(&self, input: &WritingInput<'_>) -> Result<WritingSession> {
         let scope = &input.turn;
         let history = self.history.to_vec();
         let text = self::requests::writer_draft_input(
@@ -60,14 +60,14 @@ impl<W: StructuredClient> Writing<'_, W> {
             input.world_input,
             input.timing,
             self.config,
-        );
-        WritingSession {
+        )?;
+        Ok(WritingSession {
             history_model: self.client.model_name().to_owned(),
             history_backend: self.client.backend_name(),
             history,
             draft_input: text,
             last_world_input: input.world_input.to_owned(),
-        }
+        })
     }
     pub(crate) async fn draft(
         &self,
@@ -172,7 +172,7 @@ impl<W: StructuredClient> Writing<'_, W> {
                 revision.repair,
                 updated_world,
                 self.config,
-            )
+            )?
         } else {
             session.last_world_input = writing_input.world_input.to_owned();
             self::requests::writer_revision_turn_input(
@@ -183,7 +183,7 @@ impl<W: StructuredClient> Writing<'_, W> {
                 writing_input.world_input,
                 writing_input.timing,
                 self.config,
-            )
+            )?
         };
         let history = &mut session.history;
         let output = client::write_context(
@@ -329,7 +329,9 @@ mod tests {
     #[test]
     fn writer_logical_context_groups_committed_and_revision_pairs_with_compaction() {
         use crate::components::context::{HistoryPolicy, StoryContext, TranscriptTurn};
-        use crate::components::writing::config::{WritingConfig, WritingConfigData};
+        use crate::components::writing::config::{
+            WritingConfig, WritingConfigData, WritingStagePrompts,
+        };
         use nekos_contracts::persistence::{ArchivedTurn, Session};
         use nekos_inference::CompactionPolicy;
 
@@ -381,6 +383,10 @@ mod tests {
             thinking_enabled: true,
             retain_attempt_thought_signatures: true,
             turn_reminder: None,
+            world_boundary: "boundary".into(),
+            stage_prompts: WritingStagePrompts::Draft {
+                task: "draft task".into(),
+            },
         })
         .check()
         .unwrap();

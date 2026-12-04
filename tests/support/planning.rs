@@ -171,7 +171,13 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
             background: nekos::components::planning::config::BackgroundContextConfig {
                 history: HistoryPolicy::Full,
                 prefix_scope: PrefixScope::Private,
+                contract: include_str!("../../prompts/planning/background-contract.md")
+                    .trim()
+                    .into(),
             },
+            protocol_correction: include_str!("../../prompts/planning/protocol-correction.md")
+                .trim()
+                .into(),
             histories: nekos::components::planning::config::PlannerHistoryConfig {
                 persona: compact(55_000, 8),
                 relationships: compact(60_000, 8),
@@ -192,6 +198,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 missed_probability_step: 0.02,
                 groups: vec![],
                 candidates: vec![],
+                writer_contract: String::new(),
             },
             instructions: [
                 PlanningTask::Background,

@@ -19,6 +19,7 @@ struct DramaConfigData {
     minutes_per_pressure: f64,
     probability_divisor: f64,
     cast_size_weights: CastSizeWeights,
+    writer_contracts: super::brief::DramaWriterContracts,
 }
 
 /// Configuration transitions from editable input to an immutable roster-bound value.
@@ -108,6 +109,9 @@ impl<State> DramaConfig<State> {
     pub fn cast_size_weights(&self) -> &CastSizeWeights {
         &self.config.cast_size_weights
     }
+    pub fn writer_contracts(&self) -> &super::brief::DramaWriterContracts {
+        &self.config.writer_contracts
+    }
 }
 impl DramaConfig<ConfigChecked> {
     /// Discard the roster-bound proof before editing configuration.
@@ -146,6 +150,7 @@ impl DramaConfig {
         minutes_per_pressure: f64,
         probability_divisor: f64,
         cast_size_weights: CastSizeWeights,
+        writer_contracts: super::brief::DramaWriterContracts,
     ) -> Self {
         DramaConfigData {
             characterizations,
@@ -158,6 +163,7 @@ impl DramaConfig {
             minutes_per_pressure,
             probability_divisor,
             cast_size_weights,
+            writer_contracts,
         }
         .into()
     }
@@ -201,6 +207,9 @@ impl DramaConfig {
     pub fn cast_size_weights_mut(&mut self) -> &mut CastSizeWeights {
         &mut self.config.cast_size_weights
     }
+    pub fn writer_contracts_mut(&mut self) -> &mut super::brief::DramaWriterContracts {
+        &mut self.config.writer_contracts
+    }
 
     pub fn check(self, characters: &[String]) -> Result<DramaConfig<ConfigChecked>> {
         if !crate::components::has_unique_trimmed_names(characters) {
@@ -235,6 +244,9 @@ impl DramaConfig {
 }
 impl DramaConfigData {
     fn validate(&self, characters: &[String]) -> Result<()> {
+        if self.enabled {
+            self.writer_contracts.validate()?;
+        }
         self.characterizations.validate(&self.facets, characters)?;
         self.event_designer.facet_comedy.validate()?;
         self.event_designer.reactive_comedy.validate()?;

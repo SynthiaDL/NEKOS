@@ -25,6 +25,7 @@ pub struct RepetitionConfig {
     pub actors: Vec<String>,
     pub history: HistoryPolicy,
     pub instructions: String,
+    pub finding_intro: String,
     pub revision_guidance: String,
     pub recent_window: usize,
     pub focus_window: usize,
@@ -41,6 +42,11 @@ impl RepetitionConfig {
             if self.instructions.trim().is_empty() {
                 return Err(crate::config::Error::InvalidConfiguration(
                     "repetition requires independent instructions".into(),
+                ));
+            }
+            if self.finding_intro.trim().is_empty() {
+                return Err(crate::config::Error::InvalidConfiguration(
+                    "repetition requires nonempty finding_intro".into(),
                 ));
             }
             if self.revision_guidance.trim().is_empty() {
@@ -263,7 +269,7 @@ pub struct Feedback {
     pub preserve: Vec<String>,
     pub editable_scope: EditableScope,
 }
-/// Each evidence group belongs to its own configured window, even in merged feedback.
+// Each evidence group belongs to its own configured window, even in merged feedback.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Evidence {
@@ -288,10 +294,12 @@ impl RepetitionAssessment {
     pub fn requires_revision(&self) -> bool {
         !self.result.feedback.is_empty()
     }
-    pub(crate) fn finding(&self, revision_guidance: &str) -> super::requirements::Finding {
-        let mut review = String::from(
-            "只调整以下当前未提交片段，保留有效方向、已提交事实、玩家未回应请求、必要承接及首次选择后果。若去重必须取消有效方向，保留方向。允许省略重复片段并处理依赖它的回应，不设计替代事件，不重抽规划。\n",
-        );
+    pub(crate) fn finding(
+        &self,
+        finding_intro: &str,
+        revision_guidance: &str,
+    ) -> super::requirements::Finding {
+        let mut review = format!("{}\n", finding_intro.trim());
         for feedback in &self.result.feedback {
             let _ = write!(
                 review,
@@ -460,6 +468,9 @@ mod tests {
                 retain_turns: 16,
             },
             instructions: "for {{PLAYER_CHARACTER}}".into(),
+            finding_intro: include_str!("../../../prompts/review/repetition-finding-intro.md")
+                .trim()
+                .into(),
             revision_guidance: "## 重复修正的局部授权\n局部授权说明".into(),
             recent_window: 8,
             focus_window: 4,
@@ -840,8 +851,10 @@ mod tests {
     }
     #[test]
     fn feedback_authorizes_adjustment_without_enforcing_aesthetic_goal_in_verification() {
+        let cfg = config();
+        let prompts = super::super::config::file::tracked_prompts();
         let assessment = request(&context()).accept(result()).unwrap();
-        let finding = assessment.finding("## 重复修正的局部授权\n局部授权细则");
+        let finding = assessment.finding(&cfg.finding_intro, "## 重复修正的局部授权\n局部授权细则");
         assert_eq!(
             finding.scope,
             super::super::requirements::RequirementScope::AuthorizedAdjustment
@@ -849,13 +862,13 @@ mod tests {
         let requirements =
             super::super::requirements::RepairRequirements::new(vec![finding], vec![], &[])
                 .unwrap();
-        let verification = requirements.verification();
+        let verification = requirements.verification(&prompts);
         let (required, authorized) = verification.split_once("## 已授权的软调整").unwrap();
         assert!(!required.contains("extra comment"));
         assert!(authorized.contains("extra comment"));
         assert!(authorized.contains("软约束残留不判失败"));
         assert!(!verification.contains("## 重复修正的局部授权"));
-        let repair = requirements.repair();
+        let repair = requirements.repair(&prompts);
         assert!(repair.contains("若去重必须取消有效方向，保留方向"));
         assert!(repair.contains("## 重复修正的局部授权"));
         assert!(repair.contains("局部授权细则"));
@@ -863,7 +876,12 @@ mod tests {
         let clear = request(&context())
             .accept(RepetitionResult { feedback: vec![] })
             .unwrap();
-        assert!(clear.finding("## 重复修正的局部授权").repair_guidance.is_none());
+        assert!(
+            clear
+                .finding(&cfg.finding_intro, "## 重复修正的局部授权")
+                .repair_guidance
+                .is_none()
+        );
     }
     #[test]
     fn runtime_player_character_is_excluded_from_repetition_actors() {

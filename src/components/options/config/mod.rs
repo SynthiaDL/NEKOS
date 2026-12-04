@@ -66,10 +66,17 @@ impl OptionsConfig {
                 "options.protocol_repair_attempts must be in 0..=3".into(),
             ));
         }
-        if self.data.enabled && self.data.instructions.trim().is_empty() {
-            return Err(Error::InvalidConfiguration(
-                "options instructions must not be empty".into(),
-            ));
+        if self.data.enabled {
+            if self.data.instructions.trim().is_empty() {
+                return Err(Error::InvalidConfiguration(
+                    "options instructions must not be empty".into(),
+                ));
+            }
+            if !self.data.instructions.contains("{{OPTION_COUNT}}") {
+                return Err(Error::InvalidConfiguration(
+                    "options instructions must contain {{OPTION_COUNT}} placeholder".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -272,5 +279,22 @@ mod tests {
                 .resolve(std::path::Path::new("."))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn enabled_options_requires_option_count_placeholder_while_disabled_skips_it() {
+        let mut missing_placeholder = valid_config();
+        missing_placeholder.instructions = "扮演 {{PLAYER_CHARACTER}} 的参谋。".into();
+        let err = missing_placeholder.check().err().unwrap();
+        assert!(
+            err.to_string()
+                .contains("options instructions must contain {{OPTION_COUNT}} placeholder")
+        );
+
+        let mut disabled_without_placeholder = valid_config();
+        disabled_without_placeholder.enabled = false;
+        disabled_without_placeholder.instructions = "扮演 {{PLAYER_CHARACTER}} 的参谋。".into();
+        let checked = disabled_without_placeholder.check().unwrap();
+        assert!(!checked.enabled);
     }
 }

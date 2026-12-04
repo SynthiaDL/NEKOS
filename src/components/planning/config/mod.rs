@@ -15,6 +15,7 @@ pub type PlanningInstructions = BTreeMap<PlanningTask, String>;
 pub struct BackgroundContextConfig {
     pub history: HistoryPolicy,
     pub prefix_scope: PrefixScope,
+    pub contract: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,7 @@ pub struct PlannerHistoryConfig {
 pub struct PlanningConfigData {
     pub instructions: PlanningInstructions,
     pub characters: Vec<String>,
+    pub protocol_correction: String,
     pub background: BackgroundContextConfig,
     pub histories: PlannerHistoryConfig,
     pub persona_metric_window: usize,
@@ -130,6 +132,16 @@ impl PlanningConfig {
         if !crate::components::has_unique_trimmed_names(&self.data.characters) {
             return Err(crate::config::Error::InvalidConfiguration(
                 "planner.characters requires unique nonempty names".into(),
+            ));
+        }
+        if self.data.protocol_correction.trim().is_empty() {
+            return Err(crate::config::Error::InvalidConfiguration(
+                "planner.protocol_correction must not be empty".into(),
+            ));
+        }
+        if self.data.background.contract.trim().is_empty() {
+            return Err(crate::config::Error::InvalidConfiguration(
+                "planner.background.contract must not be empty".into(),
             ));
         }
         self.data
@@ -397,6 +409,29 @@ impl PlanningConfig<ConfigChecked> {
         self.data.characterizations_metric_window
     }
 
+    pub fn protocol_correction(&self) -> &str {
+        &self.data.protocol_correction
+    }
+
+    pub fn writer_contracts(&self) -> super::output::WriterContracts {
+        let drama_cfg = self.drama().filter(|d| *d.enabled());
+        super::output::WriterContracts {
+            drama: drama_cfg.map(|d| d.writer_contracts().clone()),
+            environment: drama_cfg
+                .map(|d| &d.event_designer().environment)
+                .filter(|env| env.enabled)
+                .map(|env| env.writer_contract.clone()),
+            wish: drama_cfg
+                .map(|d| &d.event_designer().wish)
+                .filter(|wish| wish.enabled)
+                .and_then(|wish| wish.writer_contracts.clone()),
+            relationship: self
+                .relationships()
+                .enabled
+                .then(|| self.relationships().writer_contract.clone()),
+        }
+    }
+
     /// Build the shared-prefix prewarm target for `background_update` when configured with a shared scope.
     pub(crate) fn background_base_prewarm_target(
         &self,
@@ -579,11 +614,19 @@ mod tests {
         let err = CheckedPlanningConfig::new(under_retained, drama.clone()).unwrap_err();
         assert!(err.to_string().contains("planner.characterizations.metric_window"));
 
-        let mut bad_policy = planning;
+        let mut bad_policy = planning.clone();
         bad_policy.histories.events = HistoryPolicy::Compact {
             compaction_limit: 512,
             retain_turns: 4,
         };
-        assert!(CheckedPlanningConfig::new(bad_policy, drama).is_err());
+        assert!(CheckedPlanningConfig::new(bad_policy, drama.clone()).is_err());
+
+        let mut bad_correction = planning.clone();
+        bad_correction.protocol_correction = "  ".into();
+        assert!(CheckedPlanningConfig::new(bad_correction, drama.clone()).is_err());
+
+        let mut bad_bg_contract = planning;
+        bad_bg_contract.background.contract = "  ".into();
+        assert!(CheckedPlanningConfig::new(bad_bg_contract, drama).is_err());
     }
 }

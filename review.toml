@@ -1,4 +1,5 @@
-version = 9
+version = 10
+prompts_file = "prompts/review/runtime-prompts.json"
 
 [verification]
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/shared-review-base.md"]
@@ -62,6 +63,7 @@ enabled = true
 actors = ["巧克力", "香草", "红豆", "椰子", "枫", "桂", "水无月时雨", "草莓"]
 history = { compaction_limit = 50000, retain_turns = 16 }
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/repetition.md"]
+finding_intro_file = "prompts/review/repetition-finding-intro.md"
 revision_guidance_file = "prompts/review/repetition-revision-guidance.md"
 recent_window = 8
 focus_window = 4
@@ -73,6 +75,7 @@ enabled = false
 writer_model = "gemini-4-neon-low"
 history = { compaction_limit = 40000, retain_turns = 5 }
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/expression-task.md"]
+preservation_note_file = "prompts/review/expression-preservation-note.md"
 ruleset_file = "prompts/review/argon-expression-rules.json"
 [expression_tasks.context]
 scene = false

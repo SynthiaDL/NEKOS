@@ -937,6 +937,9 @@ impl WorldPlanningSession<'_> {
             .ok_or_else(|| invalid("planner has not finished"))?;
         let inputs = WorldInputs::from_background(output.background)
             .with_timing(&self.context.current_time, start);
-        Ok((self.context, PlannedWorld::new(self.state, inputs)))
+        Ok((
+            self.context,
+            PlannedWorld::new(self.state, inputs, self.writer_contracts),
+        ))
     }
 }

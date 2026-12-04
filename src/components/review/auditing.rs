@@ -1,7 +1,9 @@
 //! Typed audit evidence and aggregation of independent capability decisions.
 use super::{
     client::{AuditTask, ReviewOutput},
-    config::{AuditConfig, CheckedReviewConfig, SingleReviewConfig, VerificationConfig},
+    config::{
+        AuditConfig, CheckedReviewConfig, ReviewPrompts, SingleReviewConfig, VerificationConfig,
+    },
     feedback::ReviewWorldContext,
     inputs::{review_context_input, verification_input},
     protocol::{FeedbackChecked, ReviewResult, checked_audit, checked_verification},
@@ -130,6 +132,7 @@ pub(crate) struct RevisionCheckInput<'a> {
 pub(crate) async fn verify<R: StructuredClient>(
     client: &R,
     config: &VerificationConfig,
+    prompts: &ReviewPrompts,
     turn: &TurnContext<'_>,
     world_context: &ReviewWorldContext,
     check: &RevisionCheckInput<'_>,
@@ -142,7 +145,7 @@ pub(crate) async fn verify<R: StructuredClient>(
         &world_context.review_world_input,
     );
     let mut verification_tail = verification_input(
-        &check.state.verification(),
+        &check.state.verification(prompts),
         check.original,
         check.state.candidate(check.original),
         check.candidate,
@@ -182,6 +185,7 @@ pub(crate) async fn verify<R: StructuredClient>(
 pub(crate) fn decide_capabilities(
     expression_tasks: Vec<crate::components::expression_tasks::policy::Decision>,
     repetition: Option<super::repetition::RepetitionAssessment>,
+    repetition_finding_intro: &str,
     repetition_revision_guidance: &str,
 ) -> LocalDecisions {
     let mut findings = Vec::new();
@@ -198,7 +202,7 @@ pub(crate) fn decide_capabilities(
     }
     let repetition_present = repetition.is_some();
     if let Some(repetition) = repetition {
-        findings.push(repetition.finding(repetition_revision_guidance));
+        findings.push(repetition.finding(repetition_finding_intro, repetition_revision_guidance));
     }
     LocalDecisions {
         repetition_present,

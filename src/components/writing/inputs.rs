@@ -1,6 +1,6 @@
 //! Writer draft and revision input rendering.
 use crate::components::context::StoryContext;
-use crate::components::writing::CheckedTurnDraft;
+use crate::components::writing::{CheckedTurnDraft, config::RevisionPrompts};
 use std::fmt::Write as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,17 +24,22 @@ pub fn render_current_time(context: &StoryContext, timing: Option<TurnTiming<'_>
     }
 }
 
-pub fn render_writer_turn_input(context: &StoryContext, user_input: &str) -> String {
-    render_writer_turn_input_with_timing(context, user_input, None)
+pub fn render_writer_turn_input(
+    context: &StoryContext,
+    user_input: &str,
+    draft_task: &str,
+) -> String {
+    render_writer_turn_input_with_timing(context, user_input, None, draft_task)
 }
 
 pub fn render_writer_turn_input_with_timing(
     context: &StoryContext,
     user_input: &str,
     timing: Option<TurnTiming<'_>>,
+    draft_task: &str,
 ) -> String {
     format!(
-        "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## 任务\n\n依系统指令生成下一互动拍。",
+        "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## 任务\n\n{draft_task}",
         render_current_time(context, timing),
         user_input
     )
@@ -52,25 +57,29 @@ pub fn render_writer_revision_context(
     )
 }
 
-const REVISION_RULES: &str = "解决修复说明指出的问题，并允许为自然整合修复而改写相邻句段、调整句序或段落结构。不得无关地新增、删除或实质改变原稿中的事实与动作、人物意图和判断、态度与情绪强度、关系指向、笑点、个性化表现及必要结果；但不要求逐句或逐字复原，语义与人物功能等价的换词、概括、重组和衔接调整不算改坏。为彻底消除被指出的同一问题模式，可以删除、合并或重写直接相关的完整句段。修复说明仅作纠错约束，不得直接照抄其中的审查术语、公文措辞或后台汇报句式，也不得让人物生硬播报“事实说明”式的机械圆场台词；若修复说明提及离屏后台去向或门后未见活动作为纠错依据，严禁将当前现场无法感知的离屏信息写进前台旁白或台词，改为用前台可见动作自然衔接或直接删去冲突句。返回连贯自然的完整修订结果。";
-
 pub fn append_writer_revision_section(
     output: &mut String,
     draft: &CheckedTurnDraft,
     instructions: &str,
+    prompts: &RevisionPrompts,
 ) {
     let _ = write!(
         output,
-        "\n\n## 返修模式\n\n下面是待修订稿和必须执行的修复说明。执行范围受控的返修：{REVISION_RULES}\n\n### 待修订稿\n\n<draft>\n{}\n</draft>\n\n### 修复说明\n\n{instructions}",
-        draft.narrative,
+        "\n\n## 返修模式\n\n{}{}\n\n### 待修订稿\n\n<draft>\n{}\n</draft>\n\n### 修复说明\n\n{instructions}",
+        prompts.section_intro, prompts.rules, draft.narrative,
     );
 }
 
-pub fn append_writer_revision_continuation(output: &mut String, instructions: &str) {
+pub fn append_writer_revision_continuation(
+    output: &mut String,
+    instructions: &str,
+    prompts: &RevisionPrompts,
+) {
     let prefix = if output.is_empty() { "" } else { "\n\n" };
     let _ = write!(
         output,
-        "{prefix}## 返修模式\n\n针对你上一轮刚输出的待修订稿，按下方修复说明执行范围受控的返修：{REVISION_RULES}\n\n### 修复说明\n\n{instructions}"
+        "{prefix}## 返修模式\n\n{}{}\n\n### 修复说明\n\n{instructions}",
+        prompts.continuation_intro, prompts.rules,
     );
 }
 
@@ -79,24 +88,25 @@ pub fn writer_revision_input(
     user_input: &str,
     draft: &CheckedTurnDraft,
     instructions: &str,
+    prompts: &RevisionPrompts,
 ) -> String {
     let mut output = render_writer_revision_context(context, user_input, None);
-    append_writer_revision_section(&mut output, draft, instructions);
+    append_writer_revision_section(&mut output, draft, instructions, prompts);
     output
 }
 
 /// Project world facts and directions into the Writer's visible input contract.
-pub fn render_world_input(world: crate::components::planning::WritingView<'_>) -> crate::Result<String> {
+pub fn render_world_input(
+    world: crate::components::planning::WritingView<'_>,
+    boundary: &str,
+) -> crate::Result<String> {
     #[derive(serde::Serialize)]
-    struct WriterView<'a> {
+    struct WriterView<'a, 'b> {
         #[serde(flatten)]
         world: crate::components::planning::WritingView<'a>,
-        boundary: &'static str,
+        boundary: &'b str,
     }
-    let value = WriterView {
-        world,
-        boundary: "未选人物仍可参与。后台变化已发生，仅可感知部分能进入正文；不重新表演离屏经过。先承接玩家，不代替玩家决定。不捏造未确立事实，冲突时事实与玩家边界优先。没有背景更新不表示人物冻结。创作方向结束不取消事实与承诺。",
-    };
+    let value = WriterView { world, boundary };
     Ok(format!(
         "\n\n## 后台已发生的可感知变化与本轮创作取向\n{}",
         serde_json::to_string(&value)?
@@ -138,6 +148,24 @@ mod tests {
 
     #[test]
     fn revision_contract_preserves_candidate_and_repair_without_clock_ownership() {
+        let parsed = crate::components::writing::config::file::WritingConfigFile::parse(
+            include_str!("../../../writing.toml"),
+        )
+        .unwrap();
+        let draft_config = parsed.draft(std::path::Path::new(".")).unwrap();
+        let revision_config = parsed.revision(std::path::Path::new(".")).unwrap();
+        let prompts = revision_config.revision_prompts().unwrap();
+
+        let draft_turn = render_writer_turn_input(
+            &context(),
+            "嘉祥：看看照片。",
+            draft_config.draft_task().unwrap(),
+        );
+        assert_eq!(
+            draft_turn,
+            "## 当前时间\n\n2026-09-03T12:01:00+09:00\n\n## 本轮用户输入\n\n嘉祥：看看照片。\n\n## 任务\n\n依系统指令生成下一互动拍。"
+        );
+
         let draft = crate::components::writing::TurnDraft::new(
             9,
             "时雨：\"合照\"很好看！\n香草轻轻点头。".into(),
@@ -149,8 +177,12 @@ mod tests {
             "嘉祥：看看照片。",
             &draft,
             "补足拿回手机的动作，保留合照笑点。",
+            prompts,
         );
         assert_eq!(request.matches("执行范围受控的返修").count(), 1);
+        assert!(request.contains(
+            "下面是待修订稿和必须执行的修复说明。执行范围受控的返修：解决修复说明指出的问题"
+        ));
         assert!(request.contains("态度与情绪强度、关系指向、笑点"));
         assert!(request.contains("严禁将当前现场无法感知的离屏信息写进前台旁白或台词"));
         assert!(request.contains("机械圆场台词"));
@@ -161,6 +193,13 @@ mod tests {
         assert!(request.contains("补足拿回手机的动作，保留合照笑点。"));
         assert!(!request.contains("elapsed_minutes"));
         assert!(!request.contains("依系统指令生成下一互动拍"));
+
+        let mut continuation = String::new();
+        append_writer_revision_continuation(&mut continuation, "保留合照笑点。", prompts);
+        assert!(continuation.starts_with(
+            "## 返修模式\n\n针对你上一轮刚输出的待修订稿，按下方修复说明执行范围受控的返修：解决修复说明指出的问题"
+        ));
+        assert!(continuation.ends_with("\n\n### 修复说明\n\n保留合照笑点。"));
 
         let same_time = render_current_time(
             &context(),

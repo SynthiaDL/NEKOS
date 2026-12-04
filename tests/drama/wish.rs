@@ -99,7 +99,7 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
     );
 
     // Obsolete planning version is rejected.
-    let obsolete_planning = planning_source.replacen("version = 15", "version = 14", 1);
+    let obsolete_planning = planning_source.replacen("version = 16", "version = 15", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -1057,7 +1057,21 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
         visible: vec![],
         offscreen_exits: vec![],
     });
-    let writing_json = serde_json::to_value(inputs.writing_view(Some(&world), 3)).unwrap();
+    let wish_contracts: nekos::components::planning::drama::events::WishWriterContracts =
+        serde_json::from_str(include_str!("../../prompts/planning/wish-writer-contracts.json"))
+            .unwrap();
+    let writer_contracts = nekos::components::planning::WriterContracts {
+        drama: None,
+        environment: None,
+        wish: Some(wish_contracts),
+        relationship: None,
+    };
+    let writing_json = serde_json::to_value(
+        inputs
+            .writing_view(Some(&world), 3, &writer_contracts)
+            .unwrap(),
+    )
+    .unwrap();
     let w_prop = &writing_json["wish_proposal"];
     assert_eq!(w_prop["owner"], "巧克力");
     assert_eq!(w_prop["preferred_partner"], "香草");

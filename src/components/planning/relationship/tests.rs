@@ -51,6 +51,7 @@ fn fixture() -> Config {
             },
         ],
         candidates,
+        writer_contract: "fixture relationship writer contract".into(),
     }
 }
 
@@ -329,6 +330,11 @@ fn disabled_config_neither_draws_nor_accumulates_and_enabled_validates_group_mem
         config.base_probability = base;
         assert!(config.validate(&config.candidates).is_err());
     }
+    let mut blank_contract = fixture();
+    blank_contract.writer_contract = "   ".into();
+    assert!(blank_contract.validate(&blank_contract.candidates).is_err());
+    blank_contract.enabled = false;
+    assert!(blank_contract.validate(&blank_contract.candidates).is_ok());
 }
 
 #[test]

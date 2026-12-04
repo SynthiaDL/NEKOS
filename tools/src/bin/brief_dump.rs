@@ -34,7 +34,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let directions = match world
             .drama
             .as_ref()
-            .and_then(|drama| drama.writer_projection(row.turn))
+            // `repetition_projection` carries the same `directions_by_actor` without needing
+            // externalized Writer contract strings.
+            .and_then(|drama| drama.repetition_projection(row.turn))
         {
             Some(projection) => {
                 let brief: Brief = serde_json::from_value(serde_json::to_value(projection)?)?;

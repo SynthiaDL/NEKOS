@@ -1,3 +1,4 @@
+use super::config::ReviewPrompts;
 use crate::Result;
 use crate::components::planning::proposals::ProposalCatalog;
 use crate::components::planning::proposals::RejectionRecord;
@@ -7,7 +8,11 @@ use crate::components::planning::proposals::RejectionsChecked;
 /// Owns tentative proposal changes and rendered world inputs throughout this attempt.
 pub(crate) struct ReviewWorldContext {
     plan: crate::components::planning::PlanReview,
+    draft_world_boundary: String,
+    revision_world_boundary: String,
+    review_prompts: ReviewPrompts,
     pub(crate) writer_world_input: String,
+    pub(crate) revision_world_input: String,
     pub(crate) review_world_input: String,
     pub(crate) continuity_timing_input: String,
     pub(crate) expression_world_input: String,
@@ -16,11 +21,18 @@ impl ReviewWorldContext {
     pub(crate) fn new(
         plan: Option<crate::components::planning::PlannedWorld>,
         turn: usize,
+        draft_world_boundary: String,
+        revision_world_boundary: String,
+        review_prompts: ReviewPrompts,
     ) -> Result<Self> {
         let plan = crate::components::planning::PlanReview::new(plan, turn);
         let mut world_context = Self {
             plan,
+            draft_world_boundary,
+            revision_world_boundary,
+            review_prompts,
             writer_world_input: String::new(),
+            revision_world_input: String::new(),
             review_world_input: String::new(),
             continuity_timing_input: String::new(),
             expression_world_input: String::new(),
@@ -59,9 +71,22 @@ impl ReviewWorldContext {
     }
     pub(crate) fn refresh(&mut self) -> Result<()> {
         self.plan.refresh();
-        let metadata = super::inputs::proposal_feedback_input(&self.plan.proposal_feedback_view());
-        self.writer_world_input = match self.plan.writing_view() {
-            Some(view) => crate::components::writing::inputs::render_world_input(view)?,
+        let metadata = super::inputs::proposal_feedback_input(
+            &self.plan.proposal_feedback_view(),
+            &self.review_prompts,
+        );
+        self.writer_world_input = match self.plan.writing_view()? {
+            Some(view) => crate::components::writing::inputs::render_world_input(
+                view,
+                &self.draft_world_boundary,
+            )?,
+            None => String::new(),
+        };
+        self.revision_world_input = match self.plan.writing_view()? {
+            Some(view) => crate::components::writing::inputs::render_world_input(
+                view,
+                &self.revision_world_boundary,
+            )?,
             None => String::new(),
         };
         let review_view = self.plan.review_view();
@@ -72,9 +97,11 @@ impl ReviewWorldContext {
             .unwrap_or_default();
         self.continuity_timing_input = super::inputs::render_continuity_timing_input(
             self.plan.inputs().and_then(|i| i.timing()),
+            &self.review_prompts,
         );
         self.review_world_input =
-            super::inputs::render_world_input(review_view.as_ref())? + &metadata;
+            super::inputs::render_world_input(review_view.as_ref(), &self.review_prompts)?
+                + &metadata;
         Ok(())
     }
     pub(crate) fn new_rejections(&self) -> &[RejectionRecord] {
@@ -93,10 +120,20 @@ impl ReviewWorldContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn context() -> ReviewWorldContext {
+        ReviewWorldContext::new(
+            None,
+            1,
+            "draft-boundary".into(),
+            "revision-boundary".into(),
+            super::super::config::file::tracked_prompts(),
+        )
+        .unwrap()
+    }
     #[test]
     fn checked_feedback_cannot_cross_catalogs_even_when_their_contents_match() {
-        let mut first = ReviewWorldContext::new(None, 1).unwrap();
-        let mut second = ReviewWorldContext::new(None, 1).unwrap();
+        let mut first = context();
+        let mut second = context();
         let checked = Rejections::new(vec![])
             .check(first.proposals(), false)
             .unwrap();
@@ -107,12 +144,17 @@ mod tests {
 
     #[test]
     fn empty_proposal_feedback_section_is_omitted_for_both_writer_and_review() {
-        let ctx = ReviewWorldContext::new(None, 1).unwrap();
+        let ctx = context();
         assert!(
             !ctx.writer_world_input
                 .contains("## 创作提案审查引用与否决反馈")
         );
         assert!(!ctx.writer_world_input.contains("proposal_catalog"));
+        assert!(
+            !ctx.revision_world_input
+                .contains("## 创作提案审查引用与否决反馈")
+        );
+        assert!(!ctx.revision_world_input.contains("proposal_catalog"));
         assert!(
             !ctx.review_world_input
                 .contains("## 创作提案审查引用与否决反馈")

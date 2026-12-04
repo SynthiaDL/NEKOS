@@ -66,20 +66,14 @@ fn render_options_instructions(
     player_character: &str,
     option_count: usize,
 ) -> String {
-    let rendered = render_player_character(template, player_character);
-    if rendered.contains("{{OPTION_COUNT}}") {
-        rendered.replace("{{OPTION_COUNT}}", &option_count.to_string())
-    } else {
-        let trimmed = rendered.trim_end_matches('\n');
-        format!("{trimmed}\n\n本任务固定生成 {option_count} 条候选选项。")
-    }
+    render_player_character(template, player_character)
+        .replace("{{OPTION_COUNT}}", &option_count.to_string())
 }
 
 #[derive(Serialize)]
 struct ProtocolCorrection<'a> {
     error: String,
     rejected_output: &'a Value,
-    instruction: &'static str,
 }
 
 fn parse_and_validate_options(
@@ -192,16 +186,14 @@ pub async fn generate_options(
                     return fail(error, stages);
                 }
                 let mut repair_payload = base_input_value.clone();
-                repair_payload["protocol_correction"] = match serde_json::to_value(
-                    ProtocolCorrection {
+                repair_payload["protocol_correction"] =
+                    match serde_json::to_value(ProtocolCorrection {
                         error: format!("{error:#}"),
                         rejected_output: &recorded_value,
-                        instruction: "Repair only the option count, format, uniqueness, single-line, or player-speaker boundary violation reported in `error`. Keep valid in-character content.",
-                    },
-                ) {
-                    Ok(value) => value,
-                    Err(ser_err) => return fail(ser_err.into(), stages),
-                };
+                    }) {
+                        Ok(value) => value,
+                        Err(ser_err) => return fail(ser_err.into(), stages),
+                    };
                 input_text = match serde_json::to_string(&repair_payload) {
                     Ok(text) => text,
                     Err(ser_err) => return fail(ser_err.into(), stages),
@@ -308,7 +300,7 @@ mod tests {
             },
             thinking_enabled,
             protocol_repair_attempts,
-            instructions: "扮演 {{PLAYER_CHARACTER}} 的参谋。".into(),
+            instructions: "扮演 {{PLAYER_CHARACTER}} 的参谋，生成 {{OPTION_COUNT}} 条选项。".into(),
         })
         .check()
         .unwrap()
@@ -403,10 +395,7 @@ mod tests {
         let reqs = recorded.lock().unwrap().clone();
         assert_eq!(reqs.len(), 1);
         let req = &reqs[0];
-        assert_eq!(
-            req.instructions,
-            "扮演 嘉祥 的参谋。\n\n本任务固定生成 3 条候选选项。"
-        );
+        assert_eq!(req.instructions, "扮演 嘉祥 的参谋，生成 3 条选项。");
         assert_eq!(req.options.thinking_enabled, Some(false));
         let lc = req.logical_context.as_ref().unwrap();
         assert_eq!(
@@ -481,6 +470,11 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("巧克力")
+        );
+        assert!(
+            repair_json["protocol_correction"]
+                .get("instruction")
+                .is_none()
         );
     }
 

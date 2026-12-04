@@ -13,6 +13,7 @@ pub struct Config {
     pub groups: Vec<Group>,
     /// Loaded from this function's explicitly selected candidate catalog.
     pub candidates: Vec<Candidate>,
+    pub writer_contract: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -40,6 +41,11 @@ impl Config {
         }
         if !self.enabled {
             return Ok(());
+        }
+        if self.writer_contract.trim().is_empty() {
+            return Err(configuration(
+                "writer_contract must not be empty when enabled",
+            ));
         }
         if self.groups.is_empty() {
             return Err(configuration("groups must not be empty when enabled"));

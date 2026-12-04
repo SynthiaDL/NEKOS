@@ -32,19 +32,20 @@ pub(crate) enum CallEvent {
 pub(crate) struct PlanningCallExecutor<'a, C: ?Sized> {
     pub(crate) client: &'a C,
     pub(crate) storage: &'a Storage,
+    pub(crate) protocol_correction: &'a str,
 }
 #[derive(Serialize)]
 struct ProtocolCorrection<'a> {
     error: String,
     rejected_output: &'a Value,
     #[serde(skip_serializing_if = "Option::is_none")]
-    instruction: Option<&'static str>,
+    instruction: Option<&'a str>,
 }
 fn corrected(
     request: &StructuredRequest,
     raw: &Value,
     error: &Error,
-    instruction: Option<&'static str>,
+    instruction: Option<&str>,
 ) -> Result<StructuredRequest> {
     let mut payload: Value = serde_json::from_str(&request.input.text())?;
     payload["protocol_correction"] = serde_json::to_value(ProtocolCorrection {
@@ -180,10 +181,9 @@ impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
                             request,
                             &recorded.value,
                             &error,
-                            Some(
-                                "Repair only this component. Nothing was committed. Preserve valid decisions.",
-                            ),
-                        ).map(Some)
+                            Some(self.protocol_correction),
+                        )
+                        .map(Some)
                     };
                     events.push(CallEvent::Validation {
                         label: format!("{}_validation_error", request.name),
@@ -296,6 +296,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
+            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
         };
         let mut task = task();
         let decodes = AtomicUsize::new(0);
@@ -324,6 +325,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
+            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
         };
         let task = task();
         let raw = call.start(&task).await.unwrap();
@@ -354,6 +356,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
+            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
         };
         let task = task();
         let mut first = vec![];
@@ -386,6 +389,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
+            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
         };
         let task = task();
         let raw = call.start(&task).await.unwrap();
@@ -412,6 +416,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
+            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
         };
         let task = task();
         let raw = call.start(&task).await.unwrap();
@@ -475,6 +480,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
+            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
         };
         let task = task();
         let mut events = vec![];
@@ -491,5 +497,73 @@ mod tests {
                 .is_none()
         );
         assert!(events.is_empty());
+    }
+
+    #[tokio::test]
+    async fn validation_repair_uses_configured_protocol_correction_instruction() {
+        struct RepairClient {
+            calls: AtomicUsize,
+            captured_inputs: std::sync::Mutex<Vec<String>>,
+        }
+        impl StructuredClient for RepairClient {
+            fn model_name(&self) -> &'static str {
+                "repair-model"
+            }
+            fn backend_name(&self) -> &'static str {
+                "fixture"
+            }
+            fn cache_identity(&self) -> Option<String> {
+                None
+            }
+            fn complete(
+                &self,
+                request: StructuredRequest,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = nekos_inference::Result<ModelOutput<Value>>>
+                        + Send
+                        + '_,
+                >,
+            > {
+                let attempt = self.calls.fetch_add(1, Ordering::Relaxed);
+                self.captured_inputs
+                    .lock()
+                    .unwrap()
+                    .push(request.input.text().into_owned());
+                let value = if attempt == 0 {
+                    serde_json::json!({"accepted": false})
+                } else {
+                    serde_json::json!({"accepted": true})
+                };
+                Box::pin(std::future::ready(Ok(ModelOutput {
+                    value,
+                    usage: Usage::ZERO,
+                    metrics: ModelMetrics::default(),
+                    input: None,
+                    context: (),
+                })))
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let storage = Storage::open(directory.path().join("db")).await.unwrap();
+        let client = RepairClient {
+            calls: AtomicUsize::new(0),
+            captured_inputs: std::sync::Mutex::new(Vec::new()),
+        };
+        let call = PlanningCallExecutor {
+            client: &client,
+            storage: &storage,
+            protocol_correction: "Custom externalized protocol correction.",
+        };
+        let task = task();
+        let mut events = vec![];
+        let _: Accepted = call.execute(&task, &mut events, accepted).await.unwrap();
+        let inputs = client.captured_inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 2);
+        let repair_payload: Value = serde_json::from_str(&inputs[1]).unwrap();
+        assert_eq!(
+            repair_payload["protocol_correction"]["instruction"],
+            "Custom externalized protocol correction."
+        );
     }
 }

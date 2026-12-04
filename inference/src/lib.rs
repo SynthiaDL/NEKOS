@@ -1347,7 +1347,7 @@ impl Runtime {
             }
             let count = reusable.map_or(0, |r| r.history_count);
             let delta = format!(
-                "{}\n\n请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要进行实质评审或展开分析。",
+                "{}\n\n请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要执行业务任务或展开分析。",
                 render_plain_prefix_messages(&messages[count..])
             );
             let record = BackendConversation {
@@ -2405,7 +2405,7 @@ impl Runtime {
         fingerprint: String,
         mut lease: ConversationLease,
     ) -> Result<bool> {
-        const HISTORY_PREWARM_ACK_PROMPT: &str = "请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要创作剧情或展开分析。";
+        const HISTORY_PREWARM_ACK_PROMPT: &str = "请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要执行业务任务或展开分析。";
         let CacheStrategy::SingleSessionOnly(transport) = self.backend.cache_strategy() else {
             return Ok(false);
         };

@@ -13,6 +13,9 @@ fn task() -> TaskConfig {
             retain_turns: 5,
         },
         instructions: "classify".into(),
+        preservation_note: include_str!("../../../prompts/review/expression-preservation-note.md")
+            .trim()
+            .into(),
         context: ContextConfig {
             scene: false,
             recent_turns: 1,
@@ -502,7 +505,10 @@ fn always_needs_no_history_and_preserves_gate_without_current_hit() {
     );
     assert!(d.gates[0].requires_revision);
     assert!(!d.gates[1].requires_revision);
-    assert!(d.preservation.contains("香草"));
+    assert!(
+        d.preservation
+            .contains("[arbitrary-task / arbitrary-rule] 香草（返修其他问题时不新增以下表达）：definition")
+    );
 }
 #[test]
 fn recognition_requires_exact_coverage_and_verbatim_actor_evidence() {
@@ -572,6 +578,13 @@ fn configuration_rejects_unknown_members_duplicate_rules_and_missing_modes() {
     let mut padded_speaker = t.clone();
     padded_speaker.ruleset.speakers.push(" 时雨 ".into());
     assert!(padded_speaker.check().is_err());
+    let mut blank_preservation = t.clone();
+    blank_preservation.preservation_note = "   ".into();
+    assert!(blank_preservation.check().is_err());
+    let mut disabled_blank_preservation = t.clone();
+    disabled_blank_preservation.enabled = false;
+    disabled_blank_preservation.preservation_note = String::new();
+    disabled_blank_preservation.check().unwrap();
     let mut padded_alias = t;
     padded_alias
         .ruleset

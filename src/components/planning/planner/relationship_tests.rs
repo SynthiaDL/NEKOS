@@ -61,6 +61,7 @@ fn config() -> CheckedPlanningConfig {
             weight: 1,
         })
         .collect(),
+        writer_contract: "fixture relationship writer contract".into(),
     };
     let compact = crate::components::context::HistoryPolicy::Compact {
         compaction_limit: 65000,
@@ -68,9 +69,11 @@ fn config() -> CheckedPlanningConfig {
     };
     let config = PlanningConfig::from_data(crate::components::planning::config::PlanningConfigData {
         characters: vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()],
+        protocol_correction: "fixture protocol correction".into(),
         background: crate::components::planning::config::BackgroundContextConfig {
             history: crate::components::context::HistoryPolicy::Full,
             prefix_scope: crate::components::context::PrefixScope::Private,
+            contract: "fixture background contract".into(),
         },
         instructions: PlanningTask::VARIANTS
             .iter()
@@ -505,6 +508,7 @@ fn ordinary_config() -> CheckedPlanningConfig {
             pair: 1,
             trio: 1,
         },
+        crate::components::planning::drama::brief::test_drama_writer_contracts(),
     );
     let drama = drama.check(&planning.characters).unwrap();
     CheckedPlanningConfig::new(planning, Some(drama)).unwrap()
@@ -914,6 +918,7 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             history,
             timeout_seconds: 180,
             instructions: "environment fixture".into(),
+            writer_contract: String::new(),
         },
         wish: crate::components::planning::drama::events::WishConfig {
             enabled: false,
@@ -931,6 +936,7 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             history,
             timeout_seconds: 180,
             instructions: "wish fixture".into(),
+            writer_contracts: None,
             partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig::Uniform {
                 include_player: true,
                 allow_solo: true,

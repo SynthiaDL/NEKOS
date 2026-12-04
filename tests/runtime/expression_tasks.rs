@@ -90,6 +90,9 @@ fn task(id: &str) -> TaskConfig {
             retain_turns: 5,
         },
         instructions: "classification".into(),
+        preservation_note: include_str!("../../prompts/review/expression-preservation-note.md")
+            .trim()
+            .into(),
         context: ContextConfig {
             scene: false,
             recent_turns: 1,

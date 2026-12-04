@@ -507,7 +507,30 @@ fn world_inputs_excludes_proposal_feedback_from_writer_while_preserving_review()
         through_time: Some("2026-10-20T12:00:00Z".into()),
         ..Default::default()
     };
-    let empty_worlds = nekos_tools::world_inputs(&context, &state, None).unwrap();
+    let planning = nekos::components::planning::config::file::PlanningConfigFile::load(
+        &root().join("planning.toml"),
+    )
+    .unwrap()
+    .resolve_checked(root())
+    .unwrap()
+    .unwrap();
+    let writing = nekos::components::writing::config::file::WritingConfigFile::load(
+        &root().join("writing.toml"),
+    )
+    .unwrap()
+    .draft(root())
+    .unwrap();
+    let review = nekos::components::review::config::file::load_review_config(
+        &root().join("review.toml"),
+    )
+    .unwrap();
+    let world_prompts = nekos_tools::WorldInputPrompts {
+        writer_contracts: planning.writer_contracts(),
+        writer_world_boundary: &writing.world_boundary,
+        review_prompts: &review.prompts,
+    };
+    let empty_worlds =
+        nekos_tools::world_inputs(&context, &state, None, &world_prompts).unwrap();
     assert!(!empty_worlds.writer.contains("## 创作提案审查引用与否决反馈"));
     assert!(!empty_worlds.writer.contains("proposal_catalog"));
     assert!(!empty_worlds.review.contains("## 创作提案审查引用与否决反馈"));
@@ -532,7 +555,8 @@ fn world_inputs_excludes_proposal_feedback_from_writer_while_preserving_review()
             source_turn: 1,
         },
     );
-    let active_worlds = nekos_tools::world_inputs(&context, &state, None).unwrap();
+    let active_worlds =
+        nekos_tools::world_inputs(&context, &state, None, &world_prompts).unwrap();
     assert!(!active_worlds.writer.contains("## 创作提案审查引用与否决反馈"));
     assert!(!active_worlds.writer.contains("proposal_catalog"));
     assert!(active_worlds.review.contains("## 创作提案审查引用与否决反馈"));

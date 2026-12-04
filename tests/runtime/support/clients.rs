@@ -250,6 +250,8 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
             thinking_enabled: true,
             retain_attempt_thought_signatures: true,
             turn_reminder: None,
+            world_boundary: baseline.writer.world_boundary.clone(),
+            stage_prompts: baseline.writer.stage_prompts.clone(),
         }),
         revision_writer: WritingConfig::new(
             nekos::components::writing::config::WritingConfigData {
@@ -258,9 +260,12 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
                 thinking_enabled: true,
                 retain_attempt_thought_signatures: true,
                 turn_reminder: None,
+                world_boundary: baseline.revision_writer.world_boundary.clone(),
+                stage_prompts: baseline.revision_writer.stage_prompts.clone(),
             },
         ),
         review: ReviewConfig::new(nekos::components::review::config::ReviewConfigData {
+            prompts: baseline.review.prompts.clone(),
             repetition: nekos::components::review::repetition::RepetitionConfig {
                 enabled: false,
                 actors: vec!["巧克力".into(), "香草".into()],
@@ -269,6 +274,7 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
                     retain_turns: 16,
                 },
                 instructions: "repetition instructions".into(),
+                finding_intro: baseline.review.repetition.finding_intro.clone(),
                 revision_guidance: "## 重复修正的局部授权\n局部重复修正说明。".into(),
                 recent_window: 8,
                 focus_window: 4,

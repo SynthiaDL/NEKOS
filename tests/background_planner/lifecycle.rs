@@ -179,8 +179,13 @@ fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire(
     assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
     assert_eq!(state.creative.hooks[0].status, HookStatus::Invalidated);
     assert_eq!(state.creative.hooks[1].status, HookStatus::Established);
-    let brief = serde_json::to_value(state.writer_projection(planner.context().next_turn_number()))
-        .unwrap();
+    let drama_contracts: nekos::components::planning::drama::brief::DramaWriterContracts =
+        serde_json::from_str(include_str!("../../prompts/planning/drama-writer-contracts.json"))
+            .unwrap();
+    let brief = serde_json::to_value(
+        state.writer_projection(planner.context().next_turn_number(), &drama_contracts),
+    )
+    .unwrap();
     assert!(brief.get("paused_events").is_none());
     assert!(brief.get("actual_events").is_none());
 

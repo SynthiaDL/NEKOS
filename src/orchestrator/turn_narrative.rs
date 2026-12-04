@@ -108,7 +108,13 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             trace.attempt_id(),
             root_session_id,
         );
-        let mut world_context = ReviewWorldContext::new(plan, context.next_turn_number())?;
+        let mut world_context = ReviewWorldContext::new(
+            plan,
+            context.next_turn_number(),
+            self.writer.world_boundary.clone(),
+            self.revision_writer.world_boundary.clone(),
+            self.review.prompts.clone(),
+        )?;
         let draft = self.generate_draft(&scope, &world_context, trace).await?;
         let audit = self
             .audit_draft(&scope, &mut world_context, &draft, trace)
@@ -131,7 +137,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         let mut session = writing.prepare(&scope.writing(
             &world_context.writer_world_input,
             world_context.writer_timing(),
-        ));
+        ))?;
         let turn = scope.turn();
         let output = trace
             .capture("writer_draft", writing.draft(&turn, &session).await)
@@ -182,12 +188,12 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 let written = revision_writing
                     .revise(
                         &scope.writing(
-                            &world_context.writer_world_input,
+                            &world_context.revision_world_input,
                             world_context.writer_timing(),
                         ),
                         &RevisionInput {
                             candidate: state.candidate(&draft.output.value),
-                            repair: &state.repair(),
+                            repair: &state.repair(&self.review.prompts),
                         },
                         &mut draft.session,
                     )
@@ -307,6 +313,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             auditing::verify(
                 &verifier,
                 &self.review.verification,
+                &self.review.prompts,
                 &turn,
                 world_context,
                 &check,

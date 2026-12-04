@@ -1,0 +1,9 @@
+{
+  "base_without_directions": "内部字段与标签禁入正文；冲突时事实、人设与玩家边界优先，不伪造落实。",
+  "base_with_directions": "内部字段与标签禁入正文；directions_by_actor 每人至多一项，new=true 至少让一项产生可辨认行动或互动（不要求全员兑现），旧方向不必重演；冲突时事实、人设与玩家边界优先，不伪造落实。",
+  "stays_in": "带 stays_in 者留在指定场合表现，不借新强调离开该场合，但不锁座位姿势。",
+  "new_single_beat": "new single_beat 须在本拍收束，不开跨拍待办、约定或事件。",
+  "new_multi_beat": "首次展开的 multi_beat 建立实际跨拍活动或具体后续，旧开端不重复履行。",
+  "old_single_beat": "旧方向 single_beat 不再承担创作要求。",
+  "suspended_or_replaced": "suspended_directions 与 replaced_actors 不承担本轮要求，不补返回安排或交代去向。"
+}

@@ -697,6 +697,11 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                     let call = PlanningCallExecutor {
                         client: &bound,
                         storage: &self.storage,
+                        protocol_correction: self
+                            .planner
+                            .as_ref()
+                            .expect("recognition prewarm requires checked planning config")
+                            .protocol_correction(),
                     };
                     let result = tokio::select! {
                         biased;
@@ -967,6 +972,11 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             let call = PlanningCallExecutor {
                 client: &bound,
                 storage: &runtime.storage,
+                protocol_correction: runtime
+                    .planner
+                    .as_ref()
+                    .expect("wish prewarm requires checked planning config")
+                    .protocol_correction(),
             };
             let outcome = tokio::select! {
                 biased;
@@ -1140,6 +1150,11 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             let call = PlanningCallExecutor {
                 client: &bound,
                 storage: &runtime.storage,
+                protocol_correction: runtime
+                    .planner
+                    .as_ref()
+                    .expect("setup prewarm requires checked planning config")
+                    .protocol_correction(),
             };
             let mut events = Vec::new();
             let outcome = tokio::select! {

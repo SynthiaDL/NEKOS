@@ -1,0 +1,10 @@
+{
+  "world_header_note": "仅 background 与已提交历史为事实；drama 方向、selected_payoff 与 relationship_characterization 非事实且不要求落实或对方配合，方向退出不代表互动结束；离屏不自动被角色知晓",
+  "continuity_timing_note": "仅计本轮正文新增分钟数，不重计此前已结算跳时",
+  "proposal_feedback_note": "被否决的是创作指令及错误前提，不撤销已发生事实。不得为兑现提案恢复错误前提；允许保留相容内容。",
+  "verification_followup_intro": "上一版修订未通过终验。以当前待修订稿为准，处理最新终验指出的实质残留，并保持已经解决的原始要求不回退。",
+  "no_hard_requirements": "本轮没有一致性修复要求。",
+  "findings_intro": "请落实以下专项审校指出的修复目标。",
+  "soft_adjustments_intro": "以下目标已授权相关台词、态度、笑点及互动方式的局部改变或删除。这些变化不属于无关改写，不得要求恢复原本被调整的表现。软约束残留不判失败；仍检查无关事实改写、玩家控制权及新引入的实质错误。",
+  "rejection_requirements_intro": "必须消除以下被否决提案的错误前提，保留既定事实与相容内容，不按原提案恢复。终验检查实际消除错误，不要求逐字落实建议："
+}

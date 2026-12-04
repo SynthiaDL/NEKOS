@@ -1,4 +1,5 @@
 //! Business findings stay structured until a model request is rendered.
+use super::config::ReviewPrompts;
 use super::feedback::ReviewWorldContext;
 use super::protocol::{FeedbackChecked, ReviewResult};
 use crate::Result;
@@ -75,13 +76,13 @@ impl RepairRequirements {
             rejections: rejections.to_vec(),
         })
     }
-    pub(crate) fn repair(&self) -> String {
-        let mut text = render_findings(self.findings.iter());
+    pub(crate) fn repair(&self, prompts: &ReviewPrompts) -> String {
+        let mut text = render_findings(self.findings.iter(), prompts);
         for note in &self.notes {
             text.push('\n');
             text.push_str(note);
         }
-        text.push_str(&rejection_requirements(&self.rejections));
+        text.push_str(&rejection_requirements(&self.rejections, prompts));
         for guidance in self
             .findings
             .iter()
@@ -94,16 +95,16 @@ impl RepairRequirements {
         }
         text
     }
-    pub(crate) fn verification(&self) -> String {
+    pub(crate) fn verification(&self, prompts: &ReviewPrompts) -> String {
         let hard: Vec<_> = self
             .findings
             .iter()
             .filter(|f| f.scope == RequirementScope::Required)
             .collect();
         let mut text = if hard.iter().any(|f| f.requires_revision) {
-            render_findings(hard.into_iter())
+            render_findings(hard.into_iter(), prompts)
         } else {
-            "本轮没有一致性修复要求。\n".into()
+            format!("{}\n", prompts.no_hard_requirements)
         };
         let soft: Vec<_> = self
             .findings
@@ -111,7 +112,11 @@ impl RepairRequirements {
             .filter(|f| f.scope == RequirementScope::AuthorizedAdjustment && f.requires_revision)
             .collect();
         if !soft.is_empty() {
-            text.push_str("\n## 已授权的软调整（不作落实检查）\n\n以下目标已授权相关台词、态度、笑点及互动方式的局部改变或删除。这些变化不属于无关改写，不得要求恢复原本被调整的表现。软约束残留不判失败；仍检查无关事实改写、玩家控制权及新引入的实质错误。\n");
+            let _ = write!(
+                text,
+                "\n## 已授权的软调整（不作落实检查）\n\n{}\n",
+                prompts.soft_adjustments_intro
+            );
             for finding in soft {
                 let _ = write!(
                     text,
@@ -121,12 +126,15 @@ impl RepairRequirements {
                 );
             }
         }
-        text.push_str(&rejection_requirements(&self.rejections));
+        text.push_str(&rejection_requirements(&self.rejections, prompts));
         text
     }
 }
-fn render_findings<'a>(findings: impl Iterator<Item = &'a Finding>) -> String {
-    let mut text = String::from("请落实以下专项审校指出的修复目标。\n");
+fn render_findings<'a>(
+    findings: impl Iterator<Item = &'a Finding>,
+    prompts: &ReviewPrompts,
+) -> String {
+    let mut text = format!("{}\n", prompts.findings_intro);
     for finding in findings.filter(|f| f.requires_revision) {
         let _ = write!(
             text,
@@ -137,12 +145,13 @@ fn render_findings<'a>(findings: impl Iterator<Item = &'a Finding>) -> String {
     }
     text
 }
-fn rejection_requirements(records: &[RejectionRecord]) -> String {
+fn rejection_requirements(records: &[RejectionRecord], prompts: &ReviewPrompts) -> String {
     if records.is_empty() {
         return String::new();
     }
     format!(
-        "\n必须消除以下被否决提案的错误前提，保留既定事实与相容内容，不按原提案恢复。终验检查实际消除错误，不要求逐字落实建议：\n{}",
+        "\n{}\n{}",
+        prompts.rejection_requirements_intro,
         serde_json::to_string(
             &crate::components::planning::proposals::review_feedback_input(records)
         )
@@ -177,16 +186,16 @@ impl RevisionState {
     ) -> &'a CheckedTurnDraft {
         self.candidate.as_ref().unwrap_or(original)
     }
-    pub(crate) fn repair(&self) -> String {
-        self.with_feedback(self.requirements.repair())
+    pub(crate) fn repair(&self, prompts: &ReviewPrompts) -> String {
+        self.with_feedback(self.requirements.repair(prompts), prompts)
     }
-    pub(crate) fn verification(&self) -> String {
-        self.with_feedback(self.requirements.verification())
+    pub(crate) fn verification(&self, prompts: &ReviewPrompts) -> String {
+        self.with_feedback(self.requirements.verification(prompts), prompts)
     }
-    fn with_feedback(&self, original: String) -> String {
+    fn with_feedback(&self, original: String, prompts: &ReviewPrompts) -> String {
         match &self.review {
             Some(review) => crate::components::review::inputs::verification_repair_instructions(
-                &original, review,
+                &original, review, prompts,
             ),
             None => original,
         }
@@ -265,6 +274,7 @@ mod tests {
     }
     #[test]
     fn scope_survives_renaming_and_names_cannot_grant_soft_exemption() {
+        let prompts = super::super::config::file::tracked_prompts();
         let requirements = RepairRequirements::new(
             vec![
                 finding(
@@ -282,16 +292,17 @@ mod tests {
             &[],
         )
         .unwrap();
-        let rendered = requirements.verification();
+        let rendered = requirements.verification(&prompts);
         let (required, authorized) = rendered.split_once("## 已授权的软调整").unwrap();
         assert!(required.contains("repair the fact"));
         assert!(!required.contains("adjust expression"));
         assert!(authorized.contains("adjust expression"));
-        assert!(requirements.repair().contains("repair the fact"));
-        assert!(requirements.repair().contains("adjust expression"));
+        assert!(requirements.repair(&prompts).contains("repair the fact"));
+        assert!(requirements.repair(&prompts).contains("adjust expression"));
     }
     #[test]
     fn retry_preserves_original_targets_and_separate_verification_scope() {
+        let prompts = super::super::config::file::tracked_prompts();
         let requirements = RepairRequirements::new(
             vec![
                 finding("hard", RequirementScope::Required, "original fact"),
@@ -310,20 +321,21 @@ mod tests {
             .unwrap();
         let mut state = RevisionState::new(requirements);
         state.retry(candidate, "first failure".into());
-        assert!(state.repair().contains("original fact"));
-        assert!(state.repair().contains("do not redraw"));
-        assert!(state.repair().contains("first failure"));
-        assert!(state.verification().contains("已授权的软调整"));
+        assert!(state.repair(&prompts).contains("original fact"));
+        assert!(state.repair(&prompts).contains("do not redraw"));
+        assert!(state.repair(&prompts).contains("first failure"));
+        assert!(state.verification(&prompts).contains("已授权的软调整"));
         let next = crate::components::writing::TurnDraft::new(100, "next".into())
             .check("player")
             .unwrap();
         state.retry(next, "latest failure".into());
-        assert!(state.repair().contains("original fact"));
-        assert!(state.repair().contains("latest failure"));
-        assert!(!state.repair().contains("first failure"));
+        assert!(state.repair(&prompts).contains("original fact"));
+        assert!(state.repair(&prompts).contains("latest failure"));
+        assert!(!state.repair(&prompts).contains("first failure"));
     }
     #[test]
     fn domain_acceptance_requires_both_checks_and_uses_continuity_time() {
+        let prompts = super::super::config::file::tracked_prompts();
         for (verified, continuous) in [(true, true), (false, true), (true, false), (false, false)] {
             let candidate = crate::components::writing::TurnDraft::new(99, "candidate".into())
                 .check("player")
@@ -345,7 +357,14 @@ mod tests {
                 finding: continuity_finding,
                 evidence: Evidence::Continuity { elapsed_minutes: 7 },
             };
-            let mut world_context = ReviewWorldContext::new(None, 1).unwrap();
+            let mut world_context = ReviewWorldContext::new(
+                None,
+                1,
+                "draft-boundary".into(),
+                "revision-boundary".into(),
+                prompts.clone(),
+            )
+            .unwrap();
             let decision = state
                 .assess(
                     candidate,
@@ -376,8 +395,8 @@ mod tests {
                         assert!(review.contains("verification defect"));
                         assert!(review.contains("continuity defect"));
                         state.retry(candidate, review);
-                        assert!(state.repair().contains("verification defect"));
-                        assert!(state.repair().contains("continuity defect"));
+                        assert!(state.repair(&prompts).contains("verification defect"));
+                        assert!(state.repair(&prompts).contains("continuity defect"));
                     }
                 }
             }

@@ -27,6 +27,8 @@ pub(crate) enum ExpressionClientPolicy {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_component_bindings<'a>(
     planner: Option<&CheckedPlanningConfig>,
+    writer: &CheckedWritingConfig,
+    revision_writer: &CheckedWritingConfig,
     review: &CheckedReviewConfig,
     options: &CheckedOptionsConfig,
     draft_model: &str,
@@ -39,6 +41,16 @@ pub(crate) fn check_component_bindings<'a>(
     has_repetition_client: bool,
     has_options_client: bool,
 ) -> crate::config::Result<()> {
+    if writer.draft_task().is_none() {
+        return Err(ConfigError::InvalidConfiguration(
+            "writer config must provide draft stage prompts".into(),
+        ));
+    }
+    if revision_writer.revision_prompts().is_none() {
+        return Err(ConfigError::InvalidConfiguration(
+            "revision_writer config must provide revision stage prompts".into(),
+        ));
+    }
     if let Some(planner) = planner {
         let roster: std::collections::BTreeSet<&str> =
             planner.characters.iter().map(String::as_str).collect();
@@ -181,6 +193,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient>
     pub fn check(self) -> Result<OrchestratorAssembly<W, R, P, AssemblyChecked>> {
         check_component_bindings(
             self.planner.as_ref(),
+            &self.writer,
+            &self.revision_writer,
             &self.review,
             &self.options,
             self.clients.draft.model_name(),

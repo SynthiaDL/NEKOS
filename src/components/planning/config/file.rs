@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use strum::VariantArray;
 
-pub const PLANNING_CONFIG_VERSION: u32 = 15;
+pub const PLANNING_CONFIG_VERSION: u32 = 16;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningConfigFile {
@@ -33,6 +33,7 @@ struct RawRelationships {
     missed_probability_step: f64,
     candidate_catalog_file: PathBuf,
     group_catalog_file: PathBuf,
+    writer_contract_file: PathBuf,
 }
 
 impl RawRelationships {
@@ -44,6 +45,7 @@ impl RawRelationships {
                 missed_probability_step: self.missed_probability_step,
                 candidates: Vec::new(),
                 groups: Vec::new(),
+                writer_contract: String::new(),
             });
         }
         let candidates = serde_json::from_str(&read(base, &self.candidate_catalog_file)?)
@@ -52,12 +54,14 @@ impl RawRelationships {
         let groups = serde_json::from_str(&read(base, &self.group_catalog_file)?)
             .map_err(|source| Error::InvalidConfiguration(source.to_string()))
             .map_err(|error| error.at_file(&base.join(&self.group_catalog_file)))?;
+        let writer_contract = read(base, &self.writer_contract_file)?.trim().to_owned();
         Ok(crate::components::planning::relationship::Config {
             enabled: self.enabled,
             base_probability: self.base_probability,
             missed_probability_step: self.missed_probability_step,
             candidates,
             groups,
+            writer_contract,
         })
     }
 }
@@ -66,6 +70,7 @@ impl RawRelationships {
 struct RawBackgroundContext {
     history: HistoryPolicy,
     prefix_scope: PrefixScope,
+    contract_file: PathBuf,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,6 +94,7 @@ struct RawHistoryContext {
 struct RawPlanner {
     enabled: bool,
     characters: Vec<String>,
+    protocol_correction_file: PathBuf,
     instructions_files: BTreeMap<PlanningTask, Vec<PathBuf>>,
     background: RawBackgroundContext,
     persona: RawMetricWindowContext,
@@ -109,6 +115,7 @@ struct RawDrama {
     characterizations_enabled: bool,
     characterization_preference_probability: f64,
     characterization_catalog_file: PathBuf,
+    writer_contracts_file: PathBuf,
 
     event_designer: RawDesigner,
     intervention: RawIntervention,
@@ -248,12 +255,20 @@ fn planner(
         })?;
         loaded.insert(task, instructions(base, files)?);
     }
+    let protocol_correction = read(base, &raw.protocol_correction_file)?
+        .trim()
+        .to_owned();
+    let background_contract = read(base, &raw.background.contract_file)?
+        .trim()
+        .to_owned();
     let config = PlanningConfig::from_data(super::PlanningConfigData {
         instructions: loaded,
         characters: raw.characters,
+        protocol_correction,
         background: super::BackgroundContextConfig {
             history: raw.background.history,
             prefix_scope: raw.background.prefix_scope,
+            contract: background_contract,
         },
         histories: super::PlannerHistoryConfig {
             persona: raw.persona.history,
@@ -351,6 +366,7 @@ struct RawEnvironment {
     history: HistoryPolicy,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
+    writer_contract_file: PathBuf,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -404,6 +420,7 @@ struct RawWish {
     history: HistoryPolicy,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
+    writer_contracts_file: PathBuf,
     partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
 }
 fn creative(
@@ -502,6 +519,11 @@ fn environment(
             } else {
                 String::new()
             },
+            writer_contract: if r.enabled {
+                read(base, &r.writer_contract_file)?.trim().to_owned()
+            } else {
+                String::new()
+            },
         },
     )
 }
@@ -528,6 +550,15 @@ fn wish(
             instructions(base, &r.instructions_files)?
         } else {
             String::new()
+        },
+        writer_contracts: if r.enabled {
+            Some(
+                serde_json::from_str(&read(base, &r.writer_contracts_file)?)
+                    .map_err(|source| Error::InvalidConfiguration(source.to_string()))
+                    .map_err(|error| error.at_file(&base.join(&r.writer_contracts_file)))?,
+            )
+        } else {
+            None
         },
         partner_selection: r.partner_selection.clone(),
     })
@@ -630,6 +661,9 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
         max_direction_actors: v.max_direction_actors,
         sampling_seed,
     };
+    let writer_contracts = serde_json::from_str(&read(base, &d.writer_contracts_file)?)
+        .map_err(|source| Error::InvalidConfiguration(source.to_string()))
+        .map_err(|error| error.at_file(&base.join(&d.writer_contracts_file)))?;
     Ok(crate::components::planning::drama::DramaConfig::new(
         crate::components::planning::characterization::Config {
             enabled: d.characterizations_enabled,
@@ -649,6 +683,7 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
         d.minutes_per_pressure,
         d.probability_divisor,
         d.cast_size_weights,
+        writer_contracts,
     ))
 }
 
@@ -713,17 +748,30 @@ mod tests {
         );
         assert!(drama.event_designer().wish.enabled);
         assert!(drama.facets().iter().any(|f| f.wish_eligible));
+        assert_eq!(
+            checked.protocol_correction(),
+            "Repair only this component. Nothing was committed. Preserve valid decisions."
+        );
+        assert_eq!(
+            checked.background.contract,
+            "仅写离屏变化与跳时终态，不为前台建条目，不重演跳时中间经过。"
+        );
+        let contracts = checked.writer_contracts();
+        assert!(contracts.drama.is_some());
+        assert!(contracts.environment.is_some());
+        assert!(contracts.wish.is_some());
+        assert!(contracts.relationship.is_some());
     }
 
     #[test]
-    fn rejects_v14_and_invalid_logical_window_combinations() {
+    fn rejects_v15_and_invalid_logical_window_combinations() {
         let source = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/planning.toml"
         ))
         .unwrap();
-        let v14 = source.replacen("version = 15", "version = 14", 1);
-        assert!(PlanningConfigFile::parse(&v14).is_err());
+        let v15 = source.replacen("version = 16", "version = 15", 1);
+        assert!(PlanningConfigFile::parse(&v15).is_err());
 
         let under_retained = source.replacen(
             "history = { compaction_limit = 55000, retain_turns = 8 }\nmetric_window = 8",
@@ -735,5 +783,89 @@ mod tests {
             .resolve_checked(Path::new(env!("CARGO_MANIFEST_DIR")))
             .unwrap_err();
         assert!(err.to_string().contains("planner.persona.metric_window"));
+    }
+
+    #[test]
+    fn disabled_optional_features_require_declared_file_keys_but_skip_reading_them() {
+        let source = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/planning.toml"
+        ))
+        .unwrap();
+        // Omitting a declared *_file key fails TOML parsing even when the feature is disabled.
+        let missing_wish_contract = source
+            .replacen(
+                "[drama_designer.event_designer.wish]\nenabled = true",
+                "[drama_designer.event_designer.wish]\nenabled = false",
+                1,
+            )
+            .replacen(
+                "writer_contracts_file = \"prompts/planning/wish-writer-contracts.json\"\n",
+                "",
+                1,
+            );
+        assert!(PlanningConfigFile::parse(&missing_wish_contract).is_err());
+
+        // When disabled, pointing *_file to nonexistent files succeeds and yields None contracts.
+        let disabled_optionals = source
+            .replacen(
+                "[drama_designer.event_designer.environment]\nenabled = true",
+                "[drama_designer.event_designer.environment]\nenabled = false",
+                1,
+            )
+            .replacen(
+                "writer_contract_file = \"prompts/planning/environment-writer-contract.md\"",
+                "writer_contract_file = \"prompts/planning/does-not-exist-env.md\"",
+                1,
+            )
+            .replacen(
+                "[drama_designer.event_designer.wish]\nenabled = true",
+                "[drama_designer.event_designer.wish]\nenabled = false",
+                1,
+            )
+            .replacen(
+                "writer_contracts_file = \"prompts/planning/wish-writer-contracts.json\"",
+                "writer_contracts_file = \"prompts/planning/does-not-exist-wish.json\"",
+                1,
+            )
+            .replacen(
+                "[relationship_characterizations]\nenabled = true",
+                "[relationship_characterizations]\nenabled = false",
+                1,
+            )
+            .replacen(
+                "writer_contract_file = \"prompts/planning/relationship-writer-contract.md\"",
+                "writer_contract_file = \"prompts/planning/does-not-exist-rel.md\"",
+                1,
+            );
+        let checked = PlanningConfigFile::parse(&disabled_optionals)
+            .unwrap()
+            .resolve_checked(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .unwrap()
+            .unwrap();
+        let contracts = checked.writer_contracts();
+        assert!(contracts.drama.is_some());
+        assert!(contracts.environment.is_none());
+        assert!(contracts.wish.is_none());
+        assert!(contracts.relationship.is_none());
+
+        // Disabling drama skips reading drama writer_contracts_file too.
+        let disabled_drama = source
+            .replacen(
+                "[drama_designer]\nenabled = true",
+                "[drama_designer]\nenabled = false",
+                1,
+            )
+            .replacen(
+                "writer_contracts_file = \"prompts/planning/drama-writer-contracts.json\"",
+                "writer_contracts_file = \"prompts/planning/does-not-exist-drama.json\"",
+                1,
+            );
+        let checked_no_drama = PlanningConfigFile::parse(&disabled_drama)
+            .unwrap()
+            .resolve_checked(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .unwrap()
+            .unwrap();
+        assert!(checked_no_drama.writer_contracts().drama.is_none());
     }
 }

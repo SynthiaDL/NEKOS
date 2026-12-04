@@ -76,10 +76,12 @@ NEKOS 将业务演进集中在 workflow、业务组件与 CLI；模型调用（`
 | 文件 | 归属内容 |
 | --- | --- |
 | [runtime.toml](../../../runtime.toml) | 启动路径、日志过滤、基础设施后端（`llm_backends.*`）、各功能独立模型绑定与 `[workflow]` 调度策略 |
-| [planning.toml](../../../planning.toml) | 规划指令、历史压缩策略、Drama 选角/活动/关系/创作策略 |
-| [writing.toml](../../../writing.toml) | 初稿与返修的历史策略、指令、回合提醒与写作策略 |
-| [review.toml](../../../review.toml) | 各项审校（含唯一 `continuity`、`world` 可见性、历史策略与 `prefix_scope`）、终验、重复修正与 ExpressionTasks |
+| [planning.toml](../../../planning.toml) | 规划指令、近距合同与协议纠错提示词、历史压缩策略、Drama 选角/活动/关系/创作策略 |
+| [writing.toml](../../../writing.toml) | 初稿与返修的历史策略、指令、回合提醒、世界边界/任务/返修提示词与写作策略 |
+| [review.toml](../../../review.toml) | 各项审校（含唯一 `continuity`、`world` 可见性、历史策略与 `prefix_scope`）、运行时审校/返修提示词、终验、重复修正与 ExpressionTasks |
 | [options.toml](../../../options.toml) | 按需建议选项的开关、数量、历史策略、纠错预算与指令 |
+
+> **语义 prompt 与代码格式边界**：带业务语义的指令、近距规则提醒与返修/纠错文案统一外置在 [prompts/](../../../prompts) 下并由对应组件 TOML 显式引用；Rust 代码仅保留章节标题、JSON/Markdown 拼装骨架与字面占位符替换（不引入模板引擎），面向模型的 `#[derive(JsonSchema)]` 类型不通过 `///` 文档注释向 schema 泄漏内部工程说明。
 
 关键装配约束：
 

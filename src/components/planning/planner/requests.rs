@@ -26,7 +26,7 @@ struct RecognitionInput<'a, D> {
 }
 #[derive(Serialize)]
 struct BackgroundInput<'a> {
-    contract: &'static str,
+    contract: &'a str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     directions: Vec<SlimDirectionBrief<'a>>,
     committed_time: &'a str,
@@ -474,7 +474,7 @@ impl WorldPlanningSession<'_> {
             current_input: self.input(),
             previously_settled_at: self.state().through_time.as_deref(),
             background: self.state().background.view(),
-            contract: "仅写离屏变化与跳时终态，不为前台建条目，不重演跳时中间经过。",
+            contract: &self.background.contract,
         };
         Self::request_for::<_, crate::components::planning::background::BackgroundUpdate>(
             PlanningTask::Background,

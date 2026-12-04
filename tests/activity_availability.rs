@@ -320,7 +320,8 @@ fn activity_time_and_unanswered_requests_hold_initiators_without_changing_facts(
             .unwrap()
             .contains("owes a an answer")
     );
-    let projection = serde_json::to_value(old.writer_projection(3)).unwrap();
+    let projection =
+        serde_json::to_value(old.writer_projection(3, config.writer_contracts())).unwrap();
     assert!(projection.get("topology_adjustments").is_none());
     assert!(projection.get("omitted_actors").is_none());
 }

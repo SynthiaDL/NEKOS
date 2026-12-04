@@ -62,11 +62,49 @@ impl RenderedWorldInputs {
     }
 }
 
+pub struct WorldInputPrompts<'a> {
+    pub writer_contracts: nekos::components::planning::WriterContracts,
+    pub writer_world_boundary: &'a str,
+    pub review_prompts: &'a nekos::components::review::config::ReviewPrompts,
+}
+
+impl<'a> WorldInputPrompts<'a> {
+    pub fn from_runtime(runtime: &'a nekos::config::StartupConfig) -> Self {
+        Self::with_overrides(
+            runtime,
+            &runtime.writer().world_boundary,
+            &runtime.review().prompts,
+        )
+    }
+
+    pub fn with_overrides(
+        runtime: &'a nekos::config::StartupConfig,
+        writer_world_boundary: &'a str,
+        review_prompts: &'a nekos::components::review::config::ReviewPrompts,
+    ) -> Self {
+        let writer_contracts = runtime.planner().as_ref().map_or_else(
+            || nekos::components::planning::WriterContracts {
+                drama: None,
+                environment: None,
+                wish: None,
+                relationship: None,
+            },
+            nekos::components::planning::config::CheckedPlanningConfig::writer_contracts,
+        );
+        Self {
+            writer_contracts,
+            writer_world_boundary,
+            review_prompts,
+        }
+    }
+}
+
 /// Use the production projections and rejection filtering at this frozen boundary.
 pub fn world_inputs(
     context: &StoryContext,
     state: &PlanningState,
     background: Option<&BackgroundUpdate>,
+    prompts: &WorldInputPrompts<'_>,
 ) -> Result<RenderedWorldInputs> {
     let background = background.cloned().unwrap_or_else(|| BackgroundUpdate {
         target_time: state
@@ -96,10 +134,19 @@ pub fn world_inputs(
     let timing = inputs
         .timing()
         .map(|timing| (timing.previous_time().to_owned(), timing.narrative_start().to_owned()));
-    let writer = writer_world_input(inputs.writing_view(Some(state), turn))?;
-    let review = review_world_input(Some(&state.review_view(turn, &inputs.background().visible)))?;
-    let continuity_timing = render_continuity_timing_input(inputs.timing());
-    let feedback = proposal_feedback_input(&review_feedback_view(&proposals, records, Some(state), turn));
+    let writer = writer_world_input(
+        inputs.writing_view(Some(state), turn, &prompts.writer_contracts)?,
+        prompts.writer_world_boundary,
+    )?;
+    let review = review_world_input(
+        Some(&state.review_view(turn, &inputs.background().visible)),
+        prompts.review_prompts,
+    )?;
+    let continuity_timing = render_continuity_timing_input(inputs.timing(), prompts.review_prompts);
+    let feedback = proposal_feedback_input(
+        &review_feedback_view(&proposals, records, Some(state), turn),
+        prompts.review_prompts,
+    );
     Ok(RenderedWorldInputs {
         writer,
         review: review + &feedback,

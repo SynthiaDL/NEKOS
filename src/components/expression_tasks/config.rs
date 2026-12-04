@@ -136,6 +136,7 @@ pub struct TaskConfigData {
     pub writer_model: String,
     pub history: HistoryPolicy,
     pub instructions: String,
+    pub preservation_note: String,
     pub context: ContextConfig,
     pub ruleset: RuleSet,
 }
@@ -181,10 +182,11 @@ impl TaskConfig {
             || self.data.context.recent_turns > 1000
             || (self.data.enabled
                 && (self.data.writer_model.trim().is_empty()
-                    || self.data.instructions.trim().is_empty()))
+                    || self.data.instructions.trim().is_empty()
+                    || self.data.preservation_note.trim().is_empty()))
         {
             return Err(invalid(
-                "expression task requires ID, writer model, instructions and context window <=1000",
+                "expression task requires ID, writer model, instructions, preservation note and context window <=1000",
             ));
         }
         if !self.data.history.is_valid() {
@@ -481,21 +483,28 @@ pub struct RawTask {
     writer_model: String,
     history: HistoryPolicy,
     instructions_files: Vec<PathBuf>,
+    preservation_note_file: PathBuf,
     context: ContextConfig,
     ruleset_file: PathBuf,
 }
 impl RawTask {
     pub fn resolve(self, base: &Path) -> Result<TaskConfig<TaskChecked>> {
-        let (instructions, ruleset) = if self.enabled {
+        let (instructions, preservation_note, ruleset) = if self.enabled {
             let path = base.join(self.ruleset_file);
             let text = crate::config::files::read_path(&path)?;
             let ruleset: RuleSet =
                 serde_json::from_str(&text).map_err(|e| invalid(e.to_string()).at_file(&path))?;
             ruleset.validate().map_err(|e| e.at_file(&path))?;
-            let instructions = crate::components::prompt::instructions(base, &self.instructions_files)?;
-            (instructions, ruleset)
+            let instructions =
+                crate::components::prompt::instructions(base, &self.instructions_files)?;
+            let preservation_note =
+                crate::config::files::read(base, &self.preservation_note_file)?
+                    .trim()
+                    .to_owned();
+            (instructions, preservation_note, ruleset)
         } else {
             (
+                String::new(),
                 String::new(),
                 RuleSet {
                     version: 2,
@@ -511,6 +520,7 @@ impl RawTask {
             writer_model: self.writer_model,
             history: self.history,
             instructions,
+            preservation_note,
             context: self.context,
             ruleset,
         })

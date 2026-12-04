@@ -1,7 +1,41 @@
 //! Model projections exclude sampling pools and legacy progress fields by construction.
-use super::{ActivityCoupling, Direction, DramaState, Evidence, SelectedFacet, Serialize, Status};
+use super::{ActivityCoupling, Direction, DramaState, Evidence, SelectedFacet, Status};
 use crate::components::planning::drama::events::ComedyOpening;
 use crate::components::planning::drama::events::Opening;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DramaWriterContracts {
+    pub base_without_directions: String,
+    pub base_with_directions: String,
+    pub stays_in: String,
+    pub new_single_beat: String,
+    pub new_multi_beat: String,
+    pub old_single_beat: String,
+    pub suspended_or_replaced: String,
+}
+
+impl DramaWriterContracts {
+    pub(crate) fn validate(&self) -> crate::components::error::Result<()> {
+        for (field, value) in [
+            ("base_without_directions", &self.base_without_directions),
+            ("base_with_directions", &self.base_with_directions),
+            ("stays_in", &self.stays_in),
+            ("new_single_beat", &self.new_single_beat),
+            ("new_multi_beat", &self.new_multi_beat),
+            ("old_single_beat", &self.old_single_beat),
+            ("suspended_or_replaced", &self.suspended_or_replaced),
+        ] {
+            if value.trim().is_empty() {
+                return Err(crate::components::error::Error::InvalidConfiguration(
+                    format!("drama writer_contracts.{field} must not be empty"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
 
 fn is_empty_slice<T>(slice: &[T]) -> bool {
     slice.is_empty()
@@ -360,7 +394,7 @@ impl DramaState {
                 unresolved: &b.opening.unresolved,
             })
     }
-    pub fn writer_projection(&self, turn: usize) -> Option<WriterBrief<'_>> {
+    fn raw_writer_brief(&self, turn: usize) -> RawWriterBrief<'_> {
         let active_owners = self.writer_active_owners(turn);
         let directions_by_actor = self.projected_actor_directions(turn);
         let direction_openings = self.projected_direction_openings();
@@ -393,11 +427,7 @@ impl DramaState {
             turn,
             &active_owners,
         );
-        let contract = build_conditional_writer_contract(
-            &directions_by_actor,
-            !suspended_directions.is_empty() || !replaced_actors.is_empty(),
-        );
-        let brief = WriterBrief {
+        RawWriterBrief {
             directions_by_actor,
             direction_openings,
             suspended_directions,
@@ -408,9 +438,34 @@ impl DramaState {
             comedy_beat,
             activity_coupling,
             proposal_rejections,
-            contract,
-        };
-        (!brief.is_empty()).then_some(brief)
+        }
+    }
+    pub fn has_writer_projection(&self, turn: usize) -> bool {
+        !self.raw_writer_brief(turn).is_empty()
+    }
+    pub fn writer_projection(
+        &self,
+        turn: usize,
+        contracts: &DramaWriterContracts,
+    ) -> Option<WriterBrief<'_>> {
+        let raw = self.raw_writer_brief(turn);
+        (!raw.is_empty()).then(|| raw.into_brief(contracts))
+    }
+    pub(crate) fn writer_projection_optional(
+        &self,
+        turn: usize,
+        contracts: Option<&DramaWriterContracts>,
+    ) -> crate::components::error::Result<Option<WriterBrief<'_>>> {
+        let raw = self.raw_writer_brief(turn);
+        if raw.is_empty() {
+            return Ok(None);
+        }
+        let contracts = contracts.ok_or_else(|| {
+            crate::components::error::Error::InvalidConfiguration(
+                "missing drama writer_contracts for active drama projection".into(),
+            )
+        })?;
+        Ok(Some(raw.into_brief(contracts)))
     }
     pub fn repetition_projection(&self, turn: usize) -> Option<RepetitionBrief<'_>> {
         let active_owners = self.writer_active_owners(turn);
@@ -445,49 +500,104 @@ impl DramaState {
     }
 }
 
+struct RawWriterBrief<'a> {
+    directions_by_actor: Vec<ActorDirection<'a>>,
+    direction_openings: Vec<ComedyOpeningBrief<'a>>,
+    suspended_directions: Vec<Vec<&'a str>>,
+    replaced_actors: Vec<&'a str>,
+    optional_setups: Vec<&'a str>,
+    payoff: Option<&'a str>,
+    payoff_opening: Option<PayoffOpeningBrief<'a>>,
+    comedy_beat: Option<ComedyBeatBrief<'a>>,
+    activity_coupling: Option<&'a ActivityCoupling>,
+    proposal_rejections: Vec<crate::components::planning::proposals::WriterFeedbackView<'a>>,
+}
+
+impl<'a> RawWriterBrief<'a> {
+    fn is_empty(&self) -> bool {
+        self.directions_by_actor.is_empty()
+            && self.direction_openings.is_empty()
+            && self.suspended_directions.is_empty()
+            && self.replaced_actors.is_empty()
+            && self.optional_setups.is_empty()
+            && self.payoff.is_none()
+            && self.payoff_opening.is_none()
+            && self.comedy_beat.is_none()
+            && self.activity_coupling.is_none()
+            && self.proposal_rejections.is_empty()
+    }
+
+    fn into_brief(self, contracts: &DramaWriterContracts) -> WriterBrief<'a> {
+        let contract = build_conditional_writer_contract(
+            &self.directions_by_actor,
+            !self.suspended_directions.is_empty() || !self.replaced_actors.is_empty(),
+            contracts,
+        );
+        WriterBrief {
+            directions_by_actor: self.directions_by_actor,
+            direction_openings: self.direction_openings,
+            suspended_directions: self.suspended_directions,
+            replaced_actors: self.replaced_actors,
+            optional_setups: self.optional_setups,
+            payoff: self.payoff,
+            payoff_opening: self.payoff_opening,
+            comedy_beat: self.comedy_beat,
+            activity_coupling: self.activity_coupling,
+            proposal_rejections: self.proposal_rejections,
+            contract,
+        }
+    }
+}
+
 fn build_conditional_writer_contract(
     directions_by_actor: &[ActorDirection<'_>],
     has_suspended_or_replaced: bool,
+    contracts: &DramaWriterContracts,
 ) -> String {
     use crate::components::planning::drama::realization::Scale;
     let mut contract = String::new();
     if directions_by_actor.is_empty() {
-        contract.push_str("内部字段与标签禁入正文；冲突时事实、人设与玩家边界优先，不伪造落实。");
+        contract.push_str(&contracts.base_without_directions);
     } else {
-        contract.push_str(
-            "内部字段与标签禁入正文；directions_by_actor 每人至多一项，new=true 至少让一项产生可辨认行动或互动（不要求全员兑现），旧方向不必重演；冲突时事实、人设与玩家边界优先，不伪造落实。",
-        );
+        contract.push_str(&contracts.base_with_directions);
         if directions_by_actor
             .iter()
             .any(|d| d.new && d.stays_in.is_some())
         {
-            contract.push_str("带 stays_in 者留在指定场合表现，不借新强调离开该场合，但不锁座位姿势。");
+            contract.push_str(&contracts.stays_in);
         }
         if directions_by_actor
             .iter()
             .any(|d| d.new && d.realization.scale == Scale::SingleBeat)
         {
-            contract.push_str("new single_beat 须在本拍收束，不开跨拍待办、约定或事件。");
+            contract.push_str(&contracts.new_single_beat);
         }
         if directions_by_actor
             .iter()
             .any(|d| d.new && d.realization.scale == Scale::MultiBeat)
         {
-            contract.push_str("首次展开的 multi_beat 建立实际跨拍活动或具体后续，旧开端不重复履行。");
+            contract.push_str(&contracts.new_multi_beat);
         }
         if directions_by_actor
             .iter()
             .any(|d| !d.new && d.realization.scale == Scale::SingleBeat)
         {
-            contract.push_str("旧方向 single_beat 不再承担创作要求。");
+            contract.push_str(&contracts.old_single_beat);
         }
     }
     if has_suspended_or_replaced {
-        contract.push_str(
-            "suspended_directions 与 replaced_actors 不承担本轮要求，不补返回安排或交代去向。",
-        );
+        contract.push_str(&contracts.suspended_or_replaced);
     }
     contract
+}
+
+#[cfg(test)]
+pub(crate) fn test_drama_writer_contracts() -> DramaWriterContracts {
+    serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/prompts/planning/drama-writer-contracts.json"
+    )))
+    .unwrap()
 }
 
 #[cfg(test)]
@@ -531,7 +641,8 @@ mod tests {
             end_reason: None,
             source_turn: 1,
         });
-        let value = serde_json::to_value(state.writer_projection(3)).unwrap();
+        let contracts = test_drama_writer_contracts();
+        let value = serde_json::to_value(state.writer_projection(3, &contracts)).unwrap();
         assert!(value["comedy_beat"].is_object());
         assert_eq!(value["comedy_beat"]["kind"], "escalation");
         assert_eq!(value["comedy_beat"]["mode"], "closing");
@@ -723,7 +834,8 @@ mod tests {
             },
         ];
 
-        let value = serde_json::to_value(state.writer_projection(4)).unwrap();
+        let contracts = test_drama_writer_contracts();
+        let value = serde_json::to_value(state.writer_projection(4, &contracts)).unwrap();
         let text = value.to_string();
 
         // Expected factual & creative guidance remains visible.
@@ -779,7 +891,7 @@ mod tests {
 
         // Strong coupling IS projected when active.
         state.activity_coupling.as_mut().unwrap().strong_coupling = true;
-        let strong_value = serde_json::to_value(state.writer_projection(4)).unwrap();
+        let strong_value = serde_json::to_value(state.writer_projection(4, &contracts)).unwrap();
         assert_eq!(strong_value["activity_coupling"]["strong_coupling"], true);
         assert_eq!(
             strong_value["activity_coupling"]["current_step"],
@@ -793,8 +905,9 @@ mod tests {
             Direction, DirectionCore, Impact, SelectedFacet, Selection,
             realization::{Realization, Relationship, Scale},
         };
+        let contracts = test_drama_writer_contracts();
         let empty = DramaState::default();
-        assert!(empty.writer_projection(1).is_none());
+        assert!(empty.writer_projection(1, &contracts).is_none());
 
         let make_dir = |id: &str,
                         actor: &str,
@@ -834,7 +947,8 @@ mod tests {
         single_only
             .directions
             .push(make_dir("d1", "a", 3, Status::Pending, Scale::SingleBeat, None));
-        let single_json = serde_json::to_value(single_only.writer_projection(3)).unwrap();
+        let single_json =
+            serde_json::to_value(single_only.writer_projection(3, &contracts)).unwrap();
         let c1 = single_json["contract"].as_str().unwrap();
         assert!(c1.contains("new single_beat"));
         assert!(!c1.contains("stays_in"));
@@ -852,7 +966,7 @@ mod tests {
         mixed
             .directions
             .push(make_dir("d3", "c", 1, Status::Paused, Scale::SingleBeat, None));
-        let mixed_json = serde_json::to_value(mixed.writer_projection(4)).unwrap();
+        let mixed_json = serde_json::to_value(mixed.writer_projection(4, &contracts)).unwrap();
         let c2 = mixed_json["contract"].as_str().unwrap();
         assert!(c2.contains("stays_in"));
         assert!(c2.contains("首次展开的 multi_beat"));

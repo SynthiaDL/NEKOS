@@ -274,7 +274,7 @@ pub(crate) fn build_snapshot_bootstrap_chunks(
     max_chunk_bytes: usize,
     max_chunk_utf16: usize,
 ) -> Result<Vec<String>> {
-    const ACK_FOOTER: &str = "\n\n请仅确认已收到上述历史分块，按当前输出 schema 返回最小合法 JSON，不要展开分析或创作。";
+    const ACK_FOOTER: &str = "\n\n请仅确认已收到上述历史分块，按当前输出 schema 返回最小合法 JSON，不要执行业务任务或展开分析。";
     let mut raw_chunks: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut current_utf16 = 0usize;
@@ -334,7 +334,7 @@ pub(crate) fn build_history_bootstrap_chunks(
     max_chunk_utf16: usize,
     backend: &str,
 ) -> Result<Vec<String>> {
-    const ACK_FOOTER: &str = "\n[NEKOS_CURRENT_INPUT]\n请仅确认已收到上述历史分块，按当前输出 schema 返回最小合法 JSON，不要创作剧情或展开分析。";
+    const ACK_FOOTER: &str = "\n[NEKOS_CURRENT_INPUT]\n请仅确认已收到上述历史分块，按当前输出 schema 返回最小合法 JSON，不要执行业务任务或展开分析。";
     let mut raw_chunks: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut current_utf16 = 0usize;

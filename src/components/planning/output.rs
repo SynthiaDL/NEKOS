@@ -49,7 +49,7 @@ impl TimingContract {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-/// Merge of independent planning results, accepted atomically.
+// Merge of independent planning results, accepted atomically.
 pub struct WorldPlanningUpdate {
     pub background: crate::components::planning::background::BackgroundUpdate,
     pub drama: Option<InterventionAssessment>,
@@ -76,6 +76,15 @@ fn is_empty_slice<T>(slice: &[T]) -> bool {
     slice.is_empty()
 }
 
+/// Writer-facing contract strings resolved from checked planning configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriterContracts {
+    pub drama: Option<super::drama::brief::DramaWriterContracts>,
+    pub environment: Option<String>,
+    pub wish: Option<super::drama::events::WishWriterContracts>,
+    pub relationship: Option<String>,
+}
+
 /// Facts and dramatic opportunities intentionally made available to Writing.
 #[derive(Serialize)]
 pub struct WritingView<'a> {
@@ -100,20 +109,19 @@ pub struct WishView<'a> {
     pub preferred_partner: Option<&'a str>,
     pub surface_mode: super::drama::events::WishSurfaceMode,
     pub wish: &'a str,
-    pub contract: &'static str,
+    pub contract: &'a str,
 }
 
 impl<'a> WishView<'a> {
-    fn from_wish(
+    pub fn from_wish(
         wish: &'a super::drama::events::CharacterWish,
         surface_mode: super::drama::events::WishSurfaceMode,
+        contracts: &'a super::drama::events::WishWriterContracts,
     ) -> Self {
         let contract = match surface_mode {
-            super::drama::events::WishSurfaceMode::ActNow => {
-                "wish非台词稿：由owner顺势短句自然起手或随口邀约，严禁照抄、塞满细节或加垫话，不捏造前史、不替玩家拍板。"
-            }
+            super::drama::events::WishSurfaceMode::ActNow => contracts.act_now.as_str(),
             super::drama::events::WishSurfaceMode::MentionAhead => {
-                "wish非台词稿：仅由owner顺口提短话头预约，严禁当场执行、照抄或用“对了/说起来”汇报，不捏造前史、不替玩家拍板。"
+                contracts.mention_ahead.as_str()
             }
         };
         Self {
@@ -126,11 +134,25 @@ impl<'a> WishView<'a> {
     }
 }
 
-fn current_wish_view(drama: Option<&super::drama::DramaState>) -> Option<WishView<'_>> {
-    let creative = &drama?.creative;
-    let sel = creative.selected_wish.as_ref()?;
-    let wish = creative.wishes.iter().find(|w| w.id == sel.wish_id)?;
-    Some(WishView::from_wish(wish, sel.surface_mode))
+fn current_wish_view<'a>(
+    drama: Option<&'a super::drama::DramaState>,
+    contracts: Option<&'a super::drama::events::WishWriterContracts>,
+) -> crate::Result<Option<WishView<'a>>> {
+    let Some(creative) = drama.map(|d| &d.creative) else {
+        return Ok(None);
+    };
+    let Some(sel) = creative.selected_wish.as_ref() else {
+        return Ok(None);
+    };
+    let Some(wish) = creative.wishes.iter().find(|w| w.id == sel.wish_id) else {
+        return Ok(None);
+    };
+    let contracts = contracts.ok_or_else(|| {
+        crate::components::error::Error::InvalidConfiguration(
+            "missing wish writer_contracts for active wish proposal".into(),
+        )
+    })?;
+    Ok(Some(WishView::from_wish(wish, sel.surface_mode, contracts)))
 }
 
 /// One turn's exogenous environment proposal for Writing, without internal tier/id metadata.
@@ -140,16 +162,19 @@ pub struct EnvironmentView<'a> {
     pub condition: &'a str,
     #[serde(skip_serializing_if = "is_empty_slice")]
     pub sensory_details: &'a [String],
-    pub contract: &'static str,
+    pub contract: &'a str,
 }
 
-impl<'a> From<&'a super::drama::events::SelectedEnvironmentProposal> for EnvironmentView<'a> {
-    fn from(proposal: &'a super::drama::events::SelectedEnvironmentProposal) -> Self {
+impl<'a> EnvironmentView<'a> {
+    pub fn from_proposal(
+        proposal: &'a super::drama::events::SelectedEnvironmentProposal,
+        contract: &'a str,
+    ) -> Self {
         Self {
             trigger_kind: proposal.trigger_kind,
             condition: &proposal.condition,
             sensory_details: &proposal.sensory_details,
-            contract: "本轮环境提案是外部客观现场素材，不是既定剧本。先承接玩家输入与眼前正在进行的动作，切忌在开头或段间独立堆砌两三句并列观景式 [...] 旁白把 condition 与 sensory_details 打包照贴：优先只用一处最先闯入感官的声响、气味、光影或小动静自然切入（或直接挂进某名角色的动作与视线中），立刻交由最先受触动的角色反应、出声或动手，其余凝练画面细节按需顺着人物视线或后续往返自然带出；后续出声者须直接承接前人言行形成互动链，严禁拆给不同角色做平行观景点评，也不代主控角色拍板去留或新路线。",
+            contract,
         }
     }
 }
@@ -281,16 +306,16 @@ pub struct RelationshipView<'a> {
     actor: &'a str,
     counterpart: &'a str,
     characterization: &'a str,
-    contract: &'static str,
+    contract: &'a str,
 }
 
-impl<'a> From<&'a super::relationship::Choice> for RelationshipView<'a> {
-    fn from(choice: &'a super::relationship::Choice) -> Self {
+impl<'a> RelationshipView<'a> {
+    pub fn from_choice(choice: &'a super::relationship::Choice, contract: &'a str) -> Self {
         Self {
             actor: &choice.actor,
             counterpart: &choice.counterpart,
             characterization: &choice.characterization,
-            contract: "本轮独立关系角色化是创作取向，不是已发生事实、额外事件或玩家承诺。只规定 actor 本次对 counterpart 的理解、感受和意愿，在当前可感知的具体由头上通过相容的行动、台词或旁白展现；不必额外发言或使用固定赞美句。不替换已有方向、不要求换人或转移活动，不预定 counterpart 回应、接受、配合或改变感情。先承接玩家，既有事实、明确意图与人设边界优先，不伪造触发或落实；本轮之后不自动沿用。",
+            contract,
         }
     }
 }
@@ -321,9 +346,39 @@ impl WorldInputs {
         &'a self,
         snapshot: Option<&'a super::state::PlanningState>,
         turn: usize,
-    ) -> WritingView<'a> {
+        contracts: &'a WriterContracts,
+    ) -> crate::Result<WritingView<'a>> {
         let drama = snapshot.and_then(|s| s.drama.as_ref());
-        WritingView {
+        let drama_directions = drama
+            .map(|s| s.writer_projection_optional(turn, contracts.drama.as_ref()))
+            .transpose()?
+            .flatten();
+        let relationship_characterization = snapshot
+            .and_then(|s| s.relationships.selection_for_turn(turn))
+            .map(|choice| {
+                let contract = contracts.relationship.as_deref().ok_or_else(|| {
+                    crate::components::error::Error::InvalidConfiguration(
+                        "missing relationship writer_contract for active relationship characterization"
+                            .into(),
+                    )
+                })?;
+                Ok::<_, crate::Error>(RelationshipView::from_choice(choice, contract))
+            })
+            .transpose()?;
+        let environment_proposal = drama
+            .and_then(|d| d.creative.selected_environment.as_ref())
+            .map(|proposal| {
+                let contract = contracts.environment.as_deref().ok_or_else(|| {
+                    crate::components::error::Error::InvalidConfiguration(
+                        "missing environment writer_contract for active environment proposal"
+                            .into(),
+                    )
+                })?;
+                Ok::<_, crate::Error>(EnvironmentView::from_proposal(proposal, contract))
+            })
+            .transpose()?;
+        let wish_proposal = current_wish_view(drama, contracts.wish.as_ref())?;
+        Ok(WritingView {
             foreground: &self.background.foreground,
             visible_changes: self
                 .background
@@ -331,15 +386,11 @@ impl WorldInputs {
                 .iter()
                 .map(VisibleChangeBrief::from)
                 .collect(),
-            drama_directions: drama.and_then(|s| s.writer_projection(turn)),
-            relationship_characterization: snapshot
-                .and_then(|s| s.relationships.selection_for_turn(turn))
-                .map(RelationshipView::from),
-            environment_proposal: drama
-                .and_then(|d| d.creative.selected_environment.as_ref())
-                .map(EnvironmentView::from),
-            wish_proposal: current_wish_view(drama),
-        }
+            drama_directions,
+            relationship_characterization,
+            environment_proposal,
+            wish_proposal,
+        })
     }
 }
 impl super::state::PlanningState {
@@ -418,8 +469,22 @@ mod tests {
             visible: vec![],
             offscreen_exits: vec![],
         });
+        let contracts = WriterContracts {
+            drama: None,
+            environment: None,
+            wish: None,
+            relationship: Some(
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/prompts/planning/relationship-writer-contract.md"
+                ))
+                .trim()
+                .to_owned(),
+            ),
+        };
         for view in [
-            serde_json::to_value(inputs.writing_view(Some(&state), 4)).unwrap(),
+            serde_json::to_value(inputs.writing_view(Some(&state), 4, &contracts).unwrap())
+                .unwrap(),
             serde_json::to_value(state.review_view(4, &inputs.background().visible)).unwrap(),
         ] {
             let intent = &view["relationship_characterization"];
@@ -429,12 +494,23 @@ mod tests {
             assert!(intent.get("group_id").is_none());
             assert!(intent.get("candidate_id").is_none());
         }
+        let empty_contracts = WriterContracts {
+            drama: None,
+            environment: None,
+            wish: None,
+            relationship: None,
+        };
+        assert!(inputs.writing_view(Some(&state), 4, &empty_contracts).is_err());
         for turn in [3, 5] {
             assert!(
-                serde_json::to_value(inputs.writing_view(Some(&state), turn))
-                    .unwrap()
-                    .get("relationship_characterization")
-                    .is_none()
+                serde_json::to_value(
+                    inputs
+                        .writing_view(Some(&state), turn, &empty_contracts)
+                        .unwrap()
+                )
+                .unwrap()
+                .get("relationship_characterization")
+                .is_none()
             );
             assert!(
                 serde_json::to_value(state.review_view(turn, &[]))

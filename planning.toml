@@ -1,8 +1,9 @@
-version = 15
+version = 16
 
 [planner]
 enabled = true
 characters = ["巧克力", "香草", "红豆", "椰子", "枫", "桂", "水无月时雨", "草莓"]
+protocol_correction_file = "prompts/planning/protocol-correction.md"
 
 [planner.instructions_files]
 background = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/background.md"]
@@ -19,6 +20,7 @@ input_constraints = ["prompts/planning/input-constraints.md"]
 [planner.background]
 history = "full"
 prefix_scope = "background_full"
+contract_file = "prompts/planning/background-contract.md"
 
 [planner.persona]
 history = { compaction_limit = 55000, retain_turns = 8 }
@@ -56,6 +58,7 @@ facet_catalog_file = "prompts/drama-facets.json"
 characterizations_enabled = true
 characterization_preference_probability = 0.65
 characterization_catalog_file = "prompts/drama-characterizations.json"
+writer_contracts_file = "prompts/planning/drama-writer-contracts.json"
 turn_pressure = 1.0
 minute_cap = 30.0
 minutes_per_pressure = 5.0
@@ -170,6 +173,7 @@ candidate_count = 4
 history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/environment-design.md"]
+writer_contract_file = "prompts/planning/environment-writer-contract.md"
 
 [drama_designer.event_designer.wish]
 enabled = true
@@ -187,6 +191,7 @@ probability_divisor = 12.0
 history = { compaction_limit = 75000, retain_turns = 20 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/wish-generation.md"]
+writer_contracts_file = "prompts/planning/wish-writer-contracts.json"
 
 [drama_designer.event_designer.wish.partner_selection]
 mode = "core_partner_bias"
@@ -201,3 +206,4 @@ base_probability = 0.0
 missed_probability_step = 0.02
 candidate_catalog_file = "prompts/drama-characterizations.json"
 group_catalog_file = "prompts/relationship-groups.json"
+writer_contract_file = "prompts/planning/relationship-writer-contract.md"

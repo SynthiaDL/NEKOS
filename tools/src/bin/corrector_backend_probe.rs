@@ -76,6 +76,7 @@ struct Fixture {
 async fn run_attempt(
     client: &ReplayClient,
     prompts: &CheckedReviewConfig,
+    world_prompts: &nekos_tools::WorldInputPrompts<'_>,
     name: &str,
     fixture: Fixture,
     out: &Path,
@@ -88,7 +89,7 @@ async fn run_attempt(
     );
     let state: nekos::components::planning::state::PlanningState =
         nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
-    let worlds = nekos_tools::world_inputs(&context, &state, None)?;
+    let worlds = nekos_tools::world_inputs(&context, &state, None, world_prompts)?;
     let draft = fixture.draft.check(&context.session.player_character)?;
     let attempt_id = format!("probe-{}", fixture.attempt.id);
     let wall = Instant::now();
@@ -153,6 +154,7 @@ async fn run_attempt(
 async fn run_all(
     client: &ReplayClient,
     prompts: &CheckedReviewConfig,
+    world_prompts: &nekos_tools::WorldInputPrompts<'_>,
     dir: &Path,
     out: &Path,
     parallel: usize,
@@ -181,7 +183,7 @@ async fn run_all(
                 .open_session(&id)?;
             let client = client.with_session(&lanes);
             for (name, fixture) in attempts {
-                run_attempt(&client, prompts, &name, fixture, out).await?;
+                run_attempt(&client, prompts, world_prompts, &name, fixture, out).await?;
             }
             lanes.close().await;
             Ok(())
@@ -253,5 +255,10 @@ async fn main() -> nekos::Result<()> {
     } else {
         ReplayClient::Production(config.build_structured(&store)?)
     };
-    run_all(&client, &prompts, &dir, &out, parallel).await
+    let world_prompts = nekos_tools::WorldInputPrompts::with_overrides(
+        &runtime,
+        &runtime.writer().world_boundary,
+        &prompts.prompts,
+    );
+    run_all(&client, &prompts, &world_prompts, &dir, &out, parallel).await
 }

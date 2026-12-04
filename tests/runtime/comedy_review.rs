@@ -326,7 +326,13 @@ async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
                     .len(),
                 1
             );
-            let brief = serde_json::to_value(partial_state.writer_projection(4)).unwrap();
+            let drama_contracts: nekos::components::planning::drama::brief::DramaWriterContracts =
+                serde_json::from_str(include_str!(
+                    "../../prompts/planning/drama-writer-contracts.json"
+                ))
+                .unwrap();
+            let brief =
+                serde_json::to_value(partial_state.writer_projection(4, &drama_contracts)).unwrap();
             let actors = brief["directions_by_actor"].as_array().unwrap();
             assert_eq!(actors.len(), 2);
             assert!(actors.iter().all(|a| a.get("opening").is_none()));

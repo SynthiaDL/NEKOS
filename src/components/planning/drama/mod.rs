@@ -337,8 +337,8 @@ pub struct Evidence {
     pub actor: String,
     pub facet_id: String,
     pub realized: bool,
-    /// Committed facet performance, even if the required counterpart did not participate.
-    /// Null means no committed performance; it cannot establish proposal handoff.
+    // Committed facet performance, even if the required counterpart did not participate.
+    // Null means no committed performance; it cannot establish proposal handoff.
     pub turn: Option<usize>,
 }
 impl Evidence {
@@ -347,7 +347,7 @@ impl Evidence {
     }
 }
 
-/// Current recognition verdict; historical direction states remain in `Status`.
+// Current recognition verdict; historical direction states remain in `Status`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewStatus {
@@ -361,7 +361,7 @@ pub enum ReviewStatus {
 pub struct Review {
     pub direction_id: String,
     pub status: ReviewStatus,
-    /// New evidence only; omitted actor/facet pairs retain their stored evidence.
+    // New evidence only; omitted actor/facet pairs retain their stored evidence.
     pub evidence: Vec<Evidence>,
 }
 
@@ -369,11 +369,11 @@ pub struct Review {
 #[serde(deny_unknown_fields)]
 pub struct Eligibility {
     pub actor: String,
-    /// Can act on her own initiative in the committed scene.
+    // Can act on her own initiative in the committed scene.
     pub available: bool,
-    /// Only explicit incompatible facet IDs; not a model-selected shortlist.
+    // Only explicit incompatible facet IDs; not a model-selected shortlist.
     pub exclusions: Vec<String>,
-    /// Facets still driving the actor, not all facets ever observed.
+    // Facets still driving the actor, not all facets ever observed.
     pub active_facets: Vec<ActiveFacet>,
     /// Legacy projection field for diagnostics. Final foreground
     /// membership lives in Candidate during planning. Never requested from the model.
@@ -756,7 +756,8 @@ mod tests {
         advance_intervention(&mut state, &config, &assessment, &actors, 2, 0.0).unwrap();
         assert!(state.directions.is_empty());
         assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
-        let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
+        let contracts = brief::test_drama_writer_contracts();
+        let brief = serde_json::to_value(state.writer_projection(2, &contracts)).unwrap();
         assert!(brief.get("actual_events").is_none());
         assert!(brief.get("paused_events").is_none());
     }
@@ -780,11 +781,12 @@ mod tests {
             directions: vec![direction],
             ..Default::default()
         };
-        let pending_brief = serde_json::to_value(state.writer_projection(2)).unwrap();
+        let contracts = brief::test_drama_writer_contracts();
+        let pending_brief = serde_json::to_value(state.writer_projection(2, &contracts)).unwrap();
         assert!(pending_brief["directions_by_actor"][0].get("opening").is_none());
         assert_eq!(pending_brief["direction_openings"][0]["setup"], "pick up rope");
         state.directions[0].core.status = Status::Active;
-        let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
+        let brief = serde_json::to_value(state.writer_projection(2, &contracts)).unwrap();
         assert!(brief.get("direction_openings").is_none());
         assert!(
             brief["directions_by_actor"][0]
@@ -930,10 +932,12 @@ mod tests {
             true
         );
         assert!(
-            serde_json::to_value(state.writer_projection(4))
-                .unwrap()
-                .get("protected_actors")
-                .is_none()
+            serde_json::to_value(
+                state.writer_projection(4, &brief::test_drama_writer_contracts())
+            )
+            .unwrap()
+            .get("protected_actors")
+            .is_none()
         );
     }
 
@@ -1219,6 +1223,7 @@ mod tests {
                 history,
                 timeout_seconds: 180,
                 instructions: "environment fixture".into(),
+                writer_contract: "environment writer contract fixture".into(),
             },
             wish: super::events::WishConfig {
                 enabled: false,
@@ -1236,6 +1241,10 @@ mod tests {
                 history,
                 timeout_seconds: 180,
                 instructions: "wish fixture".into(),
+                writer_contracts: Some(super::events::WishWriterContracts {
+                    act_now: "wish act_now contract fixture".into(),
+                    mention_ahead: "wish mention_ahead contract fixture".into(),
+                }),
                 partner_selection: super::WishPartnerSelectionConfig::Uniform {
                     include_player: true,
                     allow_solo: true,
@@ -1299,6 +1308,7 @@ mod tests {
                 pair: 2,
                 trio: 1,
             },
+            brief::test_drama_writer_contracts(),
         );
         let assessment = InterventionAssessment {
             facts: crate::components::planning::drama::events::FactReview::default(),
@@ -1460,10 +1470,12 @@ mod tests {
             checked.intervention().max_direction_actors
         );
         assert!(
-            serde_json::to_value(state.writer_projection(2))
-                .unwrap()
-                .get("directions_by_actor")
-                .is_none()
+            serde_json::to_value(
+                state.writer_projection(2, &brief::test_drama_writer_contracts())
+            )
+            .unwrap()
+            .get("directions_by_actor")
+            .is_none()
         );
     }
 

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 fn invalid(message: &str) -> Error {
     Error::InvalidModelOutput(format!("interaction activity: {message}"))
 }
-/// One end of a recognized plausible length, ordered from shortest to longest.
+// One end of a recognized plausible length, ordered from shortest to longest.
 #[derive(
     strum::VariantArray,
     Debug,
@@ -50,8 +50,8 @@ pub struct ActivityStart {
     pub observed_at: Option<String>,
     pub estimate: Option<Estimate>,
 }
-/// A larger occasion several people are part of, such as breakfast, a nap or a queue; not a
-/// conversation or a gesture. It bounds when someone may plausibly walk away from it.
+// A larger occasion several people are part of, such as breakfast, a nap or a queue; not a
+// conversation or a gesture. It bounds when someone may plausibly walk away from it.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ActivityScene {
@@ -60,7 +60,7 @@ pub struct ActivityScene {
     pub shortest: Span,
     pub longest: Span,
     pub duration_basis: DurationBasis,
-    /// Index of the same occasion in the previous turn's scenes; null when it begins here.
+    // Index of the same occasion in the previous turn's scenes; null when it begins here.
     pub continues: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
@@ -77,7 +77,7 @@ impl ActivityScene {
         }
     }
 }
-/// An NPC's concrete request to another NPC in the latest committed turn, not yet answered.
+// An NPC's concrete request to another NPC in the latest committed turn, not yet answered.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PendingRequest {
@@ -103,7 +103,7 @@ impl PendingRequest {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-/// A concrete direct interaction; sharing an occasion is represented by a scene instead.
+// A concrete direct interaction; sharing an occasion is represented by a scene instead.
 pub struct Activity {
     pub matter: String,
     #[schemars(length(min = 2))]
@@ -111,7 +111,7 @@ pub struct Activity {
     pub shortest: Span,
     pub longest: Span,
     pub duration_basis: DurationBasis,
-    /// Index of the same activity in the immediately previous committed turn.
+    // Index of the same activity in the immediately previous committed turn.
     pub continues: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
