@@ -725,27 +725,65 @@ fn user_docs_and_dist_readme_stay_self_contained() {
         }
     }
 
-    // scripts/templates/README.dist.md is installed at the archive root as README.md.
-    let dist_readme = root.join("scripts/templates/README.dist.md");
-    let content = std::fs::read_to_string(&dist_readme)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", dist_readme.display()));
-    for (line, raw_target) in extract_markdown_links(&content) {
-        let Some(path_part) = normalize_relative_markdown_target(&raw_target) else {
-            continue;
-        };
-        let canon_target = root.join(path_part).canonicalize().unwrap_or_else(|error| {
-            panic!(
-                "{}:{line}: dist README link {raw_target:?} does not resolve from archive root: {error}",
-                dist_readme.display()
-            )
-        });
-        let rel_target = canon_target.strip_prefix(&canon_root).unwrap();
-        assert!(
-            is_bundled_release_path(rel_target),
-            "{}:{line}: dist README must only link to release-packaged files (unexpected link to {})",
-            dist_readme.display(),
-            rel_target.display()
-        );
+    // Release archive README.md is composed from README.md up to the dist marker plus
+    // scripts/templates/README.dist-appendix.md (see scripts/package-linux-gnu.sh).
+    const DIST_README_MARKER: &str = "<!-- nekos:dist-readme-end -->";
+    let root_readme = root.join("README.md");
+    let root_readme_content = std::fs::read_to_string(&root_readme)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", root_readme.display()));
+    let marker_lines: Vec<usize> = root_readme_content
+        .lines()
+        .enumerate()
+        .filter_map(|(idx, line)| (line == DIST_README_MARKER).then_some(idx))
+        .collect();
+    assert_eq!(
+        marker_lines.len(),
+        1,
+        "{}: expected exactly one `{DIST_README_MARKER}` marker line",
+        root_readme.display()
+    );
+    let root_readme_prefix = root_readme_content
+        .lines()
+        .take(marker_lines[0])
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !root_readme_prefix.trim().is_empty(),
+        "{}: release README prefix before `{DIST_README_MARKER}` must not be empty",
+        root_readme.display()
+    );
+
+    let dist_appendix = root.join("scripts/templates/README.dist-appendix.md");
+    let dist_appendix_content = std::fs::read_to_string(&dist_appendix)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", dist_appendix.display()));
+    assert!(
+        !dist_appendix_content.trim().is_empty(),
+        "{}: dist README appendix must not be empty",
+        dist_appendix.display()
+    );
+
+    for (source_path, content) in [
+        (&root_readme, root_readme_prefix.as_str()),
+        (&dist_appendix, dist_appendix_content.as_str()),
+    ] {
+        for (line, raw_target) in extract_markdown_links(content) {
+            let Some(path_part) = normalize_relative_markdown_target(&raw_target) else {
+                continue;
+            };
+            let canon_target = root.join(path_part).canonicalize().unwrap_or_else(|error| {
+                panic!(
+                    "{}:{line}: dist README link {raw_target:?} does not resolve from archive root: {error}",
+                    source_path.display()
+                )
+            });
+            let rel_target = canon_target.strip_prefix(&canon_root).unwrap();
+            assert!(
+                is_bundled_release_path(rel_target),
+                "{}:{line}: dist README must only link to release-packaged files (unexpected link to {})",
+                source_path.display(),
+                rel_target.display()
+            );
+        }
     }
 }
 

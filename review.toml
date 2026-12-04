@@ -43,7 +43,7 @@ prefix_scope = "review_compact"
 id = "stable_character"
 task = "character"
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md"]
-task_instructions_files = ["prompts/review/stable_character.md"]
+task_instructions_files = ["prompts/review/shared-review-base.md", "prompts/review/stable_character.md"]
 history = { compaction_limit = 40000, retain_turns = 5 }
 world = "review"
 prefix_scope = "review_compact"

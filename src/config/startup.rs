@@ -82,6 +82,7 @@ impl<State> StartupConfig<State> {
     }
     fn validate_components(&self) -> Result<()> {
         if let Some(planner) = &self.planner
+            && planner.relationships.enabled
             && planner.relationships.groups.iter().any(|group| {
                 !planner.characters.contains(&group.counterpart)
                     && group.counterpart != self.player_character
@@ -102,7 +103,7 @@ impl<State> StartupConfig<State> {
             |id| self.audits.contains_key(id),
             self.expression_tasks.keys(),
             |id| self.expression_tasks.contains_key(id),
-            crate::orchestrator::ExpressionClientPolicy::AllDeclared,
+            crate::orchestrator::ExpressionClientPolicy::EnabledRequiredDeclaredAllowed,
             true,
             true,
         )

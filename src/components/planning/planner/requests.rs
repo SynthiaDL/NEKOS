@@ -1053,12 +1053,7 @@ impl WorldPlanningSession<'_> {
                 trigger_kind: env.trigger_kind,
                 condition: &env.condition,
             });
-        let schema = EventsResult::schema(
-            pending_gag.map(|g| g.id.as_str()),
-            state.creative.pending_reactive_review,
-            pending_environment.is_some(),
-            pending_wish.is_some(),
-        )?;
+        let schema = EventsResult::schema()?;
         self.recognition_request_with_schema(
             PlanningTask::Events,
             EventInput {

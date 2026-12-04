@@ -68,6 +68,9 @@ impl Config {
                     .into(),
             ));
         }
+        if !self.enabled {
+            return Ok(());
+        }
         let mut ids = BTreeSet::new();
         for c in &self.candidates {
             if c.id.trim().is_empty()

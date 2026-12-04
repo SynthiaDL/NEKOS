@@ -93,7 +93,18 @@ mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/scenes"
 install -m 0755 "$BIN_NEKOS" "$STAGE_DIR/bin/nekos"
 install -m 0755 "$BIN_MIGRATE" "$STAGE_DIR/bin/nekos-storage-migrate"
 install -m 0755 "$ROOT_DIR/scripts/templates/run.sh" "$STAGE_DIR/run.sh"
-install -m 0644 "$ROOT_DIR/scripts/templates/README.dist.md" "$STAGE_DIR/README.md"
+
+DIST_README_MARKER='<!-- nekos:dist-readme-end -->'
+marker_count="$(grep -Fxc "$DIST_README_MARKER" "$ROOT_DIR/README.md" || true)"
+if [ "$marker_count" -ne 1 ]; then
+    echo "error: expected exactly one '$DIST_README_MARKER' marker line in README.md (found $marker_count)" >&2
+    exit 1
+fi
+{
+    awk -v marker="$DIST_README_MARKER" '$0 == marker { exit } { print }' "$ROOT_DIR/README.md"
+    cat "$ROOT_DIR/scripts/templates/README.dist-appendix.md"
+} > "$STAGE_DIR/README.md"
+chmod 0644 "$STAGE_DIR/README.md"
 
 for cfg in runtime.toml planning.toml writing.toml review.toml options.toml LICENSE; do
     [ -f "$ROOT_DIR/$cfg" ] || { echo "error: missing required file: $cfg" >&2; exit 1; }

@@ -66,7 +66,7 @@ impl OptionsConfig {
                 "options.protocol_repair_attempts must be in 0..=3".into(),
             ));
         }
-        if self.data.instructions.trim().is_empty() {
+        if self.data.enabled && self.data.instructions.trim().is_empty() {
             return Err(Error::InvalidConfiguration(
                 "options instructions must not be empty".into(),
             ));
@@ -250,14 +250,27 @@ mod tests {
     }
 
     #[test]
-    fn disabled_options_config_still_validates_all_fields_and_instructions() {
-        let disabled =
-            include_str!("../../../../options.toml").replace("enabled = true", "enabled = false");
+    fn disabled_options_config_skips_instruction_files_but_validates_static_fields() {
+        let disabled = include_str!("../../../../options.toml")
+            .replace("enabled = true", "enabled = false")
+            .replace(
+                "instructions_files = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/nekopara-options.md\"]",
+                "instructions_files = [\"missing-options-prompt.md\"]",
+            );
         let checked = file::OptionsConfigFile::parse(&disabled)
             .unwrap()
             .resolve(std::path::Path::new("."))
             .unwrap();
         assert!(!checked.enabled);
         assert_eq!(checked.option_count, 3);
+        assert!(checked.instructions.is_empty());
+
+        let bad_count = disabled.replace("option_count = 3", "option_count = 0");
+        assert!(
+            file::OptionsConfigFile::parse(&bad_count)
+                .unwrap()
+                .resolve(std::path::Path::new("."))
+                .is_err()
+        );
     }
 }

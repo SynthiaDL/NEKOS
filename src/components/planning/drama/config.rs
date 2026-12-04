@@ -45,7 +45,7 @@ pub struct DramaConfig<State = nekos_contracts::state::Unchecked> {
 pub struct ConfigChecked {
     characters: Box<[String]>,
     counterpart_selection: super::CounterpartSelection,
-    wish_partner_selection: super::WishPartnerSelection,
+    wish_partner_selection: Option<super::WishPartnerSelection>,
 }
 impl<State> Serialize for DramaConfig<State> {
     fn serialize<S: serde::Serializer>(
@@ -122,8 +122,8 @@ impl DramaConfig<ConfigChecked> {
         &self.state.counterpart_selection
     }
 
-    pub fn wish_partner_selection(&self) -> &super::WishPartnerSelection {
-        &self.state.wish_partner_selection
+    pub fn wish_partner_selection(&self) -> Option<&super::WishPartnerSelection> {
+        self.state.wish_partner_selection.as_ref()
     }
 
     pub fn characters(&self) -> &[String] {
@@ -212,12 +212,17 @@ impl DramaConfig {
             .intervention
             .counterpart_selection
             .check(characters)?;
-        let wish_partner_selection = self
-            .config
-            .event_designer
-            .wish
-            .partner_selection
-            .check(characters)?;
+        let wish_partner_selection = if self.config.event_designer.wish.enabled {
+            Some(
+                self.config
+                    .event_designer
+                    .wish
+                    .partner_selection
+                    .check(characters)?,
+            )
+        } else {
+            None
+        };
         Ok(DramaConfig {
             config: self.config,
             state: ConfigChecked {
@@ -239,8 +244,12 @@ impl DramaConfigData {
         self.event_designer.payoff.validate()?;
         let check_step = |history: crate::components::context::HistoryPolicy,
                           timeout: u64,
-                          instructions: &str| {
-            if !history.is_valid() || timeout == 0 || instructions.trim().is_empty() {
+                          instructions: &str,
+                          require_instructions: bool| {
+            if !history.is_valid()
+                || timeout == 0
+                || (require_instructions && instructions.trim().is_empty())
+            {
                 Err(invalid("invalid event designer function configuration"))
             } else {
                 Ok(())
@@ -250,13 +259,27 @@ impl DramaConfigData {
         if c.candidate_count == 0 || c.candidate_count > 20 {
             return Err(invalid("invalid event designer function configuration"));
         }
-        check_step(c.history, c.timeout_seconds, &c.instructions)?;
+        check_step(
+            c.history,
+            c.timeout_seconds,
+            &c.instructions,
+            self.event_designer.facet_comedy.enabled,
+        )?;
         self.event_designer.setups.validate()?;
+        let comedy_review_active = self.event_designer.comedy_review_enabled
+            && (self.event_designer.facet_comedy.enabled
+                || self.event_designer.reactive_comedy.enabled
+                || self.event_designer.comedy_escalation.enabled);
         for step in [
             &self.event_designer.comedy_review,
             &self.event_designer.comedy_revision,
         ] {
-            check_step(step.history, step.timeout_seconds, &step.instructions)?;
+            check_step(
+                step.history,
+                step.timeout_seconds,
+                &step.instructions,
+                comedy_review_active,
+            )?;
         }
         self.intervention.validate()?;
         let gate = &self.intervention.activity_coupling;

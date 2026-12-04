@@ -312,7 +312,7 @@ mod tests {
     fn tracked_review_full_stages_share_identical_base_instructions_and_argon_drops_scene() {
         let checked = config().check().unwrap();
         let expected = &checked.verification.instructions;
-        assert!(expected.contains("# NEKOPARA Post-Vol. 4 Scene Review"));
+        assert!(expected.contains("# Scene Review"));
         assert_eq!(&checked.revision_continuity.instructions, expected);
         let shared_audits: Vec<_> = checked
             .audits
@@ -349,6 +349,12 @@ mod tests {
         assert_eq!(compact_audits[0].history, compact_audits[1].history);
         assert!(!compact_audits[0].task_instructions.trim().is_empty());
         assert!(!compact_audits[1].task_instructions.trim().is_empty());
+        let stable_character = compact_audits
+            .iter()
+            .find(|a| a.id.as_str() == "stable_character")
+            .expect("stable_character audit");
+        assert!(stable_character.task_instructions.contains("# Scene Review"));
+        assert!(stable_character.task_instructions.contains("## 本次专项检查"));
         let argon = checked
             .expression_tasks
             .iter()

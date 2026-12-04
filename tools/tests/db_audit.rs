@@ -1814,7 +1814,7 @@ fn separates_idle_ttl_cache_misses_from_hot_misses_including_parallel_forks_and_
         .unwrap();
     };
 
-    // Antigravity (TTL = 600s): initial warm call at t=1000, idle miss at t=2000 (gap 998s >= 600s).
+    // Antigravity (TTL = 240s): initial warm call at t=1758, idle miss at t=2000 (gap 240s >= 240s).
     seed_keyed(
         "ag-1",
         0,
@@ -1826,7 +1826,7 @@ fn separates_idle_ttl_cache_misses_from_hot_misses_including_parallel_forks_and_
         false,
         20_000,
         0,
-        1_000,
+        1_758,
         2_000,
     );
     seed_keyed(
@@ -2296,4 +2296,242 @@ fn detects_shared_base_cache_lag_and_partial_cache_collapse_without_small_prompt
     assert!(text.contains("[shared_base_cache_lag]"), "{text}");
     assert!(text.contains("滞后/冻结"), "{text}");
     assert!(text.contains("复用会话缓存部分坍塌"), "{text}");
+}
+
+#[test]
+fn exempts_history_prewarm_incomplete_attempts_idle_gaps_physical_bloat_and_post_ttl_base_cascade() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("false_positives.sqlite");
+    let conn = create_current_db(&db_path);
+
+    // 1. Consecutive `history_prewarm` cold starts on Antigravity are intentional cold-seeds.
+    for i in 0..4 {
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: &format!("hp-{i}"),
+                stage_index: 0,
+                session_id: "sess-fp",
+                stage: "history_prewarm",
+                backend: "antigravity",
+                model: "gemini-4-neon-low",
+                input: Some("ack"),
+                output: "ok",
+                usage: usage(65_000, 0, 50),
+                created_at: 1_000 + i * 30,
+                cli_version: Some("1.5.16"),
+                instructions_bytes: Some(220_000),
+                session_reused: Some(false),
+            },
+        );
+    }
+
+    // 2. Non-completed (`running` / `cancelled`) cold starts and cross-TTL cold starts do not form
+    //    `session_cold_start_churn`, whereas 3 completed in-TTL cold starts still do.
+    for (attempt_id, status, ts) in [
+        ("drama-run", "running", 1_000),
+        ("drama-cancel", "cancelled", 1_010),
+        ("drama-ok", "completed", 1_020),
+    ] {
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id,
+                stage_index: 0,
+                session_id: "sess-fp",
+                stage: "drama_events",
+                backend: "codex-app-server",
+                model: "gpt-6.2-sol",
+                input: Some("payload"),
+                output: "ok",
+                usage: usage(30_000, 0, 100),
+                created_at: ts,
+                cli_version: Some("0.171.0"),
+                instructions_bytes: Some(80_000),
+                session_reused: Some(false),
+            },
+        );
+        conn.execute(
+            "UPDATE generation_attempts SET status = ?1 WHERE id = ?2",
+            params![status, attempt_id],
+        )
+        .unwrap();
+    }
+    for (idx, ts) in [1_000, 5_000, 9_000].into_iter().enumerate() {
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: &format!("ttl-gap-{idx}"),
+                stage_index: 0,
+                session_id: "sess-fp",
+                stage: "drama_persona",
+                backend: "codex-app-server",
+                model: "gpt-6.2-sol",
+                input: Some("payload"),
+                output: "ok",
+                usage: usage(30_000, 0, 100),
+                created_at: ts,
+                cli_version: Some("0.171.0"),
+                instructions_bytes: Some(80_000),
+                session_reused: Some(false),
+            },
+        );
+    }
+
+    // 3. Multi-chunk cold bootstrap: cumulative `usage.input_tokens` (193,769) exceeds threshold
+    //    122,240, but single-step `physical_input_tokens` (68,116) is normal -> NOT PromptBloat.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "chunked-ok",
+            stage_index: 0,
+            session_id: "sess-fp",
+            stage: "history_prewarm",
+            backend: "antigravity",
+            model: "gemini-4-neon-low",
+            input: Some(&"x".repeat(200)),
+            output: "ok",
+            usage: usage(193_769, 123_605, 100),
+            created_at: 2_000,
+            cli_version: Some("1.5.16"),
+            instructions_bytes: Some(100_000),
+            session_reused: Some(false),
+        },
+    );
+    conn.execute(
+        "UPDATE generation_stages SET physical_input_tokens = 68116 WHERE attempt_id = 'chunked-ok'",
+        [],
+    )
+    .unwrap();
+
+    // Real physical bloat (150,000 > 122,240) must still trigger PromptBloat.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "phys-bloat",
+            stage_index: 0,
+            session_id: "sess-fp",
+            stage: "writer_draft",
+            backend: "antigravity",
+            model: "gemini-4-neon-low",
+            input: Some(&"x".repeat(200)),
+            output: "ok",
+            usage: usage(150_000, 0, 100),
+            created_at: 2_050,
+            cli_version: Some("1.5.16"),
+            instructions_bytes: Some(100_000),
+            session_reused: Some(false),
+        },
+    );
+    conn.execute(
+        "UPDATE generation_stages SET physical_input_tokens = 150000 WHERE attempt_id = 'phys-bloat'",
+        [],
+    )
+    .unwrap();
+
+    // 4. Shared-base post-TTL cascade: after a >3600s pause since the last `ephemeral_base_sync`,
+    //    fork 1 misses (idle-TTL), fork 2 and the turn-end `ephemeral_base_sync` hit instructions-only
+    //    (27,520) — none of those may emit SharedBaseCacheLag or CacheRatioDrop. Once the new sync
+    //    completes, a subsequent hot lagging fork MUST still be detected.
+    let seed_base = |attempt_id: &str,
+                     stage_index: i64,
+                     stage: &str,
+                     reused: bool,
+                     input_tokens: u64,
+                     cached_tokens: u64,
+                     created_at: i64| {
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id,
+                stage_index,
+                session_id: "sess-fp",
+                stage,
+                backend: "codex-app-server",
+                model: "gpt-6.2-sol",
+                input: Some("payload"),
+                output: "ok",
+                usage: usage(input_tokens, cached_tokens, 100),
+                created_at,
+                cli_version: Some("0.171.0"),
+                instructions_bytes: Some(86_000),
+                session_reused: Some(reused),
+            },
+        );
+        conn.execute(
+            "UPDATE generation_stages SET cache_strategy = 'explicit_cross_session', \
+             prefix_cache_key = 'base-post-ttl', compacted = 0, duration_ms = 1000 \
+             WHERE attempt_id = ?1 AND stage_index = ?2",
+            params![attempt_id, stage_index],
+        )
+        .unwrap();
+    };
+    seed_base("sb-sync-1", 0, "ephemeral_base_sync", false, 70_000, 0, 1_000);
+    seed_base("sb-sync-2", 0, "ephemeral_base_sync", true, 71_000, 69_760, 1_060);
+    seed_base("sb-ver-1", 1, "verification", true, 72_000, 69_760, 1_080);
+    // 17h idle pause -> first fork misses, second fork + base sync hit instructions only (27,520).
+    seed_base("sb-after-1", 1, "audit_provenance_authority", true, 73_000, 0, 63_600);
+    seed_base("sb-after-2", 2, "verification", true, 73_000, 27_520, 63_615);
+    seed_base("sb-sync-3", 0, "ephemeral_base_sync", true, 71_500, 27_520, 63_620);
+    // Hot fork 30s after `sb-sync-3` still stuck at 27,520 -> MUST emit SharedBaseCacheLag.
+    seed_base("sb-hot-lag", 1, "verification", true, 73_500, 27_520, 63_650);
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let full_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(full_out.status.code(), Some(1));
+    let full = parse_json_stdout(&full_out);
+
+    assert!(
+        !full
+            .anomalies
+            .iter()
+            .any(|a| a.kind == AnomalyKind::SessionColdStartChurn),
+        "unexpected cold-start churn: {:?}",
+        full.anomalies
+    );
+    let bloats: Vec<_> = full
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::PromptBloat)
+        .collect();
+    assert_eq!(bloats.len(), 1, "{:?}", full.anomalies);
+    assert_eq!(bloats[0].attempt_id.as_deref(), Some("phys-bloat"));
+
+    assert!(
+        !full
+            .anomalies
+            .iter()
+            .any(|a| a.kind == AnomalyKind::CacheRatioDrop),
+        "unexpected post-TTL cache ratio drop: {:?}",
+        full.anomalies
+    );
+    let lags: Vec<_> = full
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::SharedBaseCacheLag)
+        .collect();
+    assert_eq!(lags.len(), 1, "{:?}", full.anomalies);
+    assert_eq!(lags[0].attempt_id.as_deref(), Some("sb-hot-lag"));
+    assert_eq!(lags[0].details["idle_secs"], 29);
+
+    // Same post-TTL exemption must hold when `--since` starts after `sb-sync-2` (at 63_600).
+    let since_out = run_db_audit(&["--db", db_arg, "--since", "63600", "--json"]);
+    assert_eq!(since_out.status.code(), Some(1));
+    let since_report = parse_json_stdout(&since_out);
+    assert!(
+        !since_report
+            .anomalies
+            .iter()
+            .any(|a| a.kind == AnomalyKind::CacheRatioDrop),
+        "{:?}",
+        since_report.anomalies
+    );
+    let since_lags: Vec<_> = since_report
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::SharedBaseCacheLag)
+        .collect();
+    assert_eq!(since_lags.len(), 1, "{:?}", since_report.anomalies);
+    assert_eq!(since_lags[0].attempt_id.as_deref(), Some("sb-hot-lag"));
 }

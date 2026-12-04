@@ -4,10 +4,10 @@
 
 按顺序覆盖 drama.activity_turns 中每个尚未识别轮次，输出 {turn,activities,scenes}。只记录实际发生的活动与场合，不识别互动类别、组合重复、主动权、观感或是否需要调度。
 
-activities 只记录至少两人之间实际进行中的具体直接互动，例如互相喂食、靠着嘉祥休息、共同挑选模型、正在商量一项具体分工。它保留原有具体互动的占用语义，不是所有正在做的事情清单。每项 {matter,participants,shortest,longest,duration_basis,continues}：
+activities 只记录至少两人之间实际进行中的具体直接互动，例如互相喂食、靠着 {{PLAYER_CHARACTER}} 休息、共同挑选模型、正在商量一项具体分工。它保留原有具体互动的占用语义，不是所有正在做的事情清单。每项 {matter,participants,shortest,longest,duration_basis,continues}：
 - matter 描述这件具体事情，不写抽象性格标签、未来提案或未发生事实。
 - participants 至少包含两名直接参与这项互动的人物，可包含玩家 {{PLAYER_CHARACTER}}（NPC 名字见下方 characters 名单）。只有已实际参与的人才计入；仅收到邀请、请求、被表达愿望不算已参与受邀活动。提出牵手请求不等于已牵手，等待回应不启动牵手计时；顺口评论、同处现场、被提及不等于参与该活动。不同活动分别记录，不按所有人物对拆分。
-- 一起吃早餐、一起参观展馆、一起出门等一般共同处境只放在 scenes，不把场合的全体成员再复制到 activities。各自进食、喝茶、睡觉、独自做事不单独建立互动活动；其中有人实际喂另一人、一起试喝、共同讨论或协作时，只记录实际直接互动及其参与者。例如嘉祥吃面包、枫喝奶茶、红豆也在吃早餐：只有 breakfast 场合，没有三人的共同互动；香草递果酱给嘉祥时，可另外记录香草与嘉祥这项互动，其他同桌人物不加入。
+- 一起吃早餐、一起参观展馆、一起出门等一般共同处境只放在 scenes，不把场合的全体成员再复制到 activities。各自进食、喝茶、睡觉、独自做事不单独建立互动活动；其中有人实际喂另一人、一起试喝、共同讨论或协作时，只记录实际直接互动及其参与者。例如 {{PLAYER_CHARACTER}} 吃面包、同伴甲喝奶茶、同伴乙也在吃早餐：只有 breakfast 场合，没有三人的共同互动；同伴丙递果酱给 {{PLAYER_CHARACTER}} 时，可另外记录同伴丙与 {{PLAYER_CHARACTER}} 这项互动，其他同桌人物不加入。
 - 请求时另有实际持续的拉袖、依偎等互动时，只登记那项实际活动，不把它作为受邀活动已经开始的证据；普通短暂动作不自动建立持续活动。
 - shortest、longest 估计整项活动的合理持续时间，分别选 few_minutes、quarter_hour、half_hour、hour、hours，shortest 不晚于 longest。不确定可给宽区间。duration_basis=stated 仅限正文明说整个活动的时长或结束条件，否则 common_sense。只识别时长，不评价是否应该继续。
 - continues 是上一已提交轮次同一具体活动的 index，首次出现填 null。上一轮使用 drama.previous_scenes.activities（首个待处理轮次前的提交边界），或本批上一轮 activities。换成不同事情即使参与者完全相同，也填 null；参与者加入离开而同一活动继续可引用原活动，至少保留一名实际参与者。每个旧活动最多延续为一项新活动。不按人物组合或措辞近似自动延续。

@@ -215,6 +215,7 @@ struct StageRow {
     attempt_id: String,
     stage_index: i64,
     session_id: Option<String>,
+    attempt_status: Option<String>,
     stage: String,
     backend: String,
     model: String,
@@ -290,6 +291,7 @@ struct BaseSyncSnapshot {
     attempt_id: String,
     stage_index: i64,
     input_tokens: u64,
+    created_at: i64,
 }
 
 #[derive(Debug, Default)]
@@ -472,10 +474,10 @@ fn load_stages(
     } else {
         "NULL"
     };
-    let session_expr = if has_attempts_table {
-        "ga.session_id"
+    let (session_expr, attempt_status_expr) = if has_attempts_table {
+        ("ga.session_id", "ga.status")
     } else {
-        "NULL"
+        ("NULL", "NULL")
     };
     let join_clause = if has_attempts_table {
         "LEFT JOIN generation_attempts ga ON ga.id = gs.attempt_id"
@@ -548,7 +550,7 @@ fn load_stages(
              SELECT 1 FROM generation_stages prior WHERE prior.attempt_id = gs.attempt_id \
              AND prior.stage_index = gs.stage_index - 1 AND {previous_backend} = 'local' AND prior.model = 'prewarm' \
          ) ELSE 0 END, {prefix_key_expr}, {previous_base_expr}, {cache_strategy_expr}, {compacted_expr}, \
-         {physical_input_tokens_expr}, {duration_ms_expr} \
+         {physical_input_tokens_expr}, {duration_ms_expr}, {attempt_status_expr} \
          FROM generation_stages gs {join_clause}"
     );
 
@@ -622,6 +624,7 @@ fn load_stages(
                 attempt_id: row.get(0)?,
                 stage_index: row.get(1)?,
                 session_id: row.get(2)?,
+                attempt_status: row.get(20)?,
                 stage: row.get(3)?,
                 backend,
                 model,
@@ -700,7 +703,7 @@ fn load_prior_key_context(
          ORDER BY created_at DESC, attempt_id DESC, stage_index DESC"
     );
     let sync_sql = format!(
-        "SELECT attempt_id, stage_index, usage_json \
+        "SELECT attempt_id, stage_index, usage_json, created_at \
          FROM generation_stages \
          WHERE {prefix_key_col} = ?1 AND stage = 'ephemeral_base_sync' AND created_at < ?2 \
          ORDER BY created_at DESC, attempt_id DESC, stage_index DESC"
@@ -756,11 +759,12 @@ fn load_prior_key_context(
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
                 ))
             })
             .map_err(|err| format!("查询共享基线前置同步失败: {err}"))?;
         for row in sync_rows {
-            let (attempt_id, stage_index, usage_json) =
+            let (attempt_id, stage_index, usage_json, created_at) =
                 row.map_err(|err| format!("读取共享基线前置同步行失败: {err}"))?;
             if let Ok(usage) = serde_json::from_str::<Usage>(&usage_json)
                 && usage.input_tokens > 0
@@ -771,6 +775,7 @@ fn load_prior_key_context(
                         attempt_id,
                         stage_index,
                         input_tokens: usage.input_tokens,
+                        created_at,
                     },
                 );
                 break;
@@ -1074,6 +1079,7 @@ fn detect_cache_usage_anomalies(
         timeline.insert(CacheTimelineKey::PrefixKey(key), activity.clone());
     }
     let mut stage_idle_secs = BTreeMap::new();
+    let mut base_sync_idle_secs = BTreeMap::new();
     let mut latest_base_sync: BTreeMap<&str, BaseSyncSnapshot> = BTreeMap::new();
     for (key, sync) in &prior_key_context.last_base_sync {
         latest_base_sync.insert(key.as_str(), sync.clone());
@@ -1245,7 +1251,20 @@ fn detect_cache_usage_anomalies(
         }
 
         // Shared-base fork cache lag / freeze tracking on prefix_cache_key.
+        // Ephemeral forks do not write a reusable cache breakpoint at the shared-base
+        // boundary, so shared-base TTL expiration is anchored to the latest base sync.
         if let Some(key) = stage.prefix_cache_key.as_deref() {
+            let sync_idle_secs = latest_base_sync.get(key).and_then(|sync| {
+                (stage.created_at > 0 && sync.created_at > 0)
+                    .then(|| started_at.saturating_sub(sync.created_at))
+            });
+            if let Some(idle) = sync_idle_secs {
+                base_sync_idle_secs.insert((stage.attempt_id.as_str(), stage.stage_index), idle);
+            }
+            let sync_idle_ttl_expired = sync_idle_secs
+                .zip(idle_ttl_secs)
+                .is_some_and(|(idle, ttl)| idle >= ttl);
+
             if stage.stage == "ephemeral_base_sync" {
                 if (stage.session_reused == Some(false) || stage.compacted == Some(true))
                     && let Some(episode) = open_base_lag.remove(key)
@@ -1259,6 +1278,7 @@ fn detect_cache_usage_anomalies(
                             attempt_id: stage.attempt_id.clone(),
                             stage_index: stage.stage_index,
                             input_tokens: usage.input_tokens,
+                            created_at: stage.created_at,
                         },
                     );
                 }
@@ -1273,7 +1293,7 @@ fn detect_cache_usage_anomalies(
             {
                 let deficit = sync.input_tokens.saturating_sub(usage.cached_input_tokens);
                 let deficit_ratio = ratio_u64(deficit, sync.input_tokens);
-                if idle_ttl_expired {
+                if sync_idle_ttl_expired {
                     if let Some(episode) = open_base_lag.remove(key) {
                         episode.flush(anomalies);
                     }
@@ -1288,7 +1308,7 @@ fn detect_cache_usage_anomalies(
                             sync,
                             deficit,
                             deficit_ratio,
-                            idle_secs,
+                            sync_idle_secs,
                         ),
                         None => {
                             open_base_lag.insert(
@@ -1299,7 +1319,7 @@ fn detect_cache_usage_anomalies(
                                     sync,
                                     deficit,
                                     deficit_ratio,
-                                    idle_secs,
+                                    sync_idle_secs,
                                 ),
                             );
                         }
@@ -1307,7 +1327,7 @@ fn detect_cache_usage_anomalies(
                 } else if let Some(episode) = open_base_lag.remove(key) {
                     episode.flush(anomalies);
                 }
-            } else if idle_ttl_expired
+            } else if (sync_idle_ttl_expired || idle_ttl_expired)
                 && let Some(episode) = open_base_lag.remove(key)
             {
                 episode.flush(anomalies);
@@ -1378,9 +1398,14 @@ fn detect_cache_usage_anomalies(
                                     .any(|ord| *ord > prev_ord && *ord < curr_ord)
                             })
                         });
-                        let idle_secs = stage_idle_secs
+                        let idle_secs = base_sync_idle_secs
                             .get(&(stage.attempt_id.as_str(), stage.stage_index))
-                            .copied();
+                            .copied()
+                            .or_else(|| {
+                                stage_idle_secs
+                                    .get(&(stage.attempt_id.as_str(), stage.stage_index))
+                                    .copied()
+                            });
                         let idle_ttl_secs = backend_cache_idle_ttl_secs(&stage.backend);
                         let idle_ttl_expired = idle_secs
                             .zip(idle_ttl_secs)
@@ -1532,23 +1557,29 @@ fn detect_prompt_injection_anomalies(stages: &[StageRow], anomalies: &mut Vec<An
             continue;
         };
 
+        let measured_input_tokens = stage
+            .physical_input_tokens
+            .filter(|&tokens| tokens > 0)
+            .unwrap_or(usage.input_tokens);
         let sent_bytes = instructions_bytes.saturating_add(stage.input_bytes);
         let threshold = prompt_bloat_threshold(sent_bytes);
-        if usage.input_tokens > threshold {
+        if measured_input_tokens > threshold {
             anomalies.push(stage_anomaly(
                 stage,
                 AnomalyKind::PromptBloat,
                 DetectorCategory::PromptInjection,
                 format!(
                     "冷启动输入 token 异常膨胀：input_tokens={} > 阈值 {}（instructions_bytes={} + input_bytes={} = {} 字节）",
-                    usage.input_tokens,
+                    measured_input_tokens,
                     threshold,
                     instructions_bytes,
                     stage.input_bytes,
                     sent_bytes
                 ),
                 serde_json::json!({
-                    "input_tokens": usage.input_tokens,
+                    "input_tokens": measured_input_tokens,
+                    "billed_input_tokens": usage.input_tokens,
+                    "physical_input_tokens": stage.physical_input_tokens,
                     "instructions_bytes": instructions_bytes,
                     "input_bytes": stage.input_bytes,
                     "sent_bytes": sent_bytes,
@@ -1560,13 +1591,13 @@ fn detect_prompt_injection_anomalies(stages: &[StageRow], anomalies: &mut Vec<An
         if sent_bytes > 0
             && let Some(version) = stage.normalized_cli_version()
         {
-            let ratio = ratio_u64(usage.input_tokens, sent_bytes);
+            let ratio = ratio_u64(measured_input_tokens, sent_bytes);
             version_samples
                 .entry((&stage.backend, &stage.model, &stage.stage))
                 .or_default()
                 .entry(version)
                 .or_default()
-                .push((ratio, usage.input_tokens));
+                .push((ratio, measured_input_tokens));
         }
     }
 
@@ -1701,6 +1732,7 @@ fn detect_session_stability_anomalies(
             ));
         }
         if stage.stage == "ephemeral_base_sync"
+            || stage.stage == "history_prewarm"
             || stage.is_error_diagnostic_stage()
             || !is_cli_backend(&stage.backend)
         {
@@ -1718,7 +1750,27 @@ fn detect_session_stability_anomalies(
     for group_stages in cli_groups.values() {
         let mut run: Vec<&StageRow> = Vec::new();
         for stage in group_stages {
+            let attempt_completed = stage
+                .attempt_status
+                .as_deref()
+                .is_none_or(|status| status == "completed");
+            if !attempt_completed {
+                flush_cold_start_run(&run, anomalies);
+                run.clear();
+                continue;
+            }
             if stage.session_reused == Some(false) && stage.compacted != Some(true) {
+                let idle_ttl_expired = run.last().is_some_and(|prev| {
+                    prev.created_at > 0
+                        && stage.created_at > 0
+                        && backend_cache_idle_ttl_secs(&stage.backend).is_some_and(|ttl| {
+                            stage.started_at().saturating_sub(prev.created_at) >= ttl
+                        })
+                });
+                if idle_ttl_expired {
+                    flush_cold_start_run(&run, anomalies);
+                    run.clear();
+                }
                 run.push(stage);
             } else {
                 flush_cold_start_run(&run, anomalies);

@@ -37,6 +37,15 @@ struct RawRelationships {
 
 impl RawRelationships {
     fn resolve(self, base: &Path) -> Result<crate::components::planning::relationship::Config> {
+        if !self.enabled {
+            return Ok(crate::components::planning::relationship::Config {
+                enabled: false,
+                base_probability: self.base_probability,
+                missed_probability_step: self.missed_probability_step,
+                candidates: Vec::new(),
+                groups: Vec::new(),
+            });
+        }
         let candidates = serde_json::from_str(&read(base, &self.candidate_catalog_file)?)
             .map_err(|source| Error::InvalidConfiguration(source.to_string()))
             .map_err(|error| error.at_file(&base.join(&self.candidate_catalog_file)))?;
@@ -118,25 +127,6 @@ impl PlanningConfigFile {
                 file.version, PLANNING_CONFIG_VERSION
             )));
         }
-        // Disabled Drama skips resource loading, but explicit policy mistakes still fail at startup.
-        if !file.drama_designer.enabled {
-            file.drama_designer
-                .intervention
-                .counterpart_selection
-                .check(&file.planner.characters)
-                .map_err(|error| {
-                    Error::from(error).at_field("drama_designer.intervention.counterpart_selection")
-                })?;
-            file.drama_designer
-                .event_designer
-                .wish
-                .partner_selection
-                .check(&file.planner.characters)
-                .map_err(|error| {
-                    Error::from(error)
-                        .at_field("drama_designer.event_designer.wish.partner_selection")
-                })?;
-        }
         Ok(file)
     }
     pub fn load(path: &Path) -> Result<Self> {
@@ -150,7 +140,7 @@ impl PlanningConfigFile {
             self.drama_designer.enabled,
             self.drama_designer.characterizations_enabled,
             &self.drama_designer.event_designer,
-            self.relationship_characterizations.resolve(base)?,
+            self.relationship_characterizations,
         )?;
         if let Some(planning) = &planning {
             planning.validate()?;
@@ -214,7 +204,7 @@ impl PlanningConfigFile {
             self.drama_designer.enabled,
             self.drama_designer.characterizations_enabled,
             &self.drama_designer.event_designer,
-            self.relationship_characterizations.resolve(base)?,
+            self.relationship_characterizations,
         )?;
         let drama = checked_drama(base, self.drama_designer, planner.as_ref())?;
         Ok((planner, drama))
@@ -226,11 +216,12 @@ fn planner(
     drama_enabled: bool,
     characterizations_enabled: bool,
     designer: &RawDesigner,
-    relationships: crate::components::planning::relationship::Config,
+    raw_relationships: RawRelationships,
 ) -> Result<Option<PlanningConfig>> {
     if !raw.enabled {
         return Ok(None);
     }
+    let relationships = raw_relationships.resolve(base)?;
     let mut loaded = BTreeMap::new();
     for task in PlanningTask::VARIANTS.iter().copied().filter(|task| {
         task.uses_planner_instructions()
@@ -415,25 +406,35 @@ struct RawWish {
 fn creative(
     base: &Path,
     r: &RawCreative,
+    load_instructions: bool,
 ) -> Result<crate::components::planning::drama::events::CreativeTaskConfig> {
     Ok(
         crate::components::planning::drama::events::CreativeTaskConfig {
             candidate_count: r.candidate_count,
             history: r.history,
             timeout_seconds: r.timeout_seconds,
-            instructions: instructions(base, &r.instructions_files)?,
+            instructions: if load_instructions {
+                instructions(base, &r.instructions_files)?
+            } else {
+                String::new()
+            },
         },
     )
 }
 fn comedy_step(
     base: &Path,
     r: &RawComedyStep,
+    load_instructions: bool,
 ) -> Result<crate::components::planning::drama::events::ComedyStepConfig> {
     Ok(
         crate::components::planning::drama::events::ComedyStepConfig {
             history: r.history,
             timeout_seconds: r.timeout_seconds,
-            instructions: instructions(base, &r.instructions_files)?,
+            instructions: if load_instructions {
+                instructions(base, &r.instructions_files)?
+            } else {
+                String::new()
+            },
         },
     )
 }
@@ -448,7 +449,11 @@ fn reactive_comedy(
             candidate_count: r.candidate_count,
             history: r.history,
             timeout_seconds: r.timeout_seconds,
-            instructions: instructions(base, &r.instructions_files)?,
+            instructions: if r.enabled {
+                instructions(base, &r.instructions_files)?
+            } else {
+                String::new()
+            },
         },
     )
 }
@@ -463,7 +468,11 @@ fn comedy_escalation(
             hard_max_beats: r.hard_max_beats,
             history: r.history,
             timeout_seconds: r.timeout_seconds,
-            instructions: instructions(base, &r.instructions_files)?,
+            instructions: if r.enabled {
+                instructions(base, &r.instructions_files)?
+            } else {
+                String::new()
+            },
         },
     )
 }
@@ -485,7 +494,11 @@ fn environment(
             candidate_count: r.candidate_count,
             history: r.history,
             timeout_seconds: r.timeout_seconds,
-            instructions: instructions(base, &r.instructions_files)?,
+            instructions: if r.enabled {
+                instructions(base, &r.instructions_files)?
+            } else {
+                String::new()
+            },
         },
     )
 }
@@ -508,7 +521,11 @@ fn wish(
         probability_divisor: r.probability_divisor,
         history: r.history,
         timeout_seconds: r.timeout_seconds,
-        instructions: instructions(base, &r.instructions_files)?,
+        instructions: if r.enabled {
+            instructions(base, &r.instructions_files)?
+        } else {
+            String::new()
+        },
         partner_selection: r.partner_selection.clone(),
     })
 }
@@ -541,15 +558,17 @@ fn designer(
     base: &Path,
     r: &RawDesigner,
 ) -> Result<crate::components::planning::drama::events::CreativePlanningConfig> {
+    let comedy_review_active = r.comedy_review_enabled
+        && (r.facet_comedy.enabled || r.reactive_comedy.enabled || r.comedy_escalation.enabled);
     Ok(
         crate::components::planning::drama::events::CreativePlanningConfig {
             comedy_review_enabled: r.comedy_review_enabled,
             facet_comedy: r.facet_comedy.clone(),
-            comedy: creative(base, &r.comedy)?,
+            comedy: creative(base, &r.comedy, r.facet_comedy.enabled)?,
             setups: setups(base, &r.setups)?,
             payoff: payoff(base, &r.payoff)?,
-            comedy_review: comedy_step(base, &r.comedy_review)?,
-            comedy_revision: comedy_step(base, &r.comedy_revision)?,
+            comedy_review: comedy_step(base, &r.comedy_review, comedy_review_active)?,
+            comedy_revision: comedy_step(base, &r.comedy_revision, comedy_review_active)?,
             reactive_comedy: reactive_comedy(base, &r.reactive_comedy)?,
             comedy_escalation: comedy_escalation(base, &r.comedy_escalation)?,
             environment: environment(base, &r.environment)?,
@@ -596,7 +615,11 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
             enabled: v.activity_coupling.enabled,
             history: v.activity_coupling.history,
             strong_coupling_allowed_facets: v.activity_coupling.strong_coupling_allowed_facets,
-            instructions: instructions(base, &v.activity_coupling.instructions_files)?,
+            instructions: if v.activity_coupling.enabled {
+                instructions(base, &v.activity_coupling.instructions_files)?
+            } else {
+                String::new()
+            },
         },
         diversity: v.diversity,
         cooldown_turns: v.cooldown_turns,
@@ -608,7 +631,11 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
         crate::components::planning::characterization::Config {
             enabled: d.characterizations_enabled,
             characterization_preference_probability: d.characterization_preference_probability,
-            candidates: serde_json::from_str(&read(base, &d.characterization_catalog_file)?)?,
+            candidates: if d.characterizations_enabled {
+                serde_json::from_str(&read(base, &d.characterization_catalog_file)?)?
+            } else {
+                Vec::new()
+            },
         },
         designer(base, &d.event_designer)?,
         intervention,

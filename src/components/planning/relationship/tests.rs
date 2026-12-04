@@ -304,7 +304,7 @@ fn persisted_fork_keeps_counters_and_turn_bound_projection() {
 }
 
 #[test]
-fn disabled_config_neither_draws_nor_accumulates_and_group_membership_is_validated() {
+fn disabled_config_neither_draws_nor_accumulates_and_enabled_validates_group_membership() {
     let mut config = fixture();
     config.enabled = false;
     let mut state = State::default();
@@ -320,9 +320,12 @@ fn disabled_config_neither_draws_nor_accumulates_and_group_membership_is_validat
     assert!(state.choice.is_none());
     assert!(state.groups.is_empty());
     config.groups[1].candidate_ids.push("a-fond".into());
+    assert!(config.validate(&config.candidates).is_ok());
+    config.enabled = true;
     assert!(config.validate(&config.candidates).is_err());
     for base in [f64::NAN, -0.1, 1.1] {
         let mut config = fixture();
+        config.enabled = false;
         config.base_probability = base;
         assert!(config.validate(&config.candidates).is_err());
     }

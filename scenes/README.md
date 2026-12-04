@@ -6,8 +6,8 @@ NEKOS 启动时会自动扫描本目录中的 `.toml` 场景文件，你可以�
 
 | 场景 ID | 文件 | 简介 |
 | --- | --- | --- |
-| `la-soleil-friday` | [la-soleil-friday.toml](la-soleil-friday.toml) | La Soleil 的工作日清晨（周五 06:00，开店前的安静早晨） |
-| `la-soleil-sunday` | [la-soleil-sunday.toml](la-soleil-sunday.toml) | La Soleil 的周末日常开局 |
+| `la-soleil-friday` | [la-soleil-friday.toml](la-soleil-friday.toml) | La Soleil 的工作日早晨（周五 08:00，开店前的安静早晨） |
+| `la-soleil-sunday` | [la-soleil-sunday.toml](la-soleil-sunday.toml) | La Soleil 的休息日清晨（周日 06:00，周末清晨开局） |
 
 ### 快速开始
 

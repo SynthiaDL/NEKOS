@@ -127,6 +127,17 @@ impl nekos_inference::types::StructuredClient for ComedyReviser {
     }
 }
 
+fn enable_comedy_review(
+    drama: &mut nekos::components::planning::drama::DramaConfig,
+) {
+    let ed = drama.event_designer_mut();
+    ed.comedy_review_enabled = true;
+    ed.comedy_review.instructions =
+        include_str!("../../prompts/planning/comedy-review.md").into();
+    ed.comedy_revision.instructions =
+        include_str!("../../prompts/planning/comedy-revision.md").into();
+}
+
 #[tokio::test]
 async fn comedy_review_passes_or_skips_empty_pool_without_revision() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
@@ -152,7 +163,7 @@ async fn comedy_review_passes_or_skips_empty_pool_without_revision() {
         };
         let mut config = event_prompts(&runtime_fixture);
         crate::typestate::edit_drama(&mut config, |drama| {
-            drama.event_designer_mut().comedy_review_enabled = true;
+            enable_comedy_review(drama);
             for f in drama.facets_mut() {
                 f.comedy_eligible = true;
             }
@@ -199,7 +210,7 @@ async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
         let creator = CreativeClient::default();
         let mut config = event_prompts(&runtime_fixture);
         crate::typestate::edit_drama(&mut config, |drama| {
-            drama.event_designer_mut().comedy_review_enabled = true;
+            enable_comedy_review(drama);
             drama.event_designer_mut().facet_comedy.probability = probability;
             *drama.cast_size_weights_mut() = CastSizeWeights {
                 single: 0,
@@ -343,7 +354,7 @@ async fn selected_comedy_review_and_revision_replay_after_writer_failure() {
     let creator = ComedyReviser::default();
     let mut config = event_prompts(&runtime_fixture);
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.event_designer_mut().comedy_review_enabled = true;
+        enable_comedy_review(drama);
         drama.event_designer_mut().facet_comedy.enabled = true;
         drama.event_designer_mut().facet_comedy.probability = 1.0;
         for f in drama.facets_mut() {
@@ -447,7 +458,7 @@ async fn comedy_review_failure_or_invalid_revision_never_commits_or_reaches_writ
         };
         let mut config = event_prompts(&runtime_fixture);
         crate::typestate::edit_drama(&mut config, |drama| {
-            drama.event_designer_mut().comedy_review_enabled = true;
+            enable_comedy_review(drama);
             for f in drama.facets_mut() {
                 f.comedy_eligible = true;
             }

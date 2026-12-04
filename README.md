@@ -1,20 +1,22 @@
 # NEKOS
 
-一个在命令行运行的**沉浸式多角色互动故事程序**：自带长期记忆、角色自主行动、伏笔与突发小插曲、自动人设/连续性审校，以及随时分叉回档与 Markdown 导出。
+一个在命令行运行的**多角色日常群像互动程序**，默认内置《NEKOPARA》La Soleil 的猫娘日常设定与场景——让你和一群各有脾气与小念头的角色一起过轻松热闹的日常，彼此搭腔接梗、长回合也不易崩人设或复读，并支持随时旁观、分叉回档与 Markdown 导出。
 
 ---
 
 ## 我想开始游玩（用户文档）
 
-无需了解大模型原理或 Rust 开发，按顺序阅读即可上手：
+无需了解大模型原理或 Rust 开发，按顺序阅读即可上手（预编译发布包解压后通过 `./run.sh` 启动，源码运行方式见快速开始）：
 
-- **[快速开始（5 分钟跑通）](docs/user/quickstart.md)**：配置受支持的本地 AI 命令行工具（Antigravity / Codex / Claude Code），启动第一场故事
+- **[快速开始（5 分钟跑通）](docs/user/quickstart.md)**：配置受支持的本地 AI 命令行工具（Antigravity / Codex / Claude Code），开启第一段日常
 - **[日常游玩手册](docs/user/playing.md)**：写台词与动作、`:options` 灵感建议、`:fork` 时光分叉与 `:export` 导出
-- **[进阶配置与取舍](docs/user/configuration.md)**：后端选型、各功能槽位的分层搭配、质量/速度/成本与节奏调参
-- **[自定义场景与设定](docs/user/custom-scenes.md)**：编写新场景文件、替换角色名单与人物指南
+- **[进阶配置与取舍](docs/user/configuration.md)**：默认基线与槽位分工、提速省额取舍与日常节奏调参
+- **[自定义场景与设定](docs/user/custom-scenes.md)**：编写新场景文件，或替换角色名单、提示词与配置以迁移到其他日常群像题材
 - **[存档维护与排错](docs/user/maintenance.md)**：备份存档、显式升级旧版数据库与常见报错处理
 
 > 提示：模型调用会消耗你所配置的账号额度；程序通过独立隔离环境调用本地 CLI，不自动读取 `.env`。
+
+<!-- nekos:dist-readme-end -->
 
 ---
 

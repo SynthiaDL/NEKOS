@@ -4,7 +4,7 @@
 - `premise`（核心荒唐规则/对峙前提）、`actors`（核心发起与接招角色）与 `prior_beats`（历拍已演出的摘要列表）；
 - `next_beat`：即将规划的拍数序号；
 - `past_soft_horizon`：布尔值，表示是否已达到或越过软收束线；
-- `allowed_decisions`：本轮 Schema 允许的决策集合（`"escalate"` | `"resolve"` | `"drop"` 的子集）。
+- `allowed_decisions`：本轮允许的决策集合（`"escalate"` | `"resolve"` | `"drop"` 的子集）。
 
 ## 决策规则（`decision` 必须属于 `allowed_decisions`）
 

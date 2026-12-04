@@ -192,7 +192,10 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
             "[drama_designer.event_designer.wish]\n",
             "[drama_designer.event_designer.wish]\nextra_key = true\n",
         ),
-        disabled_wish.replace("[\"枫\", \"桂\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true", "[\"枫\", \"未知人物\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true"),
+        planning_source.replace(
+            "[\"枫\", \"桂\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true",
+            "[\"枫\", \"未知人物\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true",
+        ),
     ] {
         assert!(
             crate::common::config_with_source(
@@ -206,11 +209,17 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
         );
     }
 
-    // Disabling wish skips requiring planner.instructions_files.wish_gate.
-    let disabled_without_gate_prompt = disabled_wish.replace(
-        "wish_gate = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/planning/wish-gate.md\"]\n",
-        "",
-    );
+    // Disabling wish skips roster partner checks and wish prompt/gate loading.
+    let disabled_without_gate_prompt = disabled_wish
+        .replace(
+            "wish_gate = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/planning/wish-gate.md\"]\n",
+            "",
+        )
+        .replace("prompts/planning/wish-generation.md", "missing-wish.md")
+        .replace(
+            "[\"枫\", \"桂\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true",
+            "[\"枫\", \"未知人物\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true",
+        );
     assert!(
         crate::common::config_with_source(
             "planning_config",

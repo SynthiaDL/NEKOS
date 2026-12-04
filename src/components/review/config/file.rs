@@ -134,12 +134,20 @@ struct RawRepetition {
 
 impl RawRepetition {
     fn resolve(self, base: &Path) -> Result<super::super::repetition::RepetitionConfig> {
+        let (instructions, revision_guidance) = if self.enabled {
+            (
+                instructions(base, &self.instructions_files)?,
+                files::read(base, &self.revision_guidance_file)?,
+            )
+        } else {
+            (String::new(), String::new())
+        };
         Ok(super::super::repetition::RepetitionConfig {
             enabled: self.enabled,
             actors: self.actors,
             history: self.history,
-            instructions: instructions(base, &self.instructions_files)?,
-            revision_guidance: files::read(base, &self.revision_guidance_file)?,
+            instructions,
+            revision_guidance,
             recent_window: self.recent_window,
             focus_window: self.focus_window,
             replay_window: self.replay_window,

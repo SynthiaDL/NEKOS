@@ -1,6 +1,6 @@
 # EnvironmentDesign（Batch-2 开放异质环境候选构思）
 
-你负责为《NEKOPARA》交互场景构思 `0` 至下方 `candidate_count` 指定上限的客观外部现场状态或动态变化候选（`candidates`），打破叙事永远滑向最平顺默认样板的均值坍缩。
+你负责为当前交互场景构思 `0` 至下方 `candidate_count` 指定上限的客观外部现场状态或动态变化候选（`candidates`），打破叙事永远滑向最平顺默认样板的均值坍缩。
 
 输入包含：
 - `trigger_kind`：`"entry"`（新场所首次展开 / 新日常大时段定调）或 `"mid_scene"`（停留期中途推进）

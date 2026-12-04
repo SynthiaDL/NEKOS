@@ -510,13 +510,13 @@ mod tests {
             .expect("repetition prewarm target");
         assert_eq!(rep.context.prefix_scope, PrefixScope::Private);
         assert_eq!(rep.context.required_from_entry_id.as_deref(), Some("t1"));
-        let mut enabled_review = checked.into_unchecked();
-        let mut expr_task = enabled_review.expression_tasks.remove(0).into_unchecked();
-        expr_task.enabled = true;
-        enabled_review
-            .expression_tasks
-            .insert(0, expr_task.check().unwrap());
-        let enabled_review = enabled_review.check().unwrap();
+        let enabled_review_source =
+            include_str!("../../../review.toml").replace("enabled = false", "enabled = true");
+        let enabled_review =
+            crate::components::review::config::file::ReviewConfigFile::parse(&enabled_review_source)
+                .unwrap()
+                .resolve(std::path::Path::new("."))
+                .unwrap();
         let enabled_targets =
             review_base_prewarm_targets(&enabled_review, &context(), "req-1").unwrap();
         assert_eq!(enabled_targets.len(), 9);

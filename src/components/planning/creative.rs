@@ -687,36 +687,12 @@ impl<'a> CreativePlanning<'a> {
                 serde_json::to_value(schemars::schema_for!(ComedyReview))?
             }
             PlanningTask::Comedy => {
-                let allow_gag = matches!(
-                    self.opening,
-                    Some(OpeningPlan::Comedy {
-                        allow_gag_premise: true,
-                        ..
-                    })
-                );
-                let mut schema =
-                    ComedyOpenings::schema(self.config.event_designer().comedy.candidate_count)?;
-                if !allow_gag {
-                    schema["$defs"]["ComedyOpening"]["properties"]["gag_premise"] =
-                        json!({"type": "null"});
-                }
-                schema
+                ComedyOpenings::schema(self.config.event_designer().comedy.candidate_count)?
             }
             PlanningTask::ReactiveComedy => ComedyOpenings::schema(
                 self.config.event_designer().reactive_comedy.candidate_count,
             )?,
-            PlanningTask::ComedyEscalation => {
-                let allowed = match &self.opening {
-                    Some(OpeningPlan::ComedyEscalation { task, .. }) => &task.allowed_decisions,
-                    _ => {
-                        return Err(ComponentError::InvalidModelOutput(
-                            "missing escalation plan".into(),
-                        )
-                        .into());
-                    }
-                };
-                super::designer::ComedyEscalationOutput::schema(allowed)?
-            }
+            PlanningTask::ComedyEscalation => super::designer::ComedyEscalationOutput::schema()?,
             PlanningTask::ComedyRevision => ComedyOpenings::schema(1)?,
             PlanningTask::EnvironmentDesign => {
                 crate::components::planning::drama::events::EnvironmentCandidates::schema(
@@ -2123,14 +2099,17 @@ mod tests {
             vec![EscalationDecision::Resolve, EscalationDecision::Drop]
         );
         assert!(!past3_blank);
-        let schema_blank = ComedyEscalationOutput::schema(&b3_blank).unwrap();
-        let schema_required = schema_blank["required"].as_array().unwrap();
+        let schema_static = ComedyEscalationOutput::schema().unwrap();
+        let schema_required = schema_static["required"].as_array().unwrap();
         assert!(schema_required.contains(&json!("opening")));
         assert!(!schema_required.contains(&json!("drop_reason")));
-        let enum_vals = schema_blank["properties"]["decision"]["enum"]
+        let enum_vals = schema_static["$defs"]["EscalationDecision"]["enum"]
             .as_array()
             .unwrap();
-        assert_eq!(enum_vals, &vec![json!("resolve"), json!("drop")]);
+        assert_eq!(
+            enum_vals,
+            &vec![json!("escalate"), json!("resolve"), json!("drop")]
+        );
 
         let (b3_input, past3_input) = allowed_escalation_decisions(3, 3, 5, "player chimes in");
         assert_eq!(

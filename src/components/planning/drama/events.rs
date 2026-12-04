@@ -231,7 +231,7 @@ impl EnvironmentConfig {
         if self.timeout_seconds == 0 {
             return Err(invalid("environment.timeout_seconds must be >= 1"));
         }
-        if self.instructions.trim().is_empty() {
+        if self.enabled && self.instructions.trim().is_empty() {
             return Err(invalid("environment.instructions must not be empty"));
         }
         Ok(())
@@ -298,7 +298,7 @@ impl WishConfig {
         if self.timeout_seconds == 0 {
             return Err(invalid("wish.timeout_seconds must be >= 1"));
         }
-        if self.instructions.trim().is_empty() {
+        if self.enabled && self.instructions.trim().is_empty() {
             return Err(invalid("wish.instructions must not be empty"));
         }
         Ok(())
@@ -2011,6 +2011,78 @@ mod wire_tests {
         assert_eq!(
             state.ended_running_gags[0].status,
             RunningGagStatus::Resolved
+        );
+    }
+
+    #[test]
+    fn reconcile_with_enforces_pending_beat_presence_and_gag_id_at_boundary() {
+        let mut clean = CreativeState::default();
+        for unexpected in [
+            FactReview {
+                reactive_performed: Some(false),
+                ..Default::default()
+            },
+            FactReview {
+                environment_performed: Some(false),
+                ..Default::default()
+            },
+            FactReview {
+                wish_performed: Some(false),
+                ..Default::default()
+            },
+            FactReview {
+                running_gag: Some(RunningGagReview {
+                    id: "gag-x".into(),
+                    performed: false,
+                    beat_summary: None,
+                    closed_in_narrative: false,
+                    evidence: vec![],
+                }),
+                ..Default::default()
+            },
+        ] {
+            assert!(
+                clean
+                    .reconcile_with(&unexpected, &[], "2026-01-01T00:00:00Z", 1, 5, 2, 8)
+                    .is_err()
+            );
+        }
+
+        let mut pending_gag = CreativeState {
+            running_gag: Some(RunningGag {
+                id: "gag-expected".into(),
+                origin: RunningGagOrigin::FacetComedy,
+                premise: "p".into(),
+                actors: vec!["a".into()],
+                current_beat: 0,
+                prior_beats: vec![],
+                pending_beat_review: true,
+                pending_resolution: false,
+                status: RunningGagStatus::Proposed,
+                end_reason: None,
+                source_turn: 1,
+            }),
+            ..Default::default()
+        };
+        assert!(
+            pending_gag
+                .reconcile_with(&FactReview::default(), &[], "2026-01-01T00:01:00Z", 2, 5, 2, 8)
+                .is_err()
+        );
+        let wrong_id = FactReview {
+            running_gag: Some(RunningGagReview {
+                id: "gag-wrong".into(),
+                performed: false,
+                beat_summary: None,
+                closed_in_narrative: false,
+                evidence: vec![],
+            }),
+            ..Default::default()
+        };
+        assert!(
+            pending_gag
+                .reconcile_with(&wrong_id, &[], "2026-01-01T00:01:00Z", 2, 5, 2, 8)
+                .is_err()
         );
     }
 

@@ -14,7 +14,7 @@ pub const COMPACTION_DELTA_BYTES_PER_TOKEN: u64 = 3;
 pub const fn backend_cache_idle_ttl(backend: &str) -> Option<Duration> {
     match backend.as_bytes() {
         b"claude-code" => Some(Duration::from_secs(300)),
-        b"antigravity" => Some(Duration::from_secs(600)),
+        b"antigravity" => Some(Duration::from_secs(240)),
         b"codex-app-server" => Some(Duration::from_secs(3_600)),
         _ => None,
     }
@@ -645,5 +645,22 @@ mod tests {
         assert!(plan.saved_reusable);
         assert!(!plan.anchor_reset);
         assert!(!plan.compacted);
+    }
+
+    #[test]
+    fn backend_cache_idle_ttl_matches_empirical_provider_windows() {
+        assert_eq!(
+            backend_cache_idle_ttl("claude-code"),
+            Some(Duration::from_secs(300))
+        );
+        assert_eq!(
+            backend_cache_idle_ttl("antigravity"),
+            Some(Duration::from_secs(240))
+        );
+        assert_eq!(
+            backend_cache_idle_ttl("codex-app-server"),
+            Some(Duration::from_secs(3_600))
+        );
+        assert_eq!(backend_cache_idle_ttl("local"), None);
     }
 }

@@ -111,39 +111,11 @@ pub struct EventsResult {
     pub facts: crate::components::planning::drama::events::FactReview,
 }
 impl EventsResult {
-    pub fn schema(
-        pending_gag_id: Option<&str>,
-        pending_reactive_beat: bool,
-        pending_environment_beat: bool,
-        pending_wish_beat: bool,
-    ) -> Result<serde_json::Value> {
+    /// Keep the events wire schema turn-invariant so single-session prefix caches stay reusable;
+    /// `CreativeState::reconcile_with` enforces pending-beat presence and `running_gag.id`
+    /// deterministically at the boundary.
+    pub fn schema() -> Result<serde_json::Value> {
         let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
-        if let Some(gag_id) = pending_gag_id {
-            schema["$defs"]["FactReview"]["properties"]["running_gag"] =
-                serde_json::json!({"$ref": "#/$defs/RunningGagReview"});
-            schema["$defs"]["RunningGagReview"]["properties"]["id"]["enum"] =
-                serde_json::json!([gag_id]);
-        } else {
-            schema["$defs"]["FactReview"]["properties"]["running_gag"] =
-                serde_json::json!({"type": "null"});
-        }
-        schema["$defs"]["FactReview"]["properties"]["reactive_performed"] = if pending_reactive_beat
-        {
-            serde_json::json!({"type": "boolean"})
-        } else {
-            serde_json::json!({"type": "null"})
-        };
-        schema["$defs"]["FactReview"]["properties"]["environment_performed"] =
-            if pending_environment_beat {
-                serde_json::json!({"type": "boolean"})
-            } else {
-                serde_json::json!({"type": "null"})
-            };
-        schema["$defs"]["FactReview"]["properties"]["wish_performed"] = if pending_wish_beat {
-            serde_json::json!({"type": "boolean"})
-        } else {
-            serde_json::json!({"type": "null"})
-        };
         for field in [
             "running_gag",
             "reactive_performed",
@@ -285,18 +257,34 @@ mod tests {
     }
 
     #[test]
-    fn events_schema_requires_nullable_comedy_review_fields() {
-        let schema = EventsResult::schema(Some("gag-1"), true, true, true).unwrap();
+    fn events_schema_is_static_and_requires_nullable_comedy_review_fields() {
+        let schema = EventsResult::schema().unwrap();
+        let fact_props = &schema["$defs"]["FactReview"]["properties"];
         let fact_required = schema["$defs"]["FactReview"]["required"]
             .as_array()
             .unwrap();
-        assert!(fact_required.contains(&json!("running_gag")));
-        assert!(fact_required.contains(&json!("reactive_performed")));
-        assert!(fact_required.contains(&json!("environment_performed")));
-        assert!(fact_required.contains(&json!("wish_performed")));
-        let gag_required = schema["$defs"]["RunningGagReview"]["required"]
-            .as_array()
-            .unwrap();
+        for field in [
+            "running_gag",
+            "reactive_performed",
+            "environment_performed",
+            "wish_performed",
+        ] {
+            assert!(fact_required.contains(&json!(field)));
+        }
+        for flag in ["reactive_performed", "environment_performed", "wish_performed"] {
+            assert_eq!(fact_props[flag]["type"], json!(["boolean", "null"]));
+        }
+        assert!(
+            fact_props["running_gag"]["anyOf"]
+                .as_array()
+                .is_some_and(|variants| {
+                    variants.contains(&json!({"$ref": "#/$defs/RunningGagReview"}))
+                        && variants.contains(&json!({"type": "null"}))
+                })
+        );
+        let gag_def = &schema["$defs"]["RunningGagReview"];
+        assert!(gag_def["properties"]["id"].get("enum").is_none());
+        let gag_required = gag_def["required"].as_array().unwrap();
         assert!(gag_required.contains(&json!("beat_summary")));
     }
 

@@ -156,7 +156,7 @@ pub(crate) fn sample_wish_seed(
     let (chosen_facet_index, facet_roll) = pick(seed, "wish-seed-v1:facet", &facet_weights);
     let chosen_facet = eligible_facets[chosen_facet_index];
 
-    let partner_policy = config.wish_partner_selection();
+    let partner_policy = config.wish_partner_selection()?;
     let mut targets: Vec<Option<Counterpart>> = config
         .characters()
         .iter()
@@ -217,6 +217,7 @@ mod tests {
     fn roster_player_appears_only_when_the_policy_includes_the_player() {
         for include_player in [false, true] {
             let (mut config, _, actors) = intervention_fixture();
+            config.event_designer_mut().wish.enabled = true;
             config
                 .facets_mut()
                 .iter_mut()

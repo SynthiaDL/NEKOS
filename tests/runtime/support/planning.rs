@@ -36,25 +36,28 @@ pub(crate) struct EndpointClient {
 impl EndpointClient {
     fn dynamic_facts(
         &self,
-        r: &nekos_inference::types::StructuredRequest,
         state: &serde_json::Value,
         input: &serde_json::Value,
     ) -> nekos::components::planning::drama::events::FactReview {
         let mut facts = self.facts.lock().unwrap().clone();
         if facts.reactive_performed.is_none()
-            && r.schema["$defs"]["FactReview"]["properties"]["reactive_performed"]["type"]
-                == "boolean"
+            && state["creative"]
+                .get("pending_reactive_beat")
+                .is_some_and(|v| !v.is_null())
         {
             facts.reactive_performed = Some(true);
         }
         if facts.environment_performed.is_none()
-            && r.schema["$defs"]["FactReview"]["properties"]["environment_performed"]["type"]
-                == "boolean"
+            && state["creative"]
+                .get("pending_environment_beat")
+                .is_some_and(|v| !v.is_null())
         {
             facts.environment_performed = Some(true);
         }
         if facts.wish_performed.is_none()
-            && r.schema["$defs"]["FactReview"]["properties"]["wish_performed"]["type"] == "boolean"
+            && state["creative"]
+                .get("pending_wish_beat")
+                .is_some_and(|v| !v.is_null())
         {
             facts.wish_performed = Some(true);
         }
@@ -173,7 +176,7 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             let reviews = state["directions"].as_array().into_iter().flatten().filter_map(|d| d.get("direction")).map(|e| {
                 serde_json::json!({"direction_id":e["id"],"status":"pending","evidence":e["selections"].as_array().unwrap().iter().map(|s| serde_json::json!({"actor":s["actor"],"facet_id":s["facet"]["id"],"realized":false,"turn":null})).collect::<Vec<_>>()})
             }).collect::<Vec<_>>();
-            let facts = self.dynamic_facts(&r, state, &input);
+            let facts = self.dynamic_facts(state, &input);
             let assessment = serde_json::json!({"reviews":reviews,
                 "characterizations":input["drama"]["characterization_candidates"].as_array().into_iter().flatten().map(|c|c["id"].clone()).collect::<Vec<_>>(),
                 "eligibility":chars.iter().map(|a|serde_json::json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),

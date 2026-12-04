@@ -329,7 +329,7 @@ fn old_selection_and_mixed_direction_lifetime() {
     assert!(!brief.contains("weight"));
 }
 #[test]
-fn configured_catalog_validates_even_when_disabled_and_rejects_unknown_facet_or_duplicate_id() {
+fn configured_catalog_skips_validation_when_disabled_and_rejects_unknown_facet_or_duplicate_id_when_enabled() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
     let cfg =
         crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
@@ -338,8 +338,9 @@ fn configured_catalog_validates_even_when_disabled_and_rejects_unknown_facet_or_
         cfg.drama_designer.unwrap().into_unchecked();
     assert!(c.clone().check(&chars).is_ok());
     c.characterizations_mut().enabled = false;
-    assert!(!c.clone().check(&chars).unwrap().characterizations().enabled);
     c.characterizations_mut().candidates[0].facet_id = "missing".into();
+    assert!(!c.clone().check(&chars).unwrap().characterizations().enabled);
+    c.characterizations_mut().enabled = true;
     assert!(c.clone().check(&chars).is_err());
     let mut c = config();
     let duplicate = c.characterizations().candidates[0].clone();

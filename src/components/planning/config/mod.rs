@@ -133,9 +133,11 @@ impl PlanningConfig {
             .relationships
             .validate(&self.data.relationships.candidates)
             .map_err(|error| crate::config::Error::InvalidConfiguration(error.to_string()))?;
-        if self.data.relationships.groups.iter().any(|group| {
-            !self.data.characters.contains(&group.actor) || group.actor == group.counterpart
-        }) {
+        if self.data.relationships.enabled
+            && self.data.relationships.groups.iter().any(|group| {
+                !self.data.characters.contains(&group.actor) || group.actor == group.counterpart
+            })
+        {
             return Err(crate::config::Error::InvalidConfiguration(
                 "relationship group actor must belong to planner.characters and differ from counterpart"
                     .into(),

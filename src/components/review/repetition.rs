@@ -32,20 +32,22 @@ pub struct RepetitionConfig {
 }
 impl RepetitionConfig {
     pub(crate) fn validate(&self) -> crate::config::Result<()> {
-        if !crate::components::has_unique_trimmed_names(&self.actors) {
-            return Err(crate::config::Error::InvalidConfiguration(
-                "repetition.actors requires unique, nonempty NPC names".into(),
-            ));
-        }
-        if self.instructions.trim().is_empty() {
-            return Err(crate::config::Error::InvalidConfiguration(
-                "repetition requires independent instructions".into(),
-            ));
-        }
-        if self.revision_guidance.trim().is_empty() {
-            return Err(crate::config::Error::InvalidConfiguration(
-                "repetition requires nonempty revision_guidance".into(),
-            ));
+        if self.enabled {
+            if !crate::components::has_unique_trimmed_names(&self.actors) {
+                return Err(crate::config::Error::InvalidConfiguration(
+                    "repetition.actors requires unique, nonempty NPC names".into(),
+                ));
+            }
+            if self.instructions.trim().is_empty() {
+                return Err(crate::config::Error::InvalidConfiguration(
+                    "repetition requires independent instructions".into(),
+                ));
+            }
+            if self.revision_guidance.trim().is_empty() {
+                return Err(crate::config::Error::InvalidConfiguration(
+                    "repetition requires nonempty revision_guidance".into(),
+                ));
+            }
         }
         if self.focus_window == 0
             || self.focus_window > self.recent_window

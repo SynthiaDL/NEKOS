@@ -17,8 +17,9 @@ use super::{Clients, config::CheckedWorkflowConfig};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExpressionClientPolicy {
-    /// Startup configuration files require an explicit client block for every declared task.
-    AllDeclared,
+    /// Startup configuration files require client blocks for enabled tasks and allow dormant blocks
+    /// for declared disabled tasks.
+    EnabledRequiredDeclaredAllowed,
     /// Prepared runtime clients only instantiate enabled expression tasks.
     EnabledOnly,
 }
@@ -41,11 +42,13 @@ pub(crate) fn check_component_bindings<'a>(
     if let Some(planner) = planner {
         let roster: std::collections::BTreeSet<&str> =
             planner.characters.iter().map(String::as_str).collect();
-        for actor in &review.repetition.actors {
-            if !roster.contains(actor.as_str()) {
-                return Err(ConfigError::InvalidConfiguration(format!(
-                    "repetition.actors contains unknown character {actor}"
-                )));
+        if review.repetition.enabled {
+            for actor in &review.repetition.actors {
+                if !roster.contains(actor.as_str()) {
+                    return Err(ConfigError::InvalidConfiguration(format!(
+                        "repetition.actors contains unknown character {actor}"
+                    )));
+                }
             }
         }
         for &task in PlanningTask::VARIANTS {
@@ -73,27 +76,29 @@ pub(crate) fn check_component_bindings<'a>(
         }
     }
     for task in &review.expression_tasks {
-        if task.writer_model != draft_model {
-            return Err(ConfigError::InvalidConfiguration(format!(
-                "expression_tasks.{}.writer_model {:?} does not match draft model {draft_model:?}",
-                task.id, task.writer_model
-            )));
-        }
-        if let Some(planner) = planner
-            && task
-                .ruleset
-                .speakers
-                .iter()
-                .any(|speaker| !planner.characters.contains(speaker))
-        {
-            return Err(ConfigError::InvalidConfiguration(format!(
-                "expression_tasks.{} has unknown actors",
-                task.id
-            )));
+        if task.enabled {
+            if task.writer_model != draft_model {
+                return Err(ConfigError::InvalidConfiguration(format!(
+                    "expression_tasks.{}.writer_model {:?} does not match draft model {draft_model:?}",
+                    task.id, task.writer_model
+                )));
+            }
+            if let Some(planner) = planner
+                && task
+                    .ruleset
+                    .speakers
+                    .iter()
+                    .any(|speaker| !planner.characters.contains(speaker))
+            {
+                return Err(ConfigError::InvalidConfiguration(format!(
+                    "expression_tasks.{} has unknown actors",
+                    task.id
+                )));
+            }
         }
         match expression_policy {
-            ExpressionClientPolicy::AllDeclared => {
-                if !has_expression_client(&task.id) {
+            ExpressionClientPolicy::EnabledRequiredDeclaredAllowed => {
+                if task.enabled && !has_expression_client(&task.id) {
                     return Err(ConfigError::InvalidConfiguration(format!(
                         "missing expression_tasks.{} client",
                         task.id

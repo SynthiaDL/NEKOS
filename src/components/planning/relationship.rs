@@ -38,7 +38,10 @@ impl Config {
                 "missed_probability_step must be finite and nonnegative",
             ));
         }
-        if self.enabled && self.groups.is_empty() {
+        if !self.enabled {
+            return Ok(());
+        }
+        if self.groups.is_empty() {
             return Err(configuration("groups must not be empty when enabled"));
         }
         let mut candidates = BTreeMap::new();

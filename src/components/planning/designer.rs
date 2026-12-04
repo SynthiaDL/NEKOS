@@ -61,12 +61,10 @@ pub struct ComedyEscalationOutput {
 }
 
 impl ComedyEscalationOutput {
-    pub fn schema(allowed_decisions: &[EscalationDecision]) -> Result<serde_json::Value> {
+    /// Keep the escalation wire schema turn-invariant so single-session prefix caches stay reusable;
+    /// `validate_escalation_output` enforces `decision ∈ allowed_decisions` deterministically at the boundary.
+    pub fn schema() -> Result<serde_json::Value> {
         let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
-        schema["properties"]["decision"] = serde_json::json!({
-            "type": "string",
-            "enum": allowed_decisions
-        });
         let required = schema["required"]
             .as_array_mut()
             .expect("ComedyEscalationOutput schema has required array");

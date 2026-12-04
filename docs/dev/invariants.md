@@ -46,5 +46,5 @@
 1. **归属对吗？** 没把编排塞进组件，没把业务类型漏进 `contracts`/`storage`/`inference`？（I-1）
 2. **边界严吗？** 新增外部输入是否走了 `T<Unchecked> → T<Checked>` 且未加 `validate*(&self)`？（I-2）
 3. **配置显式吗？** 是否全量写入跟踪 TOML、无 `Default`/哨兵，且同步接入 `:debug config` 与 `AttemptTrace`？（I-4、I-12）
-4. **视野与缓存守住了吗？** 改了投影是否同步 `tests/projection_matrix.rs`？改了 schema/prompt/配置是否核对缓存等价性？（I-8、I-9）
+4. **视野与缓存守住了吗？** 改了投影是否同步 `tests/projection_matrix.rs`？改了 schema/prompt/配置是否核对缓存等价性，并确保同一功能的指令与 `outputSchema` 不含随回合变化的动态字段？（I-8、I-9）
 5. **触碰审批红线了吗？** 是否涉及新增 SHA-256、规则修改或临时例外？若是，**立即停手先写提案等批准**。（I-12）

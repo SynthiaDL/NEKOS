@@ -864,7 +864,7 @@ fn component_files_have_independent_schemas_and_external_sources() {
     assert!(WritingConfigFile::parse(review).is_err());
     assert!(ReviewConfigFile::parse(planning).is_err());
     let missing = writing.replace(
-        "prompts/nekopara-background-writer.md",
+        "prompts/writing/writer.md",
         "missing-writer-file.md",
     );
     assert!(
@@ -1081,14 +1081,35 @@ fn startup_rejects_invalid_planning_and_drama_relationships() {
 }
 
 #[test]
-fn expression_controls_require_exact_explicit_writer_bindings_even_when_disabled() {
+fn expression_controls_require_exact_explicit_writer_bindings_only_when_enabled() {
     let runtime_fixture = RuntimeFixture::new();
-    for enabled in [true, false] {
+    // Disabled expression task skips writer_model, roster, and client binding checks.
+    {
         let mut config =
             crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
         let mut task = config.review.expression_tasks.remove(0).into_unchecked();
         task.writer_model = "different-writer".into();
-        task.enabled = enabled;
+        task.enabled = false;
+        config
+            .review
+            .expression_tasks
+            .insert(0, task.check().unwrap());
+        config.expression_tasks.remove("argon_expression");
+        assert!(config.into_unchecked().unwrap().check().is_ok());
+    }
+    // Enabled expression task enforces exact writer_model and explicit client binding.
+    {
+        let enabled_review_source =
+            include_str!("../review.toml").replace("enabled = false", "enabled = true");
+        let enabled_review = ReviewConfigFile::parse(&enabled_review_source)
+            .unwrap()
+            .resolve(Path::new("."))
+            .unwrap();
+        let mut config =
+            crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+        config.review = enabled_review.into_unchecked();
+        let mut task = config.review.expression_tasks.remove(0).into_unchecked();
+        task.writer_model = "different-writer".into();
         config
             .review
             .expression_tasks
@@ -1099,7 +1120,7 @@ fn expression_controls_require_exact_explicit_writer_bindings_even_when_disabled
 }
 
 #[test]
-fn expression_ruleset_selection_is_explicit_and_disabled_policies_are_still_validated() {
+fn expression_ruleset_selection_is_explicit_and_disabled_tasks_skip_external_resources() {
     let source = include_str!("../review.toml");
     let disabled = source.replace("enabled = true", "enabled = false");
     let config = ReviewConfigFile::parse(&disabled)
@@ -1109,8 +1130,16 @@ fn expression_ruleset_selection_is_explicit_and_disabled_policies_are_still_vali
     assert!(config.expression_tasks.iter().all(|t| !t.enabled));
     {
         let file = "argon-expression-rules.json";
-        let missing = disabled.replace(file, "missing-ruleset.toml");
-        let error = ReviewConfigFile::parse(&missing)
+        let missing_when_disabled = disabled.replace(file, "missing-ruleset.toml");
+        assert!(
+            ReviewConfigFile::parse(&missing_when_disabled)
+                .unwrap()
+                .resolve(Path::new("."))
+                .is_ok()
+        );
+        let enabled = source.replace("enabled = false", "enabled = true");
+        let missing_when_enabled = enabled.replace(file, "missing-ruleset.toml");
+        let error = ReviewConfigFile::parse(&missing_when_enabled)
             .unwrap()
             .resolve(Path::new("."))
             .unwrap_err();
@@ -1929,11 +1958,13 @@ fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs
         1,
     );
     assert!(resolve(&disabled).unwrap().unwrap().drama().is_none());
-    for invalid in [
+    // Disabled Drama skips roster-dependent partner_pairs and external catalog checks.
+    for dormant in [
         disabled.replacen("core_share = 0.25", "core_share = 0.0", 1),
         disabled.replacen("[\"巧克力\", \"香草\"]", "[\"巧克力\", \"不存在\"]", 1),
+        disabled.replacen("drama-facets.json", "missing-facets.json", 1),
     ] {
-        assert!(resolve(&invalid).is_err());
+        assert!(resolve(&dormant).is_ok(), "{dormant}");
     }
     let start = source
         .find("[drama_designer.intervention.counterpart_selection]")
@@ -2249,9 +2280,15 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
         assert!(rendered.contains("compaction_limit"), "{rendered}");
 
         // Expression task (argon_expression on codex-app-server)
+        let enabled_review_source =
+            include_str!("../review.toml").replace("enabled = false", "enabled = true");
+        let enabled_review = ReviewConfigFile::parse(&enabled_review_source)
+            .unwrap()
+            .resolve(Path::new("."))
+            .unwrap();
         let mut cfg = base.clone();
+        cfg.review = enabled_review.into_unchecked();
         let mut task = cfg.review.expression_tasks.remove(0).into_unchecked();
-        task.enabled = true;
         task.history = HistoryPolicy::Compact {
             compaction_limit: bad_limit,
             retain_turns: 5,
@@ -2297,4 +2334,76 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
             .check()
             .expect("compaction_limit < error_tokens must succeed");
     }
+}
+
+#[test]
+fn disabled_optional_features_allow_swapping_roster_and_writer_model_without_editing_dormant_files() {
+    use nekos::components::{
+        options::config::file::OptionsConfigFile,
+        planning::config::file::PlanningConfigFile,
+    };
+
+    let planning_source = include_str!("../planning.toml")
+        .replacen(
+            "characters = [\"巧克力\", \"香草\", \"红豆\", \"椰子\", \"枫\", \"桂\", \"水无月时雨\", \"草莓\"]",
+            "characters = [\"爱丽丝\", \"鲍勃\"]",
+            1,
+        )
+        .replacen(
+            "[drama_designer]\nenabled = true",
+            "[drama_designer]\nenabled = false",
+            1,
+        )
+        .replacen(
+            "[relationship_characterizations]\nenabled = true",
+            "[relationship_characterizations]\nenabled = false",
+            1,
+        )
+        .replace("drama-facets.json", "missing-facets.json")
+        .replace("relationship-groups.json", "missing-groups.json");
+    let planner = PlanningConfigFile::parse(&planning_source)
+        .unwrap()
+        .resolve_checked(Path::new("."))
+        .unwrap()
+        .unwrap();
+    assert!(planner.drama().is_none());
+    assert!(!planner.relationships.enabled);
+    assert!(planner.relationships.groups.is_empty());
+
+    let review_source = include_str!("../review.toml")
+        .replacen("[repetition]\nenabled = true", "[repetition]\nenabled = false", 1)
+        .replace("prompts/review/repetition.md", "missing-repetition.md")
+        .replace("argon-expression-rules.json", "missing-ruleset.json");
+    let review = ReviewConfigFile::parse(&review_source)
+        .unwrap()
+        .resolve(Path::new("."))
+        .unwrap();
+    assert!(!review.repetition.enabled);
+    assert!(review.expression_tasks.iter().all(|t| !t.enabled));
+
+    let options_source = include_str!("../options.toml")
+        .replace("enabled = true", "enabled = false")
+        .replace("prompts/nekopara-options.md", "missing-options.md");
+    let options = OptionsConfigFile::parse(&options_source)
+        .unwrap()
+        .resolve(Path::new("."))
+        .unwrap();
+    assert!(!options.enabled);
+
+    let runtime_fixture = RuntimeFixture::new();
+    let mut config =
+        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let (planner_unchecked, drama) = planner.into_unchecked();
+    assert!(drama.is_none());
+    config.planner = Some(planner_unchecked);
+    config.drama_designer = None;
+    config.review = review.into_unchecked();
+    config.options = options.into_unchecked();
+    *config.draft.model_mut() = "gemini-4-hydrogen-low".into();
+    config.expression_tasks.remove("argon_expression");
+    config
+        .into_unchecked()
+        .unwrap()
+        .check()
+        .expect("swapping roster and draft model with disabled optional features must succeed");
 }

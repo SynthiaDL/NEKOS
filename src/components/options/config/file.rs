@@ -40,7 +40,11 @@ impl OptionsConfigFile {
     }
 
     pub fn resolve(self, base: &Path) -> Result<CheckedOptionsConfig> {
-        let instructions = instructions(base, &self.instructions_files)?;
+        let instructions = if self.enabled {
+            instructions(base, &self.instructions_files)?
+        } else {
+            String::new()
+        };
         OptionsConfig::new(super::OptionsConfigData {
             enabled: self.enabled,
             option_count: self.option_count,

@@ -165,10 +165,12 @@ impl TaskConfig {
     }
     pub fn check(self) -> Result<TaskConfig<TaskChecked>> {
         self.check_fields()?;
-        self.data
-            .ruleset
-            .validate()
-            .map_err(|e| e.at_field(format!("expression_tasks.{}", self.data.id)))?;
+        if self.data.enabled {
+            self.data
+                .ruleset
+                .validate()
+                .map_err(|e| e.at_field(format!("expression_tasks.{}", self.data.id)))?;
+        }
         Ok(TaskConfig {
             data: self.data,
             _state: TaskChecked,
@@ -176,9 +178,10 @@ impl TaskConfig {
     }
     fn check_fields(&self) -> Result<()> {
         if self.data.id.trim().is_empty()
-            || self.data.writer_model.trim().is_empty()
-            || self.data.instructions.trim().is_empty()
             || self.data.context.recent_turns > 1000
+            || (self.data.enabled
+                && (self.data.writer_model.trim().is_empty()
+                    || self.data.instructions.trim().is_empty()))
         {
             return Err(invalid(
                 "expression task requires ID, writer model, instructions and context window <=1000",
@@ -483,17 +486,31 @@ pub struct RawTask {
 }
 impl RawTask {
     pub fn resolve(self, base: &Path) -> Result<TaskConfig<TaskChecked>> {
-        let path = base.join(self.ruleset_file);
-        let text = crate::config::files::read_path(&path)?;
-        let ruleset: RuleSet =
-            serde_json::from_str(&text).map_err(|e| invalid(e.to_string()).at_file(&path))?;
-        ruleset.validate().map_err(|e| e.at_file(&path))?;
+        let (instructions, ruleset) = if self.enabled {
+            let path = base.join(self.ruleset_file);
+            let text = crate::config::files::read_path(&path)?;
+            let ruleset: RuleSet =
+                serde_json::from_str(&text).map_err(|e| invalid(e.to_string()).at_file(&path))?;
+            ruleset.validate().map_err(|e| e.at_file(&path))?;
+            let instructions = crate::components::prompt::instructions(base, &self.instructions_files)?;
+            (instructions, ruleset)
+        } else {
+            (
+                String::new(),
+                RuleSet {
+                    version: 2,
+                    speakers: Vec::new(),
+                    aliases: BTreeMap::new(),
+                    rules: Vec::new(),
+                },
+            )
+        };
         TaskConfig::new(TaskConfigData {
             id: self.id,
             enabled: self.enabled,
             writer_model: self.writer_model,
             history: self.history,
-            instructions: crate::components::prompt::instructions(base, &self.instructions_files)?,
+            instructions,
             context: self.context,
             ruleset,
         })

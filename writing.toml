@@ -2,14 +2,14 @@ version = 4
 
 [draft]
 history = "full"
-turn_reminder_file = "prompts/nekopara-writer-turn-reminder.md"
+turn_reminder_file = "prompts/writing/turn-reminder.md"
 thinking_enabled = true
 retain_attempt_thought_signatures = true
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-background-writer.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/writing/writer.md"]
 
 [revision]
 history = "full"
-turn_reminder_file = "prompts/nekopara-writer-turn-reminder.md"
+turn_reminder_file = "prompts/writing/turn-reminder.md"
 thinking_enabled = true
 retain_attempt_thought_signatures = true
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-background-writer.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/writing/writer.md"]

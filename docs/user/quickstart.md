@@ -1,6 +1,6 @@
-# 快速开始：5 分钟跑通第一场故事
+# 快速开始：5 分钟开启第一段日常
 
-NEKOS 是一个在命令行里游玩的**多角色互动故事程序**。你只需要像聊天或写小说一样输入角色的台词和动作，NEKOS 会自动记住发生了什么、让其他角色按照各自的性格与当下心情自主行动，并在输出前自动检查时间线和人设是否穿帮。
+NEKOS 是一个在命令行运行的**多角色日常群像互动程序**，默认内置《NEKOPARA》La Soleil 的猫娘日常设定与场景。你只需要像聊天或写小说一样输入台词与动作，就能和一群各有脾气与小念头的角色一起过轻松热闹的日常——也可以随时退到一边看她们自己演。
 
 你**不需要**事先了解大语言模型（LLM）原理或开发知识，按下面三步即可开始游玩。
 
@@ -15,17 +15,13 @@ NEKOS 是一个在命令行里游玩的**多角色互动故事程序**。你只�
 
 ## 第二步：准备本地 AI 命令行工具
 
-NEKOS 本身不包含云端模型，需要通过受管隔离环境调用你本机已安装的受支持 AI 命令行工具（会产生对应账号额度消耗）。当前支持三个 CLI 后端：
+NEKOS 本身不包含云端模型，需要通过受管隔离环境调用你本机已安装的本地 AI 命令行工具（会产生对应账号额度消耗）。
 
-- **`antigravity`**（`agy`）
-- **`codex_app_server`**（`codex`）
-- **`claude_code`**（`claude`）
+> **建议直接沿用默认配置**：NEKOS 的提示词、各剧情模块与模型分工是围绕默认配置（[runtime.toml](../../runtime.toml) 中默认的 `antigravity` + `codex_app_server` 双后端与模型搭配）整体磨合出来的，**开箱默认即为当前最佳体验**。只要条件允许，直接按默认配置准备工具即可，无需改动模型分配；更换模型或收束为单后端虽受支持，但角色口吻、日常幽默感与连贯稳定性都可能明显变化。
 
-仓库默认的 [runtime.toml](../../runtime.toml) 启用了 `antigravity` 与 `codex_app_server`（`claude_code` 默认关闭，如需切换或收束为单一 CLI 后端，见[进阶配置与取舍](configuration.md#如何把多后端收束为单一-cli-后端配置)）：
-
-1. 确保本机已安装所需命令行工具，并检查 [runtime.toml](../../runtime.toml) 中对应后端的 `execution_path`：
-   - 仓库默认配置包含 `/home/dev/.local/bin`；如果你的用户名不是 `dev` 或工具安装在其他目录（可用 `which agy` / `which codex` / `which claude` 查看），请把 `execution_path` 改成实际目录。
-2. 在 NEKOS 的独立隔离环境中完成一次登录（不会覆盖你个人平时的命令行配置）：
+1. **安装默认所需的两个 CLI 工具**：`antigravity`（`agy`）与 `codex_app_server`（`codex`），并检查 [runtime.toml](../../runtime.toml) 中两者的 `execution_path`：
+   - 默认配置包含 `/home/dev/.local/bin`；如果你的用户名不是 `dev` 或工具安装在其他目录（可用 `which agy` / `which codex` 查看），只需把 `execution_path` 改成实际目录，其余模型与参数保持默认即可。
+2. **在 NEKOS 的独立隔离环境中完成一次登录**（不会覆盖你个人平时的命令行配置）：
 
 ```sh
 ./run.sh backend inspect antigravity
@@ -33,11 +29,12 @@ NEKOS 本身不包含云端模型，需要通过受管隔离环境调用你本�
 ./run.sh backend auth codex-app-server login
 ```
 
-> 认证状态变更后如果 NEKOS 正在运行，请重启一次使其生效。若你改用 `claude_code`，执行 `./run.sh backend auth claude-code login` 即可。
+> - 认证状态变更后如果 NEKOS 正在运行，请重启一次使其生效。
+> - **如果你只安装了其中一个 CLI，或希望改用 `claude_code`（`claude`）**：NEKOS 也支持切换后端或收束为单一 CLI 后端（`claude_code` 登录命令为 `./run.sh backend auth claude-code login`），具体配置方法与体验取舍见[进阶配置与取舍](configuration.md#如何把多后端收束为单一-cli-后端配置)。
 
 ---
 
-## 第三步：启动并开始第一场故事
+## 第三步：启动并开启第一段日常
 
 1. 启动程序：
 
@@ -70,7 +67,7 @@ cargo run -- --config runtime.toml
 :options
 :choose 1        # 直接采用第 1 条建议
 :choose -e 2     # 把第 2 条建议填进输入框，改几个字再发
-:continue        # 不说话，让故事自然继续一轮
+:continue        # 不说话，看角色们自己继续演一轮
 ```
 
 6. 想结束游玩时输入 `:quit`（所有已完成的回合都会自动保存在本地数据库中；下次启动会自动选中最新创建的存档，有多个存档时可随时用 `:session list` 和 `:session load` 切换）。
@@ -79,7 +76,7 @@ cargo run -- --config runtime.toml
 
 ## 接下来可以看什么
 
-- 想掌握分支回档、导出小说、快捷键与更多玩法 → [日常游玩手册](playing.md)
-- 想了解怎样搭配不同模型省钱提速、调节剧情节奏与喜剧频率 → [进阶配置与取舍](configuration.md)
+- 想掌握分支回档、导出 Markdown、快捷键与更多玩法 → [日常游玩手册](playing.md)
+- 若因环境/额度需要切换或收束后端，或想微调日常节奏与速度/成本取舍 → [进阶配置与取舍](configuration.md)
 - 想写自己的新场景或修改角色设定 → [自定义场景与设定](custom-scenes.md)
 - 遇到报错、认证问题或旧存档升级提示 → [存档维护与常见问题排查](maintenance.md)

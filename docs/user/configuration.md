@@ -20,8 +20,8 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 
 | 维度 | `antigravity`（`agy`） | `codex_app_server`（`codex`） | `claude_code`（`claude`） |
 | --- | --- | --- | --- |
-| **适用定位** | 适合主力写作与创意生成，以及轻量门控与背景识别 | 适合多路并发审校、连续性守门与共享长历史基线的任务 | 适合替代写作或审校槽位的单会话增量调用 |
-| **长会话缓存机制** | 单会话增量追加（`single_session_only`），支持空闲期预热写作初稿历史，长历史按固定分代将不可变冷前缀落盘到代理提示并单轮同步活尾部，兼容跨平台输入上限并保留跨会话前缀缓存 | 跨调用共享前缀基线 + 瞬态 fork 扇出（`explicit_cross_session`），多路审校并发复用同一段已同步历史；私有线性快照直接单线程增量追加 | 单会话增量追加（`single_session_only`），支持空闲期预热写作初稿历史 |
+| **适用定位** | 适合主力写作、日常创意与轻量门控 | 适合多路并发审校、连续性守门与需要共享长历史基线的识别任务 | 适合替代写作或审校槽位的单会话增量调用 |
+| **长会话缓存特点** | 单会话增量追加，支持空闲期预热写作初稿历史；长对话也能稳定保留前缀缓存，但不支持多路审校跨会话共享同一段基线 | 支持跨调用共享同一段长历史基线并并发扇出，多路审校可共同复用已同步历史；独立线性任务则单会话增量追加 | 单会话增量追加，支持空闲期预热写作初稿历史（不支持跨会话共享前缀基线） |
 | **认证子命令** | 支持 `backend auth antigravity login`（当前暂无独立 `status` / `logout`） | 支持 `login` / `status` / `logout` | 支持 `login` / `status` / `logout` |
 
 **几个容易踩坑的配置规则**：
@@ -32,57 +32,75 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 
 ---
 
-## 2. 如何给各功能槽位选模型（质量 / 速度 / 成本平衡）
+## 2. 各功能槽位的任务性质与后端分工
 
-打开 [runtime.toml](../../runtime.toml) 时，你会看到从 `[draft]` 到 `[options]` 的全部功能槽位（其中 `audits.*` 与 `expression_tasks.*` 随 [review.toml](../../review.toml) 增减）。你不需要逐个死记，只需按**四个能力层级**来规划预算：
+> **先说结论：默认配置即是当前最佳体验基线。** [runtime.toml](../../runtime.toml) 中默认的双后端与模型搭配，是和整套提示词、角色口吻、喜剧尺度以及审校严苛度整体磨合出来的。如果环境与额度允许，建议直接保持默认分配；本节帮助你理解每个槽位究竟吃什么能力，以便在确需切换后端或做局部调整时心里有数。
 
-| 层级 | 包含的槽位 | 对体验的影响 | 选型建议 |
+打开 [runtime.toml](../../runtime.toml) 时，你会看到从 `[draft]` 到 `[options]` 的全部功能槽位（其中 `audits.*` 与 `expression_tasks.*` 随 [review.toml](../../review.toml) 增减）。按**任务本身的性质与能力需求**（而非预算高低），它们分为四类：
+
+| 任务类别 | 包含的槽位 | 核心能力需求 | 选型要点 |
 | --- | --- | --- | --- |
-| **1. 文笔与创意核心** | `draft`、`revision`、`planning.comedy`、`planning.comedy_revision` | 直接决定正文质感、角色口吻与多候选喜剧灵气 | **把最好的文笔模型用在这里**。`comedy_revision` 仅在开启前置喜剧审校时生效。 |
-| **2. 逻辑与审校守门** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`、`planning.comedy_review`（默认关闭） | 决定时间线是否合理、是否替玩家说话、是否穿帮、是否复读 | 偏好**规则遵循强、长上下文稳定**的模型（如 `codex-app-server` + `gpt-6.2-sol`）。多路审校并发执行，用支持共享长历史基线的后端性价比最高。 |
-| **3. 世界状态识别** | `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships`、`input_constraints` | 决定系统对“谁在场、谁在忙什么、哪件事完结了”的理解准不准 | 需稳定输出结构化判断。其中 `persona`、`interaction`、`events`、`relationships` 会在你打字时提前运行。如果本轮采用的识别任务失败，界面会报告该错误，可以输入 `:retry` 重试。 |
-| **4. 轻量门控与辅助** | `planning.coupling`、`reactive_gate`、`environment_gate`、`wish_gate`、`planning.reactive_comedy`、`planning.comedy_escalation`、`planning.environment_design`、`planning.wish_generation`、`planning.setups`、`planning.payoff`、`options` | 主要是快速判断“这轮适不适合插话/出环境/收伏笔”、生成反应式吐槽/连续笑点推进、客观现场环境与人物小愿望、后台扫描新伏笔或生成候选选项 | **最适合换快且便宜的小模型**；其中 `planning.setups` 与 `planning.wish_generation` 在回合提交后的空闲期异步运行，其余门控与结构化辅助任务改用小模型能明显缩短体感延迟且对文笔影响最小。 |
+| **长篇正文与返修** | `draft`、`revision` | 自然文笔、角色声线稳定、日常感、不套话，以及返修时按审校意见精准改写而不毁语感 | **与提示词耦合最深，直接决定全部阅读体验**；优先选用文笔自然、角色感最强的模型。 |
+| **短篇创意与台词构思** | `planning.comedy`、`comedy_revision`、`reactive_comedy`、`comedy_escalation`、`environment_design`、`wish_generation`、`setups`、`payoff`、`options` | 日常幽默分寸、懂角色性格与关系、想象力具体不套路，且不编造前文没发生的事 | 同样依赖角色感与语感（并非“无所谓文笔的杂项”）。其中 `planning.comedy`（多候选包袱核）最吃喜剧灵气；`comedy_revision` 仅在开启前置喜剧审校时生效。 |
+| **严格规则守门与事实识别** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`、`planning.comedy_review`（默认关闭）；以及 `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships`、`input_constraints` | 强规则遵循、客观事实核验、长上下文抗漂移与稳定结构化输出 | **审校与状态识别吃的是同一种能力**——既不能放水漏报，也不能脑补乱误报。多路审校并发执行且共用长历史，配在支持共享前缀基线的后端（如 `codex_app_server`）最合适。若本轮采用的识别任务失败，界面会报错并可输入 `:retry` 重试。 |
+| **高频轻量门控** | `planning.coupling`、`reactive_gate`、`environment_gate`、`wish_gate` | 快速、克制、稳定的放行/拦截条件判断 | 不负责写台词也不产出创意，只需按规则稳妥判断“这轮适不适合放行”。 |
 
 ### 如何把多后端收束为“单一 CLI 后端”配置
 
-如果你只想使用其中一个 CLI（例如只启用 `codex_app_server`、`antigravity` 或 `claude_code`）：
+如果手头只有其中一个 CLI 工具，可以将默认双后端收束为单后端运行（属于受限环境下的兼容取舍，角色口吻、审校尺度与多路并发缓存效率可能不如默认双后端）：
 1. 在 `[llm_backends.*]` 中只保留目标后端为 `enabled = true`（补全该后端的 `bin`、超时、`model_context_windows` 与 `environment`），其余后端全部改为仅保留一行 `enabled = false`。
-2. 把各启用功能槽位的 `backend` 改为对应名称（`"antigravity"` / `"codex-app-server"` / `"claude-code"`），并按上表层级挑选合适模型，全部槽位统一显式填写 `reasoning_effort` 与 `thinking = "backend" | "enabled"`（若漏写或填写不支持的字段，启动前会立即报错定位）。
-3. 确保该后端的 `model_context_windows` 覆盖了所有启用槽位用到的模型名；若更换了 `[draft].model`，请按下方提醒同步处理 `review.toml` 中的 `[[expression_tasks]]`。
+2. 把各启用功能槽位的 `backend` 改为对应名称（`"antigravity"` / `"codex-app-server"` / `"claude-code"`），对照上表的任务性质挑选合适模型，并确保全部槽位显式填写 `reasoning_effort` 与 `thinking = "backend" | "enabled"`（若漏写或填写不支持的字段，启动前会立即报错定位）。
+3. 确保该后端的 `model_context_windows` 覆盖了所有启用槽位用到的模型名；若更换了 `[draft].model` 且启用了表达控制任务，请按下方提醒同步处理 [review.toml](../../review.toml) 中的 `[[expression_tasks]]`。
 
-### 两个重要联动提醒
+### 更换写手模型时的联动提醒
 
-1. **更换 `draft` 模型与 `expression_tasks` 的关系**：[review.toml](../../review.toml) 中声明的每一条 `[[expression_tasks]]`（例如默认的 `argon_expression`）都带有 `writer_model` 字段，**启动时会无条件校验其与 `[draft].model` 严格一致（即使设为 `enabled = false` 也会校验）**。如果你换了别的写手模型，必须同步修改 `writer_model`（并按需设为 `enabled = false`），或同时从 [review.toml](../../review.toml) 与 [runtime.toml](../../runtime.toml) 中移除该表达任务；也可以按新模型的口癖编写自己的规则集。
-2. **思考强度（`reasoning_effort` / `thinking`）取舍**：调高思考等级通常能减少审校漏报和返修次数，但会直接拉长单轮等待时间与推理 token 消耗。一般建议对审校类用 `medium`，对门控和初稿用 `low`，再根据返修率微调。
+[review.toml](../../review.toml) 中声明的每一条 `[[expression_tasks]]`（例如默认的 `argon_expression`）都带有 `writer_model` 字段；**启用时（`enabled = true`）**启动校验会强制要求其与 `[draft].model` 严格一致，并校验规则集与对应客户端绑定。如果你换了别的写手模型，只需保持该任务为 `enabled = false`（即可跳过模型、名册与规则集校验），或同步修改 `writer_model` 并按新模型的口癖编写自己的规则集。
 
 ---
 
-## 3. 质量、延迟与费用的全局开关
+## 3. 速度、成本与降级取舍
 
-如果你想明显**加快出字速度或降低单轮费用**，可以从下面几个杠杆按影响由小到大调整：
+提速与省额度应与上一节的“任务性质”分开看：很多看起来槽位不少的任务并不在你的在线等待路径上，而直接把关键模型换弱又往往会引发返修暴增，反而更慢更费。
+
+### 先看哪些槽位真正在影响等待与消耗
+
+- **空闲期后台预热（通常不增加发送后的等待）**：`persona`、`interaction`、`events`、`relationships`、`setups`、`wish_generation` 会在你看字或打字的间隙提前运行。
+- **按需或条件触发（并非每轮都跑）**：`options` 只有输入 `:options` 才触发；`revision`、`verification`、`revision_continuity` 仅在初稿未通过审校时触发；`planning.comedy_review` / `comedy_revision` 默认关闭；每轮主创作目标（`comedy`、`reactive_comedy`、`comedy_escalation`、`payoff`、`environment_design`）至多触发一项。
+- **每轮在线必跑的关键路径**：`background`、`coupling`、各 `*_gate`、`input_constraints` → `draft` → 并发 `audits.*` + `repetition`。
+
+### 优先用“不换模型”的配置杠杆（副作用最小）
+
+在不破坏默认提示词与模型磨合的前提下，可以按以下顺序调节速度与额度开销：
 
 - **`[workflow].max_revision_rounds`**（[runtime.toml](../../runtime.toml)）：默认 `3`。
-  - 降到 `1`：只允许返修一次，极大降低极端长尾耗时，适合轻量闲聊；
-  - 保持 `2–3`：连续性、人设与去重质量最稳，适合长篇主线。
+  - 降到 `1`：只允许返修一次，可显著削减极端长尾耗时，适合轻量闲聊；
+  - 保持 `2–3`：连续性、人设与去重质量最稳，适合长期连续游玩。
 - **各功能的历史策略 `history` 与前缀共享 `prefix_scope`**（位于 [planning.toml](../../planning.toml)、[writing.toml](../../writing.toml)、[review.toml](../../review.toml) 与 [options.toml](../../options.toml)）：
   - 为了在长游玩中尽量保持缓存前缀稳定，NEKOS 不再使用每轮裁掉最早一轮的滑窗，而是对每个功能显式配置 `history`，支持两种写法：
     - `history = "full"`：永不压缩，始终保留从开局起的全部已提交历史。能防跨几十轮的长期设定穿帮与在场/时间线漂移，适合初稿、返修、建议选项、背景更新以及 `continuity_reality` / `provenance_authority` 等核心审校。
     - `history = { compaction_limit = 50000, retain_turns = 8 }`：平时持续只增追加以最大化前缀缓存命中；当单步输入接近/达到 `compaction_limit`（token 数）或长时间空闲导致缓存可能过期时，自动一次性压缩并仅保留最近 `retain_turns` 轮，再继续增量增长。预算或额度敏感时，可将非核心审校或 `[planner.background]` 从 `"full"` 改为带 `compaction_limit` / `retain_turns` 的压缩策略，只保留 `continuity_reality` 和 `provenance_authority` 为 `"full"`。
-  - **前缀共享分组 `prefix_scope`**（[review.toml](../../review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../planning.toml) 的 `[planner.background]`）：填具名分组（如 `"review_full"`、`"background_full"`）时，支持跨调用共享前缀的后端（`codex_app_server`）会自动合并准备并复用同一份历史前缀；填 `"none"` 则保持该任务独立压缩与缓存（例如默认使用短上下文独立压缩的 `self_reference` 与 `stable_character`）。
+  - **前缀共享分组 `prefix_scope`**（[review.toml](../../review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../planning.toml) 的 `[planner.background]`）：填具名分组（如默认的 `"review_full"`、`"review_compact"`、`"background_full"`）时，支持跨调用共享前缀的后端（`codex_app_server`）会自动合并准备并复用同一份历史前缀；填 `"none"` 则保持该任务独立压缩与缓存（例如默认配置中 `self_reference` 与 `stable_character` 共用 `"review_compact"` 短上下文共享组，若只想改其中一项的历史策略，需将其改为 `"none"` 或新的分组名）。
   - **启动期自动校验规则**：
-    - 相同非 `"none"` `prefix_scope` 下的所有任务**必须配置完全一致的 `history` 策略**；若想把原先位于 `"review_full"` 组内的某项审校改为压缩策略，必须同步将其 `prefix_scope` 改为 `"none"`（或单独的共享组名），否则启动时会直接报错拦截；
+    - 相同非 `"none"` `prefix_scope` 下的所有任务**必须配置完全一致的 `history` 策略**；若想把原先位于 `"review_full"` 或 `"review_compact"` 组内的某项审校改为其他历史策略，必须同步将其 `prefix_scope` 改为 `"none"`（或单独的共享组名），否则启动时会直接报错拦截；
     - 每个启用功能的 `compaction_limit` 必须小于该槽位所用模型的上下文错误上限；
     - 带有近期逻辑分析范围的任务（如重复修正的 `replay_window`、人设/特质的 `metric_window`、关系的 `opportunity_window`、表达任务的 `recent_turns`），其 `retain_turns` 不得小于对应的分析范围。
   - 注意：`[[audits]]` 中必须**恰好保留一项** `task = "continuity"`（它负责计算本轮经过的剧情时间）。
-- **关闭单项辅助能力**（各自有显式 `enabled` 开关）：
+- **关闭不需要的单项辅助能力**（各自有显式 `enabled` 开关）：
   - `review.toml` → `[repetition].enabled`：关闭可省一次大窗口调用，但长游玩中角色互动桥段会更容易套路化；
   - `options.toml` → `enabled`：不常用 `:options` 时关闭即可（注意 `:options` 本身是按需触发的，不敲命令就不花钱）；
   - `planning.toml` → `[drama_designer.event_designer.*]` 下的 `facet_comedy` / `reactive_comedy` / `comedy_escalation` / `environment` / `wish`，以及顶层的 `[relationship_characterizations]`：每一项都可以独立设为 `enabled = false`，关闭后既不准备对应客户端、也不产生该项的模型调用耗时。
   - `drama_designer.event_designer.comedy_review_enabled`：默认 `false`（关闭前置喜剧审校，统一交由正文后的审校把关），开启会多一次额外模型调用，一般不建议开启。
+- **谨慎调整思考强度（`reasoning_effort` / `thinking`）**：调高思考等级会拉长等待与推理消耗；但反过来，把**审校或状态识别**的思考强度压得过低，往往会因为漏报或误报反而触发更多轮返修，不一定真的省钱或省时。一般建议对审校与识别保持 `medium`，对门控与初稿保持 `low`，再结合实际返修率微调。
+
+### 如果仍需为部分槽位换更轻快的模型（按体验副作用排序）
+
+1. **优先动高频轻量门控**（`planning.coupling`、各 `*_gate`）：它们在每轮关键路径上、又不产正文或创意，换快模型收益最直接、副作用最小。
+2. **其次动聚焦型短篇创意与空闲后台槽位**（如 `setups`、`wish_generation`、`payoff`、`environment_design`、`reactive_comedy`、`comedy_escalation`、`options`）：篇幅短、目标单一，可以用响应更快的同系轻量模型做速度/成本平衡（默认配置已经按此思路分配，只把 `planning.comedy` 留在主力文笔模型上）。
+3. **尽量不要降级两类核心槽位**：**正文写手**（`draft`、`revision`）直接决定呈现质感且与提示词深度耦合；**核心连续性审校与事实识别**（`continuity_reality`、`provenance_authority`、`verification`、`background`、`events`）一旦能力不足，轻则时间线与在场错乱，重则频繁误报把整轮拖进返修循环。
 
 ---
 
-## 4. 调节故事节奏与叙事风格（`planning.toml`）
+## 4. 调节日常节奏与互动风格（`planning.toml`）
 
 当你想让角色**更主动 / 更安静**、**更闹腾 / 更日常**时，重点调整 [planning.toml](../../planning.toml) 中的以下几组参数：
 
