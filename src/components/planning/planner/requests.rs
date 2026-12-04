@@ -258,6 +258,12 @@ pub struct ReadySetup {
     pub scanned_at: String,
     pub hook: Option<crate::components::planning::drama::events::HookCandidate>,
 }
+impl ReadySetup {
+    /// True when setup scanning found no usable hook candidate for `scanned_turn`.
+    pub fn is_empty(&self) -> bool {
+        self.hook.is_none()
+    }
+}
 pub struct SetupGenerationPlan {
     pub request: PlanningRequest,
     target_turns: Vec<usize>,

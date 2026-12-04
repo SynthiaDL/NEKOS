@@ -872,3 +872,260 @@ fn escalation_runtime(
     .with_fixture_creative(creator.clone())
     .fixture_client([PlanningTask::ComedyEscalation], creator)
 }
+
+#[tokio::test]
+async fn prewarm_setups_invalidates_backend_session_after_empty_result_and_reuses_after_non_empty() {
+    use nekos_contracts::Usage;
+    use nekos_inference::{
+        Backend, BackendFuture, BackendResponse, CacheStrategy, ConversationState,
+        InferenceClient, LogicalContext, SessionEvents, SessionPolicy, SessionSyncInput,
+        SingleSessionTransport,
+        types::{ContextLimitPolicy, Invocation, ModelMetrics, ModelOutput, OptionsChecked},
+    };
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct SetupSessionBackend {
+        responses: Mutex<VecDeque<serde_json::Value>>,
+        incoming_handles: Mutex<Vec<Option<String>>>,
+        closed_handles: Mutex<Vec<String>>,
+        next_handle: AtomicUsize,
+    }
+
+    impl SingleSessionTransport for SetupSessionBackend {
+        fn generate_session<'a>(
+            &'a self,
+            _request: &'a Invocation<OptionsChecked>,
+            _context: &'a LogicalContext,
+            handle: Option<&'a str>,
+            _sync: SessionSyncInput<'a>,
+            events: &'a mut dyn SessionEvents,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async move {
+                self.incoming_handles
+                    .lock()
+                    .unwrap()
+                    .push(handle.map(ToOwned::to_owned));
+                let active_handle = if let Some(existing) = handle {
+                    existing.to_owned()
+                } else {
+                    let id = format!(
+                        "setup-handle-{}",
+                        self.next_handle.fetch_add(1, Ordering::SeqCst) + 1
+                    );
+                    events.initialized(&id).await?;
+                    id
+                };
+                let value = self
+                    .responses
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("queued setup response");
+                Ok(BackendResponse {
+                    physical_input_tokens: Some(1_000),
+                    output: ModelOutput {
+                        value,
+                        usage: Usage {
+                            input_tokens: 1_000,
+                            cached_input_tokens: if handle.is_some() { 900 } else { 0 },
+                            cache_write_input_tokens: 0,
+                            output_tokens: 100,
+                            visible_output_tokens: 20,
+                            reasoning_tokens: 80,
+                            total_tokens: 1_100,
+                        },
+                        metrics: ModelMetrics {
+                            session_reused: Some(handle.is_some()),
+                            ..ModelMetrics::default()
+                        },
+                        input: None,
+                        context: (),
+                    },
+                    response: None,
+                    handle: Some(active_handle),
+                    sealed_prefix_count: None,
+                })
+            })
+        }
+
+        fn prewarm_session<'a>(
+            &'a self,
+            _request: &'a Invocation<OptionsChecked>,
+            _context: &'a LogicalContext,
+            _sync: SessionSyncInput<'a>,
+            _events: &'a mut dyn SessionEvents,
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async { unreachable!("setups does not prewarm session separately") })
+        }
+    }
+
+    impl Backend for SetupSessionBackend {
+        fn cache_strategy(&self) -> CacheStrategy<'_> {
+            CacheStrategy::SingleSessionOnly(self)
+        }
+        fn name(&self) -> &'static str {
+            "antigravity"
+        }
+        fn model(&self) -> &'static str {
+            "gemini-4-hydrogen-low"
+        }
+        fn identity(&self) -> String {
+            "setup-session-fake".into()
+        }
+        fn policy(&self) -> SessionPolicy {
+            SessionPolicy::new(ContextLimitPolicy::new(256_000, 0.85, 0.95).unwrap())
+        }
+        fn close<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
+            let owned = handle.to_owned();
+            Box::pin(async move {
+                self.closed_handles.lock().unwrap().push(owned);
+                Ok(())
+            })
+        }
+    }
+
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    let (_dir, storage) = database().await;
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let planner = EndpointClient::default();
+    let creator = CreativeClient::default();
+    let mut prompts = endpoint_prompts(&runtime_fixture);
+    crate::typestate::edit_drama(&mut prompts, |drama| {
+        *drama.turn_pressure_mut() = 0.0;
+        *drama.minute_cap_mut() = 0.0;
+        drama.event_designer_mut().setups.max_active_hooks = 5;
+        drama.event_designer_mut().setups.history =
+            nekos::components::context::HistoryPolicy::Compact {
+                compaction_limit: 65_000,
+                retain_turns: 8,
+            };
+    });
+
+    let hook_payload = |detail: &str| {
+        serde_json::json!({
+            "candidates": [{
+                "detail": detail,
+                "existing_evidence": null,
+                "trigger_window": "茶歇闲聊时",
+                "earliest_time": null,
+            }]
+        })
+    };
+    let setup_backend = Arc::new(SetupSessionBackend {
+        responses: Mutex::new(VecDeque::from([
+            hook_payload("桌边留着一枚亮晶晶的贝壳"),
+            serde_json::json!({ "candidates": [] }),
+            hook_payload("茶壶盖上挂着一圈水汽"),
+        ])),
+        incoming_handles: Mutex::new(Vec::new()),
+        closed_handles: Mutex::new(Vec::new()),
+        next_handle: AtomicUsize::new(0),
+    });
+    let setup_client = Arc::new(InferenceClient::new(setup_backend.clone(), storage.clone()));
+
+    let runtime = Arc::new(
+        fixture_runtime(
+            storage.clone(),
+            FakeWriter::successful(4),
+            FakeReviewClient::passing(4),
+            prompts,
+        )
+        .unwrap()
+        .with_fixture_recognition(Arc::new(planner.clone()))
+        .with_fixture_creative(Arc::new(creator.clone()))
+        .fixture_client(
+            [nekos::components::planning::PlanningTask::Setups],
+            setup_client,
+        ),
+    );
+    let mut selected = runtime.open_foreground(&session.id).unwrap();
+
+    // Turn 1 commits; prewarm 1 returns a non-empty hook -> Turn 2 commits and keeps conversation Clean.
+    runtime
+        .run_turn_in(&mut selected, "", "t1", &|_| {}, None)
+        .await
+        .unwrap();
+    let w1 = runtime
+        .prewarm_setups(&mut selected, |_| {})
+        .await
+        .unwrap()
+        .expect("setup prewarm 1");
+    runtime
+        .run_turn_in(&mut selected, "", "t2", &|_| {}, None)
+        .await
+        .unwrap();
+    w1.await.unwrap();
+
+    let convs_after_t2 = storage
+        .backend_conversations_for_session(&session.id)
+        .await
+        .unwrap();
+    let setup_conv = convs_after_t2
+        .iter()
+        .find(|c| c.authority.lane == "drama_setups")
+        .expect("drama_setups conversation row");
+    assert_eq!(setup_conv.state, ConversationState::Clean);
+    assert_eq!(setup_conv.handle.as_deref(), Some("setup-handle-1"));
+    assert!(setup_backend.closed_handles.lock().unwrap().is_empty());
+
+    // Prewarm 2 reuses setup-handle-1 and returns empty `candidates: []` -> Turn 3 commit invalidates it.
+    let w2 = runtime
+        .prewarm_setups(&mut selected, |_| {})
+        .await
+        .unwrap()
+        .expect("setup prewarm 2");
+    runtime
+        .run_turn_in(&mut selected, "", "t3", &|_| {}, None)
+        .await
+        .unwrap();
+    w2.await.unwrap();
+
+    let convs_after_t3 = storage
+        .backend_conversations_for_session(&session.id)
+        .await
+        .unwrap();
+    let setup_conv = convs_after_t3
+        .iter()
+        .find(|c| c.authority.lane == "drama_setups")
+        .expect("drama_setups conversation row after empty");
+    assert_eq!(
+        setup_conv.state,
+        ConversationState::Stale,
+        "empty setup result must invalidate the physical conversation"
+    );
+    assert_eq!(
+        setup_backend.closed_handles.lock().unwrap().as_slice(),
+        &["setup-handle-1"]
+    );
+
+    // Prewarm 3 must cold-rebuild a fresh handle (`setup-handle-2`) instead of reusing the empty-polluted one.
+    let w3 = runtime
+        .prewarm_setups(&mut selected, |_| {})
+        .await
+        .unwrap()
+        .expect("setup prewarm 3");
+    runtime
+        .run_turn_in(&mut selected, "", "t4", &|_| {}, None)
+        .await
+        .unwrap();
+    w3.await.unwrap();
+
+    let convs_after_t4 = storage
+        .backend_conversations_for_session(&session.id)
+        .await
+        .unwrap();
+    let setup_conv = convs_after_t4
+        .iter()
+        .find(|c| c.authority.lane == "drama_setups")
+        .expect("drama_setups conversation row after recovery");
+    assert_eq!(setup_conv.state, ConversationState::Clean);
+    assert_eq!(setup_conv.handle.as_deref(), Some("setup-handle-2"));
+    assert_eq!(
+        setup_backend.incoming_handles.lock().unwrap().as_slice(),
+        &[None, Some("setup-handle-1".into()), None]
+    );
+}

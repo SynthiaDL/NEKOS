@@ -373,6 +373,7 @@ struct PrewarmAttempt {
     id: String,
     storage: nekos_storage::Storage,
     cleanup: nekos_inference::SessionReuseCleanupGuard,
+    invalidate_lanes: Vec<&'static str>,
 }
 
 impl PrewarmAttempt {
@@ -396,7 +397,18 @@ impl PrewarmAttempt {
         Ok(())
     }
     async fn settle(self, conclusion: PrewarmConclusion, failure: Option<String>) -> Result<()> {
-        self.cleanup.finish(conclusion.completion()).await;
+        if self.invalidate_lanes.is_empty() {
+            self.cleanup.finish(conclusion.completion()).await;
+        } else {
+            let outcomes: Vec<_> = self
+                .invalidate_lanes
+                .iter()
+                .map(|lane| nekos_inference::HistoryLaneOutcome::Invalidate { lane })
+                .collect();
+            self.cleanup
+                .finish_with_history(conclusion.completion(), &outcomes)
+                .await;
+        }
         if let Some(error) = failure {
             self.storage.fail_attempt(&self.id, &error).await?;
         } else if matches!(conclusion, PrewarmConclusion::Discarded) {
@@ -664,6 +676,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 id,
                 storage,
                 cleanup,
+                invalidate_lanes: Vec::new(),
             };
             attempt
                 .deliver(failure, cancelled, delivery, cleanup_tasks)
@@ -1054,6 +1067,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 id,
                 storage,
                 cleanup,
+                invalidate_lanes: Vec::new(),
             };
             attempt
                 .deliver(failure, cancelled, delivery, cleanup_tasks)
@@ -1178,18 +1192,29 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                     recorded.and_then(|()| outcome.transpose()),
                 )
                 .await;
-            let failure = match result {
+            let (failure, invalidate_lanes) = match result {
                 Ok(Some(setup)) => {
+                    let invalidate_lanes = if setup.is_empty() {
+                        tracing::debug!(
+                            attempt_id = %id,
+                            scanned_turn = setup.scanned_turn,
+                            lane = PlanningTask::Setups.label(),
+                            "invalidating setup conversation after empty proposal result"
+                        );
+                        vec![PlanningTask::Setups.label()]
+                    } else {
+                        Vec::new()
+                    };
                     if publish.send(Ok(setup)).is_ok() {
                         on_published(&id);
                     }
-                    None
+                    (None, invalidate_lanes)
                 }
-                Ok(None) => None,
+                Ok(None) => (None, Vec::new()),
                 Err(err) => {
                     let failure = format!("{err:#}");
                     let _ = publish.send(Err(err));
-                    Some(failure)
+                    (Some(failure), Vec::new())
                 }
             };
             drop(runtime);
@@ -1197,6 +1222,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 id,
                 storage,
                 cleanup,
+                invalidate_lanes,
             };
             attempt
                 .deliver(failure, cancelled, delivery, cleanup_tasks)

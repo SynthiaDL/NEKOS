@@ -58,7 +58,7 @@
         "vanilla_chocola:V04_14"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "候选正文已按去脚本化准则压平为当下内在取向，去掉分步口令、动作菜单、孤证字面词与对手反应预设；适用仍须满足当前 prerequisite 与现场事实，不把原作场景当作必演脚本。"
+      "portability": "按既有 Vol0–Vol4 原作摘录回归同龄双子式的冷面直球夸赞、一本正经的夸张偏心或轻毒舌欢喜，去掉易触发温柔家长式擦嘴、整理衣发或哄小孩口吻的笼统写法；适用仍须满足当前 prerequisite 与现场事实，不预定巧克力回应。"
     },
     {
       "id": "vanilla_chocola:playful_tease",
@@ -568,7 +568,7 @@
         "vanilla_chocola:V04_07"
       ],
       "source_assessment_scope": "原作支持动机解释，不证明频率或生成效果。",
-      "portability": "只按当前 prerequisite 采用，不把原作场景作为必演脚本或预定对方回应。"
+      "portability": "明确为同龄双子恋人间的直率贴近、亲吻或撒娇温存，避免退化为摸头理发丝式的长辈照料；适用仍须满足当前 prerequisite 与自然容许亲昵氛围，不预定巧克力回应。"
     },
     {
       "id": "coconut_azuki:playful_company",

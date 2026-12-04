@@ -654,8 +654,9 @@ pub enum HistoryLaneOutcome<'a> {
         lane: &'a str,
         committed_messages: &'a [ModelContent],
     },
-    /// The attempt's history lane must not be reused (e.g. a draft was
-    /// revised); mark any conversation on `lane` stale and close its handle.
+    /// The attempt's lane must not be reused (e.g. a draft was revised, or a
+    /// prewarmed snapshot produced an empty result that would bias subsequent
+    /// linear reuse); mark any conversation on `lane` stale and close its handle.
     Invalidate { lane: &'a str },
 }
 
@@ -901,8 +902,20 @@ impl Runtime {
                     }
                 }
                 AttemptCompletion::ReadOnlyCompleted => {
-                    r.state = ConversationState::Clean;
-                    r.authority.attempt_id = None;
+                    if matches!(
+                        history_outcomes
+                            .iter()
+                            .find(|outcome| outcome.lane() == r.authority.lane),
+                        Some(HistoryLaneOutcome::Invalidate { .. })
+                    ) {
+                        r.state = ConversationState::Stale;
+                        if let Some(h) = &r.handle {
+                            let _ = self.backend.close(h).await;
+                        }
+                    } else {
+                        r.state = ConversationState::Clean;
+                        r.authority.attempt_id = None;
+                    }
                 }
                 AttemptCompletion::Aborted => {
                     r.state = ConversationState::Stale;

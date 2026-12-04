@@ -2535,3 +2535,90 @@ fn exempts_history_prewarm_incomplete_attempts_idle_gaps_physical_bloat_and_post
     assert_eq!(since_lags.len(), 1, "{:?}", since_report.anomalies);
     assert_eq!(since_lags[0].attempt_id.as_deref(), Some("sb-hot-lag"));
 }
+
+#[test]
+fn empty_setup_resets_do_not_trigger_cold_start_churn_while_non_empty_churn_still_alerts() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("empty_setup_churn.sqlite3");
+    let conn = create_current_db(&db_path);
+
+    let empty_out = r#"{"candidates":[]}"#;
+    let non_empty_out =
+        r#"{"candidates":[{"detail":"桌角留着半块草莓","trigger_window":"茶歇时","earliest_time":null,"existing_evidence":null}]}"#;
+    let cold_usage = Usage {
+        input_tokens: 26_000,
+        cached_input_tokens: 0,
+        cache_write_input_tokens: 0,
+        output_tokens: 900,
+        visible_output_tokens: 120,
+        reasoning_tokens: 780,
+        total_tokens: 26_900,
+    };
+
+    // Session 1: 4 consecutive cold starts on `drama_setups` after empty outputs -> intentional reset, no churn.
+    for (idx, (attempt, out)) in [
+        ("ok-1", empty_out),
+        ("ok-2", empty_out),
+        ("ok-3", empty_out),
+        ("ok-4", non_empty_out),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let created_at = 1_000 + i64::try_from(idx).unwrap() * 30;
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: attempt,
+                stage_index: 0,
+                session_id: "s-empty-ok",
+                stage: "drama_setups",
+                backend: "antigravity",
+                model: "gemini-4-hydrogen-low",
+                input: Some("{}"),
+                output: out,
+                usage: cold_usage.clone(),
+                created_at,
+                cli_version: Some("1.5.0"),
+                instructions_bytes: Some(90_000),
+                session_reused: Some(false),
+            },
+        );
+    }
+
+    // Session 2: 3 consecutive cold starts on `drama_setups` after non-empty outputs -> unexplained churn, MUST alert.
+    for (idx, attempt) in ["bad-1", "bad-2", "bad-3"].into_iter().enumerate() {
+        let created_at = 2_000 + i64::try_from(idx).unwrap() * 30;
+        insert_stage(
+            &conn,
+            &StageSeed {
+                attempt_id: attempt,
+                stage_index: 0,
+                session_id: "s-nonempty-churn",
+                stage: "drama_setups",
+                backend: "antigravity",
+                model: "gemini-4-hydrogen-low",
+                input: Some("{}"),
+                output: non_empty_out,
+                usage: cold_usage.clone(),
+                created_at,
+                cli_version: Some("1.5.0"),
+                instructions_bytes: Some(90_000),
+                session_reused: Some(false),
+            },
+        );
+    }
+    drop(conn);
+
+    let out = run_db_audit(&["--db", db_path.to_str().unwrap(), "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let report = parse_json_stdout(&out);
+    let churns: Vec<_> = report
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::SessionColdStartChurn)
+        .collect();
+    assert_eq!(churns.len(), 1, "{:?}", report.anomalies);
+    assert_eq!(churns[0].session_id.as_deref(), Some("s-nonempty-churn"));
+    assert_eq!(churns[0].attempt_id.as_deref(), Some("bad-3"));
+}

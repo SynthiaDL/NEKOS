@@ -222,6 +222,7 @@ struct StageRow {
     has_input: bool,
     input_bytes: u64,
     output_non_empty: bool,
+    setup_candidates_empty: bool,
     usage_json: String,
     usage: Result<Usage, String>,
     duration_ms: u64,
@@ -598,6 +599,9 @@ fn load_stages(
                 Some(1) => Some(true),
                 _ => None,
             };
+            let stage: String = row.get(3)?;
+            let setup_candidates_empty =
+                stage == "drama_setups" && setup_output_has_no_usable_candidates(&output);
             let backend: String = row.get(4)?;
             let model: String = row.get(5)?;
             let replayed_warning: bool = row.get(13)?;
@@ -625,12 +629,13 @@ fn load_stages(
                 stage_index: row.get(1)?,
                 session_id: row.get(2)?,
                 attempt_status: row.get(20)?,
-                stage: row.get(3)?,
+                stage,
                 backend,
                 model,
                 has_input: input.is_some(),
                 input_bytes: input.as_deref().map_or(0, |s| s.len() as u64),
                 output_non_empty: !output.is_empty(),
+                setup_candidates_empty,
                 usage_json,
                 usage,
                 duration_ms,
@@ -1749,6 +1754,7 @@ fn detect_session_stability_anomalies(
 
     for group_stages in cli_groups.values() {
         let mut run: Vec<&StageRow> = Vec::new();
+        let mut prev_completed: Option<&StageRow> = None;
         for stage in group_stages {
             let attempt_completed = stage
                 .attempt_status
@@ -1759,7 +1765,12 @@ fn detect_session_stability_anomalies(
                 run.clear();
                 continue;
             }
-            if stage.session_reused == Some(false) && stage.compacted != Some(true) {
+            let intentional_empty_setup_reset = prev_completed
+                .is_some_and(|prev| prev.stage == "drama_setups" && prev.setup_candidates_empty);
+            if stage.session_reused == Some(false)
+                && stage.compacted != Some(true)
+                && !intentional_empty_setup_reset
+            {
                 let idle_ttl_expired = run.last().is_some_and(|prev| {
                     prev.created_at > 0
                         && stage.created_at > 0
@@ -1776,6 +1787,7 @@ fn detect_session_stability_anomalies(
                 flush_cold_start_run(&run, anomalies);
                 run.clear();
             }
+            prev_completed = Some(stage);
         }
         flush_cold_start_run(&run, anomalies);
     }
@@ -1942,6 +1954,26 @@ fn audit_compaction_estimator(
         });
     }
     audits
+}
+
+fn setup_output_has_no_usable_candidates(output: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(output) else {
+        return false;
+    };
+    let Some(candidates) = value.get("candidates").and_then(serde_json::Value::as_array) else {
+        return false;
+    };
+    !candidates.iter().any(|candidate| {
+        let detail = candidate
+            .get("detail")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        let trigger = candidate
+            .get("trigger_window")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        detail && trigger
+    })
 }
 
 fn flush_cold_start_run(run: &[&StageRow], anomalies: &mut Vec<Anomaly>) {

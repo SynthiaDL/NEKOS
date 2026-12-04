@@ -41,7 +41,7 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 | 任务类别 | 包含的槽位 | 核心能力需求 | 选型要点 |
 | --- | --- | --- | --- |
 | **长篇正文与返修** | `draft`、`revision` | 自然文笔、角色声线稳定、日常感、不套话，以及返修时按审校意见精准改写而不毁语感 | **与提示词耦合最深，直接决定全部阅读体验**；优先选用文笔自然、角色感最强的模型。 |
-| **短篇创意与台词构思** | `planning.comedy`、`comedy_revision`、`reactive_comedy`、`comedy_escalation`、`environment_design`、`wish_generation`、`setups`、`payoff`、`options` | 日常幽默分寸、懂角色性格与关系、想象力具体不套路，且不编造前文没发生的事 | 同样依赖角色感与语感（并非“无所谓文笔的杂项”）。其中 `planning.comedy`（多候选包袱核）最吃喜剧灵气；`comedy_revision` 仅在开启前置喜剧审校时生效。 |
+| **短篇创意与台词构思** | `planning.comedy`、`comedy_revision`、`reactive_comedy`、`comedy_escalation`、`environment_design`、`wish_generation`、`setups`、`payoff`、`options` | 日常幽默分寸、懂角色性格与关系、想象力具体不套路，且不编造前文没发生的事 | 同样依赖角色感与语感（并非“无所谓文笔的杂项”）。其中喜剧类包袱核（`planning.comedy`、`reactive_comedy`、`comedy_escalation`）最吃喜剧灵气与角色分寸；`comedy_revision` 仅在开启前置喜剧审校时生效。 |
 | **严格规则守门与事实识别** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`、`planning.comedy_review`（默认关闭）；以及 `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships`、`input_constraints` | 强规则遵循、客观事实核验、长上下文抗漂移与稳定结构化输出 | **审校与状态识别吃的是同一种能力**——既不能放水漏报，也不能脑补乱误报。多路审校并发执行且共用长历史，配在支持共享前缀基线的后端（如 `codex_app_server`）最合适。若本轮采用的识别任务失败，界面会报错并可输入 `:retry` 重试。 |
 | **高频轻量门控** | `turn_tone`、`environment_gate`、`wish_gate`、`planning.coupling`（默认关闭） | 快速、克制、稳定的基调分类与放行/拦截判断 | 不负责写台词也不产出创意，只需按规则稳妥判断本轮基调及“这轮适不适合放行”。 |
 
@@ -95,7 +95,7 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 ### 如果仍需为部分槽位换更轻快的模型（按体验副作用排序）
 
 1. **优先动高频轻量门控**（`planning.coupling`、`turn_tone`、各 `*_gate`）：它们在每轮关键路径上、又不产正文或创意，换快模型收益最直接、副作用最小。
-2. **其次动聚焦型短篇创意与空闲后台槽位**（如 `setups`、`wish_generation`、`payoff`、`environment_design`、`reactive_comedy`、`comedy_escalation`、`options`）：篇幅短、目标单一，可以用响应更快的同系轻量模型做速度/成本平衡（默认配置已经按此思路分配，只把 `planning.comedy` 留在主力文笔模型上）。
+2. **其次动聚焦型短篇创意与空闲后台槽位**（如 `setups`、`wish_generation`、`payoff`、`environment_design`、`options`）：篇幅短、目标单一，可以用响应更快的同系轻量模型做速度/成本平衡（默认配置已按此思路分配，把正文与喜剧包袱核 `planning.comedy`、`reactive_comedy`、`comedy_escalation` 留在主力文笔模型上）。
 3. **尽量不要降级两类核心槽位**：**正文写手**（`draft`、`revision`）直接决定呈现质感且与提示词深度耦合；**核心连续性审校与事实识别**（`continuity_reality`、`provenance_authority`、`verification`、`background`、`events`）一旦能力不足，轻则时间线与在场错乱，重则频繁误报把整轮拖进返修循环。
 
 ---
