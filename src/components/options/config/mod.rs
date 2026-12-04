@@ -245,7 +245,7 @@ mod tests {
         assert!(empty_instructions.check().is_err());
 
         let empty_files = include_str!("../../../../options.toml").replace(
-            "instructions_files = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/nekopara-options.md\"]",
+            "instructions_files = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/nekopara-expression-style-guide.md\", \"prompts/nekopara-options.md\"]",
             "instructions_files = []",
         );
         assert!(

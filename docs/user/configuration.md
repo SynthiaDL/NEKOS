@@ -79,9 +79,9 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
   - 为了在长游玩中尽量保持缓存前缀稳定，NEKOS 不再使用每轮裁掉最早一轮的滑窗，而是对每个功能显式配置 `history`，支持两种写法：
     - `history = "full"`：永不压缩，始终保留从开局起的全部已提交历史。能防跨几十轮的长期设定穿帮与在场/时间线漂移，适合初稿、返修、建议选项、背景更新以及 `continuity_reality` / `provenance_authority` 等核心审校。
     - `history = { compaction_limit = 50000, retain_turns = 8 }`：平时持续只增追加以最大化前缀缓存命中；当单步输入接近/达到 `compaction_limit`（token 数）或长时间空闲导致缓存可能过期时，自动一次性压缩并仅保留最近 `retain_turns` 轮，再继续增量增长。预算或额度敏感时，可将非核心审校或 `[planner.background]` 从 `"full"` 改为带 `compaction_limit` / `retain_turns` 的压缩策略，只保留 `continuity_reality` 和 `provenance_authority` 为 `"full"`。
-  - **前缀共享分组 `prefix_scope`**（[review.toml](../../review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../planning.toml) 的 `[planner.background]`）：填具名分组（如默认的 `"review_full"`、`"review_compact"`、`"background_full"`）时，支持跨调用共享前缀的后端（`codex_app_server`）会自动合并准备并复用同一份历史前缀；填 `"none"` 则保持该任务独立压缩与缓存（例如默认配置中 `self_reference` 与 `stable_character` 共用 `"review_compact"` 短上下文共享组，若只想改其中一项的历史策略，需将其改为 `"none"` 或新的分组名）。
+  - **前缀共享分组 `prefix_scope`**（[review.toml](../../review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../planning.toml) 的 `[planner.background]`）：填具名分组（如默认的 `"review_full"`、`"review_self_reference"`、`"review_stable_character"`、`"background_full"`）时，支持跨调用共享前缀的后端（`codex_app_server`）会自动合并准备并复用同一份历史前缀（并纳入空闲预热）；填 `"none"` 则保持该任务独立压缩且不参与共享预热。
   - **启动期自动校验规则**：
-    - 相同非 `"none"` `prefix_scope` 下的所有任务**必须配置完全一致的 `history` 策略**；若想把原先位于 `"review_full"` 或 `"review_compact"` 组内的某项审校改为其他历史策略，必须同步将其 `prefix_scope` 改为 `"none"`（或单独的共享组名），否则启动时会直接报错拦截；
+    - 相同非 `"none"` `prefix_scope` 下的所有任务**必须配置完全一致的 `history` 策略**；若想把原先位于 `"review_full"` 等共享组内的某项审校改为其他历史策略，必须同步将其 `prefix_scope` 改为 `"none"`（或单独的分组名），否则启动时会直接报错拦截；
     - 每个启用功能的 `compaction_limit` 必须小于该槽位所用模型的上下文错误上限；
     - 带有近期逻辑分析范围的任务（如重复修正的 `replay_window`、人设/特质的 `metric_window`、关系的 `opportunity_window`、表达任务的 `recent_turns`），其 `retain_turns` 不得小于对应的分析范围。
   - 注意：`[[audits]]` 中必须**恰好保留一项** `task = "continuity"`（它负责计算本轮经过的剧情时间）。

@@ -53,7 +53,7 @@ context = """
    - NPC 名单在 [planning.toml](../../planning.toml) 的 `[planner].characters` 与 [review.toml](../../review.toml) 的 `[repetition].actors`；
    - 如果 `counterpart_selection` 或 `wish.partner_selection` 启用了 `core_partner_bias`，需同步更新两处的 `partner_pairs`（或改为 `mode = "uniform"`）。
 2. **世界观与各类提示词（`prompts/`）**：
-   - 共享人物指南位于 [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)（被各配置文件中的 `instructions_files` 显式引用）；编写人物指南应多写“**在什么条件下角色倾向如何行动**”，少写每轮必演的死板模板或堆砌孤立禁令。
+   - 共享人物核心指南位于 [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)，人物声线与原作示例位于 [prompts/nekopara-expression-style-guide.md](../../prompts/nekopara-expression-style-guide.md)（均由各配置文件中的 `instructions_files` 按需显式引用）；编写人物指南应多写“**在什么条件下角色倾向如何行动**”，少写每轮必演的死板模板或堆砌孤立禁令。
    - **不要只改人物指南**：建议选项提示词（[prompts/nekopara-options.md](../../prompts/nekopara-options.md)）、愿望生成提示词（[prompts/planning/wish-generation.md](../../prompts/planning/wish-generation.md)）以及 `prompts/review/` 中题材或名册专属的审校文件（如 `self_reference.md`、`argon-expression-rules.json`）也带有《NEKOPARA》、猫娘或具体角色设定。整体迁移世界观时，建议在 `prompts/` 内搜索原作品名与原角色名逐一清理替换，避免游玩时串出旧设定。
 3. **角色侧面、特质与关系目录（须与名册同步）**：
    - [prompts/drama-facets.json](../../prompts/drama-facets.json)：普通选角抽取的角色侧面与喜剧资格（同时同步更新 [planning.toml](../../planning.toml) 中的 `strong_coupling_allowed_facets`）；

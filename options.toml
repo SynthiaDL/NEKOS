@@ -4,4 +4,4 @@ option_count = 3
 history = "full"
 thinking_enabled = true
 protocol_repair_attempts = 1
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-options.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/nekopara-options.md"]

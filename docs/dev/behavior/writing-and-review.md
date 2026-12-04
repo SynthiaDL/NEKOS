@@ -9,7 +9,7 @@
 
 ## 审校、返修与终验
 
-- **独立审校项与分组压缩**：每项审校拥有独立的任务语义、历史策略（`HistoryPolicy`）、世界状态可见性开关（是否接收世界与提案目录）、专项尾部指令与后端无关的 `prefix_scope`（供支持后端通过 `PrefixGroup` 共享前缀并纳入空闲预热，同非 `"none"` 作用域下的审校/终验/返修连续性在启动期强制校验 `history` 策略一致）。其中长历史审校与终验/返修连续性共享 `review_full`，`stable_character` 与 `self_reference` 共享独立的压缩作用域 `review_compact`（共用指南基线与输出 schema、不混入长历史也不破坏 `world = "none"` 隔离）；启用中的 `repetition` 与 `expression_tasks`（`recent_turns > 0` 时仅针对当前边界候选通道，历史回填严格隔离在各自历史边界）亦通过各自的私有 `PrefixGroup` 纳入空闲预热。审校只提出权限内必须修复的最小要求，不代替 Writer 重写。
+- **独立审校项与分组压缩**：每项审校拥有独立的任务语义、历史策略（`HistoryPolicy`）、世界状态可见性开关（是否接收世界与提案目录）、专项尾部指令与后端无关的 `prefix_scope`（供支持后端通过 `PrefixGroup` 共享前缀并纳入空闲预热，同非 `"none"` 作用域下的审校/终验/返修连续性在启动期强制校验 `history` 策略一致）。其中长历史审校与终验/返修连续性共享 `review_full`（只挂核心设定与公共审校基线，不挂声线指南），`self_reference`（`review_self_reference`，仅核心设定、`world = "none"`）与 `stable_character`（`review_stable_character`，核心设定 + 声线指南 + 公共审校基线、`world = "review"`）各自使用独立的短上下文 `prefix_scope` 并纳入空闲预热；启用中的 `repetition` 与 `expression_tasks`（`recent_turns > 0` 时仅针对当前边界候选通道，历史回填严格隔离在各自历史边界）亦通过各自的私有 `PrefixGroup` 纳入空闲预热。审校只提出权限内必须修复的最小要求，不代替 Writer 重写。
 - **唯一连续性权威**：配置要求恰好存在一项连续性审校，用于输出本轮经过时间；`## 本轮计时契约` 仅注入连续性审校（`continuity` 与 `revision_continuity`），不发送给其他专项审校、终验或 Writer。每次返修后并发运行终验与返修连续性检查（首轮返修终验省略与初稿重复的返修前稿区块），两者均须通过才可提交。
 - **审校与提案单源投影**：`ReviewView` 仅投影精简后台终态、当轮可见变化、精简方向与当前选中的单条 `selected_payoff` 依据（不再重复发送全量活跃伏笔池、内部活动调度表或 Writer 文风合同）；所有本轮可否决提案统一以 `proposal_catalog` 作为唯一载荷源，否决历史按当前回合或活跃主体裁剪且双空时整节省略。
 - **返修边界**：返修预算由 workflow 统一控制；返修时移除被否决提案而不重抽规划。审校修复说明仅针对前台可感知正文给出最小行为/场景约束，不要求前景播报离屏状态；返修模式严禁将纠错依据中的离屏信息、审查术语或机械圆场补丁写入正文。

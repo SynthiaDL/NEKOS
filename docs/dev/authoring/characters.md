@@ -2,7 +2,7 @@
 
 > 本文针对仓库内置的 Nekopara 内容包维护人物指南编写原则与原作证据查询流程（引擎本身的自定义场景入门见[自定义场景与设定](../../user/custom-scenes.md)）。
 
-共享人物指南维护在 [nekopara-shared-sequence-guide.md](../../../prompts/nekopara-shared-sequence-guide.md)，场景事实由 scene 的 `context` 提供，生产候选目录位于 [drama-facets.json](../../../prompts/drama-facets.json) 与 [drama-characterizations.json](../../../prompts/drama-characterizations.json)。本文维护编写原则与原作证据查询流程，不复制完整 prompt。
+共享人物核心指南（世界事实、称呼与人物行为/关系基线）维护在 [nekopara-shared-sequence-guide.md](../../../prompts/nekopara-shared-sequence-guide.md)，各人物声线与原作示例独立维护在 [nekopara-expression-style-guide.md](../../../prompts/nekopara-expression-style-guide.md)（仅由正文写作、喜剧包袱核、建议选项与声线/表达审校显式挂载）；场景事实由 scene 的 `context` 提供，生产候选目录位于 [drama-facets.json](../../../prompts/drama-facets.json) 与 [drama-characterizations.json](../../../prompts/drama-characterizations.json)。本文维护编写原则与原作证据查询流程，不复制完整 prompt。
 
 ## 语义分层与人物分类
 
@@ -14,7 +14,7 @@
 | 人物演出指南 | 在什么条件下，这个人通常如何行动和说话 |
 | Scene 与已提交状态 | 此刻何处、谁在场、什么已发生、哪些活动仍持续 |
 
-指南内按 `Traits`、`Goals`、`Relationship`、`Self-model`、`Action tendencies`、`Expression style` 与 `Appraisal priors` 组织，并遵守以下原则：
+核心指南按 `Traits`、`Goals`、`Relationship`、`Self-model`、`Action tendencies` 与 `Appraisal priors` 组织（仅在相对世界层/共同层提供新信息或反直觉认知边界时填写 `Self-model`、`Goals` 与 `Appraisal priors`，不为凑齐栏目做同义复述），口语声线与原作语感示例统一归入独立的 [nekopara-expression-style-guide.md](../../../prompts/nekopara-expression-style-guide.md)，并遵守以下原则：
 
 - **写条件与动机，不写死结果**：拆分历史事实、当前关系与条件性行动倾向，避免把旧事件写成每轮必演的模板，也不为单次输出失误堆叠孤立禁令。
 - **区分能力、亲疏与具体判断**：会做某事不代表必须包办；关系亲近不代表无条件赞同所有提议（由 `V0P018` 启发，依据见 `common:V0P018_specific_judgments`）。

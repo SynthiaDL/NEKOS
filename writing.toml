@@ -7,7 +7,7 @@ world_boundary_file = "prompts/writing/world-boundary.md"
 draft_task_file = "prompts/writing/draft-task.md"
 thinking_enabled = true
 retain_attempt_thought_signatures = true
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/writing/writer.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/writing/writer.md"]
 
 [revision]
 history = "full"
@@ -16,4 +16,4 @@ world_boundary_file = "prompts/writing/world-boundary.md"
 revision_prompts_file = "prompts/writing/revision-prompts.json"
 thinking_enabled = true
 retain_attempt_thought_signatures = true
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/writing/writer.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/writing/writer.md"]

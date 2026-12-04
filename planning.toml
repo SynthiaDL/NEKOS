@@ -116,7 +116,7 @@ probability = 0.25
 candidate_count = 3
 history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/planning/comedy.md"]
 
 [drama_designer.event_designer.setups]
 candidate_count = 5
@@ -136,12 +136,12 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plan
 [drama_designer.event_designer.comedy_review]
 history = { compaction_limit = 60000, retain_turns = 8 }
 timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-review.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/planning/comedy-review.md"]
 
 [drama_designer.event_designer.comedy_revision]
 history = { compaction_limit = 60000, retain_turns = 8 }
 timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-revision.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/planning/comedy-revision.md"]
 
 [drama_designer.event_designer.reactive_comedy]
 enabled = true
@@ -149,7 +149,7 @@ probability = 1.0
 candidate_count = 1
 history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/reactive-comedy.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/planning/reactive-comedy.md"]
 
 [drama_designer.event_designer.comedy_escalation]
 enabled = true
@@ -157,7 +157,7 @@ soft_beats = 3
 hard_max_beats = 5
 history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-escalation.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/planning/comedy-escalation.md"]
 
 [drama_designer.event_designer.environment]
 enabled = true

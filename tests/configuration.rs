@@ -2280,7 +2280,7 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
         assert!(rendered.contains("planning.persona"), "{rendered}");
         assert!(rendered.contains("compaction_limit"), "{rendered}");
 
-        // Audit (self_reference on codex-app-server; detach from shared review_compact scope
+        // Audit (self_reference on codex-app-server; detach from its named prefix_scope
         // so compaction_limit >= error_tokens is exercised directly rather than scope mismatch)
         let mut cfg = base.clone();
         let self_ref = cfg

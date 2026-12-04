@@ -466,7 +466,7 @@ mod tests {
         .unwrap();
         let targets = review_base_prewarm_targets(&checked, &context(), "req-1").unwrap();
         // review.toml: 3 review_full audits + verification + revision_continuity (5)
-        // + 2 review_compact audits (self_reference + stable_character)
+        // + 2 dedicated compact audits (review_self_reference + review_stable_character)
         // + 1 repetition = 8 (argon_expression is disabled in tracked review.toml).
         assert_eq!(targets.len(), 8);
         assert!(
@@ -487,22 +487,21 @@ mod tests {
             );
             assert_eq!(target.context.required_from_entry_id, None);
         }
-        let compact_targets: Vec<_> = targets
+        let self_ref_target = targets
             .iter()
-            .filter(|t| t.context.prefix_scope == PrefixScope::Shared("review_compact".into()))
-            .collect();
-        assert_eq!(compact_targets.len(), 2);
-        assert_eq!(
-            compact_targets[0].request.instructions,
-            compact_targets[1].request.instructions
+            .find(|t| t.context.prefix_scope == PrefixScope::Shared("review_self_reference".into()))
+            .expect("review_self_reference prewarm target");
+        let stable_target = targets
+            .iter()
+            .find(|t| t.context.prefix_scope == PrefixScope::Shared("review_stable_character".into()))
+            .expect("review_stable_character prewarm target");
+        assert_ne!(
+            self_ref_target.request.instructions,
+            stable_target.request.instructions
         );
         assert_eq!(
-            compact_targets[0].request.schema,
-            compact_targets[1].request.schema
-        );
-        assert_eq!(
-            compact_targets[0].context.compaction,
-            compact_targets[1].context.compaction
+            self_ref_target.context.compaction,
+            stable_target.context.compaction
         );
         let rep = targets
             .iter()

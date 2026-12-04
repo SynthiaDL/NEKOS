@@ -38,16 +38,16 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md"]
 task_instructions_files = ["prompts/review/self_reference.md"]
 history = { compaction_limit = 40000, retain_turns = 5 }
 world = "none"
-prefix_scope = "review_compact"
+prefix_scope = "review_self_reference"
 
 [[audits]]
 id = "stable_character"
 task = "character"
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md"]
-task_instructions_files = ["prompts/review/shared-review-base.md", "prompts/review/stable_character.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/review/shared-review-base.md"]
+task_instructions_files = ["prompts/review/stable_character.md"]
 history = { compaction_limit = 40000, retain_turns = 5 }
 world = "review"
-prefix_scope = "review_compact"
+prefix_scope = "review_stable_character"
 
 [[audits]]
 id = "interaction_continuity"
@@ -74,7 +74,7 @@ id = "argon_expression"
 enabled = false
 writer_model = "gemini-4-neon-low"
 history = { compaction_limit = 40000, retain_turns = 5 }
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/expression-task.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/review/expression-task.md"]
 preservation_note_file = "prompts/review/expression-preservation-note.md"
 ruleset_file = "prompts/review/argon-expression-rules.json"
 [expression_tasks.context]

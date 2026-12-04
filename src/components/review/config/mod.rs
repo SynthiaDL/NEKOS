@@ -383,25 +383,30 @@ mod tests {
                 .task_instructions
                 .starts_with("## 本次专项检查")
         );
-        let compact_audits: Vec<_> = checked
+        assert!(!expected.contains("Character Expression and Voice Guide"));
+        let self_ref = checked
             .audits
             .iter()
-            .filter(|a| a.prefix_scope == PrefixScope::Shared("review_compact".into()))
-            .collect();
-        assert_eq!(compact_audits.len(), 2);
+            .find(|a| a.id.as_str() == "self_reference")
+            .expect("self_reference audit");
         assert_eq!(
-            compact_audits[0].instructions,
-            compact_audits[1].instructions
+            self_ref.prefix_scope,
+            PrefixScope::Shared("review_self_reference".into())
         );
-        assert_eq!(compact_audits[0].history, compact_audits[1].history);
-        assert!(!compact_audits[0].task_instructions.trim().is_empty());
-        assert!(!compact_audits[1].task_instructions.trim().is_empty());
-        let stable_character = compact_audits
+        assert!(!self_ref.instructions.contains("Character Expression and Voice Guide"));
+        assert!(!self_ref.task_instructions.trim().is_empty());
+        let stable_character = checked
+            .audits
             .iter()
             .find(|a| a.id.as_str() == "stable_character")
             .expect("stable_character audit");
-        assert!(stable_character.task_instructions.contains("# Scene Review"));
-        assert!(stable_character.task_instructions.contains("## 本次专项检查"));
+        assert_eq!(
+            stable_character.prefix_scope,
+            PrefixScope::Shared("review_stable_character".into())
+        );
+        assert!(stable_character.instructions.contains("Character Expression and Voice Guide"));
+        assert!(stable_character.instructions.contains("# Scene Review"));
+        assert!(stable_character.task_instructions.starts_with("## 本次专项检查"));
         let argon = checked
             .expression_tasks
             .iter()
