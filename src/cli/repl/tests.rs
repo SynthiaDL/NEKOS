@@ -1411,7 +1411,7 @@ fn debug_state_and_config_and_planning_render_details() {
             empty_backoff_turns: 3,
             ordinary_priority_pressure: 6.0,
         }),
-        reactive_gate_history: Some(HistoryPolicy::Compact {
+        turn_tone_history: Some(HistoryPolicy::Compact {
             compaction_limit: 55_000,
             retain_turns: 4,
         }),
@@ -1504,6 +1504,10 @@ fn debug_state_and_config_and_planning_render_details() {
     );
     assert!(
         config_str.contains("建议选项: 启用=true, 数量=3, history=full, thinking=true, 纠错预算=1, 绑定=opt_backend:opt_model"),
+        "{config_str}"
+    );
+    assert!(
+        config_str.contains("回合基调: 历史=compact(limit=55000, retain=4)"),
         "{config_str}"
     );
     assert!(

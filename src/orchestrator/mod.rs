@@ -1160,8 +1160,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     ordinary_priority_pressure: po.ordinary_priority_pressure,
                 }
             }),
-            reactive_gate_history: self.planner.as_ref().and_then(|p| {
-                p.task_history(crate::components::planning::PlanningTask::ReactiveGate)
+            turn_tone_history: self.planner.as_ref().and_then(|p| {
+                p.task_history(crate::components::planning::PlanningTask::TurnTone)
             }),
             environment: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
                 let env = &d.event_designer().environment;
@@ -1416,7 +1416,7 @@ pub struct DebugConfigInfo {
     pub comedy_escalation: Option<DebugComedyEscalationConfig>,
     pub setups: Option<DebugSetupsConfig>,
     pub payoff: Option<DebugPayoffConfig>,
-    pub reactive_gate_history: Option<crate::components::context::HistoryPolicy>,
+    pub turn_tone_history: Option<crate::components::context::HistoryPolicy>,
     pub environment: Option<DebugEnvironmentConfig>,
     pub environment_gate_history: Option<crate::components::context::HistoryPolicy>,
     pub wish: Option<DebugWishConfig>,

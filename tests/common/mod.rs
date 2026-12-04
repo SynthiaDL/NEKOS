@@ -83,6 +83,7 @@ pub trait PlanningFixture: Sized {
                         | Characterizations
                         | Relationships
                         | ComedyReview
+                        | TurnTone
                 )
             }),
             client,

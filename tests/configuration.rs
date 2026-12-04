@@ -428,7 +428,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 
     assert!(
         runtime_fixture
-            .parse(&source.replacen("version = 16", "version = 15", 1))
+            .parse(&source.replacen("version = 17", "version = 16", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"))
             .is_err()
@@ -561,7 +561,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
     let source = include_str!("../planning.toml").replace("\r\n", "\n");
-    let obsolete_version = source.replacen("version = 14", "version = 13", 1);
+    let obsolete_version = source.replacen("version = 15", "version = 14", 1);
     assert_ne!(obsolete_version, source);
     assert!(
         crate::common::config_with_source(
@@ -1689,7 +1689,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
     assert!(
         runtime
             .planning()
-            .contains_key(&nekos::components::planning::PlanningTask::ReactiveGate)
+            .contains_key(&nekos::components::planning::PlanningTask::TurnTone)
     );
     assert!(
         runtime
@@ -1702,14 +1702,14 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 16", "version = 15", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 17", "version = 16", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml")))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 14", "version = 13", 1);
+    let obsolete_planning = planning_source.replacen("version = 15", "version = 14", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -1765,27 +1765,46 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
         );
     }
 
-    // Disabling reactive_comedy skips requiring planner.instructions_files.reactive_gate and runtime clients.
-    let disabled_reactive_planning = planning_source
+    // Disabling reactive_comedy alone still requires turn_tone while environment or wish is enabled.
+    let disabled_reactive_without_tone = planning_source
         .replace(
             "[drama_designer.event_designer.reactive_comedy]\nenabled = true",
             "[drama_designer.event_designer.reactive_comedy]\nenabled = false",
         )
         .replace(
-            "reactive_gate = \"prompts/planning/reactive-gate.md\"\n",
+            "turn_tone = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/planning/turn-tone.md\"]\n",
             "",
         );
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &disabled_reactive_planning,
+            &disabled_reactive_without_tone,
+            Path::new("."),
+            &runtime_fixture
+        )
+        .is_err()
+    );
+    // Disabling all three turn_tone consumers (reactive_comedy, environment, wish) skips requiring turn_tone.
+    let disabled_all_tone_consumers = disabled_reactive_without_tone
+        .replace(
+            "[drama_designer.event_designer.environment]\nenabled = true",
+            "[drama_designer.event_designer.environment]\nenabled = false",
+        )
+        .replace(
+            "[drama_designer.event_designer.wish]\nenabled = true",
+            "[drama_designer.event_designer.wish]\nenabled = false",
+        );
+    assert!(
+        crate::common::config_with_source(
+            "planning_config",
+            &disabled_all_tone_consumers,
             Path::new("."),
             &runtime_fixture
         )
         .is_ok()
     );
     let disabled_reactive_runtime = runtime_source
-        .replace("[planning.reactive_gate]", "[planning.unused_rg_disabled]")
+        .replace("[planning.turn_tone]", "[planning.unused_tt_disabled]")
         .replace(
             "[planning.reactive_comedy]",
             "[planning.unused_rc_disabled]",
@@ -1820,14 +1839,14 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .contains_key(&PlanningTask::EnvironmentDesign)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 16", "version = 15", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 17", "version = 16", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml")))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 14", "version = 13", 1);
+    let obsolete_planning = planning_source.replacen("version = 15", "version = 14", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -1932,9 +1951,9 @@ fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs
         PlanningConfigFile::parse(source).and_then(|file| file.resolve_checked(Path::new(".")))
     };
     assert!(resolve(source).is_ok());
-    for version in [0, 7, 8, 9, 10, 11, 12, 13] {
+    for version in [0, 7, 8, 9, 10, 11, 12, 13, 14] {
         assert!(
-            resolve(&source.replacen("version = 14", &format!("version = {version}"), 1)).is_err()
+            resolve(&source.replacen("version = 15", &format!("version = {version}"), 1)).is_err()
         );
     }
     for (from, to) in [

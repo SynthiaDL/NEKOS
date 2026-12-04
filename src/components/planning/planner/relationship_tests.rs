@@ -84,7 +84,7 @@ fn config() -> CheckedPlanningConfig {
             characterizations: compact,
             interaction: compact,
             events: compact,
-            reactive_gate: compact,
+            turn_tone: compact,
             environment_gate: compact,
             wish_gate: compact,
             input_constraints: compact,

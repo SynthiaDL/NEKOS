@@ -687,7 +687,10 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         drama.event_designer_mut().reactive_comedy.enabled = true;
         drama.event_designer_mut().reactive_comedy.probability = 1.0;
     });
-    let planner = Arc::new(EndpointClient::default());
+    let planner = Arc::new(EndpointClient {
+        turn_tone: Some("riffable"),
+        ..Default::default()
+    });
     let creator = Arc::new(CreativeClient::default());
     let runtime = fixture_runtime(
         storage.clone(),
@@ -697,11 +700,11 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
     )
     .unwrap()
     .with_fixture_recognition(planner.clone())
-    .fixture_client([PlanningTask::ReactiveGate], planner)
+    .fixture_client([PlanningTask::TurnTone], planner)
     .with_fixture_creative(creator.clone())
     .fixture_client([PlanningTask::ReactiveComedy], creator.clone());
 
-    // Turn T: triggers ReactiveGate + single-beat ReactiveComedy, commits SelectedComedyBeat::Reactive.
+    // Turn T: triggers TurnTone(Riffable) + single-beat ReactiveComedy, commits SelectedComedyBeat::Reactive.
     runtime
         .run_turn(&session.id, "点一份热冰沙", "reactive-t0")
         .await
@@ -725,7 +728,10 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
     crate::typestate::edit_drama(&mut config_t1, |drama| {
         drama.event_designer_mut().reactive_comedy.probability = 0.0;
     });
-    let planner_t1 = Arc::new(EndpointClient::default());
+    let planner_t1 = Arc::new(EndpointClient {
+        turn_tone: Some("riffable"),
+        ..Default::default()
+    });
     let runtime_t1 = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
@@ -734,7 +740,7 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
     )
     .unwrap()
     .with_fixture_recognition(planner_t1.clone())
-    .fixture_client([PlanningTask::ReactiveGate], planner_t1)
+    .fixture_client([PlanningTask::TurnTone], planner_t1)
     .with_fixture_creative(creator.clone())
     .fixture_client([PlanningTask::ReactiveComedy], creator);
     runtime_t1

@@ -30,6 +30,7 @@ pub(crate) struct EndpointClient {
     pub(crate) malformed: bool,
     pub(crate) invalid_component: Option<&'static str>,
     pub(crate) persistent_invalid: bool,
+    pub(crate) turn_tone: Option<&'static str>,
     pub(crate) facts: Arc<Mutex<nekos::components::planning::drama::events::FactReview>>,
 }
 
@@ -126,10 +127,9 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             {
                 return Ok(output(serde_json::json!({"background_pipeline":{}})));
             }
-            if r.name == "drama_reactive_gate" {
+            if r.name == "drama_turn_tone" {
                 return Ok(output(serde_json::json!({
-                    "should_trigger": true,
-                    "tone_category": "riffable"
+                    "tone_category": self.turn_tone.unwrap_or("routine_neutral")
                 })));
             }
             if matches!(r.name.as_str(), "drama_persona" | "drama_characterizations") {

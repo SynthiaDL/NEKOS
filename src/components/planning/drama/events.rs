@@ -520,7 +520,7 @@ impl ComedyOpening {
     strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum ReactiveToneCategory {
+pub enum TurnToneCategory {
     Riffable,
     RomanticIntimacy,
     QuietComfort,
@@ -528,46 +528,30 @@ pub enum ReactiveToneCategory {
     RoutineNeutral,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(try_from = "ReactiveGateWire")]
-#[schemars(with = "ReactiveGateWire")]
-pub struct ReactiveGateVerdict {
-    pub should_trigger: bool,
-    pub tone_category: ReactiveToneCategory,
+impl TurnToneCategory {
+    pub fn allows_reactive_comedy(self) -> bool {
+        self == Self::Riffable
+    }
+
+    pub fn blocks_environment(self) -> bool {
+        matches!(
+            self,
+            Self::RomanticIntimacy | Self::SeriousCoordination | Self::Riffable
+        )
+    }
+
+    pub fn blocks_wish(self) -> bool {
+        matches!(
+            self,
+            Self::RomanticIntimacy | Self::SeriousCoordination | Self::Riffable
+        )
+    }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "ReactiveGateVerdict")]
-struct ReactiveGateWire {
-    should_trigger: bool,
-    tone_category: ReactiveToneCategory,
-}
-
-impl TryFrom<ReactiveGateWire> for ReactiveGateVerdict {
-    type Error = String;
-    fn try_from(w: ReactiveGateWire) -> std::result::Result<Self, String> {
-        if w.should_trigger != (w.tone_category == ReactiveToneCategory::Riffable) {
-            return Err("reactive_gate should_trigger must match tone_category == riffable".into());
-        }
-        Ok(Self {
-            should_trigger: w.should_trigger,
-            tone_category: w.tone_category,
-        })
-    }
-}
-
-impl Serialize for ReactiveGateVerdict {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        ReactiveGateWire {
-            should_trigger: self.should_trigger,
-            tone_category: self.tone_category,
-        }
-        .serialize(serializer)
-    }
+pub struct TurnToneVerdict {
+    pub tone_category: TurnToneCategory,
 }
 
 #[derive(
@@ -694,8 +678,27 @@ pub struct SelectedWish {
     pub surface_mode: WishSurfaceMode,
 }
 
+#[derive(
+    strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum WishEvaluationVerdict {
+    ActNow,
+    MentionAhead,
+    OwnerOffscreen,
+    BusyOrBlocked,
+    PremiseMismatch,
+    Expired,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct WishEvaluation {
+    pub id: String,
+    pub verdict: WishEvaluationVerdict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EligibleWish {
     pub id: String,
     pub surface_mode: WishSurfaceMode,
@@ -705,47 +708,60 @@ pub struct EligibleWish {
 #[serde(try_from = "WishGateWire")]
 #[schemars(with = "WishGateWire")]
 pub struct WishGateVerdict {
-    pub eligible_wishes: Vec<EligibleWish>,
-    pub expired_wish_ids: Vec<String>,
+    pub evaluations: Vec<WishEvaluation>,
+}
+
+impl WishGateVerdict {
+    pub fn eligible_wishes(&self) -> Vec<EligibleWish> {
+        self.evaluations
+            .iter()
+            .filter_map(|item| {
+                let surface_mode = match item.verdict {
+                    WishEvaluationVerdict::ActNow => WishSurfaceMode::ActNow,
+                    WishEvaluationVerdict::MentionAhead => WishSurfaceMode::MentionAhead,
+                    WishEvaluationVerdict::OwnerOffscreen
+                    | WishEvaluationVerdict::BusyOrBlocked
+                    | WishEvaluationVerdict::PremiseMismatch
+                    | WishEvaluationVerdict::Expired => return None,
+                };
+                Some(EligibleWish {
+                    id: item.id.clone(),
+                    surface_mode,
+                })
+            })
+            .collect()
+    }
+
+    pub fn expired_wish_ids(&self) -> Vec<&str> {
+        self.evaluations
+            .iter()
+            .filter(|item| item.verdict == WishEvaluationVerdict::Expired)
+            .map(|item| item.id.as_str())
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "WishGateVerdict")]
 struct WishGateWire {
-    eligible_wishes: Vec<EligibleWish>,
-    expired_wish_ids: Vec<String>,
+    evaluations: Vec<WishEvaluation>,
 }
 
 impl TryFrom<WishGateWire> for WishGateVerdict {
     type Error = String;
     fn try_from(w: WishGateWire) -> std::result::Result<Self, String> {
-        let mut eligible_ids = BTreeSet::new();
-        for item in &w.eligible_wishes {
+        let mut seen_ids = BTreeSet::new();
+        for item in &w.evaluations {
             if item.id.trim().is_empty() {
-                return Err("wish_gate eligible_wishes entries require non-empty id".into());
+                return Err("wish_gate evaluations entries require non-empty id".into());
             }
-            if !eligible_ids.insert(item.id.as_str()) {
-                return Err("wish_gate eligible_wishes must have unique ids".into());
-            }
-        }
-        let mut expired_ids = BTreeSet::new();
-        for id in &w.expired_wish_ids {
-            if id.trim().is_empty() {
-                return Err("wish_gate expired_wish_ids must not contain blank ids".into());
-            }
-            if !expired_ids.insert(id.as_str()) {
-                return Err("wish_gate expired_wish_ids must have unique ids".into());
-            }
-            if eligible_ids.contains(id.as_str()) {
-                return Err(
-                    "wish_gate eligible_wishes and expired_wish_ids must not overlap".into(),
-                );
+            if !seen_ids.insert(item.id.as_str()) {
+                return Err("wish_gate evaluations must have unique ids".into());
             }
         }
         Ok(Self {
-            eligible_wishes: w.eligible_wishes,
-            expired_wish_ids: w.expired_wish_ids,
+            evaluations: w.evaluations,
         })
     }
 }
@@ -756,8 +772,7 @@ impl Serialize for WishGateVerdict {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         WishGateWire {
-            eligible_wishes: self.eligible_wishes.clone(),
-            expired_wish_ids: self.expired_wish_ids.clone(),
+            evaluations: self.evaluations.clone(),
         }
         .serialize(serializer)
     }
@@ -1854,31 +1869,37 @@ mod wire_tests {
     }
 
     #[test]
-    fn reactive_gate_verdict_enforces_tone_and_hook_invariants() {
-        let valid_trigger = json!({
-            "should_trigger": true,
+    fn turn_tone_verdict_enforces_strict_tone_category_schema() {
+        let valid_riff = json!({
             "tone_category": "riffable"
         });
-        let verdict: ReactiveGateVerdict = serde_json::from_value(valid_trigger).unwrap();
-        assert!(verdict.should_trigger);
-        assert_eq!(verdict.tone_category, ReactiveToneCategory::Riffable);
+        let verdict: TurnToneVerdict = serde_json::from_value(valid_riff).unwrap();
+        assert_eq!(verdict.tone_category, TurnToneCategory::Riffable);
+        assert!(verdict.tone_category.allows_reactive_comedy());
+        assert!(verdict.tone_category.blocks_environment());
+        assert!(verdict.tone_category.blocks_wish());
 
-        let valid_block = json!({
-            "should_trigger": false,
-            "tone_category": "romantic_intimacy"
-        });
-        assert!(serde_json::from_value::<ReactiveGateVerdict>(valid_block).is_ok());
+        let valid_comfort: TurnToneVerdict =
+            serde_json::from_value(json!({"tone_category": "quiet_comfort"})).unwrap();
+        assert!(!valid_comfort.tone_category.allows_reactive_comedy());
+        assert!(!valid_comfort.tone_category.blocks_environment());
+        assert!(!valid_comfort.tone_category.blocks_wish());
+
+        let valid_intimacy: TurnToneVerdict =
+            serde_json::from_value(json!({"tone_category": "romantic_intimacy"})).unwrap();
+        assert!(!valid_intimacy.tone_category.allows_reactive_comedy());
+        assert!(valid_intimacy.tone_category.blocks_environment());
+        assert!(valid_intimacy.tone_category.blocks_wish());
 
         for invalid in [
-            json!({"should_trigger": true, "tone_category": "quiet_comfort"}),
-            json!({"should_trigger": false, "tone_category": "riffable"}),
-            json!({"should_trigger": true, "tone_category": "riffable", "hook_summary": "legacy"}),
-            json!({"should_trigger": false, "tone_category": "routine_neutral", "hook_summary": null}),
-            json!({"should_trigger": false, "tone_category": "routine_neutral", "prohibition_reason": "extra"}),
+            json!({"should_trigger": true, "tone_category": "riffable"}),
+            json!({"tone_category": "unknown_tone"}),
+            json!({"tone_category": "routine_neutral", "extra": 1}),
+            json!({}),
         ] {
             assert!(
-                serde_json::from_value::<ReactiveGateVerdict>(invalid).is_err(),
-                "invalid ReactiveGateVerdict must fail"
+                serde_json::from_value::<TurnToneVerdict>(invalid).is_err(),
+                "invalid TurnToneVerdict must fail"
             );
         }
     }

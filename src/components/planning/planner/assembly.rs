@@ -33,7 +33,7 @@ pub(super) enum CheckedRecognition {
         through: usize,
     },
     Coupling(crate::components::planning::drama::ActivityCoupling),
-    ReactiveGate(crate::components::planning::drama::events::ReactiveGateVerdict),
+    TurnTone(crate::components::planning::drama::events::TurnToneVerdict),
     EnvironmentGate(crate::components::planning::drama::events::EnvironmentGateVerdict),
     WishGate(crate::components::planning::drama::events::WishGateVerdict),
     Persona {
@@ -140,7 +140,7 @@ struct Recognitions {
     interaction: Option<InteractionResult>,
     events: Option<EventsResult>,
     coupling: Option<crate::components::planning::drama::ActivityCoupling>,
-    reactive_gate: Option<crate::components::planning::drama::events::ReactiveGateVerdict>,
+    turn_tone: Option<crate::components::planning::drama::events::TurnToneVerdict>,
     environment_gate: Option<crate::components::planning::drama::events::EnvironmentGateVerdict>,
     wish_gate: Option<crate::components::planning::drama::events::WishGateVerdict>,
     input_constraints: Option<InputConstraintsResult>,
@@ -159,7 +159,7 @@ impl Recognitions {
                 || self.interaction.is_some()
                 || self.events.is_some()
                 || self.coupling.is_some()
-                || self.reactive_gate.is_some()
+                || self.turn_tone.is_some()
                 || self.environment_gate.is_some()
                 || self.wish_gate.is_some()
             {
@@ -216,7 +216,7 @@ pub(in crate::components::planning) struct PreparedAdvance<'a> {
             crate::components::planning::drama::ReviewChecked,
         >,
     >,
-    reactive_gate: Option<crate::components::planning::drama::events::ReactiveGateVerdict>,
+    turn_tone: Option<crate::components::planning::drama::events::TurnToneVerdict>,
     environment_gate: Option<crate::components::planning::drama::events::EnvironmentGateVerdict>,
     wish_gate: Option<crate::components::planning::drama::events::WishGateVerdict>,
     wish_seed_trace: Option<crate::components::planning::drama::wish::WishSeedTrace>,
@@ -231,7 +231,7 @@ type AdvanceParts<'a> = (
             crate::components::planning::drama::ReviewChecked,
         >,
     >,
-    Option<crate::components::planning::drama::events::ReactiveGateVerdict>,
+    Option<crate::components::planning::drama::events::TurnToneVerdict>,
     Option<crate::components::planning::drama::events::EnvironmentGateVerdict>,
     Option<crate::components::planning::drama::events::WishGateVerdict>,
     Option<crate::components::planning::drama::wish::WishSeedTrace>,
@@ -245,7 +245,7 @@ impl<'a> PreparedAdvance<'a> {
             context,
             snapshot,
             reviews,
-            reactive_gate,
+            turn_tone,
             environment_gate,
             wish_gate,
             wish_seed_trace,
@@ -256,7 +256,7 @@ impl<'a> PreparedAdvance<'a> {
             context,
             snapshot,
             reviews,
-            reactive_gate,
+            turn_tone,
             environment_gate,
             wish_gate,
             wish_seed_trace,
@@ -287,13 +287,13 @@ impl WorldPlanningSession<'_> {
             history,
         )))
     }
-    pub fn reactive_gate_task(&self) -> Result<Option<PlanningRequest>> {
-        Ok(self.reactive_gate_request()?.map(|request| {
+    pub fn turn_tone_task(&self) -> Result<Option<PlanningRequest>> {
+        Ok(self.turn_tone_request()?.map(|request| {
             PlanningRequest::new(
-                PlanningTask::ReactiveGate,
+                PlanningTask::TurnTone,
                 request,
                 vec![],
-                self.histories.reactive_gate,
+                self.histories.turn_tone,
             )
         }))
     }
@@ -370,31 +370,28 @@ impl WorldPlanningSession<'_> {
                 value.validate()?;
                 CheckedRecognition::Coupling(value)
             }
-            RecognitionResult::ReactiveGate(value) => CheckedRecognition::ReactiveGate(value),
+            RecognitionResult::TurnTone(value) => CheckedRecognition::TurnTone(value),
             RecognitionResult::EnvironmentGate(value) => CheckedRecognition::EnvironmentGate(value),
             RecognitionResult::WishGate(value) => {
                 let state = state.ok_or_else(|| invalid("missing drama state"))?;
-                for item in &value.eligible_wishes {
-                    if !state.creative.wishes.iter().any(|w| {
-                        w.id == item.id
-                            && w.status
-                                == crate::components::planning::drama::events::WishStatus::Dormant
-                    }) {
-                        return Err(invalid(
-                            "wish_gate eligible_wishes must reference dormant wishes",
-                        ));
-                    }
-                }
-                for id in &value.expired_wish_ids {
-                    if !state.creative.wishes.iter().any(|w| {
-                        &w.id == id
-                            && w.status
-                                == crate::components::planning::drama::events::WishStatus::Dormant
-                    }) {
-                        return Err(invalid(
-                            "wish_gate expired_wish_ids must reference dormant wishes",
-                        ));
-                    }
+                let dormant_ids: BTreeSet<&str> = state
+                    .creative
+                    .wishes
+                    .iter()
+                    .filter(|w| {
+                        w.status == crate::components::planning::drama::events::WishStatus::Dormant
+                    })
+                    .map(|w| w.id.as_str())
+                    .collect();
+                if value.evaluations.len() != dormant_ids.len()
+                    || value
+                        .evaluations
+                        .iter()
+                        .any(|item| !dormant_ids.contains(item.id.as_str()))
+                {
+                    return Err(invalid(
+                        "wish_gate evaluations must cover every dormant wish exactly once",
+                    ));
                 }
                 CheckedRecognition::WishGate(value)
             }
@@ -714,8 +711,8 @@ impl WorldPlanningSession<'_> {
                     batch.relationships.replace(input).is_some()
                 }
                 CheckedRecognition::Coupling(value) => batch.coupling.replace(value).is_some(),
-                CheckedRecognition::ReactiveGate(value) => {
-                    batch.reactive_gate.replace(value).is_some()
+                CheckedRecognition::TurnTone(value) => {
+                    batch.turn_tone.replace(value).is_some()
                 }
                 CheckedRecognition::EnvironmentGate(value) => {
                     batch.environment_gate.replace(value).is_some()
@@ -789,7 +786,7 @@ impl WorldPlanningSession<'_> {
                 }
             }
         }
-        let reactive_gate = batch.reactive_gate.take();
+        let turn_tone = batch.turn_tone.take();
         let environment_gate = batch.environment_gate.take();
         let wish_gate = batch.wish_gate.take();
         let (mut output, coupling) = batch.output(background.value, self.config.is_some())?;
@@ -848,7 +845,7 @@ impl WorldPlanningSession<'_> {
                 },
                 snapshot: state,
                 reviews,
-                reactive_gate,
+                turn_tone,
                 environment_gate,
                 wish_gate,
                 wish_seed_trace: self.wish_seed_trace.clone(),

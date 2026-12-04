@@ -847,7 +847,12 @@ fn per_turn_history_entry_projection_matrix_invariants_across_planning_and_revie
     use nekos_inference::ContextKind;
     use std::path::Path;
 
-    let checked_planning = PlanningConfigFile::load(Path::new("planning.toml"))
+    let planning_source = std::fs::read_to_string("planning.toml").unwrap().replacen(
+        "[drama_designer.intervention.activity_coupling]\nenabled = false",
+        "[drama_designer.intervention.activity_coupling]\nenabled = true",
+        1,
+    );
+    let checked_planning = PlanningConfigFile::parse(&planning_source)
         .unwrap()
         .resolve_checked(Path::new("."))
         .unwrap()
@@ -931,7 +936,7 @@ fn per_turn_history_entry_projection_matrix_invariants_across_planning_and_revie
     planning_requests.extend(session.recognition_tasks().unwrap());
     planning_requests.push(session.input_constraints_task().unwrap().unwrap());
     planning_requests.push(session.coupling_task().unwrap().unwrap());
-    planning_requests.push(session.reactive_gate_task().unwrap().unwrap());
+    planning_requests.push(session.turn_tone_task().unwrap().unwrap());
     planning_requests.push(session.environment_gate_task().unwrap().unwrap());
     planning_requests.push(session.wish_gate_task().unwrap().unwrap());
     planning_requests.push(session.setup_generation_plan().unwrap().unwrap().request);

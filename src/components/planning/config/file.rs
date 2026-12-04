@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use strum::VariantArray;
 
-pub const PLANNING_CONFIG_VERSION: u32 = 14;
+pub const PLANNING_CONFIG_VERSION: u32 = 15;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningConfigFile {
@@ -96,7 +96,7 @@ struct RawPlanner {
     characterizations: RawMetricWindowContext,
     interaction: RawHistoryContext,
     events: RawHistoryContext,
-    reactive_gate: RawHistoryContext,
+    turn_tone: RawHistoryContext,
     environment_gate: RawHistoryContext,
     wish_gate: RawHistoryContext,
     input_constraints: RawHistoryContext,
@@ -233,7 +233,10 @@ fn planner(
                     && *task != PlanningTask::Relationships
                     && *task != PlanningTask::InputConstraints
                     && (*task != PlanningTask::Characterizations || characterizations_enabled)
-                    && (*task != PlanningTask::ReactiveGate || designer.reactive_comedy.enabled)
+                    && (*task != PlanningTask::TurnTone
+                        || designer.reactive_comedy.enabled
+                        || designer.environment.enabled
+                        || designer.wish.enabled)
                     && (*task != PlanningTask::EnvironmentGate || designer.environment.enabled)
                     && (*task != PlanningTask::WishGate || designer.wish.enabled)))
     }) {
@@ -258,7 +261,7 @@ fn planner(
             characterizations: raw.characterizations.history,
             interaction: raw.interaction.history,
             events: raw.events.history,
-            reactive_gate: raw.reactive_gate.history,
+            turn_tone: raw.turn_tone.history,
             environment_gate: raw.environment_gate.history,
             wish_gate: raw.wish_gate.history,
             input_constraints: raw.input_constraints.history,
@@ -713,14 +716,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_v13_and_invalid_logical_window_combinations() {
+    fn rejects_v14_and_invalid_logical_window_combinations() {
         let source = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/planning.toml"
         ))
         .unwrap();
-        let v13 = source.replacen("version = 14", "version = 13", 1);
-        assert!(PlanningConfigFile::parse(&v13).is_err());
+        let v14 = source.replacen("version = 15", "version = 14", 1);
+        assert!(PlanningConfigFile::parse(&v14).is_err());
 
         let under_retained = source.replacen(
             "history = { compaction_limit = 55000, retain_turns = 8 }\nmetric_window = 8",

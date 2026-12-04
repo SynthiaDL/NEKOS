@@ -293,6 +293,9 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.intervention_mut().activity_coupling =
             production.intervention().activity_coupling.clone();
+        drama.intervention_mut().activity_coupling.enabled = true;
+        drama.intervention_mut().activity_coupling.instructions =
+            std::fs::read_to_string("prompts/planning/activity-coupling.md").unwrap();
     });
     let allowed = config
         .drama_designer

@@ -17,7 +17,7 @@ pub enum PlanningTask {
     Payoff,
     ComedyReview,
     ComedyRevision,
-    ReactiveGate,
+    TurnTone,
     ReactiveComedy,
     ComedyEscalation,
     EnvironmentGate,
@@ -37,7 +37,7 @@ impl PlanningTask {
             | Self::Events
             | Self::Characterizations
             | Self::Relationships
-            | Self::ReactiveGate
+            | Self::TurnTone
             | Self::EnvironmentGate
             | Self::WishGate
             | Self::InputConstraints => true,
@@ -69,7 +69,7 @@ impl PlanningTask {
             | Self::Setups
             | Self::Comedy
             | Self::Payoff
-            | Self::ReactiveGate
+            | Self::TurnTone
             | Self::ReactiveComedy
             | Self::ComedyEscalation
             | Self::EnvironmentGate
@@ -95,7 +95,7 @@ impl PlanningTask {
             Self::Payoff => "drama_payoff",
             Self::ComedyReview => "drama_comedy_review",
             Self::ComedyRevision => "drama_comedy_revision",
-            Self::ReactiveGate => "drama_reactive_gate",
+            Self::TurnTone => "drama_turn_tone",
             Self::ReactiveComedy => "drama_reactive_comedy",
             Self::ComedyEscalation => "drama_comedy_escalation",
             Self::EnvironmentGate => "drama_environment_gate",
@@ -121,7 +121,7 @@ impl PlanningTask {
             Self::Payoff => "payoff",
             Self::ComedyReview => "comedy_review",
             Self::ComedyRevision => "comedy_revision",
-            Self::ReactiveGate => "reactive_gate",
+            Self::TurnTone => "turn_tone",
             Self::ReactiveComedy => "reactive_comedy",
             Self::ComedyEscalation => "comedy_escalation",
             Self::EnvironmentGate => "environment_gate",

@@ -54,7 +54,7 @@ flowchart BT
 flowchart TD
     idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水 + 伏笔扫描（Setups）\n按需预热共享显式前缀（PrefixGroup：Codex 基线线程）+ 初稿历史会话"]
     input["玩家输入台词或 :continue\n（前台进程持有 .session-ID.lock）"]
-    b1["Batch-1 并发识别与门控（plan_world）\n复用预热或并发执行后验识别 + 并发执行 Background / Coupling\nReactiveGate / EnvironmentGate / WishGate / InputConstraints"]
+    b1["Batch-1 并发识别与门控（plan_world）\n复用预热或并发执行后验识别 + 并发执行 Background / Coupling\nTurnTone / EnvironmentGate / WishGate / InputConstraints"]
     local["本地确定性推进与七级互斥调度\n验证结果 → 推进活动许可与伏笔状态 → 等待并合入同边界的预热伏笔 → 按唯一优先级调度\nComedyEscalation > ReactiveComedy > 高压普通抽签\n> Payoff > Environment > WishSurface > 普通抽签"]
     char_rel["按需延迟特质落定与关系抽签\n串行 Characterizations（仅普通选角命中适用特质候选时）\n→ 本地确定性抽签 finalize_relationship_characterization"]
     b2["Batch-2 按需创作（design_creative）\n至多一项主创作目标（喜剧/Payoff/环境）\n（WishSurface 零延迟直投；喜剧若开启前置审校则串行 ComedyReview/Revision）"]

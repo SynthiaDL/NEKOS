@@ -35,6 +35,8 @@ pub(super) struct DramaTrace {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub realizations: Option<Vec<Selection>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_tone: Option<super::events::TurnToneVerdict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reactive_comedy: Option<ReactiveComedyTrace>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment: Option<EnvironmentDrawTrace>,
@@ -100,7 +102,7 @@ pub(super) struct EnvironmentDrawTrace {
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct ReactiveComedyTrace {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub gate: Option<super::events::ReactiveGateVerdict>,
+    pub turn_tone: Option<super::events::TurnToneVerdict>,
     pub probability: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub roll: Option<f64>,
@@ -151,6 +153,7 @@ impl DramaTrace {
             kept_in_scene: None,
             characterizations: None,
             realizations: None,
+            turn_tone: None,
             reactive_comedy: None,
             environment: None,
             wish: None,

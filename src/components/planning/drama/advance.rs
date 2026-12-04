@@ -50,7 +50,7 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
             ctx,
             mut snapshot,
             reviews,
-            reactive_gate,
+            turn_tone,
             environment_gate,
             wish_gate,
             wish_seed_trace,
@@ -72,7 +72,7 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
             &candidates,
             reviews,
             AdvanceGates {
-                reactive: reactive_gate.as_ref(),
+                turn_tone: turn_tone.as_ref(),
                 environment: environment_gate.as_ref(),
                 wish: wish_gate.as_ref(),
                 wish_seed_trace,
@@ -83,7 +83,7 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
 }
 
 pub(super) struct AdvanceGates<'a> {
-    pub reactive: Option<&'a super::events::ReactiveGateVerdict>,
+    pub turn_tone: Option<&'a super::events::TurnToneVerdict>,
     pub environment: Option<&'a super::events::EnvironmentGateVerdict>,
     pub wish: Option<&'a super::events::WishGateVerdict>,
     pub wish_seed_trace: Option<super::wish::WishSeedTrace>,
@@ -99,7 +99,7 @@ impl DramaState {
         reviews: Vec<super::DirectionReview<super::ReviewChecked>>,
         gates: AdvanceGates<'_>,
     ) -> Result<RoundDecision> {
-        let reactive_gate = gates.reactive;
+        let turn_tone = gates.turn_tone;
         let environment_gate = gates.environment;
         let wish_gate = gates.wish;
         let wish_seed_trace = gates.wish_seed_trace;
@@ -117,6 +117,7 @@ impl DramaState {
         }
         self.apply_reviews(reviews, turn);
         let mut trace = DramaTrace::new(ctx, a, self);
+        trace.turn_tone = turn_tone.cloned();
         trace.assessment.eligibility = candidates
             .iter()
             .map(super::Candidate::projection)
@@ -162,7 +163,7 @@ impl DramaState {
         let reactive_target = (allow_event_design
             && escalation.is_none()
             && a.block_new_reason.is_none())
-        .then(|| self.draw_reactive_comedy(ctx, a, foreground, reactive_gate, &mut trace))
+        .then(|| self.draw_reactive_comedy(ctx, a, foreground, turn_tone, &mut trace))
         .flatten();
         let payoff = (allow_event_design
             && escalation.is_none()
@@ -188,7 +189,8 @@ impl DramaState {
             && a.block_new_reason.is_none()
             && config.event_designer().environment.enabled
         {
-            environment_target = self.draw_environment(ctx, environment_gate, &mut trace);
+            environment_target =
+                self.draw_environment(ctx, turn_tone, environment_gate, &mut trace);
         }
         let wish_target = if config.event_designer().wish.enabled {
             let wish_blocked_reason = if !allow_event_design {
@@ -205,6 +207,8 @@ impl DramaState {
                 Some("environment_priority")
             } else if a.block_new_reason.is_some() {
                 Some("explicit_player_block")
+            } else if turn_tone.is_some_and(|t| t.tone_category.blocks_wish()) {
+                Some("turn_tone_blocked")
             } else {
                 None
             };
@@ -312,7 +316,7 @@ impl DramaState {
         ctx: &DramaAdvanceContext<'_>,
         assessment: &super::InterventionAssessment,
         foreground: &[String],
-        reactive_gate: Option<&super::events::ReactiveGateVerdict>,
+        turn_tone: Option<&super::events::TurnToneVerdict>,
         trace: &mut DramaTrace,
     ) -> Option<CreativeTarget> {
         let reactive_cfg = &ctx.config.event_designer().reactive_comedy;
@@ -326,16 +330,16 @@ impl DramaState {
         } else if !foreground.iter().any(|actor| actor != ctx.player) {
             Some("no_non_player_npc")
         } else {
-            match reactive_gate {
-                None => Some("gate_not_run"),
-                Some(g) if !g.should_trigger => Some("gate_rejected"),
+            match turn_tone {
+                None => Some("turn_tone_not_run"),
+                Some(t) if !t.tone_category.allows_reactive_comedy() => Some("turn_tone_blocked"),
                 Some(_) => None,
             }
         };
         if let Some(reason) = skip {
-            if reactive_gate.is_some() {
+            if turn_tone.is_some() {
                 trace.reactive_comedy = Some(super::trace::ReactiveComedyTrace {
-                    gate: reactive_gate.cloned(),
+                    turn_tone: turn_tone.cloned(),
                     probability: reactive_cfg.probability,
                     roll: None,
                     triggered: false,
@@ -344,11 +348,11 @@ impl DramaState {
             }
             return None;
         }
-        let gate = reactive_gate.expect("checked");
+        let tone = turn_tone.expect("checked");
         let roll = super::roll_f64(ctx.seed, "reactive-comedy-v1");
         let triggered = roll < reactive_cfg.probability;
         trace.reactive_comedy = Some(super::trace::ReactiveComedyTrace {
-            gate: Some(gate.clone()),
+            turn_tone: Some(tone.clone()),
             probability: reactive_cfg.probability,
             roll: Some(roll),
             triggered,
@@ -363,12 +367,31 @@ impl DramaState {
     fn draw_environment(
         &mut self,
         ctx: &DramaAdvanceContext<'_>,
+        turn_tone: Option<&super::events::TurnToneVerdict>,
         environment_gate: Option<&super::events::EnvironmentGateVerdict>,
         trace: &mut DramaTrace,
     ) -> Option<CreativeTarget> {
         let env_cfg = &ctx.config.event_designer().environment;
         let pressure_before = self.creative.environment_pressure;
         let cooldown_before = self.creative.environment_cooldown_remaining;
+
+        if turn_tone.is_some_and(|t| t.tone_category.blocks_environment()) {
+            trace.environment = Some(super::trace::EnvironmentDrawTrace {
+                gate: environment_gate.cloned(),
+                pressure_before,
+                cooldown_before,
+                increment: 0.0,
+                probability: 0.0,
+                roll: None,
+                triggered: false,
+                tier_probability: None,
+                tier_roll: None,
+                departure_tier: None,
+                skip: Some("turn_tone_blocked".into()),
+                pressure_after: pressure_before,
+            });
+            return None;
+        }
 
         let Some(gate) = environment_gate else {
             trace.environment = Some(super::trace::EnvironmentDrawTrace {
@@ -506,16 +529,16 @@ impl DramaState {
         }
         let mut gate_expired_ids = Vec::new();
         if let Some(gate) = wish_gate {
-            for id in &gate.expired_wish_ids {
+            for id in gate.expired_wish_ids() {
                 if let Some(w) = self
                     .creative
                     .wishes
                     .iter_mut()
-                    .find(|w| &w.id == id && w.status == WishStatus::Dormant)
+                    .find(|w| w.id == id && w.status == WishStatus::Dormant)
                 {
                     w.status = WishStatus::Expired;
                     w.closed_reason = Some("正文已自然涉及或前提不再成立，自动过期".into());
-                    gate_expired_ids.push(id.clone());
+                    gate_expired_ids.push(id.to_owned());
                 }
             }
         }
@@ -597,9 +620,10 @@ impl DramaState {
             return None;
         };
 
+        let gate_eligible = gate.eligible_wishes();
         let mut eligible = Vec::new();
         let mut filtered_out_ids = Vec::new();
-        for item in &gate.eligible_wishes {
+        for item in &gate_eligible {
             let Some(wish) = self
                 .creative
                 .wishes
@@ -628,7 +652,7 @@ impl DramaState {
             }
         }
         if eligible.is_empty() {
-            let reason = if gate.eligible_wishes.is_empty() {
+            let reason = if gate_eligible.is_empty() {
                 "gate_rejected"
             } else {
                 "filtered_out_by_foreground"

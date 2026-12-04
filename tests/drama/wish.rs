@@ -4,10 +4,10 @@ use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::config::CheckedPlanningConfig;
 use nekos::components::planning::config::file::PlanningConfigFile;
 use nekos::components::planning::drama::events::{
-    CharacterWish, EligibleWish, EnvironmentGateVerdict, EnvironmentTriggerKind, FactReview, Hook,
-    HookCandidate, HookStatus, ReactiveGateVerdict, ReactiveToneCategory, RunningGag,
-    RunningGagOrigin, RunningGagStatus, SelectedWish, WishGateVerdict, WishGenerationOutput,
-    WishStatus, WishSurfaceMode,
+    CharacterWish, EnvironmentGateVerdict, EnvironmentTriggerKind, FactReview, Hook,
+    HookCandidate, HookStatus, RunningGag, RunningGagOrigin, RunningGagStatus, SelectedWish,
+    TurnToneCategory, TurnToneVerdict, WishEvaluation, WishEvaluationVerdict, WishGateVerdict,
+    WishGenerationOutput, WishStatus, WishSurfaceMode,
 };
 use nekos::components::planning::drama::{
     CounterpartSelectionConfig, DramaConfig, DramaState, InterventionAssessment,
@@ -99,7 +99,7 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
     );
 
     // Obsolete planning version is rejected.
-    let obsolete_planning = planning_source.replacen("version = 14", "version = 13", 1);
+    let obsolete_planning = planning_source.replacen("version = 15", "version = 14", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -246,31 +246,37 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
 
 #[test]
 fn wish_gate_and_generation_wire_contracts_enforce_invariants() {
-    let valid_eligible: WishGateVerdict = serde_json::from_value(json!({
-        "eligible_wishes": [
-            { "id": "wish_1_1", "surface_mode": "act_now" },
-            { "id": "wish_2_2", "surface_mode": "mention_ahead" }
-        ],
-        "expired_wish_ids": ["wish_0_1"]
+    let valid_evals: WishGateVerdict = serde_json::from_value(json!({
+        "evaluations": [
+            { "id": "wish_1_1", "verdict": "act_now" },
+            { "id": "wish_2_2", "verdict": "mention_ahead" },
+            { "id": "wish_0_1", "verdict": "expired" },
+            { "id": "wish_3_3", "verdict": "owner_offscreen" },
+            { "id": "wish_4_4", "verdict": "busy_or_blocked" },
+            { "id": "wish_5_5", "verdict": "premise_mismatch" }
+        ]
     }))
     .unwrap();
-    assert_eq!(valid_eligible.eligible_wishes.len(), 2);
+    assert_eq!(valid_evals.eligible_wishes().len(), 2);
+    assert_eq!(valid_evals.expired_wish_ids(), vec!["wish_0_1"]);
 
     let valid_empty: WishGateVerdict = serde_json::from_value(json!({
-        "eligible_wishes": [],
-        "expired_wish_ids": ["wish_0_1"]
+        "evaluations": [
+            { "id": "wish_0_1", "verdict": "expired" }
+        ]
     }))
     .unwrap();
-    assert!(valid_empty.eligible_wishes.is_empty());
+    assert!(valid_empty.eligible_wishes().is_empty());
+    assert_eq!(valid_empty.expired_wish_ids(), vec!["wish_0_1"]);
 
     for bad in [
-        json!({"eligible_wishes": [{"id": "w1", "surface_mode": "act_now"}, {"id": "w1", "surface_mode": "mention_ahead"}], "expired_wish_ids": []}),
-        json!({"eligible_wishes": [{"id": "w1", "surface_mode": "act_now"}], "expired_wish_ids": ["w1"]}),
-        json!({"eligible_wishes": [], "expired_wish_ids": ["w1", "w1"]}),
-        json!({"eligible_wishes": [{"id": "", "surface_mode": "act_now"}], "expired_wish_ids": []}),
-        json!({"eligible_wishes": [], "expired_wish_ids": ["   "]}),
-        json!({"eligible_wishes": [], "expired_wish_ids": [], "prohibition_reason": "legacy"}),
-        json!({"eligible_wishes": [], "expired_wish_ids": [], "extra": 1}),
+        json!({"evaluations": [{"id": "w1", "verdict": "act_now"}, {"id": "w1", "verdict": "mention_ahead"}]}),
+        json!({"evaluations": [{"id": "w1", "verdict": "act_now"}, {"id": "w1", "verdict": "expired"}]}),
+        json!({"evaluations": [{"id": "", "verdict": "act_now"}]}),
+        json!({"evaluations": [{"id": "   ", "verdict": "expired"}]}),
+        json!({"evaluations": [{"id": "w1", "verdict": "unknown_verdict"}]}),
+        json!({"eligible_wishes": [], "expired_wish_ids": []}),
+        json!({"evaluations": [], "extra": 1}),
     ] {
         assert!(
             serde_json::from_value::<WishGateVerdict>(bad.clone()).is_err(),
@@ -516,6 +522,25 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
             .is_none()
     );
 
+    // 3b. No dormant wish owner in foreground -> wish_gate_task() is None (local skip).
+    let mut offscreen_state = DramaState::default();
+    offscreen_state
+        .creative
+        .wishes
+        .push(sample_wish("w1", "巧克力", Some("香草"), 1));
+    assert!(
+        wish_session(&settings, offscreen_state.clone(), vec![], 2, "s")
+            .wish_gate_task()
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        wish_session(&settings, offscreen_state, vec!["香草".into()], 2, "s")
+            .wish_gate_task()
+            .unwrap()
+            .is_none()
+    );
+
     // 4. Eligible pool -> wish_gate_task() is Some and hides facet_id / why_now.
     let mut ready_state = DramaState::default();
     ready_state
@@ -534,7 +559,7 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
     assert!(dormant[0].get("facet_id").is_none());
     assert!(dormant[0].get("why_now").is_none());
 
-    // 5. check_recognition rejects non-dormant or unknown IDs.
+    // 5. check_recognition rejects non-dormant, unknown, or omitted dormant IDs.
     let bg = session
         .check_background(Background::new(BackgroundUpdate {
             target_time: "2026-10-01T12:05:00Z".into(),
@@ -546,15 +571,19 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
         .unwrap();
     for bad_verdict in [
         WishGateVerdict {
-            eligible_wishes: vec![EligibleWish {
+            evaluations: vec![WishEvaluation {
                 id: "w-realized".into(),
-                surface_mode: WishSurfaceMode::ActNow,
+                verdict: WishEvaluationVerdict::ActNow,
             }],
-            expired_wish_ids: vec![],
         },
         WishGateVerdict {
-            eligible_wishes: vec![],
-            expired_wish_ids: vec!["unknown-id".into()],
+            evaluations: vec![WishEvaluation {
+                id: "unknown-id".into(),
+                verdict: WishEvaluationVerdict::Expired,
+            }],
+        },
+        WishGateVerdict {
+            evaluations: vec![],
         },
     ] {
         assert!(
@@ -606,11 +635,10 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
             None,
             None,
             Some(WishGateVerdict {
-                eligible_wishes: vec![EligibleWish {
+                evaluations: vec![WishEvaluation {
                     id: "w-act-missing-partner".into(),
-                    surface_mode: WishSurfaceMode::ActNow,
+                    verdict: WishEvaluationVerdict::ActNow,
                 }],
-                expired_wish_ids: vec![],
             }),
         ),
         |_| (),
@@ -647,11 +675,16 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
             None,
             None,
             Some(WishGateVerdict {
-                eligible_wishes: vec![EligibleWish {
-                    id: "w-mention".into(),
-                    surface_mode: WishSurfaceMode::MentionAhead,
-                }],
-                expired_wish_ids: vec!["w-expired".into()],
+                evaluations: vec![
+                    WishEvaluation {
+                        id: "w-mention".into(),
+                        verdict: WishEvaluationVerdict::MentionAhead,
+                    },
+                    WishEvaluation {
+                        id: "w-expired".into(),
+                        verdict: WishEvaluationVerdict::Expired,
+                    },
+                ],
             }),
         ),
         |_| (),
@@ -696,11 +729,10 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
             None,
             None,
             Some(WishGateVerdict {
-                eligible_wishes: vec![EligibleWish {
+                evaluations: vec![WishEvaluation {
                     id: "w-player".into(),
-                    surface_mode: WishSurfaceMode::ActNow,
+                    verdict: WishEvaluationVerdict::ActNow,
                 }],
-                expired_wish_ids: vec![],
             }),
         ),
         |_| (),
@@ -742,11 +774,10 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         eligibility: chars.iter().map(|a| eligible(a, true)).collect(),
     };
     let wish_gate = Some(WishGateVerdict {
-        eligible_wishes: vec![EligibleWish {
+        evaluations: vec![WishEvaluation {
             id: "w-prio".into(),
-            surface_mode: WishSurfaceMode::ActNow,
+            verdict: WishEvaluationVerdict::ActNow,
         }],
-        expired_wish_ids: vec![],
     });
     let boundary = crate::planning_test_support::Boundary {
         config: &checked,
@@ -865,9 +896,8 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         &assessment,
         boundary,
         (
-            Some(ReactiveGateVerdict {
-                should_trigger: true,
-                tone_category: ReactiveToneCategory::Riffable,
+            Some(TurnToneVerdict {
+                tone_category: TurnToneCategory::Riffable,
             }),
             None,
             wish_gate.clone(),
@@ -883,6 +913,70 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
     assert_eq!(
         after_react.last_trace.as_ref().unwrap()["skip"],
         "reactive comedy takes priority"
+    );
+
+    // 4a-bis. TurnTone deterministically blocks Environment & Wish on RomanticIntimacy / SeriousCoordination / Riffable,
+    // while QuietComfort allows Wish without triggering ReactiveComedy.
+    for blocking_tone in [
+        TurnToneCategory::RomanticIntimacy,
+        TurnToneCategory::SeriousCoordination,
+    ] {
+        let mut s_tone = DramaState::default();
+        s_tone.cooldown_remaining = 1;
+        s_tone
+            .creative
+            .wishes
+            .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
+        let (after_tone, ()) = crate::planning_test_support::advance_with_gates(
+            &s_tone,
+            &assessment,
+            boundary,
+            (
+                Some(TurnToneVerdict {
+                    tone_category: blocking_tone,
+                }),
+                Some(EnvironmentGateVerdict {
+                    trigger_kind: EnvironmentTriggerKind::Entry,
+                }),
+                wish_gate.clone(),
+            ),
+            |_| (),
+        )
+        .unwrap();
+        assert!(after_tone.creative.selected_environment.is_none());
+        assert!(after_tone.creative.selected_wish.is_none());
+        let tr = after_tone.last_trace.as_ref().unwrap();
+        assert_eq!(tr["environment"]["skip"], "turn_tone_blocked");
+        assert_eq!(tr["wish"]["skip"], "turn_tone_blocked");
+        assert!(after_tone.creative.environment_pressure.abs() < f64::EPSILON);
+        assert!(after_tone.creative.wish_pressure.abs() < f64::EPSILON);
+    }
+
+    // QuietComfort blocks ReactiveComedy but allows Wish to surface.
+    let mut s_comfort = DramaState::default();
+    s_comfort.cooldown_remaining = 1;
+    s_comfort
+        .creative
+        .wishes
+        .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
+    let (after_comfort, ()) = crate::planning_test_support::advance_with_gates(
+        &s_comfort,
+        &assessment,
+        boundary,
+        (
+            Some(TurnToneVerdict {
+                tone_category: TurnToneCategory::QuietComfort,
+            }),
+            None,
+            wish_gate.clone(),
+        ),
+        |_| (),
+    )
+    .unwrap();
+    assert!(after_comfort.creative.selected_wish.is_some());
+    assert_eq!(
+        after_comfort.last_trace.as_ref().unwrap()["reactive_comedy"]["skip"],
+        "turn_tone_blocked"
     );
 
     // 4b. WishSurface > Ordinary Direction (skips draw_ordinary, preserves ordinary pressure/cooldown)

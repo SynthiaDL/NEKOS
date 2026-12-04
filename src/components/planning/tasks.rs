@@ -186,7 +186,7 @@ pub enum RecognitionResult {
     Events(EventsResult),
     Relationships(RelationshipsResult),
     Coupling(crate::components::planning::drama::ActivityCoupling),
-    ReactiveGate(crate::components::planning::drama::events::ReactiveGateVerdict),
+    TurnTone(crate::components::planning::drama::events::TurnToneVerdict),
     EnvironmentGate(crate::components::planning::drama::events::EnvironmentGateVerdict),
     WishGate(crate::components::planning::drama::events::WishGateVerdict),
     InputConstraints(InputConstraintsResult),
@@ -199,7 +199,7 @@ impl RecognitionResult {
             PlanningTask::Events => Self::Events(serde_json::from_value(value)?),
             PlanningTask::Relationships => Self::Relationships(serde_json::from_value(value)?),
             PlanningTask::Coupling => Self::Coupling(serde_json::from_value(value)?),
-            PlanningTask::ReactiveGate => Self::ReactiveGate(serde_json::from_value(value)?),
+            PlanningTask::TurnTone => Self::TurnTone(serde_json::from_value(value)?),
             PlanningTask::EnvironmentGate => Self::EnvironmentGate(serde_json::from_value(value)?),
             PlanningTask::WishGate => Self::WishGate(serde_json::from_value(value)?),
             PlanningTask::InputConstraints => {

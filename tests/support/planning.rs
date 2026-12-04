@@ -26,34 +26,34 @@ pub fn advance(
     assessment: &InterventionAssessment,
     ctx: Boundary<'_>,
 ) -> nekos::Result<DramaState> {
-    advance_with_reactive_gate(state, assessment, ctx, None, |_| ()).map(|(state, ())| state)
+    advance_with_turn_tone(state, assessment, ctx, None, |_| ()).map(|(state, ())| state)
 }
 
-/// Supply a gate through recognition acceptance and inspect the resulting planning session.
-pub fn advance_with_reactive_gate<T>(
+/// Supply a turn tone through recognition acceptance and inspect the resulting planning session.
+pub fn advance_with_turn_tone<T>(
     state: &DramaState,
     assessment: &InterventionAssessment,
     ctx: Boundary<'_>,
-    gate: Option<nekos::components::planning::drama::events::ReactiveGateVerdict>,
+    turn_tone: Option<nekos::components::planning::drama::events::TurnToneVerdict>,
     inspect: impl FnOnce(&WorldPlanningSession<'_>) -> T,
 ) -> nekos::Result<(DramaState, T)> {
-    advance_with_gates(state, assessment, ctx, (gate, None, None), inspect)
+    advance_with_gates(state, assessment, ctx, (turn_tone, None, None), inspect)
 }
 
-/// Supply reactive, environment, and wish gates through recognition acceptance.
+/// Supply turn tone, environment, and wish gates through recognition acceptance.
 #[allow(dead_code)]
 pub fn advance_with_gates<T>(
     state: &DramaState,
     assessment: &InterventionAssessment,
     ctx: Boundary<'_>,
     gates: (
-        Option<nekos::components::planning::drama::events::ReactiveGateVerdict>,
+        Option<nekos::components::planning::drama::events::TurnToneVerdict>,
         Option<nekos::components::planning::drama::events::EnvironmentGateVerdict>,
         Option<nekos::components::planning::drama::events::WishGateVerdict>,
     ),
     inspect: impl FnOnce(&WorldPlanningSession<'_>) -> T,
 ) -> nekos::Result<(DramaState, T)> {
-    let (reactive_gate, environment_gate, wish_gate) = gates;
+    let (turn_tone, environment_gate, wish_gate) = gates;
     let settings = settings(ctx)?;
     let mut planner = session(state, ctx, &settings)?;
     let appearances = planner
@@ -124,8 +124,8 @@ pub fn advance_with_gates<T>(
             rejected_hook_ids: vec![],
         }),
     ];
-    if let Some(gate) = reactive_gate {
-        raw.push(RecognitionResult::ReactiveGate(gate));
+    if let Some(tone) = turn_tone {
+        raw.push(RecognitionResult::TurnTone(tone));
     }
     if let Some(gate) = environment_gate {
         raw.push(RecognitionResult::EnvironmentGate(gate));
@@ -178,7 +178,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 characterizations: compact(65_000, 8),
                 interaction: compact(55_000, 8),
                 events: compact(70_000, 8),
-                reactive_gate: compact(40_000, 4),
+                turn_tone: compact(40_000, 4),
                 environment_gate: compact(40_000, 8),
                 wish_gate: compact(45_000, 6),
                 input_constraints: compact(22_000, 4),
@@ -199,7 +199,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 PlanningTask::Interaction,
                 PlanningTask::Events,
                 PlanningTask::Characterizations,
-                PlanningTask::ReactiveGate,
+                PlanningTask::TurnTone,
                 PlanningTask::EnvironmentGate,
                 PlanningTask::WishGate,
                 PlanningTask::InputConstraints,

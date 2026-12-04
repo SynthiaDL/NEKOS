@@ -440,7 +440,7 @@ fn empty_payoff_backoff_rotates_and_expires_on_schedule() {
 #[test]
 fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
     use nekos::components::planning::drama::events::{
-        ReactiveGateVerdict, ReactiveToneCategory, RunningGag, RunningGagOrigin, RunningGagStatus,
+        RunningGag, RunningGagOrigin, RunningGagStatus, TurnToneCategory, TurnToneVerdict,
     };
 
     let mut c = catalog();
@@ -490,7 +490,7 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
         end_reason: None,
         source_turn: 1,
     });
-    let (after_esc, ()) = crate::planning_test_support::advance_with_reactive_gate(
+    let (after_esc, ()) = crate::planning_test_support::advance_with_turn_tone(
         &s_esc,
         &assessment,
         crate::planning_test_support::Boundary {
@@ -515,11 +515,10 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
     let mut s_react = DramaState::default();
     s_react.pressure = 10.0;
     s_react.creative.hooks.push(make_ready_hook());
-    let gate = ReactiveGateVerdict {
-        should_trigger: true,
-        tone_category: ReactiveToneCategory::Riffable,
+    let gate = TurnToneVerdict {
+        tone_category: TurnToneCategory::Riffable,
     };
-    let (after_react, ()) = crate::planning_test_support::advance_with_reactive_gate(
+    let (after_react, ()) = crate::planning_test_support::advance_with_turn_tone(
         &s_react,
         &assessment,
         crate::planning_test_support::Boundary {

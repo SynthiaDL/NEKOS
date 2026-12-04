@@ -1768,9 +1768,7 @@ mod tests {
 
     #[test]
     fn reactive_comedy_preserves_gate_skips_and_seeded_draw() {
-        use crate::components::planning::drama::events::{
-            ReactiveGateVerdict, ReactiveToneCategory,
-        };
+        use crate::components::planning::drama::events::{TurnToneCategory, TurnToneVerdict};
         let mut previous_roll = None;
         for probability in [0.0, 1.0] {
             for gate_verdict in [None, Some(false), Some(true)] {
@@ -1789,16 +1787,15 @@ mod tests {
                         present: foreground.contains(actor),
                     })
                     .collect();
-                let gate = ReactiveGateVerdict {
-                    should_trigger: gate_verdict.unwrap_or(false),
+                let gate = TurnToneVerdict {
                     tone_category: if gate_verdict == Some(true) {
-                        ReactiveToneCategory::Riffable
+                        TurnToneCategory::Riffable
                     } else {
-                        ReactiveToneCategory::RoutineNeutral
+                        TurnToneCategory::RoutineNeutral
                     },
                 };
                 // Keep ordinary casting in cooldown so this fixture isolates reactive selection.
-                let (state, decision) = crate::planning_test_support::advance_with_reactive_gate(
+                let (state, decision) = crate::planning_test_support::advance_with_turn_tone(
                     &DramaState {
                         cooldown_remaining: 1,
                         ..Default::default()
@@ -1828,7 +1825,7 @@ mod tests {
                 match gate_verdict {
                     None => assert!(trace.get("reactive_comedy").is_none()),
                     Some(false) => {
-                        assert_eq!(trace["reactive_comedy"]["skip"], "gate_rejected");
+                        assert_eq!(trace["reactive_comedy"]["skip"], "turn_tone_blocked");
                         assert!(trace["reactive_comedy"].get("roll").is_none());
                     }
                     Some(true) => {
@@ -1850,8 +1847,7 @@ mod tests {
     #[test]
     fn comedy_escalation_preempts_and_drops_on_departure() {
         use crate::components::planning::drama::events::{
-            ReactiveGateVerdict, ReactiveToneCategory, RunningGag, RunningGagOrigin,
-            RunningGagStatus,
+            RunningGag, RunningGagOrigin, RunningGagStatus, TurnToneCategory, TurnToneVerdict,
         };
 
         let (mut cfg, mut assessment, actors) = fixture();
@@ -1869,9 +1865,8 @@ mod tests {
                 present: foreground.contains(actor),
             })
             .collect();
-        let gate_yes = ReactiveGateVerdict {
-            should_trigger: true,
-            tone_category: ReactiveToneCategory::Riffable,
+        let gate_yes = TurnToneVerdict {
+            tone_category: TurnToneCategory::Riffable,
         };
         // Isolate creative priority from ordinary direction installation.
         let mut esc_state = DramaState {
@@ -1892,7 +1887,7 @@ mod tests {
             source_turn: 1,
         });
         let dropped_state = esc_state.clone();
-        let (esc_state, esc_decision) = crate::planning_test_support::advance_with_reactive_gate(
+        let (esc_state, esc_decision) = crate::planning_test_support::advance_with_turn_tone(
             &esc_state,
             &assessment,
             crate::planning_test_support::Boundary {
@@ -1926,7 +1921,7 @@ mod tests {
             eligibility.present = eligibility.actor == "b";
         }
         let (dropped_state, dropped_decision) =
-            crate::planning_test_support::advance_with_reactive_gate(
+            crate::planning_test_support::advance_with_turn_tone(
                 &dropped_state,
                 &assessment,
                 crate::planning_test_support::Boundary {
@@ -2042,8 +2037,8 @@ mod tests {
     #[test]
     fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
         use crate::components::planning::drama::events::{
-            CharacterWish, EligibleWish, FactReview, WishGateVerdict, WishStatus,
-            WishSurfaceMode,
+            CharacterWish, FactReview, WishEvaluation, WishEvaluationVerdict, WishGateVerdict,
+            WishStatus, WishSurfaceMode,
         };
         use crate::components::planning::proposals::{
             Proposal, ProposalContent, ProposalRejection, RejectionRecord, RejectionScope,
@@ -2098,17 +2093,20 @@ mod tests {
         // w_offscreen_partner has ActNow with offscreen 'c' -> filtered out locally by foreground!
         // w_player has ActNow with 'player' -> valid and surfaces!
         let gate = WishGateVerdict {
-            eligible_wishes: vec![
-                EligibleWish {
+            evaluations: vec![
+                WishEvaluation {
                     id: "w_offscreen_partner".into(),
-                    surface_mode: WishSurfaceMode::ActNow,
+                    verdict: WishEvaluationVerdict::ActNow,
                 },
-                EligibleWish {
+                WishEvaluation {
                     id: "w_player".into(),
-                    surface_mode: WishSurfaceMode::ActNow,
+                    verdict: WishEvaluationVerdict::ActNow,
+                },
+                WishEvaluation {
+                    id: "w_aged".into(),
+                    verdict: WishEvaluationVerdict::OwnerOffscreen,
                 },
             ],
-            expired_wish_ids: vec![],
         };
         let ctx = DramaAdvanceContext {
             config: &checked,
@@ -2127,7 +2125,7 @@ mod tests {
                 &candidates,
                 vec![],
                 advance::AdvanceGates {
-                    reactive: None,
+                    turn_tone: None,
                     environment: None,
                     wish: Some(&gate),
                     wish_seed_trace: None,

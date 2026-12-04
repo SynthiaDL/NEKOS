@@ -184,7 +184,7 @@ struct CouplingInput<'a> {
     current_input: &'a str,
 }
 #[derive(Serialize)]
-struct ReactiveGateInput<'a> {
+struct TurnToneInput<'a> {
     foreground: &'a [String],
     current_time: &'a str,
     current_input: &'a str,
@@ -504,12 +504,15 @@ impl WorldPlanningSession<'_> {
         )?;
         Ok(Some(request))
     }
-    pub fn reactive_gate_request(&self) -> Result<Option<StructuredRequest>> {
+    pub fn turn_tone_request(&self) -> Result<Option<StructuredRequest>> {
         if !self.drama_enabled() {
             return Ok(None);
         }
-        let config = self.drama_config()?;
-        if !config.event_designer().reactive_comedy.enabled {
+        let designer = self.drama_config()?.event_designer();
+        if !designer.reactive_comedy.enabled
+            && !designer.environment.enabled
+            && !designer.wish.enabled
+        {
             return Ok(None);
         }
         let creative = &self
@@ -521,18 +524,16 @@ impl WorldPlanningSession<'_> {
         if creative.running_gag.is_some() {
             return Ok(None);
         }
-        let request = Self::request_for::<
-            _,
-            crate::components::planning::drama::events::ReactiveGateVerdict,
-        >(
-            PlanningTask::ReactiveGate,
-            &self.instructions[&PlanningTask::ReactiveGate],
-            &ReactiveGateInput {
-                current_time: &self.context().current_time,
-                foreground: &self.state().background.foreground,
-                current_input: self.input(),
-            },
-        )?;
+        let request =
+            Self::request_for::<_, crate::components::planning::drama::events::TurnToneVerdict>(
+                PlanningTask::TurnTone,
+                &self.instructions[&PlanningTask::TurnTone],
+                &TurnToneInput {
+                    current_time: &self.context().current_time,
+                    foreground: &self.state().background.foreground,
+                    current_input: self.input(),
+                },
+            )?;
         Ok(Some(request))
     }
     pub fn environment_gate_request(&self) -> Result<Option<StructuredRequest>> {
@@ -583,6 +584,7 @@ impl WorldPlanningSession<'_> {
         if creative.running_gag.is_some() || creative.wish_cooldown_remaining > 0 {
             return Ok(None);
         }
+        let foreground = &self.state().background.foreground;
         let dormant_wishes: Vec<_> = creative
             .wishes
             .iter()
@@ -594,7 +596,11 @@ impl WorldPlanningSession<'_> {
                 wish: &w.wish,
             })
             .collect();
-        if dormant_wishes.is_empty() {
+        if dormant_wishes.is_empty()
+            || !dormant_wishes
+                .iter()
+                .any(|w| foreground.iter().any(|actor| actor == w.owner))
+        {
             return Ok(None);
         }
         let request =
@@ -602,7 +608,7 @@ impl WorldPlanningSession<'_> {
                 PlanningTask::WishGate,
                 &self.instructions[&PlanningTask::WishGate],
                 &WishGateInput {
-                    foreground: &self.state().background.foreground,
+                    foreground,
                     current_time: &self.context().current_time,
                     current_input: self.input(),
                     dormant_wishes,

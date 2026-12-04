@@ -166,7 +166,7 @@ fn obsolete_configuration_versions_and_fields_are_rejected() {
         let path = dir.path().join("planning.toml");
         std::fs::write(
             &path,
-            source.replacen("version = 14", &format!("version = {version}"), 1),
+            source.replacen("version = 15", &format!("version = {version}"), 1),
         )
         .unwrap();
         let error = anyhow::Error::new(
@@ -432,11 +432,13 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
     let runtime_fixture = crate::common::RuntimeFixture::new();
     let config =
         crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let checked = CheckedPlanningConfig::new(
-        config.planner.unwrap(),
-        config.drama_designer,
-    )
-    .unwrap();
+    let planner = config.planner.unwrap();
+    let mut drama = config.drama_designer.unwrap().into_unchecked();
+    drama.intervention_mut().activity_coupling.enabled = true;
+    drama.intervention_mut().activity_coupling.instructions =
+        std::fs::read_to_string("prompts/planning/activity-coupling.md").unwrap();
+    let drama = drama.check(&planner.characters).unwrap();
+    let checked = CheckedPlanningConfig::new(planner, Some(drama)).unwrap();
     let mut state = PlanningState::default();
     state.background.foreground = vec!["红豆".into(), "椰子".into()];
     state.drama.as_mut().unwrap().creative.wishes.push(CharacterWish {
@@ -465,7 +467,7 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
     let mut requests = session.recognition_tasks().unwrap();
     requests.push(session.input_constraints_task().unwrap().unwrap());
     requests.push(session.coupling_task().unwrap().unwrap());
-    requests.push(session.reactive_gate_task().unwrap().unwrap());
+    requests.push(session.turn_tone_task().unwrap().unwrap());
     requests.push(session.environment_gate_task().unwrap().unwrap());
     requests.push(session.wish_gate_task().unwrap().unwrap());
     requests.push(session.wish_generation_plan().unwrap().unwrap().request);

@@ -1,4 +1,4 @@
-version = 14
+version = 15
 
 [planner]
 enabled = true
@@ -11,7 +11,7 @@ interaction = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/in
 events = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/events.md"]
 characterizations = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/characterizations.md"]
 relationships = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/relationships.md"]
-reactive_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/reactive-gate.md"]
+turn_tone = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/turn-tone.md"]
 environment_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/environment-gate.md"]
 wish_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/wish-gate.md"]
 input_constraints = ["prompts/planning/input-constraints.md"]
@@ -38,7 +38,7 @@ history = { compaction_limit = 55000, retain_turns = 4 }
 [planner.events]
 history = { compaction_limit = 70000, retain_turns = 4 }
 
-[planner.reactive_gate]
+[planner.turn_tone]
 history = { compaction_limit = 40000, retain_turns = 4 }
 
 [planner.environment_gate]
@@ -74,7 +74,7 @@ include_player = true
 core_share = 0.25
 
 [drama_designer.intervention.activity_coupling]
-enabled = true
+enabled = false
 history = { compaction_limit = 12000, retain_turns = 8 }
 strong_coupling_allowed_facets = ["chocola_2", "vanilla_humor", "vanilla_preference", "azuki_1", "maple_2"]
 instructions_files = ["prompts/planning/activity-coupling.md"]

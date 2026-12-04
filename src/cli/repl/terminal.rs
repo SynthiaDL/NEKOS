@@ -772,8 +772,8 @@ fn print_stage_detail(
         writeln!(out, "[本地关系机会抽签诊断]")?;
     } else if stage.stage == "proposal_rejections" {
         writeln!(out, "[提案否决与反馈记录]")?;
-    } else if stage.stage == "drama_reactive_gate" {
-        writeln!(out, "[反应式吐槽门控]")?;
+    } else if stage.stage == "drama_turn_tone" {
+        writeln!(out, "[回合基调分类]")?;
     } else if stage.stage == "drama_reactive_comedy" {
         writeln!(out, "[反应式吐槽生成]")?;
     } else if stage.stage == "drama_comedy_escalation" {
@@ -1107,17 +1107,14 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             fc.comedy_review_enabled
         )?;
     }
+    if let Some(history) = config.turn_tone_history {
+        writeln!(out, "回合基调: 历史={}", history.summary())?;
+    }
     if let Some(rc) = &config.reactive_comedy {
         writeln!(
             out,
-            "反应式吐槽: 启用={}, 概率={}, 候选数={}, 门控历史={}",
-            rc.enabled,
-            rc.probability,
-            rc.candidate_count,
-            config.reactive_gate_history.map_or_else(
-                || "-".into(),
-                nekos::components::context::HistoryPolicy::summary
-            )
+            "反应式吐槽: 启用={}, 概率={}, 候选数={}",
+            rc.enabled, rc.probability, rc.candidate_count
         )?;
     }
     if let Some(ce) = &config.comedy_escalation {

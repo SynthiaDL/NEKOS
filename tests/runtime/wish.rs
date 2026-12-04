@@ -116,20 +116,19 @@ impl StructuredClient for WishGateClient {
         Box::pin(async move {
             let input: Value = serde_json::from_str(&request.input.text())?;
             self.calls.lock().unwrap().push(input.clone());
-            let eligible: Vec<Value> = input["dormant_wishes"]
+            let evaluations: Vec<Value> = input["dormant_wishes"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|w| {
                     json!({
                         "id": w["id"],
-                        "surface_mode": self.mode
+                        "verdict": self.mode
                     })
                 })
                 .collect();
             let verdict = json!({
-                "eligible_wishes": eligible,
-                "expired_wish_ids": []
+                "evaluations": evaluations
             });
             Ok(output(verdict))
         })

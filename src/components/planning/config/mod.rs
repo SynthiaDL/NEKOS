@@ -24,7 +24,7 @@ pub struct PlannerHistoryConfig {
     pub characterizations: HistoryPolicy,
     pub interaction: HistoryPolicy,
     pub events: HistoryPolicy,
-    pub reactive_gate: HistoryPolicy,
+    pub turn_tone: HistoryPolicy,
     pub environment_gate: HistoryPolicy,
     pub wish_gate: HistoryPolicy,
     pub input_constraints: HistoryPolicy,
@@ -93,9 +93,12 @@ pub fn planning_enabled<State>(
         PlanningTask::Characterizations => d.characterizations().enabled,
         PlanningTask::Coupling => d.intervention().activity_coupling.enabled,
         PlanningTask::Comedy => d.event_designer().facet_comedy.enabled,
-        PlanningTask::ReactiveGate | PlanningTask::ReactiveComedy => {
+        PlanningTask::TurnTone => {
             d.event_designer().reactive_comedy.enabled
+                || d.event_designer().environment.enabled
+                || d.event_designer().wish.enabled
         }
+        PlanningTask::ReactiveComedy => d.event_designer().reactive_comedy.enabled,
         PlanningTask::ComedyEscalation => d.event_designer().comedy_escalation.enabled,
         PlanningTask::EnvironmentGate | PlanningTask::EnvironmentDesign => {
             d.event_designer().environment.enabled
@@ -168,10 +171,7 @@ impl PlanningConfig {
                 self.data.histories.interaction,
             ),
             ("planner.events.history", self.data.histories.events),
-            (
-                "planner.reactive_gate.history",
-                self.data.histories.reactive_gate,
-            ),
+            ("planner.turn_tone.history", self.data.histories.turn_tone),
             (
                 "planner.environment_gate.history",
                 self.data.histories.environment_gate,
@@ -340,7 +340,7 @@ impl PlanningConfig<ConfigChecked> {
             PlanningTask::Events => Some(self.data.histories.events),
             PlanningTask::Characterizations => Some(self.data.histories.characterizations),
             PlanningTask::Relationships => Some(self.data.histories.relationships),
-            PlanningTask::ReactiveGate => Some(self.data.histories.reactive_gate),
+            PlanningTask::TurnTone => Some(self.data.histories.turn_tone),
             PlanningTask::EnvironmentGate => Some(self.data.histories.environment_gate),
             PlanningTask::WishGate => Some(self.data.histories.wish_gate),
             PlanningTask::InputConstraints => Some(self.data.histories.input_constraints),
@@ -543,7 +543,8 @@ mod tests {
         assert_eq!(checked.characterizations_metric_window(), 8);
         let all = checked.all_task_histories();
         assert!(all.iter().any(|(t, _)| *t == PlanningTask::Background));
-        assert!(all.iter().any(|(t, _)| *t == PlanningTask::Coupling));
+        assert!(all.iter().any(|(t, _)| *t == PlanningTask::TurnTone));
+        assert!(!all.iter().any(|(t, _)| *t == PlanningTask::Coupling));
         assert!(all.iter().any(|(t, _)| *t == PlanningTask::WishGeneration));
         assert!(!all.iter().any(|(t, _)| *t == PlanningTask::ComedyReview));
         assert_eq!(
@@ -551,6 +552,13 @@ mod tests {
             Some(HistoryPolicy::Compact {
                 compaction_limit: 12000,
                 retain_turns: 8
+            })
+        );
+        assert_eq!(
+            checked.task_history(PlanningTask::TurnTone),
+            Some(HistoryPolicy::Compact {
+                compaction_limit: 40000,
+                retain_turns: 4
             })
         );
 

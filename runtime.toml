@@ -1,4 +1,4 @@
-version = 16
+version = 17
 database = ".nekos/nekos_v4.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -175,7 +175,7 @@ model = "gemini-4-neon-low"
 reasoning_effort = "low"
 thinking = "backend"
 
-[planning.reactive_gate]
+[planning.turn_tone]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
