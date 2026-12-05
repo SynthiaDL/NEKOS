@@ -1874,73 +1874,6 @@
     "wish_eligible": true
   },
   {
-    "id": "shared_comfort",
-    "characters": [
-      "巧克力",
-      "香草",
-      "红豆",
-      "椰子",
-      "枫",
-      "桂",
-      "水无月时雨",
-      "草莓"
-    ],
-    "description": "享受眼前让自己舒服的温度、触感或环境，自在地放松。",
-    "profiles": [
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "interaction",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "interaction",
-        "target": "scene_participant"
-      }
-    ],
-    "impact": "single_or_multi_beat",
-    "comedy_eligible": false,
-    "wish_eligible": false
-  },
-  {
     "id": "shared_cozy_rest",
     "characters": [
       "巧克力",
@@ -1950,7 +1883,8 @@
       "枫",
       "桂"
     ],
-    "description": "遇到舒爽的天气或暖和舒服的地方，会犯懒放松下来，贪恋这份安逸或生出一点睡意。",
+    "description": "在真正空闲歇脚、暖和惬意的地方或舒爽好天气里犯懒放松，贪恋这份安逸或想小憩片刻。",
+    "boundary": "仅在当前确有歇脚空档、休息时段、外出舒爽天气，或现场已有暖和被窝、沙发、温热浴水等具体放松载体时自然流露犯懒或小憩念头；营业忙碌、正在处理具体工序或并无阳光与暖源铺垫的室内现场，不为了落实本项强行凭空切出斜照暖阳、靠柜台打哈欠或中断正在进行的事务。不预设必须立刻入睡，也可用顺口犯懒、想歇一会儿或提议稍后小憩来表现。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -2015,8 +1949,8 @@
       "枫",
       "桂"
     ],
-    "description": "容易被眼前新奇、动态或可摆弄的小物件勾起玩心，顺手追弄把玩、乐在其中。",
-    "boundary": "由眼前刺激引出实际追弄、把玩或探索，优先就地取材于现场已有的自然物件或动静，不为凑齐追弄反复给人物衣物临时硬添垂挂丝带或滚珠。通常以注视和动手把玩表现兴趣与投入，不逐步解说自己怎么玩、为什么想玩或有多好玩。可以招呼同伴、惊呼、回应对方或误碰，也能在被问及时解释；连续玩弄不必逐次配对白，旁人可依关系和现场调侃。仅评论别人玩耍不算评论者自身实现本项。",
+    "description": "被新奇有趣的动静、光影、晃动或滚动的事物以及轻快玩闹勾起猫科玩心，忍不住凑近追弄、试玩或拉同伴一起乐在其中。",
+    "boundary": "由现场真实可见的动态刺激、趣味物件或同伴间的轻快玩闹自然引出追弄、试玩或打闹，不为了凑把玩在工作或用餐现场硬抠杯垫、蛋壳、餐具、文具等静态杂物来回拨转，也不凭空给衣物硬添垂挂丝带或捏造现场不存在的圆滚物件。通常以注视、扑抓、动手试玩与即兴互动表现投入，不逐步解说自己怎么玩、为什么想玩或有多好玩；连续玩闹不必逐次配对白，旁人可依关系和现场调侃。仅评论别人玩耍不算评论者自身实现本项。",
     "profiles": [
       {
         "scale": "single_beat",
