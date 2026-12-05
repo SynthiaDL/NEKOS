@@ -950,10 +950,12 @@ mod tests {
         let single_json =
             serde_json::to_value(single_only.writer_projection(3, &contracts)).unwrap();
         let c1 = single_json["contract"].as_str().unwrap();
-        assert!(c1.contains("new single_beat"));
-        assert!(!c1.contains("stays_in"));
-        assert!(!c1.contains("multi_beat"));
-        assert!(!c1.contains("suspended_directions"));
+        assert!(c1.contains(&contracts.base_with_directions));
+        assert!(c1.contains(&contracts.new_single_beat));
+        assert!(!c1.contains(&contracts.stays_in));
+        assert!(!c1.contains(&contracts.new_multi_beat));
+        assert!(!c1.contains(&contracts.old_single_beat));
+        assert!(!c1.contains(&contracts.suspended_or_replaced));
 
         // New multi_beat with stays_in + old single_beat + suspended direction: all matching clauses appear.
         let mut mixed = DramaState::default();
@@ -968,10 +970,11 @@ mod tests {
             .push(make_dir("d3", "c", 1, Status::Paused, Scale::SingleBeat, None));
         let mixed_json = serde_json::to_value(mixed.writer_projection(4, &contracts)).unwrap();
         let c2 = mixed_json["contract"].as_str().unwrap();
-        assert!(c2.contains("stays_in"));
-        assert!(c2.contains("首次展开的 multi_beat"));
-        assert!(c2.contains("旧方向 single_beat"));
-        assert!(c2.contains("suspended_directions 与 replaced_actors"));
-        assert!(!c2.contains("new single_beat"));
+        assert!(c2.contains(&contracts.base_with_directions));
+        assert!(c2.contains(&contracts.stays_in));
+        assert!(c2.contains(&contracts.new_multi_beat));
+        assert!(c2.contains(&contracts.old_single_beat));
+        assert!(c2.contains(&contracts.suspended_or_replaced));
+        assert!(!c2.contains(&contracts.new_single_beat));
     }
 }
