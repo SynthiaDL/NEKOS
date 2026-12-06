@@ -54,6 +54,7 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
             environment_gate,
             wish_gate,
             wish_seed_trace,
+            scene_transition,
         ) = self.into_advance_parts();
         crate::components::turns::time::timestamp(ctx.at)?;
         if ctx.turn == 0 {
@@ -76,6 +77,7 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
                 environment: environment_gate.as_ref(),
                 wish: wish_gate.as_ref(),
                 wish_seed_trace,
+                scene_transition,
             },
         )?;
         Ok((snapshot, decision))
@@ -87,6 +89,7 @@ pub(super) struct AdvanceGates<'a> {
     pub environment: Option<&'a super::events::EnvironmentGateVerdict>,
     pub wish: Option<&'a super::events::WishGateVerdict>,
     pub wish_seed_trace: Option<super::wish::WishSeedTrace>,
+    pub scene_transition: bool,
 }
 
 impl DramaState {
@@ -103,6 +106,7 @@ impl DramaState {
         let environment_gate = gates.environment;
         let wish_gate = gates.wish;
         let wish_seed_trace = gates.wish_seed_trace;
+        let scene_transition = gates.scene_transition;
         let DramaAdvanceContext {
             config,
             turn,
@@ -163,7 +167,16 @@ impl DramaState {
         let reactive_target = (allow_event_design
             && escalation.is_none()
             && a.block_new_reason.is_none())
-        .then(|| self.draw_reactive_comedy(ctx, a, foreground, turn_tone, &mut trace))
+        .then(|| {
+            self.draw_reactive_comedy(
+                ctx,
+                a,
+                foreground,
+                turn_tone,
+                scene_transition,
+                &mut trace,
+            )
+        })
         .flatten();
         let payoff = (allow_event_design
             && escalation.is_none()
@@ -317,6 +330,7 @@ impl DramaState {
         assessment: &super::InterventionAssessment,
         foreground: &[String],
         turn_tone: Option<&super::events::TurnToneVerdict>,
+        scene_transition: bool,
         trace: &mut DramaTrace,
     ) -> Option<CreativeTarget> {
         let reactive_cfg = &ctx.config.event_designer().reactive_comedy;
@@ -333,6 +347,17 @@ impl DramaState {
             match turn_tone {
                 None => Some("turn_tone_not_run"),
                 Some(t) if !t.tone_category.allows_reactive_comedy() => Some("turn_tone_blocked"),
+                Some(_)
+                    if assessment
+                        .required_actors
+                        .iter()
+                        .any(|actor| !foreground.contains(actor)) =>
+                {
+                    Some("required_actor_offscreen")
+                }
+                Some(_) if assessment.required_actors.is_empty() && scene_transition => {
+                    Some("scene_transition")
+                }
                 Some(_) => None,
             }
         };
@@ -360,7 +385,14 @@ impl DramaState {
         });
         triggered.then(|| CreativeTarget::ReactiveComedy {
             required_actors: assessment.required_actors.clone(),
-            pending_requests: assessment.pending_requests.clone(),
+            pending_requests: assessment
+                .pending_requests
+                .iter()
+                .filter(|request| {
+                    foreground.contains(&request.from) && foreground.contains(&request.to)
+                })
+                .cloned()
+                .collect(),
         })
     }
 

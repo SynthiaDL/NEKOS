@@ -1859,6 +1859,394 @@ mod tests {
     }
 
     #[test]
+    fn reactive_comedy_filters_offscreen_required_actors_and_scene_transitions() {
+        use crate::components::planning::drama::activity::PendingRequest;
+        use crate::components::planning::drama::events::{TurnToneCategory, TurnToneVerdict};
+
+        const NOW: &str = "2026-09-06T08:00:00+09:00";
+        let (mut cfg, base_assessment, actors) = fixture();
+        cfg.event_designer_mut().reactive_comedy.enabled = true;
+        cfg.event_designer_mut().reactive_comedy.probability = 1.0;
+        let checked = cfg.check(&actors).unwrap();
+        let riffable = TurnToneVerdict {
+            tone_category: TurnToneCategory::Riffable,
+        };
+        let committed_foreground = vec!["a".to_owned(), "b".to_owned()];
+        let new_foreground = vec!["b".to_owned(), "c".to_owned()];
+        let candidates: Vec<_> = base_assessment
+            .eligibility
+            .iter()
+            .map(|e| Candidate::at_boundary(e, new_foreground.contains(&e.actor)))
+            .collect();
+        let ctx = DramaAdvanceContext {
+            config: &checked,
+            committed_foreground: &committed_foreground,
+            player: "player",
+            seed: "reactive-filter-seed",
+            turn: 2,
+            at: NOW,
+            minutes: 1.0,
+        };
+
+        // 1. Any required_actor outside the settled foreground skips reactive comedy (T338 case).
+        let mut assessment_left = base_assessment.clone();
+        assessment_left.required_actors = vec!["a".into(), "b".into()];
+        let mut state_left = DramaState {
+            cooldown_remaining: 1,
+            ..Default::default()
+        };
+        let decision_left = state_left
+            .advance_round_state(
+                &ctx,
+                &assessment_left,
+                &new_foreground,
+                &candidates,
+                vec![],
+                advance::AdvanceGates {
+                    turn_tone: Some(&riffable),
+                    environment: None,
+                    wish: None,
+                    wish_seed_trace: None,
+                    scene_transition: true,
+                },
+            )
+            .unwrap();
+        assert!(decision_left.target.is_none());
+        let trace_left = state_left.last_trace.as_ref().unwrap();
+        assert_eq!(
+            trace_left["reactive_comedy"]["skip"],
+            "required_actor_offscreen"
+        );
+        assert!(trace_left["reactive_comedy"].get("roll").is_none());
+
+        // 2. Empty required_actors on a scene transition skips stale prior-scene riffable.
+        let mut state_transition = DramaState {
+            cooldown_remaining: 1,
+            ..Default::default()
+        };
+        let decision_transition = state_transition
+            .advance_round_state(
+                &ctx,
+                &base_assessment,
+                &new_foreground,
+                &candidates,
+                vec![],
+                advance::AdvanceGates {
+                    turn_tone: Some(&riffable),
+                    environment: None,
+                    wish: None,
+                    wish_seed_trace: None,
+                    scene_transition: true,
+                },
+            )
+            .unwrap();
+        assert!(decision_transition.target.is_none());
+        assert_eq!(
+            state_transition.last_trace.as_ref().unwrap()["reactive_comedy"]["skip"],
+            "scene_transition"
+        );
+
+        // 3. All required_actors present in new foreground still triggers on a transition
+        //    and strips offscreen pending_requests.
+        let mut assessment_present = base_assessment.clone();
+        assessment_present.required_actors = vec!["b".into()];
+        assessment_present.pending_requests = vec![
+            PendingRequest {
+                from: "a".into(),
+                to: "b".into(),
+                request: "offscreen sender".into(),
+                turn: 1,
+            },
+            PendingRequest {
+                from: "b".into(),
+                to: "c".into(),
+                request: "in-room request".into(),
+                turn: 1,
+            },
+        ];
+        let mut state_present = DramaState {
+            cooldown_remaining: 1,
+            ..Default::default()
+        };
+        let decision_present = state_present
+            .advance_round_state(
+                &ctx,
+                &assessment_present,
+                &new_foreground,
+                &candidates,
+                vec![],
+                advance::AdvanceGates {
+                    turn_tone: Some(&riffable),
+                    environment: None,
+                    wish: None,
+                    wish_seed_trace: None,
+                    scene_transition: true,
+                },
+            )
+            .unwrap();
+        match decision_present.target {
+            Some(advance::CreativeTarget::ReactiveComedy {
+                required_actors,
+                pending_requests,
+            }) => {
+                assert_eq!(required_actors, vec!["b".to_owned()]);
+                assert_eq!(pending_requests.len(), 1);
+                assert_eq!(pending_requests[0].from, "b");
+                assert_eq!(pending_requests[0].to, "c");
+            }
+            other => panic!("expected ReactiveComedy target, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_session() {
+        use crate::components::planning::background::{
+            BackgroundAction, BackgroundState, BackgroundUpdate, OffscreenExit,
+            OffscreenExitReason, Perceptible,
+        };
+        use crate::components::planning::config::{
+            BackgroundContextConfig, CheckedPlanningConfig, PlannerHistoryConfig, PlanningConfig,
+            PlanningConfigData,
+        };
+        use crate::components::planning::drama::events::{TurnToneCategory, TurnToneVerdict};
+        use crate::components::planning::state::PlanningState;
+        use crate::components::planning::{
+            Background, EventsResult, InputConstraintsResult, InteractionResult, PersonaResult,
+            PlanningTask, Recognition, RecognitionResult, WorldPlanningSession,
+        };
+        use crate::components::context::{HistoryPolicy, PrefixScope};
+        use std::collections::BTreeMap;
+
+        const T1: &str = "2026-09-06T22:08:00+09:00";
+        const T2: &str = "2026-09-07T08:00:00+09:00";
+        let (mut cfg, base_assessment, actors) = fixture();
+        cfg.event_designer_mut().reactive_comedy.enabled = true;
+        cfg.event_designer_mut().reactive_comedy.probability = 1.0;
+        let checked = cfg.check(&actors).unwrap();
+        let compact = |limit, retain| HistoryPolicy::Compact {
+            compaction_limit: limit,
+            retain_turns: retain,
+        };
+        let settings = CheckedPlanningConfig::new(
+            PlanningConfig::from_data(PlanningConfigData {
+                characters: actors.clone(),
+                background: BackgroundContextConfig {
+                    history: HistoryPolicy::Full,
+                    prefix_scope: PrefixScope::Private,
+                    contract: "bg".into(),
+                },
+                protocol_correction: "corr".into(),
+                histories: PlannerHistoryConfig {
+                    persona: compact(55_000, 8),
+                    relationships: compact(60_000, 8),
+                    characterizations: compact(65_000, 8),
+                    interaction: compact(55_000, 8),
+                    events: compact(70_000, 8),
+                    turn_tone: compact(40_000, 4),
+                    environment_gate: compact(40_000, 8),
+                    wish_gate: compact(45_000, 6),
+                    input_constraints: compact(22_000, 4),
+                },
+                persona_metric_window: 8,
+                relationships_opportunity_window: 8,
+                characterizations_metric_window: 8,
+                relationships: crate::components::planning::relationship::Config {
+                    enabled: false,
+                    base_probability: 0.0,
+                    missed_probability_step: 0.02,
+                    groups: vec![],
+                    candidates: vec![],
+                    writer_contract: String::new(),
+                },
+                instructions: [
+                    PlanningTask::Background,
+                    PlanningTask::Persona,
+                    PlanningTask::Interaction,
+                    PlanningTask::Events,
+                    PlanningTask::Characterizations,
+                    PlanningTask::TurnTone,
+                    PlanningTask::EnvironmentGate,
+                    PlanningTask::WishGate,
+                    PlanningTask::InputConstraints,
+                ]
+                .into_iter()
+                .map(|task| (task, "fixture instructions".into()))
+                .collect(),
+            }),
+            Some(checked),
+        )
+        .unwrap();
+
+        let make_state = || {
+            let mut bg = BackgroundState {
+                foreground: vec!["a".into(), "b".into()],
+                actors: BTreeMap::new(),
+            };
+            bg.actors.insert(
+                "c".into(),
+                BackgroundAction {
+                    actor: "c".into(),
+                    location: "bedroom".into(),
+                    action: "recording".into(),
+                },
+            );
+            PlanningState {
+                background: bg,
+                drama: Some(DramaState {
+                    cooldown_remaining: 1,
+                    appearances_through_turn: 1,
+                    activities: super::activity::State {
+                        recognized_through_turn: 1,
+                        turns: vec![],
+                    },
+                    ..Default::default()
+                }),
+                through_time: Some(T1.into()),
+                ..Default::default()
+            }
+        };
+
+        let run_case = |update: BackgroundUpdate, required_actors: Vec<String>| {
+            let mut planner = WorldPlanningSession::new(
+                make_state(),
+                &settings,
+                crate::planning_test_support::story_context(
+                    crate::planning_test_support::StoryFixture {
+                        session_id: "transition-fixture",
+                        player: "player",
+                        current_time: T1,
+                        scene_context: "",
+                        turns: 1,
+                        set_last_turn_id: true,
+                        request_prefix: "req",
+                        user_input: "hello",
+                        narrative: |_| "prior turn".into(),
+                    },
+                ),
+                "turn input".into(),
+                "transition-seed".into(),
+            )
+            .unwrap();
+            let bg = planner.check_background(Background::new(update)).unwrap();
+            let raw = vec![
+                RecognitionResult::Persona(PersonaResult {
+                    eligibility: base_assessment.eligibility.clone(),
+                    appearances: vec![],
+                }),
+                RecognitionResult::Interaction(InteractionResult {
+                    activity_turns: vec![],
+                    pending_requests: vec![],
+                }),
+                RecognitionResult::Events(EventsResult {
+                    reviews: vec![],
+                    facts: super::events::FactReview::default(),
+                }),
+                RecognitionResult::InputConstraints(InputConstraintsResult {
+                    required_actors,
+                    events_block_new_reason: None,
+                    relationships_block_new_reason: None,
+                    rejected_hook_ids: vec![],
+                }),
+                RecognitionResult::TurnTone(TurnToneVerdict {
+                    tone_category: TurnToneCategory::Riffable,
+                }),
+            ];
+            let checked = raw
+                .into_iter()
+                .map(|r| planner.check_recognition(Recognition::new(r), &bg))
+                .collect::<crate::Result<Vec<_>>>()
+                .unwrap();
+            planner
+                .prepare_recognitions(bg, checked)
+                .unwrap()
+                .apply(&mut planner)
+                .unwrap();
+            (
+                planner.state().drama.as_ref().unwrap().clone(),
+                planner.creative_decision().clone(),
+            )
+        };
+
+        let player_left_update = BackgroundUpdate {
+            target_time: T1.into(),
+            foreground: vec!["b".into(), "c".into()],
+            updates: vec![BackgroundAction {
+                actor: "a".into(),
+                location: "living room".into(),
+                action: "watching tv".into(),
+            }],
+            visible: vec![Perceptible {
+                actor: "c".into(),
+                observation: "c looks up from the bed".into(),
+                perception_basis: "entered bedroom".into(),
+            }],
+            offscreen_exits: vec![OffscreenExit {
+                actor: "a".into(),
+                reason: OffscreenExitReason::PlayerLeft,
+                basis: "player walked to bedroom with b".into(),
+            }],
+        };
+
+        // Case A: PlayerLeft with required_actors = [a, b] -> skipped by required_actor_offscreen.
+        let (state_a, dec_a) = run_case(player_left_update.clone(), vec!["a".into(), "b".into()]);
+        assert!(dec_a.target.is_none());
+        assert_eq!(
+            state_a.last_trace.as_ref().unwrap()["reactive_comedy"]["skip"],
+            "required_actor_offscreen"
+        );
+
+        // Case B: PlayerLeft with empty required_actors -> skipped by scene_transition.
+        let (state_b, dec_b) = run_case(player_left_update.clone(), vec![]);
+        assert!(dec_b.target.is_none());
+        assert_eq!(
+            state_b.last_trace.as_ref().unwrap()["reactive_comedy"]["skip"],
+            "scene_transition"
+        );
+
+        // Case C: PlayerLeft with required_actors = [b] (present in new foreground) -> triggers.
+        let (state_c, dec_c) = run_case(player_left_update, vec!["b".into()]);
+        assert!(matches!(
+            dec_c.target,
+            Some(advance::CreativeTarget::ReactiveComedy { ref required_actors, .. })
+                if required_actors == &vec!["b".to_owned()]
+        ));
+        assert_eq!(
+            state_c.last_trace.as_ref().unwrap()["reactive_comedy"]["triggered"],
+            true
+        );
+
+        // Case D: Time jump out of an existing scene with empty required_actors -> scene_transition.
+        let time_jump_update = BackgroundUpdate {
+            target_time: T2.into(),
+            foreground: vec!["c".into()],
+            updates: vec![
+                BackgroundAction {
+                    actor: "a".into(),
+                    location: "shop".into(),
+                    action: "opening".into(),
+                },
+                BackgroundAction {
+                    actor: "b".into(),
+                    location: "kitchen".into(),
+                    action: "prepping".into(),
+                },
+            ],
+            visible: vec![Perceptible {
+                actor: "c".into(),
+                observation: "c is opening the curtains".into(),
+                perception_basis: "next morning in the shop".into(),
+            }],
+            offscreen_exits: vec![],
+        };
+        let (state_d, dec_d) = run_case(time_jump_update, vec![]);
+        assert!(dec_d.target.is_none());
+        assert_eq!(
+            state_d.last_trace.as_ref().unwrap()["reactive_comedy"]["skip"],
+            "scene_transition"
+        );
+    }
+
+    #[test]
     fn comedy_escalation_preempts_and_drops_on_departure() {
         use crate::components::planning::drama::events::{
             RunningGag, RunningGagOrigin, RunningGagStatus, TurnToneCategory, TurnToneVerdict,
@@ -2149,6 +2537,7 @@ mod tests {
                     environment: None,
                     wish: Some(&gate),
                     wish_seed_trace: None,
+                    scene_transition: false,
                 },
             )
             .unwrap();

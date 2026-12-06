@@ -220,6 +220,7 @@ pub(in crate::components::planning) struct PreparedAdvance<'a> {
     environment_gate: Option<crate::components::planning::drama::events::EnvironmentGateVerdict>,
     wish_gate: Option<crate::components::planning::drama::events::WishGateVerdict>,
     wish_seed_trace: Option<crate::components::planning::drama::wish::WishSeedTrace>,
+    scene_transition: bool,
 }
 type AdvanceParts<'a> = (
     &'a InterventionAssessment,
@@ -235,6 +236,7 @@ type AdvanceParts<'a> = (
     Option<crate::components::planning::drama::events::EnvironmentGateVerdict>,
     Option<crate::components::planning::drama::events::WishGateVerdict>,
     Option<crate::components::planning::drama::wish::WishSeedTrace>,
+    bool,
 );
 impl<'a> PreparedAdvance<'a> {
     /// Consuming the proof exposes its bound inputs without permitting reassembly.
@@ -249,6 +251,7 @@ impl<'a> PreparedAdvance<'a> {
             environment_gate,
             wish_gate,
             wish_seed_trace,
+            scene_transition,
         } = self;
         (
             assessment,
@@ -260,6 +263,7 @@ impl<'a> PreparedAdvance<'a> {
             environment_gate,
             wish_gate,
             wish_seed_trace,
+            scene_transition,
         )
     }
 }
@@ -839,6 +843,15 @@ impl WorldPlanningSession<'_> {
                 - timestamp(&self.drama_start_time)?)
             .as_seconds_f64()
                 / 60.0;
+            let time_jump = output
+                .background
+                .advances_time_from(&self.context.current_time)?;
+            let player_left_scene = output.background.offscreen_exits.iter().any(|exit| {
+                exit.reason
+                    == crate::components::planning::background::OffscreenExitReason::PlayerLeft
+            });
+            let scene_transition =
+                player_left_scene || (!next.background.foreground.is_empty() && time_jump);
             let (advanced, round_decision) = PreparedAdvance {
                 assessment: a,
                 foreground: &output.background.foreground,
@@ -857,6 +870,7 @@ impl WorldPlanningSession<'_> {
                 environment_gate,
                 wish_gate,
                 wish_seed_trace: self.wish_seed_trace.clone(),
+                scene_transition,
             }
             .advance()?;
             next.drama = Some(advanced);

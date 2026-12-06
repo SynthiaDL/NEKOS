@@ -258,6 +258,10 @@ fn translated(value: &str) -> &str {
         "gate_rejected" => "门控静默",
         "turn_tone_blocked" => "回合基调拦截",
         "turn_tone_not_run" => "回合基调未运行",
+        "active_running_gag" => "已有活跃连续笑点",
+        "no_non_player_npc" => "前台无非玩家角色",
+        "required_actor_offscreen" => "必须回应对象已离屏",
+        "scene_transition" => "本轮发生转场或跳时",
         "riffable" => "可吐槽接梗",
         "romantic_intimacy" => "私密温存",
         "quiet_comfort" => "温和舒缓",
@@ -1163,6 +1167,27 @@ mod tests {
         let shown = detail(&s, "wish_3_1").unwrap();
         assert!(shown.contains("发起人物：桂"), "{shown}");
         assert!(shown.contains("状态：已浮现"), "{shown}");
+    }
+
+    #[test]
+    fn reactive_comedy_foreground_filter_skips_render_in_chinese() {
+        for (skip, expected) in [
+            ("required_actor_offscreen", "必须回应对象已离屏"),
+            ("scene_transition", "本轮发生转场或跳时"),
+        ] {
+            let mut s = DramaState::default();
+            s.last_trace = Some(serde_json::json!({
+                "turn": 338,
+                "reactive_comedy": {
+                    "turn_tone": { "tone_category": "riffable" },
+                    "probability": 1.0,
+                    "triggered": false,
+                    "skip": skip
+                }
+            }));
+            let shown = format(Some(&s), 338, Some(&DramaAction::Draw)).unwrap();
+            assert!(shown.contains(expected), "{shown}");
+        }
     }
 }
 

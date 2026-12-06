@@ -2,6 +2,14 @@
 
 Planning 依据已提交历史与本轮输入，维护世界事实、活动许可、人物关系与待演出提案，并随可接受终稿原子提交。实现位于 [src/components/planning/](../../../src/components/planning)，编排入口位于 [src/orchestrator/planning.rs](../../../src/orchestrator/planning.rs)，完整配置与 prompt 位于 [planning.toml](../../../planning.toml) 与 [prompts/planning/](../../../prompts/planning)。
 
+## 设计原则：延迟判断、尽量少预测未来
+
+规划与创作模块新增字段、提示词或新玩法时，统一遵循「**上游只忠实记录当前前提，情境判断延迟到拥有实时现场的下游**」：
+
+- **不提前预判适用场合或失效清单**：生成阶段不要预测未来的具体触发场合、在场人数、地点或失效条件（如 `Setups` 不设 `trigger_window`、`Wish` 否决静态 `location_scope` 与 `timing_cue`）。只要原文或当前事实本身给出了明确的客观时间约束（如 `earliest_time`），交由程序时钟处理休眠与唤醒；其余“此刻合不合适提起、如何自然接入、前提是否已经失效”全部交给掌握实时上下文的下游（`Events`、`WishGate`、`Payoff`、`Writer`）动态判定。
+- **只给前提与起手，不预演后续链条**：提案（`Direction`、`Setups`、`Opening`、`Environment`、`Wish`）只描述可感前提或单轮起手，不提前写死多轮发展、回收桥段或玩家回应。
+- **用下游收敛兜底，不用上游硬筛堵死**：为避免“怕下游误触发就把上游条件写死导致永不命中”，对动态放行或回收落空设计显式收敛机制（如 `Payoff` 四路阶梯退避与轮转、`Wish` 未采纳上限），由实时反馈控制重试节奏，而非在生成期叠加脆弱的前置猜测。
+
 ## 识别与事实边界
 
 - **后验识别 vs 本轮门控**：`Persona`、`Interaction`、`Events`、`Relationships` 与 `Characterizations` 严格只看已提交历史，未提交的玩家本轮输入不作为已发生事件的证据（前四项可在交互式空闲期提前预热）。`Background`、`Coupling`、`TurnTone`、`EnvironmentGate`、`WishGate` 与 `InputConstraints` 读取本轮输入，处理在场变化、必须回应对象（`required_actors`）、新介入禁止理由与被玩家明确拒绝的待回收伏笔；其中 `Background` 对非跳时轮的出入前台做对称边界校验（入场须在 `visible` 给出依据；离场须分流至当轮可感知离场 `visible` 或仅用于校验边界、不投影下游的 `offscreen_exits`，禁止静默移出前台）。
@@ -33,7 +41,7 @@ Planning 依据已提交历史与本轮输入，维护世界事实、活动许�
 
 - **Setups（提交后空闲预热）与 Payoff**：`Setups` 与 `ActualEvent` 解耦，改为在回合提交后的空闲预热阶段异步运行：仅当当前活跃伏笔数与定时休眠伏笔数均低于各自上限、且最新已提交回合尚未扫描时触发，输入中分别携带 `active_hooks` 与 `scheduled_hooks` 以便去重防拆条，直接扫描最新已提交正文（`target_turns`），保持回合无关的固定输出 schema 以复用单会话前缀缓存，并在语义校验边界严格绑定 `existing_evidence.turn ∈ target_turns`（防止倒挖旧回合）。每条伏笔仅记录忠实前提 `detail`、定时休眠锚点 `earliest_time` 与 `existing_evidence`（不预设未来触发场合），支持双轨产出：既筛选一次性可结算的已有未了挂念（过滤持久性格偏好/固定习性），也保留 `existing_evidence = null` 新增现场微细节（进入 `Proposed` 态供下轮 Writer 选写），并在下一兼容回合的 `Events` 核验之后原子合入、避免新伏笔同轮立即回收；当某轮 `Setups` 未产出可用伏笔（`candidates` 为空）时，该预热尝试在随回合提交结算时主动失效其物理会话并关闭句柄，避免空数组范例污染后续线性会话复用（防止轻模型连续空转锁死）。`Payoff` 仅在当前 `foreground` 至少包含一名非玩家 NPC 时参与调度（避免玩家独处时触发必败调用并误伤退避），统一复用规范 `HistoryEntry` 前缀与自身 `HistoryPolicy`，并在动态任务载荷中携带自包含的伏笔视图（含 `detail`、`earliest_time` 及去重后的 `evidence` 轮次编号）；四类回收落空路径（`Payoff` 返回空候选、审校 `CurrentProposal` 否决、Writer 下一轮未实际演出、以及 `InputConstraints` 玩家拒绝）统一进入显式阶梯退避（玩家拒绝同时降回 `Established` 并采用独立退避阶梯）并按 `(payoff_miss_count, ready_since, created_turn, id)` 轮转，且**不自动删除玩家已见伏笔**；当非回收回合产生新的已提交证据时自动清零退避计数。当普通抽签压力达到高压阈值时，普通抽签优先于 `Payoff`（且普通 `Payoff` 触发时仍照常累加普通压力），防止 ready hook 长期存在导致普通选角饿死。
 - **Facet 喜剧**：目录中标记 `comedy_eligible = true` 的新选中侧面参与独立喜剧抽签；命中且属于泛化对象池且无人物特质的槽位自动解锁为 `Solo`，避免盲抽旁观者顶掉其原有方向。多命中合并生成一批候选并等权抽一条；默认关闭前置喜剧审校，由初稿后审校/终验把关。
-- **共享回合基调（`TurnTone`）与反应式吐槽／连续笑点（`RunningGag`）**：无活跃连续笑点且反应式吐槽、外生环境或人物愿望任一启用时，由共享 `TurnTone` 统一判定本轮基调分类（`Riffable` / `RomanticIntimacy` / `QuietComfort` / `SeriousCoordination` / `RoutineNeutral`）：`Riffable` 作为反应式吐槽触发门控（按概率触发单轮吐槽，不建 `Direction`、不占方向容量），同时 `RomanticIntimacy`、`SeriousCoordination` 与 `Riffable` 在本地推进中确定性拦截外生环境与待机愿望（防止单会话门控放行惯性破坏氛围）。带 `volley` 敞口且具笑点前提的反应式吐槽或 `multi_beat` 喜剧可立项 `RunningGag`（`single_beat` 强制 `closing` 当拍收束），独立于方向生命周期跨轮阶梯加码；`T+1` 由 `Events` 核验是否实际演出，达到弹性软上限后非玩家主动续接不再加码，达到硬上限仅允许收束或放弃。
+- **共享回合基调（`TurnTone`）与反应式吐槽／连续笑点（`RunningGag`）**：无活跃连续笑点且反应式吐槽、外生环境或人物愿望任一启用时，由共享 `TurnTone` 统一判定本轮基调分类（`Riffable` / `RomanticIntimacy` / `QuietComfort` / `SeriousCoordination` / `RoutineNeutral`）：`Riffable` 作为反应式吐槽触发门控（按概率触发单轮吐槽，不建 `Direction`、不占方向容量），并在 `Background` 终态结算后本地叠加终态在场与转场过滤（若任意 `required_actors` 已离屏，或 `required_actors` 为空且本轮发生玩家离场/跳时，则跳过反应式吐槽；放行时仅保留终态在场的 `pending_requests`），防止旧前台的 `Riffable` 信号跨场景泄漏到新前台；同时 `RomanticIntimacy`、`SeriousCoordination` 与 `Riffable` 在本地推进中确定性拦截外生环境与待机愿望（防止单会话门控放行惯性破坏氛围）。带 `volley` 敞口且具笑点前提的反应式吐槽或 `multi_beat` 喜剧可立项 `RunningGag`（`single_beat` 强制 `closing` 当拍收束），独立于方向生命周期跨轮阶梯加码；`T+1` 由 `Events` 核验是否实际演出，达到弹性软上限后非玩家主动续接不再加码，达到硬上限仅允许收束或放弃。
 - **环境多样性（Environment）**：`EnvironmentGate` 区分场景初入（`Entry`，不受冷却与压力约束）与场中变化（`MidScene`，走压力与冷却曲线），并与共享 `TurnTone` 拦截结果协同决定是否抽签；命中后抽定日常/奇趣偏离档位并生成极简现场状况与感官锚点；命中环境变化时跳过本轮普通选角，不修改普通压力，并在 `T+1` 核验后才记入防重窗口与冷却。
 - **待机人物愿望（Character Wish）**：将“空闲期低频蓄水”与“线上动态浮现”解耦（设计取舍见[愿望决策记录](../decisions/character-wish-proposal.md)）。空闲期当待机池未满且冷却允许时，本地先确定性抽定 `(owner, facet, preferred_partner)` 再由后台生成一条具体小企划并暂存内存，待兼容回合原子入池；线上仅当存在发起人位于当前 `foreground` 的待机愿望时才调用 `WishGate`，由其对每条待机愿望逐一输出分类结论（`ActNow` / `MentionAhead` / `OwnerOffscreen` / `BusyOrBlocked` / `PremiseMismatch` / `Expired`，类型层杜绝合格与过期重叠并消除空数组自模仿），再叠加共享 `TurnTone` 确定性拦截与终态在场校验；压力抽中后直接投影给 Writer（零 Batch-2 创意延迟），`T+1` 核验落地后即转为 `Realized` 并自然汇入已提交正文与后续 `Setups → Payoff` 伏笔闭环，未落地则退回待机池直至达到未采纳上限过期。
 
