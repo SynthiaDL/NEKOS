@@ -35,6 +35,7 @@ pub(super) struct SessionEcho {
     pub world_time: String,
     pub fork_origin: Option<ForkOrigin>,
     pub scene_title: Option<String>,
+    pub scene_context: Option<String>,
     pub latest_turn: Option<Box<LatestTurnEcho>>,
     pub options: Option<CheckedStoredOptions>,
 }

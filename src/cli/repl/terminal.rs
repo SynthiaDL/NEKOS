@@ -311,6 +311,10 @@ pub(super) fn banner(out: &mut impl Write, echo: Option<&SessionEcho>) -> Result
     if !io::stdin().is_terminal() {
         return Ok(());
     }
+    render_banner(out, echo)
+}
+
+pub(super) fn render_banner(out: &mut impl Write, echo: Option<&SessionEcho>) -> Result<()> {
     writeln!(out, "NEKOS 持久化 RP 运行时")?;
     if let Some(echo) = echo {
         render_session_echo(out, echo)?;
@@ -359,8 +363,18 @@ fn render_session_echo(out: &mut impl Write, echo: &SessionEcho) -> Result<()> {
             writeln!(out, "玩家输入: {}", latest.user_input)?;
         }
         writeln!(out, "\n{}", latest.narrative)?;
-    } else if let Some(title) = &echo.scene_title {
-        writeln!(out, "场景标题: {title}（新会话，尚未产生回合）")?;
+    } else {
+        if let Some(title) = &echo.scene_title {
+            writeln!(out, "场景标题: {title}（新会话，尚未产生回合）")?;
+        }
+        if let Some(scene_context) = echo
+            .scene_context
+            .as_deref()
+            .map(str::trim)
+            .filter(|context| !context.is_empty())
+        {
+            writeln!(out, "\n[场景前情]\n{scene_context}")?;
+        }
     }
     if let Some(stored) = &echo.options {
         writeln!(out)?;

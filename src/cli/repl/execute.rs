@@ -158,12 +158,14 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         let snapshot = self.snapshot(session_id).await?;
         let context = snapshot.story;
         let session = &context.session;
-        let scene_title = self
+        let (scene_title, scene_context) = self
             .runtime
             .storage()
             .session_scene(&session.id)
             .await?
-            .map(|scene| scene.title);
+            .map_or((None, None), |scene| {
+                (Some(scene.title), Some(scene.context))
+            });
         let latest_turn = context.transcript.last().map(|last| {
             Box::new(LatestTurnEcho {
                 turn_sequence: last.turn.turn_sequence,
@@ -181,6 +183,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
             world_time: context.current_time.clone(),
             fork_origin: session.fork_origin.clone(),
             scene_title,
+            scene_context,
             latest_turn,
             options,
         })

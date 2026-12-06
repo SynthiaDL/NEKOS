@@ -2502,3 +2502,134 @@ context = "[外部路径场景]"
         Some("External Scene")
     );
 }
+
+#[tokio::test]
+async fn zero_turn_scene_session_displays_scene_context_until_first_turn_commits() {
+    use super::{command::SessionSceneSource, execute::Executor, terminal};
+    use nekos::components::writing::persistence::{NARRATIVE, NARRATIVE_VERSION};
+    use nekos_contracts::persistence::{CommitBatch, Document};
+
+    let dir = tempfile::tempdir().unwrap();
+    let scenes_dir = dir.path().join("scenes");
+    std::fs::create_dir_all(&scenes_dir).unwrap();
+    let scene_context = "### 时间：2026-09-04T08:00:00+09:00\n\n[周五早晨，一楼店面还没有客人。]";
+    std::fs::write(
+        scenes_dir.join("cafe.toml"),
+        format!(
+            "version = 2\nid = \"cafe\"\ntitle = \"La Soleil 的工作日早晨\"\ninitial_time = \"2026-09-04T08:00:00+09:00\"\ncontext = \"\"\"\n{scene_context}\n\"\"\"\n"
+        ),
+    )
+    .unwrap();
+
+    let runtime = offline_runtime(&dir.path().join("game.db")).await;
+    let mut executor = Executor::new(&runtime, "嘉祥", scenes_dir.clone())
+        .await
+        .unwrap();
+
+    // 1. Creating a 0-turn scene session renders scene title and scene context.
+    let created = executor
+        .execute(Command::SessionNew(Some(SessionSceneSource::Id(
+            "cafe".into(),
+        ))))
+        .await;
+    assert!(created.failure.is_none());
+    let scene_session_id = executor.current_session_id().unwrap().to_owned();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    terminal::render(&created, &mut out, &mut err).unwrap();
+    assert!(err.is_empty());
+    let created_text = String::from_utf8(out).unwrap();
+    assert!(created_text.contains("场景标题: La Soleil 的工作日早晨（新会话，尚未产生回合）"));
+    assert!(created_text.contains(&format!("\n[场景前情]\n{scene_context}\n")));
+
+    // 2. Creating a blank 0-turn session renders neither scene title nor scene context.
+    let blank = executor.execute(Command::SessionNew(None)).await;
+    assert!(blank.failure.is_none());
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    terminal::render(&blank, &mut out, &mut err).unwrap();
+    assert!(err.is_empty());
+    let blank_text = String::from_utf8(out).unwrap();
+    assert!(!blank_text.contains("场景标题:"));
+    assert!(!blank_text.contains("[场景前情]"));
+
+    // 3. Loading a 0-turn scene session renders its scene context.
+    let loaded = executor
+        .execute(Command::SessionLoad(scene_session_id.clone()))
+        .await;
+    assert!(loaded.failure.is_none());
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    terminal::render(&loaded, &mut out, &mut err).unwrap();
+    assert!(err.is_empty());
+    let loaded_text = String::from_utf8(out).unwrap();
+    assert!(loaded_text.contains("场景标题: La Soleil 的工作日早晨（新会话，尚未产生回合）"));
+    assert!(loaded_text.contains(&format!("\n[场景前情]\n{scene_context}\n")));
+
+    // 4. Resuming a 0-turn scene session via startup banner also renders scene context.
+    let mut banner_out = Vec::new();
+    let initial_echo = executor.initial_echo().await;
+    terminal::render_banner(&mut banner_out, initial_echo.as_ref()).unwrap();
+    let banner_text = String::from_utf8(banner_out).unwrap();
+    assert!(banner_text.contains("NEKOS 持久化 RP 运行时"));
+    assert!(banner_text.contains("场景标题: La Soleil 的工作日早晨（新会话，尚未产生回合）"));
+    assert!(banner_text.contains(&format!("\n[场景前情]\n{scene_context}\n")));
+
+    // 5. Once a turn is committed, resuming shows the latest turn instead of scene context.
+    let expected = runtime.storage().boundary(&scene_session_id).await.unwrap();
+    if let Some(session) = executor.foreground.take() {
+        session.close().await;
+    }
+    runtime
+        .storage()
+        .commit_batch(CommitBatch {
+            expected,
+            turn_id: "turn-1".into(),
+            request_id: "req-1".into(),
+            turn_sequence: 1,
+            user_input: "嘉祥：早安。".into(),
+            end_time: "2026-09-04T08:05:00+09:00".into(),
+            usage: vec![],
+            attempt_id: "attempt-1".into(),
+            documents: vec![
+                Document::encode(
+                    NARRATIVE,
+                    NARRATIVE_VERSION,
+                    &serde_json::json!({
+                        "elapsed_minutes": 5,
+                        "narrative": "巧克力：早安，主人！",
+                    }),
+                )
+                .unwrap(),
+            ],
+        })
+        .await
+        .unwrap();
+
+    let mut resumed_executor = Executor::new(&runtime, "嘉祥", scenes_dir)
+        .await
+        .unwrap();
+    let reloaded = resumed_executor
+        .execute(Command::SessionLoad(scene_session_id))
+        .await;
+    assert!(reloaded.failure.is_none());
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    terminal::render(&reloaded, &mut out, &mut err).unwrap();
+    assert!(err.is_empty());
+    let reloaded_text = String::from_utf8(out).unwrap();
+    assert!(reloaded_text.contains("巧克力：早安，主人！"));
+    assert!(!reloaded_text.contains("场景标题:"));
+    assert!(!reloaded_text.contains("[场景前情]"));
+
+    // 6. Forking back to turn 0 displays the scene context again.
+    let forked_zero = resumed_executor
+        .execute(Command::Fork {
+            turn: Some("0".into()),
+            before: None,
+        })
+        .await;
+    assert!(forked_zero.failure.is_none());
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    terminal::render(&forked_zero, &mut out, &mut err).unwrap();
+    assert!(err.is_empty());
+    let forked_text = String::from_utf8(out).unwrap();
+    assert!(forked_text.contains("场景标题: La Soleil 的工作日早晨（新会话，尚未产生回合）"));
+    assert!(forked_text.contains(&format!("\n[场景前情]\n{scene_context}\n")));
+}
