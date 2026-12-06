@@ -1772,7 +1772,6 @@ mod tests {
         let environment = super::super::environment::CliEnvironment {
             profile_dir: directory.path().join("profile"),
             work_dir: directory.path().join("work"),
-            execution_path: vec![directory.path().to_path_buf()],
             allowed_exceptions: vec![],
         }
         .prepare(binary.to_str().unwrap(), "codex-app-server")
@@ -1797,7 +1796,6 @@ mod tests {
         let environment = super::super::environment::CliEnvironment {
             profile_dir: directory.path().join("profile"),
             work_dir: directory.path().join("work"),
-            execution_path: vec![directory.path().to_path_buf()],
             allowed_exceptions: vec![],
         }
         .prepare(binary.to_str().unwrap(), "codex-app-server")

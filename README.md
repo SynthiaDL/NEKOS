@@ -6,7 +6,7 @@
 
 ## 我想开始游玩（用户文档）
 
-无需了解大模型原理或 Rust 开发，按顺序阅读即可上手（预编译发布包解压后通过 `./run.sh` 启动，源码运行方式见快速开始）：
+无需了解大模型原理或 Rust 开发，按顺序阅读即可上手。解压发布包后，Windows 在 PowerShell 中运行 `.\run.cmd`，Linux 运行 `./run.sh`。
 
 - **[快速开始（5 分钟跑通）](docs/user/quickstart.md)**：配置受支持的本地 AI 命令行工具（Antigravity / Codex / Claude Code），开启第一段日常
 - **[日常游玩手册](docs/user/playing.md)**：写台词与动作、`:options` 灵感建议、`:fork` 时光分叉与 `:export` 导出
@@ -39,12 +39,18 @@ cargo clippy --workspace --all-targets
 
 ---
 
-## 打包与分发（Linux GNU）
+## 打包与分发
 
-仅支持 `x86_64-unknown-linux-gnu`。以下命令会构建并打包发布归档（包含 release 二进制、完整配置、`prompts/`、`la-soleil-*` 场景与离线用户文档 `docs/user/`，产物输出至 `dist/`）：
+在对应平台构建 x86-64 发布包。产物位于 `dist/`，含主程序、数据库迁移工具、配置、提示词、内置日常场景与离线用户文档。
 
 ```sh
 bash scripts/package-linux-gnu.sh
 ```
 
-发布构建只编译 `nekos` 和 `nekos-storage-migrate` 两个可执行文件。Windows 和 Linux CI 工作流均运行完整 workspace 测试。
+Windows（MSVC、Python 3.11 或更高版本）：
+
+```powershell
+python scripts/package-windows.py
+```
+
+手动运行 GitHub Actions 的 **Test and Package Windows** 工作流，或推送 `v*` 标签，工作区测试通过后即可在该次运行的 Artifacts 中下载 Windows x64 分发包。

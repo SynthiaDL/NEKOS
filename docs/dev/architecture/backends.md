@@ -21,7 +21,7 @@ Antigravity 的各模型绑定共享一个由单一任务管理的 ACP 进程池
 
 所有 CLI 后端子进程由 `inference` 统一构造，核心隔离契约：
 
-- **环境清空与目录隔离**：启动前清空继承环境，仅注入受管的专属 `HOME`、`XDG`、`TMPDIR`、显式 `PATH` 与平台最小 OS 白名单，不读取用户个人配置、项目 `AGENTS.md`/`CLAUDE.md` 或外部代理环境变量；工作目录须位于 Git/VCS 仓库外且祖先不含对应后端会无界扫描或隐式加载的配置标记（如 `antigravity` 的 `.codeium.y*ml` 与非 Git VCS 根、`claude-code` 的 `.claude/skills`；常规 `$HOME` 根目录下的个人 `.claude`/`.codex`/`.gemini` 不会阻塞非 VCS 子目录），祖先检查在启动解析与新建子进程时执行（不在已运行常驻进程的每次 RPC 热路径重扫外部目录）；`work_dir` 与同后端 `profile_dir` 互不重叠，跨后端 `profile_dir` 亦互不重叠，禁止符号链接/重解析点逃逸。
+- **环境清空与目录隔离**：启动前清空继承环境，仅注入受管的专属 `HOME`、`XDG`、`TMPDIR`、由 NEKOS 启动时 PATH 中的绝对目录按原顺序组成的 `PATH`（后端入口与辅助程序共用，至少需要一个绝对目录）与平台最小 OS 白名单，不读取用户个人配置、项目 `AGENTS.md`/`CLAUDE.md` 或外部代理环境变量；工作目录须位于 Git/VCS 仓库外且祖先不含对应后端会无界扫描或隐式加载的配置标记（如 `antigravity` 的 `.codeium.y*ml` 与非 Git VCS 根、`claude-code` 的 `.claude/skills`；常规 `$HOME` 根目录下的个人 `.claude`/`.codex`/`.gemini` 不会阻塞非 VCS 子目录），祖先检查在启动解析与新建子进程时执行（不在已运行常驻进程的每次 RPC 热路径重扫外部目录）；`work_dir` 与同后端 `profile_dir` 互不重叠，跨后端 `profile_dir` 亦互不重叠，禁止符号链接/重解析点逃逸。
 - **进程树隔离**：Unix 使用独立进程组（`process_group(0)`）；Windows 通过独立 crate [nekos-windows-isolation](../../../windows-isolation) 封装 Win32 Job Object（`KILL_ON_JOB_CLOSE` + `TerminateJobObject`、`CREATE_NEW_PROCESS_GROUP`、非交互加 `CREATE_NO_WINDOW`）与受保护 NTFS DACL，防止 `Ctrl+C` 误杀共享常驻进程或遗留孤儿进程树（核心 crate 维持 `unsafe_code = "forbid"`；Windows 真实 CLI 隔离待实测）。
 - **协议严格失败**：意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 均直接失败，不静默降级或替换模型。
 

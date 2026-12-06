@@ -18,7 +18,7 @@ impl RuntimeFixture {
     }
 
     /// Preserve malformed-source errors before replacing host-dependent directories
-    /// and provider CLI search paths so offline tests never depend on host CLIs.
+    /// and provider CLI binaries so offline tests never depend on host CLIs.
     pub fn parse(&self, source: &str) -> nekos::config::Result<RuntimeConfigFile> {
         RuntimeConfigFile::parse(source)?;
         let mut file: toml::Value = toml::from_str(source)?;
@@ -38,12 +38,7 @@ impl RuntimeFixture {
                         .unwrap()
                         .into();
                 }
-                let has_nonempty_execution_path = environment
-                    .get("execution_path")
-                    .and_then(toml::Value::as_array)
-                    .is_some_and(|entries| !entries.is_empty());
-                if has_nonempty_execution_path
-                    && let Some(bin) = bin_name
+                if let Some(bin) = bin_name
                     && !bin.trim().is_empty()
                     && !Path::new(&bin).is_absolute()
                     && !bin.contains('/')
@@ -75,8 +70,7 @@ impl RuntimeFixture {
                             std::fs::write(&target, "@echo off\r\nexit /b 0\r\n").unwrap();
                         }
                     }
-                    environment["execution_path"] =
-                        toml::Value::Array(vec![fake_bin_dir.to_str().unwrap().into()]);
+                    backend["bin"] = fake_bin_dir.join(bin).to_str().unwrap().into();
                 }
             }
         }

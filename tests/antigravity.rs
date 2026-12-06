@@ -478,7 +478,9 @@ async fn configuration_is_explicit() {
 #[tokio::test]
 async fn init_timeout_fails_fast_before_turn_timeout() {
     let mut control = ControlSpec::default();
-    control.init.delay_ms = Some(600);
+    // The fake emits init between the two deadlines. Using the turn deadline
+    // for initialization would allow the request to proceed.
+    control.init.delay_ms = Some(2_000);
     let fake_cli = FakeCliFixture::new(FakeBackend::Antigravity, &control);
     let cli_env = crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
     let (_database_dir, storage, session) = fixture().await;
@@ -495,7 +497,6 @@ async fn init_timeout_fails_fast_before_turn_timeout() {
     .unwrap();
     let client = nekos_inference::InferenceClient::new(Arc::new(backend), storage);
     let logical = context(&session, "attempt-init-timeout", "test:init");
-    let started = std::time::Instant::now();
     let err = client
         .complete(StructuredRequest {
             logical_context: Some(logical),
@@ -513,12 +514,8 @@ async fn init_timeout_fails_fast_before_turn_timeout() {
         .await
         .unwrap_err();
     assert!(
-        err.to_string().contains("Antigravity ACP initialize exceeded"),
-        "expected init timeout error, got: {err}"
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "init timeout should fail well before turn timeout"
+        matches!(&err, nekos_inference::Error::RequestTimeout(stage) if stage.starts_with("Antigravity ACP initialize exceeded ")),
+        "expected the initialization deadline to expire, got: {err}"
     );
     client.runtime().backend().shutdown().await.unwrap();
 }

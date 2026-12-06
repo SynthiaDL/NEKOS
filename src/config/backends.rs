@@ -115,6 +115,16 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for BackendFile<T> {
     ) -> std::result::Result<Self, D::Error> {
         use serde::de::Error as _;
         let mut fields = toml::Table::deserialize(deserializer)?;
+        if fields
+            .get("environment")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|env| env.contains_key("execution_path"))
+        {
+            return Err(D::Error::custom(format!(
+                "remove environment.execution_path, add backend binaries to NEKOS startup PATH, and set runtime version to {}",
+                super::RUNTIME_CONFIG_VERSION
+            )));
+        }
         match fields.remove("enabled") {
             Some(toml::Value::Boolean(false)) if fields.is_empty() => Ok(Self(None)),
             Some(toml::Value::Boolean(false)) => Err(D::Error::custom(

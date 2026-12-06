@@ -127,7 +127,7 @@ for scene in "${la_soleil_scenes[@]}"; do
 done
 
 if grep -q '/home/dev/' "$STAGE_DIR/runtime.toml"; then
-    echo "notice: runtime.toml contains /home/dev/ in execution_path; target hosts with a different user/path should update runtime.toml as documented in README.md"
+    echo "notice: runtime.toml contains /home/dev/ in work_dir; target hosts with a different user/path should update runtime.toml as documented in README.md"
 fi
 
 echo "==> Verifying package cleanliness and prompt references..."
@@ -169,10 +169,10 @@ EOF
 done
 SMOKE_CFG="$SMOKE_DIR/$PKG_NAME/smoke-runtime.toml"
 sed -E \
-    -e "s|execution_path = \[[^]]*\]|execution_path = [\"${SMOKE_BIN}\", \"/usr/bin\", \"/bin\"]|g" \
     -e "s|work_dir = \"[^\"]+/([^\"/]+)\"|work_dir = \"${SMOKE_DIR}/work-\\1\"|g" \
     "$SMOKE_DIR/$PKG_NAME/runtime.toml" >"$SMOKE_CFG"
 (
+    export PATH="$SMOKE_BIN:$PATH"
     cd "$SMOKE_DIR/$PKG_NAME"
     ./run.sh --help >/dev/null
     inspect_agy="$(./bin/nekos --config "$SMOKE_CFG" backend inspect antigravity)"

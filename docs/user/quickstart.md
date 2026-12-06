@@ -8,8 +8,11 @@ NEKOS 是一个在命令行运行的**多角色日常群像互动程序**，默�
 
 ## 第一步：获取 NEKOS
 
-- **方式 1（推荐，Linux 预编译发布包）**：解压发布包后进入目录，下文命令均使用 `./run.sh` 启动。
-- **方式 2（从源码运行，Linux / Windows）**：安装 Rust 工具链后，在仓库根目录使用 `cargo run -- --config runtime.toml` 启动（下文中 `./run.sh ...` 均可等价替换为 `cargo run -- --config runtime.toml ...`；注：Windows 下 CLI 后端的真实环境隔离尚待实测验收）。
+- **Windows x64 预编译包**：将 ZIP 完整解压到自己可写、位于 Git 仓库之外的目录，在含有 `run.cmd` 的目录打开 PowerShell。下文的 `./run.sh` 在 Windows 上写作 `.\run.cmd`。包内的配置、登录状态和存档会随目录保留。
+- **Linux x64 预编译包**：解压发布包后进入目录，使用 `./run.sh` 启动。
+- **从源码运行（Linux / Windows）**：安装 Rust 工具链后，在仓库根目录使用 `cargo run -- --config runtime.toml` 启动（下文中 `./run.sh ...` 均可等价替换为 `cargo run -- --config runtime.toml ...`；注：Windows 下 CLI 后端的真实环境隔离尚待实测验收）。
+
+如果 Windows 启动时提示缺少 `VCRUNTIME140.dll`，请安装 [Microsoft Visual C++ x64 运行库](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。
 
 ---
 
@@ -19,14 +22,21 @@ NEKOS 本身不包含云端模型，需要通过受管隔离环境调用你本�
 
 > **建议直接沿用默认配置**：NEKOS 的提示词、各剧情模块与模型分工是围绕默认配置（[runtime.toml](../../runtime.toml) 中默认的 `antigravity` + `codex_app_server` 双后端与模型搭配）整体磨合出来的，**开箱默认即为当前最佳体验**。只要条件允许，直接按默认配置准备工具即可，无需改动模型分配；更换模型或收束为单后端虽受支持，但角色口吻、日常幽默感与连贯稳定性都可能明显变化。
 
-1. **安装默认所需的两个 CLI 工具**：`antigravity`（`agy`）与 `codex_app_server`（`codex`），并检查 [runtime.toml](../../runtime.toml) 中两者的 `execution_path`：
-   - 默认配置包含 `/home/dev/.local/bin`；如果你的用户名不是 `dev` 或工具安装在其他目录（可用 `which agy` / `which codex` 查看），只需把 `execution_path` 改成实际目录，其余模型与参数保持默认即可。
+1. 安装 Antigravity CLI 和 Codex CLI，在启动 NEKOS 的终端运行 `agy --version` 和 `codex --version`，确认两者在该终端的 `PATH` 中。
 2. **在 NEKOS 的独立隔离环境中完成一次登录**（不会覆盖你个人平时的命令行配置）：
 
 ```sh
 ./run.sh backend inspect antigravity
 ./run.sh backend auth antigravity login
 ./run.sh backend auth codex-app-server login
+```
+
+Windows PowerShell 可直接运行：
+
+```powershell
+.\run.cmd backend inspect antigravity
+.\run.cmd backend auth antigravity login
+.\run.cmd backend auth codex-app-server login
 ```
 
 > - 认证状态变更后如果 NEKOS 正在运行，请重启一次使其生效。

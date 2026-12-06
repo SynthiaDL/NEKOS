@@ -289,10 +289,9 @@ mod tests {
         let prepared = super::super::environment::CliEnvironment {
             profile_dir: root.path().join("profile"),
             work_dir: root.path().join("work"),
-            execution_path: vec![bin_dir.clone(), "/bin".into(), "/usr/bin".into()],
             allowed_exceptions: vec![],
         }
-        .prepare("agy-stub", "antigravity")
+        .prepare(cli.to_str().unwrap(), "antigravity")
         .unwrap();
 
         let cache = &prepared.version;

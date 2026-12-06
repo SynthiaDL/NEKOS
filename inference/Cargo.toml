@@ -24,7 +24,7 @@ uuid = { version = "1", features = ["v7", "serde"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", features = ["process", "signal"] }
+nix = { version = "0.30", features = ["fs", "process", "signal"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

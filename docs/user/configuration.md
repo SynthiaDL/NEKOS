@@ -28,7 +28,7 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 
 **几个容易踩坑的配置规则**：
 - **禁用后端**：必须只写一行 `enabled = false`，**不能**保留注释以外的其他字段。
-- **独立目录与隔离约束**：每个启用的后端都需显式配置 `profile_dir`、`work_dir` 与 `execution_path`。其中 `work_dir` **必须在 Git/VCS 仓库外且祖先不含对应后端会读取的特殊配置标记**，且与同后端 `profile_dir` 互不重叠；不同后端的 `profile_dir` 亦不可重叠（推荐放在用户独占目录如 `~/.local/state/nekos/work/<后端>` 而非 `/tmp`）。各后端暂不支持单独配置代理与自定义 CA。
+- **独立目录与隔离约束**：每个启用的后端都需显式配置 `profile_dir` 与 `work_dir`。其中 `work_dir` **必须在 Git/VCS 仓库外且祖先不含对应后端会读取的特殊配置标记**，且与同后端 `profile_dir` 互不重叠；不同后端的 `profile_dir` 亦不可重叠（推荐放在用户独占目录如 `~/.local/state/nekos/work/<后端>` 而非 `/tmp`）。各后端暂不支持单独配置代理与自定义 CA。
 - **`allowed_exceptions`**：默认推荐 `[]`。只有当你所用的 CLI 强制依赖系统密钥环（`shared-keyring`）或机器/组织级策略目录（`managed-settings`）时，才显式列入对应名称；启用 `shared-keyring` 后 `backend auth logout` 会被安全拒绝。
 - **模型上下文窗口与告警/拦截线**：每个启用的后端都必须在 [runtime.toml](../../runtime.toml) 中显式填写告警比例、错误拦截比例以及所有启用槽位所用模型的上下文窗口大小（程序不会内置猜测值）。单步输入接近告警线时会在回合结束后提醒并继续运行；达到错误线或被模型拒绝时会立即中止本轮而不提交半成品，便于及时调低历史压缩上限（`compaction_limit`）或调整历史策略。后端未返回单步用量时，调试视图保留最近一次有效观测。
 

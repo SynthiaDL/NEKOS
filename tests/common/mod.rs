@@ -360,7 +360,6 @@ impl CliEnvironmentFixture {
         let prepared = CliEnvironment {
             profile_dir: root.path().join("profile"),
             work_dir: root.path().join("work"),
-            execution_path: vec!["/usr/bin".into(), "/bin".into()],
             allowed_exceptions: vec![],
         }
         .prepare(binary.as_ref(), backend)

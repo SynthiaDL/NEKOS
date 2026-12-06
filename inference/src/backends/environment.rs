@@ -10,7 +10,6 @@ use tokio::process::Command;
 pub struct CliEnvironment {
     pub profile_dir: PathBuf,
     pub work_dir: PathBuf,
-    pub execution_path: Vec<PathBuf>,
     pub allowed_exceptions: Vec<IsolationException>,
 }
 
@@ -27,10 +26,7 @@ impl CliEnvironment {
         if !matches!(backend, "claude-code" | "codex-app-server" | "antigravity") {
             return Err(Error::InvalidConfiguration("unknown CLI backend".into()));
         }
-        for path in std::iter::once(&mut self.profile_dir)
-            .chain(std::iter::once(&mut self.work_dir))
-            .chain(self.execution_path.iter_mut())
-        {
+        for path in [&mut self.profile_dir, &mut self.work_dir] {
             if path.as_os_str().is_empty() {
                 return Err(Error::InvalidConfiguration(
                     "CLI isolation path must not be empty".into(),
@@ -53,11 +49,6 @@ impl CliEnvironment {
                     "CLI isolation paths must not contain ..".into(),
                 ));
             }
-        }
-        if self.execution_path.is_empty() {
-            return Err(Error::InvalidConfiguration(
-                "CLI execution_path must be explicit and nonempty".into(),
-            ));
         }
         if paths_overlap(&self.profile_dir, &self.work_dir)? {
             return Err(Error::InvalidConfiguration(
@@ -121,7 +112,8 @@ impl CliEnvironment {
         }
         let mut checked = self.clone();
         checked.resolve(Path::new("."), backend)?;
-        let binary = resolve_binary(binary, &checked.execution_path)?;
+        let path = backend_path(&std::env::var_os("PATH").unwrap_or_default())?;
+        let binary = resolve_binary(binary, &path)?;
         let binary = std::path::absolute(binary)?;
         if !binary.is_file() {
             return Err(Error::InvalidConfiguration(
@@ -152,14 +144,16 @@ impl CliEnvironment {
         let rev = binary_revision(&binary)?;
         let backend_name = backend.into();
         let identity = crate::types::configuration_fingerprint(&serde_json::json!({
-            "policy": "cli-environment-v4",
+            "policy": "cli-environment-v5",
             "profile": &state.identity,
             "settings": &checked,
-            "binary": &binary,
+            "path": path.as_encoded_bytes(),
+            "binary": binary.as_os_str().as_encoded_bytes(),
             "backend": &backend_name,
         }));
         Ok(PreparedEnvironment {
             settings: checked,
+            path,
             version: Arc::new(super::version::VersionProbeCache::new(rev)),
             binary,
             backend: backend_name,
@@ -173,6 +167,7 @@ impl CliEnvironment {
 #[derive(Clone, Debug)]
 pub struct PreparedEnvironment {
     settings: CliEnvironment,
+    path: std::ffi::OsString,
     binary: PathBuf,
     pub(super) version: Arc<super::version::VersionProbeCache>,
     backend: String,
@@ -292,7 +287,20 @@ fn authentication_lock(directory: &Path, exclusive: bool) -> Result<std::fs::Fil
     Ok(lock)
 }
 
-fn resolve_binary(binary: &str, execution_path: &[PathBuf]) -> Result<PathBuf> {
+fn backend_path(path: &std::ffi::OsStr) -> Result<std::ffi::OsString> {
+    let directories: Vec<_> = std::env::split_paths(path)
+        .filter(|p| p.is_absolute())
+        .collect();
+    if directories.is_empty() {
+        return Err(Error::InvalidConfiguration(
+            "NEKOS startup PATH contains no absolute directories".into(),
+        ));
+    }
+    std::env::join_paths(directories)
+        .map_err(|e| Error::InvalidConfiguration(format!("invalid startup PATH: {e}")))
+}
+
+fn resolve_binary(binary: &str, path: &std::ffi::OsStr) -> Result<PathBuf> {
     let candidate = Path::new(binary);
     if candidate.is_absolute() {
         #[cfg(windows)]
@@ -309,34 +317,39 @@ fn resolve_binary(binary: &str, execution_path: &[PathBuf]) -> Result<PathBuf> {
         }
         return Ok(candidate.to_path_buf());
     }
+    if candidate.file_name() != Some(candidate.as_os_str()) {
+        return Err(Error::InvalidConfiguration(format!(
+            "CLI binary {binary:?} must be a file name or absolute path"
+        )));
+    }
     #[cfg(unix)]
     {
-        execution_path
-            .iter()
+        std::env::split_paths(path)
             .map(|p| p.join(binary))
-            .find(|p| p.is_file())
+            .find(|p| {
+                p.is_file()
+                    && nix::unistd::access(p.as_path(), nix::unistd::AccessFlags::X_OK).is_ok()
+            })
             .ok_or_else(|| {
                 Error::InvalidConfiguration(format!(
-                    "CLI binary {binary:?} not found in explicit execution_path"
+                    "CLI binary {binary:?} not found in NEKOS startup PATH"
                 ))
             })
     }
     #[cfg(windows)]
     {
         if candidate.extension().is_some() {
-            execution_path
-                .iter()
+            std::env::split_paths(path)
                 .map(|p| p.join(binary))
                 .find(|p| p.is_file())
                 .ok_or_else(|| {
                     Error::InvalidConfiguration(format!(
-                        "CLI binary {binary:?} not found in explicit execution_path"
+                        "CLI binary {binary:?} not found in NEKOS startup PATH"
                     ))
                 })
         } else {
             // Skip extensionless POSIX sh shims (e.g. npm's `claude` alongside `claude.cmd`).
-            execution_path
-                .iter()
+            std::env::split_paths(path)
                 .find_map(|dir| {
                     ["exe", "com", "cmd", "bat"]
                         .into_iter()
@@ -345,7 +358,7 @@ fn resolve_binary(binary: &str, execution_path: &[PathBuf]) -> Result<PathBuf> {
                 })
                 .ok_or_else(|| {
                     Error::InvalidConfiguration(format!(
-                        "CLI binary {binary:?} not found in explicit execution_path"
+                        "CLI binary {binary:?} not found in NEKOS startup PATH"
                     ))
                 })
         }
@@ -799,11 +812,7 @@ impl PreparedEnvironment {
             .env("XDG_DATA_HOME", root.join("data"))
             .env("XDG_STATE_HOME", root.join("state"))
             .env("TMPDIR", root.join("tmp"))
-            .env(
-                "PATH",
-                std::env::join_paths(&self.settings.execution_path)
-                    .map_err(|_| Error::InvalidConfiguration("invalid execution_path".into()))?,
-            )
+            .env("PATH", &self.path)
             .kill_on_drop(true);
         #[cfg(windows)]
         {
@@ -1122,8 +1131,34 @@ mod tests {
         CliEnvironment {
             profile_dir: root.join("profile"),
             work_dir: root.join("work"),
-            execution_path: vec![root.join("bin")],
             allowed_exceptions: vec![],
+        }
+    }
+
+    #[test]
+    fn startup_path_filters_relative_entries_and_preserves_program_precedence() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let filename = format!("nekos-test-cli{}", std::env::consts::EXE_SUFFIX);
+        for directory in [first.path(), second.path()] {
+            let dest = directory.join(&filename);
+            std::fs::write(&dest, "stub").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        for (a, b) in [(first.path(), second.path()), (second.path(), first.path())] {
+            let raw = std::env::join_paths([Path::new(""), a, Path::new("relative"), b]).unwrap();
+            let path = backend_path(&raw).unwrap();
+            assert_eq!(std::env::split_paths(&path).collect::<Vec<_>>(), [a, b]);
+            assert_eq!(
+                resolve_binary("nekos-test-cli", &path).unwrap(),
+                a.join(&filename)
+            );
+            let error = resolve_binary("missing-cli", &path).unwrap_err();
+            assert!(error.to_string().contains("NEKOS startup PATH"));
         }
     }
 
@@ -1331,7 +1366,7 @@ mod tests {
         )
         .unwrap();
         let prepared = settings(root.path())
-            .prepare("claude", "claude-code")
+            .prepare(bin_dir.join("claude").to_str().unwrap(), "claude-code")
             .unwrap();
         assert_eq!(
             prepared.binary.file_name().unwrap(),
@@ -1381,12 +1416,12 @@ mod tests {
         std::fs::create_dir_all(&bin_dir).unwrap();
         let shim = bin_dir.join("claude");
         std::fs::write(&shim, "#!/bin/sh\necho posix\n").unwrap();
-        let err = resolve_binary(shim.to_str().unwrap(), &[bin_dir.clone()]).unwrap_err();
+        let err = resolve_binary(shim.to_str().unwrap(), bin_dir.as_os_str()).unwrap_err();
         assert!(err.to_string().contains("Windows executable"), "{err}");
 
         let cmd = bin_dir.join("claude.cmd");
         std::fs::write(&cmd, "@echo off\r\n").unwrap();
-        let resolved = resolve_binary(shim.to_str().unwrap(), &[bin_dir]).unwrap();
+        let resolved = resolve_binary(shim.to_str().unwrap(), bin_dir.as_os_str()).unwrap();
         assert_eq!(resolved, cmd);
     }
 
@@ -1403,7 +1438,7 @@ mod tests {
         )
         .unwrap();
         let prepared = settings(root.path())
-            .prepare("spawn-tree", "claude-code")
+            .prepare(launcher.to_str().unwrap(), "claude-code")
             .unwrap();
         let mut child = prepared
             .spawn(|command| {

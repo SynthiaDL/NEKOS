@@ -88,10 +88,6 @@ fn command(binary: &str, temp: &Path) -> Command {
                             "work_dir".into(),
                             temp.join(format!("work-{name}")).to_str().unwrap().into(),
                         ),
-                        (
-                            "execution_path".into(),
-                            toml::Value::Array(vec!["/usr/bin".into(), "/bin".into()]),
-                        ),
                         ("allowed_exceptions".into(), toml::Value::Array(vec![])),
                     ])),
                 );

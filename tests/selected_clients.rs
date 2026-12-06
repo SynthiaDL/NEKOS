@@ -22,7 +22,7 @@ turn_timeout_seconds = 180
 context_warn_ratio = 0.80
 context_error_ratio = 0.90
 model_context_windows = { "sonnet" = 200000 }
-environment = { profile_dir = ".nekos/backends/claude-code/profile", work_dir = ".nekos/backends/claude-code/work", execution_path = ["/usr/bin"], allowed_exceptions = [] }
+environment = { profile_dir = ".nekos/backends/claude-code/profile", work_dir = ".nekos/backends/claude-code/work", allowed_exceptions = [] }
 "#,
     )
     .unwrap();

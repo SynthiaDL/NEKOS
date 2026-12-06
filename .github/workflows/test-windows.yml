@@ -1,4 +1,4 @@
-name: Test Windows
+name: Test and Package Windows
 
 on:
   workflow_dispatch:
@@ -6,6 +6,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
 
 jobs:
   test-windows:
@@ -29,3 +31,22 @@ jobs:
 
       - name: Run workspace tests
         run: cargo test --workspace
+
+      - name: Install packaging Python
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and test the Windows x64 ZIP
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        run: python scripts/package-windows.py
+
+      - name: Upload Windows x64 distribution
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: nekos-x86_64-pc-windows-msvc
+          path: dist/nekos-*-x86_64-pc-windows-msvc.zip
+          if-no-files-found: error
+          compression-level: 0
