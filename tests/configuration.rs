@@ -428,7 +428,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 
     assert!(
         runtime_fixture
-            .parse(&source.replacen("version = 18", "version = 17", 1))
+            .parse(&source.replacen("version = 19", "version = 18", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"))
             .is_err()
@@ -1612,7 +1612,6 @@ fn backend_settings_reject_blank_binaries_and_zero_timeouts() {
     }
 
     for (backend, field) in [
-        ("antigravity", "max_acp_processes"),
         ("antigravity", "idle_evict_seconds"),
         ("antigravity", "init_timeout_seconds"),
         ("antigravity", "turn_timeout_seconds"),
@@ -1740,7 +1739,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 18", "version = 17", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 19", "version = 18", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
@@ -1877,7 +1876,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .contains_key(&PlanningTask::EnvironmentDesign)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 18", "version = 17", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 19", "version = 18", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)

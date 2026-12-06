@@ -78,7 +78,6 @@ pub struct ClaudeCodeConfig {
 pub struct AntigravityConfig {
     pub environment: nekos_inference::backends::environment::CliEnvironment,
     pub bin: String,
-    pub max_acp_processes: usize,
     pub idle_evict_seconds: u64,
     pub init_timeout_seconds: u64,
     pub turn_timeout_seconds: u64,
@@ -247,12 +246,6 @@ impl LlmBackendsFile {
         }
         if let Some(config) = &self.antigravity.0 {
             check_non_blank("llm_backends.antigravity.bin", &config.bin)?;
-            if config.max_acp_processes == 0 {
-                return Err(Error::InvalidConfiguration(
-                    "max_acp_processes must be at least 1".into(),
-                )
-                .at_field("llm_backends.antigravity.max_acp_processes"));
-            }
             check_positive_seconds(
                 "llm_backends.antigravity.idle_evict_seconds",
                 config.idle_evict_seconds,

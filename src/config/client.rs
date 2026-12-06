@@ -167,7 +167,6 @@ impl PreparedBackends {
                     None => self.antigravity_pool.insert(AntigravityTransport::new_pool(
                         backend.environment.prepare(&backend.bin, "antigravity")?,
                         nekos_inference::backends::antigravity::AntigravityPoolConfig {
-                            max_acp_processes: backend.max_acp_processes,
                             idle_evict: std::time::Duration::from_secs(backend.idle_evict_seconds),
                             init_timeout: std::time::Duration::from_secs(
                                 backend.init_timeout_seconds,

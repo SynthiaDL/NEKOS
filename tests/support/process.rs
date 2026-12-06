@@ -91,11 +91,20 @@ pub async fn wait_for_path(path: &Path) {
     .unwrap_or_else(|_| panic!("peer did not publish {}", path.display()));
 }
 
-#[cfg(unix)]
-pub async fn wait_for_exit(pid: i32) {
-    use nix::{errno::Errno, sys::signal::kill, unistd::Pid};
+pub async fn wait_for_exit(pid: u32) {
+    #[cfg(unix)]
+    let is_alive = || {
+        use nix::{errno::Errno, sys::signal::kill, unistd::Pid};
+        match kill(Pid::from_raw(i32::try_from(pid).unwrap()), None) {
+            Ok(()) => true,
+            Err(Errno::ESRCH) => false,
+            Err(error) => panic!("failed to check peer {pid}: {error}"),
+        }
+    };
+    #[cfg(windows)]
+    let is_alive = || nekos_windows_isolation::is_process_alive(pid).unwrap();
     tokio::time::timeout(DEADLINE, async {
-        while kill(Pid::from_raw(pid), None) != Err(Errno::ESRCH) {
+        while is_alive() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
