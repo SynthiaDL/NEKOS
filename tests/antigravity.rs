@@ -106,6 +106,79 @@ fn boolean_request(ctx: &LogicalContext) -> StructuredRequest {
 }
 
 #[tokio::test]
+async fn partial_cleanup_retries_individual_ids_and_finishes_after_shutdown() {
+    let (dir, storage, session) = fixture().await;
+    let store = dir.path().join("conversations");
+    std::fs::create_dir(&store).unwrap();
+    let log = dir.path().join("cleanup.jsonl");
+    let control = ControlSpec {
+        cleanup_store: Some(store.clone()),
+        init: nekos_test_fakes::InitControl {
+            lifecycle_log_file: Some(log.clone()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (client, _env, _fake) = client(&storage, "writer", &control);
+    let backend = client.runtime().backend();
+    for name in ["deleted", "locked", "locked.locked"] {
+        std::fs::write(store.join(name), []).unwrap();
+    }
+    let mut ctx = context(&session, "attempt", "cleanup");
+    ctx.input = "start ACP worker".into();
+    client.complete(boolean_request(&ctx)).await.unwrap();
+    backend.wait_for_cleanup().await.unwrap();
+    backend.close("deleted").await.unwrap();
+    backend.close("locked").await.unwrap();
+    backend.wait_for_cleanup().await.unwrap();
+    assert!(!store.join("deleted").exists());
+    assert!(store.join("locked").exists());
+    assert!(
+        lifecycle_entries(&log)
+            .iter()
+            .any(|row| row["ids"] == json!(["deleted", "locked"]))
+    );
+
+    // Read only complete log records while the fake is still appending.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let records = std::fs::read_to_string(&log).unwrap();
+            let attempts = records
+                .split_inclusive('\n')
+                .filter(|line| line.ends_with('\n'))
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .filter(|row| row["ids"] == json!(["locked"]))
+                .count();
+            if attempts == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    backend.wait_for_cleanup().await.unwrap();
+    assert!(store.join("locked").exists());
+    backend.shutdown().await.unwrap();
+    assert!(!store.join("locked").exists());
+    let calls = lifecycle_entries(&log);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|row| row["ids"] == json!(["deleted"]))
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|row| row["ids"] == json!(["locked"]))
+            .count(),
+        3
+    );
+}
+
+#[tokio::test]
 async fn strict_empty_prefix_starts_fresh_and_only_bills_business_prompts() {
     let (dir, storage, session) = fixture().await;
     let capture = dir.path().join("calls");

@@ -662,6 +662,106 @@ async fn codex_strict_snapshot_uses_ephemeral_fork_without_mutating_base_thread(
 }
 
 #[tokio::test]
+async fn antigravity_long_options_history_survives_restart_and_large_increment() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("calls");
+    let control = ControlSpec {
+        evidence_dir: Some(capture.clone()),
+        ..Default::default()
+    };
+    let (backend, _fixture, environment) = backend_with_control("agy", &control);
+    let storage = Storage::open(dir.path().join("db")).await.unwrap();
+    let rt = Runtime::new(backend, storage.clone());
+    let mut ctx = context("options_generation");
+    ctx.authority.as_mut().unwrap().attempt_id = None;
+    let old = "已提交的早期场景。".repeat(7000);
+    ctx.history = vec![
+        HistoryEntry::new("old", vec![ModelContent::user_text(&old)]),
+        HistoryEntry::new("latest", vec![ModelContent::user_text("bubble shop")]),
+    ];
+    ctx.input = "current request".into();
+    rt.execute(request(), &ctx).await.unwrap();
+    rt.backend().shutdown().await.unwrap();
+    let rt = Runtime::new(backend_in_environment("agy", &environment), storage);
+    ctx.input = "second request".into();
+    rt.execute(request(), &ctx).await.unwrap();
+    ctx.history.push(HistoryEntry::new(
+        "large",
+        vec![ModelContent::user_text("x".repeat(140_000))],
+    ));
+    ctx.history.push(HistoryEntry::new(
+        "new",
+        vec![ModelContent::user_text("new destination")],
+    ));
+    rt.execute(request(), &ctx).await.unwrap();
+    ctx.input = "y".repeat(140_000).into();
+    assert!(
+        rt.execute(request(), &ctx)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("safe inline limit")
+    );
+    rt.backend().shutdown().await.unwrap();
+
+    let mut files: Vec<_> = std::fs::read_dir(capture)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .collect();
+    files.sort();
+    let calls: Vec<serde_json::Value> = files
+        .iter()
+        .map(|f| serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap())
+        .collect();
+    assert_eq!(calls.len(), 3);
+    for call in &calls {
+        assert!(call["agent"].as_str().unwrap().contains(&old));
+        assert!(call["input"].as_str().unwrap().len() < 1000);
+    }
+    assert!(
+        calls[0]["input"]
+            .as_str()
+            .unwrap()
+            .ends_with("bubble shop\n\ncurrent request")
+    );
+    assert_eq!(calls[0]["agent"], calls[1]["agent"]);
+    assert_eq!(calls[0]["conversation"], calls[1]["conversation"]);
+    assert_ne!(calls[1]["conversation"], calls[2]["conversation"]);
+    assert!(
+        calls[2]["input"]
+            .as_str()
+            .unwrap()
+            .contains("new destination")
+    );
+}
+
+#[tokio::test]
+async fn antigravity_writer_prewarms_history_once_at_the_opening_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path().join("db")).await.unwrap();
+    let session = storage
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+        .await
+        .unwrap();
+    let (backend, _fixture, _environment) = backend("agy");
+    let rt = Runtime::new(backend, storage);
+    let rt = rt.with_session(&rt.open_session(&session.id).unwrap());
+    let mut ctx = context("writer");
+    ctx.kind = nekos_inference::ContextKind::History;
+    ctx.fixed = vec![ModelContent::user_text("Opening scene")];
+    let authority = ctx.authority.as_mut().unwrap();
+    authority.session_id = session.id;
+    authority.committed_turn_ids.clear();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    assert!(
+        rt.prewarm_history(request(), &ctx, cancel.clone())
+            .await
+            .unwrap()
+    );
+    assert!(!rt.prewarm_history(request(), &ctx, cancel).await.unwrap());
+}
+
+#[tokio::test]
 async fn antigravity_writer_preserves_canonical_base_across_reconcile_and_revision_invalidate() {
     let dir = tempfile::tempdir().unwrap();
     let capture = dir.path().join("workers");
@@ -674,7 +774,7 @@ async fn antigravity_writer_preserves_canonical_base_across_reconcile_and_revisi
     let rt = Runtime::new(backend, storage.clone());
 
     let rt = rt.with_session(&rt.open_session("business-one").unwrap());
-    let long_history = "已提交的长对话历史。".repeat(400);
+    let long_history = "已提交的长对话历史。".repeat(6000);
     let fixed = ModelContent::user_text("CANON");
     let initial_history = vec![HistoryEntry::new(
         "turn-0",
@@ -808,6 +908,10 @@ async fn antigravity_writer_preserves_canonical_base_across_reconcile_and_revisi
         .collect();
     // 6 calls total: (base ACK + fork) x 3 turns, all reusing the SAME canonical base session & pid!
     assert_eq!(calls.len(), 6, "expected 3x(base ACK + attempt fork)");
+    for call in &calls {
+        assert!(call["agent"].as_str().unwrap().contains(&long_history));
+        assert!(!call["input"].as_str().unwrap().contains(&long_history));
+    }
     let base_id = &calls[0]["conversation"];
     assert_eq!(&calls[2]["conversation"], base_id, "Turn 2 ACK must reuse canonical base S");
     assert_eq!(&calls[4]["conversation"], base_id, "Turn 3 ACK must reuse canonical base S");

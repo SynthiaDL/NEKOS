@@ -47,6 +47,14 @@ fn load_plugin_schema_and_tool(cwd: &Path, agent_md: &str) -> (Value, String) {
     let plugin_dir_str: String =
         serde_json::from_str(raw_path).unwrap_or_else(|_| raw_path.trim_matches('"').to_owned());
     let plugin_dir = PathBuf::from(&plugin_dir_str);
+    #[cfg(windows)]
+    let plugin_dir = {
+        assert!(
+            plugin_dir.is_relative(),
+            "ACP expects an agent-relative plugin path on Windows"
+        );
+        cwd.join(".agents/agents").join(plugin_dir)
+    };
     let plugin_name = plugin_dir
         .file_name()
         .and_then(|s| s.to_str())
@@ -131,6 +139,29 @@ fn main() {
                 "pid": std::process::id(),
             }),
         );
+        if let Some(store) = initial_control.cleanup_store {
+            for id in &ids {
+                if !store.join(id).is_file() {
+                    eprintln!("Error: conversation \"{id}\" not found");
+                    std::process::exit(1);
+                }
+            }
+            let mut failures = 0;
+            for id in ids {
+                if std::fs::File::open(store.join(format!("{id}.locked")))
+                    .is_ok_and(|file| file.try_lock().is_err())
+                {
+                    println!("Warning: delete {id}: file in use");
+                    failures += 1;
+                } else {
+                    std::fs::remove_file(store.join(id)).unwrap();
+                }
+            }
+            if failures > 0 {
+                eprintln!("Error: {failures} error(s) occurred during delete");
+                std::process::exit(1);
+            }
+        }
         return;
     }
 
@@ -141,6 +172,18 @@ fn main() {
             .any(|v| v == "--include-default-customizations=false")
     );
     assert!(args.iter().any(|v| v == "--dangerously-skip-permissions"));
+    // Model a database handle held for the entire ACP worker lifetime.
+    let mut _held_locks = Vec::new();
+    if let Some(store) = &initial_control.cleanup_store {
+        for entry in std::fs::read_dir(store).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "locked") {
+                let file = std::fs::File::open(path).unwrap();
+                file.try_lock().unwrap();
+                _held_locks.push(file);
+            }
+        }
+    }
     let agent = arg("--agent").expect("missing --agent");
     let cwd = std::env::current_dir().unwrap();
     let agent_md =

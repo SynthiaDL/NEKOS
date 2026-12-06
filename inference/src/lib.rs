@@ -439,6 +439,19 @@ impl CacheStrategy<'_> {
     }
 }
 
+/// The committed reference and its acknowledgement travel separately on bounded transports.
+pub struct BaseSyncInput {
+    history: String,
+}
+
+impl BaseSyncInput {
+    const ACK: &'static str = "请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要执行业务任务或展开分析。";
+
+    pub fn text(&self) -> String {
+        format!("{}\n\n{}", self.history, Self::ACK)
+    }
+}
+
 pub trait IncrementalForkTransport: Send + Sync {
     /// True when this backend supports `ContextKind::History` via a canonical
     /// committed-only ACK base and an ephemeral multi-turn attempt fork.
@@ -456,7 +469,7 @@ pub trait IncrementalForkTransport: Send + Sync {
         &'a self,
         request: &'a types::Invocation<types::OptionsChecked>,
         handle: Option<&'a str>,
-        delta_text: &'a str,
+        delta: &'a BaseSyncInput,
         events: &'a mut dyn SessionEvents,
     ) -> BackendFuture<'a, ModelOutput<Value, String>>;
 
@@ -531,8 +544,9 @@ pub trait Backend: Send + Sync {
     fn model(&self) -> &str;
     fn identity(&self) -> String;
     fn policy(&self) -> SessionPolicy;
-    /// True only when the provider proves the native session was missing before model input.
-    fn missing_session(&self, _error: &Error) -> bool {
+    /// The session cannot accept this call and no model input has been submitted.
+    /// The runtime may rebuild once from the selected authoritative history.
+    fn requires_session_rebuild(&self, _error: &Error) -> bool {
         false
     }
     fn execution_timeout(&self) -> Option<std::time::Duration> {
@@ -1460,10 +1474,9 @@ impl Runtime {
                 let _ = self.backend.close(handle).await;
             }
             let count = reusable.map_or(0, |r| r.history_count);
-            let delta = format!(
-                "{}\n\n请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要执行业务任务或展开分析。",
-                render_fork_base_messages(context.kind, &messages[count..])
-            );
+            let delta = BaseSyncInput {
+                history: render_fork_base_messages(context.kind, &messages[count..]),
+            };
             let prewarm_kind = if context.kind.is_history() {
                 PrewarmKind::History
             } else {
@@ -1544,7 +1557,7 @@ impl Runtime {
             .await;
         match first {
             Ok(outcome) => Ok(!only_report_when_synced || outcome.synced),
-            Err(err) if may_rebuild && self.backend.missing_session(&err) => {
+            Err(err) if may_rebuild && self.backend.requires_session_rebuild(&err) => {
                 tracing::warn!(
                     backend = self.backend.name(),
                     lane = %authority.lane,
@@ -1630,7 +1643,9 @@ impl Runtime {
             };
             match result {
                 Ok(triple) => break triple,
-                Err(error) if !rebuilt && may_rebuild && self.backend.missing_session(&error) => {
+                Err(error)
+                    if !rebuilt && may_rebuild && self.backend.requires_session_rebuild(&error) =>
+                {
                     existing = self.store.backend_conversation(&key).await?;
                     if let Some(r) = &mut existing {
                         r.state = ConversationState::Stale;
@@ -1795,7 +1810,7 @@ impl Runtime {
                 .generate_ephemeral_fork(request, &fork_handle, &context.input.text())
                 .await;
             if let Err(err) = &call
-                && self.backend.missing_session(err)
+                && self.backend.requires_session_rebuild(err)
             {
                 tracing::warn!(
                     backend = self.backend.name(),
@@ -1938,7 +1953,9 @@ impl Runtime {
             };
             match result {
                 Ok(triple) => break triple,
-                Err(error) if !rebuilt && may_rebuild && self.backend.missing_session(&error) => {
+                Err(error)
+                    if !rebuilt && may_rebuild && self.backend.requires_session_rebuild(&error) =>
+                {
                     existing_base = self.store.backend_conversation(&base_key).await?;
                     if let Some(r) = &mut existing_base {
                         r.state = ConversationState::Stale;
@@ -2077,7 +2094,7 @@ impl Runtime {
         &self,
         request: &types::Invocation<types::OptionsChecked>,
         mut record: BackendConversation,
-        delta: String,
+        delta: BaseSyncInput,
         messages: &[&ModelContent],
         synced_entry_ids: Vec<String>,
         anchor_entry_id: Option<String>,
@@ -2137,7 +2154,7 @@ impl Runtime {
             let mut handle = None;
             let result = result.map(|mut output| {
                 handle = Some(std::mem::take(&mut output.context));
-                output.input.get_or_insert(delta);
+                output.input.get_or_insert_with(|| delta.text());
                 output.metrics.record_strategy(
                     CacheStrategyKind::ExplicitCrossSession,
                     Some(record.key.clone()),
@@ -2399,7 +2416,7 @@ impl Runtime {
             && result
                 .as_ref()
                 .err()
-                .is_some_and(|e| self.backend.missing_session(e))
+                .is_some_and(|e| self.backend.requires_session_rebuild(e))
         {
             tracing::warn!(
                 backend = self.backend.name(),
@@ -2743,7 +2760,7 @@ impl Runtime {
             && result
                 .as_ref()
                 .err()
-                .is_some_and(|e| self.backend.missing_session(e))
+                .is_some_and(|e| self.backend.requires_session_rebuild(e))
         {
             tracing::warn!(
                 backend = self.backend.name(),
@@ -3850,14 +3867,14 @@ mod tests {
             &'a self,
             _request: &'a types::Invocation<types::OptionsChecked>,
             handle: Option<&'a str>,
-            delta_text: &'a str,
+            delta: &'a BaseSyncInput,
             events: &'a mut dyn SessionEvents,
         ) -> BackendFuture<'a, ModelOutput<Value, String>> {
             Box::pin(async move {
                 self.base_syncs
                     .lock()
                     .unwrap()
-                    .push((handle.map(str::to_owned), delta_text.to_owned()));
+                    .push((handle.map(str::to_owned), delta.text()));
                 let id = if let Some(h) = handle {
                     h.to_owned()
                 } else {
@@ -3873,7 +3890,7 @@ mod tests {
                         physical_input_tokens: Some(tok),
                         ..types::ModelMetrics::default()
                     },
-                    input: Some(delta_text.to_owned()),
+                    input: Some(delta.text()),
                     context: id,
                 })
             })

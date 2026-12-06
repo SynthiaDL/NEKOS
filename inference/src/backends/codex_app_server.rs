@@ -984,7 +984,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
         &'a self,
         request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
         handle: Option<&'a str>,
-        delta_text: &'a str,
+        delta: &'a crate::BaseSyncInput,
         events: &'a mut dyn crate::SessionEvents,
     ) -> crate::BackendFuture<'a, ModelOutput<Value, String>> {
         let request = request.request();
@@ -1012,7 +1012,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
             let (value, usage, physical_input_tokens, cli_version) = bounded(
                 "base thread sync",
                 self.call_timeout(),
-                self.run_turn::<Value>(&thread, delta_text, schema, "low"),
+                self.run_turn::<Value>(&thread, &delta.text(), schema, "low"),
             )
             .await?;
             Ok(ModelOutput {
@@ -1032,7 +1032,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
                     context_window: Some(self.context_limit.context_window()),
                     context_warning: None,
                 },
-                input: Some(delta_text.to_owned()),
+                input: Some(delta.text()),
                 context: thread,
             })
         })
@@ -1214,7 +1214,7 @@ impl crate::Backend for CodexTransport {
     fn cache_idle_ttl(&self) -> Option<Duration> {
         crate::backend_cache_idle_ttl(self.name())
     }
-    fn missing_session(&self, error: &Error) -> bool {
+    fn requires_session_rebuild(&self, error: &Error) -> bool {
         matches!(error, Error::CodexThreadMissing(_))
     }
     fn wait_for_cleanup(&self) -> crate::BackendFuture<'_, ()> {

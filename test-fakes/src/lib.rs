@@ -50,6 +50,8 @@ impl FakeBackend {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ControlSpec {
     pub version: Option<String>,
+    /// Optional simulated agy conversation store, with <id>.locked markers.
+    pub cleanup_store: Option<PathBuf>,
     pub auth: AuthControl,
     pub init: InitControl,
     pub restore_missing: bool,

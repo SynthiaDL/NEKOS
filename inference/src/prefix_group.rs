@@ -262,7 +262,7 @@ impl ForkBaseService {
             )
             .await;
         match result {
-            Err(error) if !rebuild && retry && self.rt.backend.missing_session(&error) => {
+            Err(error) if !rebuild && retry && self.rt.backend.requires_session_rebuild(&error) => {
                 self.rt
                     .ensure_fork_base_synced(
                         &self.request,
@@ -332,7 +332,7 @@ impl ForkBaseService {
             tokio::select! {
                 () = stop.cancelled(), if !closed => { closed = true; inbox.close(); retry.clear(); }
                 completed = active.join_next(), if !active.is_empty() => match completed {
-                    Some(Ok((request, reply, _, Err(error)))) if !closed && !rebuilt && self.rt.backend.missing_session(&error) => retry.push((request, reply)),
+                    Some(Ok((request, reply, _, Err(error)))) if !closed && !rebuilt && self.rt.backend.requires_session_rebuild(&error) => retry.push((request, reply)),
                     Some(Ok((_, reply, outcome, result))) => {
                         if result.is_err() { uncertain = true; }
                         let _ = reply.send(result.map(|(id, guard)| (id, guard, outcome, rebuilt)));

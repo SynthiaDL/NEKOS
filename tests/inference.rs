@@ -849,7 +849,7 @@ impl IncrementalForkTransport for ForkBackend {
         &'a self,
         request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         handle: Option<&'a str>,
-        delta_text: &'a str,
+        delta: &'a nekos_inference::BaseSyncInput,
         events: &'a mut dyn SessionEvents,
     ) -> BackendFuture<'a, ModelOutput<Value, String>> {
         let schema_key = request.request().schema.to_string();
@@ -868,7 +868,7 @@ impl IncrementalForkTransport for ForkBackend {
             };
             self.syncs.lock().unwrap().push((
                 handle.map(str::to_owned),
-                delta_text.to_owned(),
+                delta.text(),
                 schema_key,
             ));
             if self.block_sync.swap(false, Ordering::SeqCst) {
@@ -890,7 +890,7 @@ impl IncrementalForkTransport for ForkBackend {
                     physical_input_tokens: Some(tokens),
                     ..ModelMetrics::default()
                 },
-                input: Some(delta_text.into()),
+                input: Some(delta.text()),
                 context: id,
             })
         })
@@ -964,7 +964,7 @@ impl Backend for ForkBackend {
     fn name(&self) -> &'static str {
         "codex-app-server"
     }
-    fn missing_session(&self, error: &InferenceError) -> bool {
+    fn requires_session_rebuild(&self, error: &InferenceError) -> bool {
         matches!(error, InferenceError::CodexThreadMissing(_))
     }
     fn model(&self) -> &'static str {
@@ -1186,7 +1186,7 @@ async fn prewarm_prefix_advances_shared_base_thread_for_zero_sync_forks() {
             &'a self,
             _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
             handle: Option<&'a str>,
-            delta_text: &'a str,
+            delta: &'a nekos_inference::BaseSyncInput,
             events: &'a mut dyn SessionEvents,
         ) -> BackendFuture<'a, ModelOutput<Value, String>> {
             Box::pin(async move {
@@ -1201,7 +1201,7 @@ async fn prewarm_prefix_advances_shared_base_thread_for_zero_sync_forks() {
                 self.syncs
                     .lock()
                     .unwrap()
-                    .push((handle.map(str::to_owned), delta_text.to_owned()));
+                    .push((handle.map(str::to_owned), delta.text()));
                 Ok(ModelOutput {
                     value: json!({}),
                     usage: Usage {
@@ -1210,7 +1210,7 @@ async fn prewarm_prefix_advances_shared_base_thread_for_zero_sync_forks() {
                         ..Usage::ZERO
                     },
                     metrics: ModelMetrics::default(),
-                    input: Some(delta_text.into()),
+                    input: Some(delta.text()),
                     context: id,
                 })
             })
@@ -2139,7 +2139,7 @@ impl IncrementalForkTransport for ContextForkBackend {
         &'a self,
         _: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         handle: Option<&'a str>,
-        delta_text: &'a str,
+        delta: &'a nekos_inference::BaseSyncInput,
         events: &'a mut dyn SessionEvents,
     ) -> BackendFuture<'a, ModelOutput<Value, String>> {
         Box::pin(async move {
@@ -2163,7 +2163,7 @@ impl IncrementalForkTransport for ContextForkBackend {
                     physical_input_tokens: Some(tokens),
                     ..ModelMetrics::default()
                 },
-                input: Some(delta_text.into()),
+                input: Some(delta.text()),
                 context: id,
             })
         })

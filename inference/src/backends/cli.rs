@@ -246,17 +246,28 @@ impl StderrDiagnostics {
         stderr: impl tokio::io::AsyncRead + Unpin + Send + 'static,
         backend: &'static str,
     ) -> Self {
+        Self::spawn_filtered(stderr, backend, |_| true)
+    }
+
+    pub(crate) fn spawn_filtered(
+        stream: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+        backend: &'static str,
+        keep: fn(&str) -> bool,
+    ) -> Self {
         let stop = tokio_util::sync::CancellationToken::new();
         let stopped = stop.clone();
         let task = tokio::spawn(async move {
             let mut tail = String::new();
-            let mut lines = BufReader::new(stderr).lines();
+            let mut lines = BufReader::new(stream).lines();
             loop {
                 let line = tokio::select! {
                     biased;
                     () = stopped.cancelled() => break,
                     result = lines.next_line() => match result { Ok(Some(line)) => line, _ => break },
                 };
+                if !keep(&line) {
+                    continue;
+                }
                 tracing::debug!(backend, %line, "CLI diagnostic");
                 tail.push_str(&line);
                 tail.push('\n');

@@ -203,6 +203,8 @@ pub enum Error {
     FileTask(#[from] tokio::task::JoinError),
     #[error("Antigravity conversation unavailable: {0}")]
     AntigravityConversationMissing(String),
+    #[error("Antigravity history delta exceeds the inline budget and requires a fresh session")]
+    AntigravityHistoryRebuild,
     #[error("Antigravity CLI error: {0}")]
     Antigravity(String),
     #[error("Claude Code conversation unavailable: {0}")]

@@ -416,7 +416,7 @@ impl crate::Backend for ClaudeTransport {
     fn cache_idle_ttl(&self) -> Option<Duration> {
         crate::backend_cache_idle_ttl(self.name())
     }
-    fn missing_session(&self, error: &Error) -> bool {
+    fn requires_session_rebuild(&self, error: &Error) -> bool {
         matches!(error, Error::ClaudeConversationMissing(_))
     }
     fn execution_timeout(&self) -> Option<std::time::Duration> {
