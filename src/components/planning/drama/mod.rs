@@ -1179,6 +1179,7 @@ mod tests {
             setups: SetupsConfig {
                 candidate_count: 5,
                 max_active_hooks: 30,
+                max_scheduled_hooks: 40,
                 history,
                 timeout_seconds: 180,
                 instructions: "fixture setups instructions".into(),
@@ -1187,7 +1188,8 @@ mod tests {
                 candidate_count: 5,
                 history,
                 timeout_seconds: 180,
-                empty_backoff_turns: 3,
+                backoff_schedule_turns: vec![3, 6, 12],
+                player_reject_backoff_turns: vec![6, 12],
                 ordinary_priority_pressure: 6.0,
                 instructions: "fixture creative instructions".into(),
             },
@@ -1985,23 +1987,26 @@ mod tests {
             opening: opening.clone(),
         });
         rej_state.creative.pending_reactive_review = true;
-        rej_state.reject_proposals(&[RejectionRecord {
-            turn: 1,
-            original: Proposal {
-                reference: "reactive_comedy:beat-r".into(),
-                content: ProposalContent::ReactiveComedy {
-                    beat_id: "beat-r".into(),
-                    opening: opening.clone(),
+        rej_state.reject_proposals(
+            &[RejectionRecord {
+                turn: 1,
+                original: Proposal {
+                    reference: "reactive_comedy:beat-r".into(),
+                    content: ProposalContent::ReactiveComedy {
+                        beat_id: "beat-r".into(),
+                        opening: opening.clone(),
+                    },
                 },
-            },
-            sources: vec![],
-            rejection: ProposalRejection {
-                proposal_ref: "reactive_comedy:beat-r".into(),
-                scope: RejectionScope::CurrentProposal,
-                faulty_premise: "wrong tone".into(),
-                basis: "observed".into(),
-            },
-        }]);
+                sources: vec![],
+                rejection: ProposalRejection {
+                    proposal_ref: "reactive_comedy:beat-r".into(),
+                    scope: RejectionScope::CurrentProposal,
+                    faulty_premise: "wrong tone".into(),
+                    basis: "observed".into(),
+                },
+            }],
+            &[3, 6, 12],
+        );
         assert!(rej_state.creative.selected_comedy_beat.is_none());
         assert!(!rej_state.creative.pending_reactive_review);
 
@@ -2019,25 +2024,28 @@ mod tests {
             end_reason: None,
             source_turn: 1,
         });
-        esc_rej_state.reject_proposals(&[RejectionRecord {
-            turn: 2,
-            original: Proposal {
-                reference: "comedy_escalation:gag-1:2".into(),
-                content: ProposalContent::ComedyEscalation {
-                    gag_id: "gag-1".into(),
-                    opening,
+        esc_rej_state.reject_proposals(
+            &[RejectionRecord {
+                turn: 2,
+                original: Proposal {
+                    reference: "comedy_escalation:gag-1:2".into(),
+                    content: ProposalContent::ComedyEscalation {
+                        gag_id: "gag-1".into(),
+                        opening,
+                    },
                 },
-            },
-            sources: vec![],
-            rejection: ProposalRejection {
-                proposal_ref: "comedy_escalation:gag-1:2".into(),
-                scope: RejectionScope::FuturePlan {
-                    impact: "drop running gag".into(),
+                sources: vec![],
+                rejection: ProposalRejection {
+                    proposal_ref: "comedy_escalation:gag-1:2".into(),
+                    scope: RejectionScope::FuturePlan {
+                        impact: "drop running gag".into(),
+                    },
+                    faulty_premise: "premise invalid".into(),
+                    basis: "observed".into(),
                 },
-                faulty_premise: "premise invalid".into(),
-                basis: "observed".into(),
-            },
-        }]);
+            }],
+            &[3, 6, 12],
+        );
         assert!(esc_rej_state.creative.running_gag.is_none());
         assert_eq!(esc_rej_state.creative.ended_running_gags.len(), 1);
         assert_eq!(
@@ -2177,23 +2185,26 @@ mod tests {
 
         // CurrentProposal rejection restores Surfaced -> Dormant and clears selected_wish.
         let surfaced_wish = state.creative.wishes[1].clone();
-        state.reject_proposals(&[RejectionRecord {
-            turn: 11,
-            original: Proposal {
-                reference: "wish:w_player:turn-11".into(),
-                content: ProposalContent::Wish {
-                    wish_id: "w_player".into(),
-                    wish: surfaced_wish.clone(),
+        state.reject_proposals(
+            &[RejectionRecord {
+                turn: 11,
+                original: Proposal {
+                    reference: "wish:w_player:turn-11".into(),
+                    content: ProposalContent::Wish {
+                        wish_id: "w_player".into(),
+                        wish: surfaced_wish.clone(),
+                    },
                 },
-            },
-            sources: vec![],
-            rejection: ProposalRejection {
-                proposal_ref: "wish:w_player:turn-11".into(),
-                scope: RejectionScope::CurrentProposal,
-                faulty_premise: "wrong moment".into(),
-                basis: "observed".into(),
-            },
-        }]);
+                sources: vec![],
+                rejection: ProposalRejection {
+                    proposal_ref: "wish:w_player:turn-11".into(),
+                    scope: RejectionScope::CurrentProposal,
+                    faulty_premise: "wrong moment".into(),
+                    basis: "observed".into(),
+                },
+            }],
+            &[3, 6, 12],
+        );
         assert!(state.creative.selected_wish.is_none());
         assert_eq!(state.creative.wishes[1].status, WishStatus::Dormant);
         assert_eq!(state.creative.wishes[1].surfaced_turn, None);
@@ -2224,6 +2235,7 @@ mod tests {
                     8,
                     2,
                     2,
+                    &[3, 6, 12],
                 )
                 .unwrap();
             assert_eq!(state.creative.wishes[1].status, expected_status);
@@ -2255,6 +2267,7 @@ mod tests {
                 8,
                 2,
                 2,
+                &[3, 6, 12],
             )
             .unwrap();
         assert_eq!(state.creative.wishes[0].status, WishStatus::Realized);
@@ -2267,25 +2280,28 @@ mod tests {
             wish_id: "w_offscreen_partner".into(),
             surface_mode: WishSurfaceMode::ActNow,
         });
-        state.reject_proposals(&[RejectionRecord {
-            turn: 15,
-            original: Proposal {
-                reference: "wish:w_offscreen_partner:turn-15".into(),
-                content: ProposalContent::Wish {
-                    wish_id: "w_offscreen_partner".into(),
-                    wish: state.creative.wishes[0].clone(),
+        state.reject_proposals(
+            &[RejectionRecord {
+                turn: 15,
+                original: Proposal {
+                    reference: "wish:w_offscreen_partner:turn-15".into(),
+                    content: ProposalContent::Wish {
+                        wish_id: "w_offscreen_partner".into(),
+                        wish: state.creative.wishes[0].clone(),
+                    },
                 },
-            },
-            sources: vec![],
-            rejection: ProposalRejection {
-                proposal_ref: "wish:w_offscreen_partner:turn-15".into(),
-                scope: RejectionScope::FuturePlan {
-                    impact: "drop wish".into(),
+                sources: vec![],
+                rejection: ProposalRejection {
+                    proposal_ref: "wish:w_offscreen_partner:turn-15".into(),
+                    scope: RejectionScope::FuturePlan {
+                        impact: "drop wish".into(),
+                    },
+                    faulty_premise: "conflict with world".into(),
+                    basis: "observed".into(),
                 },
-                faulty_premise: "conflict with world".into(),
-                basis: "observed".into(),
-            },
-        }]);
+            }],
+            &[3, 6, 12],
+        );
         assert!(state.creative.selected_wish.is_none());
         assert_eq!(state.creative.wishes[0].status, WishStatus::Expired);
         assert_eq!(

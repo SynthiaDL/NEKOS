@@ -191,7 +191,11 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         {
             return Ok(());
         }
-        if ready.hook.is_some() && !drama.creative.has_setup_capacity(setups_cfg) {
+        if ready.hook.is_some()
+            && !drama
+                .creative
+                .has_setup_capacity(setups_cfg, &ready.scanned_at)
+        {
             drama.creative.last_setup_turn = Some(ready.scanned_turn);
             return Ok(());
         }

@@ -572,7 +572,6 @@ mod repetition_tests {
                     candidate: HookCandidate {
                         detail: "远处的海报".into(),
                         existing_evidence: None,
-                        trigger_window: "另一个机会".into(),
                         earliest_time: None,
                     },
                 },
@@ -686,13 +685,13 @@ mod options_world_view_tests {
             proposal: HookCandidate {
                 detail: "SECRET_HOOK_DETAIL".into(),
                 existing_evidence: None,
-                trigger_window: "SECRET_TRIGGER_WINDOW".into(),
                 earliest_time: None,
             },
             status: HookStatus::Ready,
             evidence: vec![],
             ready_since: Some(2),
             payoff_backoff_until_turn: None,
+            payoff_miss_count: 0,
             created_turn: 1,
             created_at: "2026-09-03T08:00:00+09:00".into(),
         });

@@ -75,12 +75,12 @@ fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable()
         proposal: HookCandidate {
             detail: "ongoing detail".into(),
             existing_evidence: Some(Citation { turn: 1 }),
-            trigger_window: "when revisited".into(),
             earliest_time: None,
         },
         status: HookStatus::Established,
         evidence: vec![Citation { turn: 1 }],
         ready_since: None,
+        payoff_miss_count: 0,
         payoff_backoff_until_turn: None,
         created_turn: 1,
         created_at: NOW.into(),
@@ -98,7 +98,7 @@ fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable()
     .unwrap();
     let mut records = vec![];
     rejected.merge_into(&mut records, "audit", 2);
-    apply(&mut drama, &records);
+    apply(&mut drama, &records, &[3, 6, 12]);
     assert_eq!(drama.creative.hooks.len(), 1);
     assert_eq!(drama.directions.len(), 1);
     assert!(drama.directions[0].opening.is_none());

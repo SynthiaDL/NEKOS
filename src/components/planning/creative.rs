@@ -126,7 +126,6 @@ impl ComedyTask {
 #[derive(Serialize)]
 struct PayoffHookView<'a> {
     detail: &'a str,
-    trigger_window: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     earliest_time: Option<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -143,7 +142,6 @@ impl<'a> PayoffHookView<'a> {
             .collect();
         Self {
             detail: &hook.proposal.detail,
-            trigger_window: &hook.proposal.trigger_window,
             earliest_time: hook.proposal.earliest_time.as_deref(),
             evidence: evidence.into_iter().collect(),
         }
@@ -1168,10 +1166,10 @@ impl<'a> CreativePlanning<'a> {
                     mode: OpeningMode::Payoff,
                     owner_id,
                 } => {
-                    self.state.creative.record_empty_payoff(
+                    self.state.creative.record_payoff_bounce(
                         &owner_id,
                         self.turn,
-                        self.config.event_designer().payoff.empty_backoff_turns,
+                        &self.config.event_designer().payoff.backoff_schedule_turns,
                     );
                 }
                 OpeningOutcome::Empty {
@@ -1517,7 +1515,6 @@ mod tests {
             proposal: HookCandidate {
                 detail: "early setup detail".into(),
                 existing_evidence: Some(Citation { turn: 1 }),
-                trigger_window: "later".into(),
                 earliest_time: Some("2026-10-01T12:15:00Z".into()),
             },
             status: HookStatus::Ready,
@@ -1528,6 +1525,7 @@ mod tests {
             ],
             ready_since: Some(3),
             payoff_backoff_until_turn: None,
+            payoff_miss_count: 0,
             created_turn: 2,
             created_at: "2026-10-01T12:02:00Z".into(),
         };
@@ -1560,7 +1558,7 @@ mod tests {
         assert!(payload.get("player_character").is_none());
         assert!(payload.get("candidate_count").is_none());
         assert_eq!(payload["task"]["detail"], "early setup detail");
-        assert_eq!(payload["task"]["trigger_window"], "later");
+        assert!(payload["task"].get("trigger_window").is_none());
         assert_eq!(payload["task"]["earliest_time"], "2026-10-01T12:15:00Z");
         assert_eq!(
             payload["task"]["evidence"],
@@ -1677,13 +1675,13 @@ mod tests {
             proposal: HookCandidate {
                 detail: "existing detail".into(),
                 existing_evidence: None,
-                trigger_window: "when the time comes".into(),
                 earliest_time: None,
             },
             status: HookStatus::Ready,
             evidence: vec![],
             ready_since: Some(1),
             payoff_backoff_until_turn: None,
+            payoff_miss_count: 0,
             created_turn: 1,
             created_at: "2026-10-01T12:00:00Z".into(),
         }

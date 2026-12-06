@@ -1149,6 +1149,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 Some(DebugSetupsConfig {
                     candidate_count: setups.candidate_count,
                     max_active_hooks: setups.max_active_hooks,
+                    max_scheduled_hooks: setups.max_scheduled_hooks,
                     history: p.task_history(crate::components::planning::PlanningTask::Setups)?,
                 })
             }),
@@ -1156,7 +1157,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 let po = &d.event_designer().payoff;
                 DebugPayoffConfig {
                     candidate_count: po.candidate_count,
-                    empty_backoff_turns: po.empty_backoff_turns,
+                    backoff_schedule_turns: po.backoff_schedule_turns.clone(),
+                    player_reject_backoff_turns: po.player_reject_backoff_turns.clone(),
                     ordinary_priority_pressure: po.ordinary_priority_pressure,
                 }
             }),
@@ -1329,13 +1331,15 @@ pub struct DebugPlanningWindowsConfig {
 pub struct DebugSetupsConfig {
     pub candidate_count: usize,
     pub max_active_hooks: usize,
+    pub max_scheduled_hooks: usize,
     pub history: crate::components::context::HistoryPolicy,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugPayoffConfig {
     pub candidate_count: usize,
-    pub empty_backoff_turns: usize,
+    pub backoff_schedule_turns: Vec<usize>,
+    pub player_reject_backoff_turns: Vec<usize>,
     pub ordinary_priority_pressure: f64,
 }
 

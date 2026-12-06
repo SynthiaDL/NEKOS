@@ -750,13 +750,13 @@ mod tests {
             proposal: HookCandidate {
                 detail: "SETUP_DETAIL".into(),
                 existing_evidence: None,
-                trigger_window: "SECRET_SETUP_TRIGGER".into(),
                 earliest_time: Some("2026-09-03T13:00:00+09:00".into()),
             },
             status: HookStatus::Proposed,
             evidence: vec![],
             ready_since: None,
             payoff_backoff_until_turn: Some(9),
+            payoff_miss_count: 1,
             created_turn: 4,
             created_at: "2026-09-03T11:55:00+09:00".into(),
         });
@@ -765,13 +765,13 @@ mod tests {
             proposal: HookCandidate {
                 detail: "PAYOFF_DETAIL".into(),
                 existing_evidence: Some(Citation { turn: 2 }),
-                trigger_window: "SECRET_PAYOFF_TRIGGER".into(),
                 earliest_time: None,
             },
             status: HookStatus::Ready,
             evidence: vec![Citation { turn: 2 }],
             ready_since: Some(3),
             payoff_backoff_until_turn: Some(4),
+            payoff_miss_count: 1,
             created_turn: 2,
             created_at: "2026-09-03T11:50:00+09:00".into(),
         });
@@ -874,6 +874,7 @@ mod tests {
             "STALE_PREMISE",
             "SECRET_AUDIT_SOURCE",
             "payoff_backoff_until_turn",
+            "payoff_miss_count",
             "ready_since",
             "trigger_window",
             "selection_actors",

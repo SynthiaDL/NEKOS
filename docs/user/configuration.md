@@ -113,7 +113,7 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
   - `counterpart_selection.mode` 可选等权（`uniform`）或核心搭档偏置（`core_partner_bias`，在场人多时适当提高指定搭档的互动概率，防止固定搭档在人海里永远碰不到一起）。
 - **喜剧、伏笔、环境与角色愿望的戏份**：
   - 喜欢轻松吐槽：调高 `facet_comedy.probability`、`reactive_comedy.probability`，或适当放宽 `comedy_escalation` 的 `soft_beats` / `hard_max_beats`；
-  - 控制长线伏笔池规模：调整 `setups.max_active_hooks` 控制活跃伏笔数量上限（满池时空闲期自动暂停新增伏笔扫描，待回收或失效后恢复）；
+  - 控制长线伏笔池规模与回收节奏：调整 `setups` 的活跃池上限与定时休眠池上限控制伏笔容量（未到 `earliest_time` 的远期伏笔自动进入定时休眠池不挤占活跃池；任一池满时空闲期自动暂停新增伏笔扫描），并通过 `payoff` 的阶梯退避周期控制回收落空后的重试间隔；
   - 喜欢场景小插曲与奇趣事件：调整 `environment` 的 `entry_probability`、`offbeat_probability` 与 `cooldown_turns`；
   - 喜欢角色自己琢磨长线小企划：调整 `wish` 的 `target_pool_size`、`surface_cooldown_turns` 与 `probability_divisor`。
 - **可复现性（`sampling_seed`）**：

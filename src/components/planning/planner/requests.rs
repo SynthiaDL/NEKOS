@@ -47,8 +47,6 @@ struct EventHookView<'a> {
     created_at: &'a str,
     detail: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    trigger_window: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     earliest_time: Option<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     evidence: Vec<usize>,
@@ -238,9 +236,10 @@ struct WishGenerationInput<'a> {
     target: WishSeedTargetView<'a>,
 }
 #[derive(Serialize)]
-struct SetupActiveHookView<'a> {
+struct SetupHookSummary<'a> {
     detail: &'a str,
-    trigger_window: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    earliest_time: Option<&'a str>,
 }
 #[derive(Serialize)]
 struct SetupGenerationInput<'a> {
@@ -248,7 +247,9 @@ struct SetupGenerationInput<'a> {
     foreground: &'a [String],
     target_turns: &'a [usize],
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    active_hooks: Vec<SetupActiveHookView<'a>>,
+    active_hooks: Vec<SetupHookSummary<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    scheduled_hooks: Vec<SetupHookSummary<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     proposal_rejections: Vec<crate::components::planning::proposals::ReviewFeedbackView<'a>>,
 }
@@ -735,12 +736,15 @@ impl WorldPlanningSession<'_> {
             .drama
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?;
-        if !drama.creative.has_setup_capacity(setups_cfg) {
-            return Ok(None);
-        }
         let Some(latest) = self.context().transcript.last() else {
             return Ok(None);
         };
+        if !drama
+            .creative
+            .has_setup_capacity(setups_cfg, &latest.turn.end_time)
+        {
+            return Ok(None);
+        }
         let scanned_turn = latest.turn.turn_number()?;
         if drama
             .creative
@@ -751,16 +755,19 @@ impl WorldPlanningSession<'_> {
         }
         let target_turns = vec![scanned_turn];
         let required_turns = vec![latest.turn.turn_sequence];
-        let active_hooks = drama
-            .creative
-            .hooks
-            .iter()
-            .filter(|h| h.status.is_open())
-            .map(|h| SetupActiveHookView {
+        let mut active_hooks = Vec::new();
+        let mut scheduled_hooks = Vec::new();
+        for h in drama.creative.hooks.iter().filter(|h| h.status.is_open()) {
+            let summary = SetupHookSummary {
                 detail: &h.proposal.detail,
-                trigger_window: &h.proposal.trigger_window,
-            })
-            .collect();
+                earliest_time: h.proposal.earliest_time.as_deref(),
+            };
+            if h.is_time_dormant(&latest.turn.end_time) {
+                scheduled_hooks.push(summary);
+            } else {
+                active_hooks.push(summary);
+            }
+        }
         let mut instructions = crate::components::prompt::render_player_character(
             &setups_cfg.instructions,
             &self.context().session.player_character,
@@ -777,6 +784,7 @@ impl WorldPlanningSession<'_> {
                 foreground: &self.state().background.foreground,
                 target_turns: &target_turns,
                 active_hooks,
+                scheduled_hooks,
                 proposal_rejections:
                     crate::components::planning::proposals::scoped_planning_feedback_input(
                         &drama.creative.proposal_rejections,
@@ -1020,11 +1028,12 @@ impl WorldPlanningSession<'_> {
             .map(|t| t.turn.turn_sequence)
             .collect();
         let turns: BTreeSet<_> = event_turns.iter().copied().collect();
+        let committed_time = self.context().current_time.as_str();
         let hooks = state
             .creative
             .hooks
             .iter()
-            .filter(|h| h.status.is_open())
+            .filter(|h| h.status.is_open() && !h.is_time_dormant(committed_time))
             .map(|h| {
                 let blocked = state.creative.hook_plan_blocked(&h.id);
                 EventHookView {
@@ -1032,7 +1041,6 @@ impl WorldPlanningSession<'_> {
                     status: h.status,
                     created_at: &h.created_at,
                     detail: &h.proposal.detail,
-                    trigger_window: (!blocked).then_some(h.proposal.trigger_window.as_str()),
                     earliest_time: h.proposal.earliest_time.as_deref(),
                     evidence: h.evidence.iter().map(|c| c.turn).collect(),
                     future_plan_disabled: blocked.then_some(true),
@@ -1310,13 +1318,13 @@ mod snapshot_tests {
             proposal: HookCandidate {
                 detail: "有证据伏笔".into(),
                 existing_evidence: Some(Citation { turn: 1 }),
-                trigger_window: "稍后".into(),
                 earliest_time: None,
             },
             status: HookStatus::Established,
             evidence: vec![Citation { turn: 1 }, Citation { turn: 2 }],
             ready_since: None,
             payoff_backoff_until_turn: None,
+            payoff_miss_count: 0,
             created_turn: 1,
             created_at: "2026-10-20T12:00:00Z".into(),
         });
@@ -1325,13 +1333,13 @@ mod snapshot_tests {
             proposal: HookCandidate {
                 detail: "无证据伏笔".into(),
                 existing_evidence: None,
-                trigger_window: "稍后".into(),
                 earliest_time: None,
             },
             status: HookStatus::Proposed,
             evidence: vec![],
             ready_since: None,
             payoff_backoff_until_turn: None,
+            payoff_miss_count: 0,
             created_turn: 2,
             created_at: "2026-10-20T12:05:00Z".into(),
         });

@@ -2544,7 +2544,7 @@ fn empty_setup_resets_do_not_trigger_cold_start_churn_while_non_empty_churn_stil
 
     let empty_out = r#"{"candidates":[]}"#;
     let non_empty_out =
-        r#"{"candidates":[{"detail":"桌角留着半块草莓","trigger_window":"茶歇时","earliest_time":null,"existing_evidence":null}]}"#;
+        r#"{"candidates":[{"detail":"桌角留着半块草莓","earliest_time":null,"existing_evidence":null}]}"#;
     let cold_usage = Usage {
         input_tokens: 26_000,
         cached_input_tokens: 0,

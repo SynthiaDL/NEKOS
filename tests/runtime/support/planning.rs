@@ -325,7 +325,7 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
             }
             let value = if r.name == "drama_setups" {
                 serde_json::json!({"candidates": if self.empty { vec![] } else { vec![serde_json::json!({
-                    "detail":"巧克力收好贝壳挂件", "existing_evidence":null, "trigger_window":"众人闲下来聊起海边纪念品时", "earliest_time":null
+                    "detail":"巧克力收好贝壳挂件", "existing_evidence":null, "earliest_time":null
                 })] }})
             } else if r.name == "drama_comedy_escalation" {
                 let decision = self

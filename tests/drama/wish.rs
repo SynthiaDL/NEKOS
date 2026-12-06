@@ -99,7 +99,7 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
     );
 
     // Obsolete planning version is rejected.
-    let obsolete_planning = planning_source.replacen("version = 16", "version = 15", 1);
+    let obsolete_planning = planning_source.replacen("version = 17", "version = 16", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -800,12 +800,12 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         proposal: HookCandidate {
             detail: "detail".into(),
             existing_evidence: None,
-            trigger_window: "when ready".into(),
             earliest_time: None,
         },
         status: HookStatus::Ready,
         evidence: vec![],
         ready_since: Some(1),
+        payoff_miss_count: 0,
         payoff_backoff_until_turn: None,
         created_turn: 1,
         created_at: "2026-10-01T12:00:00Z".into(),
@@ -1134,6 +1134,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
             },
             original: catalog_items[0].clone(),
         }],
+        &[3, 6, 12],
     );
     assert!(current_rej_state.creative.selected_wish.is_none());
     assert_eq!(
@@ -1158,6 +1159,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
             },
             original: catalog_items[0].clone(),
         }],
+        &[3, 6, 12],
     );
     assert!(future_rej_state.creative.selected_wish.is_none());
     assert_eq!(

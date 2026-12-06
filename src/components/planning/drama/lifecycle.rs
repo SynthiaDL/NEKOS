@@ -313,6 +313,7 @@ impl DramaState {
     pub(crate) fn reject_proposals(
         &mut self,
         records: &[crate::components::planning::proposals::RejectionRecord],
+        payoff_backoff_schedule: &[usize],
     ) {
         use crate::components::planning::drama::events::{RunningGagOrigin, RunningGagStatus};
         use crate::components::planning::proposals::ProposalKind;
@@ -342,6 +343,13 @@ impl DramaState {
                         == Some(r.original.owner_id())
                     {
                         self.creative.selected_payoff = None;
+                        if !r.rejection.scope.is_future() {
+                            self.creative.record_payoff_bounce(
+                                r.original.owner_id(),
+                                r.turn,
+                                payoff_backoff_schedule,
+                            );
+                        }
                     }
                 }
                 ProposalKind::ReactiveComedy => {

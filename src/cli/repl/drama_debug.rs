@@ -174,10 +174,12 @@ fn label(key: &str) -> &str {
         "earliest_time" => "最早时间",
         "existing_evidence" => "已有证据",
         "ready_since" => "可回收起始轮",
+        "payoff_backoff_until_turn" => "回收退避截止轮",
+        "payoff_miss_count" => "回收未落地次数",
         "last_setup_turn" => "上次伏笔扫描轮次",
         "persona_facets" => "侧面重复度",
         "environment" => "外生环境抽选",
-        "trigger_kind" | "trigger_window" => "触发时机",
+        "trigger_kind" => "触发时机",
         "departure_tier" => "偏离度档位",
         "condition" => "现场实况",
         "sensory_details" => "感官锚点",
@@ -440,12 +442,17 @@ fn direction(out: &mut String, d: &Direction, turn: usize) -> Result<()> {
     Ok(())
 }
 
-fn hook_line(out: &mut String, h: &Hook) -> Result<()> {
+fn hook_line(out: &mut String, h: &Hook, committed_time: Option<&str>) -> Result<()> {
+    let dormant_tag = if committed_time.is_some_and(|now| h.is_time_dormant(now)) {
+        "（定时休眠）"
+    } else {
+        ""
+    };
     field(
         out,
         &h.id,
         &format!(
-            "{} · 第 {} 轮（{}）",
+            "{}{dormant_tag} · 第 {} 轮（{}）",
             scalar(&serde_json::to_value(h.status)?, "status"),
             h.created_turn,
             h.created_at
@@ -453,7 +460,20 @@ fn hook_line(out: &mut String, h: &Hook) -> Result<()> {
         1,
     );
     field(out, "细节", &h.proposal.detail, 2);
-    field(out, "触发时机", &h.proposal.trigger_window, 2);
+    if let Some(earliest) = h.proposal.earliest_time.as_deref() {
+        field(out, "最早时间", earliest, 2);
+    }
+    if h.payoff_miss_count > 0 || h.payoff_backoff_until_turn.is_some() {
+        let backoff = h
+            .payoff_backoff_until_turn
+            .map_or_else(|| "无".into(), |t| format!("第 {t} 轮"));
+        field(
+            out,
+            "回收退避",
+            &format!("未落地 {} 次 · 截止 {}", h.payoff_miss_count, backoff),
+            2,
+        );
+    }
     Ok(())
 }
 
@@ -469,12 +489,17 @@ fn summary(s: &DramaState, turn: usize) -> Result<String> {
         direction(&mut out, d, turn)?;
     }
     out.push_str("\n伏笔\n");
+    let now = s.decided_at.as_deref();
     field(
         &mut out,
         "活跃伏笔数",
-        &s.creative.active_hook_count().to_string(),
+        &s.creative.active_hook_count(now).to_string(),
         1,
     );
+    let scheduled = s.creative.scheduled_hook_count(now);
+    if scheduled > 0 {
+        field(&mut out, "定时休眠伏笔数", &scheduled.to_string(), 1);
+    }
     field(
         &mut out,
         "上次伏笔扫描轮次",
@@ -503,7 +528,7 @@ fn summary(s: &DramaState, turn: usize) -> Result<String> {
         .iter()
         .filter(|h| matches!(h.status, HookStatus::Established | HookStatus::Ready))
     {
-        hook_line(&mut out, h)?;
+        hook_line(&mut out, h, now)?;
     }
     write_comedy_summary(&mut out, s);
     write_environment_summary(&mut out, s);
@@ -937,9 +962,9 @@ mod tests {
         s.creative.hooks.push(
             serde_json::from_value(json!({
                 "id":"h08", "status":"established", "evidence":[],
-                "ready_since":null, "created_turn":24, "created_at":"2026-10-19T10:40:00Z",
-                "proposal":{"detail":"留在桌上的便签", "existing_evidence":null,
-                    "trigger_window":"稍后回到桌边时", "earliest_time":null}
+                "ready_since":null, "payoff_backoff_until_turn":null, "payoff_miss_count":0,
+                "created_turn":24, "created_at":"2026-10-19T10:40:00Z",
+                "proposal":{"detail":"留在桌上的便签", "existing_evidence":null, "earliest_time":null}
             }))
             .unwrap(),
         );
@@ -1036,7 +1061,7 @@ mod tests {
         for (id, expected) in [
             ("d23", "表现规模限制"),
             ("recent", "表现已完成"),
-            ("h08", "触发时机"),
+            ("h08", "留在桌上的便签"),
         ] {
             assert!(detail(&s, id).unwrap().contains(expected));
         }
@@ -1089,9 +1114,9 @@ mod tests {
         s.creative.hooks.push(
             serde_json::from_value(json!({
                 "id":"h09", "status":"invalidated", "evidence":[],
-                "ready_since":null, "created_turn":18, "created_at":"2026-10-19T09:00:00Z",
-                "proposal":{"detail":"十二点前叫醒午睡的香草", "existing_evidence":null,
-                    "trigger_window":"中午十二点前", "earliest_time":null}
+                "ready_since":null, "payoff_backoff_until_turn":null, "payoff_miss_count":0,
+                "created_turn":18, "created_at":"2026-10-19T09:00:00Z",
+                "proposal":{"detail":"十二点前叫醒午睡的香草", "existing_evidence":null, "earliest_time":null}
             }))
             .unwrap(),
         );

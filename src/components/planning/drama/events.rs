@@ -24,6 +24,7 @@ pub struct CreativeTaskConfig {
 pub struct SetupsConfig {
     pub candidate_count: usize,
     pub max_active_hooks: usize,
+    pub max_scheduled_hooks: usize,
     pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
@@ -35,6 +36,9 @@ impl SetupsConfig {
         }
         if self.max_active_hooks == 0 || self.max_active_hooks > 200 {
             return Err(invalid("setups.max_active_hooks must be in 1..=200"));
+        }
+        if self.max_scheduled_hooks == 0 || self.max_scheduled_hooks > 200 {
+            return Err(invalid("setups.max_scheduled_hooks must be in 1..=200"));
         }
         if !self.history.is_valid() {
             return Err(invalid(
@@ -56,7 +60,8 @@ pub struct PayoffConfig {
     pub candidate_count: usize,
     pub history: HistoryPolicy,
     pub timeout_seconds: u64,
-    pub empty_backoff_turns: usize,
+    pub backoff_schedule_turns: Vec<usize>,
+    pub player_reject_backoff_turns: Vec<usize>,
     pub ordinary_priority_pressure: f64,
     pub instructions: String,
 }
@@ -73,6 +78,11 @@ impl PayoffConfig {
         if self.timeout_seconds == 0 {
             return Err(invalid("payoff.timeout_seconds must be >= 1"));
         }
+        validate_backoff_schedule("payoff.backoff_schedule_turns", &self.backoff_schedule_turns)?;
+        validate_backoff_schedule(
+            "payoff.player_reject_backoff_turns",
+            &self.player_reject_backoff_turns,
+        )?;
         if !self.ordinary_priority_pressure.is_finite() || self.ordinary_priority_pressure <= 0.0 {
             return Err(invalid(
                 "payoff.ordinary_priority_pressure must be finite and > 0",
@@ -83,6 +93,15 @@ impl PayoffConfig {
         }
         Ok(())
     }
+}
+fn validate_backoff_schedule(field: &str, schedule: &[usize]) -> Result<()> {
+    if schedule.is_empty() || schedule.len() > 10 {
+        return Err(invalid(&format!("{field} must contain 1..=10 steps")));
+    }
+    if schedule.iter().any(|&step| step == 0 || step > 200) {
+        return Err(invalid(&format!("{field} steps must be in 1..=200")));
+    }
+    Ok(())
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -923,7 +942,6 @@ impl ComedyReview {
 pub struct HookCandidate {
     pub detail: String,
     pub existing_evidence: Option<Citation>,
-    pub trigger_window: String,
     pub earliest_time: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -960,7 +978,7 @@ impl HookProposals {
         let mut details = BTreeSet::new();
         let mut valid = Vec::new();
         for c in &self.candidates {
-            if c.detail.trim().is_empty() || c.trigger_window.trim().is_empty() {
+            if c.detail.trim().is_empty() {
                 continue;
             }
             if let Some(earliest) = &c.earliest_time
@@ -995,6 +1013,7 @@ impl HookProposals {
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Hook {
     pub id: String,
     pub proposal: HookCandidate,
@@ -1002,8 +1021,31 @@ pub struct Hook {
     pub evidence: Vec<Citation>,
     pub ready_since: Option<usize>,
     pub payoff_backoff_until_turn: Option<usize>,
+    pub payoff_miss_count: usize,
     pub created_turn: usize,
     pub created_at: String,
+}
+impl Hook {
+    pub fn is_time_dormant(&self, committed_time: &str) -> bool {
+        self.status == HookStatus::Established
+            && self.proposal.earliest_time.as_deref().is_some_and(|t| {
+                timestamp(t).is_ok_and(|et| timestamp(committed_time).is_ok_and(|now| now < et))
+            })
+    }
+
+    pub fn record_payoff_bounce(&mut self, turn: usize, schedule: &[usize]) {
+        self.payoff_miss_count = self.payoff_miss_count.saturating_add(1);
+        if let Some(&step) =
+            schedule.get(self.payoff_miss_count.saturating_sub(1).min(schedule.len().saturating_sub(1)))
+        {
+            self.payoff_backoff_until_turn = Some(turn.saturating_add(step));
+        }
+    }
+
+    pub fn reset_payoff_backoff(&mut self) {
+        self.payoff_miss_count = 0;
+        self.payoff_backoff_until_turn = None;
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SelectedPayoff {
@@ -1400,12 +1442,29 @@ impl TryFrom<CreativeStateWire> for CreativeState {
 }
 
 impl CreativeState {
-    pub fn active_hook_count(&self) -> usize {
-        self.hooks.iter().filter(|h| h.status.is_open()).count()
+    pub fn active_hook_count(&self, committed_time: Option<&str>) -> usize {
+        self.hooks
+            .iter()
+            .filter(|h| {
+                h.status.is_open()
+                    && committed_time.is_none_or(|now| !h.is_time_dormant(now))
+            })
+            .count()
     }
 
-    pub fn has_setup_capacity(&self, config: &SetupsConfig) -> bool {
-        self.active_hook_count() < config.max_active_hooks
+    pub fn scheduled_hook_count(&self, committed_time: Option<&str>) -> usize {
+        let Some(now) = committed_time else {
+            return 0;
+        };
+        self.hooks
+            .iter()
+            .filter(|h| h.status.is_open() && h.is_time_dormant(now))
+            .count()
+    }
+
+    pub fn has_setup_capacity(&self, config: &SetupsConfig, committed_time: &str) -> bool {
+        self.active_hook_count(Some(committed_time)) < config.max_active_hooks
+            && self.scheduled_hook_count(Some(committed_time)) < config.max_scheduled_hooks
     }
 
     pub(crate) fn has_wish_capacity(&self, config: &WishConfig) -> bool {
@@ -1448,6 +1507,7 @@ impl CreativeState {
             environment_dedup_window,
             2,
             2,
+            &[3, 6, 12],
         )?;
         Ok(())
     }
@@ -1463,8 +1523,9 @@ impl CreativeState {
         environment_dedup_window: usize,
         wish_surface_cooldown_turns: usize,
         wish_max_unperformed_attempts: usize,
+        payoff_backoff_schedule: &[usize],
     ) -> Result<Self> {
-        self.update_hooks(review, committed, at, turn)?;
+        self.update_hooks(review, committed, at, turn, payoff_backoff_schedule)?;
         self.update_comedy_state(review, committed, hard_max_beats)?;
         self.update_environment_state(
             review,
@@ -1485,11 +1546,13 @@ impl CreativeState {
         committed: &[(usize, &str)],
         at: &str,
         turn: usize,
+        payoff_backoff_schedule: &[usize],
     ) -> Result<()> {
         let hook_ids: BTreeSet<_> = review.hooks.iter().map(|r| &r.id).collect();
         if hook_ids.len() != review.hooks.len() {
             return Err(invalid("duplicate hook update"));
         }
+        let previous_selected_payoff = self.selected_payoff.as_ref().map(|p| p.hook_id.clone());
         for r in &review.hooks {
             let h = self
                 .hooks
@@ -1541,14 +1604,32 @@ impl CreativeState {
                 return Err(invalid("hook cannot be ready before its earliest time"));
             }
             h.status = r.status;
+            let mut added_evidence = false;
             for citation in &r.evidence {
                 if !h.evidence.contains(citation) {
                     h.evidence.push(citation.clone());
+                    added_evidence = true;
                 }
             }
             if r.status == HookStatus::Ready {
                 h.ready_since.get_or_insert(turn);
+            } else if r.status == HookStatus::Established {
+                h.ready_since = None;
             }
+            if added_evidence
+                && previous_selected_payoff.as_deref() != Some(h.id.as_str())
+                && h.status.is_open()
+            {
+                h.reset_payoff_backoff();
+            }
+        }
+        // If a selected payoff was handed to Writer on the previous turn and was not recovered
+        // or invalidated, apply stepped backoff so it cannot loop every turn.
+        if let Some(hook_id) = previous_selected_payoff
+            && let Some(hook) = self.hooks.iter_mut().find(|h| h.id == hook_id)
+            && hook.status.is_open()
+        {
+            hook.record_payoff_bounce(turn, payoff_backoff_schedule);
         }
         // Expire any proposed optional_setup from an earlier turn that was not planted in prose.
         for hook in &mut self.hooks {
@@ -1745,14 +1826,11 @@ impl CreativeState {
                     && h.payoff_backoff_until_turn
                         .is_none_or(|until| turn >= until)
             })
-            .min_by_key(|h| (h.ready_since, h.created_turn, &h.id))
+            .min_by_key(|h| (h.payoff_miss_count, h.ready_since, h.created_turn, &h.id))
     }
-    pub fn record_empty_payoff(&mut self, hook_id: &str, turn: usize, backoff_turns: usize) {
-        if backoff_turns == 0 {
-            return;
-        }
+    pub fn record_payoff_bounce(&mut self, hook_id: &str, turn: usize, schedule: &[usize]) {
         if let Some(hook) = self.hooks.iter_mut().find(|h| h.id == hook_id) {
-            hook.payoff_backoff_until_turn = Some(turn.saturating_add(backoff_turns));
+            hook.record_payoff_bounce(turn, schedule);
         }
     }
     pub fn accept_prewarmed_setup(
@@ -1780,6 +1858,7 @@ impl CreativeState {
                 proposal,
                 ready_since: None,
                 payoff_backoff_until_turn: None,
+                payoff_miss_count: 0,
                 created_turn: turn,
                 created_at: scanned_at.to_owned(),
             });
@@ -2150,7 +2229,6 @@ mod wire_tests {
             candidates: vec![HookCandidate {
                 detail: "碗底还剩蜜香蛋奶液".into(),
                 existing_evidence: None,
-                trigger_window: "下轮收拾料理台时".into(),
                 earliest_time: None,
             }],
         };
@@ -2180,7 +2258,7 @@ mod wire_tests {
             )
             .unwrap();
         assert_eq!(state.hooks[0].status, HookStatus::Invalidated);
-        assert_eq!(state.active_hook_count(), 0);
+        assert_eq!(state.active_hook_count(Some("2026-09-04T06:30:00+09:00")), 0);
 
         // Setup schema stays turn-invariant for cache reuse; semantic sampling rejects older turns.
         let schema = HookProposals::schema(5).unwrap();
@@ -2197,7 +2275,6 @@ mod wire_tests {
             candidates: vec![HookCandidate {
                 detail: "older turn detail".into(),
                 existing_evidence: Some(Citation { turn: 12 }),
-                trigger_window: "later".into(),
                 earliest_time: None,
             }],
         };

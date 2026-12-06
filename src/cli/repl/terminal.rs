@@ -1127,17 +1127,21 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(setups) = &config.setups {
         writeln!(
             out,
-            "伏笔设定: 候选数={}, 活跃上限={}, history={}",
+            "伏笔设定: 候选数={}, 活跃上限={}, 定时休眠上限={}, history={}",
             setups.candidate_count,
             setups.max_active_hooks,
+            setups.max_scheduled_hooks,
             setups.history.summary()
         )?;
     }
     if let Some(po) = &config.payoff {
         writeln!(
             out,
-            "伏笔回收: 候选数={}, 空候选退避轮数={}, 高压普通优先阈值={}",
-            po.candidate_count, po.empty_backoff_turns, po.ordinary_priority_pressure
+            "伏笔回收: 候选数={}, 退避阶梯={:?}, 玩家拒退避={:?}, 高压普通优先阈值={}",
+            po.candidate_count,
+            po.backoff_schedule_turns,
+            po.player_reject_backoff_turns,
+            po.ordinary_priority_pressure
         )?;
     }
     if let Some(env) = &config.environment {
@@ -1355,7 +1359,9 @@ pub(super) fn render_planning(
             }
             if let Some(drama) = &state.drama {
                 let active_activities = drama.activities.current_activities().count();
-                let active_hooks = drama.creative.active_hook_count();
+                let now = state.through_time.as_deref();
+                let active_hooks = drama.creative.active_hook_count(now);
+                let scheduled_hooks = drama.creative.scheduled_hook_count(now);
                 let ready_established_hooks = drama
                     .creative
                     .hooks
@@ -1371,9 +1377,10 @@ pub(super) fn render_planning(
                 writeln!(out, "活跃活动数: {active_activities}")?;
                 writeln!(
                     out,
-                    "Drama: 方向数={}, 活跃伏笔数={}, 就绪/已确立钩子数={}",
+                    "Drama: 方向数={}, 活跃伏笔数={}, 定时休眠伏笔数={}, 就绪/已确立钩子数={}",
                     drama.directions().count(),
                     active_hooks,
+                    scheduled_hooks,
                     ready_established_hooks
                 )?;
             } else {

@@ -1,4 +1,4 @@
-version = 16
+version = 17
 
 [planner]
 enabled = true
@@ -121,6 +121,7 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/neko
 [drama_designer.event_designer.setups]
 candidate_count = 5
 max_active_hooks = 30
+max_scheduled_hooks = 40
 history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/setups.md"]
@@ -129,7 +130,8 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plan
 candidate_count = 5
 history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
-empty_backoff_turns = 3
+backoff_schedule_turns = [3, 6, 12]
+player_reject_backoff_turns = [6, 12]
 ordinary_priority_pressure = 6.0
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/payoff.md"]
 

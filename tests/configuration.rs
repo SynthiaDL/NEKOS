@@ -561,7 +561,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
     let source = include_str!("../planning.toml").replace("\r\n", "\n");
-    let obsolete_version = source.replacen("version = 16", "version = 15", 1);
+    let obsolete_version = source.replacen("version = 17", "version = 16", 1);
     assert_ne!(obsolete_version, source);
     assert!(
         crate::common::config_with_source(
@@ -1020,7 +1020,10 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
             retain_turns: 8,
         }
     );
-    assert_eq!(drama.unwrap().event_designer().setups.max_active_hooks, 30);
+    let drama = drama.unwrap();
+    let setups = &drama.event_designer().setups;
+    assert_eq!(setups.max_active_hooks, 30);
+    assert_eq!(setups.max_scheduled_hooks, 40);
 
     // Missing required per-task tables are rejected.
     for section in ["background", "persona", "events", "input_constraints"] {
@@ -1048,13 +1051,24 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
         );
     }
 
-    // Invalid setups.max_active_hooks = 0 is rejected.
-    let zero_hooks = source.replacen("max_active_hooks = 30", "max_active_hooks = 0", 1);
-    assert!(
-        PlanningConfigFile::parse(&zero_hooks)
-            .and_then(|f| f.resolve_checked(Path::new(".")))
-            .is_err()
-    );
+    // Invalid setups and payoff scheduling bounds are rejected.
+    for (from, to) in [
+        ("max_active_hooks = 30", "max_active_hooks = 0"),
+        ("max_scheduled_hooks = 40", "max_scheduled_hooks = 0"),
+        ("backoff_schedule_turns = [3, 6, 12]", "backoff_schedule_turns = []"),
+        ("backoff_schedule_turns = [3, 6, 12]", "backoff_schedule_turns = [0, 6]"),
+        ("player_reject_backoff_turns = [6, 12]", "player_reject_backoff_turns = []"),
+        ("player_reject_backoff_turns = [6, 12]", "player_reject_backoff_turns = [6, 0]"),
+    ] {
+        let invalid = source.replacen(from, to, 1);
+        assert_ne!(invalid, source, "{from}");
+        assert!(
+            PlanningConfigFile::parse(&invalid)
+                .and_then(|f| f.resolve_checked(Path::new(".")))
+                .is_err(),
+            "{from} -> {to}"
+        );
+    }
 }
 
 #[test]
@@ -1731,7 +1745,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .and_then(|file| file.resolve(Path::new("runtime.toml")))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 16", "version = 15", 1);
+    let obsolete_planning = planning_source.replacen("version = 17", "version = 16", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -1868,7 +1882,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .and_then(|file| file.resolve(Path::new("runtime.toml")))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 16", "version = 15", 1);
+    let obsolete_planning = planning_source.replacen("version = 17", "version = 16", 1);
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -1973,9 +1987,9 @@ fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs
         PlanningConfigFile::parse(source).and_then(|file| file.resolve_checked(Path::new(".")))
     };
     assert!(resolve(source).is_ok());
-    for version in [0, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
+    for version in [0, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] {
         assert!(
-            resolve(&source.replacen("version = 16", &format!("version = {version}"), 1)).is_err()
+            resolve(&source.replacen("version = 17", &format!("version = {version}"), 1)).is_err()
         );
     }
     for (from, to) in [

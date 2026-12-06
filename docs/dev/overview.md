@@ -96,7 +96,7 @@ flowchart TD
 | `CacheStrategy` / `PrefixGroup` | `inference/` 统一缓存策略（`ExplicitCrossSession` 的 Codex `IncrementalFork` 与 `SingleSessionOnly`）、三信号 Compaction 状态机与泛化单写多读前缀组（取代旧 `ForkGroup`），统一管理共享基线预热与并发扇出。 |
 | `Native Response` / `Thought Signature` | 模型原生回复对象与思考签名，仅同后端同模型链复用（`thought_signatures` 仅在同一 attempt 返修内按配置保留，提交时剥离）；跨模型/跨后端返修只传可见文本，提交时归属终稿产出模型。 |
 | `Direction` | 给 Writer 的待演出提案，演出或退出后转入历史记账；所有事实识别直接以已提交正文为准，不再维护独立事件账本。 |
-| `Hook`（`Setups` / `Payoff`） | 提交后空闲预热扫描最新已提交正文产生的伏笔（带 `created_at` 与活跃池上限），由 `Events` 维护生命周期并在后续回合由 `Payoff` 回收（支持空候选退避）。 |
+| `Hook`（`Setups` / `Payoff`） | 提交后空闲预热扫描最新已提交正文产生的伏笔（带 `created_at`、未来定时休眠池与活跃池上限），由 `Events` 维护生命周期并在后续回合由 `Payoff` 回收（四路落空统一阶梯退避且不自动删枪）。 |
 | `Character Wish` | 待机人物愿望：空闲期低频蓄水生成具象小企划，线上由 `WishGate` 门控并零额外延迟直投 Writer，落地后汇入正文与后续伏笔闭环。 |
 | `Facet` / `Characterization` / `RelationshipGroup` | `Facet` 是普通选角抽中的角色侧面；`Characterization` 是选角后的 `actor-local` 表现层；`RelationshipGroup` 是不占方向容量的独立关系机会累计与单轮取向。 |
 | `RunningGag` | 独立于 `Direction` 生命周期的跨轮连续笑点，由 `ComedyEscalation` 阶梯推进至软/硬上限后收束。 |

@@ -206,17 +206,48 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
                 proposal: HookCandidate {
                     detail: "细节".into(),
                     existing_evidence: None,
-                    trigger_window: "合适时机".into(),
                     earliest_time: None,
                 },
                 status,
                 evidence: vec![],
                 ready_since: None,
+                payoff_miss_count: 0,
                 payoff_backoff_until_turn: None,
                 created_turn: 1,
                 created_at: "2026-01-01T00:00:00Z".into(),
             });
         }
+        // Add a clock-dormant Established hook (earliest_time > committed_time) and a future Proposed hook.
+        creative.hooks.push(Hook {
+            id: "dormant-future".into(),
+            proposal: HookCandidate {
+                detail: "晚饭后一起确认奶油".into(),
+                existing_evidence: None,
+                earliest_time: Some("2026-01-01T06:00:00Z".into()),
+            },
+            status: HookStatus::Established,
+            evidence: vec![],
+            ready_since: None,
+            payoff_miss_count: 0,
+            payoff_backoff_until_turn: None,
+            created_turn: 1,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        });
+        creative.hooks.push(Hook {
+            id: "proposed-future".into(),
+            proposal: HookCandidate {
+                detail: "稍后要送的围裙".into(),
+                existing_evidence: None,
+                earliest_time: Some("2026-01-01T06:00:00Z".into()),
+            },
+            status: HookStatus::Proposed,
+            evidence: vec![],
+            ready_since: None,
+            payoff_miss_count: 0,
+            payoff_backoff_until_turn: None,
+            created_turn: 1,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        });
     });
     let before = planner.state().clone();
     let tasks = planner.recognition_tasks().unwrap();
@@ -232,8 +263,9 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
         .iter()
         .map(|entry| entry["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, vec!["proposed", "established", "ready"]);
+    assert_eq!(ids, vec!["proposed", "established", "ready", "proposed-future"]);
     assert!(hooks.iter().all(|h| h["created_at"] == "2026-01-01T00:00:00Z"));
+    assert!(hooks.iter().all(|h| h.get("trigger_window").is_none()));
     assert_eq!(*planner.state(), before);
     assert_eq!(
         planner
@@ -244,8 +276,132 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
             .creative
             .hooks
             .len(),
-        HookStatus::VARIANTS.len()
+        HookStatus::VARIANTS.len() + 2
     );
+}
+
+#[test]
+fn setup_input_separates_scheduled_hooks_and_player_rejection_applies_backoff() {
+    use nekos::components::planning::drama::events::{Citation, Hook, HookCandidate, HookStatus};
+    use nekos::components::planning::{PlanningTask, RecognitionResult};
+    use serde_json::json;
+
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    let config =
+        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let characters = config.planner.unwrap().characters.clone();
+
+    let mut planner = super::support::planner_with_history(
+        true,
+        super::support::context_with_turns(1).transcript,
+    );
+    super::support::edit_initial_state(&mut planner, |initial| {
+        let creative = &mut initial.drama.as_mut().unwrap().creative;
+        creative.hooks.push(Hook {
+            id: "hook-ready".into(),
+            proposal: HookCandidate {
+                detail: "柜台后的配方纸条".into(),
+                existing_evidence: None,
+                earliest_time: None,
+            },
+            status: HookStatus::Ready,
+            evidence: vec![Citation { turn: 1 }],
+            ready_since: Some(1),
+            payoff_miss_count: 0,
+            payoff_backoff_until_turn: None,
+            created_turn: 1,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        });
+        creative.hooks.push(Hook {
+            id: "hook-scheduled".into(),
+            proposal: HookCandidate {
+                detail: "晚上打烊后再一起试奶油".into(),
+                existing_evidence: None,
+                earliest_time: Some("2026-01-01T20:00:00Z".into()),
+            },
+            status: HookStatus::Established,
+            evidence: vec![Citation { turn: 1 }],
+            ready_since: None,
+            payoff_miss_count: 0,
+            payoff_backoff_until_turn: None,
+            created_turn: 1,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        });
+    });
+
+    // 1. Setups request splits active_hooks vs scheduled_hooks without trigger_window.
+    let setup_plan = planner.setup_generation_plan().unwrap().unwrap();
+    let setup_input: serde_json::Value =
+        serde_json::from_str(&setup_plan.request.request.input.text()).unwrap();
+    let active_ids: Vec<_> = setup_input["active_hooks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["detail"].as_str().unwrap())
+        .collect();
+    let scheduled_ids: Vec<_> = setup_input["scheduled_hooks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["detail"].as_str().unwrap())
+        .collect();
+    assert_eq!(active_ids, vec!["柜台后的配方纸条"]);
+    assert_eq!(scheduled_ids, vec!["晚上打烊后再一起试奶油"]);
+    assert!(setup_input["active_hooks"][0].get("trigger_window").is_none());
+    assert!(setup_input["scheduled_hooks"][0].get("trigger_window").is_none());
+
+    // 2. Player rejection via InputConstraints downgrades Ready -> Established and steps player backoff.
+    let background = BackgroundUpdate {
+        target_time: "2026-01-01T00:05:00Z".into(),
+        foreground: characters.clone(),
+        updates: vec![],
+        visible: vec![],
+        offscreen_exits: vec![],
+    };
+    let checked_bg = planner.check_background(Background::new(background)).unwrap();
+    let parts = vec![
+        RecognitionResult::decode(
+            PlanningTask::Persona,
+            json!({"appearances":[{"turn":1,"facets":[]}],"eligibility":characters.iter().map(|actor| json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()}),
+        )
+        .unwrap(),
+        RecognitionResult::decode(
+            PlanningTask::Interaction,
+            json!({"activity_turns":[{"turn":1,"scenes":[],"activities":[]}],"pending_requests":[]}),
+        )
+        .unwrap(),
+        RecognitionResult::decode(PlanningTask::Events, json!({"reviews":[],"facts":{"hooks":[]}}))
+            .unwrap(),
+        RecognitionResult::decode(
+            PlanningTask::InputConstraints,
+            json!({"required_actors":[],"events_block_new_reason":"skip","relationships_block_new_reason":null,"rejected_hook_ids":["hook-ready"]}),
+        )
+        .unwrap(),
+    ];
+    let checked = parts
+        .into_iter()
+        .map(|r| planner.check_recognition(Recognition::new(r), &checked_bg).unwrap())
+        .collect();
+    planner
+        .prepare_recognitions(checked_bg, checked)
+        .unwrap()
+        .apply(&mut planner)
+        .unwrap();
+
+    let hook = planner
+        .state()
+        .drama
+        .as_ref()
+        .unwrap()
+        .creative
+        .hooks
+        .iter()
+        .find(|h| h.id == "hook-ready")
+        .unwrap();
+    assert_eq!(hook.status, HookStatus::Established);
+    assert_eq!(hook.ready_since, None);
+    assert_eq!(hook.payoff_miss_count, 1);
+    assert_eq!(hook.payoff_backoff_until_turn, Some(8));
 }
 
 #[test]

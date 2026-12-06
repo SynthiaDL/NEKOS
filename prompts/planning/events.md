@@ -11,16 +11,23 @@
 
 ## 伏笔与待核验节拍 facts
 
-输入 state.creative 提供未回收、未失效伏笔（每条含 `id`、`status`、`created_at`、`detail`，以及可选的 `trigger_window`、`earliest_time`、`evidence`、`future_plan_disabled`）；已归档记录由程序保留并校验，不因输入省略而重新创建。
+输入 state.creative 提供当前活跃的未回收、未失效伏笔（每条含 `id`、`status`、`created_at`、`detail`，以及可选的 `earliest_time`、`evidence`、`future_plan_disabled`）；尚未到达 `earliest_time` 的远期定时伏笔已由程序按时间休眠，不出现在本列表中；已归档与休眠记录均由程序保留并校验，不因输入省略而重新创建或失效。
 
-`facts={hooks,running_gag,reactive_performed,environment_performed,wish_performed}`。`hooks` 只输出状态或证据发生变化的未回收/未失效伏笔，没有变化时为空数组；省略表示保留，不表示结束或删除。
+`facts={hooks,running_gag,reactive_performed,environment_performed,wish_performed}`。`hooks` 只输出状态或证据发生变化的活跃伏笔，没有变化时为空数组；省略表示保留，不表示结束或删除。
 
-- hooks 只输出状态或证据发生变化的未回收/失效伏笔：id/status/evidence。proposed 尚未由终稿正文建立；established 已由终稿建立；ready 已满足 earliest_time，且 trigger_window 指向的回收时机、在场人物或话题契机已经到来（仅静态前提成立但目标时机或场合未到，例如午间面对晚餐/宵夜伏笔，应保持 established 或从 ready 退回 established；trigger_window 到来仅对应 ready，不等于伏笔已回收；玩家本轮输入是否拒绝由其他任务判定）；recovered 仅在新终稿实际围绕 detail 展开互动或消费该细节时标记；invalidated 已提交变化、时间推进或场景转换已经消解、替代其前提或使原来的展开机会自然过去。提案不是事实。
-- 每次比照每条伏笔的 `created_at` 与当前 `committed_time`，结合 `detail`、`trigger_window` 与最新已提交正文所确立的场景、时段与状态，动态判断其前提是否仍然成立、展开机会是否仍在，以及现在展开是否需要重新制造已经结束的状态：
-  - 若伏笔的静态前提或 `trigger_window` 依赖的特定时空、当下状态或机会窗口已在时间推进或场景转换中自然过去，即使具体结束发生在更早轮次，也应直接以当前确立新时段、新场景或新状态的 `event_turns` 轮次为 `evidence` 标为 `invalidated`；
-  - 相反，不绑定已逝即时场景、仍具跨时段或长期回调空间的伏笔（如未兑现的约定、持续有效的个人心得/兴趣/物件或尚未到达的未来时段机会），不因没有新台词、经过多轮、方向被取代或当前人物离屏而单独失效，保持 `established`（暂时不相容时可从 `ready` 退回 `established`）。
-  - 不为回收旧伏笔重新制造已经结束的前提，也不要求所有伏笔最终回收；失效更新不补造未发生的事件。
-- facts 中的 evidence={turn} 指向当前分支已提交 narrative 的相关轮次，不输出证据文本，只输出新增依据，程序保留累计历史，不追溯改写前情、不添加当前未提交输入为证据。不要创造伏笔回收步骤、固定台词或他人反应链。
+- `hooks` 只输出状态或证据发生变化的伏笔：`id/status/evidence`。各状态语义如下：
+  - `proposed`：尚未由终稿正文建立。
+  - `established`：已由终稿正文建立且前提仍有效，但眼下尚未到来自然展开的现场契机（例如核心人物或物件当前离屏/不在同一场景、`detail` 明确绑定的特定地点或活动环节尚未进入，或众人正忙于冲突事务）。
+  - `ready`：已满足 `earliest_time`（如有），且结合 `detail` 与当前 `committed_time`、`foreground` 及最新已提交正文确立的地点、话题与氛围，**眼下已适合由在场人物自然提起、察觉、承接或推进该伏笔**。
+    - 区分**“提起/开头的契机”**与**“最终兑现的方式”**：只要 `detail` 未明确限定专属场所或回避他人，且核心人物/物件在当前现场、氛围相容，就不额外加设原文未声明的前提条件。
+    - 若 `detail` 明确绑定尚未进入的地点、物件或活动环节，或核心人物/物件不在当前现场，应保持 `established`（若先前为 `ready` 但人物离场或场景已转离，退回 `established`）。
+    - `ready` 仅代表契机已到、可进入回收候选，不等于伏笔已回收；玩家本轮未提交输入是否拒绝由其他任务判定。
+  - `recovered`：仅在新终稿实际围绕 `detail` 展开互动、察觉处理或兑现消费该伏笔时标记（若仅提前顺口提醒并再次推迟到约定时间，应补充新 `evidence` 并维持 `established`，不判 `recovered`）。
+  - `invalidated`：每次比照每条伏笔的 `created_at` 与当前 `committed_time`，结合 `detail` 与最新已提交正文确立的场景、时段与状态动态判断，区分两类前提：
+    - **绑定瞬时场景、短暂时段或即时状态的伏笔**（如当餐剩余吃食、临时过客、特定出发前的瞬时姿态/神态/情绪、或单次已完成工序）：一旦时间已明显跨过对应时段（如午饭进入晚饭、数小时前的临时散客），或最新已提交正文已打断、替代、越过该瞬间（即使正文未逐字交代收尾），应直接以当前确立新时段/新状态的 `event_turns` 为 `evidence` 标为 `invalidated`；
+    - **跨时段仍具回调空间的伏笔**（如未兑现的约定/待办、**起因虽早但答案至今未解开的悬念**、完整留存的待处理物件，以及仅经过短时间且人物只是暂时离屏、正文尚未交代消解的状态）：不因经过数轮、人物暂时离屏或话题岔开而失效，保持 `established`；仅当明确取消、前提被覆盖或对应大时段已彻底过去时才标 `invalidated`。
+    - 不为回收旧伏笔重新制造已经结束的前提，也不要求所有伏笔最终回收；失效更新不补造未发生的事件。
+- facts 中的 `evidence={turn}` 指向当前分支已提交 narrative 的相关轮次，不输出证据文本，只输出新增依据，程序保留累计历史，不追溯改写前情、不添加当前未提交输入为证据。不要创造伏笔回收步骤、固定台词或他人反应链。
 
 ### 待核验喜剧包袱核、连续回、环境实况与待机愿望（`facts.running_gag`、`facts.reactive_performed`、`facts.environment_performed` 与 `facts.wish_performed`）
 

@@ -1964,15 +1964,10 @@ fn setup_output_has_no_usable_candidates(output: &str) -> bool {
         return false;
     };
     !candidates.iter().any(|candidate| {
-        let detail = candidate
+        candidate
             .get("detail")
             .and_then(serde_json::Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty());
-        let trigger = candidate
-            .get("trigger_window")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty());
-        detail && trigger
+            .is_some_and(|s| !s.trim().is_empty())
     })
 }
 

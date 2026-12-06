@@ -400,7 +400,6 @@ mod tests {
             .check_output(json!({"candidates":[{
                 "detail":"香草口袋里的草莓贴纸",
                 "existing_evidence":{"turn":2},
-                "trigger_window":"稍后香草掏口袋时",
                 "earliest_time":null
             }]}))
             .unwrap();
@@ -416,7 +415,6 @@ mod tests {
             .check_output(json!({"candidates":[{
                 "detail":"桌上刚放好的点心袋",
                 "existing_evidence":null,
-                "trigger_window":"稍后路过餐桌时",
                 "earliest_time":null
             }]}))
             .unwrap();
@@ -432,7 +430,6 @@ mod tests {
             .check_output(json!({"candidates":[{
                 "detail":"旧回合的一楼瓷杯",
                 "existing_evidence":{"turn":1},
-                "trigger_window":"稍后回到一楼时",
                 "earliest_time":null
             }]}))
             .unwrap();
@@ -455,9 +452,10 @@ mod tests {
             "task":{
                 "id":"tea-hook", "created_turn":1, "created_at":"2026-10-19T10:00:00Z",
                 "status":"ready", "evidence":[{"turn":1}], "ready_since":1,
+                "payoff_backoff_until_turn":null, "payoff_miss_count":0,
                 "proposal":{
                     "detail":"桌上的红茶糖", "existing_evidence":{"turn":1},
-                    "trigger_window":"众人喝茶歇息时", "earliest_time":null
+                    "earliest_time":null
                 }
             }
         }))

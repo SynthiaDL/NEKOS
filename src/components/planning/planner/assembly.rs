@@ -635,6 +635,7 @@ impl WorldPlanningSession<'_> {
             event_designer.environment.dedup_window,
             event_designer.wish.surface_cooldown_turns,
             event_designer.wish.max_unperformed_attempts,
+            &event_designer.payoff.backoff_schedule_turns,
         )?;
         if value.reviews.len() != state.directions().count()
             || state.directions().any(|d| {
@@ -776,6 +777,12 @@ impl WorldPlanningSession<'_> {
             (next.drama.as_mut(), batch.input_constraints.as_ref())
             && !constraints.rejected_hook_ids.is_empty()
         {
+            let turn = self.context.next_turn_number();
+            let player_reject_schedule = &self
+                .drama_config()?
+                .event_designer()
+                .payoff
+                .player_reject_backoff_turns;
             for hook in &mut drama.creative.hooks {
                 if constraints.rejected_hook_ids.contains(&hook.id)
                     && hook.status == crate::components::planning::drama::events::HookStatus::Ready
@@ -783,6 +790,7 @@ impl WorldPlanningSession<'_> {
                     hook.status =
                         crate::components::planning::drama::events::HookStatus::Established;
                     hook.ready_since = None;
+                    hook.record_payoff_bounce(turn, player_reject_schedule);
                 }
             }
         }
@@ -937,9 +945,18 @@ impl WorldPlanningSession<'_> {
             .ok_or_else(|| invalid("planner has not finished"))?;
         let inputs = WorldInputs::from_background(output.background)
             .with_timing(&self.context.current_time, start);
+        let payoff_backoff_schedule = self
+            .config
+            .map(|c| c.event_designer().payoff.backoff_schedule_turns.clone())
+            .unwrap_or_default();
         Ok((
             self.context,
-            PlannedWorld::new(self.state, inputs, self.writer_contracts),
+            PlannedWorld::new(
+                self.state,
+                inputs,
+                self.writer_contracts,
+                payoff_backoff_schedule,
+            ),
         ))
     }
 }

@@ -17,7 +17,6 @@ fn hook_candidates(existing: Option<Citation>) -> HookProposals {
         candidates: vec![HookCandidate {
             detail: "shell".into(),
             existing_evidence: existing,
-            trigger_window: "later when sorting keepsakes".into(),
             earliest_time: Some("2026-10-05T10:00:00Z".into()),
         }],
     }
@@ -39,11 +38,11 @@ fn setup_generation_records_last_setup_turn_and_does_not_establish_new_details()
 }
 
 #[test]
-fn hook_can_be_invalidated_by_committed_change_and_rejects_blank_trigger_window() {
+fn hook_can_be_invalidated_by_committed_change_and_rejects_blank_detail() {
     let mut state = CreativeState::default();
     let committed = vec![(1, "ball shell"), (2, "finished playing and went home")];
     let mut blank = hook_candidates(Some(citation(1)));
-    blank.candidates[0].trigger_window = "   ".into();
+    blank.candidates[0].detail = "   ".into();
     let mut blank_state = state.clone();
     blank_state
         .accept_hooks(&blank, &[1], &committed, 5, "seed", 2, AT)
@@ -199,6 +198,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         status: HookStatus::Ready,
         evidence: vec![citation(1)],
         ready_since: Some(2),
+        payoff_miss_count: 0,
         payoff_backoff_until_turn: None,
         created_turn: 1,
         created_at: AT.into(),
@@ -309,15 +309,18 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
     assert!(message.contains("target_turns"), "{message}");
     assert_eq!(state, before);
 
-    let make_cfg = |max_active_hooks| nekos::components::planning::drama::events::SetupsConfig {
-        candidate_count: 5,
-        max_active_hooks,
-        history: nekos::components::context::HistoryPolicy::Compact {
-            compaction_limit: 65_000,
-            retain_turns: 8,
-        },
-        timeout_seconds: 60,
-        instructions: "setup".into(),
+    let make_cfg = |max_active_hooks, max_scheduled_hooks| {
+        nekos::components::planning::drama::events::SetupsConfig {
+            candidate_count: 5,
+            max_active_hooks,
+            max_scheduled_hooks,
+            history: nekos::components::context::HistoryPolicy::Compact {
+                compaction_limit: 65_000,
+                retain_turns: 8,
+            },
+            timeout_seconds: 60,
+            instructions: "setup".into(),
+        }
     };
     let empty = HookProposals { candidates: vec![] };
     state
@@ -325,8 +328,10 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
         .unwrap();
     assert!(state.hooks.is_empty());
     assert_eq!(state.last_setup_turn, Some(2));
-    assert!(state.has_setup_capacity(&make_cfg(1)));
+    assert!(state.has_setup_capacity(&make_cfg(1, 1), AT));
 
+    // This established hook has earliest_time = 2026-10-05T10:00:00Z (> AT = 2026-10-04T10:00:00Z),
+    // so at AT it is clock-dormant (counted against max_scheduled_hooks, not max_active_hooks).
     state
         .accept_hooks(
             &hook_candidates(Some(citation(2))),
@@ -338,9 +343,28 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
             AT,
         )
         .unwrap();
-    assert_eq!(state.active_hook_count(), 1);
-    assert!(!state.has_setup_capacity(&make_cfg(1)));
-    assert!(state.has_setup_capacity(&make_cfg(2)));
+    assert!(state.hooks[0].is_time_dormant(AT));
+    assert_eq!(state.active_hook_count(Some(AT)), 0);
+    assert_eq!(state.scheduled_hook_count(Some(AT)), 1);
+    assert!(state.has_setup_capacity(&make_cfg(1, 2), AT));
+    assert!(!state.has_setup_capacity(&make_cfg(1, 1), AT));
+
+    // Once committed time reaches earliest_time, it wakes into the active pool automatically.
+    let woken_at = "2026-10-05T10:00:00Z";
+    assert!(!state.hooks[0].is_time_dormant(woken_at));
+    assert_eq!(state.active_hook_count(Some(woken_at)), 1);
+    assert_eq!(state.scheduled_hook_count(Some(woken_at)), 0);
+    assert!(!state.has_setup_capacity(&make_cfg(1, 2), woken_at));
+    assert!(state.has_setup_capacity(&make_cfg(2, 2), woken_at));
+
+    // A Proposed hook with future earliest_time is never clock-dormant so T+1 can check planting.
+    let mut proposed_state = CreativeState::default();
+    proposed_state
+        .accept_hooks(&hook_candidates(None), &[2], &committed, 5, "seed", 3, AT)
+        .unwrap();
+    assert!(!proposed_state.hooks[0].is_time_dormant(AT));
+    assert_eq!(proposed_state.active_hook_count(Some(AT)), 1);
+    assert_eq!(proposed_state.scheduled_hook_count(Some(AT)), 0);
 }
 
 #[test]
@@ -354,7 +378,6 @@ fn setup_schema_is_turn_invariant_and_sample_rejects_backward_mining() {
     let valid_existing = serde_json::json!({"candidates":[{
         "detail": "shell",
         "existing_evidence": {"turn": 3},
-        "trigger_window": "later when sorting keepsakes",
         "earliest_time": null
     }]});
     assert!(jsonschema::validate(&schema, &valid_existing).is_ok());
@@ -362,7 +385,6 @@ fn setup_schema_is_turn_invariant_and_sample_rejects_backward_mining() {
     let valid_new = serde_json::json!({"candidates":[{
         "detail": "new shell",
         "existing_evidence": null,
-        "trigger_window": "later when sorting keepsakes",
         "earliest_time": null
     }]});
     assert!(jsonschema::validate(&schema, &valid_new).is_ok());
@@ -370,15 +392,21 @@ fn setup_schema_is_turn_invariant_and_sample_rejects_backward_mining() {
     let zero_turn = serde_json::json!({"candidates":[{
         "detail": "zero turn",
         "existing_evidence": {"turn": 0},
-        "trigger_window": "later",
         "earliest_time": null
     }]});
     assert!(jsonschema::validate(&schema, &zero_turn).is_err());
 
+    let unexpected_trigger_window = serde_json::json!({"candidates":[{
+        "detail": "legacy field",
+        "existing_evidence": null,
+        "trigger_window": "obsolete",
+        "earliest_time": null
+    }]});
+    assert!(jsonschema::validate(&schema, &unexpected_trigger_window).is_err());
+
     let backward_mining: HookProposals = serde_json::from_value(serde_json::json!({"candidates":[{
         "detail": "old shell",
         "existing_evidence": {"turn": 2},
-        "trigger_window": "later",
         "earliest_time": null
     }]}))
     .unwrap();
@@ -412,7 +440,8 @@ fn setup_candidate_limit_error_preserves_state() {
 }
 
 #[test]
-fn empty_payoff_backoff_rotates_and_expires_on_schedule() {
+fn stepped_payoff_backoff_rotates_resets_on_new_evidence_and_never_auto_expires() {
+    let schedule = &[3, 6, 12];
     let mut state = CreativeState::default();
     for (id, ready_since) in [("h1", 1), ("h2", 2)] {
         state.hooks.push(Hook {
@@ -421,20 +450,81 @@ fn empty_payoff_backoff_rotates_and_expires_on_schedule() {
             status: HookStatus::Ready,
             evidence: vec![citation(1)],
             ready_since: Some(ready_since),
+            payoff_miss_count: 0,
             payoff_backoff_until_turn: None,
             created_turn: 1,
             created_at: AT.into(),
         });
     }
     assert_eq!(state.ready_hook(3).unwrap().id, "h1");
-    state.record_empty_payoff("h1", 3, 3);
-    // Backoff rotates to h2 until turn 6.
+    state.record_payoff_bounce("h1", 3, schedule);
+    assert_eq!(state.hooks[0].payoff_miss_count, 1);
+    assert_eq!(state.hooks[0].payoff_backoff_until_turn, Some(6));
+    // Backoff rotates to h2 (0 misses) even before turn 6, and h2 stays ahead of h1 at turn 6!
     assert_eq!(state.ready_hook(4).unwrap().id, "h2");
-    state.record_empty_payoff("h2", 4, 3);
-    // Both hooks backed off on turn 5 -> none blocks ordinary scheduling.
+    assert_eq!(state.ready_hook(6).unwrap().id, "h2");
+
+    // Bounce h2 once -> both backed off on turn 5; at turn 6 h1 is eligible while h2 waits until 7.
+    state.record_payoff_bounce("h2", 4, schedule);
     assert!(state.ready_hook(5).is_none());
-    // h1 expires at turn 6.
     assert_eq!(state.ready_hook(6).unwrap().id, "h1");
+
+    // Repeated bounces on h1 step 3 -> 6 -> 12 -> 12 without auto-invalidating the Chekhov's gun.
+    state.record_payoff_bounce("h1", 6, schedule);
+    assert_eq!(state.hooks[0].payoff_miss_count, 2);
+    assert_eq!(state.hooks[0].payoff_backoff_until_turn, Some(12));
+    state.record_payoff_bounce("h1", 12, schedule);
+    assert_eq!(state.hooks[0].payoff_miss_count, 3);
+    assert_eq!(state.hooks[0].payoff_backoff_until_turn, Some(24));
+    state.record_payoff_bounce("h1", 24, schedule);
+    assert_eq!(state.hooks[0].payoff_miss_count, 4);
+    assert_eq!(state.hooks[0].payoff_backoff_until_turn, Some(36));
+    assert_eq!(state.hooks[0].status, HookStatus::Ready);
+
+    // Organic new committed evidence on a non-payoff turn resets miss count and backoff immediately.
+    let committed = vec![(1, "shell"), (25, "mentioned shell again")];
+    state
+        .reconcile(
+            &FactReview {
+                hooks: vec![HookReview {
+                    id: "h1".into(),
+                    status: HookStatus::Ready,
+                    evidence: vec![citation(25)],
+                }],
+                ..Default::default()
+            },
+            &committed,
+            "2026-10-05T10:00:00Z",
+            26,
+        )
+        .unwrap();
+    assert_eq!(state.hooks[0].payoff_miss_count, 0);
+    assert_eq!(state.hooks[0].payoff_backoff_until_turn, None);
+    assert_eq!(state.ready_hook(26).unwrap().id, "h1");
+
+    // Writer unperformed bounce: selected_payoff left open at T+1 reconcile steps backoff automatically.
+    state.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
+        hook_id: "h1".into(),
+        opening: nekos::components::planning::drama::events::Opening {
+            beginning: "try payoff".into(),
+            new_details: vec![],
+            actors: vec!["a".into()],
+            selection_actors: vec![],
+            unresolved: "next".into(),
+        },
+    });
+    state
+        .reconcile(
+            &FactReview::default(),
+            &committed,
+            "2026-10-05T10:05:00Z",
+            27,
+        )
+        .unwrap();
+    assert!(state.selected_payoff.is_none());
+    assert_eq!(state.hooks[0].status, HookStatus::Ready);
+    assert_eq!(state.hooks[0].payoff_miss_count, 1);
+    assert_eq!(state.hooks[0].payoff_backoff_until_turn, Some(30));
 }
 
 #[test]
@@ -469,6 +559,7 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
         status: HookStatus::Ready,
         evidence: vec![citation(1)],
         ready_since: Some(1),
+        payoff_miss_count: 0,
         payoff_backoff_until_turn: None,
         created_turn: 1,
         created_at: AT.into(),

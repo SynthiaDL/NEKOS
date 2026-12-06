@@ -429,8 +429,12 @@ impl crate::components::planning::drama::events::CreativeState {
 }
 
 /// Remove only creative instructions. Events, established setup details and evidence survive.
-pub fn apply(state: &mut DramaState, records: &[RejectionRecord]) {
-    state.reject_proposals(records);
+pub fn apply(
+    state: &mut DramaState,
+    records: &[RejectionRecord],
+    payoff_backoff_schedule: &[usize],
+) {
+    state.reject_proposals(records, payoff_backoff_schedule);
 }
 
 /// Model-facing feedback deliberately excludes archived rejected content.
@@ -502,7 +506,6 @@ pub struct HookView<'a> {
 struct HookProposalView<'a> {
     detail: &'a str,
     existing_evidence: &'a Option<crate::components::planning::drama::events::Citation>,
-    trigger_window: Option<&'a str>,
     earliest_time: &'a Option<String>,
 }
 pub fn hook_projection(
@@ -520,7 +523,6 @@ pub fn hook_projection(
         proposal: HookProposalView {
             detail: &h.proposal.detail,
             existing_evidence: &h.proposal.existing_evidence,
-            trigger_window: (!blocked).then_some(h.proposal.trigger_window.as_str()),
             earliest_time: &h.proposal.earliest_time,
         },
     }
@@ -665,7 +667,6 @@ struct ReviewSetupCandidate<'a> {
     detail: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     existing_evidence: Option<&'a crate::components::planning::drama::events::Citation>,
-    trigger_window: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     earliest_time: Option<&'a str>,
 }
@@ -726,7 +727,6 @@ impl<'a> ReviewProposalContent<'a> {
             ProposalContent::Setup { candidate, .. } => Self::Setup(ReviewSetupCandidate {
                 detail: &candidate.detail,
                 existing_evidence: candidate.existing_evidence.as_ref(),
-                trigger_window: &candidate.trigger_window,
                 earliest_time: candidate.earliest_time.as_deref(),
             }),
             ProposalContent::Environment { proposal, .. } => {

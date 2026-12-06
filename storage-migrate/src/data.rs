@@ -49,7 +49,7 @@ fn document_payload<'a>(
             let migrated = planning::migrate(value, version, turn, turn_time, fallback_time, true)?;
             value = migrated.0;
             reset = migrated.1;
-            33
+            34
         }
         "nekos.narrative" => {
             ensure!(
@@ -361,7 +361,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                 .or_else(|| session_times.get(&owner).map(String::as_str));
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
-                    "nekos.planning" if (16..=33).contains(&version) => 33,
+                    "nekos.planning" if (16..=34).contains(&version) => 34,
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
                     "nekos.response.writer" | "nekos.options" | "nekos.expression-tasks"
                         if version == 1 =>

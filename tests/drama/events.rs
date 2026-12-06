@@ -16,7 +16,6 @@ fn unplanted_proposed_hooks_auto_expire_on_next_turn_while_established_survive()
             Some(HookCandidate {
                 detail: "unplanted new detail".into(),
                 existing_evidence: None,
-                trigger_window: "later at the counter".into(),
                 earliest_time: None,
             }),
             2,
@@ -29,7 +28,6 @@ fn unplanted_proposed_hooks_auto_expire_on_next_turn_while_established_survive()
             Some(HookCandidate {
                 detail: "existing shell".into(),
                 existing_evidence: Some(citation(1)),
-                trigger_window: "later when sorting keepsakes".into(),
                 earliest_time: None,
             }),
             3,
@@ -37,7 +35,7 @@ fn unplanted_proposed_hooks_auto_expire_on_next_turn_while_established_survive()
         .unwrap();
     assert_eq!(state.hooks[0].status, HookStatus::Proposed);
     assert_eq!(state.hooks[1].status, HookStatus::Established);
-    assert_eq!(state.active_hook_count(), 2);
+    assert_eq!(state.active_hook_count(Some("2026-10-14T10:00:00Z")), 2);
 
     // On turn 3, the turn-2 Proposed hook was never established -> auto-expires to Invalidated.
     state
@@ -45,7 +43,7 @@ fn unplanted_proposed_hooks_auto_expire_on_next_turn_while_established_survive()
         .unwrap();
     assert_eq!(state.hooks[0].status, HookStatus::Invalidated);
     assert_eq!(state.hooks[1].status, HookStatus::Established);
-    assert_eq!(state.active_hook_count(), 1);
+    assert_eq!(state.active_hook_count(Some("2026-10-14T10:05:00Z")), 1);
 }
 
 #[test]
@@ -59,7 +57,6 @@ fn hook_created_at_roundtrips_and_invalid_timestamp_is_rejected() {
                 Some(HookCandidate {
                     detail: "shell".into(),
                     existing_evidence: None,
-                    trigger_window: "later".into(),
                     earliest_time: None,
                 }),
                 2,
@@ -75,7 +72,6 @@ fn hook_created_at_roundtrips_and_invalid_timestamp_is_rejected() {
             Some(HookCandidate {
                 detail: "shell".into(),
                 existing_evidence: Some(citation(1)),
-                trigger_window: "later".into(),
                 earliest_time: None,
             }),
             2,
@@ -103,7 +99,6 @@ fn invalidated_and_recovered_hooks_cannot_be_reopened() {
             Some(HookCandidate {
                 detail: "noon nap reminder".into(),
                 existing_evidence: Some(citation(1)),
-                trigger_window: "before noon".into(),
                 earliest_time: None,
             }),
             2,

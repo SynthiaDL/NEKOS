@@ -203,13 +203,13 @@ mod tests {
             proposal: events::HookCandidate {
                 detail: "open detail".into(),
                 existing_evidence: Some(events::Citation { turn: 1 }),
-                trigger_window: "later".into(),
                 earliest_time: None,
             },
             status: events::HookStatus::Established,
             evidence: vec![events::Citation { turn: 1 }],
             ready_since: None,
             payoff_backoff_until_turn: None,
+            payoff_miss_count: 0,
             created_turn: 2,
             created_at: "2026-09-06T08:05:00+09:00".into(),
         });
@@ -218,13 +218,13 @@ mod tests {
             proposal: events::HookCandidate {
                 detail: "closed detail".into(),
                 existing_evidence: Some(events::Citation { turn: 1 }),
-                trigger_window: "done".into(),
                 earliest_time: None,
             },
             status: events::HookStatus::Recovered,
             evidence: vec![events::Citation { turn: 1 }, events::Citation { turn: 2 }],
             ready_since: Some(2),
             payoff_backoff_until_turn: None,
+            payoff_miss_count: 0,
             created_turn: 2,
             created_at: "2026-09-06T08:05:00+09:00".into(),
         });
@@ -271,13 +271,13 @@ mod tests {
             proposal: events::HookCandidate {
                 detail: "open detail".into(),
                 existing_evidence: Some(events::Citation { turn: 1 }),
-                trigger_window: "later".into(),
                 earliest_time: None,
             },
             status: events::HookStatus::Ready,
             evidence: vec![events::Citation { turn: 1 }],
             ready_since: Some(2),
             payoff_backoff_until_turn: None,
+            payoff_miss_count: 0,
             created_turn: 2,
             created_at: "2026-09-06T08:05:00+09:00".into(),
         });

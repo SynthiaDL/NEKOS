@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use strum::VariantArray;
 
-pub const PLANNING_CONFIG_VERSION: u32 = 16;
+pub const PLANNING_CONFIG_VERSION: u32 = 17;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningConfigFile {
@@ -373,6 +373,7 @@ struct RawEnvironment {
 struct RawSetups {
     candidate_count: usize,
     max_active_hooks: usize,
+    max_scheduled_hooks: usize,
     history: HistoryPolicy,
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
@@ -383,7 +384,8 @@ struct RawPayoff {
     candidate_count: usize,
     history: HistoryPolicy,
     timeout_seconds: u64,
-    empty_backoff_turns: usize,
+    backoff_schedule_turns: Vec<usize>,
+    player_reject_backoff_turns: Vec<usize>,
     ordinary_priority_pressure: f64,
     instructions_files: Vec<PathBuf>,
 }
@@ -570,6 +572,7 @@ fn setups(
     Ok(crate::components::planning::drama::events::SetupsConfig {
         candidate_count: r.candidate_count,
         max_active_hooks: r.max_active_hooks,
+        max_scheduled_hooks: r.max_scheduled_hooks,
         history: r.history,
         timeout_seconds: r.timeout_seconds,
         instructions: instructions(base, &r.instructions_files)?,
@@ -583,7 +586,8 @@ fn payoff(
         candidate_count: r.candidate_count,
         history: r.history,
         timeout_seconds: r.timeout_seconds,
-        empty_backoff_turns: r.empty_backoff_turns,
+        backoff_schedule_turns: r.backoff_schedule_turns.clone(),
+        player_reject_backoff_turns: r.player_reject_backoff_turns.clone(),
         ordinary_priority_pressure: r.ordinary_priority_pressure,
         instructions: instructions(base, &r.instructions_files)?,
     })
@@ -764,14 +768,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_v15_and_invalid_logical_window_combinations() {
+    fn rejects_v16_and_invalid_logical_window_combinations() {
         let source = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/planning.toml"
         ))
         .unwrap();
-        let v15 = source.replacen("version = 16", "version = 15", 1);
-        assert!(PlanningConfigFile::parse(&v15).is_err());
+        let v16 = source.replacen("version = 17", "version = 16", 1);
+        assert_ne!(v16, source);
+        assert!(PlanningConfigFile::parse(&v16).is_err());
 
         let under_retained = source.replacen(
             "history = { compaction_limit = 55000, retain_turns = 8 }\nmetric_window = 8",

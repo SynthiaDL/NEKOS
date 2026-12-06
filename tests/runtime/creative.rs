@@ -405,7 +405,7 @@ async fn prewarm_setups_respects_boundary_dedup_and_active_hook_cap() {
         .unwrap()
         .drama
         .unwrap();
-    assert_eq!(state.creative.active_hook_count(), 1);
+    assert_eq!(state.creative.active_hook_count(None), 1);
     assert_eq!(state.creative.last_setup_turn, Some(3));
 
     // Pool is full (1 >= max_active_hooks = 1) -> prewarm_setups must skip without calling model.
@@ -1010,7 +1010,6 @@ async fn prewarm_setups_invalidates_backend_session_after_empty_result_and_reuse
             "candidates": [{
                 "detail": detail,
                 "existing_evidence": null,
-                "trigger_window": "茶歇闲聊时",
                 "earliest_time": null,
             }]
         })

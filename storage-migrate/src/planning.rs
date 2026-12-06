@@ -1217,18 +1217,57 @@ pub(super) fn migrate_v32_to_v33<'a>(
     Ok(world)
 }
 
+/// Remove retired `trigger_window` from hook proposals / setup rejections and initialize
+/// `payoff_miss_count` on persisted hooks.
+pub(super) fn migrate_v33_to_v34(mut world: Value) -> anyhow::Result<Value> {
+    if let Some(drama) = world.get_mut("drama").filter(|v| !v.is_null()) {
+        let creative = drama
+            .as_object_mut()
+            .and_then(|d| d.get_mut("creative"))
+            .and_then(Value::as_object_mut)
+            .ok_or(anyhow::anyhow!("invalid historical Planning state"))?;
+        if let Some(hooks) = creative.get_mut("hooks").and_then(Value::as_array_mut) {
+            for hook in hooks {
+                let obj = hook
+                    .as_object_mut()
+                    .ok_or(anyhow::anyhow!("invalid historical Planning hook"))?;
+                obj.entry("payoff_miss_count").or_insert(json!(0));
+                if let Some(proposal) = obj.get_mut("proposal").and_then(Value::as_object_mut) {
+                    proposal.remove("trigger_window");
+                }
+            }
+        }
+        if let Some(rejections) = creative
+            .get_mut("proposal_rejections")
+            .and_then(Value::as_array_mut)
+        {
+            for record in rejections {
+                if let Some(orig) = record.get_mut("original").and_then(Value::as_object_mut)
+                    && orig.get("kind").and_then(Value::as_str) == Some("setup")
+                    && let Some(content) = orig.get_mut("content").and_then(Value::as_object_mut)
+                {
+                    content.remove("trigger_window");
+                }
+            }
+        }
+    }
+    world["version"] = json!(34);
+    Ok(world)
+}
+
 fn validate_current_hook_proposal(proposal: &Value) -> anyhow::Result<()> {
     let obj = proposal
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("invalid current hook proposal"))?;
     anyhow::ensure!(
-        obj.get("trigger_window")
+        obj.get("detail")
             .and_then(Value::as_str)
             .is_some_and(|s| !s.trim().is_empty())
+            && obj.get("trigger_window").is_none()
             && obj.get("future_direction").is_none()
             && obj.get("required_conditions").is_none()
             && obj.get("invalidating_conditions").is_none(),
-        "legacy hook proposal fields must be migrated to trigger_window"
+        "legacy hook proposal fields must be migrated away"
     );
     Ok(())
 }
@@ -1319,7 +1358,7 @@ pub(super) fn migrate<'a>(
     reset: bool,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=33).contains(&version),
+        (16..=34).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1430,7 +1469,10 @@ pub(super) fn migrate<'a>(
     if version <= 32 {
         value = migrate_v32_to_v33(value, turn, turn_time, fallback_time)?;
     }
-    value["version"] = json!(33);
+    if version <= 33 {
+        value = migrate_v33_to_v34(value)?;
+    }
+    value["version"] = json!(34);
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -1542,6 +1584,7 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
                         && hook
                             .get("payoff_backoff_until_turn")
                             .is_some_and(|v| v.is_null() || v.as_u64().is_some())
+                        && hook.get("payoff_miss_count").and_then(Value::as_u64).is_some()
                         && hook.get("reason").is_none(),
                     "invalid current hook fields"
                 );

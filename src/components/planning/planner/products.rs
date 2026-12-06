@@ -15,6 +15,7 @@ pub struct PlannedWorld {
     snapshot: PlanningState,
     inputs: WorldInputs,
     writer_contracts: WriterContracts,
+    payoff_backoff_schedule: Vec<usize>,
 }
 
 impl PlannedWorld {
@@ -26,11 +27,13 @@ impl PlannedWorld {
         snapshot: PlanningState,
         inputs: WorldInputs,
         writer_contracts: WriterContracts,
+        payoff_backoff_schedule: Vec<usize>,
     ) -> Self {
         Self {
             snapshot,
             inputs,
             writer_contracts,
+            payoff_backoff_schedule,
         }
     }
 
@@ -111,10 +114,13 @@ impl PlanReview {
     }
 
     pub fn refresh(&mut self) {
-        if let Some(state) = self.plan.as_mut().and_then(|p| p.snapshot.drama.as_mut()) {
+        if let Some(plan) = self.plan.as_mut()
+            && let Some(state) = plan.snapshot.drama.as_mut()
+        {
             crate::components::planning::proposals::apply(
                 state,
                 &self.rejections[self.previous_rejections..],
+                &plan.payoff_backoff_schedule,
             );
         }
     }
@@ -241,6 +247,7 @@ mod tests {
                 wish: None,
                 relationship: None,
             },
+            vec![3, 6, 12],
         )
     }
 
@@ -253,13 +260,13 @@ mod tests {
             proposal: HookCandidate {
                 detail: "established detail".into(),
                 existing_evidence: None,
-                trigger_window: "future opportunity".into(),
                 earliest_time: None,
             },
             status: HookStatus::Ready,
             evidence: vec![Citation { turn: 2 }],
             ready_since: Some(3),
             payoff_backoff_until_turn: None,
+            payoff_miss_count: 0,
             created_turn: 2,
             created_at: NOW.into(),
         });
@@ -302,7 +309,13 @@ mod tests {
         let committed: PlanningState = document.decode(PlanningState::VERSION).unwrap();
         let creative = &committed.drama.unwrap().creative;
         let before = &original.drama.unwrap().creative;
-        assert_eq!(creative.hooks, before.hooks);
+        assert_eq!(creative.hooks.len(), before.hooks.len());
+        assert_eq!(creative.hooks[0].proposal, before.hooks[0].proposal);
+        assert_eq!(creative.hooks[0].evidence, before.hooks[0].evidence);
+        assert_eq!(creative.hooks[0].status, before.hooks[0].status);
+        // Repeated refresh() must apply CurrentProposal payoff backoff idempotently once.
+        assert_eq!(creative.hooks[0].payoff_miss_count, 1);
+        assert_eq!(creative.hooks[0].payoff_backoff_until_turn, Some(6));
         assert!(creative.selected_payoff.is_none());
         assert_eq!(creative.proposal_rejections.len(), 1);
     }

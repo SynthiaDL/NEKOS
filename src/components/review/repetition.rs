@@ -776,7 +776,6 @@ mod tests {
                     candidate: HookCandidate {
                         detail: "detail".into(),
                         existing_evidence: None,
-                        trigger_window: "later".into(),
                         earliest_time: None,
                     },
                 },

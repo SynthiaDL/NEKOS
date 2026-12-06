@@ -1401,6 +1401,7 @@ fn debug_state_and_config_and_planning_render_details() {
         setups: Some(nekos::orchestrator::DebugSetupsConfig {
             candidate_count: 5,
             max_active_hooks: 30,
+            max_scheduled_hooks: 40,
             history: HistoryPolicy::Compact {
                 compaction_limit: 65_000,
                 retain_turns: 8,
@@ -1408,7 +1409,8 @@ fn debug_state_and_config_and_planning_render_details() {
         }),
         payoff: Some(nekos::orchestrator::DebugPayoffConfig {
             candidate_count: 5,
-            empty_backoff_turns: 3,
+            backoff_schedule_turns: vec![3, 6, 12],
+            player_reject_backoff_turns: vec![6, 12],
             ordinary_priority_pressure: 6.0,
         }),
         turn_tone_history: Some(HistoryPolicy::Compact {
@@ -1490,7 +1492,8 @@ fn debug_state_and_config_and_planning_render_details() {
         "背景更新上下文: history=full, prefix_scope=background_full",
         "规划逻辑窗口: persona.metric_window=8, relationships.opportunity_window=8, characterizations.metric_window=8",
         "  - background (启用=false, history=full): planning_backend:planning_model",
-        "伏笔设定: 候选数=5, 活跃上限=30, history=compact(limit=65000, retain=8)",
+        "伏笔设定: 候选数=5, 活跃上限=30, 定时休眠上限=40, history=compact(limit=65000, retain=8)",
+        "伏笔回收: 候选数=5, 退避阶梯=[3, 6, 12], 玩家拒退避=[6, 12], 高压普通优先阈值=6",
     ] {
         assert!(
             config_str.contains(expected),

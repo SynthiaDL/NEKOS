@@ -874,6 +874,7 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
         setups: crate::components::planning::drama::events::SetupsConfig {
             candidate_count: 5,
             max_active_hooks: 30,
+            max_scheduled_hooks: 40,
             history,
             timeout_seconds: 180,
             instructions: "fixture setups instructions".into(),
@@ -882,7 +883,8 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             candidate_count: 5,
             history,
             timeout_seconds: 180,
-            empty_backoff_turns: 3,
+            backoff_schedule_turns: vec![3, 6, 12],
+            player_reject_backoff_turns: vec![6, 12],
             ordinary_priority_pressure: 6.0,
             instructions: "fixture creative instructions".into(),
         },
