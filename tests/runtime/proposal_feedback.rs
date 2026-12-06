@@ -184,7 +184,7 @@ impl nekos_inference::types::StructuredClient for SupplyCreator {
             let mut result = self.0.complete(r).await?;
             if let Some(items) = result.value["candidates"].as_array_mut() {
                 for (i, item) in items.iter_mut().enumerate() {
-                    item["setup"] =
+                    item["buildup"] =
                         format!("供货单{i}：时雨把确认单夹进书里，便算嘉祥已经接受供货").into();
                     item["unresolved"] = "嘉祥已接单，众人讨论如何赶工".into();
                 }
@@ -257,7 +257,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     else {
         panic!("opening archive")
     };
-    assert!(opening.setup.contains("供货单"));
+    assert!(opening.buildup.contains("供货单"));
     let same = runtime
         .run_turn(&session.id, "ignored", "reject-supply")
         .await

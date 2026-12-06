@@ -257,9 +257,9 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_hooks() {
         s.directions.push(Direction {
             opening: Some(nekos::components::planning::drama::events::ComedyOpening {
                 mode: ComedyBeatMode::Closing,
-                setup: "setup".into(),
-                foil_or_ally: Some("foil".into()),
-                key_line: "line".into(),
+                buildup: "buildup".into(),
+                punch: "punch".into(),
+                aftershock: Some("aftershock".into()),
                 new_details: vec![],
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],
@@ -457,9 +457,9 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
         },
         opening: Some(ComedyOpening {
             mode: ComedyBeatMode::Volley,
-            setup: "把点心盒当成机密".into(),
-            foil_or_ally: Some("香草冷面拆穿".into()),
-            key_line: "这是机密点心！".into(),
+            buildup: "把点心盒当成机密".into(),
+            punch: "这是机密点心！".into(),
+            aftershock: Some("香草冷面拆穿".into()),
             new_details: vec![],
             actors: vec!["红豆".into()],
             selection_actors: vec!["红豆".into()],
@@ -474,9 +474,9 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
         },
         opening: ComedyOpening {
             mode: ComedyBeatMode::Closing,
-            setup: "加码收尾".into(),
-            foil_or_ally: None,
-            key_line: "直接封箱！".into(),
+            buildup: "加码收尾".into(),
+            punch: "直接封箱！".into(),
+            aftershock: None,
             new_details: vec![],
             actors: vec!["红豆".into()],
             selection_actors: vec![],

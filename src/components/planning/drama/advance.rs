@@ -236,6 +236,9 @@ impl DramaState {
         } else {
             None
         };
+        let allow_facet_comedy = allow_event_design
+            && escalation.is_none()
+            && turn_tone.is_none_or(|t| t.tone_category.allows_facet_comedy());
         let mut fast_comedy = None;
         let mut high_pressure_installed = false;
         if reactive_target.is_some() {
@@ -247,7 +250,7 @@ impl DramaState {
                 &leave,
                 &mut trace,
                 increment,
-                allow_event_design && escalation.is_none(),
+                allow_facet_comedy,
             )?;
             high_pressure_installed = self.has_pending_ordinary_draw()
                 || self.directions.iter().any(|d| d.core.created_turn == turn);
@@ -278,7 +281,7 @@ impl DramaState {
                 &leave,
                 &mut trace,
                 increment,
-                allow_event_design && escalation.is_none(),
+                allow_facet_comedy,
             )?;
         }
         let target = if !allow_event_design {

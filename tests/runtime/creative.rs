@@ -57,7 +57,8 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     let first = runtime.run_turn(&session.id, "", "retry").await.unwrap();
     let second = runtime.run_turn(&session.id, "继续", "next").await.unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
-    assert_eq!(planner.calls.lock().unwrap().len(), 8);
+    // Two committed turns × 5 Batch-1 tasks (4 recognition + TurnTone for facet_comedy); retry replays turn 1 from cache.
+    assert_eq!(planner.calls.lock().unwrap().len(), 10);
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();

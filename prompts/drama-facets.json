@@ -56,7 +56,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -100,7 +100,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -144,7 +144,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": false
   },
   {
@@ -308,7 +308,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -368,7 +368,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -569,7 +569,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -673,7 +673,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": false
   },
   {
@@ -717,7 +717,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -778,7 +778,7 @@
     ],
     "impact": "single_or_multi_beat",
     "boundary": "已有具体成果或表现作为依据；不为落实侧面临时制造功劳，也不把普通看见、听见的新鲜事自动算作成果。展现能干与坦率撒娇可以并存，不要求否认想被疼爱。",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": false
   },
   {
@@ -838,7 +838,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -1003,7 +1003,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -1592,7 +1592,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -1652,7 +1652,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -1870,7 +1870,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {
@@ -2002,7 +2002,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
+    "comedy_eligible": false,
     "wish_eligible": true
   },
   {

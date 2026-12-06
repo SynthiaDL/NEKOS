@@ -430,17 +430,19 @@ fn v25_to_v26_migrates_dual_mode_comedy_openings_beats_and_rejections() {
     let drama = decoded.drama.as_ref().unwrap();
     let dir_opening = drama.directions[0].opening.as_ref().unwrap();
     assert_eq!(dir_opening.mode, ComedyBeatMode::Closing);
-    assert_eq!(dir_opening.key_line, "单发收束句");
+    assert_eq!(dir_opening.buildup, "起手");
+    assert_eq!(dir_opening.punch, "单发收束句");
+    assert_eq!(dir_opening.aftershock.as_deref(), Some("香草吐槽"));
     let ended_opening = drama.ended[0].direction.opening.as_ref().unwrap();
     assert_eq!(ended_opening.mode, ComedyBeatMode::Volley);
     let beat = drama.creative.selected_comedy_beat.as_ref().unwrap();
     assert_eq!(beat.opening.mode, ComedyBeatMode::Volley);
     assert!(!beat.is_closing());
-    assert_eq!(beat.opening.key_line, "香草：历史前缀台词");
+    assert_eq!(beat.opening.punch, "香草：历史前缀台词");
     match &drama.creative.proposal_rejections[0].original.content {
         ProposalContent::ComedyEscalation { opening, .. } => {
             assert_eq!(opening.mode, ComedyBeatMode::Closing);
-            assert_eq!(opening.key_line, "加码台词");
+            assert_eq!(opening.punch, "加码台词");
         }
         other => panic!("unexpected rejection content: {other:?}"),
     }

@@ -1821,8 +1821,8 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
         )
         .is_err()
     );
-    // Disabling all three turn_tone consumers (reactive_comedy, environment, wish) skips requiring turn_tone.
-    let disabled_all_tone_consumers = disabled_reactive_without_tone
+    // Disabling reactive_comedy, environment, and wish still requires turn_tone while facet_comedy is enabled.
+    let disabled_three_tone_consumers = disabled_reactive_without_tone
         .replace(
             "[drama_designer.event_designer.environment]\nenabled = true",
             "[drama_designer.event_designer.environment]\nenabled = false",
@@ -1831,6 +1831,20 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             "[drama_designer.event_designer.wish]\nenabled = true",
             "[drama_designer.event_designer.wish]\nenabled = false",
         );
+    assert!(
+        crate::common::config_with_source(
+            "planning_config",
+            &disabled_three_tone_consumers,
+            Path::new("."),
+            &runtime_fixture
+        )
+        .is_err()
+    );
+    // Disabling all four turn_tone consumers (facet_comedy, reactive_comedy, environment, wish) skips requiring turn_tone.
+    let disabled_all_tone_consumers = disabled_three_tone_consumers.replace(
+        "[drama_designer.event_designer.facet_comedy]\nenabled = true",
+        "[drama_designer.event_designer.facet_comedy]\nenabled = false",
+    );
     assert!(
         crate::common::config_with_source(
             "planning_config",

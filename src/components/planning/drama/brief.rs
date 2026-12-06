@@ -193,10 +193,10 @@ impl<'a> From<&'a Opening> for PayoffOpeningBrief<'a> {
 #[derive(Serialize)]
 pub struct ComedyOpeningBrief<'a> {
     mode: crate::components::planning::drama::events::ComedyBeatMode,
-    setup: &'a str,
+    buildup: &'a str,
+    punch: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    foil_or_ally: Option<&'a str>,
-    key_line: &'a str,
+    aftershock: Option<&'a str>,
     #[serde(skip_serializing_if = "is_empty_slice")]
     new_details: &'a [String],
     actors: &'a [String],
@@ -206,9 +206,9 @@ impl<'a> From<&'a ComedyOpening> for ComedyOpeningBrief<'a> {
     fn from(o: &'a ComedyOpening) -> Self {
         Self {
             mode: o.mode,
-            setup: &o.setup,
-            foil_or_ally: o.foil_or_ally.as_deref(),
-            key_line: &o.key_line,
+            buildup: &o.buildup,
+            punch: &o.punch,
+            aftershock: o.aftershock.as_deref(),
             new_details: &o.new_details,
             actors: &o.actors,
             unresolved: &o.unresolved,
@@ -219,10 +219,10 @@ impl<'a> From<&'a ComedyOpening> for ComedyOpeningBrief<'a> {
 pub struct ComedyBeatBrief<'a> {
     kind: &'static str,
     mode: crate::components::planning::drama::events::ComedyBeatMode,
-    setup: &'a str,
+    buildup: &'a str,
+    punch: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    foil_or_ally: Option<&'a str>,
-    key_line: &'a str,
+    aftershock: Option<&'a str>,
     #[serde(skip_serializing_if = "is_empty_slice")]
     new_details: &'a [String],
     actors: &'a [String],
@@ -386,9 +386,9 @@ impl DramaState {
                     } => "escalation",
                 },
                 mode: b.opening.mode,
-                setup: &b.opening.setup,
-                foil_or_ally: b.opening.foil_or_ally.as_deref(),
-                key_line: &b.opening.key_line,
+                buildup: &b.opening.buildup,
+                punch: &b.opening.punch,
+                aftershock: b.opening.aftershock.as_deref(),
                 new_details: &b.opening.new_details,
                 actors: &b.opening.actors,
                 unresolved: &b.opening.unresolved,
@@ -618,9 +618,9 @@ mod tests {
             },
             opening: ComedyOpening {
                 mode: ComedyBeatMode::Closing,
-                setup: "escalate setup".into(),
-                foil_or_ally: None,
-                key_line: "line".into(),
+                buildup: "escalate buildup".into(),
+                punch: "punch".into(),
+                aftershock: None,
                 new_details: vec![],
                 actors: vec!["a".into(), "b".into()],
                 selection_actors: vec!["a".into(), "b".into()],
@@ -646,8 +646,12 @@ mod tests {
         assert!(value["comedy_beat"].is_object());
         assert_eq!(value["comedy_beat"]["kind"], "escalation");
         assert_eq!(value["comedy_beat"]["mode"], "closing");
-        assert_eq!(value["comedy_beat"]["key_line"], "line");
+        assert_eq!(value["comedy_beat"]["buildup"], "escalate buildup");
+        assert_eq!(value["comedy_beat"]["punch"], "punch");
+        assert!(value["comedy_beat"].get("aftershock").is_none());
+        assert!(value["comedy_beat"].get("setup").is_none());
         assert!(value["comedy_beat"].get("foil_or_ally").is_none());
+        assert!(value["comedy_beat"].get("key_line").is_none());
         assert!(value["comedy_beat"].get("new_details").is_none());
         assert!(value["comedy_beat"].get("closing_beat").is_none());
         assert!(value["comedy_beat"].get("comic_mechanism").is_none());
@@ -714,9 +718,9 @@ mod tests {
             },
             opening: Some(ComedyOpening {
                 mode: ComedyBeatMode::Closing,
-                setup: "comedy setup".into(),
-                foil_or_ally: None,
-                key_line: "punchline".into(),
+                buildup: "comedy buildup".into(),
+                punch: "punchline".into(),
+                aftershock: None,
                 new_details: vec![],
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],
@@ -843,7 +847,8 @@ mod tests {
         assert_eq!(value["directions_by_actor"][0]["facet"]["boundary"], "FACET_BOUNDARY");
         assert_eq!(value["directions_by_actor"][0]["characterization"], "CHAR_TEXT");
         assert!(value["directions_by_actor"][0].get("opening").is_none());
-        assert_eq!(value["direction_openings"][0]["setup"], "comedy setup");
+        assert_eq!(value["direction_openings"][0]["buildup"], "comedy buildup");
+        assert_eq!(value["direction_openings"][0]["punch"], "punchline");
         assert_eq!(value["suspended_directions"], serde_json::json!([["b"]]));
         assert_eq!(value["optional_setups"], serde_json::json!(["SETUP_DETAIL"]));
         assert_eq!(value["payoff"], serde_json::json!("PAYOFF_DETAIL"));

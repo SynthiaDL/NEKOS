@@ -768,9 +768,9 @@ mod tests {
         let mut direction = test_direction(&config, "a", "game");
         direction.opening = Some(crate::components::planning::drama::events::ComedyOpening {
             mode: crate::components::planning::drama::events::ComedyBeatMode::Closing,
-            setup: "pick up rope".into(),
-            foil_or_ally: Some("b points out the obvious".into()),
-            key_line: "this is a tactical rope".into(),
+            buildup: "pick up rope".into(),
+            punch: "this is a tactical rope".into(),
+            aftershock: Some("b points out the obvious".into()),
             new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],
@@ -784,7 +784,7 @@ mod tests {
         let contracts = brief::test_drama_writer_contracts();
         let pending_brief = serde_json::to_value(state.writer_projection(2, &contracts)).unwrap();
         assert!(pending_brief["directions_by_actor"][0].get("opening").is_none());
-        assert_eq!(pending_brief["direction_openings"][0]["setup"], "pick up rope");
+        assert_eq!(pending_brief["direction_openings"][0]["buildup"], "pick up rope");
         state.directions[0].core.status = Status::Active;
         let brief = serde_json::to_value(state.writer_projection(2, &contracts)).unwrap();
         assert!(brief.get("direction_openings").is_none());
@@ -947,9 +947,9 @@ mod tests {
         let checked = c.clone().check(&actors).unwrap();
         let opening = |actor: &str| super::events::ComedyOpening {
             mode: super::events::ComedyBeatMode::Closing,
-            setup: "start".into(),
-            foil_or_ally: Some("foil".into()),
-            key_line: "line".into(),
+            buildup: "start".into(),
+            punch: "line".into(),
+            aftershock: Some("after".into()),
             new_details: vec![],
             actors: vec![actor.into()],
             selection_actors: vec![actor.into()],
@@ -1525,9 +1525,9 @@ mod tests {
         let mut direction = test_direction(&config, "a", "predicates");
         direction.opening = Some(events::ComedyOpening {
             mode: events::ComedyBeatMode::Closing,
-            setup: "begin".into(),
-            foil_or_ally: Some("foil".into()),
-            key_line: "line".into(),
+            buildup: "begin".into(),
+            punch: "line".into(),
+            aftershock: Some("after".into()),
             new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],
@@ -1855,6 +1855,101 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn facet_comedy_respects_turn_tone_and_light_banter_blocks_reactive_comedy() {
+        use crate::components::planning::drama::events::{TurnToneCategory, TurnToneVerdict};
+
+        const NOW: &str = "2026-09-06T08:00:00+09:00";
+        let (mut cfg, base_assessment, actors) = fixture();
+        cfg.event_designer_mut().facet_comedy.enabled = true;
+        cfg.event_designer_mut().facet_comedy.probability = 1.0;
+        cfg.event_designer_mut().reactive_comedy.enabled = true;
+        cfg.event_designer_mut().reactive_comedy.probability = 1.0;
+        *cfg.turn_pressure_mut() = 10.0;
+        let checked = cfg.check(&actors).unwrap();
+        let foreground = vec!["a".to_owned(), "b".to_owned()];
+        let candidates: Vec<_> = base_assessment
+            .eligibility
+            .iter()
+            .map(|e| Candidate::at_boundary(e, foreground.contains(&e.actor)))
+            .collect();
+        let ctx = DramaAdvanceContext {
+            config: &checked,
+            committed_foreground: &foreground,
+            player: "player",
+            seed: "facet-turn-tone-seed",
+            turn: 2,
+            at: NOW,
+            minutes: 1.0,
+        };
+
+        for blocked_tone in [
+            TurnToneCategory::RomanticIntimacy,
+            TurnToneCategory::QuietComfort,
+            TurnToneCategory::SeriousCoordination,
+        ] {
+            let mut state = DramaState::default();
+            let verdict = TurnToneVerdict {
+                tone_category: blocked_tone,
+            };
+            let decision = state
+                .advance_round_state(
+                    &ctx,
+                    &base_assessment,
+                    &foreground,
+                    &candidates,
+                    vec![],
+                    advance::AdvanceGates {
+                        turn_tone: Some(&verdict),
+                        environment: None,
+                        wish: None,
+                        wish_seed_trace: None,
+                        scene_transition: false,
+                    },
+                )
+                .unwrap();
+            assert!(
+                !state.directions.is_empty(),
+                "ordinary direction still casts under {blocked_tone:?}"
+            );
+            assert!(
+                !matches!(decision.target, Some(CreativeTarget::Comedy { .. })),
+                "facet comedy must be blocked under {blocked_tone:?}"
+            );
+        }
+
+        for allowed_tone in [TurnToneCategory::LightBanter, TurnToneCategory::RoutineNeutral] {
+            let mut state = DramaState::default();
+            let verdict = TurnToneVerdict {
+                tone_category: allowed_tone,
+            };
+            let decision = state
+                .advance_round_state(
+                    &ctx,
+                    &base_assessment,
+                    &foreground,
+                    &candidates,
+                    vec![],
+                    advance::AdvanceGates {
+                        turn_tone: Some(&verdict),
+                        environment: None,
+                        wish: None,
+                        wish_seed_trace: None,
+                        scene_transition: false,
+                    },
+                )
+                .unwrap();
+            assert!(
+                matches!(decision.target, Some(CreativeTarget::Comedy { .. })),
+                "facet comedy should be allowed under {allowed_tone:?}"
+            );
+            assert_eq!(
+                state.last_trace.as_ref().unwrap()["reactive_comedy"]["skip"],
+                "turn_tone_blocked"
+            );
         }
     }
 
@@ -2359,9 +2454,9 @@ mod tests {
 
         let opening = ComedyOpening {
             mode: ComedyBeatMode::Volley,
-            setup: "s".into(),
-            foil_or_ally: Some("f".into()),
-            key_line: "l".into(),
+            buildup: "b".into(),
+            punch: "p".into(),
+            aftershock: Some("a".into()),
             new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],

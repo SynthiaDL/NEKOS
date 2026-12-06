@@ -482,9 +482,9 @@ pub enum ComedyBeatMode {
 #[schemars(with = "ComedyOpeningWire")]
 pub struct ComedyOpening {
     pub mode: ComedyBeatMode,
-    pub setup: String,
-    pub foil_or_ally: Option<String>,
-    pub key_line: String,
+    pub buildup: String,
+    pub punch: String,
+    pub aftershock: Option<String>,
     pub new_details: Vec<String>,
     pub actors: Vec<String>,
     pub selection_actors: Vec<String>,
@@ -497,9 +497,9 @@ pub struct ComedyOpening {
 #[schemars(rename = "ComedyOpening")]
 struct ComedyOpeningWire {
     mode: ComedyBeatMode,
-    setup: String,
-    foil_or_ally: Option<String>,
-    key_line: String,
+    buildup: String,
+    punch: String,
+    aftershock: Option<String>,
     new_details: Vec<String>,
     actors: Vec<String>,
     selection_actors: Vec<String>,
@@ -510,9 +510,9 @@ struct ComedyOpeningWire {
 impl TryFrom<ComedyOpeningWire> for ComedyOpening {
     type Error = String;
     fn try_from(w: ComedyOpeningWire) -> std::result::Result<Self, String> {
-        if w.setup.trim().is_empty()
-            || w.foil_or_ally.as_ref().is_some_and(|s| s.trim().is_empty())
-            || w.key_line.trim().is_empty()
+        if w.buildup.trim().is_empty()
+            || w.punch.trim().is_empty()
+            || w.aftershock.as_ref().is_some_and(|s| s.trim().is_empty())
             || w.new_details.iter().any(|d| d.trim().is_empty())
             || w.unresolved.trim().is_empty()
             || w.gag_premise.as_ref().is_some_and(|p| p.trim().is_empty())
@@ -521,9 +521,9 @@ impl TryFrom<ComedyOpeningWire> for ComedyOpening {
         }
         Ok(Self {
             mode: w.mode,
-            setup: w.setup,
-            foil_or_ally: w.foil_or_ally,
-            key_line: w.key_line,
+            buildup: w.buildup,
+            punch: w.punch,
+            aftershock: w.aftershock,
             new_details: w.new_details,
             actors: w.actors,
             selection_actors: w.selection_actors,
@@ -535,12 +535,12 @@ impl TryFrom<ComedyOpeningWire> for ComedyOpening {
 
 impl ComedyOpening {
     fn validate_core(&self, foreground: &[String]) -> bool {
-        !self.setup.trim().is_empty()
+        !self.buildup.trim().is_empty()
+            && !self.punch.trim().is_empty()
             && self
-                .foil_or_ally
+                .aftershock
                 .as_ref()
                 .is_none_or(|s| !s.trim().is_empty())
-            && !self.key_line.trim().is_empty()
             && self.new_details.iter().all(|d| !d.trim().is_empty())
             && !self.unresolved.trim().is_empty()
             && self
@@ -577,6 +577,7 @@ impl ComedyOpening {
 #[serde(rename_all = "snake_case")]
 pub enum TurnToneCategory {
     Riffable,
+    LightBanter,
     RomanticIntimacy,
     QuietComfort,
     SeriousCoordination,
@@ -588,17 +589,30 @@ impl TurnToneCategory {
         self == Self::Riffable
     }
 
+    pub fn allows_facet_comedy(self) -> bool {
+        matches!(
+            self,
+            Self::Riffable | Self::LightBanter | Self::RoutineNeutral
+        )
+    }
+
     pub fn blocks_environment(self) -> bool {
         matches!(
             self,
-            Self::RomanticIntimacy | Self::SeriousCoordination | Self::Riffable
+            Self::RomanticIntimacy
+                | Self::SeriousCoordination
+                | Self::Riffable
+                | Self::LightBanter
         )
     }
 
     pub fn blocks_wish(self) -> bool {
         matches!(
             self,
-            Self::RomanticIntimacy | Self::SeriousCoordination | Self::Riffable
+            Self::RomanticIntimacy
+                | Self::SeriousCoordination
+                | Self::Riffable
+                | Self::LightBanter
         )
     }
 }
@@ -1991,20 +2005,45 @@ mod wire_tests {
         let verdict: TurnToneVerdict = serde_json::from_value(valid_riff).unwrap();
         assert_eq!(verdict.tone_category, TurnToneCategory::Riffable);
         assert!(verdict.tone_category.allows_reactive_comedy());
+        assert!(verdict.tone_category.allows_facet_comedy());
         assert!(verdict.tone_category.blocks_environment());
         assert!(verdict.tone_category.blocks_wish());
+
+        let valid_banter: TurnToneVerdict =
+            serde_json::from_value(json!({"tone_category": "light_banter"})).unwrap();
+        assert_eq!(valid_banter.tone_category, TurnToneCategory::LightBanter);
+        assert!(!valid_banter.tone_category.allows_reactive_comedy());
+        assert!(valid_banter.tone_category.allows_facet_comedy());
+        assert!(valid_banter.tone_category.blocks_environment());
+        assert!(valid_banter.tone_category.blocks_wish());
 
         let valid_comfort: TurnToneVerdict =
             serde_json::from_value(json!({"tone_category": "quiet_comfort"})).unwrap();
         assert!(!valid_comfort.tone_category.allows_reactive_comedy());
+        assert!(!valid_comfort.tone_category.allows_facet_comedy());
         assert!(!valid_comfort.tone_category.blocks_environment());
         assert!(!valid_comfort.tone_category.blocks_wish());
 
         let valid_intimacy: TurnToneVerdict =
             serde_json::from_value(json!({"tone_category": "romantic_intimacy"})).unwrap();
         assert!(!valid_intimacy.tone_category.allows_reactive_comedy());
+        assert!(!valid_intimacy.tone_category.allows_facet_comedy());
         assert!(valid_intimacy.tone_category.blocks_environment());
         assert!(valid_intimacy.tone_category.blocks_wish());
+
+        let valid_serious: TurnToneVerdict =
+            serde_json::from_value(json!({"tone_category": "serious_coordination"})).unwrap();
+        assert!(!valid_serious.tone_category.allows_reactive_comedy());
+        assert!(!valid_serious.tone_category.allows_facet_comedy());
+        assert!(valid_serious.tone_category.blocks_environment());
+        assert!(valid_serious.tone_category.blocks_wish());
+
+        let valid_routine: TurnToneVerdict =
+            serde_json::from_value(json!({"tone_category": "routine_neutral"})).unwrap();
+        assert!(!valid_routine.tone_category.allows_reactive_comedy());
+        assert!(valid_routine.tone_category.allows_facet_comedy());
+        assert!(!valid_routine.tone_category.blocks_environment());
+        assert!(!valid_routine.tone_category.blocks_wish());
 
         for invalid in [
             json!({"should_trigger": true, "tone_category": "riffable"}),
@@ -2287,9 +2326,9 @@ mod wire_tests {
     fn sample_wire_comedy_opening() -> ComedyOpening {
         ComedyOpening {
             mode: ComedyBeatMode::Closing,
-            setup: "巧克力把菜单看反了".into(),
-            foil_or_ally: Some("香草默默指正".into()),
-            key_line: "“我要一份热冰沙！”".into(),
+            buildup: "巧克力把菜单看反了，盯着甜品页一路认真研究".into(),
+            punch: "巧克力理直气壮要点一份热冰沙".into(),
+            aftershock: Some("香草默默把菜单正过来提醒她别把冰块煮化".into()),
             new_details: vec!["菜单拿倒了".into()],
             actors: vec!["巧克力".into(), "香草".into()],
             selection_actors: vec![],
@@ -2314,7 +2353,7 @@ mod wire_tests {
         assert!(parsed_beat.is_closing());
         assert_eq!(serde_json::to_value(&parsed_beat).unwrap(), beat_wire);
 
-        // Unknown fields (including legacy comic_mechanism) must fail deserialization.
+        // Unknown fields (including legacy comic_mechanism and setup/foil_or_ally/key_line) must fail.
         let mut with_unknown = beat_wire.clone();
         with_unknown["unexpected"] = json!(123);
         assert!(serde_json::from_value::<SelectedComedyBeat>(with_unknown).is_err());
@@ -2322,6 +2361,10 @@ mod wire_tests {
         let mut with_legacy_mech = beat_wire.clone();
         with_legacy_mech["opening"]["comic_mechanism"] = json!("legacy");
         assert!(serde_json::from_value::<SelectedComedyBeat>(with_legacy_mech).is_err());
+
+        let mut with_legacy_key_line = beat_wire.clone();
+        with_legacy_key_line["opening"]["key_line"] = json!("legacy");
+        assert!(serde_json::from_value::<SelectedComedyBeat>(with_legacy_key_line).is_err());
 
         // Legacy closing_beat field on current SelectedComedyBeat must fail deserialization.
         let mut with_legacy_closing = beat_wire.clone();

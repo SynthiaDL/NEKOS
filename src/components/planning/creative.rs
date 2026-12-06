@@ -1595,9 +1595,9 @@ mod tests {
     fn selected_opening_rejects_casting_changes_and_accepts_a_prepared_revision() {
         let original = ComedyOpening {
             mode: crate::components::planning::drama::events::ComedyBeatMode::Closing,
-            setup: "first".into(),
-            foil_or_ally: Some("foil".into()),
-            key_line: "line".into(),
+            buildup: "first".into(),
+            punch: "line".into(),
+            aftershock: Some("after".into()),
             new_details: vec![],
             actors: vec!["a".into(), "b".into()],
             selection_actors: vec!["a".into()],
@@ -1633,7 +1633,7 @@ mod tests {
         );
         assert_eq!(selected.comedy_opening(), Some(&original));
         let mut revised = original;
-        revised.setup = "revised".into();
+        revised.buildup = "revised".into();
         let prepared = selected
             .prepare_revision(
                 checked::<ComedyOpenings>(json!({"candidates":[revised]})),
@@ -1664,7 +1664,7 @@ mod tests {
         let after = selected.comedy_opening().cloned();
         assert!(selected.accept_revision(stale).is_err());
         assert_eq!(selected.comedy_opening().cloned(), after);
-        assert_eq!(selected.comedy_opening().unwrap().setup, "revised");
+        assert_eq!(selected.comedy_opening().unwrap().buildup, "revised");
         assert_eq!(selected.comedy_opening().unwrap().actors, ["a", "b"]);
     }
     fn ready_payoff_hook() -> crate::components::planning::drama::events::Hook {
@@ -1819,8 +1819,8 @@ mod tests {
             .unwrap()
             .unwrap();
         let foreground = vec!["巧克力".into()];
-        let comedy = json!({"mode":"closing","setup":"setup",
-            "foil_or_ally":null,"key_line":"line","new_details":[],"actors":foreground,
+        let comedy = json!({"mode":"closing","buildup":"buildup",
+            "punch":"line","aftershock":null,"new_details":[],"actors":foreground,
             "selection_actors":[],"unresolved":"continue","gag_premise":null});
         let payoff = json!({"beginning":"begin","new_details":[],"actors":foreground,
             "selection_actors":[],"unresolved":"continue"});
@@ -2063,9 +2063,9 @@ mod tests {
         let with_premise = ComedyOpenings {
             candidates: vec![ComedyOpening {
                 mode: ComedyBeatMode::Volley,
-                setup: "setup".into(),
-                foil_or_ally: Some("foil".into()),
-                key_line: "line".into(),
+                buildup: "buildup".into(),
+                punch: "line".into(),
+                aftershock: Some("after".into()),
                 new_details: vec![],
                 actors: vec!["a".into(), "b".into()],
                 selection_actors: vec!["a".into()],
@@ -2130,9 +2130,9 @@ mod tests {
             decision: EscalationDecision::Escalate,
             opening: Some(ComedyOpening {
                 mode: ComedyBeatMode::Volley,
-                setup: "s".into(),
-                foil_or_ally: Some("f".into()),
-                key_line: "l".into(),
+                buildup: "b".into(),
+                punch: "p".into(),
+                aftershock: Some("a".into()),
                 new_details: vec![],
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],

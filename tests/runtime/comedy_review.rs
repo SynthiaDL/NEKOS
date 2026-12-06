@@ -49,7 +49,7 @@ impl nekos_inference::types::StructuredClient for ComedyReviewer {
                 return self.planner.complete(r).await;
             }
             let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
-            assert!(input["selected_opening"]["setup"].is_string());
+            assert!(input["selected_opening"]["buildup"].is_string());
             assert_eq!(
                 r.logical_context
                     .as_ref()
@@ -118,7 +118,7 @@ impl nekos_inference::types::StructuredClient for ComedyReviser {
             assert!(r.instructions.contains("## 候选数量上限（candidate_count）\n1"));
             assert_eq!(input["diagnosis"]["requires_revision"], true);
             let mut opening = input["selected_opening"].clone();
-            opening["setup"] = "原事项暂缓，人物保留新请求并等候回应".into();
+            opening["buildup"] = "原事项暂缓，人物保留新请求并等候回应".into();
             if self.invalid_cast {
                 opening["actors"] = serde_json::json!(["离屏陌生人"]);
             }

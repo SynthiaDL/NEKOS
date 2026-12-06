@@ -332,9 +332,9 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         kind: StandaloneComedyKind::Reactive,
         opening: ComedyOpening {
             mode: ComedyBeatMode::Volley,
-            setup: "SECRET_REACTIVE_PREMISE".into(),
-            foil_or_ally: Some("香草".into()),
-            key_line: "SECRET_SAMPLE_LINE".into(),
+            buildup: "SECRET_REACTIVE_PREMISE".into(),
+            punch: "SECRET_SAMPLE_LINE".into(),
+            aftershock: Some("香草".into()),
             new_details: vec![],
             actors: vec!["香草".into()],
             selection_actors: vec![],

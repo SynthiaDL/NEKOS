@@ -58,9 +58,9 @@ fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable()
         },
         opening: Some(nekos::components::planning::drama::events::ComedyOpening {
             mode: nekos::components::planning::drama::events::ComedyBeatMode::Closing,
-            setup: "start".into(),
-            foil_or_ally: Some("foil".into()),
-            key_line: "line".into(),
+            buildup: "start".into(),
+            punch: "line".into(),
+            aftershock: Some("after".into()),
             new_details: vec![],
             actors: vec![actor.clone()],
             selection_actors: vec![actor.clone()],

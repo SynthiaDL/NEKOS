@@ -643,10 +643,10 @@ pub fn scoped_planning_feedback_input<'a>(
 #[derive(Serialize)]
 struct ReviewComedyOpening<'a> {
     mode: crate::components::planning::drama::events::ComedyBeatMode,
-    setup: &'a str,
+    buildup: &'a str,
+    punch: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    foil_or_ally: Option<&'a str>,
-    key_line: &'a str,
+    aftershock: Option<&'a str>,
     #[serde(skip_serializing_if = "is_empty_slice")]
     new_details: &'a [String],
     actors: &'a [String],
@@ -710,9 +710,9 @@ impl<'a> ReviewProposalContent<'a> {
             | ProposalContent::ComedyEscalation { opening, .. } => {
                 Self::ComedyOpening(ReviewComedyOpening {
                     mode: opening.mode,
-                    setup: &opening.setup,
-                    foil_or_ally: opening.foil_or_ally.as_deref(),
-                    key_line: &opening.key_line,
+                    buildup: &opening.buildup,
+                    punch: &opening.punch,
+                    aftershock: opening.aftershock.as_deref(),
                     new_details: &opening.new_details,
                     actors: &opening.actors,
                     unresolved: &opening.unresolved,
@@ -902,7 +902,7 @@ mod wire_tests {
 
     #[test]
     fn proposal_wire_dispatches_content_by_kind() {
-        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"mode":"closing","setup":"begin","foil_or_ally":"foil","key_line":"line","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next","gag_premise":null}});
+        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"mode":"closing","buildup":"begin","punch":"line","aftershock":"after","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next","gag_premise":null}});
         let opening: Proposal = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(opening.owner_id(), "d");
         assert_eq!(serde_json::to_value(opening).unwrap(), wire);

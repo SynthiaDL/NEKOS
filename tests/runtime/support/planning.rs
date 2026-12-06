@@ -355,9 +355,9 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                             "decision": decision,
                             "opening": {
                                 "mode": mode,
-                                "setup": "升级开端：巧克力继续把小物当成重要线索",
-                                "foil_or_ally": "香草无奈扶额",
-                                "key_line": "“这次绝对不会看错！”",
+                                "buildup": "升级开端：巧克力继续把小物当成重要线索",
+                                "punch": "巧克力坚定宣布这次绝对不会看错",
+                                "aftershock": "香草无奈拆台",
                                 "new_details": ["升级细节"],
                                 "actors": input["foreground"],
                                 "selection_actors": [],
@@ -394,9 +394,9 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                     };
                     (0..count).map(|n| serde_json::json!({
                         "mode": mode,
-                        "setup":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),
-                        "foil_or_ally":"香草冷静吐槽她根本没收好东西",
-                        "key_line":"“这可是今天最重要的发现！”",
+                        "buildup":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),
+                        "punch":"巧克力郑重宣告这是今天最重要的发现",
+                        "aftershock":"香草冷静吐槽她根本没收好东西",
                         "new_details":[format!("相容细节{n}")],
                         "actors":input["foreground"],
                         "selection_actors":selected,

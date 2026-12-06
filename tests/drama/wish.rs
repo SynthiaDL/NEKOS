@@ -915,11 +915,12 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         "reactive comedy takes priority"
     );
 
-    // 4a-bis. TurnTone deterministically blocks Environment & Wish on RomanticIntimacy / SeriousCoordination / Riffable,
+    // 4a-bis. TurnTone deterministically blocks Environment & Wish on RomanticIntimacy / SeriousCoordination / LightBanter / Riffable,
     // while QuietComfort allows Wish without triggering ReactiveComedy.
     for blocking_tone in [
         TurnToneCategory::RomanticIntimacy,
         TurnToneCategory::SeriousCoordination,
+        TurnToneCategory::LightBanter,
     ] {
         let mut s_tone = DramaState::default();
         s_tone.cooldown_remaining = 1;
@@ -948,6 +949,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         let tr = after_tone.last_trace.as_ref().unwrap();
         assert_eq!(tr["environment"]["skip"], "turn_tone_blocked");
         assert_eq!(tr["wish"]["skip"], "turn_tone_blocked");
+        assert_eq!(tr["reactive_comedy"]["skip"], "turn_tone_blocked");
         assert!(after_tone.creative.environment_pressure.abs() < f64::EPSILON);
         assert!(after_tone.creative.wish_pressure.abs() < f64::EPSILON);
     }

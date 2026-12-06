@@ -1572,9 +1572,9 @@ fn debug_drama_renders_comedy_opening_summary() {
             },
             opening: Some(nekos::components::planning::drama::events::ComedyOpening {
                 mode: nekos::components::planning::drama::events::ComedyBeatMode::Closing,
-                setup: "把点心盒当成机密档案".into(),
-                foil_or_ally: Some("香草冷面拆穿".into()),
-                key_line: "“这是绝密文件。”".into(),
+                buildup: "把点心盒当成机密档案".into(),
+                punch: "巧克力郑重宣告这是绝密文件".into(),
+                aftershock: Some("香草冷面拆穿里面只是草莓蛋糕".into()),
                 new_details: vec![],
                 actors: vec!["巧克力".into(), "香草".into()],
                 selection_actors: vec!["巧克力".into()],
@@ -1598,11 +1598,15 @@ fn debug_drama_renders_comedy_opening_summary() {
         "{drama_summary}"
     );
     assert!(
-        drama_summary.contains("触发由头：把点心盒当成机密档案"),
+        drama_summary.contains("蓄势铺垫：把点心盒当成机密档案"),
         "{drama_summary}"
     );
     assert!(
-        drama_summary.contains("收尾包袱句：“这是绝密文件。”"),
+        drama_summary.contains("核心爆点：巧克力郑重宣告这是绝密文件"),
+        "{drama_summary}"
+    );
+    assert!(
+        drama_summary.contains("爆点反响：香草冷面拆穿里面只是草莓蛋糕"),
         "{drama_summary}"
     );
     let drama_draw =

@@ -758,9 +758,9 @@ mod tests {
                     direction_id: "d".into(),
                     opening: ComedyOpening {
                         mode: ComedyBeatMode::Closing,
-                        setup: "extra comment".into(),
-                        foil_or_ally: Some("foil".into()),
-                        key_line: "line".into(),
+                        buildup: "extra comment".into(),
+                        punch: "line".into(),
+                        aftershock: Some("after".into()),
                         new_details: vec![],
                         actors: vec!["npc".into()],
                         selection_actors: vec!["npc".into()],

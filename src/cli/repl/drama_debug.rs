@@ -138,9 +138,9 @@ fn label(key: &str) -> &str {
         "created_at" => "创建时间",
         "opening" => "喜剧包袱核",
         "mode" => "模式",
-        "setup" => "触发由头",
-        "foil_or_ally" => "接招/帮腔",
-        "key_line" => "核心包袱句",
+        "buildup" => "蓄势铺垫",
+        "punch" => "核心爆点",
+        "aftershock" => "爆点反响",
         "beginning" => "开场",
         "new_details" => "新增细节",
         "selection_actors" | "owner" => "发起人物",
@@ -263,6 +263,7 @@ fn translated(value: &str) -> &str {
         "required_actor_offscreen" => "必须回应对象已离屏",
         "scene_transition" => "本轮发生转场或跳时",
         "riffable" => "可吐槽接梗",
+        "light_banter" => "日常轻松拌嘴",
         "romantic_intimacy" => "私密温存",
         "quiet_comfort" => "温和舒缓",
         "serious_coordination" => "严肃正事",
@@ -427,20 +428,20 @@ fn direction(out: &mut String, d: &Direction, turn: usize) -> Result<()> {
         field(out, "兑现证据", &text, 3);
     }
     if let Some(opening) = d.pending_opening() {
-        let (mode_label, line_label) = match opening.mode {
-            ComedyBeatMode::Closing => ("收束包袱 (closing)", "收尾包袱句"),
-            ComedyBeatMode::Volley => ("传球加码 (volley)", "核心发球句"),
+        let mode_label = match opening.mode {
+            ComedyBeatMode::Closing => "收束包袱 (closing)",
+            ComedyBeatMode::Volley => "传球加码 (volley)",
         };
         field(out, "喜剧包袱核", "", 2);
         field(out, "模式", mode_label, 3);
-        field(out, "触发由头", &opening.setup, 3);
+        field(out, "蓄势铺垫", &opening.buildup, 3);
+        field(out, "核心爆点", &opening.punch, 3);
         field(
             out,
-            "接招/帮腔",
-            opening.foil_or_ally.as_deref().unwrap_or("无（单人）"),
+            "爆点反响",
+            opening.aftershock.as_deref().unwrap_or("无（单发收束）"),
             3,
         );
-        field(out, line_label, &opening.key_line, 3);
         field(out, "待回应事项", &opening.unresolved, 3);
     }
     Ok(())
@@ -568,7 +569,11 @@ fn write_comedy_summary(out: &mut String, s: &DramaState) {
             &format!("{} ({kind_label})", beat.id),
             1,
         );
-        field(out, "触发由头", &beat.opening.setup, 2);
+        field(out, "蓄势铺垫", &beat.opening.buildup, 2);
+        field(out, "核心爆点", &beat.opening.punch, 2);
+        if let Some(aftershock) = beat.opening.aftershock.as_deref() {
+            field(out, "爆点反响", aftershock, 2);
+        }
     } else {
         field(out, "本轮待展开包袱", "无", 1);
     }

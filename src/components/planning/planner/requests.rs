@@ -516,7 +516,8 @@ impl WorldPlanningSession<'_> {
             return Ok(None);
         }
         let designer = self.drama_config()?.event_designer();
-        if !designer.reactive_comedy.enabled
+        if !designer.facet_comedy.enabled
+            && !designer.reactive_comedy.enabled
             && !designer.environment.enabled
             && !designer.wish.enabled
         {

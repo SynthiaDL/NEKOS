@@ -115,56 +115,17 @@ pub fn allowed_escalation_decisions(
     }
 }
 
-pub(crate) fn valid_key_line(key_line: &str, known_names: &[String], player: &str) -> bool {
-    let trimmed = key_line.trim();
+pub(crate) fn valid_comedy_beat_text(text: &str, player: &str) -> bool {
+    let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.contains('*') {
         return false;
     }
-    for name in known_names
-        .iter()
-        .map(String::as_str)
-        .chain(std::iter::once(player))
+    let player = player.trim();
+    if !player.is_empty()
+        && (trimmed.starts_with(&format!("{player}:"))
+            || trimmed.starts_with(&format!("{player}：")))
     {
-        let name = name.trim();
-        if !name.is_empty()
-            && (trimmed.starts_with(&format!("{name}:"))
-                || trimmed.starts_with(&format!("{name}：")))
-        {
-            return false;
-        }
-    }
-    if let Some(colon_idx) = trimmed.find([':', '：']) {
-        let prefix = &trimmed[..colon_idx];
-        let char_count = prefix.chars().count();
-        if (1..=10).contains(&char_count)
-            && prefix.chars().all(|c| {
-                !c.is_whitespace()
-                    && !matches!(
-                        c,
-                        '，' | '。'
-                            | '！'
-                            | '？'
-                            | '、'
-                            | '；'
-                            | ','
-                            | '.'
-                            | '!'
-                            | '?'
-                            | ';'
-                            | '“'
-                            | '”'
-                            | '"'
-                            | '「'
-                            | '」'
-                            | '（'
-                            | '）'
-                            | '('
-                            | ')'
-                    )
-            })
-        {
-            return false;
-        }
+        return false;
     }
     true
 }
@@ -177,6 +138,15 @@ pub(crate) fn valid_comedy_initiation_mode(opening: &ComedyOpening, allow_gag_pr
     }
 }
 
+fn valid_comedy_beat_texts(candidate: &ComedyOpening, player: &str) -> bool {
+    valid_comedy_beat_text(&candidate.buildup, player)
+        && valid_comedy_beat_text(&candidate.punch, player)
+        && candidate
+            .aftershock
+            .as_deref()
+            .is_none_or(|a| valid_comedy_beat_text(a, player))
+}
+
 pub(crate) fn valid_comedy_opening(
     candidate: &ComedyOpening,
     constraints: &OpeningConstraints,
@@ -185,7 +155,7 @@ pub(crate) fn valid_comedy_opening(
 ) -> bool {
     candidate.validate(&constraints.foreground, &constraints.required)
         && valid_comedy_initiation_mode(candidate, allow_gag_premise)
-        && valid_key_line(&candidate.key_line, &constraints.foreground, player)
+        && valid_comedy_beat_texts(candidate, player)
         && constraints
             .counterparts
             .iter()
@@ -199,7 +169,7 @@ pub(crate) fn valid_reactive_comedy_opening(
 ) -> bool {
     candidate.validate_standalone(foreground, player)
         && valid_comedy_initiation_mode(candidate, true)
-        && valid_key_line(&candidate.key_line, foreground, player)
+        && valid_comedy_beat_texts(candidate, player)
 }
 
 pub(crate) fn valid_escalation_opening(
@@ -211,7 +181,7 @@ pub(crate) fn valid_escalation_opening(
     candidate.gag_premise.is_none()
         && candidate.mode == expected_mode
         && candidate.validate_standalone(foreground, player)
-        && valid_key_line(&candidate.key_line, foreground, player)
+        && valid_comedy_beat_texts(candidate, player)
 }
 
 pub(crate) fn validate_escalation_output(
@@ -282,13 +252,13 @@ pub fn valid_comedy_opening_indices(
         )
         .into());
     }
-    let mut setups = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     Ok(result
         .candidates
         .iter()
         .enumerate()
         .filter(|(_, p)| {
-            setups.insert(p.setup.trim())
+            seen.insert((p.buildup.trim(), p.punch.trim()))
                 && valid_comedy_opening(p, constraints, allow_gag_premise, player)
         })
         .map(|(i, _)| i)
@@ -307,13 +277,14 @@ pub(crate) fn valid_reactive_comedy_indices(
         )
         .into());
     }
-    let mut setups = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     Ok(result
         .candidates
         .iter()
         .enumerate()
         .filter(|(_, p)| {
-            setups.insert(p.setup.trim()) && valid_reactive_comedy_opening(p, foreground, player)
+            seen.insert((p.buildup.trim(), p.punch.trim()))
+                && valid_reactive_comedy_opening(p, foreground, player)
         })
         .map(|(i, _)| i)
         .collect())
@@ -385,12 +356,12 @@ mod tests {
     use super::*;
     use crate::components::planning::drama::events::ComedyOpening;
 
-    fn sample_opening(setup: &str) -> ComedyOpening {
+    fn sample_opening(buildup: &str) -> ComedyOpening {
         ComedyOpening {
             mode: ComedyBeatMode::Closing,
-            setup: setup.into(),
-            foil_or_ally: Some("香草冷静吐槽".into()),
-            key_line: "这可是大事。".into(),
+            buildup: buildup.into(),
+            punch: "这可是头等大事。".into(),
+            aftershock: Some("香草冷静吐槽拆穿".into()),
             new_details: vec![],
             actors: vec!["巧克力".into(), "香草".into()],
             selection_actors: vec!["巧克力".into()],
@@ -453,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn comedy_accepts_zero_to_candidate_count_and_deduplicates_by_setup() {
+    fn comedy_accepts_zero_to_candidate_count_and_deduplicates_by_buildup_and_punch() {
         let constraints = OpeningConstraints {
             foreground: vec!["巧克力".into(), "香草".into()],
             required: vec!["巧克力".into()],
@@ -487,34 +458,27 @@ mod tests {
 
         let mut blank = sample_opening("  ");
         assert!(!blank.validate(&constraints.foreground, &constraints.required));
-        blank.setup = "ok".into();
-        blank.foil_or_ally = Some(" ".into());
+        blank.buildup = "ok".into();
+        blank.aftershock = Some(" ".into());
         assert!(!blank.validate(&constraints.foreground, &constraints.required));
-        blank.foil_or_ally = None;
+        blank.aftershock = None;
         assert!(blank.validate(&constraints.foreground, &constraints.required));
     }
 
     #[test]
-    fn key_line_rejects_speaker_prefixes_and_action_markers_without_blocking_mid_clause_colons() {
-        let foreground = vec!["香草".into(), "巧克力".into()];
-        assert!(valid_key_line(
-            "照主人这说法，下次祭典直接往天上射草莓蛋糕就好了。",
-            &foreground,
+    fn comedy_beat_text_rejects_action_markers_and_player_speaker_prefix_while_allowing_beat_colons() {
+        assert!(valid_comedy_beat_text(
+            "香草补了一句：按时雨的蓝图得铺成全家大通铺。",
             "嘉祥"
         ));
-        assert!(valid_key_line(
-            "这下好了，规则只有一条：不许偷吃！",
-            &foreground,
+        assert!(valid_comedy_beat_text(
+            "香草宣布这是关乎全家生死存亡的紧急床铺危机",
             "嘉祥"
         ));
-        assert!(!valid_key_line("香草：不许偷吃", &foreground, "嘉祥"));
-        assert!(!valid_key_line("嘉祥: 我才没有", &foreground, "嘉祥"));
-        assert!(!valid_key_line("路人甲：快看那边", &foreground, "嘉祥"));
-        assert!(!valid_key_line(
-            "*推了推眼镜* 这不科学",
-            &foreground,
-            "嘉祥"
-        ));
+        assert!(!valid_comedy_beat_text("嘉祥：我才没有", "嘉祥"));
+        assert!(!valid_comedy_beat_text("嘉祥: 我才没有", "嘉祥"));
+        assert!(!valid_comedy_beat_text("*推了推眼镜* 这不科学", "嘉祥"));
+        assert!(!valid_comedy_beat_text("   ", "嘉祥"));
     }
 
     #[test]
@@ -548,7 +512,7 @@ mod tests {
         reactive_volley.gag_premise = Some("续接梗".into());
         let mut reactive_bad_prefix = sample_opening("r3");
         reactive_bad_prefix.selection_actors.clear();
-        reactive_bad_prefix.key_line = "香草：抢话了".into();
+        reactive_bad_prefix.punch = "嘉祥：抢话了".into();
         let reactive = ComedyOpenings {
             candidates: vec![reactive_closing, reactive_volley, reactive_bad_prefix],
         };

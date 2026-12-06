@@ -96,7 +96,8 @@ pub fn planning_enabled<State>(
         PlanningTask::Coupling => d.intervention().activity_coupling.enabled,
         PlanningTask::Comedy => d.event_designer().facet_comedy.enabled,
         PlanningTask::TurnTone => {
-            d.event_designer().reactive_comedy.enabled
+            d.event_designer().facet_comedy.enabled
+                || d.event_designer().reactive_comedy.enabled
                 || d.event_designer().environment.enabled
                 || d.event_designer().wish.enabled
         }

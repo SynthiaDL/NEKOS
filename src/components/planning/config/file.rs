@@ -241,6 +241,7 @@ fn planner(
                     && *task != PlanningTask::InputConstraints
                     && (*task != PlanningTask::Characterizations || characterizations_enabled)
                     && (*task != PlanningTask::TurnTone
+                        || designer.facet_comedy.enabled
                         || designer.reactive_comedy.enabled
                         || designer.environment.enabled
                         || designer.wish.enabled)

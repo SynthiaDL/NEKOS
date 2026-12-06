@@ -261,9 +261,9 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         },
         opening: ComedyOpening {
             mode: ComedyBeatMode::Closing,
-            setup: "COMEDY_BEAT_SETUP".into(),
-            foil_or_ally: Some("椰子".into()),
-            key_line: "COMEDY_KEY_LINE".into(),
+            buildup: "COMEDY_BEAT_BUILDUP".into(),
+            punch: "COMEDY_BEAT_PUNCH".into(),
+            aftershock: Some("COMEDY_BEAT_AFTERSHOCK".into()),
             new_details: vec![],
             actors: vec!["红豆".into()],
             selection_actors: vec![],
@@ -547,6 +547,8 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             "\"activities\"",
             "unperformed_attempts",
             "closed_reason",
+            "foil_or_ally",
+            "key_line",
         ] {
             assert!(
                 !payload.contains(forbidden),
@@ -659,6 +661,9 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         ("ACTIVE_REJECTION_PREMISE", [true, true, false, true, false]),
         ("STALE_REJECTION_PREMISE", [false, false, false, false, false]),
         // Active turn proposals: Writer, Review (via proposal_catalog), Repetition (never Options or world=none).
+        ("COMEDY_BEAT_BUILDUP", [true, true, false, true, false]),
+        ("COMEDY_BEAT_PUNCH", [true, true, false, true, false]),
+        ("COMEDY_BEAT_AFTERSHOCK", [true, true, false, true, false]),
         ("ENV_PROPOSAL_COND", [true, true, false, true, false]),
         ("WISH_PROPOSAL_TEXT", [true, true, false, true, false]),
         ("REL_CHAR_TEXT", [true, true, false, true, false]),
