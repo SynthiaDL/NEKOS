@@ -264,7 +264,7 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
             result = &mut pending => panic!("{kind} completed before cancellation: {result:?}"),
             () = process::wait_for_path(&ready) => {},
         }
-        let old_pid: i32 = std::fs::read_to_string(&ready).unwrap().parse().unwrap();
+        let old_pid: u32 = std::fs::read_to_string(&ready).unwrap().parse().unwrap();
         drop(pending);
         if kind == "claude" {
             process::wait_for_exit(old_pid).await;
@@ -274,7 +274,7 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
             .await
             .unwrap()
             .unwrap();
-        let new_pid: i32 = std::fs::read_to_string(rebuilt_ready)
+        let new_pid: u32 = std::fs::read_to_string(rebuilt_ready)
             .unwrap()
             .parse()
             .unwrap();

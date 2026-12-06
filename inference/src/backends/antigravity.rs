@@ -2,8 +2,7 @@
 //!
 //! Architecture:
 //! - Shared per-schema-fingerprint persistent `agy acp` process pool (`AntigravityPool`),
-//!   coordinated by a single-owner actor task (no mutexes) with explicit `max_acp_processes`
-//!   LRU eviction and `idle_evict` sweeping.
+//!   coordinated by a single-owner actor task (no mutexes) with `idle_evict` sweeping.
 //! - Each unique JSON Schema mounts a deterministic single-tool eager MCP plugin
 //!   (`emit_result`, powered by `nekos-acp-helper mcp <schema.json>`) plus a `PostInvocation`
 //!   single-call termination hook (`nekos-acp-helper post-invocation`).
@@ -20,7 +19,7 @@ use crate::{Error, Result};
 use nekos_contracts::Usage;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
@@ -45,7 +44,6 @@ const HELPER_BINARY_NAME: &str = if cfg!(windows) {
     "nekos-acp-helper"
 };
 
-const DEFAULT_MAX_ACP_PROCESSES: usize = 8;
 const DEFAULT_IDLE_EVICT: Duration = Duration::from_mins(30);
 const DEFAULT_INIT_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(90);
@@ -58,21 +56,15 @@ const CLEANUP_CLI_MAX_ARGS: usize = 64;
 const CLEANUP_CLI_TIMEOUT: Duration = Duration::from_secs(30);
 const STDERR_GRACE: Duration = Duration::from_millis(250);
 
-/// Explicit pool sizing and lifecycle settings owned by the `[llm_backends.antigravity]` config.
+/// Explicit pool lifecycle settings owned by the `[llm_backends.antigravity]` config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AntigravityPoolConfig {
-    pub max_acp_processes: usize,
     pub idle_evict: Duration,
     pub init_timeout: Duration,
 }
 
 impl AntigravityPoolConfig {
     pub fn validate(self) -> Result<Self> {
-        if self.max_acp_processes == 0 {
-            return Err(Error::InvalidConfiguration(
-                "Antigravity max_acp_processes must be at least 1".into(),
-            ));
-        }
         if self.idle_evict.is_zero() {
             return Err(Error::InvalidConfiguration(
                 "Antigravity idle_evict must be at least 1 second".into(),
@@ -384,7 +376,6 @@ impl AntigravityTransport {
         let pool = Self::pool_with_helper(
             binary,
             AntigravityPoolConfig {
-                max_acp_processes: DEFAULT_MAX_ACP_PROCESSES,
                 idle_evict: DEFAULT_IDLE_EVICT,
                 init_timeout: DEFAULT_INIT_TIMEOUT,
             },
@@ -991,12 +982,11 @@ impl crate::Backend for AntigravityTransport {
     }
     fn configuration_summary(&self) -> Option<String> {
         Some(format!(
-            "{}；{}；ACP 进程池上限 {} / 空闲回收 {}s；启动超时 {}s / 生成超时 {}s",
+            "{}；{}；ACP 进程池空闲回收 {}s；启动超时 {}s / 生成超时 {}s",
             self.pool.0.binary.summary(),
             super::version::configuration_version_summary(
                 self.pool.0.binary.version.cached_status().as_ref()
             ),
-            self.pool.0.config.max_acp_processes,
             self.pool.0.config.idle_evict.as_secs(),
             self.pool.0.config.init_timeout.as_secs(),
             self.turn_timeout.as_secs()
@@ -1305,7 +1295,6 @@ async fn run_pool_actor(
     mut rx: mpsc::UnboundedReceiver<PoolCommand>,
 ) {
     let mut slots: HashMap<String, SlotState> = HashMap::new();
-    let mut pending: VecDeque<AcquireRequest> = VecDeque::new();
     let mut next_gen: u64 = 1;
 
     loop {
@@ -1318,7 +1307,6 @@ async fn run_pool_actor(
                     () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
                         if let Some(pool) = owner.upgrade() {
                             evict_expired_idle(&mut slots, pool.config.idle_evict);
-                            drain_pending(&pool, &mut slots, &mut pending, &mut next_gen);
                         }
                         continue;
                     }
@@ -1337,7 +1325,7 @@ async fn run_pool_actor(
                         .send(Err(Error::AppServer("Antigravity ACP pool dropped".into())));
                     continue;
                 };
-                handle_acquire(&pool, &mut slots, &mut pending, &mut next_gen, req);
+                handle_acquire(&pool, &mut slots, &mut next_gen, req);
             }
             PoolCommand::Started {
                 schema_fp,
@@ -1381,7 +1369,6 @@ async fn run_pool_actor(
                                     open_sessions: HashSet::new(),
                                 },
                             );
-                            drain_pending(&pool, &mut slots, &mut pending, &mut next_gen);
                         }
                         Err(err) => {
                             let msg = err.to_string();
@@ -1391,9 +1378,6 @@ async fn run_pool_actor(
                                     .take()
                                     .unwrap_or_else(|| Error::AppServer(msg.clone()));
                                 let _ = waiter.send(Err(err));
-                            }
-                            if let Some(pool) = owner.upgrade() {
-                                drain_pending(&pool, &mut slots, &mut pending, &mut next_gen);
                             }
                         }
                     }
@@ -1422,9 +1406,6 @@ async fn run_pool_actor(
                 }
                 if remove {
                     slots.remove(&schema_fp);
-                }
-                if let Some(pool) = owner.upgrade() {
-                    drain_pending(&pool, &mut slots, &mut pending, &mut next_gen);
                 }
             }
             PoolCommand::CheckNeedsResume {
@@ -1477,18 +1458,12 @@ async fn run_pool_actor(
             PoolCommand::Shutdown(reply) => {
                 rx.close();
                 slots.clear();
-                drop(pending);
                 drop(rx);
                 let _ = reply.send(());
                 return;
             }
             PoolCommand::Reset(reply) => {
                 slots.clear();
-                while let Some(req) = pending.pop_front() {
-                    let _ = req
-                        .reply
-                        .send(Err(Error::Incomplete("Antigravity ACP pool reset".into())));
-                }
                 let _ = reply.send(());
             }
         }
@@ -1526,7 +1501,6 @@ fn try_deliver_lease(
 fn handle_acquire(
     pool: &Arc<PoolInner>,
     slots: &mut HashMap<String, SlotState>,
-    pending: &mut VecDeque<AcquireRequest>,
     next_gen: &mut u64,
     req: AcquireRequest,
 ) {
@@ -1557,11 +1531,6 @@ fn handle_acquire(
                 slots.remove(&req.schema_fp);
             }
         }
-    }
-
-    if slots.len() >= pool.config.max_acp_processes && !evict_one_lru_idle(slots) {
-        pending.push_back(req);
-        return;
     }
 
     let Some(tx) = pool.manager.get().cloned() else {
@@ -1596,55 +1565,6 @@ fn handle_acquire(
             result,
         });
     });
-}
-
-fn drain_pending(
-    pool: &Arc<PoolInner>,
-    slots: &mut HashMap<String, SlotState>,
-    pending: &mut VecDeque<AcquireRequest>,
-    next_gen: &mut u64,
-) {
-    let mut deferred = VecDeque::new();
-    while let Some(req) = pending.pop_front() {
-        if req.reply.is_closed() {
-            continue;
-        }
-        let existing_live = match slots.get(&req.schema_fp) {
-            Some(SlotState::Starting { .. }) => true,
-            Some(SlotState::Ready { process, .. }) => !process.is_closed(),
-            None => false,
-        };
-        if existing_live || slots.len() < pool.config.max_acp_processes || evict_one_lru_idle(slots)
-        {
-            handle_acquire(pool, slots, &mut deferred, next_gen, req);
-        } else {
-            deferred.push_back(req);
-        }
-    }
-    *pending = deferred;
-}
-
-fn evict_one_lru_idle(slots: &mut HashMap<String, SlotState>) -> bool {
-    let victim = slots
-        .iter()
-        .filter_map(|(k, state)| match state {
-            SlotState::Ready {
-                process,
-                in_flight: 0,
-                last_used,
-                ..
-            } => Some((k.clone(), !process.is_closed(), *last_used)),
-            _ => None,
-        })
-        .min_by_key(|(_, alive, last_used)| (*alive, *last_used))
-        .map(|(k, _, _)| k);
-    if let Some(key) = victim {
-        tracing::debug!(schema_fp = %key, "evicting LRU idle Antigravity ACP process");
-        slots.remove(&key);
-        true
-    } else {
-        false
-    }
 }
 
 fn next_idle_deadline(

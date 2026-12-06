@@ -1,5 +1,7 @@
 use nekos::components::sessions::create_session;
 mod common;
+#[path = "support/process.rs"]
+mod process;
 use nekos::components::review::client::{AuditTask, audit_task};
 use nekos::components::writing::client::write_context;
 use nekos_inference::{
@@ -455,8 +457,7 @@ async fn configuration_is_explicit() {
         AntigravityTransport::new_pool(
             cli_env.prepared(),
             AntigravityPoolConfig {
-                max_acp_processes: 0,
-                idle_evict: Duration::from_mins(1),
+                idle_evict: Duration::ZERO,
                 init_timeout: Duration::from_secs(10),
             },
         )
@@ -466,9 +467,8 @@ async fn configuration_is_explicit() {
         AntigravityTransport::new_pool(
             cli_env.prepared(),
             AntigravityPoolConfig {
-                max_acp_processes: 2,
-                idle_evict: Duration::ZERO,
-                init_timeout: Duration::from_secs(10),
+                idle_evict: Duration::from_mins(1),
+                init_timeout: Duration::ZERO,
             },
         )
         .is_err()
@@ -1013,23 +1013,20 @@ async fn history_canonical_base_prewarm_and_multi_turn_attempt_fork_lifecycle() 
 }
 
 #[tokio::test]
-async fn acp_pool_shares_schema_across_models_and_evicts_lru_idle() {
+async fn acp_pool_reuses_processes_by_schema_across_models() {
     let (dir, storage, session) = fixture().await;
     let capture = dir.path().join("pool-evidence");
-    let lifecycle_log = dir.path().join("pool-lifecycle.jsonl");
-    let mut control = ControlSpec {
+    let control = ControlSpec {
         evidence_dir: Some(capture.clone()),
         ..Default::default()
     };
-    control.init.lifecycle_log_file = Some(lifecycle_log.clone());
     let fake_cli = FakeCliFixture::new(FakeBackend::Antigravity, &control);
     let cli_env = crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
 
     let pool = AntigravityTransport::new_pool(
         cli_env.prepared(),
         AntigravityPoolConfig {
-            max_acp_processes: 1,
-            idle_evict: Duration::from_mins(1),
+            idle_evict: Duration::from_mins(30),
             init_timeout: Duration::from_secs(10),
         },
     )
@@ -1094,7 +1091,7 @@ async fn acp_pool_shares_schema_across_models_and_evicts_lru_idle() {
         .await
         .unwrap();
 
-    // 2. Schema B exceeds max_acp_processes = 1, evicting idle Schema A and spawning a new pid.
+    // 2. Schema B gets its own process without evicting Schema A.
     let ctx_3 = context(&session, "att-3", "lane-b");
     c_hydro
         .complete(StructuredRequest {
@@ -1108,16 +1105,16 @@ async fn acp_pool_shares_schema_across_models_and_evicts_lru_idle() {
         .await
         .unwrap();
 
-    // 3. Re-calling lane-a-neon respawns Schema A and resumes its persisted session via session/resume.
+    // 3. Re-calling lane-a-neon before idle_evict still hits the live Schema A process.
     let mut ctx_4 = context(&session, "att-1", "lane-a-neon");
-    ctx_4.input = "hi neon again".into();
+    ctx_4.input = "hi neon warm".into();
     c_neon
         .complete(StructuredRequest {
             logical_context: Some(ctx_4),
             options: CallOptions::default(),
             name: "a_neon".into(),
             instructions: "instructions neon".into(),
-            input: "hi neon again".into(),
+            input: "hi neon warm".into(),
             schema: schema_a,
         })
         .await
@@ -1131,17 +1128,67 @@ async fn acp_pool_shares_schema_across_models_and_evicts_lru_idle() {
     assert_eq!(rows[0]["pid"], rows[1]["pid"], "same schema across models shares one process");
     assert_eq!(rows[0]["model"], "gemini-4-neon-low");
     assert_eq!(rows[1]["model"], "gemini-4-hydrogen-low");
-    assert_ne!(rows[1]["pid"], rows[2]["pid"], "schema B must evict schema A when max_acp_processes=1");
-    assert_ne!(rows[2]["pid"], rows[3]["pid"], "re-acquiring schema A spawns fresh process");
-    assert_eq!(
-        rows[0]["conversation"], rows[3]["conversation"],
-        "respawned schema A process must resume the persisted linear session"
-    );
+    assert_ne!(rows[1]["pid"], rows[2]["pid"], "distinct schema uses its own process");
+    assert_eq!(rows[0]["pid"], rows[3]["pid"], "starting schema B must not evict live schema A");
+}
+
+#[tokio::test]
+async fn acp_pool_resumes_linear_session_after_idle_process_exits() {
+    let (dir, storage, session) = fixture().await;
+    let capture = dir.path().join("calls");
+    let lifecycle_log = dir.path().join("lifecycle.jsonl");
+    let mut control = ControlSpec {
+        evidence_dir: Some(capture.clone()),
+        ..Default::default()
+    };
+    control.init.lifecycle_log_file = Some(lifecycle_log.clone());
+    let fake = FakeCliFixture::new(FakeBackend::Antigravity, &control);
+    let env = common::CliEnvironmentFixture::new(fake.binary_string(), "antigravity");
+    let pool = AntigravityTransport::new_pool(
+        env.prepared(),
+        AntigravityPoolConfig {
+            idle_evict: Duration::from_millis(250),
+            init_timeout: Duration::from_secs(10),
+        },
+    )
+    .unwrap();
+    let transport = AntigravityTransport::with_shared_pool(
+        &pool,
+        "writer".into(),
+        "low".into(),
+        nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+    )
+    .unwrap();
+    let client = nekos_inference::InferenceClient::new(Arc::new(transport), storage);
+    let lanes = client.runtime().open_session(&session).unwrap();
+    let client = client.with_session(&lanes);
+    let mut ctx = context(&session, "attempt", "linear");
+    ctx.input = "first".into();
+    client.complete(boolean_request(&ctx)).await.unwrap();
+
+    let first = evidence(&capture);
+    assert_eq!(first.len(), 1);
+    let pid = u32::try_from(first[0]["pid"].as_u64().unwrap()).unwrap();
+    process::wait_for_exit(pid).await;
+
+    ctx.input = "resumed".into();
+    client.complete(boolean_request(&ctx)).await.unwrap();
+    lanes.close().await;
+    client.runtime().backend().shutdown().await.unwrap();
+
+    let rows = evidence(&capture);
+    assert_eq!(rows.len(), 2);
+    assert_ne!(first[0]["pid"], rows[1]["pid"]);
+    assert_eq!(first[0]["conversation"], rows[1]["conversation"]);
 
     let events = lifecycle_entries(&lifecycle_log);
     assert!(
-        events.iter().any(|e| e["method"] == "session/resume"),
-        "expected session/resume after LRU process eviction: {events:?}"
+        events.iter().any(|event| {
+            event["method"] == "session/resume"
+                && event["pid"] == rows[1]["pid"]
+                && event["sessionId"] == first[0]["conversation"]
+        }),
+        "expected session/resume after idle process eviction: {events:?}"
     );
 }
 
@@ -1220,7 +1267,7 @@ fn nekos_acp_helper_binary_executes_mcp_and_post_invocation() {
 }
 
 #[tokio::test]
-async fn dropped_waiter_after_lease_delivery_does_not_leak_pool_slot() {
+async fn dropped_waiter_after_lease_delivery_does_not_leak_idle_eviction() {
     use std::task::{Context, Poll, Waker};
 
     let (dir, storage, session) = fixture().await;
@@ -1235,8 +1282,7 @@ async fn dropped_waiter_after_lease_delivery_does_not_leak_pool_slot() {
     let pool = AntigravityTransport::new_pool(
         cli_env.prepared(),
         AntigravityPoolConfig {
-            max_acp_processes: 1,
-            idle_evict: Duration::from_mins(30),
+            idle_evict: Duration::from_millis(180),
             init_timeout: Duration::from_secs(10),
         },
     )
@@ -1261,14 +1307,8 @@ async fn dropped_waiter_after_lease_delivery_does_not_leak_pool_slot() {
         "required": ["a"],
         "additionalProperties": false
     });
-    let schema_b = json!({
-        "type": "object",
-        "properties": {"b": {"type": "integer"}},
-        "required": ["b"],
-        "additionalProperties": false
-    });
 
-    // 1. Warm up Schema A so the single pool slot is Ready with in_flight == 0.
+    // 1. Warm up Schema A so its pool slot is Ready with in_flight == 0.
     client
         .complete(StructuredRequest {
             logical_context: Some(context(&session, "att-1", "lane-a1")),
@@ -1281,17 +1321,17 @@ async fn dropped_waiter_after_lease_delivery_does_not_leak_pool_slot() {
         .await
         .unwrap();
 
-    // 2. Call create_ephemeral_fork on Schema A and poll it exactly once: it synchronously sends
-    //    PoolCommand::Acquire and suspends on its oneshot reply. Sleeping lets the pool actor
-    //    deliver Ok(PoolLease) into the unread oneshot; dropping the future without polling again
-    //    must still trigger PoolLease::drop and release in_flight back to 0.
+    // 2. Poll create_ephemeral_fork on Schema A once: it sends PoolCommand::Acquire and suspends
+    //    on its oneshot reply. Sleeping lets the pool actor deliver Ok(PoolLease) into the unread
+    //    oneshot; dropping the future without polling again must still fire PoolLease::drop and
+    //    release in_flight back to 0 so idle_evict can reclaim the process.
     let inv_a = nekos_inference::types::Invocation::new(StructuredRequest {
         logical_context: None,
         options: CallOptions::default(),
         name: "a2".into(),
         instructions: "SYS".into(),
         input: "second".into(),
-        schema: schema_a,
+        schema: schema_a.clone(),
     })
     .check()
     .unwrap();
@@ -1305,25 +1345,30 @@ async fn dropped_waiter_after_lease_delivery_does_not_leak_pool_slot() {
         matches!(undelivered.as_mut().poll(&mut cx), Poll::Pending),
         "acquire must suspend on oneshot reply on first poll"
     );
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
     drop(undelivered);
 
-    // 3. Schema B must be able to evict Schema A's idle slot immediately rather than deadlocking.
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        client.complete(StructuredRequest {
-            logical_context: Some(context(&session, "att-3", "lane-b")),
+    // 3. After idle_evict elapses, Schema A's slot must be evicted and respawned with a fresh pid.
+    tokio::time::sleep(Duration::from_millis(280)).await;
+    client
+        .complete(StructuredRequest {
+            logical_context: Some(context(&session, "att-3", "lane-a3")),
             options: CallOptions::default(),
-            name: "b".into(),
+            name: "a3".into(),
             instructions: "SYS".into(),
             input: "third".into(),
-            schema: schema_b,
-        }),
-    )
-    .await
-    .expect("new schema could not acquire a slot after waiter dropped")
-    .expect("schema B call must succeed");
+            schema: schema_a,
+        })
+        .await
+        .unwrap();
 
     lanes.close().await;
     transport.shutdown().await.unwrap();
+
+    let rows = evidence(&capture);
+    assert_eq!(rows.len(), 2);
+    assert_ne!(
+        rows[0]["pid"], rows[1]["pid"],
+        "dropped undelivered lease must release in_flight so idle_evict can reclaim the process"
+    );
 }

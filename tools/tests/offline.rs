@@ -102,7 +102,6 @@ fn command(binary: &str, temp: &Path) -> Command {
                         controlled.insert("turn_timeout_seconds".into(), 120.into());
                     }
                     "antigravity" => {
-                        controlled.insert("max_acp_processes".into(), 8.into());
                         controlled.insert("idle_evict_seconds".into(), 1800.into());
                         controlled.insert("init_timeout_seconds".into(), 20.into());
                         controlled.insert("turn_timeout_seconds".into(), 90.into());
