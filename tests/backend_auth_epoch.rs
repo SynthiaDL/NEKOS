@@ -29,7 +29,6 @@ impl SingleSessionTransport for ChangingBackend {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.valid.store(false, Ordering::SeqCst);
             Ok(BackendResponse {
-                sealed_prefix_count: None,
                 physical_input_tokens: Some(1),
                 handle: None,
                 response: None,

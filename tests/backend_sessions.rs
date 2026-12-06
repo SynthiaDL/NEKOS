@@ -209,8 +209,12 @@ async fn process_writer_reuses_revision_and_rebuilds_after_rollback() {
                     .unwrap()
             })
             .collect();
-        assert_eq!(calls.len(), 2, "{kind}");
-        assert_eq!(calls[0]["pid"], calls[1]["pid"], "{kind}");
+        let expected_calls = if kind == "agy" { 3 } else { 2 };
+        assert_eq!(calls.len(), expected_calls, "{kind}");
+        assert!(
+            calls.iter().all(|c| c["pid"] == calls[0]["pid"]),
+            "{kind} must reuse one worker process"
+        );
         c.history.truncate(1);
         let d = rt.execute(request(), &c).await.unwrap();
         assert_ne!(handle, d.handle, "{kind}");
@@ -229,7 +233,8 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
         let boundary = storage.boundary(&session.id).await.unwrap();
         let ready = dir.path().join("ready");
         let rebuilt_ready = dir.path().join("rebuilt-ready");
-        let control = ControlSpec {
+        let lifecycle_log = dir.path().join("lifecycle.jsonl");
+        let mut control = ControlSpec {
             turns: vec![
                 TurnControl {
                     ready_file: Some(ready.clone()),
@@ -243,6 +248,7 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
             ],
             ..Default::default()
         };
+        control.init.lifecycle_log_file = Some(lifecycle_log.clone());
         let (backend, _fixture, _environment) = backend_with_control(kind, &control);
         let rt = Runtime::new(backend, storage.clone());
         let rt = rt.with_session(&rt.open_session(&session.id).unwrap());
@@ -260,7 +266,9 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
         }
         let old_pid: i32 = std::fs::read_to_string(&ready).unwrap().parse().unwrap();
         drop(pending);
-        process::wait_for_exit(old_pid).await;
+        if kind == "claude" {
+            process::wait_for_exit(old_pid).await;
+        }
         c.input = "rebuilt".into();
         tokio::time::timeout(process::DEADLINE, rt.execute(request(), &c))
             .await
@@ -270,7 +278,27 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
             .unwrap()
             .parse()
             .unwrap();
-        assert_ne!(old_pid, new_pid, "{kind} must start a fresh worker");
+        if kind == "claude" {
+            assert_ne!(old_pid, new_pid, "{kind} must start a fresh worker");
+        } else {
+            // Antigravity ACP keeps the pooled process alive while cancelling and closing the
+            // aborted session, then runs the rebuilt request in a fresh ACP session.
+            let events: Vec<serde_json::Value> = std::fs::read_to_string(&lifecycle_log)
+                .unwrap()
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert!(
+                events.iter().any(|e| e["method"] == "session/cancel"),
+                "agy cancellation must send ACP session/cancel: {events:?}"
+            );
+            assert!(
+                events.iter().any(|e| e["method"] == "session/close"),
+                "agy cancellation must retire the cancelled session via session/close: {events:?}"
+            );
+            rt.backend().shutdown().await.unwrap();
+        }
         let rows = storage
             .backend_conversations_for_session(&session.id)
             .await
@@ -392,14 +420,30 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
         let s = Storage::open(dir.path().join("db")).await.unwrap();
         let control = ControlSpec {
             restore_missing: true,
-            turns: vec![
-                TurnControl::default(),
-                TurnControl::default(),
-                TurnControl {
-                    emit_forbidden_tool: true,
-                    ..Default::default()
-                },
-            ],
+            turns: if kind == "agy" {
+                vec![
+                    // Call 1: base ACK + draft fork
+                    TurnControl::default(),
+                    TurnControl::default(),
+                    // Call 2 after restart: missing S_attempt triggers 1 rebuild (base ACK + fresh fork)
+                    TurnControl::default(),
+                    TurnControl::default(),
+                    // Call 3: accepted input fails with forbidden tool and is never replayed
+                    TurnControl {
+                        emit_forbidden_tool: true,
+                        ..Default::default()
+                    },
+                ]
+            } else {
+                vec![
+                    TurnControl::default(),
+                    TurnControl::default(),
+                    TurnControl {
+                        emit_forbidden_tool: true,
+                        ..Default::default()
+                    },
+                ]
+            },
             ..Default::default()
         };
         let (first_backend, _fixture, environment) = backend_with_control(kind, &control);
@@ -507,20 +551,20 @@ async fn cli_backends_populate_audit_metadata_on_cold_and_warm_calls() {
     for (kind, expected_version) in [
         ("codex", "0.166.0"),
         ("claude", "2.1.303"),
-        ("agy", "1.5.12"),
+        ("agy", "1.5.25"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path().join("db")).await.unwrap();
         let (backend, _fixture, _environment) = backend(kind);
         let rt = Runtime::new(backend, storage);
         let rt = rt.with_session(&rt.open_session("business-one").unwrap());
-        let mut c = context(if kind == "codex" { "persona" } else { "writer" });
-        if kind == "codex" {
+        let mut c = context(if kind == "claude" { "writer" } else { "persona" });
+        if kind == "claude" {
+            c.kind = nekos_inference::ContextKind::History;
+        } else {
             c.kind = nekos_inference::ContextKind::Snapshot {
                 isolation: SnapshotIsolation::Linear,
             };
-        } else {
-            c.kind = nekos_inference::ContextKind::History;
         }
         c.fixed = vec![ModelContent::user_text("CANON")];
         c.history = vec![HistoryEntry::new(
@@ -553,7 +597,7 @@ async fn cli_backends_populate_audit_metadata_on_cold_and_warm_calls() {
             "{kind} cold session_reused"
         );
 
-        if kind != "codex" {
+        if kind == "claude" {
             c.history.push(HistoryEntry::new(
                 "turn-2",
                 vec![
@@ -618,7 +662,7 @@ async fn codex_strict_snapshot_uses_ephemeral_fork_without_mutating_base_thread(
 }
 
 #[tokio::test]
-async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_revised() {
+async fn antigravity_writer_preserves_canonical_base_across_reconcile_and_revision_invalidate() {
     let dir = tempfile::tempdir().unwrap();
     let capture = dir.path().join("workers");
     let control = ControlSpec {
@@ -630,8 +674,7 @@ async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_r
     let rt = Runtime::new(backend, storage.clone());
 
     let rt = rt.with_session(&rt.open_session("business-one").unwrap());
-    // Exceed Antigravity's 128 KB inline history limit so Turn 1 bootstraps in chunks.
-    let long_history = "已提交的长对话历史。".repeat(12_000);
+    let long_history = "已提交的长对话历史。".repeat(400);
     let fixed = ModelContent::user_text("CANON");
     let initial_history = vec![HistoryEntry::new(
         "turn-0",
@@ -640,16 +683,20 @@ async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_r
 
     let mut turn1 = context("writer");
     turn1.kind = nekos_inference::ContextKind::History;
-    turn1.authority.as_mut().unwrap().attempt_id = Some("attempt-1".into());
+    {
+        let auth = turn1.authority.as_mut().unwrap();
+        auth.attempt_id = Some("attempt-1".into());
+        auth.committed_turn_ids = vec!["turn-0".into()];
+    }
     turn1.fixed = vec![fixed.clone()];
     turn1.history = initial_history.clone();
     turn1.input = "## 当前时间\n2026-09-05\n## 本轮用户输入\n你好\n## 后台\n{transient}".into();
 
     let first = rt.execute(request(), &turn1).await.unwrap();
-    assert_eq!(first.output.metrics.session_reused, Some(false));
+    assert_eq!(first.output.metrics.session_reused, Some(true));
     let first_response = first.response.clone().unwrap();
 
-    // Unrevised turn commits a compacted user entry; Reconcile aligns the digest.
+    // Unrevised turn commits: S_attempt retires while canonical base S remains clean.
     let mut committed_after_t1 = vec![fixed.clone()];
     committed_after_t1.extend(
         initial_history
@@ -670,7 +717,7 @@ async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_r
     .await
     .unwrap();
 
-    // Turn 2 must reuse the live worker & conversation via incremental sync without re-bootstrapping.
+    // Turn 2 advances canonical base S incrementally (+1 turn) and forks a fresh S_attempt.
     let mut turn2 = context("writer");
     turn2.kind = nekos_inference::ContextKind::History;
     {
@@ -678,6 +725,7 @@ async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_r
         auth.parent_turn_id = Some("turn-1".into());
         auth.attempt_id = Some("attempt-2".into());
         auth.request_id = "request-2".into();
+        auth.committed_turn_ids = vec!["turn-0".into(), "turn-1".into()];
     }
     turn2.fixed = vec![fixed.clone()];
     turn2.history = initial_history.clone();
@@ -688,13 +736,13 @@ async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_r
     turn2.input = "## 当前时间\n2026-09-05\n## 本轮用户输入\n继续".into();
 
     let second = rt.execute(request(), &turn2).await.unwrap();
-    assert_eq!(
+    assert_ne!(
         first.handle, second.handle,
-        "unrevised writer turn must reuse the same Antigravity conversation"
+        "each attempt must fork a fresh ephemeral S_attempt from canonical base S"
     );
     assert_eq!(second.output.metrics.session_reused, Some(true));
 
-    // Turn 2 triggers revision: Invalidate marks the writer handle stale and closes the worker.
+    // Turn 2 triggers revision: Invalidate retires S_attempt while canonical base S stays clean!
     rt.finish_attempt_with_history(
         "attempt-2",
         nekos_inference::AttemptCompletion::TurnCommitted("turn-2"),
@@ -708,11 +756,18 @@ async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_r
         .unwrap();
     assert!(
         rows.iter()
-            .all(|r| r.state == nekos_inference::ConversationState::Stale),
-        "revised writer turn must invalidate the physical conversation"
+            .any(|r| r.authority.lane.starts_with("base:")
+                && r.state == nekos_inference::ConversationState::Clean),
+        "canonical committed base S must remain Clean after revision invalidation"
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.authority.lane == "writer"
+                && r.state == nekos_inference::ConversationState::Stale),
+        "ephemeral attempt fork S_attempt must be marked Stale on finish"
     );
 
-    // Turn 3 must cold-rebuild a fresh worker & conversation with no rejected draft retained.
+    // Turn 3 still reuses canonical base S incrementally without cold rebuild or rejected draft!
     let mut turn3 = context("writer");
     turn3.kind = nekos_inference::ContextKind::History;
     {
@@ -720,6 +775,7 @@ async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_r
         auth.parent_turn_id = Some("turn-2".into());
         auth.attempt_id = Some("attempt-3".into());
         auth.request_id = "request-3".into();
+        auth.committed_turn_ids = vec!["turn-0".into(), "turn-1".into(), "turn-2".into()];
     }
     turn3.fixed = vec![fixed];
     turn3.history = initial_history;
@@ -737,45 +793,38 @@ async fn antigravity_writer_reuses_unrevised_bootstrapped_turn_and_invalidates_r
     turn3.input = "## 当前时间\n2026-09-05\n## 本轮用户输入\n第三轮".into();
 
     let third = rt.execute(request(), &turn3).await.unwrap();
-    assert_ne!(
-        second.handle, third.handle,
-        "turn after revision must start a fresh Antigravity conversation"
-    );
-    assert_eq!(third.output.metrics.session_reused, Some(false));
+    assert_ne!(second.handle, third.handle);
+    assert_eq!(third.output.metrics.session_reused, Some(true));
+    rt.backend().shutdown().await.unwrap();
 
-    let calls: Vec<serde_json::Value> = std::fs::read_dir(&capture)
+    let mut paths: Vec<_> = std::fs::read_dir(&capture)
         .unwrap()
-        .map(|entry| {
-            let path = entry.unwrap().path();
-            serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&path).unwrap())
-                .unwrap()
-        })
+        .map(|entry| entry.unwrap().path())
         .collect();
-    let t1_final = calls
-        .iter()
-        .find(|v| v["input"].as_str().unwrap().contains("## 本轮用户输入\n你好"))
-        .unwrap();
-    let t2_final = calls
-        .iter()
-        .find(|v| v["input"].as_str().unwrap().contains("## 本轮用户输入\n继续"))
-        .unwrap();
-    let t3_final = calls
-        .iter()
-        .find(|v| v["input"].as_str().unwrap().contains("## 本轮用户输入\n第三轮"))
-        .unwrap();
-    assert_eq!(
-        t1_final["pid"], t2_final["pid"],
-        "unrevised Turn 2 must reuse Turn 1's live Antigravity worker process"
-    );
-    let t2_input = t2_final["input"].as_str().unwrap();
+    paths.sort();
+    let calls: Vec<serde_json::Value> = paths
+        .into_iter()
+        .map(|path| serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap())
+        .collect();
+    // 6 calls total: (base ACK + fork) x 3 turns, all reusing the SAME canonical base session & pid!
+    assert_eq!(calls.len(), 6, "expected 3x(base ACK + attempt fork)");
+    let base_id = &calls[0]["conversation"];
+    assert_eq!(&calls[2]["conversation"], base_id, "Turn 2 ACK must reuse canonical base S");
+    assert_eq!(&calls[4]["conversation"], base_id, "Turn 3 ACK must reuse canonical base S");
     assert!(
-        t2_input.contains("[NEKOS_WRITER_HISTORY_SYNC retain_messages=2 discard_messages=2]")
-            && t2_input.contains("[NEKOS_WRITER_HISTORY_SYNC_END append_messages=2]"),
-        "Turn 2 must send incremental sync replacing only the compacted turn: {t2_input}"
+        calls[4]["input"]
+            .as_str()
+            .unwrap()
+            .contains("{\"greeting\":\"revised\"}"),
+        "Turn 3 ACK must append only the newly committed Turn 2 revision"
     );
-    assert_ne!(
-        t2_final["pid"], t3_final["pid"],
-        "Turn 3 after revision invalidation must spawn a fresh worker process"
+    assert!(
+        !calls[4]["input"].as_str().unwrap().contains("已提交的长对话历史"),
+        "Turn 3 ACK must not cold-resend Turn 0 history"
+    );
+    assert!(
+        calls.iter().all(|c| c["pid"] == calls[0]["pid"]),
+        "all 3 turns share one pooled ACP process"
     );
 }
 

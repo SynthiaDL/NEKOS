@@ -41,7 +41,7 @@ impl FakeBackend {
     pub const fn default_version(self) -> &'static str {
         match self {
             Self::Claude => "2.1.303 (Claude Code)",
-            Self::Antigravity => "1.5.12",
+            Self::Antigravity => "1.5.25",
             Self::Codex => "codex-cli 0.166.0",
         }
     }
@@ -80,10 +80,12 @@ pub struct InitControl {
     /// Number of `thread/resume` calls after `thread/unsubscribe` that should
     /// return Codex's transient `-32600` "is closing" rejection before succeeding.
     pub closing_resume_rejects: usize,
-    /// When set, `fake_codex` records every received thread lifecycle RPC
-    /// (`thread/start`, `thread/unsubscribe`, `thread/resume`, `thread/fork`,
-    /// `thread/archive`) as one JSON line per call.
+    /// When set, `fake_codex` / `fake_agy` records every received session lifecycle RPC
+    /// as one JSON line per call.
     pub lifecycle_log_file: Option<PathBuf>,
+    /// When true, `fake_agy` omits ACP `sessionCapabilities.fork` in `initialize`.
+    #[serde(default)]
+    pub omit_fork_capability: bool,
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -98,6 +100,8 @@ pub struct TurnControl {
     pub exit_code: Option<i32>,
     pub bad_line: bool,
     pub emit_forbidden_tool: bool,
+    #[serde(default)]
+    pub sibling_tool_calls: usize,
     pub advertise_unexpected_tool: bool,
     pub omit_finish: bool,
     pub result_error: bool,

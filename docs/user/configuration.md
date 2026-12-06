@@ -21,8 +21,10 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
 | 维度 | `antigravity`（`agy`） | `codex_app_server`（`codex`） | `claude_code`（`claude`） |
 | --- | --- | --- | --- |
 | **适用定位** | 适合主力写作、日常创意与轻量门控 | 适合多路并发审校、连续性守门与需要共享长历史基线的识别任务 | 适合替代写作或审校槽位的单会话增量调用 |
-| **长会话缓存特点** | 单会话增量追加，支持空闲期预热写作初稿历史；长对话也能稳定保留前缀缓存，但不支持多路审校跨会话共享同一段基线 | 支持跨调用共享同一段长历史基线并并发扇出，多路审校可共同复用已同步历史；独立线性任务则单会话增量追加 | 单会话增量追加，支持空闲期预热写作初稿历史（不支持跨会话共享前缀基线） |
+| **长会话缓存特点** | 基于 ACP 常驻进程池支持跨调用共享前缀基线与并发 fork 扇出；写作链路维护独立纯已提交规范基线并在每轮派生瞬态草稿/返修分支（支持空闲预热推进且返修不污染基线）；私有线性任务单会话增量追加（需 `agy` 支持 ACP `session/fork`，即 v1.5.23+） | 支持跨调用共享同一段长历史基线并并发扇出，多路审校可共同复用已同步历史；独立线性任务则单会话增量追加 | 单会话增量追加，支持空闲期预热写作初稿历史（不支持跨会话共享前缀基线） |
 | **认证子命令** | 支持 `backend auth antigravity login`（当前暂无独立 `status` / `logout`） | 支持 `login` / `status` / `logout` | 支持 `login` / `status` / `logout` |
+
+Antigravity 在首次生成前完成工具握手，每次请求按该功能的推理强度运行。上游拒绝配置的强度时，本次调用会报错。
 
 **几个容易踩坑的配置规则**：
 - **禁用后端**：必须只写一行 `enabled = false`，**不能**保留注释以外的其他字段。
@@ -79,7 +81,7 @@ NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5
   - 为了在长游玩中尽量保持缓存前缀稳定，NEKOS 不再使用每轮裁掉最早一轮的滑窗，而是对每个功能显式配置 `history`，支持两种写法：
     - `history = "full"`：永不压缩，始终保留从开局起的全部已提交历史。能防跨几十轮的长期设定穿帮与在场/时间线漂移，适合初稿、返修、建议选项、背景更新以及 `continuity_reality` / `provenance_authority` 等核心审校。
     - `history = { compaction_limit = 50000, retain_turns = 8 }`：平时持续只增追加以最大化前缀缓存命中；当单步输入接近/达到 `compaction_limit`（token 数）或长时间空闲导致缓存可能过期时，自动一次性压缩并仅保留最近 `retain_turns` 轮，再继续增量增长。预算或额度敏感时，可将非核心审校或 `[planner.background]` 从 `"full"` 改为带 `compaction_limit` / `retain_turns` 的压缩策略，只保留 `continuity_reality` 和 `provenance_authority` 为 `"full"`。
-  - **前缀共享分组 `prefix_scope`**（[review.toml](../../review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../planning.toml) 的 `[planner.background]`）：填具名分组（如默认的 `"review_full"`、`"review_self_reference"`、`"review_stable_character"`、`"background_full"`）时，支持跨调用共享前缀的后端（`codex_app_server`）会自动合并准备并复用同一份历史前缀（并纳入空闲预热）；填 `"none"` 则保持该任务独立压缩且不参与共享预热。
+  - **前缀共享分组 `prefix_scope`**（[review.toml](../../review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../planning.toml) 的 `[planner.background]`）：填具名分组（如默认的 `"review_full"`、`"review_self_reference"`、`"review_stable_character"`、`"background_full"`）时，支持跨调用共享前缀的后端（`codex_app_server` 与 `antigravity`）会自动合并准备并复用同一份历史前缀（并纳入空闲预热）；填 `"none"` 则保持该任务独立压缩且不参与共享预热。
   - **启动期自动校验规则**：
     - 相同非 `"none"` `prefix_scope` 下的所有任务**必须配置完全一致的 `history` 策略**；若想把原先位于 `"review_full"` 等共享组内的某项审校改为其他历史策略，必须同步将其 `prefix_scope` 改为 `"none"`（或单独的分组名），否则启动时会直接报错拦截；
     - 每个启用功能的 `compaction_limit` 必须小于该槽位所用模型的上下文错误上限；

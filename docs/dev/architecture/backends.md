@@ -7,15 +7,17 @@
 业务组件只向 `StructuredClient` 提交指令、输入、schema、调用选项与可选逻辑上下文（`History` 或区分 `Strict` / `Linear` 隔离语义的 `Snapshot`，附带显式 `HistoryPolicy` 与后端无关的 `prefix_scope`），由后端处理协议适配、用量/指标计量、前缀缓存策略与物理会话管理；后端绝不按业务角色名分派 schema。
 
 - **逻辑事实边界优先**：逻辑历史与快照由业务组件选定，后端物理会话的留存消息绝不能扩大事实权限。当配置指纹、上下文前缀或原生历史不兼容时必须重建会话；调用失败或取消后的残缺会话标为 `stale`，绝不继续复用。仅在明确确认远端会话缺失且本次输入尚未发出时允许自动重建一次，输入已发出后的不确定失败不自动重放。
-- **会话所有权与取消清理**：可复用调用显式共享所选存档的 lane 所有者。每个逻辑 lane 将物理状态移交给一次调用，后续调用等待前一次执行及清理完成；共享显式前缀通过 `PrefixGroup` 按单写多读协调预热与并发扇出。独立工具在多次调用间共享同一租约才能保留活进程。整轮 attempt 由 `SessionReuseCleanupGuard` 保护：提交完成时按 `HistoryLaneOutcome` 显式决定历史 lane 是 `Reconcile`（常规无返修回合，对齐至精简后的已提交历史以继续增量同步）还是 `Invalidate`（触发返修的回合，或空结果不应污染后续线性复用的预热快照如空返回 `drama_setups`，立即失效并关闭句柄，防止被打回初稿或空数组范例残留于后续物理会话）；原生调用独占状态记录，取得句柄即登记。取消时将记录与租约交给收尾任务，核对调用身份后标记残缺会话并关闭句柄。整轮结算自身遭中断时，守卫登记补偿任务；正常离开交互循环会等待推理收尾和 Codex 子进程回收。
+- **会话所有权与取消清理**：可复用调用显式共享所选存档的 lane 所有者。每个逻辑 lane 将物理状态移交给一次调用，后续调用等待前一次执行及清理完成；共享显式前缀通过 `PrefixGroup` 按单写多读协调预热与并发扇出。独立工具在多次调用间共享同一租约才能保留活进程。整轮 attempt 由 `SessionReuseCleanupGuard` 保护：提交完成时按 `HistoryLaneOutcome` 显式决定历史 lane 是 `Reconcile`（`SingleSessionOnly` 常规无返修回合对齐至精简后的已提交历史以继续增量同步）还是 `Invalidate`（触发返修的回合，或空结果不应污染后续线性复用的预热快照如空返回 `drama_setups`，立即失效并关闭句柄，防止被打回初稿或空数组范例残留于后续物理会话）；对支持原生 `History` fork 的 `ExplicitCrossSession` 后端（Antigravity `agy acp`），每次 attempt 的瞬态派生会话 `S_attempt` 在结束时一律退役关闭，仅保留纯已提交规范基线供下轮增量同步。原生调用独占状态记录，取得句柄即登记。取消时将记录与租约交给收尾任务，核对调用身份后标记残缺会话并关闭句柄。整轮结算自身遭中断时，守卫登记补偿任务；正常离开交互循环会等待推理收尾和共享常驻进程回收。
 - **上下文窗口检测与安全护栏**：每个启用后端在 [runtime.toml](../../../runtime.toml) 中显式声明模型上下文窗口与两段比例阈值（告警线 / 错误线），以单步实测输入 token（含缓存读取与缓存写入）判定水位。达告警线时通过 `ModelMetrics` 与诊断阶段输出告警并继续运行（不触发破缓存轮换）；单步用量缺失时保留上次有效观测。调整窗口或比例后继续按原会话键查找；若历史会话或共享基线的已知冷启动水位也达到新错误线，则在发送前拦截；若仅多次复用后的物理历史过长，则允许按当前授权历史冷重建。实测达到错误线或上游返回上下文超限时，统一归并为强类型 `Error::ContextLimit`（不自动重试），立即终止调用、保留已发生的计费阶段记录并使物理会话失效。旧的 `cache_read_ratio` 与 `economic_period_for` 重复堆叠轮转已移除，改由下方统一的 Compaction 状态机按功能级 `HistoryPolicy` 管理前缀收缩。
 - **选项校验**：调用选项在执行边界转为不可变已校验 `Invocation`，各后端仅校验自身能力边界。
 
 ## 共享实例与进程隔离
 
-启动装配时，同一启用的底层后端只准备一次基础设施资源（受管环境与常驻 Codex `app-server` RPC 进程），参数相同的绑定共享 `Arc<dyn Backend>`，同时保持不同功能的模型/选项/lane 相互独立。
+启动装配时，同一启用的底层后端只准备一次基础设施资源（受管环境、Codex `app-server` 常驻 RPC 进程与 Antigravity `agy acp` 常驻进程池），参数相同的绑定共享 `Arc<dyn Backend>`，同时保持不同功能的模型/选项/lane 相互独立。
 
-Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管道。每次新建进程使用独立的受管私有目录，并在该目录生成 agent 或系统提示文件。轮换、失效和切档按所有权回收子进程；可恢复的对话 ID 持久化，返回旧存档时可用新目录恢复历史。进程树回收失败时记录错误和保留的目录路径。stderr 读取任务持续排空管道并独占有界尾部，收尾超时可请求读取任务交出已收集的诊断。[资源所有权决策](../decisions/cli-lane-resource-ownership.md)
+Claude Code 的物理 lane 持有可选的活子进程及其管道。每次新建进程使用独立的受管私有目录，并在该目录生成系统提示文件。轮换、失效和切档按所有权回收子进程；可恢复的对话 ID 持久化，返回旧存档时可用新目录恢复历史。进程树回收失败时记录错误和保留的目录路径。stderr 读取任务持续排空管道并独占有界尾部，收尾超时可请求读取任务交出已收集的诊断。[资源所有权决策](../decisions/cli-lane-resource-ownership.md)
+
+Antigravity 的各模型绑定共享一个由单一任务管理的 ACP 进程池。同一进程内新建会话后，先前会话的 MCP 服务仍可收到工作区根目录变更通知。因此池按 schema 指纹分配进程：相同 schema 的模型绑定可以共享进程，不同 schema 的工具各自在独立进程中加载。达到容量上限时按 LRU 驱逐空闲进程，也会在空闲超时后回收。受管环境在私有工作目录内原子写入插件文件。ACP 读任务按会话把工具事件交给对应的在途请求，每个请求最多保留两次调用即可判定重复。瞬态 fork 和退役会话关闭后入队批量删盘。停机时先停止接收租约并等待启动任务退出，再排空清理队列、回收进程树。
 
 所有 CLI 后端子进程由 `inference` 统一构造，核心隔离契约：
 
@@ -29,11 +31,10 @@ Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管�
 
 `inference/` 用统一的 **`CacheStrategy`** 抽象管理各 CLI 后端的会话与前缀复用（详见 [inference/src/lib.rs](../../../inference/src/lib.rs)）：
 
-1. **`ExplicitCrossSession`（Codex `app-server` 的 `IncrementalFork`）**：对声明共享 `prefix_scope` 或严隔离（`SnapshotIsolation::Strict`）的 `Snapshot` 任务维护共享/独立基线线程并以瞬态 `ephemeral fork` 扇出；对私有线性快照（`PrefixScope::Private` + `SnapshotIsolation::Linear`）直接走单线程增量追加，省去基线 ACK 与 fork 开销（原生 `History` 链路仍显式拒绝）。
-2. **`SingleSessionOnly`（Antigravity / Claude Code）**：统一线性增量 delta 同步，核心保障包括：
+1. **`ExplicitCrossSession`（Codex `app-server` 与 Antigravity `agy acp` 的 `IncrementalFork`）**：对声明共享 `prefix_scope` 或严隔离（`SnapshotIsolation::Strict`）的 `Snapshot` 任务维护共享/独立基线会话并以瞬态 fork 扇出；对私有线性快照（`PrefixScope::Private` + `SnapshotIsolation::Linear`）直接走单会话增量追加，省去基线 ACK 与 fork 开销。其中支持原生 `History` fork 的后端（Antigravity `agy acp`；Codex 仍显式拒绝 `History`）对 `ContextKind::History` 维护**独立纯已提交规范 ACK 基线**：每次 attempt 从干净基线 fork 出瞬态会话 `S_attempt` 承接初稿与同 attempt 返修 1..N，attempt 结束无论是否返修均关闭丢弃 `S_attempt`，回合提交后由 `prewarm_history`（或下轮按需）仅向基线增量 ACK 推进新增的已提交回合，彻底消除返修冷重建与基线污染；对非瞬态落盘 fork 后端（Antigravity），瞬态 fork 结束、失败或取消时由 `Runtime` 显式调用 `Backend::close` 卸载并入队删盘。
+2. **`SingleSessionOnly`（Claude Code）**：统一线性增量 delta 同步，核心保障包括：
    - **前缀超集推进**：只要当前有效历史条目以已同步条目序列为前缀且摘要一致，即便任务间歇多轮才再次运行，也直接复用既有会话并仅发送增量 delta；
-   - **严隔离同边界退避**：`SnapshotIsolation::Strict` 拒绝向未提交的 `Pending` 会话追加，且在同一 `Boundary` 无新提交回合时拒绝复用已运行过的 `Clean` 会话；
-   - **Antigravity 分代锚定 `agent.md` 冷前缀、双阈值历史预算与单条传输上限分离**：由于 `agy` 无原生 `thread/fork` 且多轮分块引导会在第 1 块末尾的 `finish` 工具调用处截断跨会话隐式缓存，Antigravity 对超长 `History` 与 `Snapshot` 历史按纯历史块大小（独立于本轮请求长度，保证严格单调不倒退）以固定分代（UTF-8 字节与 UTF-16 码元双阈值）将已封存前导历史 `0..anchor` 逐条独立编码后以原始文本追加到 `agent.md` 末尾（`OUTPUT_PROTOCOL` 之后，混合角色 Snapshot 换代亦保持逐字节精确前缀），仅将活尾部 `anchor..N` 经单轮内联发送；物理会话在其整个生命周期内锁死创建时记录在 `backend_conversations` 的 `sealed_prefix_count`，确保活进程签名稳定且跨进程 `--conversation` 恢复能逐字节重构同一份 `agent.md`；新建会话（如返修后的 `history_prewarm`）换代时旧 `agent.md` 仍是新 `agent.md` 的精确前缀，且同步/分块协议中的动态计数（`append_messages`、`/{total}`）全部后置到尾部标记；单条请求传输硬上限与历史封存/分块预算相互独立，确保长返修请求不被历史预算误拒，分块引导 `bootstrap_chunk` 仅保留作为极端超大增量的双阈值兜底。**信任边界说明**：将已提交历史落入 `agent.md` 尾部只读区块意味着旧玩家输入与模型输出位于系统提示层而非独立 `user`/`model` 消息层；这是在无原生 `fork` 且受单条历史体积上限约束下、面向单人创作/选项槽位（全部审校槽位位于 Codex 侧）换取 200 KB+ 全程单轮跨会话缓存的显式设计取舍。
+   - **严隔离同边界退避**：`SnapshotIsolation::Strict` 拒绝向未提交的 `Pending` 会话追加，且在同一 `Boundary` 无新提交回合时拒绝复用已运行过的 `Clean` 会话。
 
 ### 统一 Compaction 状态机与 `PrefixGroup`
 
@@ -61,7 +62,7 @@ Antigravity 和 Claude Code 的物理 lane 持有可选的活子进程及其管�
 
 - **Codex app-server**：专属 `CODEX_HOME`（文件凭据存储）与 `GIT_CEILING_DIRECTORIES`（指向 `work_dir` 截断 Git 向上发现），进程启动 `-c` 覆盖项（含 `thread_unload_delay_secs=0` 以便共享基线卸载立即生效）与全部线程生命周期 RPC（`thread/start`、`thread/resume`、`thread/fork`）均施加完整零工具与禁用项目发现配置（含 `project_root_markers = []`、`project_doc_max_bytes = 0`、禁用 `skills.bundled` 与默认工具/技能/环境指令，防止多进程并发刷新系统技能缓存、祖先 `.git` 触发项目配置/skill 加载以及跨进程 `thread/resume` 回退到默认工具并破坏前缀缓存；`thread/resume` 同时传 `excludeTurns: true`，且共享基线复用前先 `thread/unsubscribe` 并等待 `thread/closed` 再 `thread/resume`，对短暂 `"is closing"` 竞态做有限次退避重试）；`read_turn` 监听当前 `turnId` 的 `"error"` 通知，对不可恢复或长退避错误（限流、配额、鉴权、上下文超限等）立即失败。每个连接任务独占子进程和待回复表，按请求 ID 登记、撤销和分发响应。专用写任务完整投递帧，其他在途请求可独立完成，服务端请求单独处理。发送 `turn/start` 前先订阅通知，保留提前到达的正文、usage 与完成事件；订阅积压与管道关闭分别报告。开始请求可能已发出时，即使调用方离开，短命任务也会等待有时限的回复，拿到 turn ID 后向原进程发送中断。
 - **Claude Code**：基于 `stream-json` 与 `StructuredOutput`，空工具且严格 MCP；仅支持专属 profile 内的本机 `claude.ai` 登录。缺失会话诊断严格匹配精确错误文本，避免误把其他 `"not found"` 当会话丢失；计量只取当次 `result.usage`，不重复累计跨会话统计。
-- **Antigravity**：基于 `stream-json` 与精简 Agent（仅保留结构化返回工具 `finish`，禁用业务工具/subagent/MCP）；校验前仅剥离上游泄漏的顶层 `toolAction`/`toolSummary`（若 schema 未显式声明）；超长历史按确定性分代锚点将已封存冷前缀以原始文本落盘至 `agent.md` 尾部并持久化 `sealed_prefix_count`，单轮活尾部严控在 UTF-8 / UTF-16 双安全预算内，极端超大增量由分块引导兜底；支持空闲期对缺失/失效的 `writer_draft` 历史会话做轻量 ACK 预热；计费用量按 step 去重累加，单步上下文占用取各 step 峰值。
+- **Antigravity** 使用 `agy acp`，启动时检查 fork 和追加系统指令的能力。冷启动有两个条件。精简 Agent 关闭 MCP 继承和默认组件后，插件必须将 `emit_result` 标为 eager，模型才看得见该工具。新建会话时，非空的 `mcpServers` 触发同步 MCP 刷新，让插件工具在第一条业务 prompt 之前就绪。单独观察到 `tools/list` 只能证明服务端完成了工具枚举。新建、恢复和派生会话均携带系统指令和同一服务声明；冷启动不额外发送模型预热请求。每次生成前由 ACP 确认本次请求的推理强度。Agent 禁止命令执行，仅通过 `emit_result` 返回结构化结果，`PostInvocation` hook 在调用后截停。NEKOS 主程序内置这两个协议入口，独立工具也可使用同目录的 `nekos-acp-helper`。每次生成验收本会话唯一一次预期工具调用的参数。对于上游附加的 `toolAction` 和 `toolSummary`，仅在 schema 未声明对应字段时剥离，再执行输出校验。超时和取消均向对应会话发送 `session/cancel`。
 
 ## 认证生命周期、可执行文件指纹与版本探测
 

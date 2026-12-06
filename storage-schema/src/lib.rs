@@ -4,7 +4,7 @@ pub use rusqlite;
 
 /// Database compatibility baseline, covering the layout and offline data migration milestone.
 /// Stored document versions still evolve independently.
-pub const VERSION: i32 = 13;
+pub const VERSION: i32 = 14;
 pub const SQL: &str = include_str!("current.sql");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
     if version == VERSION {
         return Ok(DatabaseState::Current);
     }
-    if version == 12 {
+    if matches!(version, 12 | 13) {
         validate(db)?;
         return Ok(DatabaseState::Legacy);
     }

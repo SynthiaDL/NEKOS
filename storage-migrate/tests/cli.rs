@@ -1893,7 +1893,7 @@ fn current_v11_backend_cache_records_audit_cleanly_and_invalid_prefix_cache_is_r
              (scope_key, backend, model, session_id, lane, state, record_json)
              VALUES
              ('conv-1', 'claude-cli', 'sonnet', 's', 'writer', 'clean',
-              '{"owner_id":"owner-1","key":"conv-1","backend":"claude-cli","model":"sonnet","authority":{"session_id":"s","lane":"writer","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r1","committed_turn_ids":[]},"invocation_id":"inv-1","fingerprint":"fp-1","backend_identity":"id-1","handle":"h1","state":"clean","anchor_entry_id":"e1","synced_entry_ids":["e1"],"history_count":1,"history_digest":"d1","calls":1,"compaction_generation":0,"sealed_prefix_count":null,"last_input_tokens":100,"last_used_at":1764640000}');
+              '{"owner_id":"owner-1","key":"conv-1","backend":"claude-cli","model":"sonnet","authority":{"session_id":"s","lane":"writer","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r1","committed_turn_ids":[]},"invocation_id":"inv-1","fingerprint":"fp-1","backend_identity":"id-1","handle":"h1","state":"clean","anchor_entry_id":"e1","synced_entry_ids":["e1"],"history_count":1,"history_digest":"d1","calls":1,"compaction_generation":0,"last_input_tokens":100,"last_used_at":1764640000}');
            INSERT INTO backend_prefix_caches (scope_key, record_json)
              VALUES
              ('implicit-1', '{"kind":"implicit_anchor","anchor_entry_id":"e1","active_turns":2,"compaction_generation":1,"last_input_tokens":200,"last_used_at":1764640000}'),
@@ -2072,21 +2072,23 @@ fn v11_to_v12_rejects_dangling_scene_reference_and_rolls_back() {
 }
 
 #[test]
-fn v12_to_v13_backfills_sealed_prefix_count_and_preserves_warm_sessions() {
+fn v12_and_v13_to_v14_retires_legacy_antigravity_and_strips_sealed_prefix_count() {
+    // 1. Direct v13 -> v14 upgrade: strips sealed_prefix_count from Codex/Claude (preserving warm
+    //    sessions) and removes retired legacy stream-json Antigravity rows.
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("v12.sqlite3");
+    let path = dir.path().join("v13.sqlite3");
     let db = seed_current(&path);
-    db.pragma_update(None, "user_version", 12).unwrap();
+    db.pragma_update(None, "user_version", 13).unwrap();
     db.execute_batch(
         r#"INSERT INTO backend_conversations
              (scope_key, backend, model, session_id, lane, state, record_json)
            VALUES
              ('agy-live', 'antigravity', 'gemini-4-neon-low', 's', 'writer', 'clean',
-              '{"owner_id":"owner-1","key":"agy-live","backend":"antigravity","model":"gemini-4-neon-low","authority":{"session_id":"s","lane":"writer","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r1","committed_turn_ids":[]},"invocation_id":"inv-1","fingerprint":"fp-1","backend_identity":"id-1","handle":"conv-1","state":"clean","anchor_entry_id":"e1","synced_entry_ids":["e1"],"history_count":2,"history_digest":"d1","calls":1,"compaction_generation":0,"last_input_tokens":100,"last_used_at":1764640000}'),
+              '{"owner_id":"owner-1","key":"agy-live","backend":"antigravity","model":"gemini-4-neon-low","authority":{"session_id":"s","lane":"writer","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r1","committed_turn_ids":[]},"invocation_id":"inv-1","fingerprint":"fp-1","backend_identity":"id-1","handle":"conv-1","state":"clean","anchor_entry_id":"e1","synced_entry_ids":["e1"],"history_count":2,"history_digest":"d1","calls":1,"compaction_generation":0,"sealed_prefix_count":12,"last_input_tokens":100,"last_used_at":1764640000}'),
              ('agy-inflight', 'antigravity', 'gemini-4-neon-low', 's', 'options', 'in_flight',
-              '{"owner_id":"owner-1","key":"agy-inflight","backend":"antigravity","model":"gemini-4-neon-low","authority":{"session_id":"s","lane":"options","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r2","committed_turn_ids":[]},"invocation_id":"inv-2","fingerprint":"fp-2","backend_identity":"id-1","handle":null,"state":"in_flight","anchor_entry_id":null,"synced_entry_ids":[],"history_count":0,"history_digest":"","calls":0,"compaction_generation":0,"last_input_tokens":null,"last_used_at":null}'),
+              '{"owner_id":"owner-1","key":"agy-inflight","backend":"antigravity","model":"gemini-4-neon-low","authority":{"session_id":"s","lane":"options","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r2","committed_turn_ids":[]},"invocation_id":"inv-2","fingerprint":"fp-2","backend_identity":"id-1","handle":null,"state":"in_flight","anchor_entry_id":null,"synced_entry_ids":[],"history_count":0,"history_digest":"","calls":0,"compaction_generation":0,"sealed_prefix_count":null,"last_input_tokens":null,"last_used_at":null}'),
              ('codex-live', 'codex-app-server', 'gpt-6.2-sol', 's', 'audit', 'clean',
-              '{"owner_id":"owner-1","key":"codex-live","backend":"codex-app-server","model":"gpt-6.2-sol","authority":{"session_id":"s","lane":"audit","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r3","committed_turn_ids":[]},"invocation_id":"inv-3","fingerprint":"fp-3","backend_identity":"id-2","handle":"thr-1","state":"clean","anchor_entry_id":"e1","synced_entry_ids":["e1"],"history_count":1,"history_digest":"d2","calls":1,"compaction_generation":0,"last_input_tokens":200,"last_used_at":1764640000}');"#,
+              '{"owner_id":"owner-1","key":"codex-live","backend":"codex-app-server","model":"gpt-6.2-sol","authority":{"session_id":"s","lane":"audit","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r3","committed_turn_ids":[]},"invocation_id":"inv-3","fingerprint":"fp-3","backend_identity":"id-2","handle":"thr-1","state":"clean","anchor_entry_id":"e1","synced_entry_ids":["e1"],"history_count":1,"history_digest":"d2","calls":1,"compaction_generation":0,"sealed_prefix_count":null,"last_input_tokens":200,"last_used_at":1764640000}');"#,
     )
     .unwrap();
     drop(db);
@@ -2104,27 +2106,49 @@ fn v12_to_v13_backfills_sealed_prefix_count_and_preserves_warm_sessions() {
     )
     .unwrap();
     assert_eq!(report.changed_records, 3);
-    assert!(report.invalidated_caches.is_empty());
+    assert_eq!(
+        report.invalidated_caches.get("backend_conversations"),
+        Some(&2)
+    );
     assert_eq!(check(&path).unwrap(), DatabaseState::Current);
 
     let db = Connection::open(&path).unwrap();
-    let load_sealed = |scope_key: &str| -> serde_json::Value {
-        let raw: String = db
-            .query_row(
-                "SELECT record_json FROM backend_conversations WHERE scope_key = ?1",
-                [scope_key],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        parsed["sealed_prefix_count"].clone()
-    };
-    assert_eq!(load_sealed("agy-live"), serde_json::json!(0));
-    assert_eq!(load_sealed("agy-inflight"), serde_json::Value::Null);
-    assert_eq!(load_sealed("codex-live"), serde_json::Value::Null);
+    let remaining: Vec<(String, String)> = db
+        .prepare("SELECT scope_key, record_json FROM backend_conversations ORDER BY scope_key")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].0, "codex-live");
+    let parsed: serde_json::Value = serde_json::from_str(&remaining[0].1).unwrap();
+    assert!(parsed.get("sealed_prefix_count").is_none());
+    assert_eq!(parsed["handle"], "thr-1");
 
     let post_audit = nekos_storage_migrate::audit(&path).unwrap();
     assert_eq!(post_audit.layout, DatabaseState::Current);
     assert_eq!(post_audit.legacy_records, 0);
     assert!(post_audit.issues.is_empty(), "{:?}", post_audit.issues);
+
+    // 2. Chained v12 -> v14 upgrade produces the same clean v14 result.
+    let v12_path = dir.path().join("v12.sqlite3");
+    let db = seed_current(&v12_path);
+    db.pragma_update(None, "user_version", 12).unwrap();
+    db.execute_batch(
+        r#"INSERT INTO backend_conversations
+             (scope_key, backend, model, session_id, lane, state, record_json)
+           VALUES
+             ('agy-live', 'antigravity', 'gemini-4-neon-low', 's', 'writer', 'clean',
+              '{"owner_id":"owner-1","key":"agy-live","backend":"antigravity","model":"gemini-4-neon-low","authority":{"session_id":"s","lane":"writer","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r1","committed_turn_ids":[]},"invocation_id":"inv-1","fingerprint":"fp-1","backend_identity":"id-1","handle":"conv-1","state":"clean","anchor_entry_id":"e1","synced_entry_ids":["e1"],"history_count":2,"history_digest":"d1","calls":1,"compaction_generation":0,"last_input_tokens":100,"last_used_at":1764640000}'),
+             ('codex-live', 'codex-app-server', 'gpt-6.2-sol', 's', 'audit', 'clean',
+              '{"owner_id":"owner-1","key":"codex-live","backend":"codex-app-server","model":"gpt-6.2-sol","authority":{"session_id":"s","lane":"audit","context_revision":0,"parent_turn_id":null,"attempt_id":null,"request_id":"r3","committed_turn_ids":[]},"invocation_id":"inv-3","fingerprint":"fp-3","backend_identity":"id-2","handle":"thr-1","state":"clean","anchor_entry_id":"e1","synced_entry_ids":["e1"],"history_count":1,"history_digest":"d2","calls":1,"compaction_generation":0,"last_input_tokens":200,"last_used_at":1764640000}');"#,
+    )
+    .unwrap();
+    drop(db);
+    nekos_storage_migrate::apply(&v12_path).unwrap();
+    let v12_post = nekos_storage_migrate::audit(&v12_path).unwrap();
+    assert_eq!(v12_post.layout, DatabaseState::Current);
+    assert_eq!(v12_post.legacy_records, 0);
+    assert!(v12_post.issues.is_empty(), "{:?}", v12_post.issues);
 }

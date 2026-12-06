@@ -214,7 +214,6 @@ mod task_contract_tests {
                     value["elapsed_minutes"] = 3.into();
                 }
                 Ok(BackendResponse {
-                    sealed_prefix_count: None,
                     output: ModelOutput {
                         value,
                         usage: Usage::ZERO,

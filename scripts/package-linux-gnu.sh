@@ -60,19 +60,20 @@ SHA_PATH="${ARCHIVE_PATH}.sha256"
 if [ "$SKIP_BUILD" -eq 0 ]; then
     echo "==> Building release binaries for $TARGET..."
     cargo build --release --locked --target "$TARGET" \
-        -p nekos --bin nekos \
+        -p nekos --bin nekos --bin nekos-acp-helper \
         -p nekos-storage-migrate --bin nekos-storage-migrate
 fi
 
 BIN_NEKOS="$ROOT_DIR/target/$TARGET/release/nekos"
+BIN_ACP_HELPER="$ROOT_DIR/target/$TARGET/release/nekos-acp-helper"
 BIN_MIGRATE="$ROOT_DIR/target/$TARGET/release/nekos-storage-migrate"
 
-for bin in "$BIN_NEKOS" "$BIN_MIGRATE"; do
+for bin in "$BIN_NEKOS" "$BIN_ACP_HELPER" "$BIN_MIGRATE"; do
     [ -x "$bin" ] || { echo "error: missing release binary: $bin" >&2; exit 1; }
 done
 
 echo "==> Checking dynamic library dependencies..."
-for bin in "$BIN_NEKOS" "$BIN_MIGRATE"; do
+for bin in "$BIN_NEKOS" "$BIN_ACP_HELPER" "$BIN_MIGRATE"; do
     ldd_out="$(ldd "$bin")"
     echo "--- ldd $(basename "$bin") ---"
     echo "$ldd_out"
@@ -91,6 +92,7 @@ rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/scenes"
 
 install -m 0755 "$BIN_NEKOS" "$STAGE_DIR/bin/nekos"
+install -m 0755 "$BIN_ACP_HELPER" "$STAGE_DIR/bin/nekos-acp-helper"
 install -m 0755 "$BIN_MIGRATE" "$STAGE_DIR/bin/nekos-storage-migrate"
 install -m 0755 "$ROOT_DIR/scripts/templates/run.sh" "$STAGE_DIR/run.sh"
 

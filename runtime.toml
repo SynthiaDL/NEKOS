@@ -1,4 +1,4 @@
-version = 17
+version = 18
 database = ".nekos/nekos_v4.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -28,6 +28,8 @@ enabled = false
 enabled = true
 bin = "agy"
 environment = { profile_dir = ".nekos/backends/antigravity", work_dir = "/home/dev/.local/state/nekos/work/antigravity", execution_path = ["/home/dev/.local/bin", "/usr/bin", "/bin"], allowed_exceptions = [] }
+max_acp_processes = 8
+idle_evict_seconds = 1800
 init_timeout_seconds = 20
 turn_timeout_seconds = 90
 context_warn_ratio = 0.90

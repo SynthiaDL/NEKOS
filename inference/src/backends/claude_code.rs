@@ -199,9 +199,8 @@ impl ClaudeTransport {
         self.authenticate().await?;
         self.ensure_version_probed().await;
         let generation = self.invalidation.subscribe();
-        let mut cached = hooks.take_worker().and_then(|w| match *w.process {
-            crate::CliProcess::Claude(worker) => Some(worker),
-            crate::CliProcess::Antigravity(_) => None,
+        let mut cached = hooks.take_worker().map(|w| match *w.process {
+            crate::CliProcess::Claude(worker) => worker,
         });
         if let Some(worker) = cached.as_mut()
             && (!worker.signature.matches(
@@ -521,7 +520,6 @@ impl ClaudeTransport {
                 output: result.output,
                 response: Some(response),
                 handle: Some(result.conversation_id),
-                sealed_prefix_count: None,
             })
         })
     }

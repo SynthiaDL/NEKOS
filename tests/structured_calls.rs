@@ -217,15 +217,16 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
                 );
             } else {
                 let args = captured["args"].as_array().unwrap();
-                let position = args.iter().position(|v| v == "--effort").unwrap();
-                assert_eq!(args[position + 1], expected);
+                assert_eq!(args[1], "acp");
+                assert!(args.iter().any(|v| v == "--stdio"));
                 assert!(
-                    captured["agent"]
+                    captured["system_prompt_append"]
                         .as_str()
                         .unwrap()
                         .contains("unique call instruction")
                 );
-                assert!(!args.iter().any(|v| v == "--conversation"));
+                assert_eq!(captured["model"], "model");
+                assert_eq!(captured["effort"], expected);
             }
         }
     }

@@ -807,18 +807,18 @@ fn validate_conversation(record: &Value) -> Result<bool> {
                 .is_some_and(|v| v.is_null() || v.is_i64()),
             "invalid conversation last_used_at"
         );
-        let Some(sealed) = object.get("sealed_prefix_count") else {
-            return Ok(true);
-        };
-        ensure!(
-            sealed.is_null() || sealed.as_u64().is_some(),
-            "invalid conversation sealed_prefix_count"
-        );
-        if object.get("backend").and_then(Value::as_str) != Some("antigravity") {
+        if let Some(sealed) = object.get("sealed_prefix_count") {
             ensure!(
-                sealed.is_null(),
-                "non-antigravity conversation must not carry sealed_prefix_count"
+                sealed.is_null() || sealed.as_u64().is_some(),
+                "invalid conversation sealed_prefix_count"
             );
+            if object.get("backend").and_then(Value::as_str) != Some("antigravity") {
+                ensure!(
+                    sealed.is_null(),
+                    "non-antigravity conversation must not carry sealed_prefix_count"
+                );
+            }
+            return Ok(true);
         }
         return Ok(false);
     }

@@ -29,6 +29,8 @@ pub(crate) enum LaneKey {
 enum LaneEvent {
     Acquire(LaneKey, Waiter),
     Empty(LaneKey, u64),
+    MarkEphemeralAttempt(String),
+    TakeEphemeralAttempt(String, tokio::sync::oneshot::Sender<bool>),
 }
 type Queue = tokio::sync::mpsc::UnboundedSender<(u64, Waiter)>;
 
@@ -113,12 +115,12 @@ impl SessionLanes {
         self.tasks.wait().await;
     }
 
-    pub(crate) async fn lease(&self, lane: LaneKey, key: &str) -> crate::Result<ConversationLease> {
+    fn registry_sender(&self) -> crate::Result<&tokio::sync::mpsc::UnboundedSender<LaneEvent>> {
         use tokio::sync::mpsc;
         if self.stop.is_cancelled() {
             return Err(crate::Error::Incomplete("session lanes closed".into()));
         }
-        let registry = self.registry.get_or_init(|| {
+        Ok(self.registry.get_or_init(|| {
             let (tx, mut incoming) = mpsc::unbounded_channel::<LaneEvent>();
             let registry = tx.downgrade();
             let tasks = self.tasks.clone();
@@ -126,6 +128,7 @@ impl SessionLanes {
             let owner = self.owner.clone();
             tasks.clone().spawn(async move {
                 let mut entries: HashMap<LaneKey, (u64, Queue)> = HashMap::new();
+                let mut ephemeral_attempts = std::collections::HashSet::<String>::new();
                 let mut sequence = 0;
                 while let Some(event) = tokio::select! { biased; () = stop.cancelled() => None, e = incoming.recv() => e } {
                     match event {
@@ -151,11 +154,41 @@ impl SessionLanes {
                                 entries.remove(&lane);
                             }
                         }
+                        LaneEvent::MarkEphemeralAttempt(key) => {
+                            ephemeral_attempts.insert(key);
+                        }
+                        LaneEvent::TakeEphemeralAttempt(key, reply) => {
+                            let _ = reply.send(ephemeral_attempts.remove(&key));
+                        }
                     }
                 }
             });
             tx
-        });
+        }))
+    }
+
+    pub(crate) fn mark_ephemeral_attempt(&self, key: String) {
+        if let Ok(registry) = self.registry_sender() {
+            let _ = registry.send(LaneEvent::MarkEphemeralAttempt(key));
+        }
+    }
+
+    pub(crate) async fn take_ephemeral_attempt(&self, key: &str) -> bool {
+        let Some(registry) = self.registry.get() else {
+            return false;
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if registry
+            .send(LaneEvent::TakeEphemeralAttempt(key.to_owned(), tx))
+            .is_err()
+        {
+            return false;
+        }
+        rx.await.unwrap_or(false)
+    }
+
+    pub(crate) async fn lease(&self, lane: LaneKey, key: &str) -> crate::Result<ConversationLease> {
+        let registry = self.registry_sender()?;
         let (waiter, grant) = tokio::sync::oneshot::channel();
         registry
             .send(LaneEvent::Acquire(lane, waiter))

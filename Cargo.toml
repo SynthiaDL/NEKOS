@@ -7,6 +7,14 @@ default-run = "nekos"
 description = "A persistent generative role-playing runtime"
 license = "Apache-2.0"
 
+[[bin]]
+name = "nekos"
+path = "src/main.rs"
+
+[[bin]]
+name = "nekos-acp-helper"
+path = "src/bin/nekos_acp_helper.rs"
+
 [dependencies]
 nekos-contracts = { path = "contracts" }
 nekos-storage = { path = "storage" }

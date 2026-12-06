@@ -945,7 +945,6 @@ async fn prewarm_setups_invalidates_backend_session_after_empty_result_and_reuse
                     },
                     response: None,
                     handle: Some(active_handle),
-                    sealed_prefix_count: None,
                 })
             })
         }

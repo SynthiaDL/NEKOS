@@ -213,17 +213,27 @@ pub fn apply_with_options(
                 migrations::migrate_v11_to_v12(&tx)
                     .context("snapshot scenes onto sessions and remove scenes table")?;
             }
-            let mut conversation_backfills = 0usize;
+            let mut conversation_updates = 0usize;
             if version < 13 {
-                conversation_backfills = migrations::migrate_v12_to_v13(&tx)
+                migrations::migrate_v12_to_v13(&tx)
                     .context("backfill sealed_prefix_count on backend conversations")?;
+            }
+            if version < 14 {
+                let outcome = migrations::migrate_v13_to_v14(&tx)
+                    .context("remove sealed_prefix_count and retire legacy antigravity sessions")?;
+                conversation_updates = outcome.updated_rows;
+                if outcome.removed_antigravity > 0 {
+                    *pre_cleared_caches
+                        .entry("backend_conversations".to_owned())
+                        .or_default() += outcome.removed_antigravity;
+                }
             }
             tx.execute_batch(SQL)?;
             validate(&tx).context("validate migrated database layout")?;
             let mut report =
                 data::migrate(&tx, version < 12, options.reset_unverified_activities)
                     .context("migrate persistent data formats")?;
-            report.changed_records += conversation_backfills;
+            report.changed_records += conversation_updates;
             for (category, count) in pre_cleared_caches {
                 *report.invalidated_caches.entry(category).or_default() += count;
             }

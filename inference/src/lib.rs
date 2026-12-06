@@ -1,5 +1,6 @@
 //! Component-independent logical context, unified cache strategies, and physical backend execution.
 use nekos_storage::Storage;
+pub mod acp_helper;
 pub mod backends;
 pub(crate) mod compaction;
 mod error;
@@ -408,7 +409,6 @@ pub struct BackendResponse {
     pub output: ModelOutput<Value>,
     pub response: Option<ModelContent>,
     pub handle: Option<String>,
-    pub sealed_prefix_count: Option<usize>,
 }
 
 impl BackendResponse {
@@ -423,7 +423,6 @@ pub struct SessionSyncInput<'a> {
     pub active_entries: &'a [HistoryEntry],
     pub synced_entry_count: usize,
     pub synced_message_count: usize,
-    pub sealed_prefix_count: Option<usize>,
 }
 
 pub enum CacheStrategy<'a> {
@@ -441,6 +440,18 @@ impl CacheStrategy<'_> {
 }
 
 pub trait IncrementalForkTransport: Send + Sync {
+    /// True when this backend supports `ContextKind::History` via a canonical
+    /// committed-only ACK base and an ephemeral multi-turn attempt fork.
+    fn supports_history_fork(&self) -> bool {
+        false
+    }
+
+    /// True when ephemeral forks created by `create_ephemeral_fork` persist
+    /// backend-side state and must be closed via `Backend::close` when finished.
+    fn closes_ephemeral_forks(&self) -> bool {
+        false
+    }
+
     fn sync_base_thread<'a>(
         &'a self,
         request: &'a types::Invocation<types::OptionsChecked>,
@@ -532,11 +543,6 @@ pub trait Backend: Send + Sync {
     fn cache_idle_ttl(&self) -> Option<std::time::Duration> {
         None
     }
-    /// True when the backend seals older immutable history into a static prompt/file prefix
-    /// and therefore persists an explicit `sealed_prefix_count` per physical conversation.
-    fn uses_sealed_prefix(&self) -> bool {
-        false
-    }
     fn close<'a>(&'a self, _handle: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
@@ -549,7 +555,6 @@ pub struct LiveWorker {
 }
 
 enum CliProcess {
-    Antigravity(backends::antigravity::Worker),
     Claude(backends::claude_code::Worker),
 }
 
@@ -633,6 +638,10 @@ pub(crate) struct BaseSyncOutcome {
     pub handle: String,
     pub key: String,
     pub compacted: bool,
+    pub synced: bool,
+    pub anchor_idx: usize,
+    pub anchor_entry_id: Option<String>,
+    pub compaction_generation: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -705,6 +714,37 @@ fn render_plain_prefix_messages(messages: &[&ModelContent]) -> String {
         .filter_map(|p| p.get("text").and_then(Value::as_str))
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+fn render_fork_base_messages(kind: ContextKind, messages: &[&ModelContent]) -> String {
+    if kind.is_history() {
+        messages
+            .iter()
+            .map(|m| {
+                let body = m
+                    .parts
+                    .iter()
+                    .filter_map(|p| p.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                format!("### [role: {}]\n{body}", m.role)
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    } else {
+        render_plain_prefix_messages(messages)
+    }
+}
+
+fn committed_history_prefix_len(
+    entries: &[HistoryEntry],
+    committed_turn_ids: &[String],
+) -> usize {
+    entries
+        .iter()
+        .zip(committed_turn_ids.iter())
+        .take_while(|(entry, committed_id)| entry.id == **committed_id)
+        .count()
 }
 
 impl Runtime {
@@ -855,72 +895,81 @@ impl Runtime {
             {
                 continue;
             }
-            match completion {
-                AttemptCompletion::TurnCommitted(turn) => {
-                    match history_outcomes
-                        .iter()
-                        .find(|outcome| outcome.lane() == r.authority.lane)
-                    {
-                        Some(HistoryLaneOutcome::Invalidate { .. }) => {
-                            r.state = ConversationState::Stale;
-                            if let Some(h) = &r.handle {
-                                let _ = self.backend.close(h).await;
-                            }
-                        }
-                        Some(HistoryLaneOutcome::Reconcile {
-                            committed_messages, ..
-                        }) => {
-                            if r.history_count == committed_messages.len()
-                                && sealed_prefix_compatible(
-                                    self.backend.uses_sealed_prefix(),
-                                    r.sealed_prefix_count,
-                                    committed_messages.len(),
-                                )
-                            {
-                                r.history_digest = configuration_fingerprint(committed_messages);
-                                if r.anchor_entry_id.is_none() {
-                                    r.anchor_entry_id = Some(turn.into());
-                                }
-                                if r.synced_entry_ids.last().map(String::as_str) != Some(turn) {
-                                    r.synced_entry_ids.push(turn.into());
-                                }
-                                r.state = ConversationState::Clean;
-                                r.authority.parent_turn_id = Some(turn.into());
-                                r.authority.attempt_id = None;
-                            } else {
+            let ephemeral_history_attempt = session.take_ephemeral_attempt(&r.key).await
+                || (matches!(
+                    self.backend.cache_strategy(),
+                    CacheStrategy::ExplicitCrossSession(t) if t.supports_history_fork()
+                ) && history_outcomes
+                    .iter()
+                    .any(|outcome| outcome.lane() == r.authority.lane));
+            if ephemeral_history_attempt {
+                r.state = ConversationState::Stale;
+                if let Some(h) = &r.handle {
+                    let _ = self.backend.close(h).await;
+                }
+            } else {
+                match completion {
+                    AttemptCompletion::TurnCommitted(turn) => {
+                        match history_outcomes
+                            .iter()
+                            .find(|outcome| outcome.lane() == r.authority.lane)
+                        {
+                            Some(HistoryLaneOutcome::Invalidate { .. }) => {
                                 r.state = ConversationState::Stale;
                                 if let Some(h) = &r.handle {
                                     let _ = self.backend.close(h).await;
                                 }
                             }
+                            Some(HistoryLaneOutcome::Reconcile {
+                                committed_messages, ..
+                            }) => {
+                                if r.history_count == committed_messages.len() {
+                                    r.history_digest =
+                                        configuration_fingerprint(committed_messages);
+                                    if r.anchor_entry_id.is_none() {
+                                        r.anchor_entry_id = Some(turn.into());
+                                    }
+                                    if r.synced_entry_ids.last().map(String::as_str) != Some(turn) {
+                                        r.synced_entry_ids.push(turn.into());
+                                    }
+                                    r.state = ConversationState::Clean;
+                                    r.authority.parent_turn_id = Some(turn.into());
+                                    r.authority.attempt_id = None;
+                                } else {
+                                    r.state = ConversationState::Stale;
+                                    if let Some(h) = &r.handle {
+                                        let _ = self.backend.close(h).await;
+                                    }
+                                }
+                            }
+                            None => {
+                                r.state = ConversationState::Clean;
+                                r.authority.parent_turn_id = Some(turn.into());
+                                r.authority.attempt_id = None;
+                            }
                         }
-                        None => {
+                    }
+                    AttemptCompletion::ReadOnlyCompleted => {
+                        if matches!(
+                            history_outcomes
+                                .iter()
+                                .find(|outcome| outcome.lane() == r.authority.lane),
+                            Some(HistoryLaneOutcome::Invalidate { .. })
+                        ) {
+                            r.state = ConversationState::Stale;
+                            if let Some(h) = &r.handle {
+                                let _ = self.backend.close(h).await;
+                            }
+                        } else {
                             r.state = ConversationState::Clean;
-                            r.authority.parent_turn_id = Some(turn.into());
                             r.authority.attempt_id = None;
                         }
                     }
-                }
-                AttemptCompletion::ReadOnlyCompleted => {
-                    if matches!(
-                        history_outcomes
-                            .iter()
-                            .find(|outcome| outcome.lane() == r.authority.lane),
-                        Some(HistoryLaneOutcome::Invalidate { .. })
-                    ) {
+                    AttemptCompletion::Aborted => {
                         r.state = ConversationState::Stale;
                         if let Some(h) = &r.handle {
                             let _ = self.backend.close(h).await;
                         }
-                    } else {
-                        r.state = ConversationState::Clean;
-                        r.authority.attempt_id = None;
-                    }
-                }
-                AttemptCompletion::Aborted => {
-                    r.state = ConversationState::Stale;
-                    if let Some(h) = &r.handle {
-                        let _ = self.backend.close(h).await;
                     }
                 }
             }
@@ -950,7 +999,7 @@ impl Runtime {
         if context.kind.is_history()
             && matches!(
                 self.backend.cache_strategy(),
-                CacheStrategy::ExplicitCrossSession(_)
+                CacheStrategy::ExplicitCrossSession(transport) if !transport.supports_history_fork()
             )
         {
             return Err(types::CallOptions::unsupported(
@@ -1024,6 +1073,7 @@ impl Runtime {
                             &key,
                             &fingerprint,
                             Arc::new(lease),
+                            false,
                         )
                     },
                 ))
@@ -1073,7 +1123,38 @@ impl Runtime {
                 ))
                 .await
             }
-            CacheStrategy::ExplicitCrossSession(_) => Ok(false),
+            CacheStrategy::ExplicitCrossSession(transport) => {
+                if !transport.supports_history_fork() {
+                    return Ok(false);
+                }
+                let committed_len =
+                    committed_history_prefix_len(&context.history, &orig_scope.committed_turn_ids);
+                if context.fixed.is_empty() && committed_len == 0 {
+                    return Ok(false);
+                }
+                let mut base_context = context.clone();
+                base_context.history.truncate(committed_len);
+                let (key, fingerprint, authority) =
+                    self.fork_base_target(&request, &base_context, orig_scope)?;
+                Box::pin(self.run_prewarm(
+                    &authority,
+                    LaneKey::Base(key.clone()),
+                    &key,
+                    cancelled,
+                    |lease| {
+                        self.prewarm_fork_base_inner(
+                            &request,
+                            &base_context,
+                            &authority,
+                            &key,
+                            &fingerprint,
+                            Arc::new(lease),
+                            true,
+                        )
+                    },
+                ))
+                .await
+            }
         }
     }
 
@@ -1187,20 +1268,29 @@ impl Runtime {
     ) -> Result<BackendResponse> {
         match self.backend.cache_strategy() {
             CacheStrategy::ExplicitCrossSession(transport) => {
-                let use_fork = matches!(
-                    context.kind,
-                    ContextKind::Snapshot {
-                        isolation: SnapshotIsolation::Strict
+                if context.kind.is_history() {
+                    if context.authority.is_some() {
+                        self.execute_fork_history(transport, request, context).await
+                    } else {
+                        self.execute_explicit_linear(transport, request, context, scratch_cleanup)
+                            .await
                     }
-                ) || matches!(context.prefix_scope, PrefixScope::Shared(_));
-                if use_fork
-                    && context.authority.is_some()
-                    && (!context.fixed.is_empty() || !context.history.is_empty())
-                {
-                    self.execute_fork_base(request, context).await
                 } else {
-                    self.execute_codex_linear(transport, request, context, scratch_cleanup)
-                        .await
+                    let use_fork = matches!(
+                        context.kind,
+                        ContextKind::Snapshot {
+                            isolation: SnapshotIsolation::Strict
+                        }
+                    ) || matches!(context.prefix_scope, PrefixScope::Shared(_));
+                    if use_fork
+                        && context.authority.is_some()
+                        && (!context.fixed.is_empty() || !context.history.is_empty())
+                    {
+                        self.execute_fork_base(request, context).await
+                    } else {
+                        self.execute_explicit_linear(transport, request, context, scratch_cleanup)
+                            .await
+                    }
                 }
             }
             CacheStrategy::SingleSessionOnly(transport) => {
@@ -1228,13 +1318,20 @@ impl Runtime {
             &instr_hash[..12.min(instr_hash.len())],
             &schema_hash[..12.min(schema_hash.len())]
         );
-        let fingerprint = configuration_fingerprint(&(
+        // Snapshot base keys predate native history forks. Keep their on-disk identity.
+        let base = (
             &req.instructions,
             &req.schema,
             &context.fixed,
             context.compaction,
             self.identity(),
-        ));
+        );
+        let fingerprint = match context.kind {
+            ContextKind::History => {
+                configuration_fingerprint(&(ContextKind::History, base, &req.options))
+            }
+            ContextKind::Snapshot { .. } => configuration_fingerprint(&base),
+        };
         let key = serde_json::to_string(&(
             self.backend.name(),
             self.backend.model(),
@@ -1345,6 +1442,10 @@ impl Runtime {
                 handle: r.handle.clone().expect("reusable base has a handle"),
                 key: key.to_owned(),
                 compacted: false,
+                synced: false,
+                anchor_idx: plan.anchor_idx,
+                anchor_entry_id: plan.anchor_entry_id,
+                compaction_generation: plan.compaction_generation,
             })
         } else {
             if reusable.is_none()
@@ -1361,8 +1462,13 @@ impl Runtime {
             let count = reusable.map_or(0, |r| r.history_count);
             let delta = format!(
                 "{}\n\n请仅确认已收到上述背景与已提交历史记录，按当前输出 schema 返回最小合法 JSON，不要执行业务任务或展开分析。",
-                render_plain_prefix_messages(&messages[count..])
+                render_fork_base_messages(context.kind, &messages[count..])
             );
+            let prewarm_kind = if context.kind.is_history() {
+                PrewarmKind::History
+            } else {
+                PrewarmKind::EphemeralBase
+            };
             let record = BackendConversation {
                 owner_id: self.owner_id.clone(),
                 invocation_id: uuid::Uuid::now_v7().to_string(),
@@ -1381,11 +1487,11 @@ impl Runtime {
                 history_digest: reusable.map_or_else(String::new, |r| r.history_digest.clone()),
                 calls: reusable.map_or(0, |r| r.calls),
                 compaction_generation: plan.compaction_generation,
-                sealed_prefix_count: None,
                 last_input_tokens: reusable.and_then(|r| r.last_input_tokens),
                 last_used_at: reusable.and_then(|r| r.last_used_at),
             };
             let synced_ids: Vec<String> = active_entries.iter().map(|e| e.id.clone()).collect();
+            let outcome_anchor_id = plan.anchor_entry_id.clone();
             self.sync_fork_base(
                 request,
                 record,
@@ -1395,6 +1501,7 @@ impl Runtime {
                 plan.anchor_entry_id,
                 plan.compacted,
                 context.compaction,
+                prewarm_kind,
                 lease,
             )
             .await
@@ -1402,12 +1509,17 @@ impl Runtime {
                 handle,
                 key: key.to_owned(),
                 compacted: plan.compacted,
+                synced: true,
+                anchor_idx: plan.anchor_idx,
+                anchor_entry_id: outcome_anchor_id,
+                compaction_generation: plan.compaction_generation,
             })
         };
         let may_rebuild = reusable.is_some() || base.is_ok();
         (base, may_rebuild)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn prewarm_fork_base_inner(
         &self,
         request: &types::Invocation<types::OptionsChecked>,
@@ -1416,6 +1528,7 @@ impl Runtime {
         key: &str,
         fingerprint: &str,
         lease: Arc<ConversationLease>,
+        only_report_when_synced: bool,
     ) -> Result<bool> {
         let existing = self.store.backend_conversation(key).await?;
         let (first, may_rebuild) = self
@@ -1430,7 +1543,7 @@ impl Runtime {
             )
             .await;
         match first {
-            Ok(_) => Ok(true),
+            Ok(outcome) => Ok(!only_report_when_synced || outcome.synced),
             Err(err) if may_rebuild && self.backend.missing_session(&err) => {
                 tracing::warn!(
                     backend = self.backend.name(),
@@ -1448,7 +1561,7 @@ impl Runtime {
                         None,
                     )
                     .await;
-                rebuilt.map(|_| true)
+                rebuilt.map(|outcome| !only_report_when_synced || outcome.synced)
             }
             Err(err) => Err(err),
         }
@@ -1471,7 +1584,7 @@ impl Runtime {
         );
         let mut existing = self.store.backend_conversation(&key).await?;
         let mut rebuilt = false;
-        let (fork, sync_outcome) = loop {
+        let (fork, fork_guard, sync_outcome) = loop {
             let (base, may_rebuild) = self
                 .ensure_fork_base_synced(
                     request,
@@ -1487,6 +1600,7 @@ impl Runtime {
                 Ok(sync_outcome) => {
                     let lease = lease.clone();
                     let backend = self.backend.clone();
+                    let cleanup = self.cleanup.clone();
                     let request = request.clone();
                     let handle = sync_outcome.handle.clone();
                     self.cleanup
@@ -1499,15 +1613,23 @@ impl Runtime {
                                     "expected incremental fork backend".into(),
                                 ));
                             };
-                            transport.create_ephemeral_fork(&request, &handle).await
+                            let closes = transport.closes_ephemeral_forks();
+                            let fork = transport.create_ephemeral_fork(&request, &handle).await?;
+                            let guard = EphemeralForkCloseGuard {
+                                handle: closes.then(|| fork.clone()),
+                                backend,
+                                cleanup,
+                                executor: tokio::runtime::Handle::current(),
+                            };
+                            Ok((fork, guard))
                         })
                         .await?
-                        .map(|fork| (fork, sync_outcome))
+                        .map(|(fork, guard)| (fork, guard, sync_outcome))
                 }
                 Err(error) => Err(error),
             };
             match result {
-                Ok(pair) => break pair,
+                Ok(triple) => break triple,
                 Err(error) if !rebuilt && may_rebuild && self.backend.missing_session(&error) => {
                     existing = self.store.backend_conversation(&key).await?;
                     if let Some(r) = &mut existing {
@@ -1519,16 +1641,26 @@ impl Runtime {
             }
         };
         drop(lease);
-        self.generate_fork(request, context, &scope.lane, &fork, &sync_outcome, rebuilt)
-            .await
+        self.generate_fork(
+            request,
+            context,
+            &scope.lane,
+            &fork,
+            fork_guard,
+            &sync_outcome,
+            rebuilt,
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn generate_fork(
         &self,
         request: &types::Invocation<types::OptionsChecked>,
         context: &LogicalContext,
         lane: &str,
         fork: &str,
+        mut fork_guard: EphemeralForkCloseGuard,
         sync_outcome: &BaseSyncOutcome,
         rebuilt: bool,
     ) -> Result<BackendResponse> {
@@ -1537,9 +1669,11 @@ impl Runtime {
                 "expected incremental fork backend".into(),
             ));
         };
-        let mut result = transport
+        let call = transport
             .generate_ephemeral_fork(request, fork, &context.input.text())
-            .await?;
+            .await;
+        fork_guard.close_now().await;
+        let mut result = call?;
         result.output.metrics.request_attempts += u32::from(rebuilt);
         check_backend_configuration(self.backend.as_ref()).await?;
         warn_if_compaction_limit_undersized(
@@ -1566,6 +1700,378 @@ impl Runtime {
         Ok(result)
     }
 
+    async fn execute_fork_history(
+        &self,
+        transport: &dyn IncrementalForkTransport,
+        request: &types::Invocation<types::OptionsChecked>,
+        context: &LogicalContext,
+    ) -> Result<BackendResponse> {
+        let scope = context
+            .authority
+            .as_ref()
+            .expect("fork history requires authority");
+        let session = self.session_for(&scope.session_id)?;
+        let (attempt_fp, attempt_key) = self.session_fingerprint_and_key(request, context, scope)?;
+        let mut lease = session
+            .lease(LaneKey::Component(scope.lane.clone()), &attempt_key)
+            .await?;
+        lease.begin_call().await;
+        let existing_attempt = self.store.backend_conversation(&attempt_key).await?;
+
+        let committed_len =
+            committed_history_prefix_len(&context.history, &scope.committed_turn_ids);
+        let mut base_context = context.clone();
+        base_context.history.truncate(committed_len);
+        let (base_key, base_fp, base_authority) =
+            self.fork_base_target(request, &base_context, scope)?;
+
+        let error_tokens = self.policy.context_limit.error_tokens();
+        let attempt_compatible = existing_attempt.as_ref().filter(|r| {
+            r.state == ConversationState::Pending
+                && scope.attempt_id.is_some()
+                && r.authority.attempt_id == scope.attempt_id
+                && r.authority.boundary() == scope.boundary()
+                && r.fingerprint == attempt_fp
+                && r.backend_identity == self.identity
+                && r.handle.is_some()
+        });
+        let attempt_anchor_idx = attempt_compatible.and_then(|r| {
+            r.anchor_entry_id.as_deref().map_or(Some(0), |anchor| {
+                context.history.iter().position(|e| e.id == anchor)
+            })
+        });
+        let attempt_reusable = attempt_compatible.zip(attempt_anchor_idx).and_then(
+            |(r, anchor_idx)| {
+                let active_entries = &context.history[anchor_idx..];
+                let active_messages = context.messages_for_entries(active_entries);
+                let prefix_ok = entries_start_with(active_entries, &r.synced_entry_ids)
+                    && r.history_count == active_messages.len()
+                    && configuration_fingerprint(&active_messages) == r.history_digest;
+                prefix_ok.then_some((r, anchor_idx))
+            },
+        );
+
+        // Path A: continue the warm in-attempt fork (e.g. revision round 1..N after draft).
+        let mut rebuilt_from_missing_attempt = false;
+        let mut lease = if let Some((reusable, anchor_idx)) = attempt_reusable {
+            if let Some(observed) = reusable.last_input_tokens.filter(|n| *n >= error_tokens) {
+                lease.invalidate();
+                let mut retiring = reusable.clone();
+                retiring.state = ConversationState::Stale;
+                self.save(retiring).await?;
+                if let Some(h) = &reusable.handle {
+                    let _ = self.backend.close(h).await;
+                }
+                return Err(Error::ContextLimit(Box::new(
+                    ContextLimitError::observed_session_limit(
+                        self.backend.name(),
+                        self.backend.model(),
+                        Some(scope.lane.clone()),
+                        observed,
+                        self.policy.context_limit,
+                    ),
+                )));
+            }
+            let active_entries = &context.history[anchor_idx..];
+            let active_messages = context.messages_for_entries(active_entries);
+            let fork_handle = reusable
+                .handle
+                .clone()
+                .expect("reusable attempt fork has a handle");
+            let mut record = reusable.clone();
+            record.owner_id.clone_from(&self.owner_id);
+            record.invocation_id = uuid::Uuid::now_v7().to_string();
+            record.authority = scope.clone();
+            record.state = ConversationState::InFlight;
+            self.save(record.clone()).await?;
+            let events = Events {
+                scratch_cleanup: None,
+                store: Some(self.store.clone()),
+                record: record.clone(),
+                lease: Some(lease),
+            };
+            let retirement = self.own_retirement(events);
+            let mut call = transport
+                .generate_ephemeral_fork(request, &fork_handle, &context.input.text())
+                .await;
+            if let Err(err) = &call
+                && self.backend.missing_session(err)
+            {
+                tracing::warn!(
+                    backend = self.backend.name(),
+                    lane = %record.authority.lane,
+                    native_action = "missing_session_rebuild",
+                    "in-attempt history fork unavailable before inference; rebuilding once from base"
+                );
+                retirement.retire().await?;
+                rebuilt_from_missing_attempt = true;
+                let mut fresh_lease = session
+                    .lease(LaneKey::Component(scope.lane.clone()), &attempt_key)
+                    .await?;
+                fresh_lease.begin_call().await;
+                fresh_lease
+            } else {
+                if call.is_ok()
+                    && let Err(error) = check_backend_configuration(self.backend.as_ref()).await
+                {
+                    call = Err(error);
+                }
+                let call = call.and_then(|mut out| {
+                    out.handle = Some(fork_handle.clone());
+                    out.output.metrics.record_strategy(
+                        CacheStrategyKind::ExplicitCrossSession,
+                        Some(base_key.clone()),
+                        false,
+                        true,
+                    );
+                    evaluate_response(
+                        self.backend.as_ref(),
+                        &record.authority.lane,
+                        self.policy.context_limit,
+                        &mut out,
+                        &request.request().input,
+                    )?;
+                    Ok(out)
+                });
+                return match call {
+                    Ok(out) => {
+                        record.state = ConversationState::Pending;
+                        record.calls = record.calls.saturating_add(1);
+                        if let Some(tokens) = out.physical_input_tokens {
+                            record.last_input_tokens = Some(tokens);
+                        }
+                        record.last_used_at = Some(now_unix_secs());
+                        record.synced_entry_ids =
+                            active_entries.iter().map(|e| e.id.clone()).collect();
+                        let user = ModelContent::user_text(context.input.text());
+                        let fallback;
+                        let response = if let Some(response) = &out.response {
+                            response
+                        } else {
+                            fallback = ModelContent::model_text(
+                                serde_json::to_string(&out.output.value)
+                                    .expect("serializable model output"),
+                            );
+                            &fallback
+                        };
+                        let mut expected = active_messages;
+                        expected.push(&user);
+                        expected.push(response);
+                        record.history_count = expected.len();
+                        record.history_digest = configuration_fingerprint(&expected);
+                        self.save(record).await?;
+                        session.mark_ephemeral_attempt(attempt_key);
+                        retirement.keep();
+                        Ok(out)
+                    }
+                    Err(error) => {
+                        retirement.retire().await?;
+                        Err(error)
+                    }
+                };
+            }
+        } else {
+            lease
+        };
+
+        // Path B: sync canonical committed-only base S, fork fresh S_attempt, and execute.
+        if !rebuilt_from_missing_attempt
+            && let Some(mut old) = existing_attempt
+            && let Some(h) = old.handle.clone()
+        {
+            lease.invalidate();
+            old.state = ConversationState::Stale;
+            self.save(old).await?;
+            let _ = self.backend.close(&h).await;
+        }
+
+        let base_lease = Arc::new(
+            session
+                .lease(LaneKey::Base(base_key.clone()), &base_key)
+                .await?,
+        );
+        let mut existing_base = self.store.backend_conversation(&base_key).await?;
+        let mut rebuilt = false;
+        let (fork_handle, mut fork_guard, sync_outcome) = loop {
+            let (base, may_rebuild) = self
+                .ensure_fork_base_synced(
+                    request,
+                    &base_context,
+                    &base_key,
+                    &base_fp,
+                    &base_authority,
+                    &base_lease,
+                    existing_base.as_ref(),
+                )
+                .await;
+            let result = match base {
+                Ok(sync_outcome) => {
+                    let base_lease = base_lease.clone();
+                    let backend = self.backend.clone();
+                    let cleanup = self.cleanup.clone();
+                    let request = request.clone();
+                    let handle = sync_outcome.handle.clone();
+                    self.cleanup
+                        .spawn(async move {
+                            let _lease = base_lease;
+                            let CacheStrategy::ExplicitCrossSession(transport) =
+                                backend.cache_strategy()
+                            else {
+                                return Err(Error::InvalidConfiguration(
+                                    "expected incremental fork backend".into(),
+                                ));
+                            };
+                            let closes = transport.closes_ephemeral_forks();
+                            let fork = transport.create_ephemeral_fork(&request, &handle).await?;
+                            let guard = EphemeralForkCloseGuard {
+                                handle: closes.then(|| fork.clone()),
+                                backend,
+                                cleanup,
+                                executor: tokio::runtime::Handle::current(),
+                            };
+                            Ok((fork, guard))
+                        })
+                        .await?
+                        .map(|(fork, guard)| (fork, guard, sync_outcome))
+                }
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(triple) => break triple,
+                Err(error) if !rebuilt && may_rebuild && self.backend.missing_session(&error) => {
+                    existing_base = self.store.backend_conversation(&base_key).await?;
+                    if let Some(r) = &mut existing_base {
+                        r.state = ConversationState::Stale;
+                    }
+                    rebuilt = true;
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        drop(base_lease);
+
+        let active_entries = &context.history[sync_outcome.anchor_idx..];
+        let active_messages = context.messages_for_entries(active_entries);
+        let in_attempt_entries = &context.history[committed_len..];
+        let tail_input = if in_attempt_entries.is_empty() {
+            context.input.text().into_owned()
+        } else {
+            let suffix_messages: Vec<&ModelContent> = in_attempt_entries
+                .iter()
+                .flat_map(|e| e.messages.iter())
+                .collect();
+            format!(
+                "{}\n\n{}",
+                render_fork_base_messages(ContextKind::History, &suffix_messages),
+                context.input.text()
+            )
+        };
+
+        let mut record = BackendConversation {
+            owner_id: self.owner_id.clone(),
+            invocation_id: uuid::Uuid::now_v7().to_string(),
+            key: attempt_key.clone(),
+            backend: self.backend.name().into(),
+            model: self.backend.model().into(),
+            authority: scope.clone(),
+            fingerprint: attempt_fp,
+            backend_identity: self.identity(),
+            handle: Some(fork_handle.clone()),
+            state: ConversationState::InFlight,
+            anchor_entry_id: sync_outcome.anchor_entry_id.clone(),
+            synced_entry_ids: Vec::new(),
+            history_count: 0,
+            history_digest: String::new(),
+            calls: 0,
+            compaction_generation: sync_outcome.compaction_generation,
+            last_input_tokens: None,
+            last_used_at: None,
+        };
+        self.save(record.clone()).await?;
+        let events = Events {
+            scratch_cleanup: None,
+            store: Some(self.store.clone()),
+            record: record.clone(),
+            lease: Some(lease),
+        };
+        let retirement = self.own_retirement(events);
+        fork_guard.disarm();
+        let mut call = transport
+            .generate_ephemeral_fork(request, &fork_handle, &tail_input)
+            .await;
+        if call.is_ok()
+            && let Err(error) = check_backend_configuration(self.backend.as_ref()).await
+        {
+            call = Err(error);
+        }
+        let call = call.and_then(|mut out| {
+            out.handle = Some(fork_handle.clone());
+            out.output.metrics.request_attempts += u32::from(rebuilt || rebuilt_from_missing_attempt);
+            warn_if_compaction_limit_undersized(
+                self.backend.name(),
+                self.backend.model(),
+                &record.authority.lane,
+                context.compaction,
+                sync_outcome.compacted,
+                out.physical_input_tokens,
+            );
+            out.output.metrics.record_strategy(
+                CacheStrategyKind::ExplicitCrossSession,
+                Some(sync_outcome.key.clone()),
+                sync_outcome.compacted,
+                true,
+            );
+            evaluate_response(
+                self.backend.as_ref(),
+                &record.authority.lane,
+                self.policy.context_limit,
+                &mut out,
+                &request.request().input,
+            )?;
+            Ok(out)
+        });
+        match call {
+            Ok(out) => {
+                if scope.attempt_id.is_some() {
+                    record.state = ConversationState::Pending;
+                    record.calls = 1;
+                    record.synced_entry_ids = active_entries.iter().map(|e| e.id.clone()).collect();
+                    let user = ModelContent::user_text(context.input.text());
+                    let fallback;
+                    let response = if let Some(response) = &out.response {
+                        response
+                    } else {
+                        fallback = ModelContent::model_text(
+                            serde_json::to_string(&out.output.value)
+                                .expect("serializable model output"),
+                        );
+                        &fallback
+                    };
+                    let mut expected = active_messages;
+                    expected.push(&user);
+                    expected.push(response);
+                    record.history_count = expected.len();
+                    record.history_digest = configuration_fingerprint(&expected);
+                    if let Some(tokens) = out.physical_input_tokens {
+                        record.last_input_tokens = Some(tokens);
+                    }
+                    record.last_used_at = Some(now_unix_secs());
+                    self.save(record).await?;
+                    session.mark_ephemeral_attempt(attempt_key);
+                    retirement.keep();
+                } else {
+                    // No attempt scope to retire later; close ephemeral fork immediately.
+                    retirement.retire().await?;
+                }
+                Ok(out)
+            }
+            Err(error) => {
+                retirement.retire().await?;
+                Err(error)
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn sync_fork_base(
         &self,
@@ -1577,6 +2083,7 @@ impl Runtime {
         anchor_entry_id: Option<String>,
         compacted: bool,
         compaction: CompactionPolicy,
+        prewarm_kind: PrewarmKind,
         lease: &Arc<impl Send + Sync + 'static>,
     ) -> Result<String> {
         let backend = self.backend.clone();
@@ -1641,7 +2148,7 @@ impl Runtime {
             });
             let result = finish_prewarm_call(
                 recorder.as_deref(),
-                PrewarmKind::EphemeralBase,
+                prewarm_kind,
                 &record,
                 context_policy,
                 result,
@@ -1698,7 +2205,7 @@ impl Runtime {
         result
     }
 
-    async fn execute_codex_linear(
+    async fn execute_explicit_linear(
         &self,
         transport: &dyn IncrementalForkTransport,
         request: &types::Invocation<types::OptionsChecked>,
@@ -1748,6 +2255,15 @@ impl Runtime {
         lease.begin_call().await;
         let existing = self.store.backend_conversation(&key).await?;
         let compatible = existing.as_ref().filter(|r| {
+            // A strict snapshot without a forkable prefix still needs a fresh session.
+            if matches!(
+                context.kind,
+                ContextKind::Snapshot {
+                    isolation: SnapshotIsolation::Strict
+                }
+            ) {
+                return false;
+            }
             let state_ok = match r.state {
                 ConversationState::Clean => {
                     !(context.history.is_empty()
@@ -1856,7 +2372,6 @@ impl Runtime {
                 history_digest: String::new(),
                 calls: 0,
                 compaction_generation: plan.compaction_generation,
-                sealed_prefix_count: None,
                 last_input_tokens: None,
                 last_used_at: None,
             },
@@ -2001,7 +2516,6 @@ impl Runtime {
                 active_entries,
                 synced_entry_count: 0,
                 synced_message_count: 0,
-                sealed_prefix_count: None,
             };
             let tasks = scratch_cleanup.unwrap_or_default();
             let mut events = OneShotEvents(tasks);
@@ -2106,20 +2620,8 @@ impl Runtime {
         let active_messages = context.messages_for_entries(active_entries);
         let error_tokens = self.policy.context_limit.error_tokens();
 
-        let active_prefix_len = if context.kind.is_history() {
-            active_messages.len()
-        } else {
-            active_entries.len()
-        };
         let mut reusable = structurally_compatible.filter(|r| {
             if plan.compacted || plan.anchor_reset {
-                return false;
-            }
-            if !sealed_prefix_compatible(
-                self.backend.uses_sealed_prefix(),
-                r.sealed_prefix_count,
-                active_prefix_len,
-            ) {
                 return false;
             }
             if !entries_start_with(active_entries, &r.synced_entry_ids) {
@@ -2184,7 +2686,6 @@ impl Runtime {
         let mut reused_handle = reusable.is_some();
         let synced_entry_count = reusable.map_or(0, |r| r.synced_entry_ids.len());
         let synced_message_count = reusable.map_or(0, |r| r.history_count);
-        let sealed_prefix_count = reusable.and_then(|r| r.sealed_prefix_count);
         let mut record = match reusable {
             Some(existing) => {
                 let mut r = existing.clone();
@@ -2211,7 +2712,6 @@ impl Runtime {
                 history_digest: String::new(),
                 calls: 0,
                 compaction_generation: plan.compaction_generation,
-                sealed_prefix_count: None,
                 last_input_tokens: None,
                 last_used_at: None,
             },
@@ -2228,7 +2728,6 @@ impl Runtime {
             active_entries,
             synced_entry_count,
             synced_message_count,
-            sealed_prefix_count,
         };
         let mut result = transport
             .generate_session(
@@ -2261,14 +2760,12 @@ impl Runtime {
             record.synced_entry_ids.clear();
             record.history_count = 0;
             record.history_digest.clear();
-            record.sealed_prefix_count = None;
             retirement.events().record = record.clone();
             self.save(record.clone()).await?;
             let fresh_sync = SessionSyncInput {
                 active_entries,
                 synced_entry_count: 0,
                 synced_message_count: 0,
-                sealed_prefix_count: None,
             };
             result = transport
                 .generate_session(request, context, None, fresh_sync, retirement.events())
@@ -2326,7 +2823,6 @@ impl Runtime {
                 record.calls = record.calls.saturating_add(1);
                 record.anchor_entry_id = plan.anchor_entry_id;
                 record.compaction_generation = plan.compaction_generation;
-                record.sealed_prefix_count = out.sealed_prefix_count;
                 if let Some(tokens) = out.physical_input_tokens {
                     record.last_input_tokens = Some(tokens);
                 }
@@ -2463,11 +2959,6 @@ impl Runtime {
         if let Some(r) = structurally_valid
             && !plan.compacted
             && !plan.anchor_reset
-            && sealed_prefix_compatible(
-                self.backend.uses_sealed_prefix(),
-                r.sealed_prefix_count,
-                messages.len(),
-            )
             && entries_start_with(active_entries, &r.synced_entry_ids)
             && messages
                 .get(..r.history_count)
@@ -2527,7 +3018,6 @@ impl Runtime {
             history_digest: String::new(),
             calls: 0,
             compaction_generation: plan.compaction_generation,
-            sealed_prefix_count: None,
             last_input_tokens: None,
             last_used_at: None,
         };
@@ -2543,16 +3033,13 @@ impl Runtime {
             active_entries,
             synced_entry_count: 0,
             synced_message_count: 0,
-            sealed_prefix_count: None,
         };
         let result = transport
             .prewarm_session(request, &prewarm_context, sync, retirement.events())
             .await;
         let mut handle = None;
-        let mut sealed_prefix_count = None;
         let result = result.map(|mut out| {
             handle = out.handle;
-            sealed_prefix_count = out.sealed_prefix_count;
             if handle.is_some() {
                 retirement.events().record.handle.clone_from(&handle);
             }
@@ -2603,7 +3090,6 @@ impl Runtime {
                 record.history_count = messages.len();
                 record.history_digest = configuration_fingerprint(&messages);
                 record.compaction_generation = plan.compaction_generation;
-                record.sealed_prefix_count = sealed_prefix_count;
                 if let Some(tokens) = out.metrics.physical_input_tokens {
                     record.last_input_tokens = Some(tokens);
                 }
@@ -2620,15 +3106,41 @@ impl Runtime {
     }
 }
 
-fn sealed_prefix_compatible(
-    uses_sealed_prefix: bool,
-    sealed_prefix_count: Option<usize>,
-    active_len: usize,
-) -> bool {
-    match (uses_sealed_prefix, sealed_prefix_count) {
-        (true, Some(sealed)) => sealed <= active_len,
-        (true, None) | (false, Some(_)) => false,
-        (false, None) => true,
+pub(crate) struct EphemeralForkCloseGuard {
+    pub(crate) handle: Option<String>,
+    pub(crate) backend: Arc<dyn Backend>,
+    pub(crate) cleanup: TaskTracker,
+    pub(crate) executor: tokio::runtime::Handle,
+}
+
+impl EphemeralForkCloseGuard {
+    fn disarm(&mut self) {
+        self.handle.take();
+    }
+
+    fn start_close(&mut self) -> Option<tokio::task::JoinHandle<()>> {
+        let handle = self.handle.take()?;
+        let backend = self.backend.clone();
+        Some(self.cleanup.spawn_on(
+            async move {
+                if let Err(error) = backend.close(&handle).await {
+                    tracing::warn!(%error, handle, "failed to close ephemeral fork handle");
+                }
+            },
+            &self.executor,
+        ))
+    }
+
+    async fn close_now(&mut self) {
+        if let Some(task) = self.start_close() {
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for EphemeralForkCloseGuard {
+    fn drop(&mut self) {
+        self.start_close();
     }
 }
 
@@ -2996,7 +3508,6 @@ pub fn complete_unmanaged_native(
                         active_entries,
                         synced_entry_count: 0,
                         synced_message_count: 0,
-                        sealed_prefix_count: None,
                     };
                     transport
                         .generate_session(&request, &context, None, sync, &mut events)
@@ -3191,7 +3702,6 @@ mod tests {
             },
             response: Some(ModelContent::model_text(r#"{"ok":true}"#)),
             handle,
-            sealed_prefix_count: None,
         }
     }
 
@@ -3505,7 +4015,10 @@ mod tests {
         {
             let linear = backend.linear_calls.lock().unwrap();
             assert_eq!(linear[0], (None, vec!["t1".into()]));
-            assert_eq!(linear[1], (r1.handle.clone(), vec!["t2".into(), "t3".into()]));
+            assert_eq!(
+                linear[1],
+                (r1.handle.clone(), vec!["t2".into(), "t3".into()])
+            );
             assert_eq!(linear[3], (None, vec!["t4".into(), "t5".into()])); // compacted to retain_turns=2!
         }
 
@@ -3524,10 +4037,34 @@ mod tests {
             .with_isolation(SnapshotIsolation::Strict);
         strict_ctx.fixed = vec![ModelContent::user_text("scene")];
         strict_ctx.history = vec![HistoryEntry::user_text("t1", "turn 1")];
-        let rs1 = rt.execute(sample_request("audit"), &strict_ctx).await.unwrap();
-        let rs2 = rt.execute(sample_request("audit"), &strict_ctx).await.unwrap();
+        let audit = sample_request("audit");
+        let legacy_fingerprint = configuration_fingerprint(&(
+            &audit.instructions,
+            &audit.schema,
+            &strict_ctx.fixed,
+            strict_ctx.compaction,
+            rt.identity(),
+        ));
+        let rs1 = rt
+            .execute(sample_request("audit"), &strict_ctx)
+            .await
+            .unwrap();
+        let rs2 = rt
+            .execute(sample_request("audit"), &strict_ctx)
+            .await
+            .unwrap();
         assert_eq!(rs1.output.metrics.session_reused, Some(true));
         assert_eq!(rs2.output.metrics.session_reused, Some(true));
+        let key = rs1.output.metrics.prefix_cache_key.as_deref().unwrap();
+        let base = store.backend_conversation(key).await.unwrap().unwrap();
+        assert_eq!(
+            base.fingerprint, legacy_fingerprint,
+            "v13 Codex snapshot lookup"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(key).unwrap()[5],
+            legacy_fingerprint
+        );
         // Only 1 base sync, 2 ephemeral forks!
         assert_eq!(backend.base_syncs.lock().unwrap().len(), 1);
         assert_eq!(backend.forks.lock().unwrap().len(), 2);

@@ -78,7 +78,7 @@ impl nekos_inference::PrewarmRecorder for PrewarmTrace {
                 nekos_inference::PrewarmKind::EphemeralBase => {
                     ("ephemeral_base_sync", Some(&base.key))
                 }
-                nekos_inference::PrewarmKind::History => ("history_prewarm", None),
+                nekos_inference::PrewarmKind::History => ("history_prewarm", Some(&base.key)),
             };
             let model_stage = |input, output, usage, metrics| {
                 let mut row = generation_stage(
@@ -518,7 +518,6 @@ mod tests {
             history_digest: String::new(),
             calls: 0,
             compaction_generation: 0,
-            sealed_prefix_count: None,
             last_input_tokens: None,
             last_used_at: None,
         };
@@ -570,7 +569,7 @@ mod tests {
             .await
             .unwrap();
         let stages = storage.stages("warning").await.unwrap();
-        assert_eq!(stages[0].prefix_cache_key, None);
+        assert_eq!(stages[0].prefix_cache_key.as_deref(), Some("base-key"));
         assert_eq!(stages[1].stage, "context_warning");
         assert_eq!(stages[1].usage, Usage::ZERO);
         base.invocation_id = "blocked".into();

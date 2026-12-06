@@ -65,6 +65,7 @@ impl CacheStrategyKind {
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BackendConversation {
     pub owner_id: String,
     pub key: String,
@@ -82,7 +83,6 @@ pub struct BackendConversation {
     pub history_digest: String,
     pub calls: u64,
     pub compaction_generation: u64,
-    pub sealed_prefix_count: Option<usize>,
     pub last_input_tokens: Option<u64>,
     pub last_used_at: Option<i64>,
 }

@@ -75,7 +75,6 @@ impl SingleSessionTransport for Fake {
             };
             let _ = r;
             Ok(BackendResponse {
-                sealed_prefix_count: None,
                 physical_input_tokens: (c.input.text() != "usage-omitted").then_some(self.tokens),
                 response: Some(response),
                 handle: Some(handle),
@@ -818,6 +817,9 @@ async fn cancelling_attempt_finish_keeps_cleanup_armed() {
 
 #[derive(Default)]
 struct ForkBackend {
+    persistent: bool,
+    close_started: tokio::sync::Notify,
+    release_close: tokio::sync::Notify,
     reject_first_base: AtomicBool,
     fork_uncertain: AtomicBool,
     invalid: AtomicBool,
@@ -840,6 +842,9 @@ struct ForkBackend {
     sync_tokens: std::sync::atomic::AtomicU64,
 }
 impl IncrementalForkTransport for ForkBackend {
+    fn closes_ephemeral_forks(&self) -> bool {
+        self.persistent
+    }
     fn sync_base_thread<'a>(
         &'a self,
         request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
@@ -925,7 +930,6 @@ impl IncrementalForkTransport for ForkBackend {
                 .unwrap()
                 .push((base_handle.to_owned(), tail_input.to_owned()));
             Ok(BackendResponse {
-                sealed_prefix_count: None,
                 physical_input_tokens: None,
                 output: ModelOutput {
                     value: json!({"answer": "ok", "messages": []}),
@@ -980,6 +984,10 @@ impl Backend for ForkBackend {
     }
     fn close<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async move {
+            if self.persistent {
+                self.close_started.notify_one();
+                self.release_close.notified().await;
+            }
             self.closed.lock().unwrap().push(handle.to_owned());
             self.archived.notify_one();
             Ok(())
@@ -1226,7 +1234,6 @@ async fn prewarm_prefix_advances_shared_base_thread_for_zero_sync_forks() {
                     .unwrap()
                     .push((base_handle.to_owned(), tail_input.to_owned()));
                 Ok(BackendResponse {
-                sealed_prefix_count: None,
                     physical_input_tokens: None,
                     output: ModelOutput {
                         value: json!({"answer": "ok", "messages": []}),
@@ -1371,7 +1378,6 @@ impl SingleSessionTransport for HistoryPrewarmBackend {
                 self.release_ack.notified().await;
             }
             Ok(BackendResponse {
-                sealed_prefix_count: None,
                 physical_input_tokens: Some(150_000),
                 output: ModelOutput {
                     value: json!({"narrative": "[已同步]"}),
@@ -1404,7 +1410,6 @@ impl SingleSessionTransport for HistoryPrewarmBackend {
                 .unwrap()
                 .push((handle.map(str::to_owned), context.input.text().into_owned()));
             Ok(BackendResponse {
-                sealed_prefix_count: None,
                 physical_input_tokens: Some(155_000),
                 output: ModelOutput {
                     value: json!({"narrative": "draft body"}),
@@ -1645,6 +1650,28 @@ fn fork_context(session: &str) -> LogicalContext {
         context(session, "audit", "attempt").with_prefix_scope(PrefixScope::Shared("full".into()));
     c.fixed = vec![ModelContent::user_text("prefix")];
     c
+}
+
+#[tokio::test]
+async fn dropping_snapshot_during_fork_close_finishes_cleanup_once() {
+    let backend = Arc::new(ForkBackend {
+        persistent: true,
+        ..Default::default()
+    });
+    let store = Storage::open_in_memory().await.unwrap();
+    let runtime = Runtime::new(backend.clone(), store);
+    let lanes = runtime.open_session("fork-close").unwrap();
+    let runtime = runtime.with_session(&lanes);
+    let ctx = fork_context("fork-close");
+    let mut call = Box::pin(runtime.execute(request(), &ctx));
+    tokio::select! {
+        result = &mut call => panic!("unexpected completion: {result:?}"),
+        () = backend.close_started.notified() => {}
+    }
+    drop(call);
+    backend.release_close.notify_one();
+    runtime.wait_for_cleanup().await.unwrap();
+    assert_eq!(backend.closed.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -1922,7 +1949,6 @@ impl SingleSessionTransport for ContextLimitBackend {
             let tokens = self.next_physical_tokens.load(Ordering::SeqCst);
             let value = json!({"answer": "ok", "messages": []});
             Ok(BackendResponse {
-                sealed_prefix_count: None,
                 physical_input_tokens: Some(tokens),
                 response: Some(ModelContent {
                     role: "model".into(),
@@ -2158,7 +2184,6 @@ impl IncrementalForkTransport for ContextForkBackend {
         Box::pin(async move {
             let tokens = self.fork_tokens.load(Ordering::SeqCst);
             Ok(BackendResponse {
-                sealed_prefix_count: None,
                 physical_input_tokens: Some(tokens),
                 output: ModelOutput {
                     value: json!({"answer": "ok", "messages": []}),
@@ -2454,7 +2479,6 @@ async fn runtime_session_reuse_anchors_wire_input_while_persisting_full_authorit
                 let thread = handle.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
                 events.initialized(&thread).await?;
                 Ok(BackendResponse {
-                sealed_prefix_count: None,
                     physical_input_tokens: Some(100),
                     response: None,
                     handle: Some(thread),
@@ -2606,7 +2630,6 @@ async fn snapshot_fixed_change_creates_new_session_and_omits_fixed_from_wire_inp
                     .push((session_reused, thread.clone(), wire));
                 events.initialized(&thread).await?;
                 Ok(BackendResponse {
-                sealed_prefix_count: None,
                     physical_input_tokens: Some(100),
                     response: None,
                     handle: Some(thread),

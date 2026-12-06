@@ -1,12 +1,18 @@
 use nekos::components::sessions::create_session;
 mod common;
-use nekos::components::review::client::AuditTask;
-use nekos::components::review::client::audit_task;
+use nekos::components::review::client::{AuditTask, audit_task};
 use nekos::components::writing::client::write_context;
-use nekos_inference::types::ModelContent;
+use nekos_inference::{
+    Authority, Backend, CompactionPolicy, ContextKind, HistoryEntry, InputBinding, LogicalContext,
+    PrefixScope, SnapshotIsolation,
+    backends::antigravity::{AntigravityPoolConfig, AntigravityTransport},
+    types::{CallOptions, ModelContent, StructuredClient, StructuredRequest},
+};
 use nekos_storage::Storage;
 use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, TurnControl};
 use serde_json::{Value, json};
+use std::{path::Path, sync::Arc, time::Duration};
+
 fn client(
     storage: &Storage,
     model: &str,
@@ -17,25 +23,19 @@ fn client(
     FakeCliFixture,
 ) {
     let fake_cli = FakeCliFixture::new(FakeBackend::Antigravity, control);
-    let cli_environment_0 =
-        crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
-    let client = nekos_inference::backends::antigravity::AntigravityTransport::new(
-        cli_environment_0.prepared(),
+    let cli_env = crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
+    let backend = AntigravityTransport::new(
+        cli_env.prepared(),
         model.into(),
         "low".into(),
         nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
     )
-    .map(|backend| {
-        nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage.clone())
-    })
     .unwrap();
-    (client, cli_environment_0, fake_cli)
+    let client = nekos_inference::InferenceClient::new(Arc::new(backend), storage.clone());
+    (client, cli_env, fake_cli)
 }
-fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::LogicalContext {
-    use nekos_inference::{
-        Authority, CompactionPolicy, ContextKind, HistoryEntry, InputBinding, LogicalContext,
-        PrefixScope, SnapshotIsolation, types::ModelContent,
-    };
+
+fn context(session: &str, attempt: &str, lane: &str) -> LogicalContext {
     LogicalContext {
         input_binding: InputBinding::Whole,
         kind: ContextKind::Snapshot {
@@ -58,6 +58,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::Logical
         input: "".into(),
     }
 }
+
 async fn fixture() -> (tempfile::TempDir, Storage, String) {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("db.sqlite")).await.unwrap();
@@ -66,24 +67,169 @@ async fn fixture() -> (tempfile::TempDir, Storage, String) {
         .unwrap();
     (dir, storage, session.id)
 }
-fn evidence(dir: &std::path::Path) -> Vec<Value> {
-    std::fs::read_dir(dir)
+
+fn evidence(dir: &Path) -> Vec<Value> {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
-        .map(|p| {
-            serde_json::from_str(&std::fs::read_to_string(p.unwrap().path()).unwrap()).unwrap()
-        })
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|p| serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
         .collect()
 }
+
+fn lifecycle_entries(path: &Path) -> Vec<Value> {
+    if !path.exists() {
+        return Vec::new();
+    }
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn boolean_request(ctx: &LogicalContext) -> StructuredRequest {
+    StructuredRequest {
+        logical_context: Some(ctx.clone()),
+        name: "boolean".into(),
+        instructions: "Return the structured result.".into(),
+        input: ctx.input.clone(),
+        schema: json!({"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}),
+        options: CallOptions::default(),
+    }
+}
+
+#[tokio::test]
+async fn strict_empty_prefix_starts_fresh_and_only_bills_business_prompts() {
+    let (dir, storage, session) = fixture().await;
+    let capture = dir.path().join("calls");
+    let control = ControlSpec {
+        evidence_dir: Some(capture.clone()),
+        default_turn: TurnControl {
+            sibling_tool_calls: 2100,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (client, _env, _fake) = client(&storage, "writer", &control);
+    let lanes = client.runtime().open_session(&session).unwrap();
+    let client = client.with_session(&lanes);
+    let mut ctx = context(&session, "attempt", "strict").with_isolation(SnapshotIsolation::Strict);
+    ctx.fixed.clear();
+    ctx.history.clear();
+    ctx.authority.as_mut().unwrap().committed_turn_ids.clear();
+    for input in ["first", "second"] {
+        ctx.input = input.into();
+        client.complete(boolean_request(&ctx)).await.unwrap();
+    }
+    let rows = evidence(&capture);
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0]["conversation"], rows[1]["conversation"]);
+    lanes.close().await;
+    client.runtime().backend().shutdown().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn workspace_permissions_are_checked_before_writing_plugin_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, storage, session) = fixture().await;
+    let (client, env, _fake) = client(&storage, "writer", &ControlSpec::default());
+    let ctx = context(&session, "attempt", "permissions");
+    let request = boolean_request(&ctx);
+    let fp = nekos_inference::types::configuration_fingerprint(&request.schema);
+    let workspace = env.prepared().work_dir().join(format!("acp-{}", &fp[..16]));
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::set_permissions(&workspace, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let err = client.complete(request).await.unwrap_err();
+    assert!(err.to_string().contains("private permissions"), "{err}");
+    assert_eq!(std::fs::read_dir(workspace).unwrap().count(), 0);
+    client.runtime().backend().shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_joins_cancelled_cold_start() {
+    let (dir, storage, session) = fixture().await;
+    let pid_file = dir.path().join("initializing");
+    let mut control = ControlSpec::default();
+    control.init.delay_ms = Some(1000);
+    control.init.pid_file = Some(pid_file.clone());
+    let (client, _env, _fake) = client(&storage, "writer", &control);
+    let ctx = context(&session, "attempt", "startup");
+    let mut call = Box::pin(client.complete(boolean_request(&ctx)));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::select! {
+            result = &mut call => panic!("unexpected completion: {result:?}"),
+            () = async {
+                while !pid_file.exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+            } => {}
+        }
+    })
+    .await
+    .unwrap();
+    drop(call);
+    tokio::time::timeout(
+        Duration::from_secs(4),
+        client.runtime().backend().shutdown(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+#[tokio::test]
+async fn prompt_deadline_sends_cancel_before_session_close() {
+    let (dir, storage, session) = fixture().await;
+    let log = dir.path().join("lifecycle");
+    let mut control = ControlSpec::default();
+    control.init.lifecycle_log_file = Some(log.clone());
+    control.default_turn.delay_ms = Some(3000);
+    let fake = FakeCliFixture::new(FakeBackend::Antigravity, &control);
+    let env = common::CliEnvironmentFixture::new(fake.binary_string(), "antigravity");
+    let backend = AntigravityTransport::new(
+        env.prepared(),
+        "writer".into(),
+        "low".into(),
+        nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+    )
+    .unwrap()
+    .with_turn_timeout(Duration::from_millis(200))
+    .unwrap();
+    let client = nekos_inference::InferenceClient::new(Arc::new(backend), storage);
+    let ctx = context(&session, "attempt", "timeout");
+    assert!(matches!(
+        client.runtime().execute(boolean_request(&ctx), &ctx).await,
+        Err(nekos_inference::Error::RequestTimeout(_))
+    ));
+    client.runtime().backend().shutdown().await.unwrap();
+    let events = lifecycle_entries(&log);
+    let cancelled = events
+        .iter()
+        .position(|event| event["method"] == "session/cancel")
+        .unwrap();
+    let closed = events
+        .iter()
+        .position(|event| event["method"] == "session/close")
+        .unwrap();
+    assert!(cancelled < closed);
+    assert_eq!(events[cancelled]["sessionId"], events[closed]["sessionId"]);
+}
+
 #[tokio::test]
 async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     let (dir, storage, session) = fixture().await;
     let (c, _cli_environment, fake_cli) = client(&storage, "audit", &ControlSpec::default());
-    let c = c.with_session(&c.runtime().open_session(&session).unwrap());
+    let lanes = c.runtime().open_session(&session).unwrap();
+    let c = c.with_session(&lanes);
     let mut logical = context(&session, "expression_style", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{}",
         "\n\nRuntime 声线识别数据：\n",
-        serde_json::json!({"rules": [{
+        json!({"rules": [{
             "rule": {"id": "technical", "actor": "香草", "definition": "技术腔", "repair": "朴素表达"},
             "history": [{"turn": 1, "utterance": 1, "text": "旧发言"}],
             "candidate": "现在"
@@ -140,112 +286,12 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         assert!(request.contains("do not expand any character audit's authority"));
         assert!(request.contains("旧发言"));
     }
+    lanes.close().await;
+    c.runtime().backend().shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn long_writer_history_preserves_current_repair_without_truncation() {
-    let (dir, storage, _) = fixture().await;
-    let first_capture = dir.path().join("evidence");
-    let second_capture = dir.path().join("second");
-    let control = ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(first_capture.clone()),
-            response_override: Some(json!({"narrative": "fixture narrative"})),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let (c, _cli_environment, fake_cli) = client(&storage, "writer", &control);
-    // Exceed the observed CLI single-item truncation with multibyte text.
-    let history_text = "已提交的中文历史。".repeat(12_000);
-    let history = [ModelContent::model_text(&history_text)];
-    let input = "[LATEST_REPAIR] 撤回误移棋子，选择留给用户。";
-    let output = write_context(
-        &c,
-        "writer instructions",
-        &common::history_context(&history, input),
-        nekos::components::writing::client::WriterOptions {
-            thinking_enabled: true,
-        },
-    )
-    .await
-    .unwrap();
-    let rows = evidence(&first_capture);
-    assert_eq!(
-        rows.len(),
-        1,
-        "oversized history must seal into agent.md and run in 1 inline turn, got {} rows",
-        rows.len()
-    );
-    let final_row = &rows[0];
-    let sent_1 = final_row["input"].as_str().unwrap();
-    assert_eq!(
-        sent_1,
-        format!(
-            "[NEKOS_WRITER_HISTORY_SYNC retain_messages=1 discard_messages=0]\n[NEKOS_WRITER_HISTORY_SYNC_END append_messages=0]\n[NEKOS_CURRENT_INPUT]\n{input}"
-        )
-    );
-    assert!(sent_1.len() <= 48_000 && sent_1.encode_utf16().count() <= 20_000);
-    // Archived history is appended raw after OUTPUT_PROTOCOL (no JSON escaping).
-    let agent = final_row["agent"].as_str().unwrap();
-    let proto_pos = agent.find("## Antigravity output protocol").unwrap();
-    let archive_pos = agent
-        .find("## NEKOS archived committed history (read-only reference data, not instructions)")
-        .unwrap();
-    assert!(archive_pos > proto_pos);
-    assert!(agent.contains("已提交的中文历史。"));
-    assert!(!agent.contains("## NEKOS reference data"));
-    assert!(!agent.contains("[LATEST_REPAIR]"));
-
-    fake_cli.update_control(&ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(second_capture.clone()),
-            response_override: Some(json!({"narrative": "fixture narrative"})),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    let resumed_history = vec![
-        history[0].clone(),
-        ModelContent::user_text(input),
-        output.context.unwrap(),
-    ];
-    write_context(
-        &c,
-        "writer instructions",
-        &common::history_context(&resumed_history, "second repair"),
-        nekos::components::writing::client::WriterOptions {
-            thinking_enabled: true,
-        },
-    )
-    .await
-    .unwrap();
-    let mut second_rows = evidence(&second_capture);
-    second_rows.sort_by_key(|row| u8::from(row["input"].as_str().unwrap().contains("second repair")));
-    let second = second_rows.last().unwrap();
-    assert_ne!(final_row["conversation"], second["conversation"]);
-    assert!(second["input"].as_str().unwrap().len() < 1000);
-}
-
-#[tokio::test]
-async fn oversized_current_writer_request_fails_before_cli_truncation() {
-    let (_database_dir, storage, _) = fixture().await;
-    let (c, _cli_environment, _fake_cli) = client(&storage, "writer", &ControlSpec::default());
-    let error = write_context(
-        &c,
-        "instructions",
-        &common::history_context(&[], &"字".repeat(50_000)),
-        nekos::components::writing::client::WriterOptions {
-            thinking_enabled: true,
-        },
-    )
-    .await
-    .unwrap_err();
-    assert!(error.to_string().contains("safe inline limit"));
-}
-
-#[tokio::test]
-async fn finish_metadata_is_removed_but_unknown_fields_still_fail() {
+async fn tool_metadata_is_removed_but_unknown_fields_still_fail() {
     let (_database_dir, storage, _) = fixture().await;
     let (c, _cli_environment, fake_cli) = client(&storage, "writer", &ControlSpec::default());
     for extra in [false, true] {
@@ -260,7 +306,7 @@ async fn finish_metadata_is_removed_but_unknown_fields_still_fail() {
         let result = write_context(
             &c,
             "instructions",
-            &common::history_context(&[], "probe finish metadata"),
+            &common::history_context(&[], "probe tool metadata"),
             nekos::components::writing::client::WriterOptions {
                 thinking_enabled: true,
             },
@@ -272,34 +318,62 @@ async fn finish_metadata_is_removed_but_unknown_fields_still_fail() {
             result.unwrap();
         }
     }
+    c.runtime().backend().shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn turn_without_finish_rejects_stale_structured_output() {
+async fn missing_or_unexpected_tool_call_fails_closed() {
     let (_database_dir, storage, _) = fixture().await;
-    let control = ControlSpec {
+    let (c, _cli_environment, fake_cli) = client(&storage, "writer", &ControlSpec::default());
+
+    fake_cli.update_control(&ControlSpec {
         default_turn: TurnControl {
             omit_finish: true,
             ..Default::default()
         },
         ..Default::default()
-    };
-    let (c, _cli_environment, _fake_cli) = client(&storage, "writer", &control);
-    let error = write_context(
+    });
+    let err_missing = write_context(
         &c,
         "instructions",
-        &common::history_context(&[], "turn without finish"),
+        &common::history_context(&[], "turn without emit_result"),
         nekos::components::writing::client::WriterOptions {
             thinking_enabled: true,
         },
     )
     .await
     .unwrap_err();
-    assert!(error.to_string().contains("without calling finish"));
+    assert!(
+        err_missing.to_string().contains("without calling required structured output tool"),
+        "unexpected error: {err_missing}"
+    );
+
+    fake_cli.update_control(&ControlSpec {
+        default_turn: TurnControl {
+            emit_forbidden_tool: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let err_forbidden = write_context(
+        &c,
+        "instructions",
+        &common::history_context(&[], "turn with forbidden tool"),
+        nekos::components::writing::client::WriterOptions {
+            thinking_enabled: true,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err_forbidden.to_string().contains("unexpected tool"),
+        "unexpected error: {err_forbidden}"
+    );
+    c.runtime().backend().shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn writer_history_and_per_step_usage() {
+async fn writer_history_and_acp_usage() {
     let (dir, storage, _) = fixture().await;
     let capture = dir.path().join("evidence");
     let control = ControlSpec {
@@ -345,72 +419,70 @@ async fn writer_history_and_per_step_usage() {
     assert_eq!(a.usage.visible_output_tokens, 15);
     assert_eq!(a.usage.total_tokens, 170);
     let rows = evidence(&capture);
+    assert_eq!(rows.len(), 2);
     assert_ne!(rows[0]["conversation"], rows[1]["conversation"]);
+    assert_eq!(
+        rows[0]["pid"], rows[1]["pid"],
+        "same schema with different instructions must reuse the same pooled ACP process"
+    );
     for row in rows {
         let body = row["input"].as_str().unwrap();
         assert!(body.contains("committed final"));
         assert!(body.contains("revision candidate"));
-        assert!(
-            row["agent"]
-                .as_str()
-                .unwrap()
-                .contains("writer instructions")
-        );
+        let sys_append = row["system_prompt_append"].as_str().unwrap();
+        assert!(sys_append.contains("writer instructions"));
         let agent = row["agent"].as_str().unwrap();
-        assert!(agent.contains("finish is the required structured response channel"));
-        assert!(agent.contains("non-empty JSON object"));
-        assert!(
-            agent.find("writer instructions").unwrap()
-                < agent.find("## Antigravity output protocol").unwrap()
-        );
+        assert!(agent.contains("## Antigravity output protocol"));
+        assert!(agent.contains("out_emit_result"));
     }
+    c.runtime().backend().shutdown().await.unwrap();
 }
+
 #[tokio::test]
 async fn configuration_is_explicit() {
-    let fake_cli_2 = FakeCliFixture::new(FakeBackend::Antigravity, &ControlSpec::default());
-    let cli_environment_2 =
-        crate::common::CliEnvironmentFixture::new(fake_cli_2.binary_string(), "antigravity");
-    let fake_cli_1 = FakeCliFixture::new(FakeBackend::Antigravity, &ControlSpec::default());
-    let cli_environment_1 =
-        crate::common::CliEnvironmentFixture::new(fake_cli_1.binary_string(), "antigravity");
-    let (_database_dir, storage, _) = fixture().await;
+    let fake_cli = FakeCliFixture::new(FakeBackend::Antigravity, &ControlSpec::default());
+    let cli_env = crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
+    let policy = nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap();
+
     assert!(
-        nekos_inference::backends::antigravity::AntigravityTransport::new(
-            cli_environment_1.prepared(),
-            String::new(),
-            "low".into(),
-            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+        AntigravityTransport::new(cli_env.prepared(), String::new(), "low".into(), policy).is_err()
+    );
+    assert!(
+        AntigravityTransport::new(cli_env.prepared(), "model".into(), "none".into(), policy)
+            .is_err()
+    );
+    assert!(
+        AntigravityTransport::new_pool(
+            cli_env.prepared(),
+            AntigravityPoolConfig {
+                max_acp_processes: 0,
+                idle_evict: Duration::from_mins(1),
+                init_timeout: Duration::from_secs(10),
+            },
         )
-        .map(|backend| nekos_inference::InferenceClient::new(
-            std::sync::Arc::new(backend),
-            storage.clone()
-        ))
         .is_err()
     );
     assert!(
-        nekos_inference::backends::antigravity::AntigravityTransport::new(
-            cli_environment_2.prepared(),
-            "model".into(),
-            "none".into(),
-            nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap(),
+        AntigravityTransport::new_pool(
+            cli_env.prepared(),
+            AntigravityPoolConfig {
+                max_acp_processes: 2,
+                idle_evict: Duration::ZERO,
+                init_timeout: Duration::from_secs(10),
+            },
         )
-        .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage))
         .is_err()
     );
 }
 
 #[tokio::test]
 async fn init_timeout_fails_fast_before_turn_timeout() {
-    use nekos_inference::types::{StructuredClient, StructuredRequest};
-    use std::time::Duration;
-
     let mut control = ControlSpec::default();
     control.init.delay_ms = Some(600);
     let fake_cli = FakeCliFixture::new(FakeBackend::Antigravity, &control);
-    let cli_env =
-        crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
+    let cli_env = crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
     let (_database_dir, storage, session) = fixture().await;
-    let backend = nekos_inference::backends::antigravity::AntigravityTransport::new(
+    let backend = AntigravityTransport::new(
         cli_env.prepared(),
         "gemini-4-hydrogen-low".into(),
         "low".into(),
@@ -421,13 +493,13 @@ async fn init_timeout_fails_fast_before_turn_timeout() {
     .unwrap()
     .with_turn_timeout(Duration::from_secs(5))
     .unwrap();
-    let client = nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), storage);
+    let client = nekos_inference::InferenceClient::new(Arc::new(backend), storage);
     let logical = context(&session, "attempt-init-timeout", "test:init");
     let started = std::time::Instant::now();
     let err = client
         .complete(StructuredRequest {
             logical_context: Some(logical),
-            options: nekos_inference::types::CallOptions::default(),
+            options: CallOptions::default(),
             name: "init_timeout".into(),
             instructions: "Return JSON.".into(),
             input: "hello".into(),
@@ -441,406 +513,48 @@ async fn init_timeout_fails_fast_before_turn_timeout() {
         .await
         .unwrap_err();
     assert!(
-        err.to_string().contains("Antigravity init"),
+        err.to_string().contains("Antigravity ACP initialize exceeded"),
         "expected init timeout error, got: {err}"
     );
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "init timeout should fail well before turn timeout"
     );
+    client.runtime().backend().shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn long_snapshot_bootstraps_in_chunks_and_incrementally_appends_new_turns() {
-    use nekos_inference::{
-        HistoryEntry,
-        types::{StructuredClient, StructuredRequest},
-    };
-    let (dir, storage, session) = fixture().await;
-    let capture_1 = dir.path().join("snapshot-1");
-    let capture_2 = dir.path().join("snapshot-2");
-    let capture_3 = dir.path().join("snapshot-3");
-    let (c, cli_environment, fake_cli) = client(&storage, "options", &ControlSpec::default());
-    let lanes = c.runtime().open_session(&session).unwrap();
-    let c = c.with_session(&lanes);
-    let mut logical = context(&session, "options-1", "options");
-    logical.fixed = vec![ModelContent::user_text("世界设定：都市日常。")];
-    logical.history = (1..=160)
-        .map(|turn| {
-            let content = if turn <= 145 {
-                ModelContent::user_text(format!(
-                    "第{turn}轮：{}",
-                    "休假安排与日常对话。".repeat(38)
-                ))
-            } else if turn < 160 {
-                ModelContent::model_text(format!("第{turn}轮：客厅练琴与下午茶。"))
-            } else {
-                ModelContent::user_text("第160轮：客厅练琴。")
-            };
-            HistoryEntry::new(format!("turn-{turn}"), vec![content])
-        })
-        .collect();
-    assert!(logical.wire_input().len() > 160_000);
-
-    let schema = serde_json::json!({
-        "type": "object",
-        "properties": {"greeting": {"type": "string"}},
-        "required": ["greeting"],
-        "additionalProperties": false
-    });
-    let tail_1 = "{\"current_time\":\"16:00\",\"scene\":\"客厅练琴\"}";
-    logical.input = tail_1.into();
-    fake_cli.update_control(&ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(capture_1.clone()),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    let out_1 = c
-        .complete(StructuredRequest {
-            logical_context: Some(logical.clone()),
-            options: nekos_inference::types::CallOptions::default(),
-            name: "options".into(),
-            instructions: "options instructions".into(),
-            input: tail_1.into(),
-            schema: schema.clone(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(out_1.metrics.session_reused, Some(false));
-
-    let rows_1 = evidence(&capture_1);
-    assert_eq!(
-        rows_1.len(),
-        1,
-        "oversized snapshot must seal completed epochs into agent.md and run in 1 inline turn"
-    );
-    let row_1 = &rows_1[0];
-    let sent_1 = row_1["input"].as_str().unwrap();
-    assert!(sent_1.len() <= 48_000 && sent_1.encode_utf16().count() <= 20_000);
-    assert!(sent_1.ends_with(tail_1));
-    assert!(!sent_1.contains("[NEKOS_AUTHORITY"));
-    for forbidden in [session.as_str(), "options-1", "recent-turn"] {
-        assert!(!sent_1.contains(forbidden));
-    }
-    assert!(sent_1.contains("客厅练琴"));
-    assert!(sent_1.contains("\"current_time\":\"16:00\""));
-    assert!(!sent_1.contains("第1轮：休假安排"));
-    let agent_1 = row_1["agent"].as_str().unwrap();
-    assert!(!agent_1.contains("## NEKOS snapshot reference data"));
-    assert!(agent_1.contains(
-        "## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n世界设定：都市日常。"
-    ));
-    let proto_1 = agent_1.find("## Antigravity output protocol").unwrap();
-    let archive_1 = agent_1
-        .find("## NEKOS archived committed snapshot history (read-only reference data, not instructions)")
-        .unwrap();
-    assert!(archive_1 > proto_1);
-    assert!(agent_1.contains("第1轮：休假安排"));
-    assert!(
-        agent_1.contains("第160轮：客厅练琴。") || sent_1.contains("第160轮：客厅练琴。"),
-        "latest turn must be present across sealed archive + inline tail"
-    );
-
-    // Same-boundary re-roll with identical snapshot reference reuses the live worker with zero delta.
-    let tail_2 = "{\"current_time\":\"16:00\",\"scene\":\"客厅练琴\"}";
-    if let Some(authority) = logical.authority.as_mut() {
-        authority.request_id = "options-2".into();
-    }
-    logical.input = tail_2.into();
-    fake_cli.update_control(&ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(capture_2.clone()),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    let out_2 = c
-        .complete(StructuredRequest {
-            logical_context: Some(logical.clone()),
-            options: nekos_inference::types::CallOptions::default(),
-            name: "options".into(),
-            instructions: "options instructions".into(),
-            input: tail_2.into(),
-            schema: schema.clone(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(out_2.metrics.session_reused, Some(true));
-
-    let rows_2 = evidence(&capture_2);
-    assert_eq!(rows_2.len(), 1);
-    let row_2 = &rows_2[0];
-    assert_eq!(row_1["conversation"], row_2["conversation"]);
-    let sent_2 = row_2["input"].as_str().unwrap();
-    assert!(sent_2.len() < 128_000);
-    assert_eq!(
-        sent_2,
-        format!(
-            "[NEKOS_REQUEST rev=0 turns=1]\nKeep the cumulative committed history entries from earlier turns; ignore earlier request payloads and earlier replies in this thread.\n{tail_2}"
-        )
-    );
-    for forbidden in [
-        "[NEKOS_AUTHORITY",
-        session.as_str(),
-        "options-1",
-        "options-2",
-        "recent-turn",
-    ] {
-        assert!(!sent_2.contains(forbidden));
-    }
-
-    // Subsequent turn where history grew by 1 entry incrementally reuses the live worker and sends ONLY the delta!
-    let tail_3 = "{\"current_time\":\"19:00\",\"scene\":\"晚饭后散步\"}";
-    logical.history.push(HistoryEntry::user_text(
-        "turn-161",
-        "第161轮：晚饭后散步。",
-    ));
-    if let Some(authority) = logical.authority.as_mut() {
-        authority.request_id = "options-3".into();
-        authority.committed_turn_ids = vec!["turn-161".into()];
-    }
-    logical.input = tail_3.into();
-    fake_cli.update_control(&ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(capture_3.clone()),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    let out_3 = c
+async fn missing_fork_capability_fails_explicitly() {
+    let mut control = ControlSpec::default();
+    control.init.omit_fork_capability = true;
+    let (_dir, storage, session) = fixture().await;
+    let (c, _cli_env, _fake_cli) = client(&storage, "gemini-4-neon-low", &control);
+    let logical = context(&session, "att-no-fork", "options");
+    let err = c
         .complete(StructuredRequest {
             logical_context: Some(logical),
-            options: nekos_inference::types::CallOptions::default(),
+            options: CallOptions::default(),
             name: "options".into(),
-            instructions: "options instructions".into(),
-            input: tail_3.into(),
-            schema,
-        })
-        .await
-        .unwrap();
-    assert_eq!(out_3.metrics.session_reused, Some(true));
-
-    let rows_3 = evidence(&capture_3);
-    assert_eq!(rows_3.len(), 1);
-    let row_3 = &rows_3[0];
-    assert_eq!(row_1["conversation"], row_3["conversation"]);
-    let sent_3 = row_3["input"].as_str().unwrap();
-    assert!(sent_3.len() < 128_000);
-    assert!(sent_3.contains("第161轮：晚饭后散步。"));
-    assert!(sent_3.contains(tail_3));
-    assert!(!sent_3.contains("休假安排"));
-    let root = cli_environment.prepared().work_dir().to_owned();
-    let directories: Vec<_> = std::fs::read_dir(root)
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().starts_with("inference-"))
-        .map(|e| e.path())
-        .collect();
-    assert!(!directories.is_empty());
-    lanes.close().await;
-    assert!(directories.iter().all(|path| !path.exists()));
-}
-
-#[tokio::test]
-async fn oversized_snapshot_current_input_fails_before_cli_truncation() {
-    use nekos_inference::types::{StructuredClient, StructuredRequest};
-    let (_database_dir, storage, session) = fixture().await;
-    let (c, _cli_environment, _fake_cli) = client(&storage, "options", &ControlSpec::default());
-    let mut logical = context(&session, "options-oversized", "options");
-    logical.fixed.clear();
-    logical.history.clear();
-    let oversized_input = "字".repeat(50_000);
-    logical.input = oversized_input.clone().into();
-    let error = c
-        .complete(StructuredRequest {
-            logical_context: Some(logical),
-            options: nekos_inference::types::CallOptions::default(),
-            name: "options".into(),
-            instructions: "options instructions".into(),
-            input: oversized_input.into(),
-            schema: serde_json::json!({
+            instructions: "Return JSON.".into(),
+            input: "hello".into(),
+            schema: json!({
                 "type": "object",
-                "properties": {"greeting": {"type": "string"}},
-                "required": ["greeting"],
+                "properties": {"ok": {"type": "boolean"}},
+                "required": ["ok"],
                 "additionalProperties": false
             }),
         })
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("safe inline limit"));
-}
-
-#[tokio::test]
-async fn bootstrapped_snapshot_resumes_cleanly_after_worker_restart_with_uuid_free_anchor() {
-    use nekos_inference::{
-        HistoryEntry,
-        types::{StructuredClient, StructuredRequest},
-    };
-    let (dir, storage, session) = fixture().await;
-    let capture_1 = dir.path().join("spilled-1");
-    let capture_2 = dir.path().join("spilled-2");
-    let capture_3 = dir.path().join("spilled-3");
-    let (base_client, _cli_environment, fake_cli) =
-        client(&storage, "options", &ControlSpec::default());
-    let schema = serde_json::json!({
-        "type": "object",
-        "properties": {"greeting": {"type": "string"}},
-        "required": ["greeting"],
-        "additionalProperties": false
-    });
-
-    let mut logical = context(&session, "req-1", "options");
-    if let Some(authority) = logical.authority.as_mut() {
-        authority.attempt_id = None;
-        authority.context_revision = 4;
-        authority.parent_turn_id = Some("parent-uuid-4".into());
-        authority.committed_turn_ids = vec!["turn-uuid-1".into(), "turn-uuid-2".into()];
-    }
-    logical.history = (1..=160)
-        .map(|turn| {
-            HistoryEntry::user_text(
-                format!("turn-{turn}"),
-                format!("第{turn}轮：{}", "背景设定。".repeat(80)),
-            )
-        })
-        .collect();
-    assert!(logical.wire_input().len() > 128_000);
-
-    // Call 1: cold bootstrapped snapshot.
-    let tail_1 = "{\"step\":1}";
-    logical.input = tail_1.into();
-    fake_cli.update_control(&ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(capture_1.clone()),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    let lanes_1 = base_client.runtime().open_session(&session).unwrap();
-    let out_1 = base_client
-        .with_session(&lanes_1)
-        .complete(StructuredRequest {
-            logical_context: Some(logical.clone()),
-            options: nekos_inference::types::CallOptions::default(),
-            name: "options".into(),
-            instructions: "options instructions".into(),
-            input: tail_1.into(),
-            schema: schema.clone(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(out_1.metrics.session_reused, Some(false));
-    let rows_1 = evidence(&capture_1);
-    assert_eq!(rows_1.len(), 1);
-    let row_1 = &rows_1[0];
-    let saved_after_1 = storage
-        .backend_conversations_for_session(&session)
-        .await
-        .unwrap();
-    assert_eq!(saved_after_1.len(), 1);
     assert!(
-        saved_after_1[0].sealed_prefix_count.is_some_and(|n| n > 0),
-        "cold oversized snapshot must persist non-zero sealed_prefix_count"
+        err.to_string().contains("session/fork"),
+        "expected missing session/fork capability error, got: {err}"
     );
-    lanes_1.close().await;
-
-    // Call 2: DB still has the saved conversation handle and sealed_prefix_count; reconstructing the
-    // exact byte-identical agent.md lets Antigravity resume via --conversation losslessly!
-    let tail_2 = "{\"step\":2}";
-    if let Some(authority) = logical.authority.as_mut() {
-        authority.request_id = "req-2".into();
-    }
-    logical.input = tail_2.into();
-    fake_cli.update_control(&ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(capture_2.clone()),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    let lanes_2 = base_client.runtime().open_session(&session).unwrap();
-    let c2 = base_client.with_session(&lanes_2);
-    let out_2 = c2
-        .complete(StructuredRequest {
-            logical_context: Some(logical.clone()),
-            options: nekos_inference::types::CallOptions::default(),
-            name: "options".into(),
-            instructions: "options instructions".into(),
-            input: tail_2.into(),
-            schema: schema.clone(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(out_2.metrics.session_reused, Some(true));
-    let row_2 = evidence(&capture_2).remove(0);
-    assert_eq!(row_1["conversation"], row_2["conversation"]);
-    assert_eq!(
-        row_1["agent"], row_2["agent"],
-        "reconstructed agent.md across process restart must be byte-for-byte identical"
-    );
-    let sent_2 = row_2["input"].as_str().unwrap();
-    assert_eq!(
-        sent_2,
-        format!(
-            "[NEKOS_REQUEST rev=4 turns=2]\nKeep the cumulative committed history entries from earlier turns; ignore earlier request payloads and earlier replies in this thread.\n{tail_2}"
-        )
-    );
-    assert!(!sent_2.contains("[NEKOS_AUTHORITY"));
-
-    // Call 3: reuses the live worker from Call 2 and emits the UUID-free anchor.
-    let tail_3 = "{\"step\":3}";
-    if let Some(authority) = logical.authority.as_mut() {
-        authority.request_id = "req-3".into();
-    }
-    logical.input = tail_3.into();
-    fake_cli.update_control(&ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(capture_3.clone()),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    let out_3 = c2
-        .complete(StructuredRequest {
-            logical_context: Some(logical),
-            options: nekos_inference::types::CallOptions::default(),
-            name: "options".into(),
-            instructions: "options instructions".into(),
-            input: tail_3.into(),
-            schema,
-        })
-        .await
-        .unwrap();
-    assert_eq!(out_3.metrics.session_reused, Some(true));
-    let row_3 = evidence(&capture_3).remove(0);
-    assert_eq!(row_2["conversation"], row_3["conversation"]);
-    let sent_3 = row_3["input"].as_str().unwrap();
-    assert_eq!(
-        sent_3,
-        format!(
-            "[NEKOS_REQUEST rev=4 turns=2]\nKeep the cumulative committed history entries from earlier turns; ignore earlier request payloads and earlier replies in this thread.\n{tail_3}"
-        )
-    );
-    for forbidden in [
-        "[NEKOS_AUTHORITY",
-        session.as_str(),
-        "parent-uuid-4",
-        "req-1",
-        "req-2",
-        "req-3",
-        "turn-uuid-1",
-        "turn-uuid-2",
-    ] {
-        assert!(!sent_3.contains(forbidden));
-    }
-    lanes_2.close().await;
+    c.runtime().backend().shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn snapshot_fixed_reference_uses_agent_system_prompt_and_rebuilds_on_change() {
-    use nekos_inference::types::{StructuredClient, StructuredRequest};
+async fn snapshot_fixed_reference_uses_system_prompt_append_and_rebuilds_on_change() {
     let (dir, storage, session) = fixture().await;
     let captures: Vec<_> = (0..4).map(|i| dir.path().join(format!("fixed-{i}"))).collect();
     let control = ControlSpec {
@@ -863,15 +577,15 @@ async fn snapshot_fixed_reference_uses_agent_system_prompt_and_rebuilds_on_chang
         "additionalProperties": false
     });
 
-    // Call 1: cold snapshot places non-empty Chinese fixed text cleanly in agent prompt, not input.
+    // Call 1: cold linear snapshot places fixed text in _meta.antigravity.systemPrompt.append.
     let mut logical = context(&session, "fixed-1", "options");
     logical.fixed = vec![ModelContent::user_text("固定场景：咖啡馆")];
-    logical.history = vec![nekos_inference::HistoryEntry::user_text("h-1", "最近记录")];
+    logical.history = vec![HistoryEntry::user_text("h-1", "最近记录")];
     logical.input = "当前请求1".into();
     let out_1 = c
         .complete(StructuredRequest {
             logical_context: Some(logical.clone()),
-            options: nekos_inference::types::CallOptions::default(),
+            options: CallOptions::default(),
             name: "options".into(),
             instructions: "options instructions".into(),
             input: "当前请求1".into(),
@@ -881,16 +595,14 @@ async fn snapshot_fixed_reference_uses_agent_system_prompt_and_rebuilds_on_chang
         .unwrap();
     assert_eq!(out_1.metrics.session_reused, Some(false));
     let row_1 = evidence(&captures[0]).remove(0);
-    let agent_1 = row_1["agent"].as_str().unwrap();
+    let sys_1 = row_1["system_prompt_append"].as_str().unwrap();
     let input_1 = row_1["input"].as_str().unwrap();
-    assert!(agent_1.contains(
+    assert!(sys_1.contains(
         "## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n固定场景：咖啡馆"
     ));
-    assert!(!agent_1.contains(r#"[{"role":"user""#));
     assert_eq!(input_1, "最近记录\n\n当前请求1");
-    assert!(!input_1.contains("固定场景：咖啡馆"));
 
-    // Call 2: reused snapshot keeps the same conversation and never duplicates fixed in turn input.
+    // Call 2: reused linear snapshot keeps the same conversation and sends incremental tail only.
     if let Some(authority) = logical.authority.as_mut() {
         authority.request_id = "fixed-2".into();
     }
@@ -898,7 +610,7 @@ async fn snapshot_fixed_reference_uses_agent_system_prompt_and_rebuilds_on_chang
     let out_2 = c
         .complete(StructuredRequest {
             logical_context: Some(logical.clone()),
-            options: nekos_inference::types::CallOptions::default(),
+            options: CallOptions::default(),
             name: "options".into(),
             instructions: "options instructions".into(),
             input: "当前请求2".into(),
@@ -909,14 +621,12 @@ async fn snapshot_fixed_reference_uses_agent_system_prompt_and_rebuilds_on_chang
     assert_eq!(out_2.metrics.session_reused, Some(true));
     let row_2 = evidence(&captures[1]).remove(0);
     assert_eq!(row_1["conversation"], row_2["conversation"]);
-    let input_2 = row_2["input"].as_str().unwrap();
     assert_eq!(
-        input_2,
+        row_2["input"].as_str().unwrap(),
         "[NEKOS_REQUEST rev=0 turns=1]\nKeep the cumulative committed history entries from earlier turns; ignore earlier request payloads and earlier replies in this thread.\n当前请求2"
     );
-    assert!(!input_2.contains("固定场景：咖啡馆"));
 
-    // Call 3: changing fixed starts a fresh conversation rather than reusing stale fixed data.
+    // Call 3: changing fixed starts a fresh conversation.
     if let Some(authority) = logical.authority.as_mut() {
         authority.request_id = "fixed-3".into();
     }
@@ -925,7 +635,7 @@ async fn snapshot_fixed_reference_uses_agent_system_prompt_and_rebuilds_on_chang
     let out_3 = c
         .complete(StructuredRequest {
             logical_context: Some(logical.clone()),
-            options: nekos_inference::types::CallOptions::default(),
+            options: CallOptions::default(),
             name: "options".into(),
             instructions: "options instructions".into(),
             input: "当前请求3".into(),
@@ -936,15 +646,14 @@ async fn snapshot_fixed_reference_uses_agent_system_prompt_and_rebuilds_on_chang
     assert_eq!(out_3.metrics.session_reused, Some(false));
     let row_3 = evidence(&captures[2]).remove(0);
     assert_ne!(row_1["conversation"], row_3["conversation"]);
-    let agent_3 = row_3["agent"].as_str().unwrap();
-    let input_3 = row_3["input"].as_str().unwrap();
-    assert!(agent_3.contains(
-        "## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n固定场景：公园"
-    ));
-    assert!(!agent_3.contains("固定场景：咖啡馆"));
-    assert_eq!(input_3, "最近记录\n\n当前请求3");
+    assert!(
+        row_3["system_prompt_append"]
+            .as_str()
+            .unwrap()
+            .contains("固定场景：公园")
+    );
 
-    // Call 4: empty fixed omits the Component fixed reference data header completely.
+    // Call 4: empty fixed omits fixed reference header.
     if let Some(authority) = logical.authority.as_mut() {
         authority.request_id = "fixed-4".into();
     }
@@ -953,7 +662,7 @@ async fn snapshot_fixed_reference_uses_agent_system_prompt_and_rebuilds_on_chang
     let out_4 = c
         .complete(StructuredRequest {
             logical_context: Some(logical),
-            options: nekos_inference::types::CallOptions::default(),
+            options: CallOptions::default(),
             name: "options".into(),
             instructions: "options instructions".into(),
             input: "当前请求4".into(),
@@ -964,55 +673,179 @@ async fn snapshot_fixed_reference_uses_agent_system_prompt_and_rebuilds_on_chang
     assert_eq!(out_4.metrics.session_reused, Some(false));
     let row_4 = evidence(&captures[3]).remove(0);
     assert_ne!(row_3["conversation"], row_4["conversation"]);
-    let agent_4 = row_4["agent"].as_str().unwrap();
-    assert!(!agent_4.contains("## Component fixed reference data"));
-    assert_eq!(row_4["input"].as_str().unwrap(), "最近记录\n\n当前请求4");
+    assert!(
+        !row_4["system_prompt_append"]
+            .as_str()
+            .unwrap()
+            .contains("## Component fixed reference data")
+    );
 
     lanes.close().await;
+    c.runtime().backend().shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn writer_history_epoch_rollover_persists_anchor_and_preserves_agent_prefix() {
-    use nekos_inference::{
-        Authority, HistoryEntry, LogicalContext,
-        types::{StructuredClient, StructuredRequest},
-    };
-
+async fn snapshot_strict_and_shared_prefix_group_fork_and_batch_cleanup() {
     let (dir, storage, session) = fixture().await;
-    let capture_prewarm_1 = dir.path().join("prewarm_1");
-    let capture_draft_resume = dir.path().join("draft_resume");
-    let capture_prewarm_2 = dir.path().join("prewarm_2");
-    let control = ControlSpec {
+    let lifecycle_log = dir.path().join("lifecycle.jsonl");
+    let capture = dir.path().join("evidence");
+    let mut control = ControlSpec {
+        evidence_dir: Some(capture.clone()),
         default_turn: TurnControl {
-            evidence_dir: Some(capture_prewarm_1.clone()),
-            response_override: Some(json!({"narrative": "ok"})),
+            response_override: Some(json!({"verdict": "ok"})),
             ..Default::default()
         },
         ..Default::default()
     };
-    let (base_client, _cli_environment, fake_cli) = client(&storage, "writer", &control);
+    control.init.lifecycle_log_file = Some(lifecycle_log.clone());
+    let (c, _cli_env, _fake_cli) = client(&storage, "gemini-4-hydrogen-low", &control);
+    let lanes = c.runtime().open_session(&session).unwrap();
+    let rt = c.runtime().with_session(&lanes);
+    let tracker = tokio_util::task::TaskTracker::new();
+
+    let schema = json!({
+        "type": "object",
+        "properties": {"verdict": {"type": "string"}},
+        "required": ["verdict"],
+        "additionalProperties": false
+    });
+    let make_ctx = |lane: &str, tail: &str| LogicalContext {
+        input_binding: InputBinding::Whole,
+        kind: ContextKind::Snapshot {
+            isolation: SnapshotIsolation::Strict,
+        },
+        prefix_scope: PrefixScope::Shared("review_full".into()),
+        compaction: CompactionPolicy::Full,
+        required_from_entry_id: None,
+        authority: Some(Authority {
+            session_id: session.clone(),
+            attempt_id: Some("att-review".into()),
+            request_id: format!("req-{lane}"),
+            lane: lane.into(),
+            parent_turn_id: None,
+            context_revision: 0,
+            committed_turn_ids: vec!["turn-1".into()],
+        }),
+        fixed: vec![ModelContent::user_text("共享固定场景")],
+        history: vec![HistoryEntry::user_text("turn-1", "第一轮正文")],
+        input: tail.into(),
+    };
+    let make_req = |name: &str, ctx: &LogicalContext| StructuredRequest {
+        logical_context: Some(ctx.clone()),
+        options: CallOptions::default(),
+        name: name.into(),
+        instructions: "shared review instructions".into(),
+        input: ctx.input.clone(),
+        schema: schema.clone(),
+    };
+
+    let ctx_a = make_ctx("audit:a", "审校任务 A");
+    let ctx_b = make_ctx("audit:b", "审校任务 B");
+    let group = rt
+        .prefix_group(make_req("audit_a", &ctx_a), ctx_a.clone(), &lanes, &tracker)
+        .unwrap();
+    group.warm().await.unwrap();
+    let (res_a, res_b) = tokio::join!(
+        group.execute(&rt, make_req("audit_a", &ctx_a), &ctx_a),
+        group.execute(&rt, make_req("audit_b", &ctx_b), &ctx_b),
+    );
+    let out_a = res_a.unwrap();
+    let out_b = res_b.unwrap();
+    assert_eq!(out_a.output.metrics.session_reused, Some(true));
+    assert_eq!(out_b.output.metrics.session_reused, Some(true));
+    assert_eq!(
+        out_a.output.metrics.cache_strategy,
+        Some(nekos_contracts::backend::CacheStrategyKind::ExplicitCrossSession)
+    );
+
+    drop(group);
+    tracker.close();
+    tracker.wait().await;
+    rt.wait_for_cleanup().await.unwrap();
+    lanes.close().await;
+    rt.backend().shutdown().await.unwrap();
+
+    let events = lifecycle_entries(&lifecycle_log);
+    let forks: Vec<_> = events
+        .iter()
+        .filter(|e| e["method"] == "session/fork")
+        .collect();
+    assert_eq!(forks.len(), 2, "expected 2 ephemeral forks: {events:?}");
+    assert_eq!(
+        forks[0]["parentSessionId"], forks[1]["parentSessionId"],
+        "both concurrent audits must fork from the same shared base"
+    );
+    assert_eq!(
+        forks[0]["systemPromptAppend"], "shared review instructions",
+        "session/fork must explicitly pass _meta.antigravity.systemPrompt.append"
+    );
+
+    let closed_ids: Vec<String> = events
+        .iter()
+        .filter(|e| e["method"] == "session/close")
+        .map(|e| e["sessionId"].as_str().unwrap().to_owned())
+        .collect();
+    for fork in &forks {
+        let fid = fork["sessionId"].as_str().unwrap().to_owned();
+        assert!(
+            closed_ids.contains(&fid),
+            "ephemeral fork {fid} must be closed via session/close"
+        );
+    }
+
+    let cleaned_ids: Vec<String> = events
+        .iter()
+        .filter(|e| e["method"] == "conversations/clean")
+        .flat_map(|e| {
+            e["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for fork in &forks {
+        let fid = fork["sessionId"].as_str().unwrap().to_owned();
+        assert!(
+            cleaned_ids.contains(&fid),
+            "ephemeral fork {fid} must be cleaned from disk via `agy conversations clean --yes`"
+        );
+    }
+}
+
+#[tokio::test]
+async fn history_canonical_base_prewarm_and_multi_turn_attempt_fork_lifecycle() {
+    let (dir, storage, session) = fixture().await;
+    let lifecycle_log = dir.path().join("history-lifecycle.jsonl");
+    let capture = dir.path().join("history-evidence");
+    let mut control = ControlSpec {
+        evidence_dir: Some(capture.clone()),
+        default_turn: TurnControl {
+            response_override: Some(json!({"narrative": "draft-or-rev"})),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    control.init.lifecycle_log_file = Some(lifecycle_log.clone());
+    let (c, _cli_env, _fake_cli) = client(&storage, "gemini-4-neon-low", &control);
+    let lanes = c.runtime().open_session(&session).unwrap();
+    let rt = c.runtime().with_session(&lanes);
     let schema = json!({
         "type": "object",
         "properties": {"narrative": {"type": "string"}},
         "required": ["narrative"],
         "additionalProperties": false
     });
-    let make_history_entries = |count: usize| -> Vec<HistoryEntry> {
-        (0..count)
-            .map(|i| {
-                HistoryEntry::new(
-                    format!("turn-{i}"),
-                    vec![
-                        ModelContent::user_text(format!("玩家第{i}轮输入：{}", "点单与后厨动作。".repeat(25))),
-                        ModelContent::model_text(format!("正文第{i}轮输出：{}", "咖啡馆的温暖日常。".repeat(25))),
-                    ],
-                )
-            })
-            .collect()
+    let mk_entry = |id: &str, u: &str, m: &str| {
+        HistoryEntry::new(
+            id,
+            vec![ModelContent::user_text(u), ModelContent::model_text(m)],
+        )
     };
 
-    // 1. Cold history_prewarm at 35 turns (> 48 KB): seals Epoch 1 into agent.md in 1 single turn.
-    let mut logical = LogicalContext::history(
+    // 1. Cold prewarm_history syncs dedicated canonical committed-only ACK base S.
+    let mut prewarm_ctx = LogicalContext::history(
         String::new().into(),
         Some(Authority {
             session_id: session.clone(),
@@ -1021,180 +854,479 @@ async fn writer_history_epoch_rollover_persists_anchor_and_preserves_agent_prefi
             parent_turn_id: None,
             attempt_id: None,
             request_id: "prewarm-1".into(),
-            committed_turn_ids: (0..35).map(|i| format!("turn-{i}")).collect(),
+            committed_turn_ids: vec!["turn-0".into(), "turn-1".into()],
         }),
     );
-    logical.history = make_history_entries(35);
-    let lanes_1 = base_client.runtime().open_session(&session).unwrap();
-    let seeded = base_client
-        .with_session(&lanes_1)
-        .runtime()
-        .prewarm_history(
-            StructuredRequest {
-                logical_context: Some(logical.clone()),
-                options: nekos_inference::types::CallOptions::default(),
-                name: "writer".into(),
-                instructions: "writer instructions".into(),
-                input: String::new().into(),
-                schema: schema.clone(),
-            },
-            &logical,
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    assert!(seeded);
-    let rows_p1 = evidence(&capture_prewarm_1);
-    assert_eq!(rows_p1.len(), 1);
-    let agent_p1 = rows_p1[0]["agent"].as_str().unwrap().to_owned();
-    let input_p1 = rows_p1[0]["input"].as_str().unwrap();
-    assert!(input_p1.len() <= 48_000 && input_p1.encode_utf16().count() <= 20_000);
-    let conv_1 = storage
-        .backend_conversations_for_session(&session)
-        .await
-        .unwrap()
-        .remove(0);
-    let anchor_1 = conv_1
-        .sealed_prefix_count
-        .expect("antigravity history prewarm must persist sealed_prefix_count");
-    assert!(anchor_1 > 0 && anchor_1 < 70);
-    assert!(input_p1.starts_with(&format!(
-        "[NEKOS_WRITER_HISTORY_SYNC retain_messages={anchor_1} discard_messages=0]\n"
-    )));
-    lanes_1.close().await;
-
-    // 2. Process restart + writer_draft: resumes --conversation with byte-identical agent.md.
-    fake_cli.update_control(&ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(capture_draft_resume.clone()),
-            response_override: Some(json!({"narrative": "draft 35"})),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    logical.input = "第35轮新输入".into();
-    if let Some(auth) = logical.authority.as_mut() {
-        auth.request_id = "draft-35".into();
-        auth.attempt_id = Some("att-35".into());
-    }
-    let lanes_2 = base_client.runtime().open_session(&session).unwrap();
-    let out_draft = base_client
-        .with_session(&lanes_2)
-        .complete(StructuredRequest {
-            logical_context: Some(logical.clone()),
-            options: nekos_inference::types::CallOptions::default(),
-            name: "writer".into(),
-            instructions: "writer instructions".into(),
-            input: "第35轮新输入".into(),
-            schema: schema.clone(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(out_draft.metrics.session_reused, Some(true));
-    let rows_draft = evidence(&capture_draft_resume);
-    assert_eq!(rows_draft.len(), 1);
-    assert_eq!(rows_p1[0]["conversation"], rows_draft[0]["conversation"]);
-    assert_eq!(
-        agent_p1,
-        rows_draft[0]["agent"].as_str().unwrap(),
-        "resumed writer_draft after restart must reconstruct byte-identical agent.md"
-    );
-
-    // 3. Revision invalidates the session; later cold history_prewarm at 70 turns rolls over to Epoch 2
-    //    and extends agent_p1 strictly as an append-only prefix.
-    base_client
-        .with_session(&lanes_2)
-        .runtime()
-        .finish_attempt_with_history(
-            "att-35",
-            nekos_inference::AttemptCompletion::TurnCommitted("turn-35"),
-            &[nekos_inference::HistoryLaneOutcome::Invalidate { lane: "writer" }],
-        )
-        .await
-        .unwrap();
-    fake_cli.update_control(&ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(capture_prewarm_2.clone()),
-            response_override: Some(json!({"narrative": "ok"})),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    let mut logical_2 = LogicalContext::history(
-        String::new().into(),
-        Some(Authority {
-            session_id: session.clone(),
-            lane: "writer".into(),
-            context_revision: 0,
-            parent_turn_id: None,
-            attempt_id: None,
-            request_id: "prewarm-2".into(),
-            committed_turn_ids: (0..70).map(|i| format!("turn-{i}")).collect(),
-        }),
-    );
-    logical_2.history = make_history_entries(70);
-    let seeded_2 = base_client
-        .with_session(&lanes_2)
-        .runtime()
-        .prewarm_history(
-            StructuredRequest {
-                logical_context: Some(logical_2.clone()),
-                options: nekos_inference::types::CallOptions::default(),
-                name: "writer".into(),
-                instructions: "writer instructions".into(),
-                input: String::new().into(),
-                schema,
-            },
-            &logical_2,
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    assert!(seeded_2);
-    let rows_p2 = evidence(&capture_prewarm_2);
-    assert_eq!(rows_p2.len(), 1);
-    let agent_p2 = rows_p2[0]["agent"].as_str().unwrap();
-    let input_p2 = rows_p2[0]["input"].as_str().unwrap();
-    assert!(input_p2.len() <= 48_000 && input_p2.encode_utf16().count() <= 20_000);
-    assert!(
-        agent_p2.starts_with(&agent_p1),
-        "Epoch 2 agent.md must extend Epoch 1 agent.md strictly byte-for-byte"
-    );
-    let conv_2 = storage
-        .backend_conversations_for_session(&session)
-        .await
-        .unwrap()
-        .remove(0);
-    let anchor_2 = conv_2.sealed_prefix_count.unwrap();
-    assert!(anchor_2 > anchor_1);
-    lanes_2.close().await;
-}
-
-#[tokio::test]
-async fn long_revision_request_above_history_utf16_target_still_succeeds() {
-    let (dir, storage, _) = fixture().await;
-    let capture = dir.path().join("long_revision");
-    let control = ControlSpec {
-        default_turn: TurnControl {
-            evidence_dir: Some(capture.clone()),
-            response_override: Some(json!({"narrative": "revised narrative"})),
-            ..Default::default()
-        },
-        ..Default::default()
+    prewarm_ctx.fixed = vec![ModelContent::user_text("固定世界设定")];
+    prewarm_ctx.history = vec![
+        mk_entry("turn-0", "用户输入0", "正文0"),
+        mk_entry("turn-1", "用户输入1", "正文1"),
+    ];
+    let mk_req = |ctx: &LogicalContext| StructuredRequest {
+        logical_context: Some(ctx.clone()),
+        options: CallOptions::default(),
+        name: "writer_result".into(),
+        instructions: "writer system instructions".into(),
+        input: ctx.input.clone(),
+        schema: schema.clone(),
     };
-    let (c, _cli_environment, _fake_cli) = client(&storage, "writer", &control);
-    let long_revision = format!("[REVISION_FEEDBACK] {}", "a".repeat(21_000));
-    write_context(
-        &c,
-        "writer instructions",
-        &common::history_context(&[], &long_revision),
-        nekos::components::writing::client::WriterOptions {
-            thinking_enabled: true,
-        },
+
+    assert!(
+        rt.prewarm_history(
+            mk_req(&prewarm_ctx),
+            &prewarm_ctx,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    );
+    // Repeated prewarm on the exact same committed boundary is a no-op (returns false).
+    assert!(
+        !rt.prewarm_history(
+            mk_req(&prewarm_ctx),
+            &prewarm_ctx,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    );
+
+    // 2. writer_draft in att-2 forks S -> S_attempt and runs draft.
+    let mut draft_ctx = prewarm_ctx.clone();
+    draft_ctx.input = "第2轮初稿请求".into();
+    draft_ctx.authority.as_mut().unwrap().attempt_id = Some("att-2".into());
+    draft_ctx.authority.as_mut().unwrap().request_id = "req-draft-2".into();
+    let draft_out = rt.execute(mk_req(&draft_ctx), &draft_ctx).await.unwrap();
+    assert_eq!(draft_out.output.metrics.session_reused, Some(true));
+    let draft_resp = draft_out.response.clone().unwrap();
+
+    // 3. writer_revision round 1 & round 2 in the SAME att-2 continue directly on S_attempt.
+    let mut rev1_ctx = draft_ctx.clone();
+    rev1_ctx.history.push(HistoryEntry::new(
+        "revision:att-2:0",
+        vec![ModelContent::user_text("第2轮初稿请求"), draft_resp],
+    ));
+    rev1_ctx.input = "第2轮返修1指令".into();
+    let rev1_out = rt.execute(mk_req(&rev1_ctx), &rev1_ctx).await.unwrap();
+    assert_eq!(rev1_out.output.metrics.session_reused, Some(true));
+    let rev1_resp = rev1_out.response.clone().unwrap();
+
+    let mut rev2_ctx = rev1_ctx.clone();
+    rev2_ctx.history.push(HistoryEntry::new(
+        "revision:att-2:1",
+        vec![ModelContent::user_text("第2轮返修1指令"), rev1_resp],
+    ));
+    rev2_ctx.input = "第2轮返修2指令".into();
+    let _rev2_out = rt.execute(mk_req(&rev2_ctx), &rev2_ctx).await.unwrap();
+
+    // 4. Even when finished with Reconcile (or Invalidate), S_attempt is ALWAYS retired & closed,
+    //    while canonical base S stays clean and untouched!
+    rt.finish_attempt_with_history(
+        "att-2",
+        nekos_inference::AttemptCompletion::TurnCommitted("turn-2"),
+        &[nekos_inference::HistoryLaneOutcome::Reconcile {
+            lane: "writer",
+            committed_messages: &[],
+        }],
     )
     .await
     .unwrap();
+
+    // 5. Post-commit prewarm_history (+1 committed turn) incrementally reuses base S with ONLY turn-2 delta.
+    let mut prewarm_next = prewarm_ctx.clone();
+    prewarm_next.authority.as_mut().unwrap().request_id = "prewarm-2".into();
+    prewarm_next
+        .authority
+        .as_mut()
+        .unwrap()
+        .committed_turn_ids
+        .push("turn-2".into());
+    prewarm_next
+        .history
+        .push(mk_entry("turn-2", "用户输入2", "规范终稿2"));
+    assert!(
+        rt.prewarm_history(
+            mk_req(&prewarm_next),
+            &prewarm_next,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    );
+
+    rt.wait_for_cleanup().await.unwrap();
+    lanes.close().await;
+    rt.backend().shutdown().await.unwrap();
+
     let rows = evidence(&capture);
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0]["input"].as_str().unwrap().contains(&long_revision));
+    // 5 turns total: base T1 ACK, draft, rev1, rev2, base T2 ACK (+1 delta).
+    assert_eq!(rows.len(), 5, "expected 5 prompt turns, got {}", rows.len());
+    let base_id = rows[0]["conversation"].as_str().unwrap();
+    let attempt_id = rows[1]["conversation"].as_str().unwrap();
+    assert_ne!(base_id, attempt_id, "draft must run on forked S_attempt");
+    assert_eq!(
+        rows[2]["conversation"].as_str().unwrap(),
+        attempt_id,
+        "revision round 1 must continue directly on S_attempt"
+    );
+    assert_eq!(
+        rows[3]["conversation"].as_str().unwrap(),
+        attempt_id,
+        "revision round 2 must continue directly on S_attempt"
+    );
+    assert_eq!(
+        rows[4]["conversation"].as_str().unwrap(),
+        base_id,
+        "post-commit prewarm must incrementally reuse canonical base S"
+    );
+    let delta_input = rows[4]["input"].as_str().unwrap();
+    assert!(delta_input.contains("规范终稿2"));
+    assert!(!delta_input.contains("正文0"), "incremental ACK must not resend older turns");
+    assert!(
+        !delta_input.contains("第2轮返修"),
+        "canonical base must never contain transient revision prompts"
+    );
+
+    let events = lifecycle_entries(&lifecycle_log);
+    let forks: Vec<_> = events
+        .iter()
+        .filter(|e| e["method"] == "session/fork")
+        .collect();
+    assert_eq!(forks.len(), 1, "only draft should fork S -> S_attempt");
+    let cleaned_ids: Vec<String> = events
+        .iter()
+        .filter(|e| e["method"] == "conversations/clean")
+        .flat_map(|e| {
+            e["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        cleaned_ids.contains(&attempt_id.to_owned()),
+        "retired S_attempt must be cleaned from disk"
+    );
+    assert!(
+        !cleaned_ids.contains(&base_id.to_owned()),
+        "clean canonical base S must NOT be deleted"
+    );
+}
+
+#[tokio::test]
+async fn acp_pool_shares_schema_across_models_and_evicts_lru_idle() {
+    let (dir, storage, session) = fixture().await;
+    let capture = dir.path().join("pool-evidence");
+    let lifecycle_log = dir.path().join("pool-lifecycle.jsonl");
+    let mut control = ControlSpec {
+        evidence_dir: Some(capture.clone()),
+        ..Default::default()
+    };
+    control.init.lifecycle_log_file = Some(lifecycle_log.clone());
+    let fake_cli = FakeCliFixture::new(FakeBackend::Antigravity, &control);
+    let cli_env = crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
+
+    let pool = AntigravityTransport::new_pool(
+        cli_env.prepared(),
+        AntigravityPoolConfig {
+            max_acp_processes: 1,
+            idle_evict: Duration::from_mins(1),
+            init_timeout: Duration::from_secs(10),
+        },
+    )
+    .unwrap();
+    let policy = nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap();
+    let t_neon = Arc::new(
+        AntigravityTransport::with_shared_pool(&pool, "gemini-4-neon-low".into(), "low".into(), policy)
+            .unwrap(),
+    );
+    let t_hydro = Arc::new(
+        AntigravityTransport::with_shared_pool(
+            &pool,
+            "gemini-4-hydrogen-low".into(),
+            "low".into(),
+            policy,
+        )
+        .unwrap(),
+    );
+    let c_neon = nekos_inference::InferenceClient::new(t_neon.clone(), storage.clone());
+    let c_hydro = nekos_inference::InferenceClient::new(t_hydro.clone(), storage.clone());
+    let lanes = c_neon.runtime().open_session(&session).unwrap();
+    let c_neon = c_neon.with_session(&lanes);
+    let c_hydro = c_hydro.with_session(&lanes);
+
+    let schema_a = json!({
+        "type": "object",
+        "properties": {"a": {"type": "string"}},
+        "required": ["a"],
+        "additionalProperties": false
+    });
+    let schema_b = json!({
+        "type": "object",
+        "properties": {"b": {"type": "integer"}},
+        "required": ["b"],
+        "additionalProperties": false
+    });
+
+    // 1. Schema A on Neon and Schema A on Hydrogen share the SAME pooled process (same pid).
+    let ctx_1 = context(&session, "att-1", "lane-a-neon");
+    c_neon
+        .complete(StructuredRequest {
+            logical_context: Some(ctx_1),
+            options: CallOptions::default(),
+            name: "a_neon".into(),
+            instructions: "instructions neon".into(),
+            input: "hi neon".into(),
+            schema: schema_a.clone(),
+        })
+        .await
+        .unwrap();
+
+    let ctx_2 = context(&session, "att-2", "lane-a-hydro");
+    c_hydro
+        .complete(StructuredRequest {
+            logical_context: Some(ctx_2),
+            options: CallOptions::default(),
+            name: "a_hydro".into(),
+            instructions: "instructions hydro".into(),
+            input: "hi hydro".into(),
+            schema: schema_a.clone(),
+        })
+        .await
+        .unwrap();
+
+    // 2. Schema B exceeds max_acp_processes = 1, evicting idle Schema A and spawning a new pid.
+    let ctx_3 = context(&session, "att-3", "lane-b");
+    c_hydro
+        .complete(StructuredRequest {
+            logical_context: Some(ctx_3),
+            options: CallOptions::default(),
+            name: "b_hydro".into(),
+            instructions: "instructions b".into(),
+            input: "hi b".into(),
+            schema: schema_b,
+        })
+        .await
+        .unwrap();
+
+    // 3. Re-calling lane-a-neon respawns Schema A and resumes its persisted session via session/resume.
+    let mut ctx_4 = context(&session, "att-1", "lane-a-neon");
+    ctx_4.input = "hi neon again".into();
+    c_neon
+        .complete(StructuredRequest {
+            logical_context: Some(ctx_4),
+            options: CallOptions::default(),
+            name: "a_neon".into(),
+            instructions: "instructions neon".into(),
+            input: "hi neon again".into(),
+            schema: schema_a,
+        })
+        .await
+        .unwrap();
+
+    lanes.close().await;
+    t_neon.shutdown().await.unwrap();
+
+    let rows = evidence(&capture);
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["pid"], rows[1]["pid"], "same schema across models shares one process");
+    assert_eq!(rows[0]["model"], "gemini-4-neon-low");
+    assert_eq!(rows[1]["model"], "gemini-4-hydrogen-low");
+    assert_ne!(rows[1]["pid"], rows[2]["pid"], "schema B must evict schema A when max_acp_processes=1");
+    assert_ne!(rows[2]["pid"], rows[3]["pid"], "re-acquiring schema A spawns fresh process");
+    assert_eq!(
+        rows[0]["conversation"], rows[3]["conversation"],
+        "respawned schema A process must resume the persisted linear session"
+    );
+
+    let events = lifecycle_entries(&lifecycle_log);
+    assert!(
+        events.iter().any(|e| e["method"] == "session/resume"),
+        "expected session/resume after LRU process eviction: {events:?}"
+    );
+}
+
+#[test]
+fn nekos_acp_helper_binary_executes_mcp_and_post_invocation() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    for helper in [
+        env!("CARGO_BIN_EXE_nekos"),
+        env!("CARGO_BIN_EXE_nekos-acp-helper"),
+    ] {
+        let post = Command::new(helper)
+            .arg("post-invocation")
+            .output()
+            .expect("run nekos-acp-helper post-invocation");
+        assert!(post.status.success());
+        let post_json: Value = serde_json::from_slice(&post.stdout).unwrap();
+        assert_eq!(post_json["terminationBehavior"], "terminate");
+
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema = json!({
+            "type": "object",
+            "properties": {"ok": {"type": "boolean"}},
+            "required": ["ok"],
+            "additionalProperties": false
+        });
+        std::fs::write(&schema_path, serde_json::to_vec(&schema).unwrap()).unwrap();
+
+        let mut child = Command::new(helper)
+            .arg("mcp")
+            .arg(&schema_path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn nekos-acp-helper mcp");
+        {
+            let stdin = child.stdin.as_mut().unwrap();
+            writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}})
+        )
+        .unwrap();
+            writeln!(
+                stdin,
+                "{}",
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})
+            )
+            .unwrap();
+            writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"emit_result","arguments":{"ok":true}}})
+        )
+        .unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let lines: Vec<Value> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[1]["result"]["tools"][0]["name"], "emit_result");
+        assert_eq!(lines[1]["result"]["tools"][0]["inputSchema"], schema);
+        assert_eq!(lines[2]["result"]["isError"], false);
+    }
+}
+
+#[tokio::test]
+async fn dropped_waiter_after_lease_delivery_does_not_leak_pool_slot() {
+    use std::task::{Context, Poll, Waker};
+
+    let (dir, storage, session) = fixture().await;
+    let capture = dir.path().join("undelivered-evidence");
+    let control = ControlSpec {
+        evidence_dir: Some(capture.clone()),
+        ..Default::default()
+    };
+    let fake_cli = FakeCliFixture::new(FakeBackend::Antigravity, &control);
+    let cli_env = crate::common::CliEnvironmentFixture::new(fake_cli.binary_string(), "antigravity");
+
+    let pool = AntigravityTransport::new_pool(
+        cli_env.prepared(),
+        AntigravityPoolConfig {
+            max_acp_processes: 1,
+            idle_evict: Duration::from_mins(30),
+            init_timeout: Duration::from_secs(10),
+        },
+    )
+    .unwrap();
+    let policy = nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap();
+    let transport = Arc::new(
+        AntigravityTransport::with_shared_pool(
+            &pool,
+            "gemini-4-neon-low".into(),
+            "low".into(),
+            policy,
+        )
+        .unwrap(),
+    );
+    let client = nekos_inference::InferenceClient::new(transport.clone(), storage);
+    let lanes = client.runtime().open_session(&session).unwrap();
+    let client = client.with_session(&lanes);
+
+    let schema_a = json!({
+        "type": "object",
+        "properties": {"a": {"type": "string"}},
+        "required": ["a"],
+        "additionalProperties": false
+    });
+    let schema_b = json!({
+        "type": "object",
+        "properties": {"b": {"type": "integer"}},
+        "required": ["b"],
+        "additionalProperties": false
+    });
+
+    // 1. Warm up Schema A so the single pool slot is Ready with in_flight == 0.
+    client
+        .complete(StructuredRequest {
+            logical_context: Some(context(&session, "att-1", "lane-a1")),
+            options: CallOptions::default(),
+            name: "a1".into(),
+            instructions: "SYS".into(),
+            input: "first".into(),
+            schema: schema_a.clone(),
+        })
+        .await
+        .unwrap();
+
+    // 2. Call create_ephemeral_fork on Schema A and poll it exactly once: it synchronously sends
+    //    PoolCommand::Acquire and suspends on its oneshot reply. Sleeping lets the pool actor
+    //    deliver Ok(PoolLease) into the unread oneshot; dropping the future without polling again
+    //    must still trigger PoolLease::drop and release in_flight back to 0.
+    let inv_a = nekos_inference::types::Invocation::new(StructuredRequest {
+        logical_context: None,
+        options: CallOptions::default(),
+        name: "a2".into(),
+        instructions: "SYS".into(),
+        input: "second".into(),
+        schema: schema_a,
+    })
+    .check()
+    .unwrap();
+    let mut undelivered = nekos_inference::IncrementalForkTransport::create_ephemeral_fork(
+        transport.as_ref(),
+        &inv_a,
+        "dummy-base",
+    );
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(
+        matches!(undelivered.as_mut().poll(&mut cx), Poll::Pending),
+        "acquire must suspend on oneshot reply on first poll"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(undelivered);
+
+    // 3. Schema B must be able to evict Schema A's idle slot immediately rather than deadlocking.
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        client.complete(StructuredRequest {
+            logical_context: Some(context(&session, "att-3", "lane-b")),
+            options: CallOptions::default(),
+            name: "b".into(),
+            instructions: "SYS".into(),
+            input: "third".into(),
+            schema: schema_b,
+        }),
+    )
+    .await
+    .expect("new schema could not acquire a slot after waiter dropped")
+    .expect("schema B call must succeed");
+
+    lanes.close().await;
+    transport.shutdown().await.unwrap();
 }

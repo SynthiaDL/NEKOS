@@ -789,7 +789,6 @@ async fn debug_config_and_lanes_return_structured_data() {
         history_digest: String::new(),
         calls: 1,
         compaction_generation: 0,
-        sealed_prefix_count: None,
         last_input_tokens: None,
         last_used_at: None,
         authority: Authority {
@@ -1276,7 +1275,7 @@ fn debug_state_and_config_and_planning_render_details() {
         backend_cache_strategies: vec![
             DebugBackendCacheStrategy {
                 backend: "antigravity".into(),
-                cache_strategy: nekos_contracts::backend::CacheStrategyKind::SingleSessionOnly,
+                cache_strategy: nekos_contracts::backend::CacheStrategyKind::ExplicitCrossSession,
             },
             DebugBackendCacheStrategy {
                 backend: "codex-app-server".into(),
@@ -1476,7 +1475,7 @@ fn debug_state_and_config_and_planning_render_details() {
     let config_str = String::from_utf8(config_out).unwrap();
     for expected in [
         "后端缓存策略:",
-        "  - antigravity: single_session_only",
+        "  - antigravity: explicit_cross_session",
         "  - codex-app-server: explicit_cross_session",
         "模型上下文策略:",
         "backend_w:model_w: 上限 512000 tokens（告警 80.0% / 409600，错误 90.0% / 460800）",
@@ -2132,7 +2131,6 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
         history_digest: "d".into(),
         calls: 2,
         compaction_generation: 1,
-        sealed_prefix_count: None,
         last_input_tokens: Some(360_000),
         last_used_at: Some(time::OffsetDateTime::now_utc().unix_timestamp() - 125),
     };
@@ -2161,7 +2159,6 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
         history_digest: "d2".into(),
         calls: 3,
         compaction_generation: 0,
-        sealed_prefix_count: Some(120),
         last_input_tokens: Some(64_000),
         last_used_at: None,
     };
@@ -2197,14 +2194,9 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
     assert!(lanes_str.contains("compaction_gen=1"), "{lanes_str}");
     assert!(lanes_str.contains("synced_turns=1"), "{lanes_str}");
     assert!(lanes_str.contains("idle=2m"), "{lanes_str}");
-    assert!(lanes_str.contains("sealed_prefix=120"), "{lanes_str}");
     assert!(
-        !lanes_str
-            .lines()
-            .find(|line| line.contains("lane=audit_base"))
-            .unwrap()
-            .contains("sealed_prefix="),
-        "non-antigravity lane must omit sealed_prefix: {lanes_str}"
+        !lanes_str.contains("sealed_prefix="),
+        "lanes view must no longer render removed sealed_prefix field: {lanes_str}"
     );
 
     // 4. :debug attempt renders context occupancy, cache strategy, prefix key, and compaction.

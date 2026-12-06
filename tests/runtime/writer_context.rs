@@ -167,7 +167,6 @@ async fn draft_waits_for_its_registered_history_preparation() {
             response: Some(ModelContent::model_text(value.to_string())),
             output: super::support::output(value),
             handle: Some("prepared-writer".into()),
-            sealed_prefix_count: None,
         }
     }
     impl SingleSessionTransport for Writer {

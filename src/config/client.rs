@@ -109,7 +109,7 @@ pub fn prepare_client(
 #[derive(Default)]
 pub(super) struct PreparedBackends {
     claude_code: Option<nekos_inference::backends::environment::PreparedEnvironment>,
-    antigravity: Option<nekos_inference::backends::environment::PreparedEnvironment>,
+    antigravity_pool: Option<nekos_inference::backends::antigravity::AntigravityPool>,
     codex_rpc: Option<nekos_inference::backends::codex_app_server::CodexRpc>,
     transports: std::collections::HashMap<(BackendSettings, String), Arc<dyn Backend>>,
 }
@@ -162,22 +162,26 @@ impl PreparedBackends {
             }
             BackendSettings::Antigravity(options) => {
                 let backend = backends.antigravity.as_ref().expect("validated backend");
-                let env = match &self.antigravity {
-                    Some(env) => env,
-                    None => self
-                        .antigravity
-                        .insert(backend.environment.prepare(&backend.bin, "antigravity")?),
+                let pool = match &self.antigravity_pool {
+                    Some(pool) => pool,
+                    None => self.antigravity_pool.insert(AntigravityTransport::new_pool(
+                        backend.environment.prepare(&backend.bin, "antigravity")?,
+                        nekos_inference::backends::antigravity::AntigravityPoolConfig {
+                            max_acp_processes: backend.max_acp_processes,
+                            idle_evict: std::time::Duration::from_secs(backend.idle_evict_seconds),
+                            init_timeout: std::time::Duration::from_secs(
+                                backend.init_timeout_seconds,
+                            ),
+                        },
+                    )?),
                 };
                 Arc::new(
-                    AntigravityTransport::new(
-                        env.clone(),
+                    AntigravityTransport::with_shared_pool(
+                        pool,
                         config.model.clone(),
                         options.reasoning_effort.clone(),
                         context_limit,
                     )?
-                    .with_init_timeout(std::time::Duration::from_secs(
-                        backend.init_timeout_seconds,
-                    ))?
                     .with_turn_timeout(std::time::Duration::from_secs(
                         backend.turn_timeout_seconds,
                     ))?,
@@ -332,8 +336,8 @@ impl BackendKind {
     pub fn cache_strategy(self) -> nekos_contracts::backend::CacheStrategyKind {
         use nekos_contracts::backend::CacheStrategyKind;
         match self {
-            Self::CodexAppServer => CacheStrategyKind::ExplicitCrossSession,
-            Self::Antigravity | Self::ClaudeCode => CacheStrategyKind::SingleSessionOnly,
+            Self::CodexAppServer | Self::Antigravity => CacheStrategyKind::ExplicitCrossSession,
+            Self::ClaudeCode => CacheStrategyKind::SingleSessionOnly,
         }
     }
 }
@@ -411,10 +415,10 @@ mod tests {
     fn backend_kind_and_backends_config_expose_unified_cache_strategy() {
         for &kind in BackendKind::VARIANTS {
             let expected = match kind {
-                BackendKind::CodexAppServer => CacheStrategyKind::ExplicitCrossSession,
-                BackendKind::Antigravity | BackendKind::ClaudeCode => {
-                    CacheStrategyKind::SingleSessionOnly
+                BackendKind::CodexAppServer | BackendKind::Antigravity => {
+                    CacheStrategyKind::ExplicitCrossSession
                 }
+                BackendKind::ClaudeCode => CacheStrategyKind::SingleSessionOnly,
             };
             assert_eq!(kind.cache_strategy(), expected);
             assert_eq!(LlmBackendsConfig::cache_strategy(kind), expected);

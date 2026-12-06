@@ -1,8 +1,9 @@
 //! Single-writer prefix synchronization with concurrent fan-out across all cache strategies.
 use super::{
     Authority, BackendResponse, BaseSyncOutcome, CacheStrategy, ContextKind, ConversationLease,
-    Error, LogicalContext, PrefixScope, Result, Runtime, SessionLanes, SnapshotIsolation,
-    StructuredRequest, attach_lane_to_context_error, check_backend_configuration, types,
+    EphemeralForkCloseGuard, Error, LogicalContext, PrefixScope, Result, Runtime, SessionLanes,
+    SnapshotIsolation, StructuredRequest, attach_lane_to_context_error, check_backend_configuration,
+    types,
 };
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
@@ -10,7 +11,13 @@ use tokio::task::JoinSet;
 use tokio_util::task::TaskTracker;
 use types::{Invocation, OptionsChecked};
 
-type ForkReply = oneshot::Sender<Result<(String, BaseSyncOutcome, bool)>>;
+type ForkReply = oneshot::Sender<Result<(String, EphemeralForkCloseGuard, BaseSyncOutcome, bool)>>;
+type ForkTaskResult = (
+    Request,
+    ForkReply,
+    BaseSyncOutcome,
+    Result<(String, EphemeralForkCloseGuard)>,
+);
 type Request = Invocation<OptionsChecked>;
 
 enum ForkCommand {
@@ -97,9 +104,17 @@ impl PrefixGroup {
                     commands
                         .send(ForkCommand::Fork(Box::new(checked.clone()), reply))
                         .map_err(|_| closed())?;
-                    let (child, sync_outcome, rebuilt) = child.await.map_err(|_| closed())??;
-                    rt.generate_fork(&checked, context, &scope.lane, &child, &sync_outcome, rebuilt)
-                        .await
+                    let (child, guard, sync_outcome, rebuilt) = child.await.map_err(|_| closed())??;
+                    rt.generate_fork(
+                        &checked,
+                        context,
+                        &scope.lane,
+                        &child,
+                        guard,
+                        &sync_outcome,
+                        rebuilt,
+                    )
+                    .await
                 };
                 let result = if let Some(limit) = rt.backend.execution_timeout() {
                     tokio::time::timeout(limit, work)
@@ -156,6 +171,7 @@ impl Runtime {
                     key: key.clone(),
                     context: Arc::new(context),
                 };
+                let fork_cleanup = self.cleanup.clone();
                 let mut isolated = self.clone();
                 isolated.cleanup = TaskTracker::new();
                 let sync_tasks = isolated.cleanup.clone();
@@ -172,6 +188,7 @@ impl Runtime {
                     };
                     let service = ForkBaseService {
                         rt: isolated,
+                        fork_cleanup,
                         request,
                         context,
                         key,
@@ -199,6 +216,7 @@ impl Runtime {
 
 struct ForkBaseService {
     rt: Runtime,
+    fork_cleanup: TaskTracker,
     request: Request,
     context: Arc<LogicalContext>,
     key: String,
@@ -317,7 +335,7 @@ impl ForkBaseService {
                     Some(Ok((request, reply, _, Err(error)))) if !closed && !rebuilt && self.rt.backend.missing_session(&error) => retry.push((request, reply)),
                     Some(Ok((_, reply, outcome, result))) => {
                         if result.is_err() { uncertain = true; }
-                        let _ = reply.send(result.map(|id| (id, outcome, rebuilt)));
+                        let _ = reply.send(result.map(|(id, guard)| (id, guard, outcome, rebuilt)));
                     }
                     _ => uncertain = true,
                 },
@@ -371,12 +389,13 @@ impl ForkBaseService {
 
     fn launch(
         &self,
-        active: &mut JoinSet<(Request, ForkReply, BaseSyncOutcome, Result<String>)>,
+        active: &mut JoinSet<ForkTaskResult>,
         base: BaseSyncOutcome,
         request: Request,
         reply: ForkReply,
     ) {
         let backend = self.rt.backend.clone();
+        let cleanup = self.fork_cleanup.clone();
         active.spawn(async move {
             let create = async {
                 let CacheStrategy::ExplicitCrossSession(transport) = backend.cache_strategy()
@@ -385,7 +404,15 @@ impl ForkBaseService {
                         "expected incremental fork backend".into(),
                     ));
                 };
-                transport.create_ephemeral_fork(&request, &base.handle).await
+                let closes = transport.closes_ephemeral_forks();
+                let fork = transport.create_ephemeral_fork(&request, &base.handle).await?;
+                let guard = EphemeralForkCloseGuard {
+                    handle: closes.then(|| fork.clone()),
+                    backend: backend.clone(),
+                    cleanup,
+                    executor: tokio::runtime::Handle::current(),
+                };
+                Ok((fork, guard))
             };
             let result = if let Some(limit) = backend.execution_timeout() {
                 tokio::time::timeout(limit, create)

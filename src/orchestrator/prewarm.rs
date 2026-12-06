@@ -818,9 +818,9 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         Ok(Some(worker))
     }
 
-    /// Speculatively cold-seed the `writer_draft` native history session (`SingleSessionOnly`) for
-    /// the current committed boundary when no compatible warm session exists. No-op when
-    /// unsupported or already warm.
+    /// Speculatively seed/advance the `writer_draft` native history session (`SingleSessionOnly`
+    /// or `ExplicitCrossSession` with `supports_history_fork`) for the current committed boundary
+    /// when not already warm. No-op when unsupported or already synced.
     pub async fn prewarm_writer_draft(
         self: &Arc<Self>,
         session: &mut ForegroundSession,
@@ -829,10 +829,13 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let Some(rt) = self.clients.draft.runtime() else {
             return Ok(None);
         };
-        if !matches!(
-            rt.backend().cache_strategy(),
-            nekos_inference::CacheStrategy::SingleSessionOnly(_)
-        ) {
+        let supports_history_prewarm = match rt.backend().cache_strategy() {
+            nekos_inference::CacheStrategy::SingleSessionOnly(_) => true,
+            nekos_inference::CacheStrategy::ExplicitCrossSession(transport) => {
+                transport.supports_history_fork()
+            }
+        };
+        if !supports_history_prewarm {
             return Ok(None);
         }
         let snapshot = self.foreground_snapshot(session).await?;

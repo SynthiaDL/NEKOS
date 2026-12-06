@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const RUNTIME_CONFIG_VERSION: u32 = 17;
+pub const RUNTIME_CONFIG_VERSION: u32 = 18;
 
 /// Parsed file references; path resolution and validation are explicit operations.
 #[derive(Deserialize)]
