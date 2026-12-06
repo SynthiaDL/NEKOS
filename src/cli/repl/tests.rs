@@ -9,6 +9,13 @@ use nekos_contracts::Usage;
 use std::{collections::HashSet, path::Path, path::PathBuf};
 
 #[test]
+fn startup_banner_without_session_shows_scene_list_command() {
+    let mut out = Vec::new();
+    super::terminal::render_banner(&mut out, None).unwrap();
+    assert!(String::from_utf8(out).unwrap().contains(":scene list"));
+}
+
+#[test]
 fn command_parser_parses_core_repl_commands() {
     for (input, expected) in [
         (":quit", Command::Quit),

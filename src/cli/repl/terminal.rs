@@ -321,7 +321,7 @@ pub(super) fn render_banner(out: &mut impl Write, echo: Option<&SessionEcho>) ->
     } else {
         writeln!(
             out,
-            "当前未选择会话。使用 :session load 加载会话，或使用 :session new 创建会话。"
+            "当前未选择会话。使用 :scene list 查看可用场景，使用 :session new 创建会话，或使用 :session load 加载已有会话。"
         )?;
         writeln!(
             out,
