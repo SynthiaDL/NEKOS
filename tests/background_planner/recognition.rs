@@ -33,11 +33,11 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
         initial.background.foreground = vec!["巧克力".into()];
         initial.background.actors.insert(
             "枫".into(),
-            nekos::components::planning::background::BackgroundAction {
-                actor: "枫".into(),
-                location: "后台地点标记".into(),
-                action: "后台动作标记".into(),
-            },
+            nekos::components::planning::background::OffscreenActorState::new(
+                "后台地点标记",
+                "后台动作标记",
+                "2026-01-01T00:00:00Z",
+            ),
         );
     });
     let tasks = planner.recognition_tasks().unwrap();

@@ -1,6 +1,6 @@
 use crate::common::{StartupFixture, checked_planning, load_config};
 use nekos::components::planning::PlanningTask;
-use nekos::components::planning::background::BackgroundAction;
+use nekos::components::planning::background::OffscreenActorState;
 use nekos::components::planning::drama::events::{
     ComedyBeatMode, ComedyOpening, Hook, HookCandidate, HookStatus, RunningGag, RunningGagOrigin,
     RunningGagStatus, SelectedComedyBeat, StandaloneComedyKind,
@@ -296,11 +296,11 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
     state.background.foreground = vec!["香草".into()];
     state.background.actors.insert(
         "红豆".into(),
-        BackgroundAction {
-            actor: "红豆".into(),
-            location: "SECRET_OFFSCREEN_ATTIC".into(),
-            action: "SECRET_ACTION".into(),
-        },
+        OffscreenActorState::new(
+            "SECRET_OFFSCREEN_ATTIC",
+            "SECRET_ACTION",
+            "2026-09-03T12:00:00+09:00",
+        ),
     );
     let drama = state.drama.as_mut().expect("drama enabled in runtime.toml");
     drama.directions.push(Direction {

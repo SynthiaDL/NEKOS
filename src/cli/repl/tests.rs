@@ -1586,16 +1586,20 @@ fn debug_state_and_config_and_planning_render_details() {
     let mut planning_state = PlanningState::default();
     planning_state.background.actors.insert(
         "红豆".into(),
-        nekos::components::planning::background::BackgroundAction {
-            actor: "红豆".into(),
-            location: "厨房".into(),
-            action: "做蛋糕".into(),
-        },
+        nekos::components::planning::background::OffscreenActorState::new(
+            "厨房",
+            "做蛋糕",
+            "2026-10-01T12:00:00Z",
+        ),
     );
     render_planning(&mut plan_out, &planning_state, None).unwrap();
     let plan_str = String::from_utf8(plan_out).unwrap();
     assert!(plan_str.contains("红豆@厨房"), "{plan_str}");
     assert!(plan_str.contains("背景人物数: 1"), "{plan_str}");
+    let mut bg_out = Vec::new();
+    render_planning(&mut bg_out, &planning_state, Some(&PlanningAction::Background)).unwrap();
+    let bg_str = String::from_utf8(bg_out).unwrap();
+    assert!(bg_str.contains("红豆@厨房（离屏自 2026-10-01T12:00:00Z"), "{bg_str}");
 }
 
 #[test]

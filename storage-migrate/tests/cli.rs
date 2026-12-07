@@ -145,7 +145,7 @@ fn migration_keeps_consistent_original_backup_and_is_idempotent() {
                 |row| row.get(0)
             )
             .unwrap(),
-        35
+        36
     );
     drop(current);
     apply(&path).unwrap();
@@ -413,10 +413,10 @@ fn version_two_renames_planning_documents_preserving_payloads_and_tombstones() {
                 .exists([])
                 .unwrap()
         );
-        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=35"),[],|r|r.get(0)).unwrap();
+        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=36"),[],|r|r.get(0)).unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&payload).unwrap()["version"],
-            35
+            36
         );
     }
     assert!(db.prepare("SELECT 1 FROM initial_documents WHERE session_id='fork' AND kind='nekos.planning' AND payload_json IS NULL")
@@ -702,7 +702,7 @@ fn current_layout_old_payload_is_audited_then_explicitly_migrated() {
             |r| r.get(0)
         )
         .unwrap(),
-        35
+        36
     );
     assert_eq!(
         db.query_row::<i64, _, _>("SELECT count(*) FROM prepared_results", [], |r| r.get(0))
@@ -825,12 +825,20 @@ fn usage_statistics_are_preserved_and_last_bad_record_rolls_back() {
 #[test]
 fn future_mismatched_null_and_broken_graph_are_rejected() {
     for (version, payload) in [
-        (36, "{}"),
-        (35, "null"),
-        (35, "{\"version\":34,\"background\":{}}"),
+        (37, "{}"),
+        (36, "null"),
+        (36, "{\"version\":35,\"background\":{}}"),
         (
-            35,
-            "{\"version\":35,\"background\":{},\"relationships\":{}}",
+            36,
+            "{\"version\":36,\"background\":{},\"relationships\":{}}",
+        ),
+        (
+            36,
+            "{\"version\":36,\"through_time\":null,\"observed_through_turn_id\":null,\"background\":{\"actors\":{\"b\":{\"actor\":\"b\",\"location\":\"客厅\",\"action\":\"喝茶\"}},\"foreground\":[]},\"drama\":null,\"relationships\":{\"through\":0,\"last_advanced_turn\":0,\"groups\":{},\"choice\":null,\"trace\":null}}",
+        ),
+        (
+            36,
+            "{\"version\":36,\"through_time\":null,\"observed_through_turn_id\":null,\"background\":{\"actors\":{\"b\":{\"location\":\"客厅\",\"action\":\"喝茶\",\"offscreen_since\":\"2026-10-01T08:10:00Z\",\"updated_at\":\"2026-10-01T08:05:00Z\",\"prior_updates\":[]}},\"foreground\":[]},\"drama\":null,\"relationships\":{\"through\":0,\"last_advanced_turn\":0,\"groups\":{},\"choice\":null,\"trace\":null}}",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -1055,7 +1063,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
             |r| r.get(0)
         )
         .unwrap(),
-        35
+        36
     );
     let payload: String = db
         .query_row("SELECT payload_json FROM initial_documents", [], |r| {
@@ -1063,7 +1071,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 35);
+    assert_eq!(value["version"], 36);
     assert_eq!(value["drama"]["creative"]["wishes"], serde_json::json!([]));
     assert_eq!(
         value["drama"]["creative"]["selected_wish"],
@@ -1116,7 +1124,7 @@ fn migrates_planning_v28_to_v29_initializes_hook_backoff() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 35);
+    assert_eq!(value["version"], 36);
     assert_eq!(
         value["drama"]["creative"]["hooks"][0]["payoff_backoff_until_turn"],
         serde_json::Value::Null
@@ -1239,7 +1247,7 @@ fn migrates_planning_v29_to_v30_strips_wish_why_now_and_hook_reason() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 35);
+    assert_eq!(value["version"], 36);
     assert!(value["drama"]["creative"]["hooks"][0].get("reason").is_none());
     assert!(value["drama"]["creative"]["wishes"][0].get("why_now").is_none());
     assert!(value["drama"]["directions"][0]["opening"].get("comic_mechanism").is_none());
@@ -1309,7 +1317,7 @@ fn migrates_planning_v30_to_v31_strips_comic_mechanism() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 35);
+    assert_eq!(value["version"], 36);
     assert!(
         value["drama"]["ended"][0]["direction"]["opening"]
             .get("comic_mechanism")
@@ -1407,7 +1415,7 @@ fn migrates_planning_v31_to_v32_replaces_hook_condition_fields_with_trigger_wind
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 35);
+    assert_eq!(value["version"], 36);
     let hooks = value["drama"]["creative"]["hooks"].as_array().unwrap();
     assert!(hooks[0]["proposal"].get("trigger_window").is_none());
     assert!(hooks[0]["proposal"].get("future_direction").is_none());
@@ -1511,9 +1519,9 @@ fn migrates_planning_v32_to_v33_removes_actual_events_and_backfills_hook_created
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(version, 35);
+    assert_eq!(version, 36);
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 35);
+    assert_eq!(value["version"], 36);
     let creative = &value["drama"]["creative"];
     assert!(creative.get("events").is_none());
     assert!(creative.get("setup_attempted").is_none());
@@ -1596,9 +1604,9 @@ fn migrates_planning_v33_to_v34_removes_trigger_window_and_initializes_payoff_mi
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(version, 35);
+    assert_eq!(version, 36);
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 35);
+    assert_eq!(value["version"], 36);
     let hook = &value["drama"]["creative"]["hooks"][0];
     assert!(hook["proposal"].get("trigger_window").is_none());
     assert_eq!(hook["proposal"]["detail"], "桂把确认奶油的约定记到打烊后");
@@ -1702,9 +1710,9 @@ fn migrates_planning_v34_to_v35_upgrades_comedy_opening_to_buildup_punch_aftersh
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(version, 35);
+    assert_eq!(version, 36);
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 35);
+    assert_eq!(value["version"], 36);
     let check_slot = |slot: &serde_json::Value, buildup: &str, punch: &str, aftershock: serde_json::Value| {
         assert_eq!(slot["buildup"], buildup);
         assert_eq!(slot["punch"], punch);
@@ -1717,6 +1725,302 @@ fn migrates_planning_v34_to_v35_upgrades_comedy_opening_to_buildup_punch_aftersh
     check_slot(&value["drama"]["ended"][0]["direction"]["opening"], "ended-setup", "ended-key", serde_json::Value::Null);
     check_slot(&value["drama"]["creative"]["selected_comedy_beat"]["opening"], "beat-setup", "beat-key", serde_json::json!("beat-foil"));
     check_slot(&value["drama"]["creative"]["proposal_rejections"][0]["original"]["content"], "rej-setup", "rej-key", serde_json::json!("rej-foil"));
+}
+
+#[test]
+fn migrates_planning_v35_to_v36_backfills_offscreen_timing_and_stint_trajectory_across_branches_and_jumps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v35-backfill.sqlite3");
+    let db = seed_current(&path);
+    // seed_current creates session 's' with initial_time '2026-10-01T00:00:00Z'.
+    let make_v35 = |through: Option<&str>, fg: &[&str], actors: &[(&str, &str, &str)]| {
+        let mut doc: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/planning/v35.json")).unwrap();
+        doc["through_time"] = through.map_or(serde_json::Value::Null, |t| serde_json::json!(t));
+        doc["background"]["foreground"] = serde_json::json!(fg);
+        let mut map = serde_json::Map::new();
+        for &(name, loc, act) in actors {
+            map.insert(
+                name.to_owned(),
+                serde_json::json!({"actor": name, "location": loc, "action": act}),
+            );
+        }
+        doc["background"]["actors"] = serde_json::Value::Object(map);
+        serde_json::to_string(&doc).unwrap()
+    };
+
+    // Initial planning doc on 's' has actor '时雨' already offscreen at initial_time.
+    db.execute(
+        "INSERT INTO initial_documents VALUES('s','nekos.planning',35,?1)",
+        [make_v35(
+            None,
+            &["草莓"],
+            &[("时雨", "旗杆旁", "收好摊位旗帜")],
+        )],
+    )
+    .unwrap();
+
+    // Linear main trunk t1..t6 on session 's'.
+    let main_turns = [
+        ("t1", "s", None, 1, "2026-10-01T00:02:00Z"),
+        ("t2", "s", Some("t1"), 2, "2026-10-01T00:05:00Z"),
+        ("t3", "s", Some("t2"), 3, "2026-10-01T00:10:00Z"),
+        ("t4", "s", Some("t3"), 4, "2026-10-01T00:12:00Z"),
+        ("t5", "s", Some("t4"), 5, "2026-10-01T00:15:00Z"),
+        ("t6", "s", Some("t5"), 6, "2026-10-01T01:05:00Z"),
+    ];
+    for (id, sid, parent, seq, end_time) in main_turns {
+        db.execute(
+            "INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json)
+             VALUES(?1,?2,?3,?4,?5,'input',?6,'[]')",
+            nekos_storage_schema::rusqlite::params![id, sid, parent, format!("r-{id}"), seq, end_time],
+        )
+        .unwrap();
+    }
+
+    // Forked sessions 's_fork' and 's_tomb' both branching off turn 't3'.
+    for fork_sid in ["s_fork", "s_tomb"] {
+        db.execute(
+            "INSERT INTO sessions(id,player_character,initial_time,parent_session_id,parent_session_last_turn_id)
+             VALUES(?1,'嘉祥','2026-10-01T00:00:00Z','s','t3')",
+            [fork_sid],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO initial_documents VALUES(?1,'nekos.planning',35,?2)",
+            nekos_storage_schema::rusqlite::params![
+                fork_sid,
+                make_v35(None, &["草莓"], &[("时雨", "旗杆旁", "收好摊位旗帜")]),
+            ],
+        )
+        .unwrap();
+    }
+    let fork_turns = [
+        ("t4b", "s_fork", Some("t3"), 4, "2026-10-01T00:14:00Z"),
+        ("t5b", "s_fork", Some("t4b"), 5, "2026-10-01T00:18:00Z"),
+        ("t6b", "s_fork", Some("t5b"), 6, "2026-10-01T00:22:00Z"),
+        ("t4c", "s_tomb", Some("t3"), 4, "2026-10-01T00:13:00Z"),
+        ("t5c", "s_tomb", Some("t4c"), 5, "2026-10-01T00:16:00Z"),
+    ];
+    for (id, sid, parent, seq, end_time) in fork_turns {
+        db.execute(
+            "INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json)
+             VALUES(?1,?2,?3,?4,?5,'input',?6,'[]')",
+            nekos_storage_schema::rusqlite::params![id, sid, parent, format!("r-{id}"), seq, end_time],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO session_last_turns(session_id,last_turn_id) VALUES('s_fork','t6b'),('s_tomb','t5c')",
+        [],
+    )
+    .unwrap();
+
+    // t1 (normal, settled=00:00): 时雨 unchanged from initial; 草莓 enters offscreen.
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t1','nekos.planning',35,?1)",
+        [make_v35(
+            Some("2026-10-01T00:00:00Z"),
+            &[],
+            &[
+                ("时雨", "旗杆旁", "收好摊位旗帜"),
+                ("草莓", "投沙包摊", "投出第一枚沙包"),
+            ],
+        )],
+    )
+    .unwrap();
+    // t2 (normal, settled=00:02): 草莓 echoes identical (location, action) -> updated_at stays 00:00, prior_updates empty.
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t2','nekos.planning',35,?1)",
+        [make_v35(
+            Some("2026-10-01T00:02:00Z"),
+            &[],
+            &[
+                ("时雨", "旗杆旁", "收好摊位旗帜"),
+                ("草莓", "投沙包摊", "投出第一枚沙包"),
+            ],
+        )],
+    )
+    .unwrap();
+    // t3 (normal, settled=00:05): 草莓 advances action; 时雨 stays frozen since 00:00.
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t3','nekos.planning',35,?1)",
+        [make_v35(
+            Some("2026-10-01T00:05:00Z"),
+            &[],
+            &[
+                ("时雨", "旗杆旁", "收好摊位旗帜"),
+                ("草莓", "投沙包摊", "赢下小灯塔挂件准备收袋"),
+            ],
+        )],
+    )
+    .unwrap();
+    // t4 (normal, settled=00:10): 草莓 enters foreground -> removed from offscreen actors.
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t4','nekos.planning',35,?1)",
+        [make_v35(
+            Some("2026-10-01T00:10:00Z"),
+            &["草莓"],
+            &[("时雨", "旗杆旁", "收好摊位旗帜")],
+        )],
+    )
+    .unwrap();
+    // t5 (normal, settled=00:12): 草莓 exits foreground again -> starts fresh stint at 00:12.
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t5','nekos.planning',35,?1)",
+        [make_v35(
+            Some("2026-10-01T00:12:00Z"),
+            &[],
+            &[
+                ("时雨", "旗杆旁", "收好摊位旗帜"),
+                ("草莓", "长椅旁", "拆开小灯塔袋子看"),
+            ],
+        )],
+    )
+    .unwrap();
+    // t6 (time jump! settled=01:00 > t5.end_time=00:15): resets both 时雨 and 草莓.
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t6','nekos.planning',35,?1)",
+        [make_v35(
+            Some("2026-10-01T01:00:00Z"),
+            &[],
+            &[
+                ("时雨", "咖啡厅门口", "点人数准备回店"),
+                ("草莓", "咖啡厅门口", "抱着战利品袋子等集合"),
+            ],
+        )],
+    )
+    .unwrap();
+    // Forked branch t4b (settled=00:10 == t3.end_time): 草莓 stays offscreen and moves to 套圈摊.
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t4b','nekos.planning',35,?1)",
+        [make_v35(
+            Some("2026-10-01T00:10:00Z"),
+            &[],
+            &[
+                ("时雨", "旗杆旁", "收好摊位旗帜"),
+                ("草莓", "套圈摊", "拿套圈瞄准奖品"),
+            ],
+        )],
+    )
+    .unwrap();
+    // t5b is SPARSE (no commit_documents row) -> t6b must inherit t4b's actors!
+    // t6b (settled=00:18 == t5b.end_time): 草莓 advances again -> should have 2 prior_updates (t1 + t3 + t4b => 3!).
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t6b','nekos.planning',35,?1)",
+        [make_v35(
+            Some("2026-10-01T00:18:00Z"),
+            &[],
+            &[
+                ("时雨", "旗杆旁", "收好摊位旗帜"),
+                ("草莓", "回程小径", "提着灯塔和套圈奖品走回来"),
+            ],
+        )],
+    )
+    .unwrap();
+    // Tombstone branch: t4c has NULL payload tombstone -> t5c starts fresh without inheriting t3.
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t4c','nekos.planning',35,NULL)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO commit_documents VALUES('t5c','nekos.planning',35,?1)",
+        [make_v35(
+            Some("2026-10-01T00:13:00Z"),
+            &[],
+            &[("草莓", "投沙包摊", "赢下小灯塔挂件准备收袋")],
+        )],
+    )
+    .unwrap();
+    drop(db);
+
+    let before = nekos_storage_migrate::audit(&path).unwrap();
+    assert!(before.issues.is_empty(), "{:?}", before.issues);
+    assert_eq!(before.legacy_records, 13);
+
+    apply(&path).unwrap();
+    let after = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(after.legacy_records, 0);
+    assert!(after.issues.is_empty(), "{:?}", after.issues);
+
+    // Idempotent second apply creates no extra backup.
+    let backups_after_first = backup_paths(dir.path()).len();
+    apply(&path).unwrap();
+    assert_eq!(backup_paths(dir.path()).len(), backups_after_first);
+
+    let db = Connection::open(&path).unwrap();
+    let read_commit = |tid: &str| -> serde_json::Value {
+        let (ver, raw): (u32, String) = db
+            .query_row(
+                "SELECT version, payload_json FROM commit_documents WHERE turn_id=?1 AND kind='nekos.planning'",
+                [tid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(ver, 36);
+        serde_json::from_str(&raw).unwrap()
+    };
+
+    // t2: identical echo kept updated_at=00:00 and empty prior_updates, stripped legacy "actor" key.
+    let v_t2 = read_commit("t2");
+    assert!(v_t2["background"]["actors"]["草莓"].get("actor").is_none());
+    assert_eq!(v_t2["background"]["actors"]["草莓"]["offscreen_since"], "2026-10-01T00:00:00Z");
+    assert_eq!(v_t2["background"]["actors"]["草莓"]["updated_at"], "2026-10-01T00:00:00Z");
+    assert_eq!(v_t2["background"]["actors"]["草莓"]["prior_updates"], serde_json::json!([]));
+
+    // t3: 草莓 records 1 prior_update from 00:00; 时雨 remains frozen at 00:00.
+    let v_t3 = read_commit("t3");
+    assert_eq!(v_t3["background"]["actors"]["草莓"]["offscreen_since"], "2026-10-01T00:00:00Z");
+    assert_eq!(v_t3["background"]["actors"]["草莓"]["updated_at"], "2026-10-01T00:05:00Z");
+    assert_eq!(
+        v_t3["background"]["actors"]["草莓"]["prior_updates"],
+        serde_json::json!([{"at": "2026-10-01T00:00:00Z", "location": "投沙包摊", "action": "投出第一枚沙包"}])
+    );
+    assert_eq!(v_t3["background"]["actors"]["时雨"]["offscreen_since"], "2026-10-01T00:00:00Z");
+    assert_eq!(v_t3["background"]["actors"]["时雨"]["updated_at"], "2026-10-01T00:00:00Z");
+
+    // t5: 草莓 returned from foreground at t4 and exited again -> fresh stint at 00:12.
+    let v_t5 = read_commit("t5");
+    assert_eq!(v_t5["background"]["actors"]["草莓"]["offscreen_since"], "2026-10-01T00:12:00Z");
+    assert_eq!(v_t5["background"]["actors"]["草莓"]["updated_at"], "2026-10-01T00:12:00Z");
+    assert_eq!(v_t5["background"]["actors"]["草莓"]["prior_updates"], serde_json::json!([]));
+    assert_eq!(v_t5["background"]["actors"]["时雨"]["updated_at"], "2026-10-01T00:00:00Z");
+
+    // t6: time jump resets both actors to 01:00 and clears prior_updates.
+    let v_t6 = read_commit("t6");
+    for name in ["时雨", "草莓"] {
+        assert_eq!(v_t6["background"]["actors"][name]["offscreen_since"], "2026-10-01T01:00:00Z");
+        assert_eq!(v_t6["background"]["actors"][name]["updated_at"], "2026-10-01T01:00:00Z");
+        assert_eq!(v_t6["background"]["actors"][name]["prior_updates"], serde_json::json!([]));
+    }
+
+    // Forked branch t6b inherited t3 -> t4b -> sparse t5b -> t6b independently of main trunk t4..t6!
+    let fork_tip = read_commit("t6b");
+    assert_eq!(fork_tip["background"]["actors"]["草莓"]["offscreen_since"], "2026-10-01T00:00:00Z");
+    assert_eq!(fork_tip["background"]["actors"]["草莓"]["updated_at"], "2026-10-01T00:18:00Z");
+    assert_eq!(
+        fork_tip["background"]["actors"]["草莓"]["prior_updates"],
+        serde_json::json!([
+            {"at": "2026-10-01T00:00:00Z", "location": "投沙包摊", "action": "投出第一枚沙包"},
+            {"at": "2026-10-01T00:05:00Z", "location": "投沙包摊", "action": "赢下小灯塔挂件准备收袋"},
+            {"at": "2026-10-01T00:10:00Z", "location": "套圈摊", "action": "拿套圈瞄准奖品"}
+        ])
+    );
+
+    // Tombstone t4c upgraded to version 36 and cleared inherited actors for t5c.
+    let tomb_ver: u32 = db
+        .query_row(
+            "SELECT version FROM commit_documents WHERE turn_id='t4c' AND kind='nekos.planning'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tomb_ver, 36);
+    let tombstone_descendant = read_commit("t5c");
+    assert_eq!(tombstone_descendant["background"]["actors"]["草莓"]["offscreen_since"], "2026-10-01T00:13:00Z");
+    assert_eq!(tombstone_descendant["background"]["actors"]["草莓"]["updated_at"], "2026-10-01T00:13:00Z");
+    assert_eq!(tombstone_descendant["background"]["actors"]["草莓"]["prior_updates"], serde_json::json!([]));
 }
 
 #[test]

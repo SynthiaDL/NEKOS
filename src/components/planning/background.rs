@@ -6,24 +6,81 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundUpdateRecord {
+    pub at: String,
+    pub location: String,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct OffscreenActorState {
+    pub location: String,
+    pub action: String,
+    pub offscreen_since: String,
+    pub updated_at: String,
+    pub prior_updates: Vec<BackgroundUpdateRecord>,
+}
+
+impl OffscreenActorState {
+    pub fn new(
+        location: impl Into<String>,
+        action: impl Into<String>,
+        at: impl Into<String>,
+    ) -> Self {
+        let at = at.into();
+        Self {
+            location: location.into(),
+            action: action.into(),
+            offscreen_since: at.clone(),
+            updated_at: at,
+            prior_updates: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct BackgroundState {
-    pub actors: BTreeMap<String, BackgroundAction>,
+    pub actors: BTreeMap<String, OffscreenActorState>,
     pub foreground: Vec<String>,
 }
 
-/// Model-facing background actor state without duplicating the actor name inside map values.
+fn is_empty_slice<T>(slice: &[T]) -> bool {
+    slice.is_empty()
+}
+
+/// Model-facing background actor state for Review (strips offscreen timing and stint history).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ActorStateView<'a> {
     pub location: &'a str,
     pub action: &'a str,
 }
 
-/// Model-facing projection of `BackgroundState` (omits redundant nested `actor` keys).
+/// Model-facing projection of `BackgroundState` for Review.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct BackgroundStateView<'a> {
     pub actors: BTreeMap<&'a str, ActorStateView<'a>>,
+    pub foreground: &'a [String],
+}
+
+/// Planner-only view of one offscreen actor including stint timestamps and prior updates.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PlanningActorStateView<'a> {
+    pub location: &'a str,
+    pub action: &'a str,
+    pub offscreen_since: &'a str,
+    pub updated_at: &'a str,
+    #[serde(skip_serializing_if = "is_empty_slice")]
+    pub prior_updates: &'a [BackgroundUpdateRecord],
+}
+
+/// Planner-only projection of `BackgroundState` scoped strictly to `background_update`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct BackgroundPlanningView<'a> {
+    pub actors: BTreeMap<&'a str, PlanningActorStateView<'a>>,
     pub foreground: &'a [String],
 }
 
@@ -33,12 +90,12 @@ impl BackgroundState {
             actors: self
                 .actors
                 .iter()
-                .map(|(name, action)| {
+                .map(|(name, actor)| {
                     (
                         name.as_str(),
                         ActorStateView {
-                            location: &action.location,
-                            action: &action.action,
+                            location: &actor.location,
+                            action: &actor.action,
                         },
                     )
                 })
@@ -46,6 +103,67 @@ impl BackgroundState {
             foreground: &self.foreground,
         }
     }
+
+    pub fn planning_view(&self) -> BackgroundPlanningView<'_> {
+        BackgroundPlanningView {
+            actors: self
+                .actors
+                .iter()
+                .map(|(name, actor)| {
+                    (
+                        name.as_str(),
+                        PlanningActorStateView {
+                            location: &actor.location,
+                            action: &actor.action,
+                            offscreen_since: &actor.offscreen_since,
+                            updated_at: &actor.updated_at,
+                            prior_updates: &actor.prior_updates,
+                        },
+                    )
+                })
+                .collect(),
+            foreground: &self.foreground,
+        }
+    }
+}
+
+pub(super) fn check_decoded_actors(actors: &BTreeMap<String, OffscreenActorState>) -> Result<()> {
+    use serde::de::Error as _;
+    for (name, actor) in actors {
+        if name.trim().is_empty()
+            || actor.location.trim().is_empty()
+            || actor.action.trim().is_empty()
+        {
+            return Err(Error::InvalidStoredPlanningState(
+                serde_json::Error::custom("background actor name, location, and action must be non-blank"),
+            ));
+        }
+        let since = timestamp(&actor.offscreen_since)?;
+        let updated = timestamp(&actor.updated_at)?;
+        if since > updated {
+            return Err(Error::InvalidWorldTime(format!(
+                "offscreen_since {} cannot exceed updated_at {} for actor {:?}",
+                actor.offscreen_since, actor.updated_at, name
+            )));
+        }
+        let mut cursor = since;
+        for record in &actor.prior_updates {
+            if record.location.trim().is_empty() || record.action.trim().is_empty() {
+                return Err(Error::InvalidStoredPlanningState(
+                    serde_json::Error::custom("background prior_updates location and action must be non-blank"),
+                ));
+            }
+            let at = timestamp(&record.at)?;
+            if at < cursor || at > updated {
+                return Err(Error::InvalidWorldTime(format!(
+                    "prior_updates timestamp {} out of range [{}, {}] for actor {:?}",
+                    record.at, actor.offscreen_since, actor.updated_at, name
+                )));
+            }
+            cursor = at;
+        }
+    }
+    Ok(())
 }
 
 pub fn pair_in_scene(foreground: &[String], player: &str, actor: &str, counterpart: &str) -> bool {
@@ -268,6 +386,139 @@ mod tests {
         assert!(state.apply(&u, &cast(), "player", NOW).is_err());
     }
     #[test]
+    fn offscreen_timing_tracks_stint_trajectory_deduplicates_echoes_and_resets_on_reentry_or_jump() {
+        let t0 = "2026-10-01T08:00:00Z";
+        let t1 = "2026-10-01T08:05:00Z";
+        let t2 = "2026-10-01T08:12:00Z";
+        let t3 = "2026-10-01T08:15:00Z";
+        let t4 = "2026-10-01T08:20:00Z";
+        let t5 = "2026-10-01T09:30:00Z";
+
+        // Initial placement sets offscreen_since == updated_at and empty prior_updates.
+        let s0 = BackgroundState::default()
+            .apply(&update(), &cast(), "player", t0)
+            .unwrap();
+        assert_eq!(s0.actors["b"].offscreen_since, t0);
+        assert_eq!(s0.actors["b"].updated_at, t0);
+        assert!(s0.actors["b"].prior_updates.is_empty());
+
+        // Identical (location, action) echo must not reset updated_at or push duplicate history.
+        let echo = BackgroundUpdate {
+            target_time: t1.into(),
+            foreground: vec!["a".into()],
+            updates: vec![BackgroundAction {
+                actor: "b".into(),
+                location: "卧室".into(),
+                action: "睡觉".into(),
+            }],
+            visible: vec![],
+            offscreen_exits: vec![],
+        };
+        let s1 = s0.apply(&echo, &cast(), "player", t1).unwrap();
+        assert_eq!(s1.actors["b"].offscreen_since, t0);
+        assert_eq!(s1.actors["b"].updated_at, t0);
+        assert!(s1.actors["b"].prior_updates.is_empty());
+
+        // Real change archives previous (at, location, action) into prior_updates.
+        let move1 = BackgroundUpdate {
+            target_time: t2.into(),
+            foreground: vec!["a".into()],
+            updates: vec![BackgroundAction {
+                actor: "b".into(),
+                location: "走廊".into(),
+                action: "走向厨房".into(),
+            }],
+            visible: vec![],
+            offscreen_exits: vec![],
+        };
+        let s2 = s1.apply(&move1, &cast(), "player", t2).unwrap();
+        assert_eq!(s2.actors["b"].offscreen_since, t0);
+        assert_eq!(s2.actors["b"].updated_at, t2);
+        assert_eq!(
+            s2.actors["b"].prior_updates,
+            vec![BackgroundUpdateRecord {
+                at: t0.into(),
+                location: "卧室".into(),
+                action: "睡觉".into(),
+            }]
+        );
+
+        // View separation: review view strips timing/history; planning_view includes them (and omits empty prior_updates).
+        let review_json = serde_json::to_value(s2.view()).unwrap();
+        assert!(review_json["actors"]["b"].get("offscreen_since").is_none());
+        assert!(review_json["actors"]["b"].get("updated_at").is_none());
+        assert!(review_json["actors"]["b"].get("prior_updates").is_none());
+        let planning_json = serde_json::to_value(s2.planning_view()).unwrap();
+        assert_eq!(planning_json["actors"]["b"]["offscreen_since"], t0);
+        assert_eq!(planning_json["actors"]["b"]["updated_at"], t2);
+        assert_eq!(
+            planning_json["actors"]["b"]["prior_updates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let initial_planning_json = serde_json::to_value(s0.planning_view()).unwrap();
+        assert!(
+            initial_planning_json["actors"]["b"]
+                .get("prior_updates")
+                .is_none()
+        );
+
+        // Entering foreground drops offscreen stint; later exit starts a fresh stint.
+        let enter_fg = BackgroundUpdate {
+            target_time: t3.into(),
+            foreground: vec!["a".into(), "b".into()],
+            updates: vec![],
+            visible: vec![Perceptible {
+                actor: "b".into(),
+                observation: "走进起居室".into(),
+                perception_basis: "客厅门口可见".into(),
+            }],
+            offscreen_exits: vec![],
+        };
+        let s3 = s2.apply(&enter_fg, &cast(), "player", t3).unwrap();
+        assert!(s3.actors.is_empty());
+
+        let leave_fg = BackgroundUpdate {
+            target_time: t4.into(),
+            foreground: vec!["a".into()],
+            updates: vec![BackgroundAction {
+                actor: "b".into(),
+                location: "院子".into(),
+                action: "浇花".into(),
+            }],
+            visible: vec![Perceptible {
+                actor: "b".into(),
+                observation: "出门去院子浇花".into(),
+                perception_basis: "当面可见".into(),
+            }],
+            offscreen_exits: vec![],
+        };
+        let s4 = s3.apply(&leave_fg, &cast(), "player", t4).unwrap();
+        assert_eq!(s4.actors["b"].offscreen_since, t4);
+        assert_eq!(s4.actors["b"].updated_at, t4);
+        assert!(s4.actors["b"].prior_updates.is_empty());
+
+        // Time jump resets offscreen_since, updated_at, and clears prior_updates.
+        let jump = BackgroundUpdate {
+            target_time: t5.into(),
+            foreground: vec!["a".into()],
+            updates: vec![BackgroundAction {
+                actor: "b".into(),
+                location: "厨房".into(),
+                action: "准备早茶".into(),
+            }],
+            visible: vec![],
+            offscreen_exits: vec![],
+        };
+        let s5 = s2.apply(&jump, &cast(), "player", t2).unwrap();
+        assert_eq!(s5.actors["b"].offscreen_since, t5);
+        assert_eq!(s5.actors["b"].updated_at, t5);
+        assert!(s5.actors["b"].prior_updates.is_empty());
+    }
+
+    #[test]
     fn pair_in_scene_handles_player_and_offscreen_counterparts() {
         let state = BackgroundState {
             actors: BTreeMap::new(),
@@ -357,6 +608,7 @@ impl BackgroundState {
             ));
         }
         let mut next = if jump { Self::default() } else { self.clone() };
+        let target_ts = timestamp(&update.target_time)?;
         let mut changed = BTreeSet::new();
         for a in &update.updates {
             if !npcs.contains(&a.actor)
@@ -370,7 +622,35 @@ impl BackgroundState {
                     a.actor
                 )));
             }
-            next.actors.insert(a.actor.clone(), a.clone());
+            if let Some(existing) = next.actors.get_mut(&a.actor) {
+                if target_ts < timestamp(&existing.updated_at)? {
+                    return Err(invalid(format!(
+                        "target_time {} cannot precede existing updated_at {} for {:?}",
+                        update.target_time, existing.updated_at, a.actor
+                    )));
+                }
+                if existing.location != a.location || existing.action != a.action {
+                    let prev_location =
+                        std::mem::replace(&mut existing.location, a.location.clone());
+                    let prev_action = std::mem::replace(&mut existing.action, a.action.clone());
+                    let prev_updated_at =
+                        std::mem::replace(&mut existing.updated_at, update.target_time.clone());
+                    existing.prior_updates.push(BackgroundUpdateRecord {
+                        at: prev_updated_at,
+                        location: prev_location,
+                        action: prev_action,
+                    });
+                }
+            } else {
+                next.actors.insert(
+                    a.actor.clone(),
+                    OffscreenActorState::new(
+                        a.location.clone(),
+                        a.action.clone(),
+                        update.target_time.clone(),
+                    ),
+                );
+            }
         }
         next.actors.retain(|a, _| !foreground.contains(a));
         next.foreground.clone_from(&update.foreground);

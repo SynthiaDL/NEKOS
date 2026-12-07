@@ -31,7 +31,7 @@ struct BackgroundInput<'a> {
     directions: Vec<SlimDirectionBrief<'a>>,
     committed_time: &'a str,
     current_input: &'a str,
-    background: crate::components::planning::background::BackgroundStateView<'a>,
+    background: crate::components::planning::background::BackgroundPlanningView<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     previously_settled_at: Option<&'a str>,
 }
@@ -474,7 +474,7 @@ impl WorldPlanningSession<'_> {
             committed_time: &self.context().current_time,
             current_input: self.input(),
             previously_settled_at: self.state().through_time.as_deref(),
-            background: self.state().background.view(),
+            background: self.state().background.planning_view(),
             contract: &self.background.contract,
         };
         Self::request_for::<_, crate::components::planning::background::BackgroundUpdate>(

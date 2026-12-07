@@ -10,7 +10,8 @@ use nekos::components::{
     planning::{
         PlanReview, PlanningTask, WorldPlanningSession,
         background::{
-            BackgroundAction, BackgroundState, BackgroundUpdate, OffscreenExit,
+            BackgroundAction, BackgroundState, BackgroundUpdate, BackgroundUpdateRecord,
+            OffscreenActorState, OffscreenExit,
             OffscreenExitReason, Perceptible,
         },
         characterization::Chosen,
@@ -436,10 +437,16 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
     let mut actors = BTreeMap::new();
     actors.insert(
         "巧克力".into(),
-        BackgroundAction {
-            actor: "巧克力".into(),
+        OffscreenActorState {
             location: "一楼浴室".into(),
             action: "OFFSCREEN_PRIVATE_ACTION".into(),
+            offscreen_since: "2026-09-03T11:40:00+09:00".into(),
+            updated_at: "2026-09-03T12:00:00+09:00".into(),
+            prior_updates: vec![BackgroundUpdateRecord {
+                at: "2026-09-03T11:40:00+09:00".into(),
+                location: "走廊".into(),
+                action: "SECRET_PRIOR_BACKGROUND_ACTION".into(),
+            }],
         },
     );
     let background = BackgroundState {
@@ -759,6 +766,10 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             "closed_reason",
             "foil_or_ally",
             "key_line",
+            "offscreen_since",
+            "updated_at",
+            "prior_updates",
+            "SECRET_PRIOR_BACKGROUND_ACTION",
         ] {
             assert!(
                 !payload.contains(forbidden),
@@ -841,9 +852,38 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     assert!(review_json.get("environment_proposal").is_none());
     assert!(review_json.get("wish_proposal").is_none());
     assert!(review_json["background"]["actors"]["巧克力"].get("actor").is_none());
+    assert!(
+        review_json["background"]["actors"]["巧克力"]
+            .get("offscreen_since")
+            .is_none()
+    );
+    assert!(
+        review_json["background"]["actors"]["巧克力"]
+            .get("updated_at")
+            .is_none()
+    );
+    assert!(
+        review_json["background"]["actors"]["巧克力"]
+            .get("prior_updates")
+            .is_none()
+    );
     assert_eq!(
         review_json["background"]["actors"]["巧克力"]["action"],
         "OFFSCREEN_PRIVATE_ACTION"
+    );
+    // Planner-only background_update projection retains offscreen timing and stint trajectory.
+    let planning_bg_json = serde_json::to_value(state.background.planning_view()).unwrap();
+    assert_eq!(
+        planning_bg_json["actors"]["巧克力"]["offscreen_since"],
+        "2026-09-03T11:40:00+09:00"
+    );
+    assert_eq!(
+        planning_bg_json["actors"]["巧克力"]["updated_at"],
+        "2026-09-03T12:00:00+09:00"
+    );
+    assert_eq!(
+        planning_bg_json["actors"]["巧克力"]["prior_updates"][0]["action"],
+        "SECRET_PRIOR_BACKGROUND_ACTION"
     );
     assert_eq!(
         review_json["drama"]["selected_payoff"]["evidence"],
