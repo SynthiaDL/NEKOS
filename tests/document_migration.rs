@@ -395,7 +395,7 @@ async fn explicit_v24_migration_initializes_current_environment_fields() {
 
 #[tokio::test]
 async fn every_supported_frozen_planning_fixture_migrates_to_runtime_current_format() {
-    for version in 16..=35 {
+    for version in 16..=36 {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(format!("planning-v{version}.db"));
         let db = legacy_database(&path);
@@ -613,4 +613,88 @@ async fn v35_to_v36_backfilled_background_actors_decode_cleanly_at_runtime() {
             action: "投出第一枚沙包".into(),
         }]
     );
+}
+
+#[tokio::test]
+async fn v36_to_v37_strips_payoff_opening_unresolved_and_decodes_cleanly_at_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v36-runtime-decode.sqlite3");
+    let storage = Storage::open(&path).await.unwrap();
+    let session =
+        nekos::components::sessions::create_session(&storage, "2026-10-01T08:00:00Z", "嘉祥")
+            .await
+            .unwrap();
+    drop(storage);
+
+    let mut v36 = historical_planning::state(36);
+    v36["drama"]["creative"]["hooks"] = json!([{
+        "id": "hook-1",
+        "proposal": {
+            "detail": "柜台上的旧糖纸",
+            "existing_evidence": null,
+            "earliest_time": null
+        },
+        "status": "ready",
+        "evidence": [],
+        "ready_since": 1,
+        "payoff_backoff_until_turn": null,
+        "payoff_miss_count": 0,
+        "created_turn": 1,
+        "created_at": "2026-10-01T08:00:00Z"
+    }]);
+    v36["drama"]["creative"]["selected_payoff"] = json!("hook-1");
+    v36["drama"]["creative"]["payoff_opening"] = json!({
+        "beginning": "巧克力顺手捏起糖纸递回糖盒旁",
+        "new_details": ["糖纸沾了一点糖霜"],
+        "actors": ["巧克力", "香草"],
+        "selection_actors": ["巧克力"],
+        "unresolved": "巧克力怎么处理糖纸"
+    });
+    v36["drama"]["creative"]["proposal_rejections"] = json!([{
+        "turn": 1,
+        "sources": ["continuity_reality"],
+        "rejection": {
+            "proposal_ref": "payoff:hook-1:turn-1",
+            "scope": "current_proposal",
+            "faulty_premise": "premise",
+            "basis": "basis",
+            "future_impact": null
+        },
+        "original": {
+            "reference": "payoff:hook-1:turn-1",
+            "kind": "payoff",
+            "owner_id": "hook-1",
+            "content": {
+                "beginning": "被拒开端",
+                "new_details": [],
+                "actors": ["巧克力"],
+                "selection_actors": ["巧克力"],
+                "unresolved": "旧未决"
+            }
+        }
+    }]);
+
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE initial_documents SET version=36, payload_json=?1 WHERE session_id=?2 AND kind='nekos.planning'",
+        params![v36.to_string(), session.id],
+    )
+    .unwrap();
+    drop(db);
+
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    let reloaded = storage.get_session(&session.id).await.unwrap();
+    let state = planning_state(&storage, &reloaded.boundary()).await.unwrap();
+    assert_eq!(state.version, PlanningState::VERSION);
+    let drama = state.drama.as_ref().unwrap();
+    let selected = drama.creative.selected_payoff.as_ref().unwrap();
+    assert_eq!(selected.hook_id, "hook-1");
+    assert_eq!(selected.opening.beginning, "巧克力顺手捏起糖纸递回糖盒旁");
+    assert_eq!(selected.opening.new_details, vec!["糖纸沾了一点糖霜"]);
+    assert_eq!(drama.creative.proposal_rejections.len(), 1);
+
+    let mut invalid_v37 = serde_json::to_value(&state).unwrap();
+    invalid_v37["drama"]["creative"]["payoff_opening"]["unresolved"] = json!("stale");
+    assert!(PlanningState::decode(&invalid_v37.to_string()).is_err());
 }

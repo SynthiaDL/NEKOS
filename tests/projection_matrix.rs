@@ -253,10 +253,9 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         hook_id: "hk-payoff".into(),
         opening: Opening {
             beginning: "PAYOFF_OPENING_BEGINNING".into(),
-            new_details: vec![],
+            new_details: vec!["PAYOFF_OPENING_DETAIL".into()],
             actors: vec!["红豆".into()],
             selection_actors: vec!["红豆".into()],
-            unresolved: "PAYOFF_OPENING_UNRESOLVED".into(),
         },
     });
     drama.creative.hooks.push(Hook {
@@ -308,7 +307,6 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
                         new_details: vec![],
                         actors: vec!["巧克力".into()],
                         selection_actors: vec!["巧克力".into()],
-                        unresolved: "old".into(),
                     },
                 },
             },
@@ -331,7 +329,6 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
                         new_details: vec![],
                         actors: vec!["红豆".into()],
                         selection_actors: vec!["红豆".into()],
-                        unresolved: "old".into(),
                     },
                 },
             },
@@ -927,6 +924,7 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         ("PROPOSED_SETUP_DETAIL", [true, true, false, true, false]),
         ("SELECTED_PAYOFF_DETAIL", [true, true, false, true, false]),
         ("PAYOFF_OPENING_BEGINNING", [true, true, false, true, false]),
+        ("PAYOFF_OPENING_DETAIL", [true, true, false, true, false]),
         // Direction characterization text is visible; weak coupling stays Review-only; char ID excluded everywhere.
         ("CHAR_INTENT_TEXT", [true, true, false, true, false]),
         ("SECRET_WEAK_COUPLING_STEP", [false, true, false, false, false]),
@@ -1474,7 +1472,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
             "\"original\"",
             "终验检查",
             "PAYOFF_OPENING_BEGINNING",
-            "PAYOFF_OPENING_UNRESOLVED",
+            "PAYOFF_OPENING_DETAIL",
             "DIR_OPENING_BUILDUP",
             "DIR_OPENING_PUNCH",
             "## 本轮计时契约",
@@ -1545,7 +1543,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     assert!(verification_text.contains("\"rejected\":true"));
     for forbidden in [
         "PAYOFF_OPENING_BEGINNING",
-        "PAYOFF_OPENING_UNRESOLVED",
+        "PAYOFF_OPENING_DETAIL",
         "DIR_OPENING_BUILDUP",
         "DIR_OPENING_PUNCH",
         "SECRET_AUDIT_SOURCE_TAG",
@@ -1591,7 +1589,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     assert!(revision_continuity_text.contains("payoff:hk-payoff:turn-3"));
     for forbidden in [
         "PAYOFF_OPENING_BEGINNING",
-        "PAYOFF_OPENING_UNRESOLVED",
+        "PAYOFF_OPENING_DETAIL",
         "DIR_OPENING_BUILDUP",
         "DIR_OPENING_PUNCH",
         "终验检查",

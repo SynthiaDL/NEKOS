@@ -255,7 +255,6 @@ mod tests {
                 new_details: vec![],
                 actors: vec!["巧克力".into()],
                 selection_actors: vec!["巧克力".into()],
-                unresolved: "待展开".into(),
             },
         });
         let review = serde_json::to_value(state.review_model_view()).unwrap();

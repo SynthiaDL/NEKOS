@@ -538,7 +538,6 @@ mod repetition_tests {
             new_details: vec![],
             actors: vec!["香草".into()],
             selection_actors: vec!["香草".into()],
-            unresolved: "眼前互动".into(),
         };
         let proposals = [
             Proposal {
@@ -703,7 +702,6 @@ mod options_world_view_tests {
                 new_details: vec![],
                 actors: vec!["香草".into()],
                 selection_actors: vec!["香草".into()],
-                unresolved: "SECRET_PAYOFF_UNRESOLVED".into(),
             },
         });
 
@@ -755,7 +753,6 @@ mod options_world_view_tests {
                         new_details: vec![],
                         actors: vec!["香草".into()],
                         selection_actors: vec!["香草".into()],
-                        unresolved: "SECRET_PAYOFF_UNRESOLVED".into(),
                     },
                 },
             },

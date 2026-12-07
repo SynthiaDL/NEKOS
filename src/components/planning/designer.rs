@@ -353,7 +353,6 @@ mod tests {
             new_details: vec![],
             actors: vec!["香草".into()],
             selection_actors: vec!["香草".into()],
-            unresolved: "下一步尚未展开".into(),
         };
         let schema = Openings::schema(5).unwrap();
         for count in [0, 1, 3, 5] {

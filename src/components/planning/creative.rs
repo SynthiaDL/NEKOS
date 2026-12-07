@@ -1790,7 +1790,6 @@ mod tests {
                 new_details: vec![],
                 actors: vec!["巧克力".into()],
                 selection_actors: vec!["巧克力".into()],
-                unresolved: "continue".into(),
             })
             .collect();
         creative
@@ -1815,7 +1814,7 @@ mod tests {
             "punch":"line","aftershock":null,"new_details":[],"actors":foreground,
             "selection_actors":[],"unresolved":"continue","gag_premise":null});
         let payoff = json!({"beginning":"begin","new_details":[],"actors":foreground,
-            "selection_actors":[],"unresolved":"continue"});
+            "selection_actors":[]});
         let plans = [
             (
                 OpeningPlan::Comedy {
@@ -2015,7 +2014,6 @@ mod tests {
                 new_details: vec![],
                 actors: vec!["巧克力".into()],
                 selection_actors: vec!["巧克力".into()],
-                unresolved: "continue".into(),
             })
             .collect();
         let raw = json!({"candidates":candidates});

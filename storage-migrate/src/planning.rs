@@ -1565,6 +1565,69 @@ pub(super) fn migrate_v35_to_v36(
     Ok(world)
 }
 
+/// Remove retired `unresolved` from payoff `Opening` values in
+/// `drama.creative.payoff_opening` and `proposal_rejections` (`kind == "payoff"`).
+/// Comedy openings keep `unresolved`.
+pub(super) fn migrate_v36_to_v37(mut world: Value) -> anyhow::Result<Value> {
+    if let Some(creative) = world
+        .pointer_mut("/drama/creative")
+        .and_then(Value::as_object_mut)
+    {
+        if let Some(opening) = creative.get_mut("payoff_opening").filter(|v| !v.is_null()) {
+            let obj = opening
+                .as_object_mut()
+                .ok_or_else(|| anyhow::anyhow!("invalid historical payoff_opening"))?;
+            obj.remove("unresolved");
+        }
+        if let Some(rejections) = creative
+            .get_mut("proposal_rejections")
+            .and_then(Value::as_array_mut)
+        {
+            for record in rejections {
+                let is_payoff = record.pointer("/original/kind").and_then(Value::as_str)
+                    == Some("payoff");
+                if is_payoff
+                    && let Some(content) = record.pointer_mut("/original/content")
+                {
+                    let obj = content.as_object_mut().ok_or_else(|| {
+                        anyhow::anyhow!("invalid historical payoff rejection content")
+                    })?;
+                    obj.remove("unresolved");
+                }
+            }
+        }
+    }
+    world["version"] = json!(37);
+    Ok(world)
+}
+
+fn validate_current_payoff_opening(opening: &Value) -> anyhow::Result<()> {
+    let obj = opening
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("invalid current payoff opening"))?;
+    anyhow::ensure!(
+        obj.len() == 4
+            && obj.keys().all(|k| matches!(
+                k.as_str(),
+                "beginning" | "new_details" | "actors" | "selection_actors"
+            ))
+            && obj["beginning"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty())
+            && obj["new_details"]
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string))
+            && obj["actors"]
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string))
+            && obj["selection_actors"]
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string)),
+        "invalid current payoff opening fields"
+    );
+    Ok(())
+}
+
 fn validate_current_comedy_opening(opening: &Value) -> anyhow::Result<()> {
     let obj = opening
         .as_object()
@@ -1699,7 +1762,7 @@ pub(super) fn migrate(
     ctx: MigrationContext<'_>,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=36).contains(&version),
+        (16..=37).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1819,7 +1882,10 @@ pub(super) fn migrate(
     if version <= 35 {
         value = migrate_v35_to_v36(value, ctx.parent_actors, ctx.parent_time, ctx.fallback_time)?;
     }
-    value["version"] = json!(36);
+    if version <= 36 {
+        value = migrate_v36_to_v37(value)?;
+    }
+    value["version"] = json!(37);
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -2041,6 +2107,12 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
             }
         }
         if let Some(opening) = creative
+            .get("payoff_opening")
+            .filter(|v| !v.is_null())
+        {
+            validate_current_payoff_opening(opening)?;
+        }
+        if let Some(opening) = creative
             .get("selected_comedy_beat")
             .and_then(|b| b.get("opening"))
             .filter(|v| !v.is_null())
@@ -2060,6 +2132,8 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
                         Some("opening" | "reactive_comedy" | "comedy_escalation")
                     ) {
                         validate_current_comedy_opening(content)?;
+                    } else if orig.get("kind").and_then(Value::as_str) == Some("payoff") {
+                        validate_current_payoff_opening(content)?;
                     } else if orig.get("kind").and_then(Value::as_str) == Some("setup") {
                         validate_current_hook_proposal(content)?;
                     }

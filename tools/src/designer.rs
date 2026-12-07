@@ -475,7 +475,7 @@ mod tests {
         let request = designer_request(config.event_designer(), &checked).unwrap();
         let opening = json!({
             "beginning":"香草拿起红茶糖准备品尝。", "new_details":[],
-            "actors":["香草"], "selection_actors":["香草"], "unresolved":"糖的味道尚待品尝"
+            "actors":["香草"], "selection_actors":["香草"]
         });
         let raw = request
             .check_output(json!({"candidates":[opening.clone()]}))

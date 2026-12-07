@@ -387,7 +387,7 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                 .expect("candidate_count fits in usize");
                 serde_json::json!({"candidates": if self.empty { vec![] } else if r.name == "drama_payoff" {
                     (0..count).map(|n| serde_json::json!({"beginning":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),"new_details":[format!("相容细节{n}")],
-                        "actors":input["foreground"],"selection_actors":selected,"unresolved":"尚待展开的行动"})).collect::<Vec<_>>()
+                        "actors":input["foreground"],"selection_actors":selected})).collect::<Vec<_>>()
                 } else {
                     let mode = if self.gag_premise.is_some() {
                         "volley"

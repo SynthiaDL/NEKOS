@@ -177,7 +177,6 @@ pub struct PayoffOpeningBrief<'a> {
     #[serde(skip_serializing_if = "is_empty_slice")]
     new_details: &'a [String],
     actors: &'a [String],
-    unresolved: &'a str,
 }
 impl<'a> From<&'a Opening> for PayoffOpeningBrief<'a> {
     fn from(opening: &'a Opening) -> Self {
@@ -185,7 +184,6 @@ impl<'a> From<&'a Opening> for PayoffOpeningBrief<'a> {
             beginning: &opening.beginning,
             new_details: &opening.new_details,
             actors: &opening.actors,
-            unresolved: &opening.unresolved,
         }
     }
 }
@@ -795,7 +793,6 @@ mod tests {
                 new_details: vec!["PAYOFF_NEW_DETAIL".into()],
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],
-                unresolved: "PAYOFF_UNRESOLVED".into(),
             },
         });
         state.creative.proposal_rejections = vec![
@@ -817,7 +814,6 @@ mod tests {
                             new_details: vec![],
                             actors: vec!["a".into()],
                             selection_actors: vec!["a".into()],
-                            unresolved: "old".into(),
                         },
                     },
                 },
@@ -840,7 +836,6 @@ mod tests {
                             new_details: vec![],
                             actors: vec!["a".into()],
                             selection_actors: vec!["a".into()],
-                            unresolved: "old".into(),
                         },
                     },
                 },
@@ -862,6 +857,7 @@ mod tests {
         assert_eq!(value["optional_setups"], serde_json::json!(["SETUP_DETAIL"]));
         assert_eq!(value["payoff"], serde_json::json!("PAYOFF_DETAIL"));
         assert_eq!(value["payoff_opening"]["beginning"], "PAYOFF_BEGINNING");
+        assert!(value["payoff_opening"].get("unresolved").is_none());
         assert_eq!(value["proposal_rejections"].as_array().unwrap().len(), 1);
         assert_eq!(value["proposal_rejections"][0]["faulty_premise"], "ACTIVE_HOOK_PREMISE");
         assert!(value.get("activity_coupling").is_none());
