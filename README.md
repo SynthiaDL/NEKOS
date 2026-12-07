@@ -41,7 +41,7 @@ cargo clippy --workspace --all-targets
 
 ## 打包与分发
 
-在对应平台构建 x86-64 发布包。产物位于 `dist/`，含主程序、数据库迁移工具、配置、提示词、内置日常场景与离线用户文档。
+在对应平台构建 x86-64 发布包与 `.sha256` 校验文件。产物位于 `dist/`，含主程序、数据库迁移工具、配置、提示词、内置日常场景与离线用户文档。
 
 ```sh
 bash scripts/package-linux-gnu.sh
@@ -53,4 +53,4 @@ Windows（MSVC、Python 3.11 或更高版本）：
 python scripts/package-windows.py
 ```
 
-手动运行 GitHub Actions 的 **Test and Package Windows** 工作流，或推送 `v*` 标签，工作区测试通过后即可在该次运行的 Artifacts 中下载 Windows x64 分发包。
+GitHub Actions 的 **CI and Release** 工作流会在 Pull Request 及 `main` 分支推送时运行 Linux 与 Windows 全量工作区测试；手动触发工作流会在测试通过后构建并上传双平台分发包与 `.sha256` Artifacts；推送 `v*` 标签时，双平台均通过后会自动创建草稿（Draft）GitHub Release 并挂载双平台压缩包与 `.sha256` 校验文件。

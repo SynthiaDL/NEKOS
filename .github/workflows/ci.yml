@@ -1,0 +1,149 @@
+name: CI and Release
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: "1.98.0"
+  CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+
+jobs:
+  linux:
+    name: Test (x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Build and package Linux GNU distribution
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        run: bash scripts/package-linux-gnu.sh
+
+      - name: Upload Linux GNU distribution
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: nekos-x86_64-unknown-linux-gnu
+          path: |
+            dist/nekos-*-x86_64-unknown-linux-gnu.tar.gz
+            dist/nekos-*-x86_64-unknown-linux-gnu.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    name: Test (x86_64-pc-windows-msvc)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Install packaging Python
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and test the Windows x64 ZIP
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        run: python scripts/package-windows.py
+
+      - name: Upload Windows x64 distribution
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: nekos-x86_64-pc-windows-msvc
+          path: |
+            dist/nekos-*-x86_64-pc-windows-msvc.zip
+            dist/nekos-*-x86_64-pc-windows-msvc.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Create Draft Release
+    needs: [linux, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: nekos-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify release checksums
+        working-directory: release-assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ls -la
+          linux_archives=(nekos-*-x86_64-unknown-linux-gnu.tar.gz)
+          windows_archives=(nekos-*-x86_64-pc-windows-msvc.zip)
+          checksums=(*.sha256)
+          test "${#linux_archives[@]}" -eq 1
+          test "${#windows_archives[@]}" -eq 1
+          test "${#checksums[@]}" -eq 2
+          for sha in "${checksums[@]}"; do
+            sha256sum -c "$sha"
+          done
+
+      - name: Create or update draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if is_draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+            if [ "$is_draft" != "true" ]; then
+              echo "error: release $TAG is already published; refusing to overwrite published assets" >&2
+              exit 1
+            fi
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release-assets/*
+          else
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --verify-tag \
+              --title "$TAG" \
+              --generate-notes \
+              release-assets/*
+          fi

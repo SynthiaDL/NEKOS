@@ -1,5 +1,6 @@
-"""Build the Windows x64 ZIP and exercise the extracted distribution."""
+"""Build the Windows x64 ZIP, generate its SHA-256 checksum, and exercise the extracted distribution."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -52,8 +53,11 @@ def package():
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
     destination = dist / f"{name}.zip"
-    # Create the candidate in dist so the published ZIP inherits its Windows ACL.
-    archive = dist / f".{name}-{uuid4().hex}.tmp"
+    checksum_destination = dist / f"{name}.zip.sha256"
+    # Create candidates in dist so published files inherit its Windows ACL.
+    token = uuid4().hex
+    archive = dist / f".{name}-{token}.tmp"
+    checksum = dist / f".{name}-{token}.sha256.tmp"
     archive.touch(exist_ok=False)
     try:
         with ZipFile(archive, "w", compression=ZIP_DEFLATED) as output:
@@ -65,10 +69,17 @@ def package():
             output.writestr(f"{name}/runtime.toml", runtime)
             output.writestr(f"{name}/README.md", readme.partition(marker)[0] + appendix)
         smoke_test(archive, name, scenes)
+        with archive.open("rb") as archive_file:
+            digest = hashlib.file_digest(archive_file, "sha256").hexdigest()
+        checksum.touch(exist_ok=False)
+        checksum.write_text(f"{digest}  {destination.name}\n", encoding="utf-8", newline="\n")
         archive.replace(destination)
+        checksum.replace(checksum_destination)
     finally:
         archive.unlink(missing_ok=True)
+        checksum.unlink(missing_ok=True)
     print(destination)
+    print(checksum_destination)
 
 
 def smoke_test(archive, name, scenes):
