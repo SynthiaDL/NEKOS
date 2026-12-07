@@ -29,7 +29,6 @@ fn valid_client_json(kind: BackendKind) -> serde_json::Value {
                 "backend": kind.wire_id(),
                 "model": "test-model",
                 "reasoning_effort": "low",
-                "thinking": "backend",
             })
         }
     }
@@ -37,37 +36,36 @@ fn valid_client_json(kind: BackendKind) -> serde_json::Value {
 
 #[test]
 fn independent_factory_checks_programmatic_settings_and_disabled_backends() {
-    use nekos::config::{BackendSettings, CliSettings, CliThinking, ClientConfig};
+    use nekos::config::{BackendSettings, CliSettings, ClientConfig};
     let runtime_fixture = RuntimeFixture::new();
     let config = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let backends = config.llm_backends.clone().resolve(Path::new(".")).unwrap();
     let mut client = config.draft.clone();
     client.model_mut().clear();
     assert!(matches!(
-        prepare_client(client, &config.llm_backends),
+        prepare_client(client, &backends),
         Err(ConfigError::InvalidConfiguration(message)) if message == "model must be set"
     ));
 
     let client = ClientConfig::new(
         BackendSettings::Antigravity(CliSettings {
             reasoning_effort: " \t ".into(),
-            thinking: CliThinking::Backend,
         }),
         "test-model".into(),
     );
     assert!(matches!(
-        prepare_client(client, &config.llm_backends),
+        prepare_client(client, &backends),
         Err(ConfigError::InvalidConfiguration(message)) if message == "reasoning_effort must be set"
     ));
 
     let disabled_client = ClientConfig::new(
         BackendSettings::ClaudeCode(CliSettings {
             reasoning_effort: "low".into(),
-            thinking: CliThinking::Backend,
         }),
         "test-model".into(),
     );
     assert!(matches!(
-        prepare_client(disabled_client, &config.llm_backends),
+        prepare_client(disabled_client, &backends),
         Err(ConfigError::InvalidConfiguration(message))
             if message.contains("claude-code") && message.contains("disabled")
     ));
@@ -369,12 +367,13 @@ fn disabled_backends_fail_when_selected() {
     assert!(config.llm_backends.claude_code.is_none());
     config.llm_backends.antigravity = None;
     config.llm_backends.codex_app_server = None;
+    let checked_backends = config.llm_backends.clone().resolve(Path::new(".")).unwrap();
     for &backend in BackendKind::VARIANTS {
         let mut json = valid_client_json(backend);
         json["model"] = config.draft.model().clone().into();
         let client: nekos::config::ClientConfig = serde_json::from_value(json).unwrap();
         assert!(
-            matches!(prepare_client(client, &config.llm_backends), Err(ConfigError::InvalidConfiguration(message)) if message.contains(backend.wire_id()) && message.contains("disabled"))
+            matches!(prepare_client(client, &checked_backends), Err(ConfigError::InvalidConfiguration(message)) if message.contains(backend.wire_id()) && message.contains("disabled"))
         );
     }
     assert!(
@@ -426,13 +425,15 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
             .is_err()
     );
 
-    assert!(
-        runtime_fixture
-            .parse(&source.replacen("version = 19", "version = 18", 1))
-            .unwrap()
-            .resolve(Path::new("runtime.toml"))
-            .is_err()
-    );
+    for stale in [18, 19] {
+        assert!(
+            runtime_fixture
+                .parse(&source.replacen("version = 20", &format!("version = {stale}"), 1))
+                .unwrap()
+                .resolve(Path::new("runtime.toml"))
+                .is_err()
+        );
+    }
     let config = runtime_fixture
         .parse(source)
         .unwrap()
@@ -440,7 +441,14 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
         .unwrap();
     assert_eq!(config.logging().filter.to_string(), "nekos=warn");
     assert_eq!(
-        Path::new(&config.llm_backends().codex_app_server.as_ref().unwrap().bin).file_name(),
+        Path::new(
+            config
+                .llm_backends()
+                .codex_app_server()
+                .unwrap()
+                .bin()
+        )
+        .file_name(),
         Some(std::ffi::OsStr::new("codex"))
     );
 }
@@ -558,8 +566,8 @@ fn function_prompts_are_loaded_without_heading_conventions() {
 }
 #[test]
 fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
-    let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
+    let runtime_fixture = RuntimeFixture::new();
     let source = include_str!("../planning.toml").replace("\r\n", "\n");
     let obsolete_version = source.replacen("version = 17", "version = 16", 1);
     assert_ne!(obsolete_version, source);
@@ -636,7 +644,6 @@ fn disabled_expression_task_does_not_require_its_backend_to_be_enabled() {
         .unwrap()
         .backend_mut() = nekos::config::BackendSettings::ClaudeCode(nekos::config::CliSettings {
         reasoning_effort: "low".into(),
-        thinking: nekos::config::CliThinking::Backend,
     });
     let mut task = data.review.expression_tasks.remove(0).into_unchecked();
     task.enabled = false;
@@ -666,12 +673,18 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
     let directory = tempfile::tempdir().unwrap();
     let antigravity = config.llm_backends.antigravity.as_mut().unwrap();
     antigravity.bin = agy_fixture.binary_string();
-    antigravity.environment.profile_dir = directory.path().join("agy-profile");
-    antigravity.environment.work_dir = directory.path().join("agy-work");
+    antigravity.environment = nekos_inference::backends::environment::CliEnvironment::new(
+        directory.path().join("agy-profile"),
+        directory.path().join("agy-work"),
+        vec![],
+    );
     let codex = config.llm_backends.codex_app_server.as_mut().unwrap();
     codex.bin = codex_fixture.binary_string();
-    codex.environment.profile_dir = directory.path().join("codex-profile");
-    codex.environment.work_dir = directory.path().join("codex-work");
+    codex.environment = nekos_inference::backends::environment::CliEnvironment::new(
+        directory.path().join("codex-profile"),
+        directory.path().join("codex-work"),
+        vec![],
+    );
 
     config.drama_designer = None;
     config.planner.as_mut().unwrap().relationships.enabled = false;
@@ -721,15 +734,14 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
 
 #[tokio::test]
 async fn assembled_planning_client_keeps_its_explicit_store_and_native_session() {
-    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, TurnControl};
-    let runtime_fixture = RuntimeFixture::new();
-
     use nekos_inference::{
         Authority, LogicalContext,
         types::{CallOptions, StructuredRequest},
     };
     use nekos_storage::Storage;
+    use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, TurnControl};
     use serde_json::json;
+    let runtime_fixture = RuntimeFixture::new();
     let codex_fixture = FakeCliFixture::new(
         FakeBackend::Codex,
         &ControlSpec {
@@ -749,9 +761,10 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
     let store = Storage::open(temp.path().join("test.sqlite"))
         .await
         .unwrap();
+    let checked_backends = config.llm_backends.clone().resolve(Path::new(".")).unwrap();
     let prepared = prepare_client(
         config.planning[&PlanningTask::Interaction].clone(),
-        &config.llm_backends,
+        &checked_backends,
     )
     .unwrap();
     let binding = config.planning[&PlanningTask::Interaction].clone();
@@ -765,7 +778,12 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
         .into();
     let codex = changed.llm_backends.codex_app_server.as_mut().unwrap();
     codex.bin = codex_fixture.binary_string();
-    let changed_client = prepare_client(binding, &changed.llm_backends)
+    let checked_changed_backends = changed
+        .llm_backends
+        .clone()
+        .resolve(Path::new("."))
+        .unwrap();
+    let changed_client = prepare_client(binding, &checked_changed_backends)
         .unwrap()
         .build_structured(&store)
         .unwrap();
@@ -892,35 +910,34 @@ fn component_files_have_independent_schemas_and_external_sources() {
 
 #[test]
 fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime() {
-    let runtime_fixture = RuntimeFixture::new();
     use nekos::components::writing::config::file::WritingConfigFile;
+    let runtime_fixture = RuntimeFixture::new();
     let writing_source = include_str!("../writing.toml");
-    for stale in [1, 2, 3, 4] {
+    for stale in [1, 2, 3, 4, 5] {
         assert!(
             WritingConfigFile::parse(&writing_source.replacen(
-                "version = 5",
+                "version = 6",
                 &format!("version = {stale}"),
                 1,
             ))
             .is_err()
         );
     }
-    for (current, legacy) in [
-        ("[draft]", "[writer]"),
-        (
-            "retain_attempt_thought_signatures =",
-            "revision_thought_signatures =",
-        ),
-    ] {
-        assert!(WritingConfigFile::parse(&writing_source.replacen(current, legacy, 1)).is_err());
-    }
+    assert!(WritingConfigFile::parse(&writing_source.replacen("[draft]", "[writer]", 1)).is_err());
     for section in ["[draft]", "[revision]"] {
-        let with_legacy_options = writing_source.replacen(
-            section,
-            &format!("{section}\nsuggested_options_enabled = false"),
-            1,
-        );
-        assert!(WritingConfigFile::parse(&with_legacy_options).is_err());
+        for legacy_line in [
+            "thinking_enabled = true",
+            "retain_attempt_thought_signatures = true",
+            "revision_thought_signatures = true",
+            "suggested_options_enabled = false",
+        ] {
+            let with_legacy =
+                writing_source.replacen(section, &format!("{section}\n{legacy_line}"), 1);
+            assert!(
+                WritingConfigFile::parse(&with_legacy).is_err(),
+                "expected rejection for {section} {legacy_line}"
+            );
+        }
     }
     for blank in ["", " \t "] {
         let mut bad_reminder: toml::Value = toml::from_str(writing_source).unwrap();
@@ -993,12 +1010,12 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
     use nekos::components::context::{HistoryPolicy, PrefixScope};
     use nekos::components::planning::config::file::PlanningConfigFile;
     let source = include_str!("../planning.toml");
-    let (planning, drama) = PlanningConfigFile::parse(source)
+    let planning = PlanningConfigFile::parse(source)
         .unwrap()
         .resolve(Path::new("."))
+        .unwrap()
         .unwrap();
-    let planning = planning.unwrap();
-    assert_eq!(planning.background.history, HistoryPolicy::Full);
+    assert_eq!(planning.background.history, HistoryPolicy::full());
     assert_eq!(
         planning.background.prefix_scope,
         PrefixScope::Shared("background_full".into())
@@ -1008,19 +1025,13 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
     assert_eq!(planning.characterizations_metric_window, 8);
     assert_eq!(
         planning.histories.events,
-        HistoryPolicy::Compact {
-            compaction_limit: 70_000,
-            retain_turns: 4,
-        }
+        HistoryPolicy::compact(70_000, 4).unwrap()
     );
     assert_eq!(
         planning.histories.persona,
-        HistoryPolicy::Compact {
-            compaction_limit: 55_000,
-            retain_turns: 8,
-        }
+        HistoryPolicy::compact(55_000, 8).unwrap()
     );
-    let drama = drama.unwrap();
+    let drama = planning.drama().unwrap();
     let setups = &drama.event_designer().setups;
     assert_eq!(setups.max_active_hooks, 30);
     assert_eq!(setups.max_scheduled_hooks, 40);
@@ -1281,8 +1292,8 @@ fn disabled_repetition_still_validates_policy_but_does_not_validate_its_client()
 
 #[test]
 fn retired_planner_metrics_configuration_is_rejected() {
-    let runtime_fixture = RuntimeFixture::new();
     use nekos::components::planning::config::file::PlanningConfigFile;
+    let runtime_fixture = RuntimeFixture::new();
     let planning = include_str!("../planning.toml");
     for field in [
         "window = 8",
@@ -1491,8 +1502,8 @@ fn repetition_actors_must_belong_to_planning_roster_when_planning_is_enabled() {
 
 #[test]
 fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
-    let runtime_fixture = RuntimeFixture::new();
     use nekos::config::ClientConfig;
+    let runtime_fixture = RuntimeFixture::new();
 
     for &kind in BackendKind::VARIANTS {
         let valid = valid_client_json(kind);
@@ -1515,14 +1526,14 @@ fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
 
         match kind {
             BackendKind::ClaudeCode | BackendKind::Antigravity | BackendKind::CodexAppServer => {
-                let mut enabled = valid.clone();
-                enabled["thinking"] = "enabled".into();
-                let client: ClientConfig = serde_json::from_value(enabled).unwrap();
-                assert_eq!(client.backend().call_options().thinking_enabled, Some(true));
-
-                let mut disabled = valid.clone();
-                disabled["thinking"] = "disabled".into();
-                assert!(serde_json::from_value::<ClientConfig>(disabled).is_err());
+                for removed_thinking in ["backend", "enabled", "disabled"] {
+                    let mut with_thinking = valid.clone();
+                    with_thinking["thinking"] = removed_thinking.into();
+                    assert!(
+                        serde_json::from_value::<ClientConfig>(with_thinking).is_err(),
+                        "{kind:?} must reject removed thinking={removed_thinking}"
+                    );
+                }
 
                 let mut with_provider = valid.clone();
                 with_provider["provider"] = "route".into();
@@ -1536,6 +1547,17 @@ fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
             }
         }
     }
+
+    let mut legacy_thinking: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    legacy_thinking["draft"]
+        .as_table_mut()
+        .unwrap()
+        .insert("thinking".into(), toml::Value::String("backend".into()));
+    assert!(
+        runtime_fixture
+            .parse(&toml::to_string(&legacy_thinking).unwrap())
+            .is_err()
+    );
 
     let mut legacy_v5: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
     let draft = legacy_v5["draft"].as_table_mut().unwrap();
@@ -1666,7 +1688,7 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
                 id: "test-ruleset".into(),
                 enabled: true,
                 writer_model: "writer".into(),
-                history: nekos::components::context::HistoryPolicy::Full,
+                history: nekos::components::context::HistoryPolicy::full(),
                 instructions: "classify".into(),
                 preservation_note: include_str!("../prompts/review/expression-preservation-note.md")
                     .trim()
@@ -1739,7 +1761,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 19", "version = 18", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 20", "version = 19", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
@@ -1890,7 +1912,7 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
             .contains_key(&PlanningTask::EnvironmentDesign)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 19", "version = 18", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 20", "version = 19", 1);
     assert!(
         runtime_fixture
             .parse(&obsolete_runtime)
@@ -2028,9 +2050,13 @@ fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs
         1,
     );
     assert!(resolve(&disabled).unwrap().unwrap().drama().is_none());
-    // Disabled Drama skips roster-dependent partner_pairs and external catalog checks.
+    // Disabled Drama skips roster-dependent partner_pairs and external catalog checks,
+    // while still validating static numeric ranges (such as core_share).
+    assert!(
+        resolve(&disabled.replacen("core_share = 0.25", "core_share = 0.0", 1)).is_err(),
+        "disabled drama must still validate static core_share range"
+    );
     for dormant in [
-        disabled.replacen("core_share = 0.25", "core_share = 0.0", 1),
         disabled.replacen("[\"巧克力\", \"香草\"]", "[\"巧克力\", \"不存在\"]", 1),
         disabled.replacen("drama-facets.json", "missing-facets.json", 1),
     ] {
@@ -2295,10 +2321,8 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
     for bad_limit in [codex_error_tokens, codex_error_tokens + 1] {
         // Planning task (persona on codex-app-server)
         let mut cfg = base.clone();
-        cfg.planner.as_mut().unwrap().histories.persona = HistoryPolicy::Compact {
-            compaction_limit: bad_limit,
-            retain_turns: 8,
-        };
+        cfg.planner.as_mut().unwrap().histories.persona =
+            HistoryPolicy::compact(bad_limit, 8).unwrap();
         let err = cfg
             .into_unchecked()
             .unwrap()
@@ -2319,10 +2343,7 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
             .find(|a| a.id.as_str() == "self_reference")
             .unwrap();
         self_ref.prefix_scope = nekos::components::context::PrefixScope::Private;
-        self_ref.history = HistoryPolicy::Compact {
-            compaction_limit: bad_limit,
-            retain_turns: 5,
-        };
+        self_ref.history = HistoryPolicy::compact(bad_limit, 5).unwrap();
         let err = cfg
             .into_unchecked()
             .unwrap()
@@ -2335,10 +2356,7 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
 
         // Repetition (codex-app-server)
         let mut cfg = base.clone();
-        cfg.review.repetition.history = HistoryPolicy::Compact {
-            compaction_limit: bad_limit,
-            retain_turns: 16,
-        };
+        cfg.review.repetition.history = HistoryPolicy::compact(bad_limit, 16).unwrap();
         let err = cfg
             .into_unchecked()
             .unwrap()
@@ -2359,10 +2377,7 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
         let mut cfg = base.clone();
         cfg.review = enabled_review.into_unchecked();
         let mut task = cfg.review.expression_tasks.remove(0).into_unchecked();
-        task.history = HistoryPolicy::Compact {
-            compaction_limit: bad_limit,
-            retain_turns: 5,
-        };
+        task.history = HistoryPolicy::compact(bad_limit, 5).unwrap();
         cfg.review
             .expression_tasks
             .insert(0, task.check().unwrap());
@@ -2380,10 +2395,7 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
     // Draft writer (antigravity) at exact threshold vs one below threshold
     {
         let mut bad = base.clone();
-        bad.writer.history = HistoryPolicy::Compact {
-            compaction_limit: agy_error_tokens,
-            retain_turns: 4,
-        };
+        bad.writer.history = HistoryPolicy::compact(agy_error_tokens, 4).unwrap();
         let err = bad
             .into_unchecked()
             .unwrap()
@@ -2395,10 +2407,7 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
         assert!(rendered.contains("compaction_limit"), "{rendered}");
 
         let mut ok = base;
-        ok.writer.history = HistoryPolicy::Compact {
-            compaction_limit: agy_error_tokens - 1,
-            retain_turns: 4,
-        };
+        ok.writer.history = HistoryPolicy::compact(agy_error_tokens - 1, 4).unwrap();
         ok.into_unchecked()
             .unwrap()
             .check()
@@ -2476,4 +2485,78 @@ fn disabled_optional_features_allow_swapping_roster_and_writer_model_without_edi
         .unwrap()
         .check()
         .expect("swapping roster and draft model with disabled optional features must succeed");
+}
+
+#[test]
+fn backend_settings_reject_cross_backend_work_dir_and_profile_dir_overlap() {
+    use nekos_inference::backends::environment::CliEnvironment;
+
+    let runtime_fixture = RuntimeFixture::new();
+    let base = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let root = tempfile::tempdir().unwrap();
+
+    // Case 1: antigravity work_dir overlaps codex profile_dir (equal and nested child).
+    for agy_work in [
+        root.path().join("codex-profile"),
+        root.path().join("codex-profile/sub"),
+    ] {
+        let mut cfg = base.llm_backends.clone();
+        cfg.antigravity.as_mut().unwrap().environment = CliEnvironment::new(
+            root.path().join("agy-profile"),
+            agy_work,
+            vec![],
+        );
+        cfg.codex_app_server.as_mut().unwrap().environment = CliEnvironment::new(
+            root.path().join("codex-profile"),
+            root.path().join("codex-work"),
+            vec![],
+        );
+        let err = cfg
+            .resolve(root.path())
+            .err()
+            .expect("antigravity work_dir overlapping codex profile_dir must be rejected");
+        assert!(
+            err.to_string().contains("work_dir and profile_dir"),
+            "{err}"
+        );
+    }
+
+    // Case 2: codex work_dir overlaps antigravity profile_dir (ancestor).
+    {
+        let mut cfg = base.llm_backends.clone();
+        cfg.antigravity.as_mut().unwrap().environment = CliEnvironment::new(
+            root.path().join("shared-root/agy-profile"),
+            root.path().join("agy-work"),
+            vec![],
+        );
+        cfg.codex_app_server.as_mut().unwrap().environment = CliEnvironment::new(
+            root.path().join("codex-profile"),
+            root.path().join("shared-root"),
+            vec![],
+        );
+        let err = cfg
+            .resolve(root.path())
+            .err()
+            .expect("codex work_dir enclosing antigravity profile_dir must be rejected");
+        assert!(
+            err.to_string().contains("work_dir and profile_dir"),
+            "{err}"
+        );
+    }
+
+    // Case 3: disjoint profiles and work dirs resolve cleanly.
+    {
+        let mut cfg = base.llm_backends.clone();
+        cfg.antigravity.as_mut().unwrap().environment = CliEnvironment::new(
+            root.path().join("agy-profile"),
+            root.path().join("agy-work"),
+            vec![],
+        );
+        cfg.codex_app_server.as_mut().unwrap().environment = CliEnvironment::new(
+            root.path().join("codex-profile"),
+            root.path().join("codex-work"),
+            vec![],
+        );
+        assert!(cfg.resolve(root.path()).is_ok());
+    }
 }

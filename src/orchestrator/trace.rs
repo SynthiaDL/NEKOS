@@ -7,6 +7,83 @@ use nekos_inference::{
 };
 use nekos_storage::Storage;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+
+/// Exhaustive classification of non-billable local diagnostic stages persisted in `AttemptTrace`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
+pub enum LocalDiagnosticKind {
+    DramaDraw,
+    RelationshipDraw,
+    ProposalRejections,
+    DramaWishSeed,
+    RecognitionPrewarmTimeoutRetry,
+    ExpressionTaskDecision,
+    ContextWarning,
+    ContextLimitExceeded,
+}
+
+impl LocalDiagnosticKind {
+    pub fn parse(stage: &str) -> Option<Self> {
+        match stage {
+            "drama_draw" => Some(Self::DramaDraw),
+            "relationship_draw" => Some(Self::RelationshipDraw),
+            "proposal_rejections" => Some(Self::ProposalRejections),
+            "drama_wish_seed" => Some(Self::DramaWishSeed),
+            "recognition_prewarm_timeout_retry" => Some(Self::RecognitionPrewarmTimeoutRetry),
+            "context_warning" => Some(Self::ContextWarning),
+            "context_limit_exceeded" => Some(Self::ContextLimitExceeded),
+            _ if stage.starts_with("expression_task:") && stage.ends_with(":decision") => {
+                Some(Self::ExpressionTaskDecision)
+            }
+            _ => None,
+        }
+    }
+
+    pub const fn sample_stage_name(self) -> &'static str {
+        match self {
+            Self::DramaDraw => "drama_draw",
+            Self::RelationshipDraw => "relationship_draw",
+            Self::ProposalRejections => "proposal_rejections",
+            Self::DramaWishSeed => "drama_wish_seed",
+            Self::RecognitionPrewarmTimeoutRetry => "recognition_prewarm_timeout_retry",
+            Self::ExpressionTaskDecision => "expression_task:sample:decision",
+            Self::ContextWarning => "context_warning",
+            Self::ContextLimitExceeded => "context_limit_exceeded",
+        }
+    }
+}
+
+/// Typed stage identifier for local workflow/component diagnostics written via `AttemptTrace`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LocalDiagnosticStage<'a> {
+    DramaDraw,
+    RelationshipDraw,
+    ProposalRejections,
+    DramaWishSeed,
+    RecognitionPrewarmTimeoutRetry,
+    ExpressionTaskDecision(&'a str),
+    ContextWarning,
+    ContextLimitExceeded,
+}
+
+impl LocalDiagnosticStage<'_> {
+    fn stage_name(self) -> Cow<'static, str> {
+        match self {
+            Self::DramaDraw => Cow::Borrowed("drama_draw"),
+            Self::RelationshipDraw => Cow::Borrowed("relationship_draw"),
+            Self::ProposalRejections => Cow::Borrowed("proposal_rejections"),
+            Self::DramaWishSeed => Cow::Borrowed("drama_wish_seed"),
+            Self::RecognitionPrewarmTimeoutRetry => {
+                Cow::Borrowed("recognition_prewarm_timeout_retry")
+            }
+            Self::ExpressionTaskDecision(task_id) => {
+                Cow::Owned(format!("expression_task:{task_id}:decision"))
+            }
+            Self::ContextWarning => Cow::Borrowed("context_warning"),
+            Self::ContextLimitExceeded => Cow::Borrowed("context_limit_exceeded"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ContextWarningNotice {
@@ -223,10 +300,6 @@ impl<'a> AttemptTrace<'a> {
     pub(super) fn request_id(&self) -> &'a str {
         self.request_id
     }
-    #[cfg(test)]
-    pub(super) fn into_usage(self) -> Vec<Usage> {
-        self.usage
-    }
     pub(super) fn into_parts(self) -> (Vec<Usage>, Vec<ContextWarningNotice>) {
         (self.usage, self.context_warnings)
     }
@@ -293,14 +366,8 @@ impl<'a> AttemptTrace<'a> {
     ) -> Result<()> {
         let payload = notice.payload(replayed).to_string();
         self.context_warnings.push(notice);
-        self.record_stage(
-            "context_warning",
-            "local",
-            "context_guard",
-            payload,
-            ModelMetrics::default(),
-        )
-        .await
+        self.record_local_stage(LocalDiagnosticStage::ContextWarning, "context_guard", payload)
+            .await
     }
 
     pub(super) async fn review_result<T>(
@@ -365,18 +432,50 @@ impl<'a> AttemptTrace<'a> {
             self.usage.push(s.usage.clone());
         }
         let payload = limit_payload(stage, ctx).to_string();
-        self.record_stage(
-            "context_limit_exceeded",
-            "local",
+        self.record_local_stage(
+            LocalDiagnosticStage::ContextLimitExceeded,
             "context_guard",
             payload,
-            ModelMetrics::default(),
         )
         .await
     }
 
+    /// Persist a typed local diagnostic stage guaranteed to have a `:debug attempt` renderer.
+    pub(super) async fn record_local_stage(
+        &mut self,
+        stage: LocalDiagnosticStage<'_>,
+        source: &str,
+        output: impl Into<String>,
+    ) -> Result<()> {
+        let name = stage.stage_name();
+        self.record_stage(&name, "local", source, output, ModelMetrics::default())
+            .await
+    }
+
+    /// Persist a local protocol-validation failure stage for a named model request.
+    pub(super) async fn record_validation_stage(
+        &mut self,
+        stage: &str,
+        error: impl Into<String>,
+    ) -> Result<()> {
+        self.record_stage(stage, "local", "validator", error, ModelMetrics::default())
+            .await
+    }
+
+    /// Persist a failed model-stage error record without billable usage.
+    pub(super) async fn record_error_stage(
+        &mut self,
+        stage: &str,
+        backend: &str,
+        model: &str,
+        error: impl Into<String>,
+    ) -> Result<()> {
+        self.record_stage(stage, backend, model, error, ModelMetrics::default())
+            .await
+    }
+
     /// Diagnostic events have no billable model usage.
-    pub(super) async fn record_stage(
+    async fn record_stage(
         &mut self,
         stage: &str,
         backend: &str,
@@ -638,7 +737,7 @@ mod tests {
             .record_model_stage("drama_comedy_replay", "local", "prepared_cache", &replay)
             .await
             .unwrap();
-        let usage = trace.into_usage();
+        let (usage, _) = trace.into_parts();
         assert_eq!(
             usage,
             vec![output.usage.clone(), output.usage.clone(), Usage::ZERO]
@@ -705,7 +804,7 @@ mod tests {
         let stages = storage.stages("not-created-yet").await.unwrap();
         assert_eq!(stages.len(), 1);
         assert_eq!(stages[0].stage_index, 0);
-        assert_eq!(trace.into_usage(), vec![output.usage]);
+        assert_eq!(trace.into_parts().0, vec![output.usage]);
     }
 
     #[tokio::test]

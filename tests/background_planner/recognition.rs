@@ -521,7 +521,9 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     )
     .unwrap();
     let planner = nekos::components::planning::WorldPlanningSession::new(
-        world,
+        nekos::components::planning::state::StoredPlanningState::new(world)
+            .check()
+            .unwrap(),
         &checked_planning,
         fixture.context().clone(),
         String::new(),

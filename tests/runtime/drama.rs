@@ -62,6 +62,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     let next_state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(next_state.directions.is_empty());
@@ -241,13 +242,7 @@ impl nekos_inference::types::StructuredClient for CouplingClient {
                     .as_ref()
                     .expect("coupling request binds logical context");
                 assert!(!logical.fixed.is_empty());
-                assert!(matches!(
-                    logical.compaction,
-                    nekos_inference::CompactionPolicy::Compact {
-                        retain_turns: 8,
-                        ..
-                    }
-                ));
+                assert_eq!(logical.compaction.retain_turns(), Some(8));
                 return Ok(output(serde_json::json!({
                     "current_step":"协调共同操作", "strong_coupling":self.strong.load(std::sync::atomic::Ordering::SeqCst)
                 })));
@@ -328,6 +323,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     let state = planning_state(&storage, &current.boundary())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(state.strongly_coupled());
@@ -377,6 +373,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
             .await
             .unwrap()
             .drama
+            .as_ref()
             .unwrap()
             .strongly_coupled()
     );
@@ -485,6 +482,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     let assigned = state.last_trace.as_ref().unwrap()["characterizations"]

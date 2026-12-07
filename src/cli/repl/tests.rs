@@ -274,6 +274,7 @@ fn help_is_generated_from_commands_and_written_to_stdout() {
         (":scene --help", "list"),
         (":session new --help", "--file"),
         (":debug --help", "attempts"),
+        (":debug attempts --help", "duplicate"),
         (":debug drama --help", "draw"),
     ] {
         let help = Command::parse(input).unwrap_err();
@@ -684,8 +685,9 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     assert!(!error.contains("请修正输入后重试"));
     assert!(out.is_empty());
     assert_eq!(executor.current_session_id(), Some(selected.as_str()));
+    let selected_boundary = runtime.storage().boundary(&selected).await.unwrap();
     assert!(
-        context_storage::transcript(runtime.storage(), &selected)
+        context_storage::transcript(runtime.storage(), &selected_boundary)
             .await
             .unwrap()
             .is_empty()
@@ -777,7 +779,30 @@ async fn debug_config_and_lanes_return_structured_data() {
 
     let config_res = executor.execute(Command::DebugConfig).await;
     assert!(config_res.failure.is_none());
-    assert!(matches!(config_res.events.as_slice(), [Event::Config(_)]));
+    let [Event::Config(config_info)] = config_res.events.as_slice() else {
+        panic!("expected single Event::Config, got {} events", config_res.events.len());
+    };
+    let mut rendered_config = Vec::new();
+    super::terminal::render_config(&mut rendered_config, config_info).unwrap();
+    let rendered_config = String::from_utf8(rendered_config).unwrap();
+    assert!(
+        rendered_config.contains("turn_reminder=")
+            && !rendered_config.contains("thinking_enabled=")
+            && !rendered_config.contains("retain_attempt_thought_signatures="),
+        "{rendered_config}"
+    );
+    assert!(
+        rendered_config.contains("include_target_narrative=")
+            && rendered_config.contains("scene=")
+            && rendered_config.contains("world="),
+        "{rendered_config}"
+    );
+    for secret_marker in ["API_KEY", "Bearer ", "sk-", "SECRET", "TOKEN="] {
+        assert!(
+            !rendered_config.contains(secret_marker),
+            "credential marker {secret_marker} leaked into :debug config: {rendered_config}"
+        );
+    }
 
     let session_id = executor.current_session_id().unwrap().to_owned();
     let lane = BackendConversation {
@@ -1244,11 +1269,12 @@ async fn debug_attempts_status_filter_validation_and_total_count() {
 #[test]
 fn debug_state_and_config_and_planning_render_details() {
     use super::terminal::{render_config, render_planning, render_state};
-    use nekos::components::context::StoryContext;
+    use nekos::components::context::{HistoryPolicy, StoryContext};
     use nekos::components::planning::state::PlanningState;
     use nekos::orchestrator::{
-        DebugAuditBinding, DebugConfigInfo, DebugModelBinding, DebugRepetitionConfig,
-        DebugTaskBinding,
+        DebugAuditBinding, DebugBackendCacheStrategy, DebugConfigInfo,
+        DebugDramaInterventionConfig, DebugExpressionTaskBinding, DebugModelBinding,
+        DebugPlanningWindowsConfig, DebugRepetitionConfig, DebugTaskBinding, DebugWritingConfig,
     };
     use nekos_contracts::persistence::Session;
 
@@ -1272,10 +1298,6 @@ fn debug_state_and_config_and_planning_render_details() {
     assert!(state_str.contains("revision=42"), "{state_str}");
 
     // 2. render_config includes backend cache strategies, history policies, prefix scopes, and windows
-    use nekos::components::context::HistoryPolicy;
-    use nekos::orchestrator::{
-        DebugBackendCacheStrategy, DebugExpressionTaskBinding, DebugPlanningWindowsConfig,
-    };
     let mut config_out = Vec::new();
     let config = DebugConfigInfo {
         backend_environments: vec!["test：直连；内置根证书".into()],
@@ -1304,28 +1326,34 @@ fn debug_state_and_config_and_planning_render_details() {
             backend: "backend_w".into(),
             model: "model_w".into(),
         },
-        writer_history: HistoryPolicy::Full,
+        writer_history: HistoryPolicy::full(),
+        writer_config: DebugWritingConfig {
+            has_turn_reminder: true,
+        },
         revision_writer_binding: DebugModelBinding {
             backend: "backend_rw".into(),
             model: "model_rw".into(),
         },
-        revision_writer_history: HistoryPolicy::Full,
+        revision_writer_history: HistoryPolicy::full(),
+        revision_writer_config: DebugWritingConfig {
+            has_turn_reminder: false,
+        },
         verification_binding: DebugModelBinding {
             backend: "backend_v".into(),
             model: "model_v".into(),
         },
-        verification_history: HistoryPolicy::Full,
+        verification_history: HistoryPolicy::full(),
         verification_prefix_scope: "review_full".into(),
         revision_continuity_binding: DebugModelBinding {
             backend: "backend_c".into(),
             model: "model_c".into(),
         },
-        revision_continuity_history: HistoryPolicy::Full,
+        revision_continuity_history: HistoryPolicy::full(),
         revision_continuity_prefix_scope: "review_full".into(),
         audit_bindings: vec![DebugAuditBinding {
             id: "continuity".into(),
             world: nekos::components::review::config::AuditWorldMode::Review,
-            history: HistoryPolicy::Full,
+            history: HistoryPolicy::full(),
             prefix_scope: "review_full".into(),
             binding: DebugModelBinding {
                 backend: "audit_backend".into(),
@@ -1334,10 +1362,7 @@ fn debug_state_and_config_and_planning_render_details() {
         }],
         repetition: DebugRepetitionConfig {
             enabled: true,
-            history: HistoryPolicy::Compact {
-                compaction_limit: 55_000,
-                retain_turns: 16,
-            },
+            history: HistoryPolicy::compact(55_000, 16).unwrap(),
             recent_window: 8,
             focus_window: 4,
             replay_window: 16,
@@ -1346,22 +1371,37 @@ fn debug_state_and_config_and_planning_render_details() {
             backend: "rep_backend".into(),
             model: "rep_model".into(),
         }),
-        expression_tasks: vec![DebugExpressionTaskBinding {
-            id: "expression".into(),
-            enabled: true,
-            history: HistoryPolicy::Compact {
-                compaction_limit: 55_000,
-                retain_turns: 5,
+        expression_tasks: vec![
+            DebugExpressionTaskBinding {
+                id: "expression".into(),
+                enabled: true,
+                history: HistoryPolicy::compact(55_000, 5).unwrap(),
+                scene: true,
+                recent_turns: 5,
+                include_target_narrative: true,
+                world: nekos::components::expression_tasks::config::WorldMode::Review,
+                binding: DebugModelBinding {
+                    backend: "expression_backend".into(),
+                    model: "expression_model".into(),
+                },
             },
-            recent_turns: 5,
-            binding: DebugModelBinding {
-                backend: "expression_backend".into(),
-                model: "expression_model".into(),
+            DebugExpressionTaskBinding {
+                id: "expression_plain".into(),
+                enabled: false,
+                history: HistoryPolicy::full(),
+                scene: false,
+                recent_turns: 0,
+                include_target_narrative: false,
+                world: nekos::components::expression_tasks::config::WorldMode::None,
+                binding: DebugModelBinding {
+                    backend: "-".into(),
+                    model: "-".into(),
+                },
             },
-        }],
+        ],
         planner_enabled: true,
         background_context: Some(nekos::orchestrator::DebugBackgroundContextConfig {
-            history: HistoryPolicy::Full,
+            history: HistoryPolicy::full(),
             prefix_scope: "background_full".into(),
         }),
         planning_windows: Some(DebugPlanningWindowsConfig {
@@ -1372,13 +1412,20 @@ fn debug_state_and_config_and_planning_render_details() {
         planning_tasks: vec![DebugTaskBinding {
             id: "background".into(),
             enabled: false,
-            history: Some(HistoryPolicy::Full),
+            history: Some(HistoryPolicy::full()),
             binding: DebugModelBinding {
                 backend: "planning_backend".into(),
                 model: "planning_model".into(),
             },
         }],
         drama_enabled: true,
+        drama_intervention: Some(DebugDramaInterventionConfig {
+            cooldown_turns: 2,
+            max_direction_actors: 4,
+            sampling_seed: Some("eval-seed-42".into()),
+            appearance_window: 8,
+            appearance_penalty: 3,
+        }),
         counterpart_selection: Some(
             nekos::components::planning::drama::CounterpartSelectionConfig::CorePartnerBias {
                 partner_pairs: vec![["甲".into(), "乙".into()]],
@@ -1408,10 +1455,7 @@ fn debug_state_and_config_and_planning_render_details() {
             candidate_count: 5,
             max_active_hooks: 30,
             max_scheduled_hooks: 40,
-            history: HistoryPolicy::Compact {
-                compaction_limit: 65_000,
-                retain_turns: 8,
-            },
+            history: HistoryPolicy::compact(65_000, 8).unwrap(),
         }),
         payoff: Some(nekos::orchestrator::DebugPayoffConfig {
             candidate_count: 5,
@@ -1419,10 +1463,7 @@ fn debug_state_and_config_and_planning_render_details() {
             player_reject_backoff_turns: vec![6, 12],
             ordinary_priority_pressure: 6.0,
         }),
-        turn_tone_history: Some(HistoryPolicy::Compact {
-            compaction_limit: 55_000,
-            retain_turns: 4,
-        }),
+        turn_tone_history: Some(HistoryPolicy::compact(55_000, 4).unwrap()),
         environment: Some(nekos::orchestrator::DebugEnvironmentConfig {
             enabled: true,
             entry_probability: 0.5,
@@ -1435,10 +1476,7 @@ fn debug_state_and_config_and_planning_render_details() {
             dedup_window: 8,
             candidate_count: 4,
         }),
-        environment_gate_history: Some(HistoryPolicy::Compact {
-            compaction_limit: 55_000,
-            retain_turns: 8,
-        }),
+        environment_gate_history: Some(HistoryPolicy::compact(55_000, 8).unwrap()),
         wish: Some(nekos::orchestrator::DebugWishConfig {
             enabled: true,
             target_pool_size: 2,
@@ -1462,15 +1500,11 @@ fn debug_state_and_config_and_planning_render_details() {
                     allow_solo: true,
                 },
         }),
-        wish_gate_history: Some(HistoryPolicy::Compact {
-            compaction_limit: 55_000,
-            retain_turns: 6,
-        }),
+        wish_gate_history: Some(HistoryPolicy::compact(55_000, 6).unwrap()),
         options: nekos::orchestrator::DebugOptionsConfig {
             enabled: true,
             option_count: 3,
-            history: HistoryPolicy::Full,
-            thinking_enabled: true,
+            history: HistoryPolicy::full(),
             protocol_repair_attempts: 1,
             binding: Some(DebugModelBinding {
                 backend: "opt_backend".into(),
@@ -1488,13 +1522,15 @@ fn debug_state_and_config_and_planning_render_details() {
         "backend_w:model_w: 上限 512000 tokens（告警 80.0% / 409600，错误 90.0% / 460800）",
         "对象采样: core_partner_bias，每个核心对象占命名权重=0.25，包含当前玩家=true",
         "采样搭档: 甲↔乙",
-        "正文初稿模型: backend_w:model_w (history=full)",
-        "正文返修模型: backend_rw:model_rw (history=full)",
+        "正文初稿模型: backend_w:model_w (history=full, turn_reminder=true)",
+        "正文返修模型: backend_rw:model_rw (history=full, turn_reminder=false)",
         "终验模型: backend_v:model_v (history=full, prefix_scope=review_full)",
         "连续性检查模型: backend_c:model_c (history=full, prefix_scope=review_full)",
         "重复检查: 启用=true, history=compact(limit=55000, retain=16), recent_window=8, focus_window=4, replay_window=16, 绑定=rep_backend:rep_model",
         "  - continuity (world=review, history=full, prefix_scope=review_full): audit_backend:audit_model",
-        "  - expression (启用=true, history=compact(limit=55000, retain=5), recent_turns=5): expression_backend:expression_model",
+        "  - expression (启用=true, history=compact(limit=55000, retain=5), scene=true, recent_turns=5, include_target_narrative=true, world=review): expression_backend:expression_model",
+        "  - expression_plain (启用=false, history=full, scene=false, recent_turns=0, include_target_narrative=false, world=none): -:-",
+        "Drama 干预参数: cooldown_turns=2, max_direction_actors=4, sampling_seed=eval-seed-42, diversity.appearance_window=8, diversity.appearance_penalty=3",
         "背景更新上下文: history=full, prefix_scope=background_full",
         "规划逻辑窗口: persona.metric_window=8, relationships.opportunity_window=8, characterizations.metric_window=8",
         "  - background (启用=false, history=full): planning_backend:planning_model",
@@ -1512,7 +1548,7 @@ fn debug_state_and_config_and_planning_render_details() {
         "{config_str}"
     );
     assert!(
-        config_str.contains("建议选项: 启用=true, 数量=3, history=full, thinking=true, 纠错预算=1, 绑定=opt_backend:opt_model"),
+        config_str.contains("建议选项: 启用=true, 数量=3, history=full, 纠错预算=1, 绑定=opt_backend:opt_model"),
         "{config_str}"
     );
     assert!(
@@ -2639,4 +2675,1062 @@ async fn zero_turn_scene_session_displays_scene_context_until_first_turn_commits
     let forked_text = String::from_utf8(out).unwrap();
     assert!(forked_text.contains("场景标题: La Soleil 的工作日早晨（新会话，尚未产生回合）"));
     assert!(forked_text.contains(&format!("\n[场景前情]\n{scene_context}\n")));
+}
+
+#[tokio::test]
+async fn ctrl_c_gating_skips_notice_and_exit_after_cancel_receiver_drops() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    // 1. Local commit phase: cancel_rx was already dropped before Ctrl+C arrives.
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    drop(cancel_rx);
+    let waits = Arc::new(AtomicUsize::new(0));
+    let notices = Arc::new(AtomicUsize::new(0));
+    let waits_clone = Arc::clone(&waits);
+    let notices_clone = Arc::clone(&notices);
+    let should_exit = super::handle_turn_ctrl_c(
+        move || {
+            waits_clone.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Ok(()))
+        },
+        cancel_tx,
+        move || {
+            notices_clone.fetch_add(1, Ordering::SeqCst);
+        },
+    )
+    .await;
+    assert!(!should_exit, "commit-phase Ctrl+C must not force exit(130)");
+    assert_eq!(notices.load(Ordering::SeqCst), 0);
+    assert_eq!(waits.load(Ordering::SeqCst), 1);
+
+    // 2. Generation phase with a single Ctrl+C (second signal fails/does not arrive):
+    // sends cancel and prints notice, but does not force exit.
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    let waits = Arc::new(AtomicUsize::new(0));
+    let notices = Arc::new(AtomicUsize::new(0));
+    let waits_clone = Arc::clone(&waits);
+    let notices_clone = Arc::clone(&notices);
+    let should_exit = super::handle_turn_ctrl_c(
+        move || {
+            let n = waits_clone.fetch_add(1, Ordering::SeqCst);
+            let res = if n == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "no second signal",
+                ))
+            };
+            std::future::ready(res)
+        },
+        cancel_tx,
+        move || {
+            notices_clone.fetch_add(1, Ordering::SeqCst);
+        },
+    )
+    .await;
+    assert!(!should_exit);
+    assert!(cancel_rx.await.is_ok());
+    assert_eq!(notices.load(Ordering::SeqCst), 1);
+    assert_eq!(waits.load(Ordering::SeqCst), 2);
+
+    // 3. Generation phase with two Ctrl+C signals: prints notice and requests forced exit(130).
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    let waits = Arc::new(AtomicUsize::new(0));
+    let notices = Arc::new(AtomicUsize::new(0));
+    let waits_clone = Arc::clone(&waits);
+    let notices_clone = Arc::clone(&notices);
+    let should_exit = super::handle_turn_ctrl_c(
+        move || {
+            waits_clone.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Ok(()))
+        },
+        cancel_tx,
+        move || {
+            notices_clone.fetch_add(1, Ordering::SeqCst);
+        },
+    )
+    .await;
+    assert!(should_exit);
+    assert!(cancel_rx.await.is_ok());
+    assert_eq!(notices.load(Ordering::SeqCst), 1);
+    assert_eq!(waits.load(Ordering::SeqCst), 2);
+
+    // 4. Signal listener failure before any Ctrl+C: does not cancel or notify.
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    let notices = Arc::new(AtomicUsize::new(0));
+    let notices_clone = Arc::clone(&notices);
+    let should_exit = super::handle_turn_ctrl_c(
+        || {
+            std::future::ready(Err(std::io::Error::other("signal handler unavailable")))
+        },
+        cancel_tx,
+        move || {
+            notices_clone.fetch_add(1, Ordering::SeqCst);
+        },
+    )
+    .await;
+    assert!(!should_exit);
+    assert!(cancel_rx.await.is_err());
+    assert_eq!(notices.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn debug_attempt_renders_writer_and_options_stages_from_json_value() {
+    use nekos_contracts::persistence::{
+        AttemptKind, AttemptStatus, GenerationAttempt, GenerationAttemptData, GenerationStage,
+    };
+
+    let attempt = GenerationAttempt::new(GenerationAttemptData {
+        id: "att-json-1".into(),
+        session_id: "sess-1".into(),
+        request_id: "req-1".into(),
+        parent_turn_id: None,
+        kind: AttemptKind::Turn,
+        status: AttemptStatus::Completed,
+        linked_turn_id: Some("turn-1".into()),
+        created_at: 1000,
+        finished_at: Some(1005),
+    })
+    .check()
+    .unwrap();
+
+    let stage = |stage_index: u32, name: &str, output: &str| GenerationStage {
+        attempt_id: "att-json-1".into(),
+        stage_index,
+        stage: name.into(),
+        backend: "fake".into(),
+        model: "fake-model".into(),
+        input: None,
+        output: output.into(),
+        usage: Usage::ZERO,
+        duration_ms: 10,
+        request_attempts: 1,
+        retry_wait_ms: 0,
+        cli_version: None,
+        instructions_bytes: None,
+        session_reused: None,
+        cache_strategy: None,
+        prefix_cache_key: None,
+        compacted: None,
+        physical_input_tokens: None,
+        context_window: None,
+    };
+
+    let stages = vec![
+        stage(
+            0,
+            "writer_draft",
+            r#"{"elapsed_minutes":5,"narrative":"香草：早安。"}"#,
+        ),
+        stage(
+            1,
+            "writer_revision_1",
+            r#"{"elapsed_minutes":3,"narrative":"巧克力：修好了。"}"#,
+        ),
+        stage(
+            2,
+            "writer_draft",
+            r#"{"elapsed_minutes":5,"narrative":"带多余字段","unexpected":true}"#,
+        ),
+        stage(3, "writer_draft", "not-json-output"),
+        stage(
+            4,
+            "options_generation",
+            r#"{"options":[{"input":"嘉祥：先看看烤箱。","note":"确认温度。"},{"input":"嘉祥：问问香草。","note":null},{"input":"[走向吧台]"}]}"#,
+        ),
+        stage(
+            5,
+            "options_repair_1",
+            r#"{"options":[{"input":"嘉祥：再试一次。","note":null}]}"#,
+        ),
+        stage(
+            6,
+            "options_generation",
+            r#"{"options":[{"input":"嘉祥：带多余字段。","note":null,"label":"旧字段"}]}"#,
+        ),
+    ];
+
+    let mut out = Vec::new();
+    super::terminal::render_attempt(&mut out, &attempt, &stages, false).unwrap();
+    let rendered = String::from_utf8(out).unwrap();
+
+    assert!(
+        rendered.contains("elapsed_minutes: 5\n香草：早安。\n"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("elapsed_minutes: 3\n巧克力：修好了。\n"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("\"unexpected\": true"), "{rendered}");
+    assert!(rendered.contains("not-json-output"), "{rendered}");
+    assert!(
+        rendered.contains(
+            "options:\n  1. 嘉祥：先看看烤箱。\n     注：确认温度。\n  2. 嘉祥：问问香草。\n  3. [走向吧台]\n"
+        ),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("options:\n  1. 嘉祥：再试一次。\n"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("\"label\": \"旧字段\""), "{rendered}");
+}
+
+#[test]
+fn every_local_diagnostic_stage_variant_renders_chinese_header_in_debug_attempt() {
+    use nekos::orchestrator::LocalDiagnosticKind;
+    use strum::VariantArray;
+
+    let attempt = nekos_contracts::persistence::GenerationAttempt::new(
+        nekos_contracts::persistence::GenerationAttemptData {
+            id: "att-local-diag".into(),
+            session_id: "sess-local-diag".into(),
+            request_id: "req-local-diag".into(),
+            parent_turn_id: None,
+            kind: nekos_contracts::persistence::AttemptKind::Turn,
+            status: nekos_contracts::persistence::AttemptStatus::Completed,
+            linked_turn_id: Some("turn-1".into()),
+            created_at: 1_700_000_000,
+            finished_at: Some(1_700_000_001),
+        },
+    )
+    .check()
+    .unwrap();
+
+    for (idx, kind) in LocalDiagnosticKind::VARIANTS.iter().copied().enumerate() {
+        let name = kind.sample_stage_name();
+        assert_eq!(LocalDiagnosticKind::parse(name), Some(kind));
+        let output = match kind {
+            LocalDiagnosticKind::RecognitionPrewarmTimeoutRetry => {
+                r#"{"stage":"planning_relationships"}"#
+            }
+            _ => "{}",
+        };
+        let stage = nekos_contracts::persistence::GenerationStage {
+            attempt_id: "att-local-diag".into(),
+            stage_index: u32::try_from(idx).unwrap(),
+            stage: name.into(),
+            backend: "local".into(),
+            model: "workflow".into(),
+            input: None,
+            output: output.into(),
+            usage: nekos_contracts::Usage::ZERO,
+            duration_ms: 0,
+            request_attempts: 0,
+            retry_wait_ms: 0,
+            cli_version: None,
+            instructions_bytes: None,
+            session_reused: None,
+            cache_strategy: None,
+            prefix_cache_key: None,
+            compacted: None,
+            physical_input_tokens: None,
+            context_window: None,
+        };
+        let mut out = Vec::new();
+        super::terminal::render_attempt(&mut out, &attempt, &[stage], false).unwrap();
+        let rendered = String::from_utf8(out).unwrap();
+        assert!(
+            rendered.contains('\n') && rendered.contains('['),
+            "missing Chinese diagnostic header for {kind:?} ({name}):\n{rendered}"
+        );
+        if kind == LocalDiagnosticKind::RecognitionPrewarmTimeoutRetry {
+            assert!(
+                rendered.contains("[预热识别超时补跑]")
+                    && rendered.contains("planning_relationships"),
+                "{rendered}"
+            );
+        }
+    }
+
+    let replay_stage = nekos_contracts::persistence::GenerationStage {
+        attempt_id: "att-local-diag".into(),
+        stage_index: 99,
+        stage: "drama_turn_tone_prewarm_replay".into(),
+        backend: "local".into(),
+        model: "prewarm".into(),
+        input: None,
+        output: r#"{"tone":"routine_neutral"}"#.into(),
+        usage: nekos_contracts::Usage::ZERO,
+        duration_ms: 0,
+        request_attempts: 0,
+        retry_wait_ms: 0,
+        cli_version: None,
+        instructions_bytes: None,
+        session_reused: None,
+        cache_strategy: None,
+        prefix_cache_key: None,
+        compacted: None,
+        physical_input_tokens: None,
+        context_window: None,
+    };
+    let mut out = Vec::new();
+    super::terminal::render_attempt(&mut out, &attempt, &[replay_stage], false).unwrap();
+    let rendered = String::from_utf8(out).unwrap();
+    assert!(rendered.contains("[回合基调分类]"), "{rendered}");
+}
+
+#[test]
+fn debug_config_renders_branch_sampling_seed_and_runtime_drama_intervention_without_credentials() {
+    use nekos::components::context::HistoryPolicy;
+    use nekos::orchestrator::{
+        DebugConfigInfo, DebugDramaInterventionConfig, DebugModelBinding, DebugOptionsConfig,
+        DebugRepetitionConfig, DebugWritingConfig,
+    };
+
+    let config = DebugConfigInfo {
+        backend_environments: vec!["offline：直连".into()],
+        backend_cache_strategies: vec![],
+        context_limits: vec![],
+        database_path: PathBuf::from("game.db"),
+        max_revision_rounds: 2,
+        writer_binding: DebugModelBinding {
+            backend: "b".into(),
+            model: "m".into(),
+        },
+        writer_history: HistoryPolicy::full(),
+        writer_config: DebugWritingConfig {
+            has_turn_reminder: false,
+        },
+        revision_writer_binding: DebugModelBinding {
+            backend: "b".into(),
+            model: "m".into(),
+        },
+        revision_writer_history: HistoryPolicy::full(),
+        revision_writer_config: DebugWritingConfig {
+            has_turn_reminder: true,
+        },
+        verification_binding: DebugModelBinding {
+            backend: "b".into(),
+            model: "m".into(),
+        },
+        verification_history: HistoryPolicy::full(),
+        verification_prefix_scope: "review_full".into(),
+        revision_continuity_binding: DebugModelBinding {
+            backend: "b".into(),
+            model: "m".into(),
+        },
+        revision_continuity_history: HistoryPolicy::full(),
+        revision_continuity_prefix_scope: "review_full".into(),
+        audit_bindings: vec![],
+        repetition: DebugRepetitionConfig {
+            enabled: false,
+            history: HistoryPolicy::full(),
+            recent_window: 4,
+            focus_window: 2,
+            replay_window: 4,
+        },
+        repetition_binding: None,
+        expression_tasks: vec![],
+        planner_enabled: true,
+        background_context: None,
+        planning_windows: None,
+        planning_tasks: vec![],
+        drama_enabled: true,
+        drama_intervention: Some(DebugDramaInterventionConfig {
+            cooldown_turns: 0,
+            max_direction_actors: 3,
+            sampling_seed: None,
+            appearance_window: 10,
+            appearance_penalty: 2,
+        }),
+        counterpart_selection: None,
+        facet_comedy: None,
+        reactive_comedy: None,
+        comedy_escalation: None,
+        setups: None,
+        payoff: None,
+        turn_tone_history: None,
+        environment: None,
+        environment_gate_history: None,
+        wish: None,
+        wish_gate_history: None,
+        options: DebugOptionsConfig {
+            enabled: false,
+            option_count: 3,
+            history: HistoryPolicy::full(),
+            protocol_repair_attempts: 0,
+            binding: None,
+        },
+    };
+    let mut out = Vec::new();
+    super::terminal::render_config(&mut out, &config).unwrap();
+    let rendered = String::from_utf8(out).unwrap();
+    assert!(
+        rendered.contains(
+            "Drama 干预参数: cooldown_turns=0, max_direction_actors=3, sampling_seed=branch, diversity.appearance_window=10, diversity.appearance_penalty=2"
+        ),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("正文初稿模型: b:m (history=full, turn_reminder=false)"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("正文返修模型: b:m (history=full, turn_reminder=true)"),
+        "{rendered}"
+    );
+    for secret_marker in ["API_KEY", "Bearer ", "sk-", "SECRET"] {
+        assert!(!rendered.contains(secret_marker), "{rendered}");
+    }
+}
+
+#[tokio::test]
+async fn orchestrator_debug_config_populates_writing_expression_and_drama_intervention_fields() {
+    use nekos::components::planning::PlanningTask;
+    use std::collections::BTreeMap;
+    use strum::VariantArray;
+
+    let directory = tempfile::tempdir().unwrap();
+    let storage = nekos_storage::Storage::open(&directory.path().join("game.db"))
+        .await
+        .unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prompts = repl_component_config();
+    let planner =
+        nekos::components::planning::config::file::PlanningConfigFile::load(&root.join("planning.toml"))
+            .unwrap()
+            .resolve_checked(root)
+            .unwrap()
+            .expect("tracked planning.toml enables planner");
+    let drama = planner
+        .drama()
+        .expect("tracked planning.toml enables drama_designer");
+    let iv = drama.intervention();
+
+    let mut review = prompts.review.clone().into_unchecked();
+    review.expression_tasks = std::mem::take(&mut review.expression_tasks)
+        .into_iter()
+        .map(|task| {
+            let mut task = task.into_unchecked();
+            task.enabled = false;
+            task.writer_model = "offline".into();
+            task.check().unwrap()
+        })
+        .collect();
+    review.repetition.enabled = false;
+    let checked_review = review.check().unwrap();
+    let mut options = prompts.options.clone().into_unchecked();
+    options.enabled = false;
+    let checked_options = options.check().unwrap();
+
+    let clients = nekos::orchestrator::Clients {
+        draft: OfflineClient,
+        revision: OfflineClient,
+        audits: checked_review
+            .audits
+            .iter()
+            .map(|a| (a.id.clone(), OfflineClient))
+            .collect(),
+        verification: OfflineClient,
+        revision_continuity: OfflineClient,
+        repetition: None,
+        options: None,
+        expression_tasks: BTreeMap::new(),
+        planning: PlanningTask::VARIANTS
+            .iter()
+            .copied()
+            .filter(|&task| planner.enabled(task))
+            .map(|task| (task, OfflineClient))
+            .collect(),
+    };
+
+    let expected_writer_reminder = prompts.writer.turn_reminder.is_some();
+    let expected_revision_reminder = prompts.revision_writer.turn_reminder.is_some();
+    let expected_cooldown = iv.cooldown_turns;
+    let expected_max_actors = iv.max_direction_actors;
+    let expected_seed = iv.sampling_seed.clone();
+    let expected_window = iv.diversity.appearance_window;
+    let expected_penalty = iv.diversity.appearance_penalty;
+    let expected_expr_contexts: Vec<_> = checked_review
+        .expression_tasks
+        .iter()
+        .map(|t| {
+            (
+                t.id.clone(),
+                t.context.scene,
+                t.context.recent_turns,
+                t.context.include_target_narrative,
+                t.context.world,
+            )
+        })
+        .collect();
+
+    let runtime = nekos::orchestrator::Orchestrator::new(
+        storage,
+        clients,
+        prompts.workflow.clone(),
+        Some(planner),
+        prompts.writer.clone(),
+        prompts.revision_writer.clone(),
+        checked_review,
+        checked_options,
+    )
+    .unwrap();
+
+    let dbg = runtime.debug_config();
+    assert_eq!(
+        dbg.writer_config.has_turn_reminder,
+        expected_writer_reminder
+    );
+    assert_eq!(
+        dbg.revision_writer_config.has_turn_reminder,
+        expected_revision_reminder
+    );
+
+    let dbg_iv = dbg
+        .drama_intervention
+        .as_ref()
+        .expect("drama_intervention populated when drama_designer enabled");
+    assert_eq!(dbg_iv.cooldown_turns, expected_cooldown);
+    assert_eq!(dbg_iv.max_direction_actors, expected_max_actors);
+    assert_eq!(dbg_iv.sampling_seed, expected_seed);
+    assert_eq!(dbg_iv.appearance_window, expected_window);
+    assert_eq!(dbg_iv.appearance_penalty, expected_penalty);
+
+    assert_eq!(dbg.expression_tasks.len(), expected_expr_contexts.len());
+    for (actual, (id, scene, recent_turns, include_target_narrative, world)) in
+        dbg.expression_tasks.iter().zip(expected_expr_contexts)
+    {
+        assert_eq!(actual.id, id);
+        assert_eq!(actual.scene, scene);
+        assert_eq!(actual.recent_turns, recent_turns);
+        assert_eq!(actual.include_target_narrative, include_target_narrative);
+        assert_eq!(actual.world, world);
+    }
+
+    let mut out = Vec::new();
+    super::terminal::render_config(&mut out, &dbg).unwrap();
+    let rendered = String::from_utf8(out).unwrap();
+    assert!(
+        rendered.contains(&format!(
+            "Drama 干预参数: cooldown_turns={expected_cooldown}, max_direction_actors={expected_max_actors}, sampling_seed={}, diversity.appearance_window={expected_window}, diversity.appearance_penalty={expected_penalty}",
+            expected_seed.as_deref().unwrap_or("branch")
+        )),
+        "{rendered}"
+    );
+    for secret_marker in ["API_KEY", "Bearer ", "sk-", "SECRET", "prompts/writing/turn-reminder.md"] {
+        assert!(!rendered.contains(secret_marker), "{rendered}");
+    }
+}
+
+#[test]
+fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_json() {
+    use nekos::components::expression_tasks::policy::{Decision, Gate};
+    use nekos::components::planning::drama::events::{ComedyBeatMode, ComedyOpening, HookCandidate};
+    use nekos::components::planning::proposals::{
+        Proposal, ProposalContent, ProposalRejection, RejectionScope,
+    };
+    use nekos::components::planning::relationship::{GroupTrace, Trace as RelationshipTrace};
+    use nekos::components::planning::RejectionRecord;
+    use nekos_contracts::persistence::{
+        AttemptKind, AttemptStatus, GenerationAttempt, GenerationAttemptData, GenerationStage,
+    };
+
+    let attempt = GenerationAttempt::new(GenerationAttemptData {
+        id: "att-local-summaries".into(),
+        session_id: "sess-local-summaries".into(),
+        request_id: "req-local-summaries".into(),
+        parent_turn_id: None,
+        kind: AttemptKind::Turn,
+        status: AttemptStatus::Completed,
+        linked_turn_id: Some("turn-7".into()),
+        created_at: 1_700_000_000,
+        finished_at: Some(1_700_000_002),
+    })
+    .check()
+    .unwrap();
+
+    let make_stage = |idx: u32, name: &str, output: String| GenerationStage {
+        attempt_id: "att-local-summaries".into(),
+        stage_index: idx,
+        stage: name.into(),
+        backend: "local".into(),
+        model: "workflow".into(),
+        input: None,
+        output,
+        usage: Usage::ZERO,
+        duration_ms: 0,
+        request_attempts: 0,
+        retry_wait_ms: 0,
+        cli_version: None,
+        instructions_bytes: None,
+        session_reused: None,
+        cache_strategy: None,
+        prefix_cache_key: None,
+        compacted: None,
+        physical_input_tokens: None,
+        context_window: None,
+    };
+
+    let render_single = |name: &str, output: String| {
+        let mut out = Vec::new();
+        super::terminal::render_attempt(&mut out, &attempt, &[make_stage(0, name, output)], false)
+            .unwrap();
+        String::from_utf8(out).unwrap()
+    };
+
+    // 1. DramaDraw: realistic DramaState wrapper (as emitted by planner.draw_diagnostic)
+    let mut drama_state = nekos::components::planning::drama::DramaState::default();
+    drama_state.pressure = 1.5;
+    drama_state.last_trace = Some(serde_json::json!({
+        "turn": 7,
+        "skip": "reactive_comedy_priority",
+        "pressure_before": 1.5,
+        "increment": 1.0,
+        "pressure_after": 2.5,
+        "cooldown_before": 0,
+        "cooldown_after": 0,
+        "probability": 0.25,
+        "roll": 0.12,
+        "casting": {
+            "cast_size_roll": 1,
+            "draws": [{
+                "actors": ["巧克力", "香草"],
+                "actor_weights": [1000, 500],
+                "actor_roll": 120,
+                "actor": "巧克力",
+                "facets": ["chocola_1"],
+                "facet_weights": [1000],
+                "facet_roll": 42
+            }]
+        },
+        "reactive_comedy": {
+            "turn_tone": { "tone_category": "riffable" },
+            "probability": 0.6,
+            "roll": 0.2,
+            "triggered": true
+        },
+        "environment": {
+            "gate": { "trigger_kind": "mid_scene" },
+            "pressure_before": 2.0,
+            "cooldown_before": 0,
+            "increment": 1.0,
+            "probability": 0.25,
+            "roll": 0.1,
+            "triggered": true,
+            "departure_tier": "everyday",
+            "pressure_after": 0.0
+        },
+        "wish": {
+            "gate": {
+                "evaluations": [{"id": "wish_7_1", "verdict": "act_now"}]
+            },
+            "pressure_before": 1.0,
+            "cooldown_before": 0,
+            "increment": 1.0,
+            "probability": 0.125,
+            "roll": 0.05,
+            "triggered": true,
+            "selected_wish_id": "wish_7_1",
+            "surface_mode": "act_now",
+            "pressure_after": 0.0,
+            "cooldown_after": 2
+        },
+        "facet_comedy": {
+            "enabled": true,
+            "probability": 0.25,
+            "requested": true,
+            "facets": [{"actor": "巧克力", "facet_id": "chocola_1", "eligible": true, "roll": 0.1, "requested": true}]
+        },
+        "characterizations": [{
+            "actor": "巧克力",
+            "facet_id": "chocola_1",
+            "counterpart": "香草",
+            "candidates": ["chocola_vanilla:tease"],
+            "weights": [10],
+            "roll": 2,
+            "chosen": "chocola_vanilla:tease"
+        }],
+        "counterpart_selection": {
+            "mode": "core_partner_bias",
+            "partner_pairs": [["巧克力", "香草"]],
+            "include_player": true,
+            "core_share": 0.25
+        },
+        "counterpart_weights": [{
+            "actor": "巧克力",
+            "targets": ["香草", null],
+            "weight_sources": ["configured_partner", "solo"],
+            "bias_applied": true,
+            "base_weights": [500, 500],
+            "busy_multipliers": [1000, 1000],
+            "weights": [500, 500]
+        }]
+    }));
+    let drama_rendered = render_single(
+        "drama_draw",
+        serde_json::to_string(&Some(&drama_state)).unwrap(),
+    );
+    for expected in [
+        "[本地戏剧抽签诊断]",
+        "轮次：第 7 轮",
+        "结果：跳过常规抽选（反应式吐槽优先）",
+        "压力（之前）：1.5",
+        "压力增量：1.0",
+        "触发概率：0.25",
+        "触发骰点：0.12",
+        "人物与侧面抽选：",
+        "反应式吐槽抽选：",
+        "语境分类：可吐槽接梗",
+        "外生环境抽选：",
+        "触发时机：中途推进",
+        "偏离度档位：日常分化",
+        "人物愿望：",
+        "判定结论：立即实行",
+        "选中愿望 ID：wish_7_1",
+        "侧面喜剧抽签：",
+        "具体表现抽选：",
+        "chocola_vanilla:tease",
+        "对象采样策略：",
+        "对象抽签权重：",
+    ] {
+        assert!(
+            drama_rendered.contains(expected),
+            "missing {expected} in drama_draw:\n{drama_rendered}"
+        );
+    }
+    assert!(
+        !drama_rendered.contains("\"appearances_through\""),
+        "drama_draw should render Chinese summary instead of dumping DramaState JSON:\n{drama_rendered}"
+    );
+    let drama_disabled = render_single("drama_draw", "null".into());
+    assert!(
+        drama_disabled.contains("Drama 未启用"),
+        "{drama_disabled}"
+    );
+    let drama_no_trace = render_single(
+        "drama_draw",
+        serde_json::to_string(&nekos::components::planning::drama::DramaState::default()).unwrap(),
+    );
+    assert!(
+        drama_no_trace.contains("暂无本轮抽签轨迹"),
+        "{drama_no_trace}"
+    );
+    let drama_fallback = render_single("drama_draw", r#"{"unexpected_field":123}"#.into());
+    assert!(
+        drama_fallback.contains("\"unexpected_field\": 123"),
+        "{drama_fallback}"
+    );
+
+    // 2. RelationshipDraw: chosen, missed trigger, empty opportunities, malformed fallback
+    let rel_chosen = RelationshipTrace {
+        turn: 7,
+        groups: vec![GroupTrace {
+            group_id: "chocola_vanilla".into(),
+            candidate_ids: vec!["vanilla_chocola:quiet_help".into()],
+            missed_before: 2,
+            missed_after: 3,
+            probability: 0.45,
+        }],
+        selected_group: Some("chocola_vanilla".into()),
+        group_roll: Some(0),
+        trigger_roll: Some(0.1234),
+        candidate_roll: Some(1),
+        chosen_candidate: Some("vanilla_chocola:quiet_help".into()),
+    };
+    let rel_chosen_out = render_single(
+        "relationship_draw",
+        serde_json::to_string(&rel_chosen).unwrap(),
+    );
+    for expected in [
+        "[本地关系机会抽签诊断]",
+        "轮次: 第 7 轮",
+        "结果: 已选中候选",
+        "选中分组: chocola_vanilla（分组骰点=0）",
+        "触发抽签: 骰点=0.1234 < 概率=0.4500",
+        "选中候选: vanilla_chocola:quiet_help（候选骰点=1）",
+        "可用机会分组（1）:",
+        "chocola_vanilla：错失 2 -> 3 · 概率 0.4500 · 候选 [vanilla_chocola:quiet_help]",
+    ] {
+        assert!(
+            rel_chosen_out.contains(expected),
+            "missing {expected}:\n{rel_chosen_out}"
+        );
+    }
+    assert!(
+        !rel_chosen_out.contains("\"chosen_candidate\""),
+        "{rel_chosen_out}"
+    );
+
+    let rel_missed = RelationshipTrace {
+        turn: 8,
+        groups: vec![GroupTrace {
+            group_id: "azuki_coconut".into(),
+            candidate_ids: vec!["azuki_coconut:bicker".into()],
+            missed_before: 0,
+            missed_after: 1,
+            probability: 0.2,
+        }],
+        selected_group: Some("azuki_coconut".into()),
+        group_roll: Some(0),
+        trigger_roll: Some(0.85),
+        candidate_roll: None,
+        chosen_candidate: None,
+    };
+    let rel_missed_out = render_single(
+        "relationship_draw",
+        serde_json::to_string(&rel_missed).unwrap(),
+    );
+    assert!(
+        rel_missed_out.contains("结果: 概率未触发")
+            && rel_missed_out.contains("抽中分组: azuki_coconut")
+            && rel_missed_out.contains("触发抽签: 骰点=0.8500 >= 概率=0.2000"),
+        "{rel_missed_out}"
+    );
+
+    let rel_empty = RelationshipTrace {
+        turn: 9,
+        groups: vec![],
+        selected_group: None,
+        group_roll: None,
+        trigger_roll: None,
+        candidate_roll: None,
+        chosen_candidate: None,
+    };
+    let rel_empty_out = render_single(
+        "relationship_draw",
+        serde_json::to_string(&rel_empty).unwrap(),
+    );
+    assert!(
+        rel_empty_out.contains("结果: 跳过（本轮无可用关系机会）"),
+        "{rel_empty_out}"
+    );
+    let rel_fallback = render_single("relationship_draw", r#"{"bad":true}"#.into());
+    assert!(rel_fallback.contains("\"bad\": true"), "{rel_fallback}");
+
+    // 3. ProposalRejections: CurrentProposal + FuturePlan + empty + malformed fallback
+    let rejections = vec![
+        RejectionRecord {
+            turn: 7,
+            sources: vec!["continuity".into(), "verification".into()],
+            rejection: ProposalRejection {
+                proposal_ref: "opening:d1:turn-7".into(),
+                scope: RejectionScope::CurrentProposal,
+                faulty_premise: "香草当前不在店面前台".into(),
+                basis: "第 6 轮已确认香草去后厨拿面粉".into(),
+            },
+            original: Proposal {
+                reference: "opening:d1:turn-7".into(),
+                content: ProposalContent::Opening {
+                    direction_id: "d1".into(),
+                    opening: ComedyOpening {
+                        mode: ComedyBeatMode::Closing,
+                        buildup: "铺垫".into(),
+                        punch: "爆点".into(),
+                        aftershock: None,
+                        new_details: vec![],
+                        actors: vec!["香草".into()],
+                        selection_actors: vec!["香草".into()],
+                        unresolved: "待回应".into(),
+                        gag_premise: None,
+                    },
+                },
+            },
+        },
+        RejectionRecord {
+            turn: 7,
+            sources: vec!["continuity".into()],
+            rejection: ProposalRejection {
+                proposal_ref: "setup:h2:turn-7".into(),
+                scope: RejectionScope::FuturePlan {
+                    impact: "不能再假设今天有外送订单".into(),
+                },
+                faulty_premise: "今天门店暂停了外送服务".into(),
+                basis: "场景前情明确说明今日仅堂食".into(),
+            },
+            original: Proposal {
+                reference: "setup:h2:turn-7".into(),
+                content: ProposalContent::Setup {
+                    hook_id: "h2".into(),
+                    candidate: HookCandidate {
+                        detail: "柜台后的外送单".into(),
+                        existing_evidence: None,
+                        earliest_time: None,
+                    },
+                },
+            },
+        },
+    ];
+    let proposal_out = render_single(
+        "proposal_rejections",
+        serde_json::to_string(&rejections).unwrap(),
+    );
+    for expected in [
+        "[提案否决与反馈记录]",
+        "共否决 2 条提案:",
+        "1. 提案引用: opening:d1:turn-7（第 7 轮 · 类型=喜剧开场 · 归属=d1）",
+        "范围: 仅当前提案",
+        "来源: continuity、verification",
+        "错误前提: 香草当前不在店面前台",
+        "依据: 第 6 轮已确认香草去后厨拿面粉",
+        "2. 提案引用: setup:h2:turn-7（第 7 轮 · 类型=伏笔设定 · 归属=h2）",
+        "范围: 影响后续规划",
+        "未来影响: 不能再假设今天有外送订单",
+    ] {
+        assert!(
+            proposal_out.contains(expected),
+            "missing {expected}:\n{proposal_out}"
+        );
+    }
+    assert!(
+        !proposal_out.contains("\"faulty_premise\""),
+        "{proposal_out}"
+    );
+    let proposal_empty = render_single("proposal_rejections", "[]".into());
+    assert!(proposal_empty.contains("本轮无被否决提案"), "{proposal_empty}");
+    let proposal_fallback = render_single("proposal_rejections", r#"{"oops":1}"#.into());
+    assert!(
+        proposal_fallback.contains("\"oops\": 1"),
+        "{proposal_fallback}"
+    );
+
+    // 4. DramaWishSeed: named partner, solo partner, malformed fallback
+    let wish_seed_json = serde_json::json!({
+        "seed": "wish-seed-abc",
+        "owners": ["桂", "巧克力"],
+        "owner_weights": [1100, 900],
+        "owner_roll": 420,
+        "owner": "桂",
+        "facets": ["cinnamon_1", "cinnamon_2"],
+        "facet_weights": [1000, 500],
+        "facet_roll": 120,
+        "facet_id": "cinnamon_1",
+        "partners": ["巧克力", null],
+        "partner_weights": [600, 400],
+        "partner_roll": 80,
+        "preferred_partner": "巧克力"
+    })
+    .to_string();
+    let wish_out = render_single("drama_wish_seed", wish_seed_json);
+    for expected in [
+        "[人物愿望三元组抽签]",
+        "抽签结果：归属角色=桂 · 切面=cinnamon_1 · 偏置对象=巧克力",
+        "抽签种子：wish-seed-abc",
+        "归属角色候选池：桂(1100)、巧克力(900)（骰点=420 -> 桂）",
+        "切面候选池：cinnamon_1(1000)、cinnamon_2(500)（骰点=120 -> cinnamon_1）",
+        "偏置对象候选池：巧克力(600)、独自(400)（骰点=80 -> 巧克力）",
+    ] {
+        assert!(
+            wish_out.contains(expected),
+            "missing {expected}:\n{wish_out}"
+        );
+    }
+    assert!(!wish_out.contains("\"owner_weights\""), "{wish_out}");
+
+    let wish_solo_json = serde_json::json!({
+        "seed": "wish-seed-solo",
+        "owners": ["枫"],
+        "owner_weights": [1000],
+        "owner_roll": 10,
+        "owner": "枫",
+        "facets": ["maple_1"],
+        "facet_weights": [1000],
+        "facet_roll": 5,
+        "facet_id": "maple_1",
+        "partners": [null],
+        "partner_weights": [1000],
+        "partner_roll": 1,
+        "preferred_partner": null
+    })
+    .to_string();
+    let wish_solo_out = render_single("drama_wish_seed", wish_solo_json);
+    assert!(
+        wish_solo_out.contains("偏置对象=独自") && wish_solo_out.contains("独自(1000)（骰点=1 -> 独自）"),
+        "{wish_solo_out}"
+    );
+    let wish_fallback = render_single("drama_wish_seed", r#"{"seed":"incomplete"}"#.into());
+    assert!(
+        wish_fallback.contains("\"seed\": \"incomplete\""),
+        "{wish_fallback}"
+    );
+
+    // 5. ExpressionTaskDecision: revision triggered, pass clean, malformed fallback
+    let expr_revise = Decision {
+        task_id: "nekopara_style".into(),
+        gates: vec![
+            Gate {
+                rule_id: "verbal_tic".into(),
+                actor: "巧克力".into(),
+                probability: 0.75,
+                roll: 0.2134,
+                disallowed: true,
+                requires_revision: true,
+                evidence: "巧克力：喵呜，交给我吧！".into(),
+            },
+            Gate {
+                rule_id: "verbal_tic".into(),
+                actor: "香草".into(),
+                probability: 0.5,
+                roll: 0.1111,
+                disallowed: true,
+                requires_revision: false,
+                evidence: String::new(),
+            },
+            Gate {
+                rule_id: "tease_ratio".into(),
+                actor: "红豆".into(),
+                probability: 0.25,
+                roll: 0.9123,
+                disallowed: false,
+                requires_revision: false,
+                evidence: String::new(),
+            },
+        ],
+        repair: "\n[nekopara_style / verbal_tic] 巧克力\n原句：巧克力：喵呜，交给我吧！\n请去掉多余口癖。\n".into(),
+        preservation: "\n[nekopara_style / verbal_tic] 香草（本轮保持克制）：避免重复口癖\n".into(),
+    };
+    let expr_out = render_single(
+        "expression_task:nekopara_style:decision",
+        serde_json::to_string(&expr_revise).unwrap(),
+    );
+    for expected in [
+        "[表达任务决策诊断]",
+        "任务 ID: nekopara_style",
+        "触发返修: 是（门控 3 条，禁令命中 2 条，需返修 1 条）",
+        "verbal_tic / 巧克力：正文命中 · 禁令概率=0.750 · 骰点=0.2134 · 触发禁令 · 需返修",
+        "证据: 巧克力：喵呜，交给我吧！",
+        "verbal_tic / 香草：正文未命中 · 禁令概率=0.500 · 骰点=0.1111 · 触发禁令 · 放行",
+        "tease_ratio / 红豆：正文未命中 · 禁令概率=0.250 · 骰点=0.9123 · 允许 · 放行",
+        "返修护栏摘要:",
+        "[返修要求]",
+        "请去掉多余口癖。",
+        "[保留禁令护栏]",
+        "避免重复口癖",
+    ] {
+        assert!(
+            expr_out.contains(expected),
+            "missing {expected}:\n{expr_out}"
+        );
+    }
+    assert!(!expr_out.contains("\"requires_revision\""), "{expr_out}");
+
+    let expr_pass = Decision {
+        task_id: "nekopara_style".into(),
+        gates: vec![],
+        repair: String::new(),
+        preservation: String::new(),
+    };
+    let expr_pass_out = render_single(
+        "expression_task:nekopara_style:decision",
+        serde_json::to_string(&expr_pass).unwrap(),
+    );
+    assert!(
+        expr_pass_out.contains("触发返修: 否") && expr_pass_out.contains("返修护栏摘要: 无"),
+        "{expr_pass_out}"
+    );
+
+    let expr_fallback = render_single(
+        "expression_task:nekopara_style:decision",
+        r#"{"task_id":"broken"}"#.into(),
+    );
+    assert!(
+        expr_fallback.contains("\"task_id\": \"broken\""),
+        "{expr_fallback}"
+    );
 }

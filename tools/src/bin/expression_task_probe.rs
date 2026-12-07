@@ -55,11 +55,11 @@ async fn main() -> nekos::Result<()> {
         request.context.clone(),
     )
     .await?;
-    let labels = request.labels(output.value.clone())?;
+    let recognized = request.accept_raw(&output.value)?;
     std::fs::write(
         args.output,
         serde_json::to_string_pretty(
-            &serde_json::json!({"labels":labels,"usage":output.usage,"duration_ms":output.metrics.duration_ms,"response":output.value}),
+            &serde_json::json!({"labels":recognized.labels(),"usage":output.usage,"duration_ms":output.metrics.duration_ms,"response":output.value}),
         )?,
     )?;
     Ok(())

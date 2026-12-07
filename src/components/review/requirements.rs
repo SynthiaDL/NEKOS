@@ -6,8 +6,9 @@ use crate::Result;
 use crate::components::planning::proposals::RejectionRecord;
 use crate::components::planning::proposals::Rejections;
 use crate::components::planning::proposals::RejectionsChecked;
-use crate::components::review::types::AuditResult;
-use crate::components::review::types::VerificationResult;
+use crate::components::review::types::{
+    CheckedAuditResult, CheckedContinuityAuditResult, CheckedVerificationResult,
+};
 use crate::components::writing::CheckedTurnDraft;
 use std::fmt::Write as _;
 
@@ -30,14 +31,30 @@ pub(crate) struct Finding {
 impl Finding {
     pub(crate) fn from_audit(
         source: &str,
-        audit: ReviewResult<AuditResult, FeedbackChecked>,
+        audit: ReviewResult<CheckedAuditResult, FeedbackChecked>,
     ) -> Self {
         let (audit, rejections) = audit.into_parts();
+        let data = audit.into_data();
         Self {
             source: source.into(),
             scope: RequirementScope::Required,
-            requires_revision: audit.requires_revision,
-            review: audit.review,
+            requires_revision: data.requires_revision,
+            review: data.review,
+            repair_guidance: None,
+            rejections: Some(rejections),
+        }
+    }
+    pub(crate) fn from_continuity_audit(
+        source: &str,
+        audit: ReviewResult<CheckedContinuityAuditResult, FeedbackChecked>,
+    ) -> Self {
+        let (audit, rejections) = audit.into_parts();
+        let data = audit.into_data();
+        Self {
+            source: source.into(),
+            scope: RequirementScope::Required,
+            requires_revision: data.requires_revision,
+            review: data.review,
             repair_guidance: None,
             rejections: Some(rejections),
         }
@@ -82,7 +99,10 @@ impl RepairRequirements {
             text.push('\n');
             text.push_str(note);
         }
-        text.push_str(&rejection_requirements(&self.rejections, prompts));
+        text.push_str(&super::inputs::writer_rejection_requirements(
+            &self.rejections,
+            prompts,
+        ));
         for guidance in self
             .findings
             .iter()
@@ -126,7 +146,10 @@ impl RepairRequirements {
                 );
             }
         }
-        text.push_str(&rejection_requirements(&self.rejections, prompts));
+        text.push_str(&super::inputs::verification_rejection_requirements(
+            &self.rejections,
+            prompts,
+        ));
         text
     }
 }
@@ -144,19 +167,6 @@ fn render_findings<'a>(
         );
     }
     text
-}
-fn rejection_requirements(records: &[RejectionRecord], prompts: &ReviewPrompts) -> String {
-    if records.is_empty() {
-        return String::new();
-    }
-    format!(
-        "\n{}\n{}",
-        prompts.rejection_requirements_intro,
-        serde_json::to_string(
-            &crate::components::planning::proposals::review_feedback_input(records)
-        )
-        .expect("feedback is serializable")
-    )
 }
 
 pub(crate) struct RevisionState {
@@ -207,7 +217,7 @@ impl RevisionState {
     pub(crate) fn assess(
         &mut self,
         revised: CheckedTurnDraft,
-        verification: ReviewResult<VerificationResult, FeedbackChecked>,
+        verification: ReviewResult<CheckedVerificationResult, FeedbackChecked>,
         continuity: super::auditing::Assessment,
         world_context: &mut ReviewWorldContext,
     ) -> Result<RevisionDecision> {
@@ -234,7 +244,7 @@ impl RevisionState {
                     continuity.finding.review.trim()
                 ),
             ),
-            (true, false) => ("review verification", verification.review),
+            (true, false) => ("review verification", verification.review.clone()),
             (false, true) => ("revised continuity audit", continuity.finding.review),
             (false, false) => unreachable!(),
         };
@@ -262,6 +272,14 @@ pub(crate) fn merge_findings(
 mod tests {
     use super::*;
     use crate::components::review::auditing::{Assessment, Evidence};
+    fn tracked_prompts() -> ReviewPrompts {
+        super::super::config::file::ReviewConfigFile::parse(include_str!("../../../review.toml"))
+            .unwrap()
+            .resolve(std::path::Path::new("."))
+            .unwrap()
+            .prompts
+            .clone()
+    }
     fn finding(source: &str, scope: RequirementScope, review: &str) -> Finding {
         Finding {
             source: source.into(),
@@ -274,7 +292,7 @@ mod tests {
     }
     #[test]
     fn scope_survives_renaming_and_names_cannot_grant_soft_exemption() {
-        let prompts = super::super::config::file::tracked_prompts();
+        let prompts = tracked_prompts();
         let requirements = RepairRequirements::new(
             vec![
                 finding(
@@ -302,7 +320,7 @@ mod tests {
     }
     #[test]
     fn retry_preserves_original_targets_and_separate_verification_scope() {
-        let prompts = super::super::config::file::tracked_prompts();
+        let prompts = tracked_prompts();
         let requirements = RepairRequirements::new(
             vec![
                 finding("hard", RequirementScope::Required, "original fact"),
@@ -335,7 +353,7 @@ mod tests {
     }
     #[test]
     fn domain_acceptance_requires_both_checks_and_uses_continuity_time() {
-        let prompts = super::super::config::file::tracked_prompts();
+        let prompts = tracked_prompts();
         for (verified, continuous) in [(true, true), (false, true), (true, false), (false, false)] {
             let candidate = crate::components::writing::TurnDraft::new(99, "candidate".into())
                 .check("player")
@@ -368,11 +386,16 @@ mod tests {
             let decision = state
                 .assess(
                     candidate,
-                    ReviewResult::<VerificationResult>::new(VerificationResult {
-                        proposal_rejections: vec![],
-                        passed: verified,
-                        review: "verification defect".into(),
-                    })
+                    ReviewResult::<CheckedVerificationResult>::new(
+                        crate::components::review::types::VerificationResult::new(
+                            crate::components::review::types::VerificationResultData {
+                                proposal_rejections: vec![],
+                                passed: verified,
+                                review: "verification defect".into(),
+                            },
+                        )
+                        .check(),
+                    )
                     .check(world_context.proposals())
                     .unwrap(),
                     continuity,
@@ -400,6 +423,179 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+    #[test]
+    fn repair_isolates_proposal_ref_sources_and_verification_phrasing_while_verification_keeps_them()
+    {
+        use crate::components::planning::{
+            drama::events::Opening,
+            proposals::{Proposal, ProposalContent, ProposalRejection, RejectionScope},
+        };
+        let prompts = tracked_prompts();
+        let rejections = vec![
+            RejectionRecord {
+                turn: 3,
+                sources: vec!["SECRET_AUDIT_SOURCE_A".into()],
+                rejection: ProposalRejection {
+                    proposal_ref: "payoff:hk-secret:turn-3".into(),
+                    scope: RejectionScope::CurrentProposal,
+                    faulty_premise: "FAULTY_PREMISE_CURRENT".into(),
+                    basis: "BASIS_CURRENT".into(),
+                },
+                original: Proposal {
+                    reference: "payoff:hk-secret:turn-3".into(),
+                    content: ProposalContent::Payoff {
+                        hook_id: "hk-secret".into(),
+                        opening: Opening {
+                            beginning: "SECRET_ORIGINAL_OPENING".into(),
+                            new_details: vec![],
+                            actors: vec!["红豆".into()],
+                            selection_actors: vec!["红豆".into()],
+                            unresolved: "SECRET_ORIGINAL_UNRESOLVED".into(),
+                        },
+                    },
+                },
+            },
+            RejectionRecord {
+                turn: 3,
+                sources: vec!["SECRET_AUDIT_SOURCE_B".into()],
+                rejection: ProposalRejection {
+                    proposal_ref: "opening:dir-secret:turn-3".into(),
+                    scope: RejectionScope::FuturePlan {
+                        impact: "FUTURE_IMPACT_BOUNDARY".into(),
+                    },
+                    faulty_premise: "FAULTY_PREMISE_FUTURE".into(),
+                    basis: "BASIS_FUTURE".into(),
+                },
+                original: Proposal {
+                    reference: "opening:dir-secret:turn-3".into(),
+                    content: ProposalContent::Payoff {
+                        hook_id: "dir-secret".into(),
+                        opening: Opening {
+                            beginning: "SECRET_FUTURE_ORIGINAL".into(),
+                            new_details: vec![],
+                            actors: vec!["红豆".into()],
+                            selection_actors: vec!["红豆".into()],
+                            unresolved: "SECRET_FUTURE_UNRESOLVED".into(),
+                        },
+                    },
+                },
+            },
+        ];
+        let requirements = RepairRequirements::new(
+            vec![finding(
+                "continuity_reality",
+                RequirementScope::Required,
+                "修复时间线。",
+            )],
+            vec![],
+            &rejections,
+        )
+        .unwrap();
+
+        let repair = requirements.repair(&prompts);
+        assert!(repair.contains(&prompts.writer_rejection_requirements_intro));
+        assert!(repair.contains("FAULTY_PREMISE_CURRENT"));
+        assert!(repair.contains("BASIS_CURRENT"));
+        assert!(repair.contains("FAULTY_PREMISE_FUTURE"));
+        assert!(repair.contains("BASIS_FUTURE"));
+        assert!(repair.contains("FUTURE_IMPACT_BOUNDARY"));
+        for forbidden in [
+            "proposal_ref",
+            "payoff:hk-secret:turn-3",
+            "opening:dir-secret:turn-3",
+            "SECRET_AUDIT_SOURCE_A",
+            "SECRET_AUDIT_SOURCE_B",
+            "\"sources\"",
+            "SECRET_ORIGINAL_OPENING",
+            "SECRET_FUTURE_ORIGINAL",
+            "终验检查",
+        ] {
+            assert!(
+                !repair.contains(forbidden),
+                "repair() must not leak `{forbidden}`: {repair}"
+            );
+        }
+
+        let revision_cfg = crate::components::writing::config::file::WritingConfigFile::parse(
+            include_str!("../../../writing.toml"),
+        )
+        .unwrap()
+        .revision(std::path::Path::new("."))
+        .unwrap();
+        let story = crate::components::context::StoryContext {
+            session: nekos_contracts::persistence::Session {
+                id: "sess-rev".into(),
+                player_character: "嘉祥".into(),
+                scene_id: None,
+                fork_origin: None,
+                last_turn_id: None,
+                context_revision: 0,
+            },
+            current_time: "2026-09-03T12:05:00+09:00".into(),
+            scene_context: "客厅".into(),
+            transcript: vec![],
+        };
+        let draft = crate::components::writing::TurnDraft::new(2, "红豆：初稿。".into())
+            .check("嘉祥")
+            .unwrap();
+        let rev_turn = crate::components::writing::requests::writer_revision_turn_input(
+            &story,
+            "嘉祥：继续。",
+            &draft,
+            &repair,
+            "",
+            None,
+            &revision_cfg,
+        )
+        .unwrap();
+        let rev_cont = crate::components::writing::requests::writer_revision_continuation_input(
+            &repair,
+            None,
+            &revision_cfg,
+        )
+        .unwrap();
+        for (label, rendered) in [
+            ("writer_revision_turn_input", rev_turn),
+            ("writer_revision_continuation_input", rev_cont),
+        ] {
+            assert!(rendered.contains("FAULTY_PREMISE_CURRENT"), "{label}");
+            assert!(rendered.contains("FUTURE_IMPACT_BOUNDARY"), "{label}");
+            for forbidden in [
+                "proposal_ref",
+                "payoff:hk-secret:turn-3",
+                "opening:dir-secret:turn-3",
+                "SECRET_AUDIT_SOURCE_A",
+                "终验检查",
+            ] {
+                assert!(
+                    !rendered.contains(forbidden),
+                    "{label} must not leak `{forbidden}`"
+                );
+            }
+        }
+
+        let verification = requirements.verification(&prompts);
+        assert!(verification.contains(&prompts.rejection_requirements_intro));
+        assert!(verification.contains("终验检查"));
+        assert!(verification.contains("\"proposal_ref\""));
+        assert!(verification.contains("payoff:hk-secret:turn-3"));
+        assert!(verification.contains("opening:dir-secret:turn-3"));
+        assert!(verification.contains("FAULTY_PREMISE_CURRENT"));
+        assert!(verification.contains("BASIS_CURRENT"));
+        assert!(verification.contains("FUTURE_IMPACT_BOUNDARY"));
+        for forbidden in [
+            "SECRET_AUDIT_SOURCE_A",
+            "SECRET_AUDIT_SOURCE_B",
+            "\"sources\"",
+            "SECRET_ORIGINAL_OPENING",
+            "SECRET_FUTURE_ORIGINAL",
+        ] {
+            assert!(
+                !verification.contains(forbidden),
+                "verification() must not leak `{forbidden}`"
+            );
         }
     }
 }

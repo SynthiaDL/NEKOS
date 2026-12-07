@@ -63,15 +63,12 @@ fn config() -> CheckedPlanningConfig {
         .collect(),
         writer_contract: "fixture relationship writer contract".into(),
     };
-    let compact = crate::components::context::HistoryPolicy::Compact {
-        compaction_limit: 65000,
-        retain_turns: 8,
-    };
+    let compact = crate::components::context::HistoryPolicy::compact(65000, 8).unwrap();
     let config = PlanningConfig::from_data(crate::components::planning::config::PlanningConfigData {
         characters: vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()],
         protocol_correction: "fixture protocol correction".into(),
         background: crate::components::planning::config::BackgroundContextConfig {
-            history: crate::components::context::HistoryPolicy::Full,
+            history: crate::components::context::HistoryPolicy::full(),
             prefix_scope: crate::components::context::PrefixScope::Private,
             contract: "fixture background contract".into(),
         },
@@ -105,7 +102,9 @@ fn planner<'a>(config: &'a CheckedPlanningConfig, session: &str) -> WorldPlannin
     state.background.foreground = config.characters.clone();
     state.relationships.through = 1;
     WorldPlanningSession::new(
-        state,
+        crate::components::planning::state::StoredPlanningState::new(state)
+            .check()
+            .unwrap(),
         config,
         StoryContext {
             session: Session {
@@ -159,7 +158,7 @@ fn checked_constraints(
 }
 
 fn result(config: &CheckedPlanningConfig) -> RelationshipsResult {
-    let group = group(&config, PRIMARY_GROUP);
+    let group = group(config, PRIMARY_GROUP);
     RelationshipsResult {
         opportunities: vec![RelationshipOpportunity {
             group_id: group.id.clone(),
@@ -455,11 +454,11 @@ fn ordinary_dedup_checks_directed_pair_even_when_catalogs_reuse_an_id() {
 }
 
 fn ordinary_config() -> CheckedPlanningConfig {
-    let (planning, _) = config().into_unchecked();
     use crate::components::planning::drama::{
         ActivityCouplingConfig, CastSizeWeights, DiversityConfig, DramaConfig, Facet, Impact,
         InterventionConfig,
     };
+    let (planning, _) = config().into_unchecked();
     let drama = DramaConfig::new(
         crate::components::planning::characterization::Config {
             enabled: true,
@@ -472,10 +471,7 @@ fn ordinary_config() -> CheckedPlanningConfig {
                 crate::components::planning::drama::CounterpartSelectionConfig::Uniform {},
             activity_coupling: ActivityCouplingConfig {
                 enabled: false,
-                history: crate::components::context::HistoryPolicy::Compact {
-                    compaction_limit: 22000,
-                    retain_turns: 8,
-                },
+                history: crate::components::context::HistoryPolicy::compact(22000, 8).unwrap(),
                 instructions: "fixture coupling".into(),
                 strong_coupling_allowed_facets: vec![],
             },
@@ -484,7 +480,7 @@ fn ordinary_config() -> CheckedPlanningConfig {
                 appearance_penalty: 2,
             },
             cooldown_turns: 2,
-            activity_time: crate::components::planning::drama::time::ActivityTimeConfig::default(),
+            activity_time: test_time_config(),
             max_direction_actors: 4,
             sampling_seed: None,
         },
@@ -497,7 +493,7 @@ fn ordinary_config() -> CheckedPlanningConfig {
             impact: Impact::SingleOrMultiBeat,
             comedy_eligible: false,
             wish_eligible: false,
-            profiles: crate::components::planning::drama::realization::default_profiles(),
+            profiles: test_profiles(),
         }],
         0.0,
         0.0,
@@ -508,10 +504,62 @@ fn ordinary_config() -> CheckedPlanningConfig {
             pair: 1,
             trio: 1,
         },
-        crate::components::planning::drama::brief::test_drama_writer_contracts(),
+        crate::components::planning::config::file::PlanningConfigFile::parse(include_str!(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml")
+        ))
+        .unwrap()
+        .resolve(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+        .unwrap()
+        .unwrap()
+        .writer_contracts()
+        .drama
+        .expect("tracked planning.toml declares drama writer contracts"),
     );
     let drama = drama.check(&planning.characters).unwrap();
     CheckedPlanningConfig::new(planning, Some(drama)).unwrap()
+}
+
+fn test_profiles() -> Vec<crate::components::planning::drama::realization::Profile> {
+    use crate::components::planning::drama::realization::{Profile, Relation, Scale, Target};
+    use strum::VariantArray;
+    Scale::VARIANTS
+        .iter()
+        .copied()
+        .map(|scale| Profile {
+            scale,
+            scale_weight: 1,
+            relation_weight: 1,
+            required: false,
+            relation: Relation::Participation,
+            target: Target::SceneNpc,
+        })
+        .collect()
+}
+
+fn test_time_config() -> crate::components::planning::drama::time::ActivityTimeConfig {
+    use crate::components::planning::drama::activity::Span;
+    use strum::VariantArray;
+    let (shortest_minutes, longest_minutes) = Span::VARIANTS
+        .iter()
+        .map(|&span| {
+            let (shortest, longest) = match span {
+                Span::FewMinutes => (2.0, 5.0),
+                Span::QuarterHour => (10.0, 20.0),
+                Span::HalfHour => (20.0, 40.0),
+                Span::Hour => (45.0, 90.0),
+                Span::Hours => (120.0, 300.0),
+            };
+            ((span, shortest), (span, longest))
+        })
+        .unzip();
+    crate::components::planning::drama::time::ActivityTimeConfig::new(
+        150,
+        1.0,
+        0.5,
+        shortest_minutes,
+        longest_minutes,
+    )
+    .unwrap()
 }
 
 fn accept_with_ordinary_drama(
@@ -820,7 +868,9 @@ fn time_jump_discards_old_opportunity_but_settles_prose_then_resumes() {
     context.session.last_turn_id = Some(fresh.turn.id.clone());
     context.transcript.push(fresh);
     let mut next = WorldPlanningSession::new(
-        planner.state.clone(),
+        crate::components::planning::state::StoredPlanningState::new(planner.state.clone())
+            .check()
+            .unwrap(),
         &config,
         context,
         "继续翻看图鉴".into(),
@@ -849,10 +899,7 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
         ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
         EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig,
     };
-    let history = HistoryPolicy::Compact {
-        compaction_limit: 65000,
-        retain_turns: 8,
-    };
+    let history = HistoryPolicy::compact(65000, 8).unwrap();
     let step = ComedyStepConfig {
         history,
         timeout_seconds: 180,

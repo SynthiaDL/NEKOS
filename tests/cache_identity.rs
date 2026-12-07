@@ -66,9 +66,6 @@ fn preparation_identity_covers_the_complete_request_and_client() {
     r.schema = json!({"type":"string"});
     variants.push(r);
     let mut r = original.clone();
-    r.options.thinking_enabled = Some(false);
-    variants.push(r);
-    let mut r = original.clone();
     r.options.reasoning_effort = Some("high".into());
     variants.push(r);
     for variant in variants {
@@ -85,37 +82,57 @@ fn preparation_identity_covers_the_complete_request_and_client() {
 #[tokio::test]
 async fn configured_defaults_affect_identity_and_preserve_call_overrides() {
     let inner = Echo(Some("config"));
-    let disabled = ConfiguredClient::new(
+    let passthrough = ConfiguredClient::new(inner.clone(), CallOptions::default());
+    assert_eq!(passthrough.cache_identity(), inner.cache_identity());
+    let low_effort = ConfiguredClient::new(
         inner.clone(),
         CallOptions {
-            thinking_enabled: Some(false),
-            ..Default::default()
+            reasoning_effort: Some("low".into()),
         },
     );
-    let enabled = ConfiguredClient::new(
+    let medium_effort = ConfiguredClient::new(
+        inner.clone(),
+        CallOptions {
+            reasoning_effort: Some("medium".into()),
+        },
+    );
+    let high_effort = ConfiguredClient::new(
         inner,
         CallOptions {
-            thinking_enabled: Some(true),
-            ..Default::default()
+            reasoning_effort: Some("high".into()),
         },
     );
-    assert_ne!(disabled.cache_identity(), enabled.cache_identity());
+    assert_ne!(passthrough.cache_identity(), low_effort.cache_identity());
+    assert_ne!(passthrough.cache_identity(), high_effort.cache_identity());
+    assert_ne!(low_effort.cache_identity(), medium_effort.cache_identity());
+    assert_ne!(low_effort.cache_identity(), high_effort.cache_identity());
+    // Repeated lookups stay stable and do not nest-hash the inner client identity.
+    let low_id = low_effort.cache_identity().unwrap();
+    assert_eq!(low_effort.cache_identity().as_deref(), Some(low_id.as_str()));
+    assert!(low_id.contains("config"));
     let mut request = request();
     assert_eq!(
-        disabled.complete(request.clone()).await.unwrap().value["thinking_enabled"],
-        false
+        low_effort.complete(request.clone()).await.unwrap().value["reasoning_effort"],
+        "low"
     );
-    request.options.thinking_enabled = Some(true);
+    request.options.reasoning_effort = Some("high".into());
     assert_eq!(
-        disabled.complete(request.clone()).await.unwrap().value["thinking_enabled"],
-        true
+        low_effort.complete(request.clone()).await.unwrap().value["reasoning_effort"],
+        "high"
     );
     assert_eq!(
-        disabled.complete(request.clone()).await.unwrap().value["thinking_enabled"],
-        true
+        low_effort.complete(request.clone()).await.unwrap().value["reasoning_effort"],
+        "high"
     );
     let unknown = ConfiguredClient::new(Echo(None), CallOptions::default());
     assert_eq!(unknown.cache_identity(), None);
+    let unknown_with_defaults = ConfiguredClient::new(
+        Echo(None),
+        CallOptions {
+            reasoning_effort: Some("high".into()),
+        },
+    );
+    assert_eq!(unknown_with_defaults.cache_identity(), None);
 }
 #[test]
 fn process_identity_is_stable_across_instances_and_tracks_configuration() {
@@ -142,9 +159,22 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
         )
         .unwrap()
     };
-    let baseline = codex("medium").identity();
+    let codex_transport = codex("medium");
+    let baseline = codex_transport.identity();
+    assert_eq!(baseline, codex_transport.identity());
     assert_eq!(baseline, codex("medium").identity());
     assert_ne!(baseline, codex("high").identity());
+    assert_ne!(
+        baseline,
+        CodexTransport::new(
+            codex_environment.prepared(),
+            "other-model".into(),
+            "medium".into(),
+            policy,
+        )
+        .unwrap()
+        .identity()
+    );
     let other_codex_environment =
         common::CliEnvironmentFixture::new(bin_b.clone(), "codex-app-server");
     assert_ne!(
@@ -168,9 +198,22 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
         )
         .unwrap()
     };
-    let baseline = agy("medium").identity();
+    let agy_transport = agy("medium");
+    let baseline = agy_transport.identity();
+    assert_eq!(baseline, agy_transport.identity());
     assert_eq!(baseline, agy("medium").identity());
     assert_ne!(baseline, agy("high").identity());
+    assert_ne!(
+        baseline,
+        AntigravityTransport::new(
+            agy_environment.prepared(),
+            "other-model".into(),
+            "medium".into(),
+            policy,
+        )
+        .unwrap()
+        .identity()
+    );
     let other_agy_environment = common::CliEnvironmentFixture::new(bin_b.clone(), "antigravity");
     assert_ne!(
         baseline,
@@ -193,9 +236,22 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
         )
         .unwrap()
     };
-    let baseline = claude("medium").identity();
+    let claude_transport = claude("medium");
+    let baseline = claude_transport.identity();
+    assert_eq!(baseline, claude_transport.identity());
     assert_eq!(baseline, claude("medium").identity());
     assert_ne!(baseline, claude("high").identity());
+    assert_ne!(
+        baseline,
+        ClaudeTransport::new(
+            claude_environment.prepared(),
+            "other-model".into(),
+            "medium".into(),
+            policy,
+        )
+        .unwrap()
+        .identity()
+    );
     let other_claude_environment = common::CliEnvironmentFixture::new(bin_b, "claude-code");
     assert_ne!(
         baseline,

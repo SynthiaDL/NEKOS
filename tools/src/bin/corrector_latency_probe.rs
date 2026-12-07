@@ -64,7 +64,7 @@ async fn main() -> nekos::Result<()> {
         let worlds = nekos_tools::world_inputs(&context, &fixture.state, None, &world_prompts)?;
         let draft = fixture.draft.check(&context.session.player_character)?;
         let mut requests = Vec::new();
-        for audit in &prompts.audits {
+        for audit in prompts.audits() {
             let attempt = format!("corrector-probe-{round}");
             let request = nekos::components::review::requests::audit_request(
                 audit,

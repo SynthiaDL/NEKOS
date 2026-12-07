@@ -1,12 +1,12 @@
 //! Schedule configured expression tasks and independent audits, then publish decisions.
 use super::{
-    Assessment, AttemptTrace, Drafted, ModelMetrics, NarrativeTurn, Result, ReviewWorldContext,
+    Assessment, AttemptTrace, Drafted, NarrativeTurn, Result, ReviewWorldContext,
     TurnNarrativePipeline,
 };
 use crate::components::{
     expression_tasks::{
-        self, CandidateCache, Prepared, RequestTarget,
-        policy::{Decision, Recognition},
+        self, CandidateCache, ExecutionOutcome, Prepared, RequestTarget, client::RawRecognition,
+        policy::Decision,
     },
     review::{
         auditing::{ReviewReport, decide_capabilities},
@@ -22,7 +22,7 @@ pub(super) struct Audited {
 struct TaskRun {
     failures: Vec<(String, crate::Error)>,
     result: Result<Option<TaskDecision>>,
-    outputs: Vec<(String, ModelOutput<Recognition>)>,
+    outputs: Vec<(String, ModelOutput<RawRecognition>)>,
 }
 struct TaskDecision {
     decision: Decision,
@@ -63,53 +63,44 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             let requests = prepared.take_requests();
             let outputs =
                 futures::future::join_all(requests.into_iter().map(|request| async move {
-                    let output = if request.is_empty() {
-                        Ok(None)
-                    } else {
-                        // Only RequestTarget::Candidate shares the current boundary; historical
-                        // backfill requests must stay isolated on their own earlier boundary.
-                        let group = matches!(request.target, RequestTarget::Candidate)
-                            .then_some(candidate_group)
-                            .flatten();
-                        let exec_client = super::super::clients::PrefixClient(client, group);
-                        expression_tasks::client::recognize(
-                            &exec_client,
-                            &request.instructions,
-                            request.context.clone(),
-                        )
-                        .await
-                        .map(Some)
-                    };
-                    (request, output)
+                    // Only RequestTarget::Candidate shares the current boundary; historical
+                    // backfill requests must stay isolated on their own earlier boundary.
+                    let group = matches!(request.target, RequestTarget::Candidate)
+                        .then_some(candidate_group)
+                        .flatten();
+                    let exec_client = super::super::clients::PrefixClient(client, group);
+                    request.execute(&exec_client).await
                 }))
                 .await;
-            for (request, output) in outputs {
-                let stage = match &request.target {
+            for (target, outcome) in outputs {
+                let stage = match &target {
                     RequestTarget::Candidate => format!("expression_task:{}:recognition", task.id),
                     RequestTarget::Historical { turn_id, .. } => {
                         format!("expression_task:{}:history:{turn_id}", task.id)
                     }
                 };
-                let output = match output {
-                    Ok(out) => out,
-                    Err(error) => {
+                let checked = match outcome {
+                    ExecutionOutcome::Skipped(recognized) => Ok(recognized),
+                    ExecutionOutcome::CallFailed(error) => {
                         failures.push((stage, error));
                         continue;
                     }
+                    ExecutionOutcome::Completed { output, checked } => {
+                        // A completed call remains diagnostic evidence even if acceptance fails.
+                        diagnostics.push((stage, *output));
+                        checked
+                    }
                 };
-                let recognition = output
-                    .as_ref()
-                    .map_or(Recognition { rules: vec![] }, |o| o.value.clone());
-                // A completed call remains diagnostic evidence even if acceptance fails.
-                if let Some(output) = output {
-                    diagnostics.push((stage, output));
-                }
                 // Preserve acceptance/cache writes only up to the first failure, while
                 // retaining every completed sibling call from the concurrent batch.
-                if failures.is_empty()
-                    && let Err(error) = prepared.accept(self.storage, request, recognition).await
-                {
-                    failures.push((format!("expression_task:{}:decision", task.id), error));
+                if failures.is_empty() {
+                    let accepted = match checked {
+                        Ok(recognized) => prepared.accept(self.storage, recognized).await,
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = accepted {
+                        failures.push((format!("expression_task:{}:decision", task.id), error));
+                    }
                 }
             }
             if !failures.is_empty() {
@@ -137,7 +128,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Audited> {
         let repetition_check = crate::components::review::repetition::RepetitionCheck::prepare(
-            &self.review.repetition,
+            self.review.repetition(),
             &scope.turn(),
             world_context,
             &draft.output.value,
@@ -180,19 +171,11 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
 
         // Preserve error precedence after diagnostics: audits, expressions, repetition.
         let audits = audits?;
-        let repetition_finding_intro = crate::components::prompt::render_player_character(
-            &self.review.repetition.finding_intro,
-            &scope.context.session.player_character,
-        );
-        let repetition_guidance = crate::components::prompt::render_player_character(
-            &self.review.repetition.revision_guidance,
-            &scope.context.session.player_character,
-        );
         let decisions = decide_capabilities(
+            self.review,
+            &scope.context.session.player_character,
             expressions.decisions?,
             repetition?.map(|o| o.value),
-            &repetition_finding_intro,
-            &repetition_guidance,
         );
         let report = ReviewReport::conclude(
             audits,
@@ -238,24 +221,23 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                         candidate_labels.push(cache);
                     }
                     trace
-                        .record_stage(
-                            &format!("expression_task:{}:decision", task.id),
-                            "local",
+                        .record_local_stage(
+                            super::super::trace::LocalDiagnosticStage::ExpressionTaskDecision(
+                                &task.id,
+                            ),
                             "turn_frequency_rng",
                             serde_json::to_string(&run.decision)?,
-                            ModelMetrics::default(),
                         )
                         .await?;
                     decisions.push(run.decision);
                 }
                 Err(error) => {
                     trace
-                        .record_stage(
+                        .record_error_stage(
                             &format!("expression_task:{}:error", task.id),
                             client.backend_name(),
                             client.model_name(),
                             format!("{error:#}"),
-                            ModelMetrics::default(),
                         )
                         .await?;
                     if first_expression_error.is_none() {
@@ -294,12 +276,11 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             Err(error) => {
                 let client = self.repetition_client.expect("enabled repetition bound");
                 trace
-                    .record_stage(
+                    .record_error_stage(
                         "repetition_error",
                         client.backend_name(),
                         client.model_name(),
                         format!("{error:#}"),
-                        ModelMetrics::default(),
                     )
                     .await?;
             }
@@ -316,8 +297,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     ) -> Result<Vec<Assessment>> {
         let requests = self
             .review
-            .audits
-            .iter()
+            .audits()
             .enumerate()
             .map(|(index, audit_config)| {
                 let client = super::super::clients::PrefixClient(
@@ -387,7 +367,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                             &output,
                         )
                         .await?;
-                    Assessment::from_output(audit_config, output.value)
+                    Ok(Assessment::from_output(audit_config, output.value))
                 }
                 Err(error) => {
                     tracing::error!(
@@ -397,12 +377,11 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                         "review audit failed"
                     );
                     trace
-                        .record_stage(
+                        .record_error_stage(
                             &format!("audit_{}_error", audit_config.id),
                             self.audit_clients[&audit_config.id].backend_name(),
                             self.audit_clients[&audit_config.id].model_name(),
                             format!("{error:#}"),
-                            ModelMetrics::default(),
                         )
                         .await?;
                     Err(error)

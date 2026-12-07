@@ -8,7 +8,7 @@ use crate::{
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-pub const OPTIONS_CONFIG_VERSION: u32 = 3;
+pub const OPTIONS_CONFIG_VERSION: u32 = 4;
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,7 +17,6 @@ pub struct OptionsConfigFile {
     enabled: bool,
     option_count: usize,
     history: HistoryPolicy,
-    thinking_enabled: bool,
     protocol_repair_attempts: usize,
     instructions_files: Vec<PathBuf>,
 }
@@ -49,7 +48,6 @@ impl OptionsConfigFile {
             enabled: self.enabled,
             option_count: self.option_count,
             history: self.history,
-            thinking_enabled: self.thinking_enabled,
             protocol_repair_attempts: self.protocol_repair_attempts,
             instructions,
         })

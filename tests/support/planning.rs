@@ -161,15 +161,12 @@ pub fn advance_with_gates<T>(
 fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
     use nekos::components::context::{HistoryPolicy, PrefixScope};
     let characters = ctx.config.characters().to_vec();
-    let compact = |limit, retain| HistoryPolicy::Compact {
-        compaction_limit: limit,
-        retain_turns: retain,
-    };
+    let compact = |limit, retain| HistoryPolicy::compact(limit, retain).unwrap();
     Ok(CheckedPlanningConfig::new(
         PlanningConfig::from_data(nekos::components::planning::config::PlanningConfigData {
             characters,
             background: nekos::components::planning::config::BackgroundContextConfig {
-                history: HistoryPolicy::Full,
+                history: HistoryPolicy::full(),
                 prefix_scope: PrefixScope::Private,
                 contract: include_str!("../../prompts/planning/background-contract.md")
                     .trim()
@@ -271,11 +268,12 @@ pub fn session<'cfg>(
     let previous = at - time::Duration::seconds_f64(ctx.minutes * 60.0);
     let previous = previous.format(&time::format_description::well_known::Rfc3339)?;
     WorldPlanningSession::new(
-        PlanningState {
+        nekos::components::planning::state::StoredPlanningState::new(PlanningState {
             drama: Some(state.clone()),
             through_time: Some(previous.clone()),
             ..Default::default()
-        },
+        })
+        .check()?,
         settings,
         story_context(StoryFixture {
             session_id: "fixture",

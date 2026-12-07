@@ -207,7 +207,8 @@ pub(crate) fn background_prompts(
     p.planner = nekos::components::planning::config::file::load_planning_config(
         std::path::Path::new("planning.toml"),
     )
-    .unwrap();
+    .unwrap()
+    .map(|checked| checked.into_unchecked().0);
     p.planner.as_mut().unwrap().relationships.enabled = false;
     p
 }
@@ -274,6 +275,7 @@ pub(crate) async fn warmup_drama(
             .await
             .unwrap()
             .drama
+            .as_ref()
             .unwrap()
             .directions
             .is_empty()

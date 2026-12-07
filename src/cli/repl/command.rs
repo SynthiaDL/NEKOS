@@ -217,7 +217,7 @@ enum DebugCommand {
         /// 按类型过滤 (turn, options, prewarm)
         #[arg(long)]
         kind: Option<String>,
-        /// 按状态过滤 (running, completed, failed, cancelled)
+        /// 按状态过滤 (running, completed, duplicate, failed, cancelled)
         #[arg(long)]
         status: Option<String>,
     },

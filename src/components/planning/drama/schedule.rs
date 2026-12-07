@@ -77,7 +77,7 @@ impl DramaState {
                     .current_activities()
                     .filter(|s| s.participants.iter().any(|p| p == actor))
                     .map(|s| {
-                        let estimate = s.since().and_then(|x| x.estimate);
+                        let estimate = s.since().map_or_else(|| s.estimate(), |x| x.estimate);
                         let (t1, t2) = self.activity_minutes(s.since(), current_time);
                         (s, estimate, t1, t2)
                     })
@@ -117,7 +117,8 @@ impl DramaState {
                         None => true,
                         Some(scene) => {
                             let (t1, t2) = self.activity_minutes(scene.since(), current_time);
-                            let estimate = scene.since().and_then(|x| x.estimate);
+                            let estimate =
+                                scene.since().map_or_else(|| scene.estimate(), |x| x.estimate);
                             let p = time.leave_permille(estimate, t1, t2, ReleaseScope::Scene);
                             reason = format!(
                                 "{reason}; scene \"{}\" running {t2:.0} min, leave chance {p}‰",
@@ -151,9 +152,12 @@ impl DramaState {
     ) -> BTreeMap<String, u64> {
         let time = &config.intervention().activity_time;
         let approach =
-            |since: Option<&crate::components::planning::drama::activity::ActivityStart>, scope| {
+            |since: Option<&crate::components::planning::drama::activity::ActivityStart>,
+             fallback: crate::components::planning::drama::activity::Estimate,
+             scope| {
                 let (_, now) = self.activity_minutes(since, at);
-                time.approach_permille(since.and_then(|x| x.estimate), now, scope)
+                let estimate = since.map_or(fallback, |x| x.estimate);
+                time.approach_permille(estimate, now, scope)
             };
         let approacher_scene = self.activities.scene_of(approacher);
         let mut busy = BTreeMap::new();
@@ -163,11 +167,17 @@ impl DramaState {
                     .activities
                     .scene_of(&e.facts().actor)
                     .filter(|s| approacher_scene != Some(*s))
-                    .map(|s| approach(s.since(), ReleaseScope::Scene));
+                    .map(|s| approach(s.since(), s.estimate(), ReleaseScope::Scene));
                 self.activities
                     .current_activities()
                     .filter(|s| s.participants.iter().any(|p| p == &e.facts().actor))
-                    .map(|s| approach(s.since(), ReleaseScope::activity(&s.participants, player)))
+                    .map(|s| {
+                        approach(
+                            s.since(),
+                            s.estimate(),
+                            ReleaseScope::activity(&s.participants, player),
+                        )
+                    })
                     .chain(scene)
                     .min()
             } else {

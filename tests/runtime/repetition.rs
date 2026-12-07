@@ -2,7 +2,7 @@ use super::support::{
     FakeReviewClient, FakeWriter, database, draft, isolated_turn_prompts, output,
 };
 use crate::common::{StartupFixture, TestPlanningClient};
-use nekos::components::review::types::VerificationResult;
+use nekos::components::review::types::{VerificationResult, VerificationResultData};
 use nekos::components::sessions::create_session;
 use nekos::orchestrator::{Clients, Orchestrator};
 use nekos_inference::types::{CacheFuture, ModelOutput, StructuredClient, StructuredRequest};
@@ -263,16 +263,16 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
     let client = repetition(repeated_result(fragment));
     let requests = client.requests.clone();
     let audits = audits(vec![
-        VerificationResult {
+        VerificationResult::new(VerificationResultData {
             proposal_rejections: vec![],
             passed: false,
             review: "茶仍是红茶，不是咖啡。".into(),
-        },
-        VerificationResult {
+        }),
+        VerificationResult::new(VerificationResultData {
             proposal_rejections: vec![],
             passed: true,
             review: "事实正确，重复残留不判失败。".into(),
-        },
+        }),
     ]);
     let verifications = audits.verifications.clone();
     let mut config = isolated_turn_prompts(&runtime_fixture);

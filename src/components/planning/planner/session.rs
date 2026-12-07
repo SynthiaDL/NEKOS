@@ -3,7 +3,7 @@ use super::{Result, WorldPlanningUpdate, invalid};
 use crate::components::context::StoryContext;
 use crate::components::error::Error as ComponentError;
 use crate::components::planning::identity::PlanningBoundaryId;
-use crate::components::planning::state::PlanningState;
+use crate::components::planning::state::{CheckedPlanningState, PlanningState};
 use crate::components::turns::time::timestamp;
 
 pub(super) struct RelationshipPending {
@@ -60,7 +60,7 @@ pub struct WorldPlanningSession<'cfg> {
 
 impl<'cfg> WorldPlanningSession<'cfg> {
     pub fn new(
-        mut state: PlanningState,
+        state: CheckedPlanningState,
         settings: &'cfg crate::components::planning::config::CheckedPlanningConfig,
         context: impl Into<std::sync::Arc<StoryContext>>,
         input: String,
@@ -69,17 +69,11 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         let context = context.into();
         let planning = settings.planner();
         let config = settings.drama();
-        if state.version != PlanningState::VERSION
-            || state
-                .through_time
-                .as_ref()
-                .map(|t| timestamp(t))
-                .transpose()?
-                .is_some_and(|t| timestamp(&context.current_time).is_ok_and(|now| t > now))
-        {
+        let now = timestamp(&context.current_time)?;
+        if state.through_time_utc().is_some_and(|t| t > now) {
             return Err(ComponentError::IncompatiblePlanningState.into());
         }
-        timestamp(&context.current_time)?;
+        let mut state = state.into_state();
         if config.is_some() && state.drama.is_none() {
             return Err(ComponentError::IncompatiblePlanningState.into());
         }

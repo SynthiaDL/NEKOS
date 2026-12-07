@@ -211,11 +211,9 @@ pub struct StartupFixture {
 #[allow(dead_code)]
 impl StartupFixture {
     pub fn planning_enabled(&self, task: PlanningTask) -> bool {
-        nekos::components::planning::config::planning_enabled(
-            self.planner.as_ref(),
-            self.drama_designer.as_ref(),
-            task,
-        )
+        let checked = checked_planning(self.planner.clone(), self.drama_designer.clone())
+            .expect("StartupFixture::planning_enabled requires valid planning configuration");
+        nekos::components::planning::config::planning_enabled(checked.as_ref(), task)
     }
     pub fn into_unchecked(
         self,
@@ -231,7 +229,7 @@ impl StartupFixture {
             self.options.check()?,
             self.player_character,
             self.logging,
-            self.llm_backends,
+            self.llm_backends.resolve(std::path::Path::new("."))?,
             self.draft,
             self.revision,
             self.audits,
@@ -261,7 +259,7 @@ impl From<nekos::config::StartupConfig> for StartupFixture {
             options: config.options().clone().into_unchecked(),
             player_character: config.player_character().clone(),
             logging: config.logging().clone(),
-            llm_backends: config.llm_backends().clone(),
+            llm_backends: config.llm_backends().clone().into_unchecked(),
             draft: config.draft().clone(),
             revision: config.revision().clone(),
             audits: config.audits().clone(),
@@ -357,11 +355,13 @@ impl CliEnvironmentFixture {
     pub fn new(binary: impl AsRef<str>, backend: &str) -> Self {
         use nekos_inference::backends::environment::CliEnvironment;
         let root = tempfile::tempdir().unwrap();
-        let prepared = CliEnvironment {
-            profile_dir: root.path().join("profile"),
-            work_dir: root.path().join("work"),
-            allowed_exceptions: vec![],
-        }
+        let prepared = CliEnvironment::new(
+            root.path().join("profile"),
+            root.path().join("work"),
+            vec![],
+        )
+        .resolve(root.path(), backend)
+        .unwrap()
         .prepare(binary.as_ref(), backend)
         .unwrap();
         Self {

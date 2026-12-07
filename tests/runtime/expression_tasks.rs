@@ -4,7 +4,9 @@ use super::support::{
 use crate::common::TestPlanningClient;
 use nekos::{
     components::{
-        context::HistoryPolicy, expression_tasks::config::*, review::types::VerificationResult,
+        context::HistoryPolicy,
+        expression_tasks::config::*,
+        review::types::{VerificationResult, VerificationResultData},
         sessions::create_session,
     },
     orchestrator::{Clients, Orchestrator},
@@ -85,10 +87,7 @@ fn task(id: &str) -> TaskConfig {
         id: id.into(),
         enabled: true,
         writer_model: "fake-writer".into(),
-        history: HistoryPolicy::Compact {
-            compaction_limit: 45_000,
-            retain_turns: 5,
-        },
+        history: HistoryPolicy::compact(45_000, 5).unwrap(),
         instructions: "classification".into(),
         preservation_note: include_str!("../../prompts/review/expression-preservation-note.md")
             .trim()
@@ -181,11 +180,11 @@ async fn arbitrary_task_ids_share_protocol_and_repair_without_new_workflow_branc
         .verification
         .lock()
         .unwrap()
-        .push_back(Ok(VerificationResult {
+        .push_back(Ok(VerificationResult::new(VerificationResultData {
             passed: true,
             review: "通过".into(),
             proposal_rejections: vec![],
-        }));
+        })));
     let classifier = Classifier::default();
     let calls = classifier.calls.clone();
     let engine = runtime(
@@ -227,7 +226,7 @@ async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels(
         groups: vec![Group {
             id: GroupId::Personal("红豆".into()),
             actors: vec!["红豆".into()],
-            horizon: Horizon::Full,
+            horizon: Horizon::full(),
             speaking_turn_window: 8,
             minimum_samples: 0,
             allowed_hits: 8,
@@ -269,9 +268,10 @@ async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels(
 
 #[tokio::test]
 async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use super::support::{EndpointClient, background_prompts};
     use nekos::components::planning::PlanningTask;
+
+    let runtime_fixture = crate::common::RuntimeFixture::new();
 
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -290,7 +290,7 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
         groups: vec![Group {
             id: GroupId::Personal("红豆".into()),
             actors: vec!["红豆".into()],
-            horizon: Horizon::Full,
+            horizon: Horizon::full(),
             speaking_turn_window: 8,
             minimum_samples: 0,
             allowed_hits: 8,
@@ -491,7 +491,7 @@ async fn expression_partial_failures_preserve_completed_recognitions() {
                 groups: vec![Group {
                     id: GroupId::Personal("红豆".into()),
                     actors: vec!["红豆".into()],
-                    horizon: Horizon::Full,
+                    horizon: Horizon::full(),
                     speaking_turn_window: 8,
                     minimum_samples: 0,
                     allowed_hits: 8,

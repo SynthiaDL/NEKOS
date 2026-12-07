@@ -2,6 +2,7 @@ use super::support::citation;
 use nekos::components::planning::drama::events::CreativeState;
 use nekos::components::planning::drama::events::FactReview;
 use nekos::components::planning::drama::events::HookCandidate;
+use nekos::components::planning::drama::events::HookProposals;
 use nekos::components::planning::drama::events::HookReview;
 use nekos::components::planning::drama::events::HookStatus;
 
@@ -81,9 +82,9 @@ fn hook_created_at_roundtrips_and_invalid_timestamp_is_rejected() {
     world.drama.as_mut().unwrap().creative = state;
     let stored = serde_json::to_string(&world).unwrap();
     let decoded = nekos::components::planning::state::PlanningState::decode(&stored).unwrap();
-    assert_eq!(decoded, world);
+    assert_eq!(decoded.as_state(), &world);
     assert_eq!(
-        decoded.drama.unwrap().creative.hooks[0].created_at,
+        decoded.drama.as_ref().unwrap().creative.hooks[0].created_at,
         "2026-10-14T10:00:00Z"
     );
 }
@@ -145,10 +146,24 @@ fn invalidated_and_recovered_hooks_cannot_be_reopened() {
 #[test]
 fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
     let committed = vec![(1, "line one\nline two")];
-    citation(1).validate(&committed).unwrap();
-    citation(1).validate(&committed).unwrap();
-    assert!(citation(2).validate(&committed).is_err());
-    citation(1).validate(&committed).unwrap();
+    let committed_turns = committed.iter().map(|(turn, _)| *turn);
+    let checked = HookProposals::new(vec![HookCandidate {
+        detail: "committed detail".into(),
+        existing_evidence: Some(citation(1)),
+        earliest_time: None,
+    }])
+    .check(&[1], committed_turns.clone(), 5)
+    .unwrap();
+    assert_eq!(checked.candidates().len(), 1);
+    assert!(
+        HookProposals::new(vec![HookCandidate {
+            detail: "uncommitted detail".into(),
+            existing_evidence: Some(citation(2)),
+            earliest_time: None,
+        }])
+        .check(&[1, 2], committed_turns, 5)
+        .is_err()
+    );
     let mut activities = nekos::components::planning::drama::activity::State::default();
     activities
         .refresh(

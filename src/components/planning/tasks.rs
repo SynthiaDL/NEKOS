@@ -337,7 +337,7 @@ mod tests {
             PlanningTask::Background,
             make_req("background_update"),
             vec![],
-            HistoryPolicy::Full,
+            HistoryPolicy::full(),
         )
         .with_prefix_scope(PrefixScope::Shared("background_full".into()));
         bg.bind(&context, "att", "req").unwrap();
@@ -356,7 +356,7 @@ mod tests {
             bg_ctx.prefix_scope,
             PrefixScope::Shared("background_full".into())
         );
-        assert_eq!(bg_ctx.compaction, CompactionPolicy::Full);
+        assert_eq!(bg_ctx.compaction, CompactionPolicy::full());
         assert_eq!(bg_ctx.required_from_entry_id, None);
         assert_eq!(bg_ctx.history.len(), 3);
 
@@ -364,10 +364,7 @@ mod tests {
             PlanningTask::Events,
             make_req("drama_events"),
             vec![3, 2],
-            HistoryPolicy::Compact {
-                compaction_limit: 60000,
-                retain_turns: 4,
-            },
+            HistoryPolicy::compact(60000, 4).unwrap(),
         );
         events.bind(&context, "att", "req").unwrap();
         let ev_ctx = events.request.logical_context.as_ref().unwrap();
@@ -380,10 +377,7 @@ mod tests {
         assert_eq!(ev_ctx.prefix_scope, PrefixScope::Private);
         assert_eq!(
             ev_ctx.compaction,
-            CompactionPolicy::Compact {
-                limit_tokens: 60000,
-                retain_turns: 4
-            }
+            CompactionPolicy::compact(60000, 4).unwrap()
         );
         assert_eq!(ev_ctx.required_from_entry_id.as_deref(), Some("turn-2"));
         assert_eq!(
@@ -395,10 +389,7 @@ mod tests {
             PlanningTask::ComedyReview,
             make_req("drama_comedy_review"),
             vec![],
-            HistoryPolicy::Compact {
-                compaction_limit: 60000,
-                retain_turns: 8,
-            },
+            HistoryPolicy::compact(60000, 8).unwrap(),
         );
         review.bind(&context, "att", "req").unwrap();
         assert_eq!(

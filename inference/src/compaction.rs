@@ -1,5 +1,5 @@
 //! Shared Stage 1 logical prefix windowing and compaction state machine.
-use crate::{CompactionPolicy, Error, HistoryEntry, Result, types::ModelContent};
+use crate::{CompactionPolicy, HistoryEntry, types::ModelContent};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -97,30 +97,14 @@ pub(crate) fn entries_utf8_bytes(entries: &[HistoryEntry]) -> usize {
         .sum()
 }
 
-pub(crate) fn validate_compaction_policy(compaction: CompactionPolicy) -> Result<()> {
-    if let CompactionPolicy::Compact {
-        limit_tokens,
-        retain_turns,
-    } = compaction
-        && (limit_tokens < 1024 || !(1..=1000).contains(&retain_turns))
-    {
-        return Err(Error::InvalidConfiguration(format!(
-            "compaction policy requires limit_tokens >= 1024 and retain_turns in 1..=1000 (got limit_tokens={limit_tokens}, retain_turns={retain_turns})"
-        )));
-    }
-    Ok(())
-}
-
-pub(crate) fn plan_prefix_window(input: PrefixWindowInput<'_>) -> Result<PrefixWindowPlan> {
-    validate_compaction_policy(input.compaction)?;
-
+pub(crate) fn plan_prefix_window(input: PrefixWindowInput<'_>) -> PrefixWindowPlan {
     let required_from_idx = input
         .required_from_entry_id
         .and_then(|id| input.entries.iter().position(|entry| entry.id == id));
 
-    let target_anchor_idx = match input.compaction {
-        CompactionPolicy::Full => 0,
-        CompactionPolicy::Compact { retain_turns, .. } => {
+    let target_anchor_idx = match input.compaction.retain_turns() {
+        None => 0,
+        Some(retain_turns) => {
             let idx = input.entries.len().saturating_sub(retain_turns);
             match required_from_idx {
                 Some(req) => idx.min(req),
@@ -197,9 +181,9 @@ pub(crate) fn plan_prefix_window(input: PrefixWindowInput<'_>) -> Result<PrefixW
         })
     });
 
-    let (compacted, compaction_generation) = match input.compaction {
-        CompactionPolicy::Full => (false, base_generation),
-        CompactionPolicy::Compact { limit_tokens, .. } => {
+    let (compacted, compaction_generation) = match input.compaction.limit_tokens() {
+        None => (false, base_generation),
+        Some(limit_tokens) => {
             let can_shrink_window = target_anchor_idx > anchor_idx;
             let can_shrink_thread = saved_reusable && input.linear_calls > 1;
             let triggered = estimated_tokens >= limit_tokens || (saved_reusable && idle_expired);
@@ -215,7 +199,7 @@ pub(crate) fn plan_prefix_window(input: PrefixWindowInput<'_>) -> Result<PrefixW
 
     let anchor_entry_id = input.entries.get(anchor_idx).map(|entry| entry.id.clone());
 
-    Ok(PrefixWindowPlan {
+    PrefixWindowPlan {
         anchor_idx,
         anchor_entry_id,
         compacted,
@@ -223,7 +207,7 @@ pub(crate) fn plan_prefix_window(input: PrefixWindowInput<'_>) -> Result<PrefixW
         saved_reusable,
         compaction_generation,
         estimated_tokens,
-    })
+    }
 }
 
 pub(crate) fn warn_if_compaction_limit_undersized(
@@ -235,10 +219,8 @@ pub(crate) fn warn_if_compaction_limit_undersized(
     physical_input_tokens: Option<u64>,
 ) {
     if compacted
-        && let CompactionPolicy::Compact {
-            limit_tokens,
-            retain_turns,
-        } = compaction
+        && let (Some(limit_tokens), Some(retain_turns)) =
+            (compaction.limit_tokens(), compaction.retain_turns())
         && let Some(actual) = physical_input_tokens
         && actual >= limit_tokens
     {
@@ -271,15 +253,14 @@ mod tests {
         let full = plan_prefix_window(PrefixWindowInput {
             saved: None,
             entries: &entries,
-            compaction: CompactionPolicy::Full,
+            compaction: CompactionPolicy::full(),
             required_from_entry_id: None,
             input_bytes: 5_000,
             linear_calls: 0,
             include_input_in_delta: false,
             cache_idle_ttl: Some(Duration::from_secs(300)),
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert_eq!(full.anchor_idx, 0);
         assert_eq!(full.anchor_entry_id.as_deref(), Some("t1"));
         assert_eq!(full.estimated_tokens, 0);
@@ -296,8 +277,7 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: Some(Duration::from_secs(300)),
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert_eq!(compact.anchor_idx, 7);
         assert_eq!(compact.anchor_entry_id.as_deref(), Some("t8"));
         assert_eq!(compact.estimated_tokens, 0);
@@ -322,8 +302,7 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: Some(Duration::from_secs(300)),
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert_eq!(no_tokens.estimated_tokens, 0);
         assert!(!no_tokens.compacted);
         assert!(no_tokens.saved_reusable);
@@ -339,8 +318,7 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: None,
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert_eq!(clamped.anchor_idx, 4);
         assert_eq!(clamped.anchor_entry_id.as_deref(), Some("t5"));
         assert!(!clamped.compacted);
@@ -371,8 +349,7 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: Some(Duration::from_secs(600)),
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert_eq!(below.estimated_tokens, 4_999);
         assert!(!below.compacted);
         assert!(below.saved_reusable);
@@ -395,8 +372,7 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: Some(Duration::from_secs(600)),
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert_eq!(at_limit.estimated_tokens, 5_000);
         assert!(at_limit.compacted);
         assert!(!at_limit.saved_reusable);
@@ -423,8 +399,7 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: Some(Duration::from_secs(600)),
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert!(!guarded.compacted);
         assert!(guarded.saved_reusable);
         assert_eq!(guarded.anchor_idx, 4);
@@ -447,8 +422,7 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: Some(Duration::from_secs(600)),
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert!(thread_compact.compacted);
         assert!(!thread_compact.saved_reusable);
         assert_eq!(thread_compact.compaction_generation, 2);
@@ -479,8 +453,7 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: ttl,
             now_unix_secs: 1_299,
-        })
-        .unwrap();
+        });
         assert!(!before_ttl.compacted);
         assert!(before_ttl.saved_reusable);
         assert_eq!(before_ttl.anchor_idx, 0);
@@ -503,8 +476,7 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: ttl,
             now_unix_secs: 1_300,
-        })
-        .unwrap();
+        });
         assert!(at_ttl.compacted);
         assert!(!at_ttl.saved_reusable);
         assert_eq!(at_ttl.anchor_idx, 4);
@@ -522,15 +494,14 @@ mod tests {
                 last_used_at: Some(1_000),
             }),
             entries: &entries,
-            compaction: CompactionPolicy::Full,
+            compaction: CompactionPolicy::full(),
             required_from_entry_id: None,
             input_bytes: 0,
             linear_calls: 5,
             include_input_in_delta: true,
             cache_idle_ttl: ttl,
             now_unix_secs: 5_000,
-        })
-        .unwrap();
+        });
         assert!(!full_past_ttl.compacted);
         assert!(full_past_ttl.saved_reusable);
         assert_eq!(full_past_ttl.anchor_idx, 0);
@@ -554,8 +525,7 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: ttl,
             now_unix_secs: 5_000,
-        })
-        .unwrap();
+        });
         assert!(!no_shrink.compacted);
         assert!(no_shrink.saved_reusable);
     }
@@ -584,8 +554,7 @@ mod tests {
             include_input_in_delta: false,
             cache_idle_ttl: None,
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert!(clamped.compacted);
         assert_eq!(clamped.anchor_idx, 3);
         assert_eq!(clamped.anchor_entry_id.as_deref(), Some("t4"));
@@ -609,8 +578,7 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: None,
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert!(switched.anchor_reset);
         assert!(!switched.saved_reusable);
         assert!(!switched.compacted);
@@ -638,8 +606,7 @@ mod tests {
             include_input_in_delta: true,
             cache_idle_ttl: Some(Duration::from_secs(600)),
             now_unix_secs: 1_000,
-        })
-        .unwrap();
+        });
         assert_eq!(plan.anchor_idx, 0);
         assert_eq!(plan.anchor_entry_id.as_deref(), Some("t1"));
         assert!(plan.saved_reusable);

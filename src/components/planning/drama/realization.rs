@@ -5,7 +5,6 @@ use crate::components::planning::drama::pick;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use strum::VariantArray;
 
 #[derive(
     strum::VariantArray,
@@ -146,20 +145,6 @@ impl TryFrom<RealizationWire> for Realization {
     }
 }
 
-pub fn default_profiles() -> Vec<Profile> {
-    Scale::VARIANTS
-        .iter()
-        .copied()
-        .map(|scale| Profile {
-            scale,
-            scale_weight: 1,
-            relation_weight: 1,
-            required: false,
-            relation: Relation::Participation,
-            target: Target::SceneNpc,
-        })
-        .collect()
-}
 impl Profile {
     pub(crate) fn targets_in_scene<'a>(
         &self,

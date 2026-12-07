@@ -38,7 +38,7 @@ fn active_facet_citations_must_belong_to_the_committed_branch() {
         "background":{"target_time":"2026-01-01T00:00:00Z","foreground":characters,"updates":[],"visible":[],"offscreen_exits":[]},
         "drama":{"reviews":[],"eligibility":characters.iter().map(|a|serde_json::json!({"actor":a,"available":true,
                 "exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-            "block_new_reason":null,"facts":{"hooks":[]},"required_actors":[],"activity_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"activities":[],"scenes":[]})).collect::<Vec<_>>()},
+            "block_new_reason":null,"facts":{"hooks":[]},"required_actors":[],"pending_requests":[],"activity_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"activities":[],"scenes":[]})).collect::<Vec<_>>()},
         "appearances":(1..=3).map(|turn|serde_json::json!({"turn":turn,"facets":[]})).collect::<Vec<_>>()
     })).unwrap();
     let original = planner.state().clone();
@@ -99,10 +99,7 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
             options: CallOptions::default(),
         },
         vec![3, 1],
-        HistoryPolicy::Compact {
-            compaction_limit: 70_000,
-            retain_turns: 4,
-        },
+        HistoryPolicy::compact(70_000, 4).unwrap(),
     );
     task.bind(&context, "attempt", "request").unwrap();
     let logical = task.request.logical_context.as_ref().unwrap();

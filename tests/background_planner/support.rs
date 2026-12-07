@@ -82,7 +82,7 @@ pub(super) fn planner_with_history(
     transcript: Vec<TranscriptTurn>,
 ) -> WorldPlanningSession<'static> {
     WorldPlanningSession::new(
-        PlanningState::default(),
+        nekos::components::planning::state::CheckedPlanningState::initial(),
         isolated_ordinary_settings(enabled),
         story_context(None, transcript),
         String::new(),
@@ -99,7 +99,9 @@ pub(super) fn edit_initial_state(
     edit(&mut state);
     let settings = isolated_ordinary_settings(state.drama.is_some());
     *planner = WorldPlanningSession::new(
-        state,
+        nekos::components::planning::state::StoredPlanningState::new(state)
+            .check()
+            .unwrap(),
         settings,
         planner.context().clone(),
         String::new(),

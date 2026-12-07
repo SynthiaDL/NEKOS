@@ -168,7 +168,6 @@ async fn arbitrary_component_schema_and_receipt_use_the_same_inference_and_commi
         InferenceClient::new(Arc::new(ProbeBackend), store.clone()),
         CallOptions {
             reasoning_effort: Some("high".into()),
-            ..CallOptions::default()
         },
     );
     let receipt = run_new_component(&store, &inference, &boundary)

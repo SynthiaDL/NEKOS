@@ -1,8 +1,9 @@
 //! Prompt rendering for narrative generation, auditing and proposal feedback.
-use super::config::ReviewPrompts;
+use super::config::{ReviewPrompts, VerificationConfig};
 use crate::Result;
 use crate::components::context::append_transcript;
-use crate::components::planning::proposals::ProposalFeedbackView;
+use crate::components::planning::proposals::{ProposalFeedbackView, RejectionRecord};
+use nekos_inference::types::{CallInput, InputPart};
 use std::fmt::Write as _;
 
 use crate::components::context::StoryContext;
@@ -135,6 +136,82 @@ pub fn render_continuity_timing_input(
     })
 }
 
+#[derive(Clone, Copy)]
+pub struct VerificationCallInput<'a> {
+    pub context: &'a StoryContext,
+    pub user_input: &'a str,
+    pub world_context_text: &'a str,
+    pub repair_instructions: &'a str,
+    pub original: &'a CheckedTurnDraft,
+    pub previous: &'a CheckedTurnDraft,
+    pub revised: &'a CheckedTurnDraft,
+}
+
+pub fn verification_call_input(
+    config: &VerificationConfig,
+    input: VerificationCallInput<'_>,
+) -> CallInput {
+    let shared = review_context_input(
+        input.context,
+        input.context.transcript.len(),
+        input.user_input,
+        input.world_context_text,
+    );
+    let mut verification_tail = verification_input(
+        input.repair_instructions,
+        input.original,
+        input.previous,
+        input.revised,
+    );
+    if !config.task_instructions.trim().is_empty() {
+        verification_tail.push_str("\n\n");
+        verification_tail.push_str(&crate::components::prompt::render_player_character(
+            &config.task_instructions,
+            &input.context.session.player_character,
+        ));
+    }
+    CallInput::Parts(vec![
+        InputPart::cached(shared),
+        InputPart::text(verification_tail),
+    ])
+}
+
+/// Writer-facing rejection requirements omit internal `proposal_ref`, `sources`, `original`, and verification wording.
+pub fn writer_rejection_requirements(
+    records: &[RejectionRecord],
+    prompts: &ReviewPrompts,
+) -> String {
+    if records.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n{}\n{}",
+        prompts.writer_rejection_requirements_intro,
+        serde_json::to_string(
+            &crate::components::planning::proposals::writer_rejection_requirements_input(records)
+        )
+        .expect("feedback is serializable")
+    )
+}
+
+/// Verification-facing rejection requirements retain `proposal_ref` and verification wording while omitting `sources` and `original`.
+pub fn verification_rejection_requirements(
+    records: &[RejectionRecord],
+    prompts: &ReviewPrompts,
+) -> String {
+    if records.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n{}\n{}",
+        prompts.rejection_requirements_intro,
+        serde_json::to_string(
+            &crate::components::planning::proposals::review_feedback_input(records)
+        )
+        .expect("feedback is serializable")
+    )
+}
+
 /// Explicit review feedback supplied after applying tentative changes; omitted when both catalog and rejections are empty.
 pub fn proposal_feedback_input(
     feedback: &ProposalFeedbackView<'_>,
@@ -158,7 +235,10 @@ mod tests {
     use crate::components::writing::TurnDraft;
     use crate::components::{
         context::{context_cache_prefix, recent_transcript_input, render_transcript_prefix},
-        review::types::AuditResult,
+        review::{
+            client::AuditTask,
+            types::{AuditResult, AuditResultData},
+        },
         writing::inputs::render_writer_turn_input,
     };
     use nekos_contracts::persistence::ArchivedTurn;
@@ -270,7 +350,14 @@ mod tests {
 
     #[test]
     fn repair_contract_is_present_once_in_initial_and_followup_requests() {
-        let prompts = super::super::config::file::tracked_prompts();
+        let prompts = super::super::config::file::ReviewConfigFile::parse(include_str!(
+            "../../../review.toml"
+        ))
+        .unwrap()
+        .resolve(std::path::Path::new("."))
+        .unwrap()
+        .prompts
+        .clone();
         let revision_config = crate::components::writing::config::file::WritingConfigFile::parse(
             include_str!("../../../writing.toml"),
         )
@@ -282,22 +369,24 @@ mod tests {
         let draft = TurnDraft::new(1, "时雨：合照很好看！".into())
             .check("嘉祥")
             .unwrap();
-        let audit = AuditResult {
+        let audit = AuditResult::new(AuditResultData {
             proposal_rejections: Vec::new(),
 
             requires_revision: true,
             review: "补足拿回手机的动作，保留合照笑点。".into(),
             elapsed_minutes: None,
-        };
+        })
+        .check(AuditTask::General)
+        .unwrap();
         let original = crate::components::review::requirements::RepairRequirements::new(
             vec![
                 crate::components::review::requirements::Finding::from_audit(
                     "continuity_reality",
-                    crate::components::review::protocol::ReviewResult::<AuditResult>::new(
-                        audit.clone(),
-                    )
-                    .check(&crate::components::planning::proposals::ProposalCatalog::new(vec![]))
-                    .unwrap(),
+                    crate::components::review::protocol::ReviewResult::new(audit.clone())
+                        .check(&crate::components::planning::proposals::ProposalCatalog::new(
+                            vec![],
+                        ))
+                        .unwrap(),
                 ),
             ],
             vec![],

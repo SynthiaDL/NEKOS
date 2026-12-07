@@ -28,17 +28,27 @@ pub struct Group {
 }
 
 impl Config {
-    pub(crate) fn validate(&self, catalog: &[Candidate]) -> Result<()> {
-        if !self.base_probability.is_finite() || !(0.0..=1.0).contains(&self.base_probability) {
+    pub(crate) fn validate_probabilities(
+        base_probability: f64,
+        missed_probability_step: f64,
+    ) -> Result<()> {
+        if !base_probability.is_finite() || !(0.0..=1.0).contains(&base_probability) {
             return Err(configuration(
                 "base_probability must be finite and between zero and one",
             ));
         }
-        if !self.missed_probability_step.is_finite() || self.missed_probability_step < 0.0 {
+        if !missed_probability_step.is_finite()
+            || !(0.0..=1.0).contains(&missed_probability_step)
+        {
             return Err(configuration(
-                "missed_probability_step must be finite and nonnegative",
+                "missed_probability_step must be finite and between zero and one",
             ));
         }
+        Ok(())
+    }
+
+    pub(crate) fn validate(&self, catalog: &[Candidate]) -> Result<()> {
+        Self::validate_probabilities(self.base_probability, self.missed_probability_step)?;
         if !self.enabled {
             return Ok(());
         }

@@ -3,11 +3,14 @@ mod backends;
 mod client;
 mod load;
 pub use backends::{
-    AntigravityConfig, ClaudeCodeConfig, CodexAppServerConfig, LlmBackendsConfig,
+    AntigravityConfig, BackendsChecked, BackendsState, CheckedAntigravityConfig,
+    CheckedBackendsView, CheckedClaudeCodeConfig, CheckedCodexAppServerConfig,
+    CheckedLlmBackendsConfig, ClaudeCodeConfig, CodexAppServerConfig, LlmBackendsConfig,
+    LlmBackendsConfigData,
 };
 pub use client::{
-    BackendKind, BackendSettings, CliSettings, CliThinking, ClientConfig, PreparedBinding,
-    PreparedClient, prepare_client,
+    BackendKind, BackendSettings, CliSettings, ClientConfig, PreparedBinding, PreparedClient,
+    prepare_client,
 };
 pub use load::{RUNTIME_CONFIG_VERSION, RuntimeConfigFile};
 

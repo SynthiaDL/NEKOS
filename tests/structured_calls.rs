@@ -136,17 +136,31 @@ async fn unsupported_or_invalid_options_fail_before_process_io() -> Result<()> {
         &claude as &dyn StructuredClient,
     ] {
         let mut r = request();
-        r.options.thinking_enabled = Some(false);
-        assert!(matches!(
-            client.complete(r.clone()).await,
-            Err(InferenceError::UnsupportedCallOption { .. })
-        ));
-        r.options.reasoning_effort = Some("high".into());
+        r.options.reasoning_effort = Some("   ".into());
         assert!(matches!(
             client.complete(r).await,
             Err(InferenceError::InvalidCallOptions(_))
         ));
     }
+    for client in [
+        &agy as &dyn StructuredClient,
+        &claude as &dyn StructuredClient,
+    ] {
+        let mut r = request();
+        r.options.reasoning_effort = Some("invalid-effort".into());
+        assert!(matches!(
+            client.complete(r).await,
+            Err(InferenceError::InvalidCallOptions(_))
+        ));
+    }
+    let mut history_req = request();
+    let mut ctx = nekos_inference::LogicalContext::snapshot(history_req.input.clone(), None);
+    ctx.kind = nekos_inference::ContextKind::History;
+    history_req.logical_context = Some(ctx);
+    assert!(matches!(
+        codex.complete(history_req).await,
+        Err(InferenceError::UnsupportedCallOption { .. })
+    ));
     Ok(())
 }
 

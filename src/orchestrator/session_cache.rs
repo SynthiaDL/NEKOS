@@ -7,7 +7,7 @@ use super::{
     planning_storage, turn_storage,
 };
 use crate::components::{
-    context::TranscriptTurn, planning::state::PlanningState, writing::native_history,
+    context::TranscriptTurn, planning::state::CheckedPlanningState, writing::native_history,
 };
 use nekos_contracts::persistence::Boundary;
 use nekos_inference::types::ModelContent;
@@ -16,7 +16,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct SessionSnapshot {
     pub story: Arc<StoryContext>,
-    pub planning: Option<Arc<PlanningState>>,
+    pub planning: Option<Arc<CheckedPlanningState>>,
     pub options: Option<CheckedStoredOptions>,
     pub(super) writer_history: Arc<Vec<ModelContent>>,
 }
@@ -166,23 +166,29 @@ impl SessionStorageCache {
         &mut self,
         storage: &Storage,
         pending: PendingTurn,
-        planning: Option<PlanningState>,
+        planning: Option<CheckedPlanningState>,
         draft_model: &str,
     ) -> Result<CompletedTurn> {
         let slot = &mut self.current;
         let cached = slot.take_if(|view| view.story.session.boundary() == pending.expected);
-        let native = (pending.writer_model == draft_model).then(|| pending.writer_response.clone());
+        let committed_writer = cached
+            .is_some()
+            .then(|| (pending.writer_model.clone(), pending.writer_response.clone()));
         let (completed, inserted) = turn_storage::persist_turn(storage, pending, vec![]).await?;
         if let Some(mut view) = cached {
             if let Some(turn) = inserted {
+                let (writer_model, writer_response) =
+                    committed_writer.expect("captured when cached view is present");
                 let story = Arc::make_mut(&mut view.story);
                 let history = Arc::make_mut(&mut view.writer_history);
-                history.push(native_history::committed_user_message(
+                native_history::append_committed_turn_for_model(
+                    history,
+                    draft_model,
                     &turn.user_input,
                     &completed.end_time,
-                ));
-                history.push(
-                    native.unwrap_or_else(|| ModelContent::model_text(completed.narrative.clone())),
+                    &completed.narrative,
+                    &writer_model,
+                    writer_response,
                 );
                 story.session.last_turn_id = Some(turn.id.clone());
                 story.transcript.push(TranscriptTurn {

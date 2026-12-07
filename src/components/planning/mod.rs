@@ -14,7 +14,10 @@ pub use planner::{
     Recognition, RecognitionChecked, RecognitionPending, SetupGenerationPlan, UpdatePending,
     UpdateReady, WorldPlanningSession, WorldUpdate,
 };
-pub use recognition::{CharacterizationTemplate, DrawCharacterizations, DrawChecked, DrawVerdicts};
+pub use recognition::{
+    CharacterizationTemplate, DrawCharacterizations, DrawChecked, DrawVerdicts,
+    OfferedVerdictsChecked,
+};
 pub use tasks::{
     CharacterizationsResult, EventsResult, InputConstraintsResult, InteractionResult,
     PersonaResult, PlanningRequest, PlanningTask, RecognitionResult, RelationshipEvidence,

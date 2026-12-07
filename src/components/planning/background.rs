@@ -529,6 +529,13 @@ mod tests {
         assert!(!state.has_pair_in_scene("player", "a", "b"));
         assert!(!state.has_pair_in_scene("player", "b", "player"));
     }
+    #[test]
+    fn background_state_rejects_unknown_fields() {
+        let valid = serde_json::json!({"actors": {}, "foreground": []});
+        assert!(serde_json::from_value::<BackgroundState>(valid).is_ok());
+        let invalid = serde_json::json!({"actors": {}, "foreground": [], "extra": 1});
+        assert!(serde_json::from_value::<BackgroundState>(invalid).is_err());
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

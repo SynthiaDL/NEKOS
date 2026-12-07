@@ -40,22 +40,18 @@ impl ConversationState {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CacheStrategyKind {
-    /// Historical HTTP backend strategy, retained for decoding existing v11 stage diagnostics.
-    ImplicitCrossSession,
     ExplicitCrossSession,
     SingleSessionOnly,
 }
 impl CacheStrategyKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::ImplicitCrossSession => "implicit_cross_session",
             Self::ExplicitCrossSession => "explicit_cross_session",
             Self::SingleSessionOnly => "single_session_only",
         }
     }
     pub fn decode(raw: &str) -> Result<Self, crate::persistence::DocumentError> {
         match raw {
-            "implicit_cross_session" => Ok(Self::ImplicitCrossSession),
             "explicit_cross_session" => Ok(Self::ExplicitCrossSession),
             "single_session_only" => Ok(Self::SingleSessionOnly),
             _ => Err(crate::persistence::DocumentError::InvalidStoredDocument(
@@ -85,4 +81,30 @@ pub struct BackendConversation {
     pub compaction_generation: u64,
     pub last_input_tokens: Option<u64>,
     pub last_used_at: Option<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CacheStrategyKind;
+    use crate::persistence::DocumentError;
+
+    #[test]
+    fn cache_strategy_decode_accepts_active_variants_and_rejects_legacy_implicit() {
+        assert_eq!(
+            CacheStrategyKind::decode("explicit_cross_session").unwrap(),
+            CacheStrategyKind::ExplicitCrossSession
+        );
+        assert_eq!(
+            CacheStrategyKind::decode("single_session_only").unwrap(),
+            CacheStrategyKind::SingleSessionOnly
+        );
+        assert!(matches!(
+            CacheStrategyKind::decode("implicit_cross_session"),
+            Err(DocumentError::InvalidStoredDocument(_))
+        ));
+        assert!(matches!(
+            CacheStrategyKind::decode("unknown"),
+            Err(DocumentError::InvalidStoredDocument(_))
+        ));
+    }
 }

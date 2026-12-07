@@ -65,9 +65,20 @@ pub struct PlanningConfig<State = Unchecked> {
 
 pub type CheckedPlanningConfig = PlanningConfig<ConfigChecked>;
 
-/// Resolve task enablement from the explicitly declared planning and drama settings.
-pub fn planning_enabled<State>(
-    planner: Option<&PlanningConfig<State>>,
+/// Resolve task enablement from the explicitly declared checked planning settings.
+///
+/// ```compile_fail
+/// use nekos::components::planning::{PlanningTask, config::{PlanningConfig, planning_enabled}};
+/// fn check_unchecked(planner: &PlanningConfig) {
+///     let _ = planning_enabled(Some(planner), PlanningTask::Background);
+/// }
+/// ```
+pub fn planning_enabled(planner: Option<&CheckedPlanningConfig>, task: PlanningTask) -> bool {
+    planner.is_some_and(|planner| planner.enabled(task))
+}
+
+fn planning_enabled_for(
+    planner: Option<&PlanningConfigData>,
     drama: Option<
         &crate::components::planning::drama::DramaConfig<
             crate::components::planning::drama::ConfigChecked,
@@ -75,18 +86,17 @@ pub fn planning_enabled<State>(
     >,
     task: PlanningTask,
 ) -> bool {
-    if planner.is_none() {
+    let Some(planner) = planner else {
         return false;
-    }
+    };
     if task == PlanningTask::Background {
         return true;
     }
     if task == PlanningTask::Relationships {
-        return planner.is_some_and(|p| p.data.relationships.enabled);
+        return planner.relationships.enabled;
     }
     if task == PlanningTask::InputConstraints {
-        return planner.is_some_and(|p| p.data.relationships.enabled)
-            || drama.is_some_and(|d| *d.enabled());
+        return planner.relationships.enabled || drama.is_some_and(|d| *d.enabled());
     }
     let Some(d) = drama.filter(|d| *d.enabled()) else {
         return false;
@@ -115,6 +125,51 @@ pub fn planning_enabled<State>(
         }
         _ => true,
     }
+}
+
+pub(super) fn validate_background_prefix_scope(
+    prefix_scope: &PrefixScope,
+) -> crate::config::Result<()> {
+    if let PrefixScope::Shared(scope) = prefix_scope {
+        let trimmed = scope.trim();
+        if trimmed.is_empty() || trimmed != scope || scope == "none" {
+            return Err(crate::config::Error::InvalidConfiguration(
+                "planner.background.prefix_scope must be \"none\" or a non-empty trimmed scope name"
+                    .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_logical_windows(
+    persona: (usize, HistoryPolicy),
+    relationships: (usize, HistoryPolicy),
+    characterizations: (usize, HistoryPolicy),
+) -> crate::config::Result<()> {
+    for (field, window, policy) in [
+        ("planner.persona.metric_window", persona.0, persona.1),
+        (
+            "planner.relationships.opportunity_window",
+            relationships.0,
+            relationships.1,
+        ),
+        (
+            "planner.characterizations.metric_window",
+            characterizations.0,
+            characterizations.1,
+        ),
+    ] {
+        if window == 0 || window > 1000 {
+            return Err(crate::config::Error::InvalidConfiguration(format!(
+                "{field} must be in 1..=1000"
+            )));
+        }
+        policy
+            .check_against_logical_window(window, field)
+            .map_err(crate::config::Error::InvalidConfiguration)?;
+    }
+    Ok(())
 }
 
 impl PlanningConfig {
@@ -159,74 +214,18 @@ impl PlanningConfig {
                     .into(),
             ));
         }
-        if let PrefixScope::Shared(scope) = &self.data.background.prefix_scope {
-            let trimmed = scope.trim();
-            if trimmed.is_empty() || trimmed != scope || scope == "none" {
-                return Err(crate::config::Error::InvalidConfiguration(
-                    "planner.background.prefix_scope must be \"none\" or a non-empty trimmed scope name"
-                        .into(),
-                ));
-            }
-        }
-        for (field, policy) in [
-            ("planner.background.history", self.data.background.history),
-            ("planner.persona.history", self.data.histories.persona),
+        validate_background_prefix_scope(&self.data.background.prefix_scope)?;
+        validate_logical_windows(
+            (self.data.persona_metric_window, self.data.histories.persona),
             (
-                "planner.relationships.history",
-                self.data.histories.relationships,
-            ),
-            (
-                "planner.characterizations.history",
-                self.data.histories.characterizations,
-            ),
-            (
-                "planner.interaction.history",
-                self.data.histories.interaction,
-            ),
-            ("planner.events.history", self.data.histories.events),
-            ("planner.turn_tone.history", self.data.histories.turn_tone),
-            (
-                "planner.environment_gate.history",
-                self.data.histories.environment_gate,
-            ),
-            ("planner.wish_gate.history", self.data.histories.wish_gate),
-            (
-                "planner.input_constraints.history",
-                self.data.histories.input_constraints,
-            ),
-        ] {
-            if !policy.is_valid() {
-                return Err(crate::config::Error::InvalidConfiguration(format!(
-                    "{field} must be \"full\" or {{ compaction_limit >= 1024, retain_turns in 1..=1000 }}"
-                )));
-            }
-        }
-        for (field, window, policy) in [
-            (
-                "planner.persona.metric_window",
-                self.data.persona_metric_window,
-                self.data.histories.persona,
-            ),
-            (
-                "planner.relationships.opportunity_window",
                 self.data.relationships_opportunity_window,
                 self.data.histories.relationships,
             ),
             (
-                "planner.characterizations.metric_window",
                 self.data.characterizations_metric_window,
                 self.data.histories.characterizations,
             ),
-        ] {
-            if window == 0 || window > 1000 {
-                return Err(crate::config::Error::InvalidConfiguration(format!(
-                    "{field} must be in 1..=1000"
-                )));
-            }
-            policy
-                .check_against_logical_window(window, field)
-                .map_err(crate::config::Error::InvalidConfiguration)?;
-        }
+        )?;
         Ok(())
     }
 
@@ -292,7 +291,7 @@ impl PlanningConfig<ConfigChecked> {
         validate_planning_pair(Some(&planning), drama.as_ref())?;
         for task in PlanningTask::VARIANTS.iter().copied().filter(|task| {
             task.uses_planner_instructions()
-                && planning_enabled(Some(&planning), drama.as_ref(), *task)
+                && planning_enabled_for(Some(&planning.data), drama.as_ref(), *task)
         }) {
             if !planning.instructions.contains_key(&task) {
                 return Err(crate::config::Error::InvalidConfiguration(format!(
@@ -342,7 +341,7 @@ impl PlanningConfig<ConfigChecked> {
     }
 
     pub fn enabled(&self, task: PlanningTask) -> bool {
-        planning_enabled(Some(self), self.state.drama.as_ref(), task)
+        planning_enabled_for(Some(&self.data), self.state.drama.as_ref(), task)
     }
 
     pub fn task_history(&self, task: PlanningTask) -> Option<HistoryPolicy> {
@@ -484,12 +483,12 @@ mod tests {
     use super::*;
 
     fn loaded() -> PlanningConfigFileFixture {
-        let (planning, drama) =
-            file::PlanningConfigFile::load(std::path::Path::new("planning.toml"))
-                .unwrap()
-                .resolve(std::path::Path::new("."))
-                .unwrap();
-        (planning.unwrap(), drama)
+        file::PlanningConfigFile::load(std::path::Path::new("planning.toml"))
+            .unwrap()
+            .resolve(std::path::Path::new("."))
+            .unwrap()
+            .unwrap()
+            .into_unchecked()
     }
 
     type PlanningConfigFileFixture = (
@@ -548,7 +547,7 @@ mod tests {
             .unwrap()
             .expect("tracked planning.toml sets shared prefix_scope");
         let session = super::super::WorldPlanningSession::new(
-            super::super::state::PlanningState::default(),
+            super::super::state::CheckedPlanningState::initial(),
             &checked,
             context,
             "continue".into(),
@@ -585,17 +584,11 @@ mod tests {
         assert!(!all.iter().any(|(t, _)| *t == PlanningTask::ComedyReview));
         assert_eq!(
             checked.task_history(PlanningTask::Coupling),
-            Some(HistoryPolicy::Compact {
-                compaction_limit: 12000,
-                retain_turns: 8
-            })
+            Some(HistoryPolicy::compact(12000, 8).unwrap())
         );
         assert_eq!(
             checked.task_history(PlanningTask::TurnTone),
-            Some(HistoryPolicy::Compact {
-                compaction_limit: 40000,
-                retain_turns: 4
-            })
+            Some(HistoryPolicy::compact(40000, 4).unwrap())
         );
 
         let mut bad_window = planning.clone();
@@ -607,20 +600,12 @@ mod tests {
         assert!(CheckedPlanningConfig::new(too_large, drama.clone()).is_err());
 
         let mut under_retained = planning.clone();
-        under_retained.histories.characterizations = HistoryPolicy::Compact {
-            compaction_limit: 65000,
-            retain_turns: 4,
-        };
+        under_retained.histories.characterizations = HistoryPolicy::compact(65000, 4).unwrap();
         under_retained.characterizations_metric_window = 8;
         let err = CheckedPlanningConfig::new(under_retained, drama.clone()).unwrap_err();
         assert!(err.to_string().contains("planner.characterizations.metric_window"));
 
-        let mut bad_policy = planning.clone();
-        bad_policy.histories.events = HistoryPolicy::Compact {
-            compaction_limit: 512,
-            retain_turns: 4,
-        };
-        assert!(CheckedPlanningConfig::new(bad_policy, drama.clone()).is_err());
+        assert!(HistoryPolicy::compact(512, 4).is_err());
 
         let mut bad_correction = planning.clone();
         bad_correction.protocol_correction = "  ".into();

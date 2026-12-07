@@ -99,6 +99,7 @@ async fn history_search_is_confined_to_turn_chain() {
         isolated_turn_prompts(&runtime_fixture),
     )
     .unwrap();
+    let empty_boundary = session.boundary();
     let turn = runtime
         .run_turn(
             &session.id,
@@ -107,8 +108,15 @@ async fn history_search_is_confined_to_turn_chain() {
         )
         .await
         .unwrap();
+    assert!(
+        search_history(&storage, &empty_boundary, "钥匙")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let current_boundary = storage.boundary(&session.id).await.unwrap();
     assert_eq!(
-        search_history(&storage, &session.id, "钥匙")
+        search_history(&storage, &current_boundary, "钥匙")
             .await
             .unwrap()
             .len(),
@@ -119,7 +127,7 @@ async fn history_search_is_confined_to_turn_chain() {
         .await
         .unwrap();
     assert!(
-        search_history(&storage, &fork.id, "钥匙")
+        search_history(&storage, &fork.boundary(), "钥匙")
             .await
             .unwrap()
             .is_empty()

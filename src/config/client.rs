@@ -1,5 +1,5 @@
 use super::backends::require_backend;
-use crate::config::{LlmBackendsConfig, Result};
+use crate::config::{CheckedLlmBackendsConfig, Result};
 use nekos_inference::Backend;
 use nekos_inference::InferenceClient;
 use nekos_inference::types::CallOptions;
@@ -24,12 +24,6 @@ pub enum BackendSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CliSettings {
     pub reasoning_effort: String,
-    pub thinking: CliThinking,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CliThinking {
-    Backend,
-    Enabled,
 }
 impl BackendSettings {
     pub fn kind(&self) -> BackendKind {
@@ -47,17 +41,7 @@ impl BackendSettings {
         }
     }
     pub fn call_options(&self) -> CallOptions {
-        match self {
-            Self::ClaudeCode(options)
-            | Self::Antigravity(options)
-            | Self::CodexAppServer(options) => CallOptions {
-                thinking_enabled: match options.thinking {
-                    CliThinking::Backend => None,
-                    CliThinking::Enabled => Some(true),
-                },
-                ..CallOptions::default()
-            },
-        }
+        CallOptions::default()
     }
 }
 /// Unvalidated client settings. Reading settings does not prove backend availability.
@@ -100,7 +84,7 @@ impl std::fmt::Debug for PreparedClient {
 /// Validate one explicit client binding and construct its transport in the same operation.
 pub fn prepare_client(
     config: ClientConfig,
-    backends: &LlmBackendsConfig,
+    backends: &CheckedLlmBackendsConfig,
 ) -> Result<PreparedClient> {
     config.validate(backends)?;
     PreparedBackends::default().prepare_validated(config, backends)
@@ -118,7 +102,7 @@ impl PreparedBackends {
     pub(super) fn prepare_validated(
         &mut self,
         config: ClientConfig,
-        backends: &LlmBackendsConfig,
+        backends: &CheckedLlmBackendsConfig,
     ) -> Result<PreparedClient> {
         let transport = self.build_backend(&config, backends)?;
         Ok(PreparedClient { config, transport })
@@ -127,7 +111,7 @@ impl PreparedBackends {
     fn build_backend(
         &mut self,
         config: &ClientConfig,
-        backends: &LlmBackendsConfig,
+        backends: &CheckedLlmBackendsConfig,
     ) -> Result<Arc<dyn Backend>> {
         use nekos_inference::backends::{
             antigravity::AntigravityTransport,
@@ -141,12 +125,12 @@ impl PreparedBackends {
         let context_limit = backends.context_policy(config.backend.kind(), &config.model)?;
         let transport: Arc<dyn Backend> = match &config.backend {
             BackendSettings::ClaudeCode(options) => {
-                let backend = backends.claude_code.as_ref().expect("validated backend");
+                let backend = backends.claude_code().expect("validated backend");
                 let env = match &self.claude_code {
                     Some(env) => env,
-                    None => self
-                        .claude_code
-                        .insert(backend.environment.prepare(&backend.bin, "claude-code")?),
+                    None => self.claude_code.insert(
+                        backend.environment().prepare(backend.bin(), "claude-code")?,
+                    ),
                 };
                 Arc::new(
                     ClaudeTransport::new(
@@ -155,23 +139,18 @@ impl PreparedBackends {
                         options.reasoning_effort.clone(),
                         context_limit,
                     )?
-                    .with_turn_timeout(std::time::Duration::from_secs(
-                        backend.turn_timeout_seconds,
-                    ))?,
+                    .with_turn_timeout(backend.turn_timeout())?,
                 )
             }
             BackendSettings::Antigravity(options) => {
-                let backend = backends.antigravity.as_ref().expect("validated backend");
+                let backend = backends.antigravity().expect("validated backend");
                 let pool = match &self.antigravity_pool {
                     Some(pool) => pool,
                     None => self.antigravity_pool.insert(AntigravityTransport::new_pool(
-                        backend.environment.prepare(&backend.bin, "antigravity")?,
-                        nekos_inference::backends::antigravity::AntigravityPoolConfig {
-                            idle_evict: std::time::Duration::from_secs(backend.idle_evict_seconds),
-                            init_timeout: std::time::Duration::from_secs(
-                                backend.init_timeout_seconds,
-                            ),
-                        },
+                        backend
+                            .environment()
+                            .prepare(backend.bin(), "antigravity")?,
+                        backend.pool_config(),
                     )?),
                 };
                 Arc::new(
@@ -181,22 +160,17 @@ impl PreparedBackends {
                         options.reasoning_effort.clone(),
                         context_limit,
                     )?
-                    .with_turn_timeout(std::time::Duration::from_secs(
-                        backend.turn_timeout_seconds,
-                    ))?,
+                    .with_turn_timeout(backend.turn_timeout())?,
                 )
             }
             BackendSettings::CodexAppServer(options) => {
-                let backend = backends
-                    .codex_app_server
-                    .as_ref()
-                    .expect("validated backend");
+                let backend = backends.codex_app_server().expect("validated backend");
                 let rpc = match &self.codex_rpc {
                     Some(rpc) => rpc,
                     None => self.codex_rpc.insert(CodexTransport::new_rpc(
                         backend
-                            .environment
-                            .prepare(&backend.bin, "codex-app-server")?,
+                            .environment()
+                            .prepare(backend.bin(), "codex-app-server")?,
                     )),
                 };
                 Arc::new(
@@ -206,9 +180,7 @@ impl PreparedBackends {
                         options.reasoning_effort.clone(),
                         context_limit,
                     )?
-                    .with_turn_timeout(std::time::Duration::from_secs(
-                        backend.turn_timeout_seconds,
-                    ))?,
+                    .with_turn_timeout(backend.turn_timeout())?,
                 )
             }
         };
@@ -233,7 +205,7 @@ impl ClientConfig {
     }
     pub(super) fn validate(
         &self,
-        backends: &LlmBackendsConfig,
+        backends: &CheckedLlmBackendsConfig,
     ) -> Result<nekos_inference::ContextLimitPolicy> {
         let require = |label: &str, value: &str| -> Result<()> {
             if value.trim().is_empty() {
@@ -248,24 +220,16 @@ impl ClientConfig {
         if let Some(effort) = self.backend.reasoning_effort() {
             require("reasoning_effort", effort)?;
         }
-        self.backend.call_options().validate()?;
+        self.backend.call_options().check()?;
         match &self.backend {
             BackendSettings::ClaudeCode(_) => {
-                let config =
-                    require_backend(backends.claude_code.as_ref(), self.backend.kind().wire_id())?;
-                require("claude_code bin", &config.bin)?;
+                require_backend(backends.claude_code(), self.backend.kind().wire_id())?;
             }
             BackendSettings::Antigravity(_) => {
-                let config =
-                    require_backend(backends.antigravity.as_ref(), self.backend.kind().wire_id())?;
-                require("antigravity bin", &config.bin)?;
+                require_backend(backends.antigravity(), self.backend.kind().wire_id())?;
             }
             BackendSettings::CodexAppServer(_) => {
-                let config = require_backend(
-                    backends.codex_app_server.as_ref(),
-                    self.backend.kind().wire_id(),
-                )?;
-                require("codex_app_server bin", &config.bin)?;
+                require_backend(backends.codex_app_server(), self.backend.kind().wire_id())?;
             }
         }
         backends.context_policy(self.backend.kind(), &self.model)
@@ -354,14 +318,6 @@ pub(super) enum ClientFile {
 pub(super) struct CliClientFile {
     model: String,
     reasoning_effort: String,
-    thinking: CliThinkingFile,
-}
-
-#[derive(Clone, Copy, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum CliThinkingFile {
-    Backend,
-    Enabled,
 }
 
 impl CliClientFile {
@@ -369,10 +325,6 @@ impl CliClientFile {
         (
             CliSettings {
                 reasoning_effort: self.reasoning_effort,
-                thinking: match self.thinking {
-                    CliThinkingFile::Backend => CliThinking::Backend,
-                    CliThinkingFile::Enabled => CliThinking::Enabled,
-                },
             },
             self.model,
         )
@@ -407,6 +359,7 @@ impl<'de> serde::Deserialize<'de> for ClientConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::LlmBackendsConfig;
     use nekos_contracts::backend::CacheStrategyKind;
     use strum::VariantArray;
 

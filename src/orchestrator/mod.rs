@@ -19,8 +19,8 @@ pub use prewarm::{ForegroundSession, PrewarmWorker};
 mod trace;
 mod turn_narrative;
 use planning::PlanningPipeline;
-use trace::AttemptTrace;
-pub use trace::{ContextWarningNotice, find_context_limit_error};
+use trace::{AttemptTrace, LocalDiagnosticStage};
+pub use trace::{ContextWarningNotice, LocalDiagnosticKind, find_context_limit_error};
 use turn_narrative::TurnNarrativePipeline;
 
 use crate::Result;
@@ -296,6 +296,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 return Err(StorageError::ConcurrentTurnConflict.into());
             }
             initial_context.require_player()?;
+            let root_session_id = self
+                .storage
+                .root_session_id(&initial_context.session.id)
+                .await?;
             let started_at = Instant::now();
             start_attempt().await?;
             let context = initial_context;
@@ -312,7 +316,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             );
 
             let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
-            let root_session_id = self.storage.root_session_id(&context.session.id).await?;
 
             let (prewarmed, lifecycle) = prewarm.map(|entry| (entry.outputs, Some(entry.lifecycle))).unwrap_or_default();
             let (ready_wish, wish_lifecycle) = session.take_wish(&context, &root_session_id)
@@ -335,6 +338,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 &mut trace,
             ));
 
+            // `cancel_rx` is consumed inside this `if let` block and dropped as soon as model
+            // generation finishes, closing the channel before local commit begins.
             let model_result = if let Some(mut cancel_rx) = cancel {
                 tokio::select! {
                     biased;
@@ -393,23 +398,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                         .committed_turn_id
                         .as_deref()
                         .map_or(AttemptCompletion::Aborted, AttemptCompletion::TurnCommitted);
-                    let history_outcomes = match (
-                        outcome.committed_turn_id.is_some(),
-                        outcome.writer_committed_history.as_deref(),
-                    ) {
-                        (true, Some(committed_messages)) => {
-                            vec![nekos_inference::HistoryLaneOutcome::Reconcile {
-                                lane: "writer",
-                                committed_messages,
-                            }]
-                        }
-                        (true, None) => {
-                            vec![nekos_inference::HistoryLaneOutcome::Invalidate { lane: "writer" }]
-                        }
-                        (false, _) => Vec::new(),
-                    };
+                    let history_outcome = outcome.committed_turn_id.is_some().then(|| {
+                        crate::components::writing::history_lane_outcome(
+                            outcome.writer_committed_history.as_deref(),
+                        )
+                    });
                     backend_session_cleanup
-                        .finish_with_history(completion, &history_outcomes)
+                        .finish_with_history(completion, history_outcome.as_slice())
                         .await;
                     tracing::info!(
                         attempt_id = %attempt_id,
@@ -571,7 +566,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress(TurnProgress::OptionsGeneration);
         let world_view = planning_state
             .as_deref()
-            .map(crate::components::planning::state::PlanningState::options_view);
+            .map(|state| state.options_view());
         let turn_ctx = crate::components::context::TurnContext::new(
             initial_context,
             "",
@@ -586,6 +581,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             world_view.as_ref(),
             player_hint,
         ));
+        // `cancel_rx` is consumed inside this `if let` block and dropped as soon as model
+        // generation finishes, closing the channel before local option persistence begins.
         let outcome = if let Some(mut cancel_rx) = cancel {
             tokio::select! {
                 biased;
@@ -813,12 +810,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             .await?;
         if !proposal_rejections.is_empty() {
             trace
-                .record_stage(
-                    "proposal_rejections",
-                    "local",
+                .record_local_stage(
+                    LocalDiagnosticStage::ProposalRejections,
                     "proposal_feedback",
                     serde_json::to_string(&proposal_rejections)?,
-                    nekos_inference::types::ModelMetrics::default(),
                 )
                 .await?;
         }
@@ -849,7 +844,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let next_planning = artifacts.plan.as_ref().map(|plan| plan.state().clone());
         let prepared =
             crate::components::turns::PreparedTurn::new(&context, artifacts.draft, artifacts.plan)?;
-        let committed_writer_response = artifacts.response.without_thought_signatures();
+        let committed_writer_response =
+            crate::components::writing::native_history::committed_writer_response(
+                artifacts.response,
+            );
         let (usage, context_warnings) = trace.into_parts();
         let pending = PendingTurn {
             content: prepared,
@@ -887,18 +885,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             }
         }
         let committed_turn_id = (completed.turn_id == pending_turn_id).then_some(pending_turn_id);
-        let writer_committed_history =
-            (committed_turn_id.is_some() && !artifacts.revised).then(|| {
-                let mut messages = Vec::with_capacity(artifacts.committed_history_prefix.len() + 2);
-                messages.extend(artifacts.committed_history_prefix);
-                messages.push(
-                    crate::components::writing::requests::committed_user_message(
-                        input,
-                        &completed.end_time,
-                    ),
-                );
-                messages.push(committed_writer_response);
-                messages
+        let writer_committed_history = (committed_turn_id.is_some() && !artifacts.revised)
+            .then(|| {
+                crate::components::writing::native_history::extend_committed_history(
+                    artifacts.committed_history_prefix,
+                    input,
+                    &completed.end_time,
+                    committed_writer_response,
+                )
             });
         Ok(CommittedTurnOutcome {
             turn: completed,
@@ -1017,8 +1011,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             max_revision_rounds: self.workflow.max_revision_rounds,
             writer_binding: DebugModelBinding::from_client(&self.clients.draft),
             writer_history: self.writer.history,
+            writer_config: DebugWritingConfig::from_config(&self.writer),
             revision_writer_binding: DebugModelBinding::from_client(&self.clients.revision),
             revision_writer_history: self.revision_writer.history,
+            revision_writer_config: DebugWritingConfig::from_config(&self.revision_writer),
             verification_binding: DebugModelBinding::from_client(&self.clients.verification),
             verification_history: self.review.verification.history,
             verification_prefix_scope: self.review.verification.prefix_scope.as_str().to_owned(),
@@ -1045,7 +1041,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                             |a| a.world,
                         ),
                         history: cfg.map_or(
-                            crate::components::context::HistoryPolicy::Full,
+                            crate::components::context::HistoryPolicy::full(),
                             |a| a.history,
                         ),
                         prefix_scope: cfg.map_or_else(
@@ -1080,7 +1076,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                         id: t.id.clone(),
                         enabled: t.enabled,
                         history: t.history,
+                        scene: t.context.scene,
                         recent_turns: t.context.recent_turns,
+                        include_target_narrative: t.context.include_target_narrative,
+                        world: t.context.world,
                         binding: DebugModelBinding { backend, model },
                     }
                 })
@@ -1112,6 +1111,16 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 })
                 .collect(),
             drama_enabled: self.planner.as_ref().is_some_and(|p| p.drama().is_some()),
+            drama_intervention: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
+                let iv = d.intervention();
+                DebugDramaInterventionConfig {
+                    cooldown_turns: iv.cooldown_turns,
+                    max_direction_actors: iv.max_direction_actors,
+                    sampling_seed: iv.sampling_seed.clone(),
+                    appearance_window: iv.diversity.appearance_window,
+                    appearance_penalty: iv.diversity.appearance_penalty,
+                }
+            }),
             counterpart_selection: self
                 .planner
                 .as_ref()
@@ -1210,7 +1219,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 enabled: self.options.enabled,
                 option_count: self.options.option_count,
                 history: self.options.history,
-                thinking_enabled: self.options.thinking_enabled,
                 protocol_repair_attempts: self.options.protocol_repair_attempts,
                 binding: self
                     .clients
@@ -1255,11 +1263,36 @@ pub struct DebugAuditBinding {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugWritingConfig {
+    pub has_turn_reminder: bool,
+}
+
+impl DebugWritingConfig {
+    fn from_config(config: &CheckedWritingConfig) -> Self {
+        Self {
+            has_turn_reminder: config.turn_reminder.is_some(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugDramaInterventionConfig {
+    pub cooldown_turns: usize,
+    pub max_direction_actors: usize,
+    pub sampling_seed: Option<String>,
+    pub appearance_window: usize,
+    pub appearance_penalty: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugExpressionTaskBinding {
     pub id: String,
     pub enabled: bool,
     pub history: crate::components::context::HistoryPolicy,
+    pub scene: bool,
     pub recent_turns: usize,
+    pub include_target_narrative: bool,
+    pub world: crate::components::expression_tasks::config::WorldMode,
     pub binding: DebugModelBinding,
 }
 
@@ -1285,7 +1318,6 @@ pub struct DebugOptionsConfig {
     pub enabled: bool,
     pub option_count: usize,
     pub history: crate::components::context::HistoryPolicy,
-    pub thinking_enabled: bool,
     pub protocol_repair_attempts: usize,
     pub binding: Option<DebugModelBinding>,
 }
@@ -1396,8 +1428,10 @@ pub struct DebugConfigInfo {
     pub max_revision_rounds: usize,
     pub writer_binding: DebugModelBinding,
     pub writer_history: crate::components::context::HistoryPolicy,
+    pub writer_config: DebugWritingConfig,
     pub revision_writer_binding: DebugModelBinding,
     pub revision_writer_history: crate::components::context::HistoryPolicy,
+    pub revision_writer_config: DebugWritingConfig,
     pub verification_binding: DebugModelBinding,
     pub verification_history: crate::components::context::HistoryPolicy,
     pub verification_prefix_scope: String,
@@ -1413,6 +1447,7 @@ pub struct DebugConfigInfo {
     pub planning_windows: Option<DebugPlanningWindowsConfig>,
     pub planning_tasks: Vec<DebugTaskBinding>,
     pub drama_enabled: bool,
+    pub drama_intervention: Option<DebugDramaInterventionConfig>,
     pub counterpart_selection:
         Option<crate::components::planning::drama::CounterpartSelectionConfig>,
     pub facet_comedy: Option<DebugFacetComedyConfig>,

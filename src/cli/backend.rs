@@ -10,25 +10,25 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
         BackendAction::Inspect { backend } | BackendAction::Auth { backend, .. } => backend,
     };
     let (kind, binary, environment) = match name.as_str() {
-        "claude-code" => config.claude_code.as_ref().map(|c| {
+        "claude-code" => config.claude_code().map(|c| {
             (
                 nekos::config::BackendKind::ClaudeCode,
-                &c.bin,
-                &c.environment,
+                c.bin(),
+                c.environment(),
             )
         }),
-        "antigravity" => config.antigravity.as_ref().map(|c| {
+        "antigravity" => config.antigravity().map(|c| {
             (
                 nekos::config::BackendKind::Antigravity,
-                &c.bin,
-                &c.environment,
+                c.bin(),
+                c.environment(),
             )
         }),
-        "codex-app-server" => config.codex_app_server.as_ref().map(|c| {
+        "codex-app-server" => config.codex_app_server().map(|c| {
             (
                 nekos::config::BackendKind::CodexAppServer,
-                &c.bin,
-                &c.environment,
+                c.bin(),
+                c.environment(),
             )
         }),
         _ => anyhow::bail!(
@@ -37,7 +37,7 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
     }
     .ok_or_else(|| anyhow::anyhow!("后端 {name} 未启用"))?;
     if matches!(action, BackendAction::Inspect { .. }) {
-        let isolation_status = if environment.allowed_exceptions.is_empty() {
+        let isolation_status = if environment.allowed_exceptions().is_empty() {
             if cfg!(windows) && name == "antigravity" {
                 "未验证（Windows 进程仍可访问当前用户 Credential Manager/DPAPI）"
             } else {
@@ -49,37 +49,23 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
         println!(
             "后端：{name}\n缓存策略：{}\n程序：{binary}\n隔离状态：{isolation_status}\n配置目录：{}\n工作目录：{}\n允许例外：{:?}",
             kind.cache_strategy().as_str(),
-            environment.profile_dir.display(),
-            environment.work_dir.display(),
-            environment.allowed_exceptions
+            environment.profile_dir().display(),
+            environment.work_dir().display(),
+            environment.allowed_exceptions()
         );
         let prepared = environment.prepare(binary, name)?;
         eprintln!("正在检查 {name} 版本（不发送模型请求）…");
-        let child = prepared.spawn(|command| {
-            command
-                .arg("--version")
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped());
-            Ok(())
-        })?;
-        let version =
-            tokio::time::timeout(std::time::Duration::from_secs(10), child.wait_with_output())
-                .await??;
-        if !version.status.success() {
-            anyhow::bail!("后端版本检查失败；无法确认兼容性");
-        }
-        let raw_version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
-        println!("版本：{raw_version}");
-        match nekos_inference::backends::version::CliVersionStatus::from_raw(&raw_version) {
-            nekos_inference::backends::version::CliVersionStatus::Detected { version, .. } => {
+        match nekos_inference::backends::version::probe_cli_version(&prepared).await {
+            nekos_inference::backends::version::CliVersionStatus::Detected { raw, version } => {
+                println!("版本：{raw}");
                 println!("已解析版本：{version}");
             }
-            nekos_inference::backends::version::CliVersionStatus::Unparseable { .. } => {
+            nekos_inference::backends::version::CliVersionStatus::Unparseable { raw } => {
+                println!("版本：{raw}");
                 println!("已解析版本：无法解析（仅提示；无法从 --version 输出解析语义版本号）");
             }
             nekos_inference::backends::version::CliVersionStatus::ProbeFailed { error } => {
-                println!("已解析版本：探测失败（{error}）");
+                anyhow::bail!("后端版本检查失败（{error}）；无法确认兼容性");
             }
         }
         return Ok(ExitCode::SUCCESS);
@@ -92,13 +78,24 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
     }
     if matches!(action, AuthAction::Logout)
         && environment
-            .allowed_exceptions
+            .allowed_exceptions()
             .contains(&nekos_inference::backends::environment::IsolationException::SharedKeyring)
     {
         anyhow::bail!("共享 keyring 时无法保证独立注销，拒绝操作");
     }
+    if name == "antigravity" && !matches!(action, AuthAction::Login) {
+        anyhow::bail!("当前 Antigravity 版本没有经验证的独立认证状态或注销命令");
+    }
     let prepared = environment.prepare_for_authentication(binary, name)?;
-    let mut child = prepared.command_for_authentication()?;
+    let (mut child, _status_lock, authentication_change) = if matches!(action, AuthAction::Status) {
+        let lock = prepared.authentication_status_lock()?;
+        let child = prepared.command_for_authentication(&lock)?;
+        (child, Some(lock), None)
+    } else {
+        let change = prepared.begin_authentication_change()?;
+        let child = prepared.command_for_authentication(&change)?;
+        (child, None, Some(change))
+    };
     match (name.as_str(), action) {
         ("codex-app-server", action) => {
             child.args(["-c", "cli_auth_credentials_store=\"file\""]);
@@ -130,25 +127,12 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
         ("antigravity", AuthAction::Login) => {
             eprintln!("请在 Antigravity 界面中完成独立登录，完成后退出；不要发送生成请求。");
         }
-        ("antigravity", _) => {
-            anyhow::bail!("当前 Antigravity 版本没有经验证的独立认证状态或注销命令")
-        }
         _ => unreachable!(),
     }
     child
         .stdin(std::process::Stdio::inherit())
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit());
-    let _status_lock = if matches!(action, AuthAction::Status) {
-        Some(prepared.authentication_status_lock()?)
-    } else {
-        None
-    };
-    let authentication_change = if matches!(action, AuthAction::Status) {
-        None
-    } else {
-        Some(prepared.begin_authentication_change()?)
-    };
     let result =
         super::backend_terminal::authenticate(child, matches!(action, AuthAction::Login)).await;
     let status = result?;

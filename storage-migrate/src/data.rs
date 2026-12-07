@@ -106,6 +106,12 @@ fn document_payload<'a>(
             ensure!(version == 1, "unsupported writer receipt version {version}");
             let object = value.as_object().context("invalid writer receipt")?;
             ensure!(
+                object
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "model" | "message")),
+                "unknown writer receipt field"
+            );
+            ensure!(
                 object.get("model").is_some_and(Value::is_string)
                     && object
                         .get("message")
@@ -176,6 +182,15 @@ fn validate_options(value: &Value) -> Result<()> {
     Ok(())
 }
 fn usage(payload: &str, list: bool) -> Result<String> {
+    const USAGE_KEYS: [&str; 7] = [
+        "input_tokens",
+        "cached_input_tokens",
+        "cache_write_input_tokens",
+        "output_tokens",
+        "visible_output_tokens",
+        "reasoning_tokens",
+        "total_tokens",
+    ];
     let mut value: Value = serde_json::from_str(payload)?;
     let entries = if list {
         value
@@ -195,15 +210,11 @@ fn usage(payload: &str, list: bool) -> Result<String> {
         ] {
             object.entry(key).or_insert(json!(0));
         }
-        for key in [
-            "input_tokens",
-            "cached_input_tokens",
-            "cache_write_input_tokens",
-            "output_tokens",
-            "visible_output_tokens",
-            "reasoning_tokens",
-            "total_tokens",
-        ] {
+        ensure!(
+            object.keys().all(|k| USAGE_KEYS.contains(&k.as_str())),
+            "unknown usage field"
+        );
+        for key in USAGE_KEYS {
             ensure!(
                 object.get(key).and_then(Value::as_u64).is_some(),
                 "invalid usage {key}"
@@ -721,6 +732,40 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                     .inspection
                     .issues
                     .push(format!("{table}/{id}/{index:?}/usage_json: {error:#}")),
+            }
+        }
+    }
+    if crate::migrations::table_has_column(db, "generation_stages", "cache_strategy")? {
+        let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let mut rows = db.prepare(
+            "SELECT attempt_id, stage_index, cache_strategy
+             FROM generation_stages
+             WHERE cache_strategy IS NOT NULL
+             ORDER BY attempt_id, stage_index",
+        )?;
+        for row in rows.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, u64>(1)?,
+                r.get::<_, rusqlite::types::Value>(2)?,
+            ))
+        })? {
+            let (attempt_id, stage_index, strategy) = row?;
+            let location = format!("generation_stages/{attempt_id}/{stage_index}/cache_strategy");
+            match strategy {
+                rusqlite::types::Value::Text(ref raw)
+                    if matches!(raw.as_str(), "explicit_cross_session" | "single_session_only") => {}
+                rusqlite::types::Value::Text(ref raw)
+                    if raw == "implicit_cross_session" && version < 15 =>
+                {
+                    plan.inspection.legacy_records += 1;
+                    plan.inspection.legacy_locations.push(location);
+                }
+                other => {
+                    plan.inspection.issues.push(format!(
+                        "{location}: unsupported cache_strategy {other:?}"
+                    ));
+                }
             }
         }
     }

@@ -4,7 +4,7 @@ use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::options::CheckedStoredOptions;
 use nekos::components::planning::drama::DramaState;
-use nekos::components::planning::state::PlanningState;
+use nekos::components::planning::state::CheckedPlanningState;
 use nekos::components::scenes::SceneFile;
 use nekos::components::turns::CompletedTurn;
 use nekos::orchestrator::{ContextWarningNotice, DebugConfigInfo};
@@ -94,7 +94,7 @@ pub(super) enum Event {
         json: bool,
     },
     Planning {
-        state: Box<PlanningState>,
+        state: Box<CheckedPlanningState>,
         action: Option<PlanningAction>,
     },
     Drama {

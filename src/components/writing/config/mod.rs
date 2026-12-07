@@ -24,8 +24,6 @@ pub enum WritingStagePrompts {
 pub struct WritingConfigData {
     pub instructions: String,
     pub history: HistoryPolicy,
-    pub thinking_enabled: bool,
-    pub retain_attempt_thought_signatures: bool,
     pub turn_reminder: Option<String>,
     pub world_boundary: String,
     pub stage_prompts: WritingStagePrompts,
@@ -81,12 +79,6 @@ impl WritingConfig {
         if self.data.instructions.trim().is_empty() {
             return Err(Error::InvalidConfiguration(
                 "writer instructions must not be empty".into(),
-            ));
-        }
-        if !self.data.history.is_valid() {
-            return Err(Error::InvalidConfiguration(
-                "writer history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }"
-                    .into(),
             ));
         }
         if let Some(reminder) = &self.data.turn_reminder
@@ -194,13 +186,13 @@ mod tests {
     }
 
     #[test]
-    fn tracked_writing_toml_v5_validates_history_policy_and_rejects_old_or_invalid() {
+    fn tracked_writing_toml_v6_validates_history_policy_and_rejects_old_or_invalid() {
         let tracked = include_str!("../../../../writing.toml");
         let parsed = file::WritingConfigFile::parse(tracked).unwrap();
         let draft = parsed.draft(std::path::Path::new(".")).unwrap();
         let revision = parsed.revision(std::path::Path::new(".")).unwrap();
-        assert_eq!(draft.history, HistoryPolicy::Full);
-        assert_eq!(revision.history, HistoryPolicy::Full);
+        assert_eq!(draft.history, HistoryPolicy::full());
+        assert_eq!(revision.history, HistoryPolicy::full());
         assert_eq!(
             draft.world_boundary,
             "未选人物仍可参与。后台变化已发生，仅可感知部分能进入正文；不重新表演离屏经过。先承接玩家，不代替玩家决定。不捏造未确立事实，冲突时事实与玩家边界优先。没有背景更新不表示人物冻结。创作方向结束不取消事实与承诺。"
@@ -221,12 +213,30 @@ mod tests {
         assert!(rev_prompts.rules.starts_with("解决修复说明指出的问题"));
         assert!(rev_prompts.rules.ends_with("返回连贯自然的完整修订结果。"));
 
-        let old_version = tracked.replace("version = 5", "version = 4");
-        let err = file::WritingConfigFile::parse(&old_version).err().unwrap();
-        assert!(
-            err.to_string()
-                .contains("unsupported writing config version")
-        );
+        for stale in [4, 5] {
+            let old_version = tracked.replace("version = 6", &format!("version = {stale}"));
+            let err = file::WritingConfigFile::parse(&old_version).err().unwrap();
+            assert!(
+                err.to_string()
+                    .contains("unsupported writing config version")
+            );
+        }
+
+        for section in ["[draft]\n", "[revision]\n"] {
+            for removed_key in [
+                "thinking_enabled = true\n",
+                "retain_attempt_thought_signatures = true\n",
+            ] {
+                let with_removed =
+                    tracked.replacen(section, &format!("{section}{removed_key}"), 1);
+                let err = file::WritingConfigFile::parse(&with_removed).err().unwrap();
+                let key_name = removed_key.split(" =").next().unwrap();
+                assert!(
+                    err.to_string().contains(key_name),
+                    "expected rejection for {section}{removed_key}: {err}"
+                );
+            }
+        }
 
         let missing_history = tracked.replacen("history = \"full\"\n", "", 1);
         assert!(file::WritingConfigFile::parse(&missing_history).is_err());
@@ -267,29 +277,22 @@ mod tests {
             .unwrap();
         assert_eq!(
             compact_draft.history,
-            HistoryPolicy::Compact {
-                compaction_limit: 60000,
-                retain_turns: 8,
-            }
+            HistoryPolicy::compact(60000, 8).unwrap()
         );
 
-        for bad in [
-            HistoryPolicy::Compact {
-                compaction_limit: 512,
-                retain_turns: 8,
-            },
-            HistoryPolicy::Compact {
-                compaction_limit: 60000,
-                retain_turns: 0,
-            },
-            HistoryPolicy::Compact {
-                compaction_limit: 60000,
-                retain_turns: 1001,
-            },
-        ] {
-            let mut raw = draft.clone().into_unchecked();
-            raw.history = bad;
-            assert!(raw.check().is_err(), "expected rejection for {bad:?}");
+        for (limit, retain) in [(512, 8), (60000, 0), (60000, 1001)] {
+            assert!(
+                HistoryPolicy::compact(limit, retain).is_err(),
+                "expected rejection for limit={limit}, retain={retain}"
+            );
+            let bad_toml = tracked.replace(
+                "history = \"full\"",
+                &format!("history = {{ compaction_limit = {limit}, retain_turns = {retain} }}"),
+            );
+            assert!(
+                file::WritingConfigFile::parse(&bad_toml).is_err(),
+                "expected TOML rejection for limit={limit}, retain={retain}"
+            );
         }
     }
 
@@ -346,15 +349,13 @@ mod tests {
         .unwrap();
 
         let toml_source = r#"
-version = 5
+version = 6
 
 [draft]
 history = "full"
 turn_reminder_file = "none"
 world_boundary_file = "world-boundary.md"
 draft_task_file = "draft-task.md"
-thinking_enabled = true
-retain_attempt_thought_signatures = true
 instructions_files = ["writer.md"]
 
 [revision]
@@ -362,8 +363,6 @@ history = "full"
 turn_reminder_file = "none"
 world_boundary_file = "world-boundary.md"
 revision_prompts_file = "revision-prompts.json"
-thinking_enabled = true
-retain_attempt_thought_signatures = true
 instructions_files = ["writer.md"]
 "#;
         let parsed = file::WritingConfigFile::parse(toml_source).unwrap();

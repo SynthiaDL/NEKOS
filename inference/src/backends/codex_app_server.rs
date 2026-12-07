@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -501,10 +501,20 @@ async fn write_json(stdin: &mpsc::Sender<RpcFrame>, value: &Value) -> Result<()>
     .await
 }
 
+#[derive(Serialize)]
+struct CodexIdentity<'a> {
+    policy: &'static str,
+    environment: super::environment::EnvironmentIdentityMaterial<'a>,
+    cwd_root: &'a std::path::Path,
+    model: &'a str,
+    effort: &'a str,
+}
+
 pub struct CodexTransport {
     rpc: Arc<Rpc>,
     model: String,
     effort: String,
+    identity: String,
     context_limit: crate::ContextLimitPolicy,
     cwd: PathBuf,
     turn_timeout: Duration,
@@ -586,10 +596,18 @@ impl CodexTransport {
     ) -> Result<Self> {
         let cwd = rpc.0.binary.work_dir().to_path_buf();
         std::fs::create_dir_all(&cwd)?;
+        let identity = crate::types::configuration_fingerprint(&CodexIdentity {
+            policy: ZERO_TOOL_POLICY_VERSION,
+            environment: rpc.0.binary.identity_material(),
+            cwd_root: &cwd,
+            model: &model,
+            effort: &effort,
+        });
         Ok(Self {
             rpc: Arc::clone(&rpc.0),
             model,
             effort,
+            identity,
             context_limit,
             cwd,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
@@ -990,7 +1008,6 @@ impl crate::IncrementalForkTransport for CodexTransport {
         let request = request.request();
         Box::pin(async move {
             self.rpc.binary.check_identity()?;
-            crate::backends::cli::validate_options(&request.options, "codex-app-server")?;
             self.ensure_version_probed().await;
             let started = Instant::now();
             let thread = if let Some(h) = handle {
@@ -1045,7 +1062,6 @@ impl crate::IncrementalForkTransport for CodexTransport {
     ) -> crate::BackendFuture<'a, String> {
         Box::pin(async move {
             self.rpc.binary.check_identity()?;
-            crate::backends::cli::validate_options(&request.request().options, "codex-app-server")?;
             self.fork_ephemeral_conversation(
                 base_handle,
                 &request.request().instructions,
@@ -1064,6 +1080,7 @@ impl crate::IncrementalForkTransport for CodexTransport {
     ) -> crate::BackendFuture<'a, crate::BackendResponse> {
         let request = request.request();
         Box::pin(async move {
+            self.rpc.binary.check_identity()?;
             self.ensure_version_probed().await;
             let started = Instant::now();
             let mut schema = request.schema.clone();
@@ -1128,7 +1145,6 @@ impl crate::IncrementalForkTransport for CodexTransport {
                     "native history",
                 ));
             }
-            crate::backends::cli::validate_options(&request.options, "codex-app-server")?;
             self.ensure_version_probed().await;
             let session_reused = handle.is_some();
             let fixed_system_block = context.fixed_system_reference_block()?;
@@ -1269,9 +1285,7 @@ impl crate::Backend for CodexTransport {
         ))
     }
     fn identity(&self) -> String {
-        crate::types::configuration_fingerprint(
-            &json!({"binary":self.rpc.binary.identity(),"cwd_root":self.cwd,"model":self.model,"effort":self.effort,"policy":ZERO_TOOL_POLICY_VERSION}),
-        )
+        self.identity.clone()
     }
     fn close<'a>(&'a self, handle: &'a str) -> crate::BackendFuture<'a, ()> {
         Box::pin(self.archive_conversation(handle))
@@ -1769,11 +1783,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("dummy-codex.exe");
         std::fs::write(&binary, "dummy").unwrap();
-        let environment = super::super::environment::CliEnvironment {
-            profile_dir: directory.path().join("profile"),
-            work_dir: directory.path().join("work"),
-            allowed_exceptions: vec![],
-        }
+        let environment = super::super::environment::CliEnvironment::new(
+            directory.path().join("profile"),
+            directory.path().join("work"),
+            vec![],
+        )
+        .resolve(directory.path(), "codex-app-server")
+        .unwrap()
         .prepare(binary.to_str().unwrap(), "codex-app-server")
         .unwrap();
         let command = app_server_command(&environment).unwrap();
@@ -1793,11 +1809,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("dummy-codex.exe");
         std::fs::write(&binary, "dummy").unwrap();
-        let environment = super::super::environment::CliEnvironment {
-            profile_dir: directory.path().join("profile"),
-            work_dir: directory.path().join("work"),
-            allowed_exceptions: vec![],
-        }
+        let environment = super::super::environment::CliEnvironment::new(
+            directory.path().join("profile"),
+            directory.path().join("work"),
+            vec![],
+        )
+        .resolve(directory.path(), "codex-app-server")
+        .unwrap()
         .prepare(binary.to_str().unwrap(), "codex-app-server")
         .unwrap();
         let command = app_server_command(&environment).unwrap();
@@ -1893,6 +1911,52 @@ mod tests {
         assert_eq!(
             turn_failure_detail(&params),
             ": invalid_json_schema: missing known_by"
+        );
+    }
+
+    #[tokio::test]
+    async fn generate_ephemeral_fork_rejects_rotated_authentication_identity_before_send() {
+        use crate::IncrementalForkTransport as _;
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("dummy-codex.exe");
+        std::fs::write(&binary, "dummy").unwrap();
+        let env = super::super::environment::CliEnvironment::new(
+            directory.path().join("profile"),
+            directory.path().join("work"),
+            vec![],
+        )
+        .resolve(directory.path(), "codex-app-server")
+        .unwrap();
+        let prepared = env
+            .prepare(binary.to_str().unwrap(), "codex-app-server")
+            .unwrap();
+        let transport = super::CodexTransport::new(
+            prepared.clone(),
+            "gpt-6.2-sol".into(),
+            "medium".into(),
+            crate::ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap(),
+        )
+        .unwrap();
+        let change = prepared.begin_authentication_change().unwrap();
+        change.finish().unwrap();
+
+        let invocation = crate::types::Invocation::new(crate::types::StructuredRequest {
+            logical_context: None,
+            name: "fork-auth-check".into(),
+            instructions: "test".into(),
+            input: "hello".into(),
+            schema: json!({"type": "object", "properties": {}, "additionalProperties": false}),
+            options: crate::types::CallOptions::default(),
+        })
+        .check()
+        .unwrap();
+        let error = transport
+            .generate_ephemeral_fork(&invocation, "fork-thread-1", "tail")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, crate::Error::InvalidConfiguration(ref msg) if msg.contains("后端登录状态已变更")),
+            "expected pre-send authentication identity failure, got {error:?}"
         );
     }
 }

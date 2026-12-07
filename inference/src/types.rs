@@ -188,13 +188,47 @@ impl ModelMetrics {
         self.session_reused = Some(session_reused);
     }
 }
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CallOptions {
-    pub thinking_enabled: Option<bool>,
     pub reasoning_effort: Option<String>,
 }
+/// Validated immutable call options produced by [`CallOptions::check`].
+///
+/// ```compile_fail
+/// use nekos_inference::types::CheckedCallOptions;
+/// fn edit_checked(mut checked: CheckedCallOptions) {
+///     checked.options.reasoning_effort = Some("low".into());
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use nekos_inference::types::CheckedCallOptions;
+/// fn decode_checked(source: &str) {
+///     let _: CheckedCallOptions = serde_json::from_str(source).unwrap();
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedCallOptions {
+    options: CallOptions,
+    _state: OptionsChecked,
+}
+impl CheckedCallOptions {
+    pub fn reasoning_effort(&self) -> Option<&str> {
+        self.options.reasoning_effort.as_deref()
+    }
+    pub fn into_unchecked(self) -> CallOptions {
+        self.options
+    }
+}
 impl CallOptions {
-    pub fn validate(&self) -> Result<()> {
+    pub fn check(self) -> Result<CheckedCallOptions> {
+        self.validate()?;
+        Ok(CheckedCallOptions {
+            options: self,
+            _state: OptionsChecked { _private: () },
+        })
+    }
+    pub(crate) fn validate(&self) -> Result<()> {
         if self
             .reasoning_effort
             .as_ref()
@@ -202,13 +236,6 @@ impl CallOptions {
         {
             return Err(Error::InvalidCallOptions(
                 "reasoning_effort must not be empty".into(),
-            ));
-        }
-        if self.thinking_enabled == Some(false)
-            && self.reasoning_effort.as_ref().is_some_and(|s| s != "none")
-        {
-            return Err(Error::InvalidCallOptions(
-                "disabled thinking conflicts with reasoning effort".into(),
             ));
         }
         Ok(())
@@ -292,7 +319,7 @@ pub struct StructuredRequest {
 /// ```compile_fail
 /// use nekos_inference::types::{Invocation, OptionsChecked};
 /// fn edit_checked(invocation: Invocation<OptionsChecked>) {
-///     invocation.request().options.thinking_enabled = Some(true);
+///     invocation.request().options.reasoning_effort = Some("low".into());
 /// }
 /// ```
 #[derive(Debug, Clone)]
@@ -300,8 +327,10 @@ pub struct Invocation<State = nekos_contracts::state::Unchecked> {
     request: StructuredRequest,
     _state: State,
 }
-#[derive(Debug, Clone)]
-pub struct OptionsChecked;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptionsChecked {
+    _private: (),
+}
 impl Invocation {
     pub fn new(request: StructuredRequest) -> Self {
         Self {
@@ -313,7 +342,7 @@ impl Invocation {
         self.request.options.validate()?;
         Ok(Invocation {
             request: self.request,
-            _state: OptionsChecked,
+            _state: OptionsChecked { _private: () },
         })
     }
 }
@@ -558,19 +587,32 @@ pub type CacheFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = Result<T>> +
 pub struct ConfiguredClient<C> {
     inner: C,
     defaults: CallOptions,
+    defaults_tag: Option<String>,
 }
 impl ConfiguredClient<crate::InferenceClient> {
     #[must_use]
     pub fn with_session(&self, session: &crate::SessionLanes) -> Self {
-        Self::new(self.inner.with_session(session), self.defaults.clone())
+        Self {
+            inner: self.inner.with_session(session),
+            defaults: self.defaults.clone(),
+            defaults_tag: self.defaults_tag.clone(),
+        }
     }
 }
 impl<C> ConfiguredClient<C> {
     pub fn new(inner: C, defaults: CallOptions) -> Self {
-        Self { inner, defaults }
+        let defaults_tag = if defaults.reasoning_effort.is_none() {
+            None
+        } else {
+            Some(serde_json::to_string(&defaults).expect("serializable call options"))
+        };
+        Self {
+            inner,
+            defaults,
+            defaults_tag,
+        }
     }
     fn apply_defaults(&self, mut options: CallOptions) -> CallOptions {
-        options.thinking_enabled = options.thinking_enabled.or(self.defaults.thinking_enabled);
         options.reasoning_effort = options
             .reasoning_effort
             .or_else(|| self.defaults.reasoning_effort.clone());
@@ -592,9 +634,11 @@ impl<C: StructuredClient> StructuredClient for ConfiguredClient<C> {
         self.inner.backend_name()
     }
     fn cache_identity(&self) -> Option<String> {
-        Some(configuration_fingerprint(&serde_json::json!({
-            "inner": self.inner.cache_identity()?, "defaults": self.defaults,
-        })))
+        let inner = self.inner.cache_identity()?;
+        Some(match &self.defaults_tag {
+            None => inner,
+            Some(tag) => format!("configured:{}:{inner}:{tag}", inner.len()),
+        })
     }
     fn complete_native(&self, request: StructuredRequest) -> CacheFuture<'_, NativeOutput<Value>> {
         Box::pin(async move {
@@ -633,7 +677,6 @@ mod tests {
     struct OptionEcho;
     impl StructuredClient for OptionEcho {
         fn effective_options(&self, mut options: CallOptions) -> CallOptions {
-            options.thinking_enabled = options.thinking_enabled.or(Some(true));
             options
                 .reasoning_effort
                 .get_or_insert_with(|| "custom".into());
@@ -668,9 +711,8 @@ mod tests {
             options,
         }
     }
-    fn options(label: &str, thinking: bool) -> CallOptions {
+    fn options(label: &str) -> CallOptions {
         CallOptions {
-            thinking_enabled: Some(thinking),
             reasoning_effort: Some(label.into()),
         }
     }
@@ -678,8 +720,8 @@ mod tests {
     #[tokio::test]
     async fn nested_defaults_preserve_completion_and_native_precedence() {
         let client = ConfiguredClient::new(
-            ConfiguredClient::new(OptionEcho, options("inner", false)),
-            options("outer", false),
+            ConfiguredClient::new(OptionEcho, options("inner")),
+            options("outer"),
         );
         let completion = client
             .complete(request(CallOptions::default()))
@@ -687,7 +729,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             completion.value,
-            serde_json::to_value(options("outer", false)).unwrap()
+            serde_json::to_value(options("outer")).unwrap()
         );
         let native = client
             .complete_native(request(CallOptions::default()))
@@ -695,9 +737,9 @@ mod tests {
             .unwrap();
         assert_eq!(
             native.value,
-            serde_json::to_value(options("custom", true)).unwrap()
+            serde_json::to_value(options("custom")).unwrap()
         );
-        let explicit = options("explicit", true);
+        let explicit = options("explicit");
         let expected = serde_json::to_value(&explicit).unwrap();
         assert_eq!(
             client.complete(request(explicit)).await.unwrap().value,
@@ -705,7 +747,7 @@ mod tests {
         );
         assert_eq!(
             client
-                .complete_native(request(options("explicit", true)))
+                .complete_native(request(options("explicit")))
                 .await
                 .unwrap()
                 .value,
@@ -799,5 +841,85 @@ mod tests {
             })
         );
         assert_eq!(policy.evaluate(405_000), ContextStatus::Exceeded);
+    }
+
+    struct DynamicIdentityClient {
+        identity: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        label: &'static str,
+    }
+    impl StructuredClient for DynamicIdentityClient {
+        fn model_name(&self) -> &'static str {
+            "dynamic"
+        }
+        fn backend_name(&self) -> &'static str {
+            "dynamic"
+        }
+        fn cache_identity(&self) -> Option<String> {
+            self.identity
+                .load(std::sync::atomic::Ordering::SeqCst)
+                .then(|| self.label.to_owned())
+        }
+        fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
+            OptionEcho.complete(request)
+        }
+    }
+
+    #[test]
+    fn configured_client_cache_identity_is_flat_injective_and_tracks_dynamic_invalidation() {
+        let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let inner = DynamicIdentityClient {
+            identity: active.clone(),
+            label: "runtime:explicit:abc:def",
+        };
+        let passthrough = ConfiguredClient::new(
+            DynamicIdentityClient {
+                identity: active.clone(),
+                label: "runtime:explicit:abc:def",
+            },
+            CallOptions::default(),
+        );
+        assert_eq!(
+            passthrough.cache_identity().as_deref(),
+            Some("runtime:explicit:abc:def")
+        );
+
+        let with_effort = ConfiguredClient::new(
+            inner,
+            CallOptions {
+                reasoning_effort: Some("high".into()),
+            },
+        );
+        let id = with_effort.cache_identity().unwrap();
+        assert!(id.contains("runtime:explicit:abc:def"));
+        assert_ne!(Some(id), passthrough.cache_identity());
+
+        // Swapped nested defaults must remain distinct even when inner labels contain colons.
+        let nested_a = ConfiguredClient::new(
+            ConfiguredClient::new(
+                DynamicIdentityClient {
+                    identity: active.clone(),
+                    label: "a:b",
+                },
+                options("low"),
+            ),
+            options("high"),
+        );
+        let nested_b = ConfiguredClient::new(
+            ConfiguredClient::new(
+                DynamicIdentityClient {
+                    identity: active.clone(),
+                    label: "a:b",
+                },
+                options("high"),
+            ),
+            options("low"),
+        );
+        assert_ne!(nested_a.cache_identity(), nested_b.cache_identity());
+
+        // Dynamic auth-epoch invalidation must propagate immediately without stale cached Some.
+        active.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(passthrough.cache_identity(), None);
+        assert_eq!(with_effort.cache_identity(), None);
+        assert_eq!(nested_a.cache_identity(), None);
     }
 }

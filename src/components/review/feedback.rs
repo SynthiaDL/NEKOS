@@ -121,12 +121,20 @@ impl ReviewWorldContext {
 mod tests {
     use super::*;
     fn context() -> ReviewWorldContext {
+        let prompts = super::super::config::file::ReviewConfigFile::parse(include_str!(
+            "../../../review.toml"
+        ))
+        .unwrap()
+        .resolve(std::path::Path::new("."))
+        .unwrap()
+        .prompts
+        .clone();
         ReviewWorldContext::new(
             None,
             1,
             "draft-boundary".into(),
             "revision-boundary".into(),
-            super::super::config::file::tracked_prompts(),
+            prompts,
         )
         .unwrap()
     }

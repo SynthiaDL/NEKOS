@@ -3,15 +3,12 @@ pub mod persistence;
 
 use nekos_contracts::persistence::{ArchivedTurn, Session};
 pub use nekos_inference::{
-    Authority, CompactionPolicy, ContextKind, HistoryEntry, LogicalContext, PrefixScope,
-    SnapshotIsolation,
+    Authority, CompactionPolicy, ContextKind, HistoryEntry, LogicalContext, MAX_RETAIN_TURNS,
+    MIN_COMPACTION_LIMIT_TOKENS, PrefixScope, SnapshotIsolation,
 };
 use nekos_inference::types::{CallInput, ModelContent};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
-
-pub const MIN_COMPACTION_LIMIT_TOKENS: u64 = 1024;
-pub const MAX_RETAIN_TURNS: usize = 1000;
 
 #[derive(Clone, Copy)]
 pub struct TurnContext<'a> {
@@ -81,9 +78,8 @@ impl<'a> TurnContext<'a> {
     }
 }
 
-/// Explicit history compaction policy owned per function in TOML config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HistoryPolicy {
+enum HistoryPolicyKind {
     Full,
     Compact {
         compaction_limit: u64,
@@ -91,55 +87,81 @@ pub enum HistoryPolicy {
     },
 }
 
+/// Explicit history compaction policy owned per function in TOML config.
+///
+/// ```compile_fail
+/// use nekos::components::context::HistoryPolicy;
+/// let _ = HistoryPolicy::Compact { compaction_limit: 0, retain_turns: 0 };
+/// ```
+///
+/// ```compile_fail
+/// use nekos::components::context::HistoryPolicy;
+/// let _ = HistoryPolicy::Full;
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryPolicy(HistoryPolicyKind);
+
 impl HistoryPolicy {
-    pub fn is_valid(self) -> bool {
-        match self {
-            Self::Full => true,
-            Self::Compact {
-                compaction_limit,
-                retain_turns,
-            } => {
-                compaction_limit >= MIN_COMPACTION_LIMIT_TOKENS
-                    && (1..=MAX_RETAIN_TURNS).contains(&retain_turns)
-            }
+    pub const fn full() -> Self {
+        Self(HistoryPolicyKind::Full)
+    }
+
+    pub fn compact(
+        compaction_limit: u64,
+        retain_turns: usize,
+    ) -> crate::components::error::Result<Self> {
+        if compaction_limit < MIN_COMPACTION_LIMIT_TOKENS
+            || !(1..=MAX_RETAIN_TURNS).contains(&retain_turns)
+        {
+            return Err(crate::components::error::Error::InvalidConfiguration(
+                format!(
+                    "history policy must be \"full\" or {{ compaction_limit >= {MIN_COMPACTION_LIMIT_TOKENS}, retain_turns in 1..={MAX_RETAIN_TURNS} }} (got compaction_limit={compaction_limit}, retain_turns={retain_turns})"
+                ),
+            ));
         }
+        Ok(Self(HistoryPolicyKind::Compact {
+            compaction_limit,
+            retain_turns,
+        }))
+    }
+
+    pub const fn is_full(self) -> bool {
+        matches!(self.0, HistoryPolicyKind::Full)
     }
 
     pub fn compaction_policy(self) -> CompactionPolicy {
-        match self {
-            Self::Full => CompactionPolicy::Full,
-            Self::Compact {
+        match self.0 {
+            HistoryPolicyKind::Full => CompactionPolicy::full(),
+            HistoryPolicyKind::Compact {
                 compaction_limit,
                 retain_turns,
-            } => CompactionPolicy::Compact {
-                limit_tokens: compaction_limit,
-                retain_turns,
-            },
+            } => CompactionPolicy::compact(compaction_limit, retain_turns)
+                .expect("HistoryPolicy enforces identical compaction bounds"),
         }
     }
 
-    pub fn compaction_limit(self) -> Option<u64> {
-        match self {
-            Self::Full => None,
-            Self::Compact {
+    pub const fn compaction_limit(self) -> Option<u64> {
+        match self.0 {
+            HistoryPolicyKind::Full => None,
+            HistoryPolicyKind::Compact {
                 compaction_limit, ..
             } => Some(compaction_limit),
         }
     }
 
-    pub fn retain_turns(self) -> Option<usize> {
-        match self {
-            Self::Full => None,
-            Self::Compact { retain_turns, .. } => Some(retain_turns),
+    pub const fn retain_turns(self) -> Option<usize> {
+        match self.0 {
+            HistoryPolicyKind::Full => None,
+            HistoryPolicyKind::Compact { retain_turns, .. } => Some(retain_turns),
         }
     }
 
-    pub fn check_against_logical_window(
+    pub(crate) fn check_against_logical_window(
         self,
         logical_window: usize,
         label: &str,
     ) -> std::result::Result<(), String> {
-        if let Self::Compact { retain_turns, .. } = self
+        if let HistoryPolicyKind::Compact { retain_turns, .. } = self.0
             && retain_turns < logical_window
         {
             return Err(format!(
@@ -149,13 +171,13 @@ impl HistoryPolicy {
         Ok(())
     }
 
-    pub fn check_against_context_limit(
+    pub(crate) fn check_against_context_limit(
         self,
         error_tokens: u64,
     ) -> std::result::Result<(), String> {
-        if let Self::Compact {
+        if let HistoryPolicyKind::Compact {
             compaction_limit, ..
-        } = self
+        } = self.0
             && compaction_limit >= error_tokens
         {
             return Err(format!(
@@ -166,9 +188,9 @@ impl HistoryPolicy {
     }
 
     pub fn summary(self) -> String {
-        match self {
-            Self::Full => "full".into(),
-            Self::Compact {
+        match self.0 {
+            HistoryPolicyKind::Full => "full".into(),
+            HistoryPolicyKind::Compact {
                 compaction_limit,
                 retain_turns,
             } => format!("compact(limit={compaction_limit}, retain={retain_turns})"),
@@ -187,9 +209,9 @@ impl Serialize for HistoryPolicy {
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        match *self {
-            Self::Full => serializer.serialize_str("full"),
-            Self::Compact {
+        match self.0 {
+            HistoryPolicyKind::Full => serializer.serialize_str("full"),
+            HistoryPolicyKind::Compact {
                 compaction_limit,
                 retain_turns,
             } => CompactPolicyWire {
@@ -219,7 +241,7 @@ impl<'de> Deserialize<'de> for HistoryPolicy {
                 value: &str,
             ) -> std::result::Result<Self::Value, E> {
                 if value == "full" {
-                    Ok(HistoryPolicy::Full)
+                    Ok(HistoryPolicy::full())
                 } else {
                     Err(E::custom(EXPECTED))
                 }
@@ -257,14 +279,8 @@ impl<'de> Deserialize<'de> for HistoryPolicy {
                     .ok_or_else(|| serde::de::Error::missing_field("compaction_limit"))?;
                 let retain_turns =
                     retain_turns.ok_or_else(|| serde::de::Error::missing_field("retain_turns"))?;
-                let policy = HistoryPolicy::Compact {
-                    compaction_limit,
-                    retain_turns,
-                };
-                if !policy.is_valid() {
-                    return Err(serde::de::Error::custom(EXPECTED));
-                }
-                Ok(policy)
+                HistoryPolicy::compact(compaction_limit, retain_turns)
+                    .map_err(|_| serde::de::Error::custom(EXPECTED))
             }
         }
         deserializer.deserialize_any(HistoryPolicyVisitor)
@@ -428,19 +444,21 @@ mod tests {
     fn history_policy_rejects_invalid_values_without_untagged_enum_leaks() {
         assert_eq!(
             serde_json::from_value::<HistoryPolicy>(json!("full")).unwrap(),
-            HistoryPolicy::Full
+            HistoryPolicy::full()
         );
-        assert_eq!(
-            serde_json::from_value::<HistoryPolicy>(json!({
-                "compaction_limit": 60000,
-                "retain_turns": 8
-            }))
-            .unwrap(),
-            HistoryPolicy::Compact {
-                compaction_limit: 60000,
-                retain_turns: 8
-            }
-        );
+        assert!(HistoryPolicy::full().is_full());
+        let compact = serde_json::from_value::<HistoryPolicy>(json!({
+            "compaction_limit": 60000,
+            "retain_turns": 8
+        }))
+        .unwrap();
+        assert_eq!(compact, HistoryPolicy::compact(60000, 8).unwrap());
+        assert!(!compact.is_full());
+        assert_eq!(compact.compaction_limit(), Some(60000));
+        assert_eq!(compact.retain_turns(), Some(8));
+        assert!(HistoryPolicy::compact(512, 8).is_err());
+        assert!(HistoryPolicy::compact(60000, 0).is_err());
+        assert!(HistoryPolicy::compact(60000, 1001).is_err());
         for bad in [
             json!(0),
             json!(8),

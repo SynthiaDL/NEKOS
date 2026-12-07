@@ -6,11 +6,11 @@ use super::{
 };
 use nekos::Result;
 use nekos::components::context::TranscriptTurn;
-use nekos::components::options::{CheckedStoredOptions, OptionSet, SuggestedOption};
-use nekos::components::review::types::AuditResult;
-use nekos::components::review::types::VerificationResult;
-use nekos::components::writing::TurnDraft;
-use nekos::orchestrator::{ContextWarningNotice, DebugConfigInfo, find_context_limit_error};
+use nekos::components::options::{CheckedStoredOptions, SuggestedOption};
+use nekos::orchestrator::{
+    ContextWarningNotice, DebugConfigInfo, LocalDiagnosticKind, TurnProgress,
+    find_context_limit_error,
+};
 use nekos_contracts::Usage;
 use nekos_contracts::backend::BackendConversation;
 use nekos_contracts::persistence::CheckedGenerationAttempt;
@@ -228,6 +228,19 @@ impl Terminal {
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
         )
+    }
+
+    pub fn progress_reporter() -> impl Fn(TurnProgress) + Send + Sync {
+        let show_progress = io::stderr().is_terminal();
+        move |progress: TurnProgress| {
+            if show_progress {
+                let _ = writeln!(io::stderr().lock(), "{}", progress.description());
+            }
+        }
+    }
+
+    pub fn print_cancelling() {
+        let _ = writeln!(io::stderr().lock(), "正在取消当前回合并清理后端会话...");
     }
 
     pub fn read_line(&mut self, current_session_id: Option<&str>) -> Result<Option<String>> {
@@ -726,119 +739,132 @@ fn print_stage_detail(
         writeln!(out, "\n[阶段动态输入]\n{input_text}")?;
     }
     if stage.stage == "writer_draft" || stage.stage.starts_with("writer_revision") {
-        if let Ok(draft) = serde_json::from_str::<TurnDraft>(&stage.output) {
-            writeln!(
-                out,
-                "elapsed_minutes: {}\n{}",
-                draft.elapsed_minutes, draft.narrative
-            )?;
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stage.output)
+            && let Some((elapsed_minutes, narrative)) = extract_writer_draft_stage(&value)
+        {
+            writeln!(out, "elapsed_minutes: {elapsed_minutes}\n{narrative}")?;
             return Ok(());
         }
     } else if stage.stage.starts_with("audit_") || stage.stage.starts_with("revision_continuity_") {
-        if let Ok(audit) = serde_json::from_str::<AuditResult>(&stage.output) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stage.output)
+            && let Some((requires_revision, elapsed_minutes, review)) = extract_audit_stage(&value)
+        {
             writeln!(
                 out,
-                "outcome: {}\nelapsed_minutes: {}\n{}",
-                if audit.requires_revision {
-                    "revise"
-                } else {
-                    "pass"
-                },
-                audit
-                    .elapsed_minutes
-                    .map_or_else(|| "null".to_owned(), |minutes| minutes.to_string()),
-                audit.review
+                "outcome: {}\nelapsed_minutes: {}\n{review}",
+                if requires_revision { "revise" } else { "pass" },
+                elapsed_minutes.map_or_else(|| "null".to_owned(), |minutes| minutes.to_string()),
             )?;
             return Ok(());
         }
     } else if stage.stage.starts_with("verification")
-        && let Ok(verification) = serde_json::from_str::<VerificationResult>(&stage.output)
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&stage.output)
+        && let Some((passed, review)) = extract_verification_stage(&value)
     {
         writeln!(
             out,
-            "outcome: {}\n{}",
-            if verification.passed {
-                "pass"
-            } else {
-                "revise"
-            },
-            verification.review
+            "outcome: {}\n{review}",
+            if passed { "pass" } else { "revise" },
         )?;
         return Ok(());
     } else if (stage.stage == "options_generation" || stage.stage.starts_with("options_repair_"))
-        && let Ok(option_set) = serde_json::from_str::<OptionSet>(&stage.output)
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&stage.output)
+        && let Some(options) = extract_options_stage(&value)
     {
         writeln!(out, "options:")?;
-        for (idx, opt) in option_set.options.iter().enumerate() {
-            writeln!(out, "  {}. {}", idx + 1, opt.input)?;
-            if let Some(note) = &opt.note {
+        for (idx, (input, note)) in options.iter().enumerate() {
+            writeln!(out, "  {}. {input}", idx + 1)?;
+            if let Some(note) = note {
                 writeln!(out, "     注：{note}")?;
             }
         }
         return Ok(());
     }
-    if stage.stage == "drama_draw" {
-        writeln!(out, "[本地戏剧抽签诊断]")?;
-        if let Ok(trace) = serde_json::from_str::<serde_json::Value>(&stage.output) {
-            write!(out, "{}", super::drama_debug::counterpart_summary(&trace))?;
+    if let Some(kind) = LocalDiagnosticKind::parse(&stage.stage) {
+        match kind {
+            LocalDiagnosticKind::DramaDraw => {
+                writeln!(out, "[本地戏剧抽签诊断]")?;
+                if let Ok(trace) = serde_json::from_str::<serde_json::Value>(&stage.output)
+                    && let Some(summary) = super::drama_debug::draw_attempt_summary(&trace)
+                {
+                    write!(out, "{summary}")?;
+                    return Ok(());
+                }
+            }
+            LocalDiagnosticKind::RelationshipDraw => {
+                writeln!(out, "[本地关系机会抽签诊断]")?;
+                if render_relationship_draw_summary(out, &stage.output)? {
+                    return Ok(());
+                }
+            }
+            LocalDiagnosticKind::ProposalRejections => {
+                writeln!(out, "[提案否决与反馈记录]")?;
+                if render_proposal_rejections_summary(out, &stage.output)? {
+                    return Ok(());
+                }
+            }
+            LocalDiagnosticKind::DramaWishSeed => {
+                writeln!(out, "[人物愿望三元组抽签]")?;
+                if let Some(summary) = super::drama_debug::wish_seed_summary(&stage.output) {
+                    write!(out, "{summary}")?;
+                    return Ok(());
+                }
+            }
+            LocalDiagnosticKind::RecognitionPrewarmTimeoutRetry => {
+                writeln!(out, "[预热识别超时补跑]")?;
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stage.output)
+                    && let Some(retried) = value.get("stage").and_then(serde_json::Value::as_str)
+                {
+                    writeln!(out, "预热识别阶段 {retried} 在提交前已超时，前台已单独补跑一次。")?;
+                    return Ok(());
+                }
+            }
+            LocalDiagnosticKind::ExpressionTaskDecision => {
+                writeln!(out, "[表达任务决策诊断]")?;
+                if render_expression_task_decision_summary(out, &stage.output)? {
+                    return Ok(());
+                }
+            }
+            LocalDiagnosticKind::ContextWarning => {
+                writeln!(out, "[模型上下文告警]")?;
+                if let Ok(w) = serde_json::from_str::<ContextWarningNotice>(&stage.output) {
+                    writeln!(
+                        out,
+                        "{}（{}:{}）单步输入 {} / {} tokens（{:.1}%），告警线 {}，错误线 {}",
+                        w.stage,
+                        w.backend,
+                        w.model,
+                        w.physical_input_tokens,
+                        w.context_window,
+                        w.utilization_percent(),
+                        w.warn_tokens,
+                        w.error_tokens
+                    )?;
+                    return Ok(());
+                }
+            }
+            LocalDiagnosticKind::ContextLimitExceeded => {
+                writeln!(out, "[模型上下文超限拦截]")?;
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&stage.output)
+                    && let Some(detail) = v["detail"].as_str()
+                {
+                    writeln!(
+                        out,
+                        "{}（{}:{}）：{}",
+                        v["stage"]
+                            .as_str()
+                            .or(v["lane"].as_str())
+                            .unwrap_or("模型调用"),
+                        v["backend"].as_str().unwrap_or("未知后端"),
+                        v["model"].as_str().unwrap_or("未知模型"),
+                        detail
+                    )?;
+                    return Ok(());
+                }
+            }
         }
-    } else if stage.stage == "relationship_draw" {
-        writeln!(out, "[本地关系机会抽签诊断]")?;
-    } else if stage.stage == "proposal_rejections" {
-        writeln!(out, "[提案否决与反馈记录]")?;
-    } else if stage.stage == "drama_turn_tone" {
-        writeln!(out, "[回合基调分类]")?;
-    } else if stage.stage == "drama_reactive_comedy" {
-        writeln!(out, "[反应式吐槽生成]")?;
-    } else if stage.stage == "drama_comedy_escalation" {
-        writeln!(out, "[连续回加码规划]")?;
-    } else if stage.stage == "drama_environment_gate" {
-        writeln!(out, "[外生环境门控]")?;
-    } else if stage.stage == "drama_environment_design" {
-        writeln!(out, "[外生环境候选构思]")?;
-    } else if stage.stage == "drama_wish_gate" {
-        writeln!(out, "[人物愿望门控]")?;
-    } else if stage.stage == "drama_wish_generation" {
-        writeln!(out, "[人物愿望构思]")?;
-    } else if stage.stage == "drama_wish_seed" {
-        writeln!(out, "[人物愿望三元组抽签]")?;
-    } else if stage.stage.starts_with("expression_task:") && stage.stage.ends_with(":decision") {
-        writeln!(out, "[表达任务决策诊断]")?;
-    } else if stage.stage == "context_warning" {
-        writeln!(out, "[模型上下文告警]")?;
-        if let Ok(w) = serde_json::from_str::<ContextWarningNotice>(&stage.output) {
-            writeln!(
-                out,
-                "{}（{}:{}）单步输入 {} / {} tokens（{:.1}%），告警线 {}，错误线 {}",
-                w.stage,
-                w.backend,
-                w.model,
-                w.physical_input_tokens,
-                w.context_window,
-                w.utilization_percent(),
-                w.warn_tokens,
-                w.error_tokens
-            )?;
-            return Ok(());
-        }
-    } else if stage.stage == "context_limit_exceeded" {
-        writeln!(out, "[模型上下文超限拦截]")?;
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&stage.output)
-            && let Some(detail) = v["detail"].as_str()
-        {
-            writeln!(
-                out,
-                "{}（{}:{}）：{}",
-                v["stage"]
-                    .as_str()
-                    .or(v["lane"].as_str())
-                    .unwrap_or("模型调用"),
-                v["backend"].as_str().unwrap_or("未知后端"),
-                v["model"].as_str().unwrap_or("未知模型"),
-                detail
-            )?;
-            return Ok(());
-        }
+    } else if let Some(label) = drama_model_stage_label(&stage.stage) {
+        writeln!(out, "{label}")?;
     }
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stage.output) {
         writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
@@ -846,6 +872,302 @@ fn print_stage_detail(
         writeln!(out, "{}", stage.output)?;
     }
     Ok(())
+}
+
+fn drama_model_stage_label(stage: &str) -> Option<&'static str> {
+    let base = stage
+        .strip_suffix("_prewarm_replay")
+        .or_else(|| stage.strip_suffix("_replay"))
+        .or_else(|| {
+            stage
+                .rsplit_once("_invalid_")
+                .filter(|(_, suffix)| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+                .map(|(prefix, _)| prefix)
+        })
+        .unwrap_or(stage);
+    match base {
+        "drama_turn_tone" => Some("[回合基调分类]"),
+        "drama_reactive_comedy" => Some("[反应式吐槽生成]"),
+        "drama_comedy_escalation" => Some("[连续回加码规划]"),
+        "drama_environment_gate" => Some("[外生环境门控]"),
+        "drama_environment_design" => Some("[外生环境候选构思]"),
+        "drama_wish_gate" => Some("[人物愿望门控]"),
+        "drama_wish_generation" => Some("[人物愿望构思]"),
+        _ => None,
+    }
+}
+
+fn extract_writer_draft_stage(value: &serde_json::Value) -> Option<(u32, &str)> {
+    let obj = value.as_object()?;
+    if obj.len() != 2 {
+        return None;
+    }
+    let elapsed_minutes = u32::try_from(obj.get("elapsed_minutes")?.as_u64()?).ok()?;
+    let narrative = obj.get("narrative")?.as_str()?;
+    Some((elapsed_minutes, narrative))
+}
+
+fn extract_options_stage(value: &serde_json::Value) -> Option<Vec<(&str, Option<&str>)>> {
+    let obj = value.as_object()?;
+    if obj.len() != 1 {
+        return None;
+    }
+    let items = obj.get("options")?.as_array()?;
+    let mut parsed = Vec::with_capacity(items.len());
+    for item in items {
+        let item_obj = item.as_object()?;
+        let input = item_obj.get("input")?.as_str()?;
+        let note = match item_obj.get("note") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(text)) => Some(text.as_str()),
+            Some(_) => return None,
+        };
+        let expected_len = usize::from(item_obj.contains_key("note")) + 1;
+        if item_obj.len() != expected_len {
+            return None;
+        }
+        parsed.push((input, note));
+    }
+    Some(parsed)
+}
+
+fn extract_audit_stage(value: &serde_json::Value) -> Option<(bool, Option<u32>, &str)> {
+    let obj = value.as_object()?;
+    let requires_revision = obj.get("requires_revision")?.as_bool()?;
+    let review = obj.get("review")?.as_str()?;
+    let elapsed_minutes = match obj.get("elapsed_minutes") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Number(number)) => Some(u32::try_from(number.as_u64()?).ok()?),
+        Some(_) => return None,
+    };
+    Some((requires_revision, elapsed_minutes, review))
+}
+
+fn extract_verification_stage(value: &serde_json::Value) -> Option<(bool, &str)> {
+    let obj = value.as_object()?;
+    let passed = obj.get("passed")?.as_bool()?;
+    let review = obj.get("review")?.as_str()?;
+    Some((passed, review))
+}
+
+fn render_relationship_draw_summary(out: &mut impl Write, raw: &str) -> Result<bool> {
+    let Ok(trace) = serde_json::from_str::<nekos::components::planning::relationship::Trace>(raw)
+    else {
+        return Ok(false);
+    };
+    writeln!(out, "轮次: 第 {} 轮", trace.turn)?;
+    if trace.groups.is_empty() {
+        writeln!(out, "结果: 跳过（本轮无可用关系机会）")?;
+        writeln!(out, "可用机会分组: 无")?;
+        return Ok(true);
+    }
+    let selected_prob = trace.selected_group.as_deref().and_then(|gid| {
+        trace
+            .groups
+            .iter()
+            .find(|g| g.group_id == gid)
+            .map(|g| g.probability)
+    });
+    if let Some(chosen) = &trace.chosen_candidate {
+        writeln!(out, "结果: 已选中候选")?;
+        if let Some(group_id) = &trace.selected_group {
+            if let Some(roll) = trace.group_roll {
+                writeln!(out, "选中分组: {group_id}（分组骰点={roll}）")?;
+            } else {
+                writeln!(out, "选中分组: {group_id}")?;
+            }
+        }
+        if let Some(roll) = trace.trigger_roll {
+            if let Some(prob) = selected_prob {
+                writeln!(out, "触发抽签: 骰点={roll:.4} < 概率={prob:.4}")?;
+            } else {
+                writeln!(out, "触发骰点: {roll:.4}")?;
+            }
+        }
+        if let Some(roll) = trace.candidate_roll {
+            writeln!(out, "选中候选: {chosen}（候选骰点={roll}）")?;
+        } else {
+            writeln!(out, "选中候选: {chosen}")?;
+        }
+    } else if let Some(group_id) = &trace.selected_group {
+        writeln!(out, "结果: 概率未触发")?;
+        if let Some(roll) = trace.group_roll {
+            writeln!(out, "抽中分组: {group_id}（分组骰点={roll}）")?;
+        } else {
+            writeln!(out, "抽中分组: {group_id}")?;
+        }
+        if let Some(roll) = trace.trigger_roll {
+            if let Some(prob) = selected_prob {
+                writeln!(out, "触发抽签: 骰点={roll:.4} >= 概率={prob:.4}")?;
+            } else {
+                writeln!(out, "触发骰点: {roll:.4}")?;
+            }
+        }
+    } else {
+        writeln!(out, "结果: 未选中候选")?;
+    }
+    writeln!(out, "可用机会分组（{}）:", trace.groups.len())?;
+    for group in &trace.groups {
+        let candidates = if group.candidate_ids.is_empty() {
+            "无".to_owned()
+        } else {
+            group.candidate_ids.join("、")
+        };
+        writeln!(
+            out,
+            "  - {}：错失 {} -> {} · 概率 {:.4} · 候选 [{}]",
+            group.group_id,
+            group.missed_before,
+            group.missed_after,
+            group.probability,
+            candidates
+        )?;
+    }
+    Ok(true)
+}
+
+fn proposal_kind_label(kind: nekos::components::planning::proposals::ProposalKind) -> &'static str {
+    use nekos::components::planning::proposals::ProposalKind;
+    match kind {
+        ProposalKind::Opening => "喜剧开场",
+        ProposalKind::Setup => "伏笔设定",
+        ProposalKind::Payoff => "伏笔回收",
+        ProposalKind::ReactiveComedy => "反应式吐槽",
+        ProposalKind::ComedyEscalation => "连续回加码",
+        ProposalKind::Environment => "外生环境",
+        ProposalKind::Wish => "人物愿望",
+    }
+}
+
+fn render_proposal_rejections_summary(out: &mut impl Write, raw: &str) -> Result<bool> {
+    use nekos::components::planning::{RejectionRecord, proposals::RejectionScope};
+    let Ok(records) = serde_json::from_str::<Vec<RejectionRecord>>(raw) else {
+        return Ok(false);
+    };
+    if records.is_empty() {
+        writeln!(out, "本轮无被否决提案")?;
+        return Ok(true);
+    }
+    writeln!(out, "共否决 {} 条提案:", records.len())?;
+    for (idx, record) in records.iter().enumerate() {
+        let (scope_label, future_impact) = match &record.rejection.scope {
+            RejectionScope::CurrentProposal => ("仅当前提案", None),
+            RejectionScope::FuturePlan { impact } => ("影响后续规划", Some(impact.as_str())),
+        };
+        let sources = if record.sources.is_empty() {
+            "无".to_owned()
+        } else {
+            record.sources.join("、")
+        };
+        writeln!(
+            out,
+            "  {}. 提案引用: {}（第 {} 轮 · 类型={} · 归属={}）",
+            idx + 1,
+            record.rejection.proposal_ref,
+            record.turn,
+            proposal_kind_label(record.original.kind()),
+            record.original.owner_id()
+        )?;
+        writeln!(out, "     范围: {scope_label}")?;
+        writeln!(out, "     来源: {sources}")?;
+        writeln!(out, "     错误前提: {}", record.rejection.faulty_premise)?;
+        writeln!(out, "     依据: {}", record.rejection.basis)?;
+        if let Some(impact) = future_impact {
+            writeln!(out, "     未来影响: {impact}")?;
+        }
+    }
+    Ok(true)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpressionGateDiagnostic {
+    rule_id: String,
+    actor: String,
+    probability: f64,
+    roll: f64,
+    disallowed: bool,
+    requires_revision: bool,
+    evidence: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpressionDecisionDiagnostic {
+    task_id: String,
+    gates: Vec<ExpressionGateDiagnostic>,
+    repair: String,
+    preservation: String,
+}
+
+fn render_expression_task_decision_summary(out: &mut impl Write, raw: &str) -> Result<bool> {
+    let Ok(decision) = serde_json::from_str::<ExpressionDecisionDiagnostic>(raw) else {
+        return Ok(false);
+    };
+    let disallowed_count = decision.gates.iter().filter(|g| g.disallowed).count();
+    let revision_count = decision
+        .gates
+        .iter()
+        .filter(|g| g.requires_revision)
+        .count();
+    let requires_revision = revision_count > 0;
+    writeln!(out, "任务 ID: {}", decision.task_id)?;
+    writeln!(
+        out,
+        "触发返修: {}（门控 {} 条，禁令命中 {} 条，需返修 {} 条）",
+        if requires_revision { "是" } else { "否" },
+        decision.gates.len(),
+        disallowed_count,
+        revision_count
+    )?;
+    if decision.gates.is_empty() {
+        writeln!(out, "门控判定: 无")?;
+    } else {
+        writeln!(out, "门控判定:")?;
+        for gate in &decision.gates {
+            let evidence = gate.evidence.trim();
+            let hit_label = if evidence.is_empty() {
+                "正文未命中"
+            } else {
+                "正文命中"
+            };
+            let ban_label = if gate.disallowed { "触发禁令" } else { "允许" };
+            let rev_label = if gate.requires_revision {
+                "需返修"
+            } else {
+                "放行"
+            };
+            writeln!(
+                out,
+                "  - {} / {}：{} · 禁令概率={:.3} · 骰点={:.4} · {} · {}",
+                gate.rule_id, gate.actor, hit_label, gate.probability, gate.roll, ban_label, rev_label
+            )?;
+            if !evidence.is_empty() {
+                let single_line = evidence.lines().map(str::trim).collect::<Vec<_>>().join(" / ");
+                writeln!(out, "      证据: {single_line}")?;
+            }
+        }
+    }
+    let repair = decision.repair.trim();
+    let preservation = decision.preservation.trim();
+    if repair.is_empty() && preservation.is_empty() {
+        writeln!(out, "返修护栏摘要: 无")?;
+    } else {
+        writeln!(out, "返修护栏摘要:")?;
+        if !repair.is_empty() {
+            writeln!(out, "  [返修要求]")?;
+            for line in repair.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                writeln!(out, "    {line}")?;
+            }
+        }
+        if !preservation.is_empty() {
+            writeln!(out, "  [保留禁令护栏]")?;
+            for line in preservation.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                writeln!(out, "    {line}")?;
+            }
+        }
+    }
+    Ok(true)
 }
 
 fn render_scenes(
@@ -971,17 +1293,19 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     writeln!(out, "返修轮数上限: {}", config.max_revision_rounds)?;
     writeln!(
         out,
-        "正文初稿模型: {}:{} (history={})",
+        "正文初稿模型: {}:{} (history={}, turn_reminder={})",
         config.writer_binding.backend,
         config.writer_binding.model,
-        config.writer_history.summary()
+        config.writer_history.summary(),
+        config.writer_config.has_turn_reminder
     )?;
     writeln!(
         out,
-        "正文返修模型: {}:{} (history={})",
+        "正文返修模型: {}:{} (history={}, turn_reminder={})",
         config.revision_writer_binding.backend,
         config.revision_writer_binding.model,
-        config.revision_writer_history.summary()
+        config.revision_writer_history.summary(),
+        config.revision_writer_config.has_turn_reminder
     )?;
     writeln!(
         out,
@@ -1037,13 +1361,20 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     }
     writeln!(out, "表现任务绑定:")?;
     for task in &config.expression_tasks {
+        let world = match task.world {
+            nekos::components::expression_tasks::config::WorldMode::None => "none",
+            nekos::components::expression_tasks::config::WorldMode::Review => "review",
+        };
         writeln!(
             out,
-            "  - {} (启用={}, history={}, recent_turns={}): {}:{}",
+            "  - {} (启用={}, history={}, scene={}, recent_turns={}, include_target_narrative={}, world={}): {}:{}",
             task.id,
             task.enabled,
             task.history.summary(),
+            task.scene,
             task.recent_turns,
+            task.include_target_narrative,
+            world,
             task.binding.backend,
             task.binding.model
         )?;
@@ -1053,6 +1384,17 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
         "规划器: 启用={}, Drama启用={}",
         config.planner_enabled, config.drama_enabled
     )?;
+    if let Some(iv) = &config.drama_intervention {
+        writeln!(
+            out,
+            "Drama 干预参数: cooldown_turns={}, max_direction_actors={}, sampling_seed={}, diversity.appearance_window={}, diversity.appearance_penalty={}",
+            iv.cooldown_turns,
+            iv.max_direction_actors,
+            iv.sampling_seed.as_deref().unwrap_or("branch"),
+            iv.appearance_window,
+            iv.appearance_penalty
+        )?;
+    }
     if let Some(policy) = &config.counterpart_selection {
         use nekos::components::planning::drama::CounterpartSelectionConfig;
         match policy {
@@ -1235,11 +1577,10 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(binding) = &config.options.binding {
         writeln!(
             out,
-            "建议选项: 启用={}, 数量={}, history={}, thinking={}, 纠错预算={}, 绑定={}:{}",
+            "建议选项: 启用={}, 数量={}, history={}, 纠错预算={}, 绑定={}:{}",
             config.options.enabled,
             config.options.option_count,
             history,
-            config.options.thinking_enabled,
             config.options.protocol_repair_attempts,
             binding.backend,
             binding.model
@@ -1247,11 +1588,10 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     } else {
         writeln!(
             out,
-            "建议选项: 启用={}, 数量={}, history={}, thinking={}, 纠错预算={}",
+            "建议选项: 启用={}, 数量={}, history={}, 纠错预算={}",
             config.options.enabled,
             config.options.option_count,
             history,
-            config.options.thinking_enabled,
             config.options.protocol_repair_attempts
         )?;
     }

@@ -6,9 +6,10 @@ mod support;
 use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::drama::activity::Span;
 use nekos::components::planning::drama::realization::Scale;
-use nekos::components::planning::drama::realization::default_profiles;
 use std::collections::BTreeMap;
-use support::{LONG_AGO, activity, advance, chain, chain_from, chain_scenes, fixture, scene};
+use support::{
+    LONG_AGO, activity, advance, chain, chain_from, chain_scenes, default_profiles, fixture, scene,
+};
 
 #[test]
 fn ordinary_draw_prefers_counterparts_who_are_free() {
@@ -109,7 +110,7 @@ fn npcs_not_ready_to_turn_from_their_activity_are_never_cast() {
             for s in &d.core.selections {
                 // Someone not ready to turn from her activity is never cast.
                 assert!(
-                    next.last_trace.as_ref().unwrap()["self_leave"][&s.actor]["turn_away"]
+                    next.last_trace.as_ref().unwrap()["draw_departure_permissions"][&s.actor]["turn_away"]
                         .as_bool()
                         .unwrap()
                 );
@@ -149,8 +150,8 @@ fn sharing_breakfast_with_the_player_does_not_hold_everyone_in_a_direct_interact
     let trace = next.last_trace.as_ref().unwrap();
     for actor in &actors {
         // Breakfast constrains leaving the room, not initiating another interaction.
-        assert_eq!(trace["self_leave"][actor]["turn_away"], true);
-        assert_eq!(trace["self_leave"][actor]["leave_scene"], false);
+        assert_eq!(trace["draw_departure_permissions"][actor]["turn_away"], true);
+        assert_eq!(trace["draw_departure_permissions"][actor]["leave_scene"], false);
     }
     assert!(next.directions().any(|d| d.core.created_turn == 3));
 
@@ -165,15 +166,15 @@ fn sharing_breakfast_with_the_player_does_not_hold_everyone_in_a_direct_interact
     );
     advance(&config, &assessment, &mut initial, &actors, 0);
     let trace = initial.last_trace.as_ref().unwrap();
-    assert_eq!(trace["self_leave"]["a"]["turn_away"], false);
+    assert_eq!(trace["draw_departure_permissions"]["a"]["turn_away"], false);
     assert!(
-        trace["self_leave"]["a"]["reason"]
+        trace["draw_departure_permissions"]["a"]["reason"]
             .as_str()
             .unwrap()
             .contains("leave chance 0‰")
     );
     for actor in ["b", "c"] {
-        assert_eq!(trace["self_leave"][actor]["turn_away"], true);
+        assert_eq!(trace["draw_departure_permissions"][actor]["turn_away"], true);
     }
 }
 
@@ -185,7 +186,7 @@ fn player_activities_can_release_before_the_longest_but_more_slowly() {
             .filter(|seed| {
                 let mut next = state.clone();
                 advance(&config, &assessment, &mut next, &actors, *seed);
-                next.last_trace.unwrap()["self_leave"]["a"]["turn_away"] == true
+                next.last_trace.unwrap()["draw_departure_permissions"]["a"]["turn_away"] == true
             })
             .count()
     };
@@ -294,7 +295,7 @@ fn activity_time_and_unanswered_requests_hold_initiators_without_changing_facts(
     let facts = assessment.eligibility.clone();
     advance(&config, &assessment, &mut state, &actors, 0);
     assert_eq!(
-        state.last_trace.as_ref().unwrap()["self_leave"]["a"]["turn_away"],
+        state.last_trace.as_ref().unwrap()["draw_departure_permissions"]["a"]["turn_away"],
         false
     );
     assert_eq!(assessment.eligibility, facts);
@@ -307,15 +308,15 @@ fn activity_time_and_unanswered_requests_hold_initiators_without_changing_facts(
     }];
     advance(&config, &assessment, &mut old, &actors, 0);
     assert_eq!(
-        old.last_trace.as_ref().unwrap()["self_leave"]["a"]["turn_away"],
+        old.last_trace.as_ref().unwrap()["draw_departure_permissions"]["a"]["turn_away"],
         true
     );
     assert_eq!(
-        old.last_trace.as_ref().unwrap()["self_leave"]["b"]["turn_away"],
+        old.last_trace.as_ref().unwrap()["draw_departure_permissions"]["b"]["turn_away"],
         false
     );
     assert!(
-        old.last_trace.as_ref().unwrap()["self_leave"]["b"]["reason"]
+        old.last_trace.as_ref().unwrap()["draw_departure_permissions"]["b"]["reason"]
             .as_str()
             .unwrap()
             .contains("owes a an answer")

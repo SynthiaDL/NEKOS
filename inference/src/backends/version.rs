@@ -286,11 +286,13 @@ mod tests {
         std::fs::write(&cli, "#!/bin/sh\necho run >> \"$0.count\"\necho 1.5.16\n").unwrap();
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let prepared = super::super::environment::CliEnvironment {
-            profile_dir: root.path().join("profile"),
-            work_dir: root.path().join("work"),
-            allowed_exceptions: vec![],
-        }
+        let prepared = super::super::environment::CliEnvironment::new(
+            root.path().join("profile"),
+            root.path().join("work"),
+            vec![],
+        )
+        .resolve(root.path(), "antigravity")
+        .unwrap()
         .prepare(cli.to_str().unwrap(), "antigravity")
         .unwrap();
 

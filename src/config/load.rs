@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const RUNTIME_CONFIG_VERSION: u32 = 19;
+pub const RUNTIME_CONFIG_VERSION: u32 = 20;
 
 /// Parsed file references; path resolution and validation are explicit operations.
 #[derive(Deserialize)]
@@ -54,7 +54,7 @@ impl RuntimeConfigFile {
         file.resolve(path)
     }
     /// Read connection settings for backend operations without preparing business clients.
-    pub fn load_backends(path: &Path) -> Result<super::LlmBackendsConfig> {
+    pub fn load_backends(path: &Path) -> Result<super::CheckedLlmBackendsConfig> {
         let file =
             Self::parse(&super::files::read_path(path)?).map_err(|error| error.at_file(path))?;
         if file.version != RUNTIME_CONFIG_VERSION {

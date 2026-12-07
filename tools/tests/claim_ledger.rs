@@ -117,7 +117,6 @@ async fn experimental_schema_keeps_task_contract_and_configured_options() {
         let client = ConfiguredClient::new(
             InferenceClient::new(transport.clone(), storage),
             CallOptions {
-                thinking_enabled: Some(true),
                 reasoning_effort: Some("medium".into()),
             },
         );
@@ -145,7 +144,6 @@ async fn experimental_schema_keeps_task_contract_and_configured_options() {
             task == AuditTask::Continuity
         );
         assert_eq!(recorded.input, "frozen input");
-        assert_eq!(recorded.options.thinking_enabled, Some(true));
         assert_eq!(recorded.options.reasoning_effort.as_deref(), Some("medium"));
     }
 }

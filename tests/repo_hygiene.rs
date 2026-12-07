@@ -787,10 +787,742 @@ fn user_docs_and_dist_readme_stay_self_contained() {
     }
 }
 
+fn is_ident_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_'
+}
+
+fn is_ident_continue(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Blank Rust comments (and optionally string/char literals) while preserving line numbers.
+fn sanitize_rust_source(source: &str, blank_strings: bool, keep_doc_comments: bool) -> String {
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0usize;
+    let push_blank = |out: &mut String, slice: &str| {
+        for ch in slice.chars() {
+            if ch == '\n' {
+                out.push('\n');
+            } else {
+                out.push(' ');
+            }
+        }
+    };
+
+    while i < bytes.len() {
+        // Line comment (`///` optionally preserved as doc comment; `////` is a normal comment).
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            let start = i;
+            let is_doc = keep_doc_comments
+                && bytes.get(i + 2) == Some(&b'/')
+                && bytes.get(i + 3) != Some(&b'/');
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            if is_doc {
+                out.push_str(&source[start..i]);
+            } else {
+                push_blank(&mut out, &source[start..i]);
+            }
+            continue;
+        }
+        // Nested block comment `/* ... */`.
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let start = i;
+            let mut depth = 1usize;
+            i += 2;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            push_blank(&mut out, &source[start..i]);
+            continue;
+        }
+        // Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#.
+        let raw_prefix = if bytes[i] == b'r'
+            && (i == 0 || !is_ident_continue(bytes[i - 1]))
+        {
+            Some(i + 1)
+        } else if matches!(bytes[i], b'b' | b'c')
+            && bytes.get(i + 1) == Some(&b'r')
+            && (i == 0 || !is_ident_continue(bytes[i - 1]))
+        {
+            Some(i + 2)
+        } else {
+            None
+        };
+        if let Some(mut j) = raw_prefix {
+            let mut hashes = 0usize;
+            while bytes.get(j) == Some(&b'#') {
+                hashes += 1;
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'"') {
+                let start = i;
+                j += 1;
+                while j < bytes.len() {
+                    if bytes[j] == b'"'
+                        && j + hashes < bytes.len()
+                        && bytes[j + 1..=j + hashes].iter().all(|&b| b == b'#')
+                    {
+                        j += 1 + hashes;
+                        break;
+                    }
+                    j += 1;
+                }
+                if blank_strings {
+                    push_blank(&mut out, &source[start..j]);
+                } else {
+                    out.push_str(&source[start..j]);
+                }
+                i = j;
+                continue;
+            }
+        }
+        // Normal / byte / C string literal.
+        if bytes[i] == b'"' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            if blank_strings {
+                push_blank(&mut out, &source[start..i]);
+            } else {
+                out.push_str(&source[start..i]);
+            }
+            continue;
+        }
+        // Char or byte-char literal (skip Rust lifetimes like `'a` or `'static`).
+        if bytes[i] == b'\'' {
+            let mut j = i + 1;
+            if bytes.get(j) == Some(&b'\\') {
+                j += 2;
+                while j < bytes.len() && bytes[j] != b'\'' && bytes[j] != b'\n' && j - i <= 12 {
+                    j += 1;
+                }
+                if bytes.get(j) == Some(&b'\'') {
+                    j += 1;
+                    if blank_strings {
+                        push_blank(&mut out, &source[i..j]);
+                    } else {
+                        out.push_str(&source[i..j]);
+                    }
+                    i = j;
+                    continue;
+                }
+            } else if j < bytes.len() && bytes[j] != b'\n' {
+                let ch = source[j..].chars().next().unwrap();
+                let next = j + ch.len_utf8();
+                if bytes.get(next) == Some(&b'\'') {
+                    let end = next + 1;
+                    if blank_strings {
+                        push_blank(&mut out, &source[i..end]);
+                    } else {
+                        out.push_str(&source[i..end]);
+                    }
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        let ch = source[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn line_number_at(source: &str, byte_offset: usize) -> usize {
+    source[..byte_offset.min(source.len())]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count()
+        + 1
+}
+
+fn skip_ws_and_doc_lines(source: &str, mut cursor: usize) -> usize {
+    let bytes = source.as_bytes();
+    while cursor < bytes.len() {
+        if bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        } else if bytes[cursor] == b'/' && bytes.get(cursor + 1) == Some(&b'/') {
+            while cursor < bytes.len() && bytes[cursor] != b'\n' {
+                cursor += 1;
+            }
+        } else {
+            break;
+        }
+    }
+    cursor
+}
+
+fn skip_balanced(source: &str, start: usize, open: u8, close: u8) -> usize {
+    let bytes = source.as_bytes();
+    if bytes.get(start) != Some(&open) {
+        return start;
+    }
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < bytes.len() {
+        if bytes[i] == open {
+            depth += 1;
+        } else if bytes[i] == close {
+            depth -= 1;
+            if depth == 0 {
+                return i + 1;
+            }
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+fn skip_attributes(source: &str, mut cursor: usize) -> usize {
+    let bytes = source.as_bytes();
+    loop {
+        cursor = skip_ws_and_doc_lines(source, cursor);
+        if bytes.get(cursor) == Some(&b'#') && bytes.get(cursor + 1) == Some(&b'[') {
+            cursor = skip_balanced(source, cursor + 1, b'[', b']');
+        } else {
+            return cursor;
+        }
+    }
+}
+
+fn is_cfg_test_attribute(attr: &str) -> bool {
+    let compact: String = attr.chars().filter(|c| !c.is_whitespace()).collect();
+    compact == "#[cfg(test)]"
+        || compact.starts_with("#[cfg(all(test,")
+        || compact.contains(",test)")
+        || compact.contains(",test,")
+}
+
+/// Skip the item attached to an attribute (from start of item to its closing `}` or `;`).
+fn find_attached_item_end(source: &str, start: usize) -> usize {
+    let bytes = source.as_bytes();
+    let mut i = skip_attributes(source, start);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => return skip_balanced(source, i, b'{', b'}'),
+            b';' => return i + 1,
+            b'(' => i = skip_balanced(source, i, b'(', b')'),
+            b'[' => i = skip_balanced(source, i, b'[', b']'),
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// Blank out all `#[cfg(test)]` items (modules, functions, impls, uses) while preserving line numbers.
+fn strip_cfg_test_items(sanitized: &str) -> String {
+    let bytes = sanitized.as_bytes();
+    let mut out = String::with_capacity(sanitized.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'#' && bytes.get(i + 1) == Some(&b'[') {
+            let attr_end = skip_balanced(sanitized, i + 1, b'[', b']');
+            if is_cfg_test_attribute(&sanitized[i..attr_end]) {
+                let item_end = find_attached_item_end(sanitized, attr_end);
+                for ch in sanitized[i..item_end].chars() {
+                    out.push(if ch == '\n' { '\n' } else { ' ' });
+                }
+                i = item_end;
+                continue;
+            }
+        }
+        let ch = sanitized[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn read_ident(source: &str, start: usize) -> Option<(&str, usize)> {
+    let bytes = source.as_bytes();
+    if !bytes.get(start).copied().is_some_and(is_ident_start) {
+        return None;
+    }
+    let mut end = start + 1;
+    while bytes.get(end).copied().is_some_and(is_ident_continue) {
+        end += 1;
+    }
+    Some((&source[start..end], end))
+}
+
+fn find_forbidden_public_validators(source: &str) -> Vec<(usize, String)> {
+    let cleaned = strip_cfg_test_items(&sanitize_rust_source(source, true, false));
+    let bytes = cleaned.as_bytes();
+    let mut hits = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some((ident, next)) = read_ident(&cleaned, i) {
+            if ident == "pub" {
+                let mut cursor = skip_ws_and_doc_lines(&cleaned, next);
+                // `pub(crate)` / `pub(super)` / `pub(in ...)` are internal helpers allowed by I-2.
+                if bytes.get(cursor) != Some(&b'(') {
+                    while let Some((kw, after_kw)) = read_ident(&cleaned, cursor) {
+                        if matches!(kw, "const" | "async" | "unsafe") {
+                            cursor = skip_ws_and_doc_lines(&cleaned, after_kw);
+                            continue;
+                        }
+                        if kw == "fn" {
+                            let fn_cursor = skip_ws_and_doc_lines(&cleaned, after_kw);
+                            if let Some((fn_name, _)) = read_ident(&cleaned, fn_cursor)
+                                && (fn_name.starts_with("validate")
+                                    || fn_name.starts_with("valid_")
+                                    || fn_name == "is_valid"
+                                    || fn_name.starts_with("is_valid_"))
+                            {
+                                hits.push((
+                                    line_number_at(&cleaned, i),
+                                    format!("pub fn {fn_name}"),
+                                ));
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            i = next;
+        } else {
+            i += cleaned[i..].chars().next().unwrap().len_utf8();
+        }
+    }
+    hits
+}
+
+fn find_cfg_test_pub_widenings(source: &str) -> Vec<(usize, String)> {
+    let cleaned = sanitize_rust_source(source, true, false);
+    let bytes = cleaned.as_bytes();
+    let mut hits = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'#' && bytes.get(i + 1) == Some(&b'[') {
+            let attr_end = skip_balanced(&cleaned, i + 1, b'[', b']');
+            if is_cfg_test_attribute(&cleaned[i..attr_end]) {
+                let item_start = skip_attributes(&cleaned, attr_end);
+                if let Some(("pub", after_pub)) = read_ident(&cleaned, item_start) {
+                    let line = line_number_at(&cleaned, i);
+                    let snippet = cleaned[item_start..]
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_owned();
+                    let _ = after_pub;
+                    hits.push((line, snippet));
+                }
+                i = attr_end;
+                continue;
+            }
+        }
+        i += cleaned[i..].chars().next().unwrap().len_utf8();
+    }
+    hits
+}
+
+fn find_ident_occurrences(source: &str, targets: &[&str]) -> Vec<(usize, String)> {
+    let cleaned = strip_cfg_test_items(&sanitize_rust_source(source, true, false));
+    let bytes = cleaned.as_bytes();
+    let mut hits = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some((ident, next)) = read_ident(&cleaned, i) {
+            if targets.contains(&ident) {
+                hits.push((line_number_at(&cleaned, i), ident.to_owned()));
+            }
+            i = next;
+        } else {
+            i += cleaned[i..].chars().next().unwrap().len_utf8();
+        }
+    }
+    hits
+}
+
+fn find_config_default_violations(source: &str) -> Vec<(usize, String)> {
+    let cleaned = strip_cfg_test_items(&sanitize_rust_source(source, true, false));
+    let bytes = cleaned.as_bytes();
+    let mut hits = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'#' && bytes.get(i + 1) == Some(&b'[') {
+            let group_start = i;
+            let mut cursor = i;
+            let mut has_derive_default = false;
+            let mut has_derive_deserialize = false;
+            while bytes.get(cursor) == Some(&b'#') && bytes.get(cursor + 1) == Some(&b'[') {
+                let attr_end = skip_balanced(&cleaned, cursor + 1, b'[', b']');
+                let attr = &cleaned[cursor..attr_end];
+                let compact: String = attr.chars().filter(|c| !c.is_whitespace()).collect();
+                if compact.starts_with("#[serde(")
+                    && (compact.contains("(default)")
+                        || compact.contains("(default,")
+                        || compact.contains(",default)")
+                        || compact.contains(",default,")
+                        || compact.contains("default="))
+                {
+                    hits.push((line_number_at(&cleaned, cursor), attr.trim().to_owned()));
+                }
+                if compact.starts_with("#[derive(") {
+                    let inner = &attr[attr.find('(').unwrap() + 1..attr.rfind(')').unwrap()];
+                    let derived: Vec<&str> = inner.split(',').map(str::trim).collect();
+                    if derived.iter().any(|d| *d == "Default" || d.ends_with("::Default")) {
+                        has_derive_default = true;
+                    }
+                    if derived
+                        .iter()
+                        .any(|d| *d == "Deserialize" || d.ends_with("::Deserialize"))
+                    {
+                        has_derive_deserialize = true;
+                    }
+                }
+                cursor = skip_ws_and_doc_lines(&cleaned, attr_end);
+            }
+            if has_derive_default {
+                let is_pub = read_ident(&cleaned, cursor)
+                    .is_some_and(|(kw, after)| kw == "pub" && bytes.get(after) != Some(&b'('));
+                if is_pub || has_derive_deserialize {
+                    hits.push((
+                        line_number_at(&cleaned, group_start),
+                        "#[derive(Default)] on config/deserialized type".into(),
+                    ));
+                }
+            }
+            i = cursor.max(group_start + 1);
+            continue;
+        }
+        if let Some(("impl", next)) = read_ident(&cleaned, i) {
+            let mut cursor = skip_ws_and_doc_lines(&cleaned, next);
+            if bytes.get(cursor) == Some(&b'<') {
+                cursor = skip_balanced(&cleaned, cursor, b'<', b'>');
+                cursor = skip_ws_and_doc_lines(&cleaned, cursor);
+            }
+            if let Some((trait_name, after_trait)) = read_ident(&cleaned, cursor)
+                && trait_name == "Default"
+            {
+                let after = skip_ws_and_doc_lines(&cleaned, after_trait);
+                if matches!(read_ident(&cleaned, after), Some(("for", _))) {
+                    hits.push((line_number_at(&cleaned, i), "impl Default for ...".into()));
+                }
+            }
+            i = next;
+            continue;
+        }
+        i += cleaned[i..].chars().next().unwrap().len_utf8();
+    }
+    hits
+}
+
+fn find_json_schema_doc_comment_leaks(source: &str) -> Vec<(usize, String)> {
+    let with_docs = strip_cfg_test_items(&sanitize_rust_source(source, true, true));
+    let bytes = with_docs.as_bytes();
+    let mut hits = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Track a contiguous block of doc comments and attributes preceding an item.
+        if (bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/'))
+            || (bytes[i] == b'#' && bytes.get(i + 1) == Some(&b'['))
+        {
+            let group_start = i;
+            let mut cursor = i;
+            let mut has_json_schema = false;
+            let mut outer_doc_lines = Vec::new();
+            loop {
+                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                    cursor += 1;
+                }
+                if bytes.get(cursor) == Some(&b'/')
+                    && bytes.get(cursor + 1) == Some(&b'/')
+                    && bytes.get(cursor + 2) == Some(&b'/')
+                {
+                    outer_doc_lines.push(line_number_at(&with_docs, cursor));
+                    while cursor < bytes.len() && bytes[cursor] != b'\n' {
+                        cursor += 1;
+                    }
+                    continue;
+                }
+                if bytes.get(cursor) == Some(&b'#') && bytes.get(cursor + 1) == Some(&b'[') {
+                    let attr_end = skip_balanced(&with_docs, cursor + 1, b'[', b']');
+                    let attr = &with_docs[cursor..attr_end];
+                    let compact: String = attr.chars().filter(|c| !c.is_whitespace()).collect();
+                    if compact.starts_with("#[derive(")
+                        && (compact.contains("JsonSchema") && !compact.contains("JsonSchema_"))
+                    {
+                        has_json_schema = true;
+                    }
+                    cursor = attr_end;
+                    continue;
+                }
+                break;
+            }
+            if has_json_schema {
+                for line in outer_doc_lines {
+                    hits.push((line, "outer `///` doc comment on JsonSchema item".into()));
+                }
+                // Scan inside `{ ... }` body of the struct/enum for any `///` lines.
+                let mut body = cursor;
+                while body < bytes.len() && bytes[body] != b'{' && bytes[body] != b';' {
+                    body += 1;
+                }
+                if bytes.get(body) == Some(&b'{') {
+                    let body_end = skip_balanced(&with_docs, body, b'{', b'}');
+                    let mut scan = body;
+                    while scan < body_end {
+                        if bytes[scan] == b'/'
+                            && bytes.get(scan + 1) == Some(&b'/')
+                            && bytes.get(scan + 2) == Some(&b'/')
+                        {
+                            hits.push((
+                                line_number_at(&with_docs, scan),
+                                "field/variant `///` doc comment inside JsonSchema item".into(),
+                            ));
+                            while scan < body_end && bytes[scan] != b'\n' {
+                                scan += 1;
+                            }
+                        } else {
+                            scan += 1;
+                        }
+                    }
+                    i = body_end;
+                    continue;
+                }
+            }
+            i = cursor.max(group_start + 1);
+            continue;
+        }
+        i += with_docs[i..].chars().next().unwrap().len_utf8();
+    }
+    hits
+}
+
+fn production_rust_files(root: &Path, dirs: &[&str]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for dir in dirs {
+        let full = root.join(dir);
+        for file in sorted_files_with_extension(&full, "rs") {
+            let rel = file.strip_prefix(root).unwrap_or(&file);
+            let is_test_module = rel
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == "tests.rs" || n.ends_with("_tests.rs"))
+                || rel
+                    .components()
+                    .any(|c| c.as_os_str() == "tests");
+            if !is_test_module {
+                files.push(file);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+#[test]
+fn production_code_forbids_public_validators_and_cfg_test_pub_widenings() {
+    let root = repo_root();
+    let files = production_rust_files(
+        root,
+        &["contracts/src", "storage/src", "inference/src", "src"],
+    );
+    assert!(!files.is_empty(), "expected production Rust source files");
+
+    let mut violations = Vec::new();
+    for path in files {
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        for (line, hit) in find_forbidden_public_validators(&source) {
+            violations.push(format!(
+                "{}:{line}: forbidden public validator `{hit}` (I-2 requires consuming T<Unchecked> -> T<Checked>)",
+                rel.display()
+            ));
+        }
+        for (line, snippet) in find_cfg_test_pub_widenings(&source) {
+            violations.push(format!(
+                "{}:{line}: forbidden `#[cfg(test)] pub` visibility widening `{snippet}` (I-2)",
+                rel.display()
+            ));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "I-2 validation boundary violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn lower_crates_stay_business_neutral_and_runtime_forbids_sha2_and_new_mutexes() {
+    const FORBIDDEN_DOMAIN_TERMS: &[&str] = &[
+        "NEKOS_WRITER",
+        "Nekopara",
+        "nekopara",
+        "revision direction",
+        "DramaState",
+        "DramaConfig",
+        "RunningGag",
+        "ContinuityAudit",
+        "ExpressionTask",
+        "CharacterWish",
+    ];
+    const LEGACY_MEMORY_OWNER_LOCK: &str = "storage/src/session_owner.rs";
+
+    let root = repo_root();
+
+    // 1. Business neutrality in lower crates (I-1).
+    let mut violations = Vec::new();
+    for path in production_rust_files(root, &["contracts/src", "storage/src", "inference/src"]) {
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        let code_and_strings = strip_cfg_test_items(&sanitize_rust_source(&source, false, false));
+        for (idx, line) in code_and_strings.lines().enumerate() {
+            for &term in FORBIDDEN_DOMAIN_TERMS {
+                if line.contains(term) {
+                    violations.push(format!(
+                        "{}:{}: forbidden business domain term `{term}` in lower crate (I-1)",
+                        rel.display(),
+                        idx + 1
+                    ));
+                }
+            }
+        }
+    }
+
+    // 2. No `sha2` dependency in runtime crates (I-12 approval gate).
+    for manifest in [
+        "Cargo.toml",
+        "contracts/Cargo.toml",
+        "storage/Cargo.toml",
+        "storage-schema/Cargo.toml",
+        "inference/Cargo.toml",
+        "windows-isolation/Cargo.toml",
+    ] {
+        let path = root.join(manifest);
+        let content = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        let parsed: toml::Value = toml::from_str(&content)
+            .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()));
+        for section in ["dependencies", "build-dependencies"] {
+            if parsed
+                .get(section)
+                .and_then(toml::Value::as_table)
+                .is_some_and(|table| table.contains_key("sha2"))
+            {
+                violations.push(format!(
+                    "{manifest}: forbidden `sha2` in [{section}] without explicit user approval (I-12)"
+                ));
+            }
+        }
+    }
+
+    // 3. No unapproved new production Mutex/RwLock (development.md concurrency rule).
+    for path in production_rust_files(
+        root,
+        &["contracts/src", "storage/src", "inference/src", "src"],
+    ) {
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        if rel == Path::new(LEGACY_MEMORY_OWNER_LOCK) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        for (line, ident) in find_ident_occurrences(&source, &["Mutex", "RwLock"]) {
+            violations.push(format!(
+                "{}:{line}: unapproved production `{ident}` (new production mutex requires explicit user approval per development.md)",
+                rel.display()
+            ));
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Architecture / neutrality / concurrency hygiene violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn production_config_modules_forbid_default_and_serde_default() {
+    let root = repo_root();
+    let mut config_files = production_rust_files(root, &["src/config"]);
+    config_files.push(root.join("src/orchestrator/config.rs"));
+    config_files.push(root.join("src/components/planning/drama/config.rs"));
+    config_files.push(root.join("src/components/expression_tasks/config.rs"));
+    for dir in [
+        "src/components/options/config",
+        "src/components/planning/config",
+        "src/components/review/config",
+        "src/components/writing/config",
+    ] {
+        config_files.extend(production_rust_files(root, &[dir]));
+    }
+    config_files.sort();
+    config_files.dedup();
+
+    let mut violations = Vec::new();
+    for path in config_files {
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        for (line, hit) in find_config_default_violations(&source) {
+            violations.push(format!(
+                "{}:{line}: forbidden `{hit}` in config module (I-4)",
+                rel.display()
+            ));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "I-4 explicit configuration violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn json_schema_types_forbid_doc_comment_leaks() {
+    let root = repo_root();
+    let mut violations = Vec::new();
+    for path in production_rust_files(root, &["src", "inference/src"]) {
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        for (line, hit) in find_json_schema_doc_comment_leaks(&source) {
+            violations.push(format!(
+                "{}:{line}: {hit} (I-4 / development.md forbids `///` comments on JsonSchema types)",
+                rel.display()
+            ));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "I-4 JsonSchema doc-comment leak violations:\n{}",
+        violations.join("\n")
+    );
+}
+
 #[cfg(test)]
 mod helper_tests {
     use super::{
-        extract_markdown_links, is_bundled_release_path, is_canonical_candidate_id,
+        extract_markdown_links, find_cfg_test_pub_widenings, find_config_default_violations,
+        find_forbidden_public_validators, find_ident_occurrences,
+        find_json_schema_doc_comment_leaks, is_bundled_release_path, is_canonical_candidate_id,
         normalize_relative_markdown_target,
     };
     use std::path::Path;
@@ -881,5 +1613,81 @@ link](docs/README.md#top) and [anchor](#section) and [web](https://example.com).
                 "storage-migrate/README.md",
             ]
         );
+    }
+
+    #[test]
+    fn static_source_guards_catch_violations_and_ignore_comments_strings_and_cfg_test() {
+        let sample = r#"
+// pub fn validate_comment(&self) {}
+const TEXT: &str = "pub fn is_valid(&self) -> bool { true } Mutex";
+pub(crate) fn validate_internal(&self) {}
+pub fn validate_public(&self) {}
+pub async fn valid_indices() {}
+pub const fn is_valid(self) -> bool { true }
+
+#[cfg(test)]
+pub(crate) fn test_bypass() {}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    pub fn validate_test_only(&self) {}
+}
+"#;
+        let validators = find_forbidden_public_validators(sample);
+        assert_eq!(validators.len(), 3, "{validators:?}");
+        assert_eq!(validators[0].1, "pub fn validate_public");
+        assert_eq!(validators[1].1, "pub fn valid_indices");
+        assert_eq!(validators[2].1, "pub fn is_valid");
+
+        let widenings = find_cfg_test_pub_widenings(sample);
+        assert_eq!(widenings.len(), 1, "{widenings:?}");
+        assert!(widenings[0].1.starts_with("pub(crate) fn test_bypass"));
+
+        assert!(find_ident_occurrences(sample, &["Mutex", "RwLock"]).is_empty());
+
+        let with_prod_mutex = "struct S<'a> { m: std::sync::Mutex<&'a str>, c: '\\'' }";
+        assert_eq!(
+            find_ident_occurrences(with_prod_mutex, &["Mutex", "RwLock"]).len(),
+            1
+        );
+
+        let config_sample = "
+#[derive(Default)]
+pub(super) struct InternalCache { count: usize }
+
+#[derive(Default)]
+pub struct BadConfig { enabled: bool }
+
+#[derive(Deserialize)]
+struct BadRaw {
+    #[serde(default)]
+    retries: usize,
+}
+
+impl Default for BadRaw {
+    fn default() -> Self { Self { retries: 0 } }
+}
+";
+        let config_hits = find_config_default_violations(config_sample);
+        assert_eq!(config_hits.len(), 3, "{config_hits:?}");
+
+        let schema_sample = "
+// Allowed normal comment.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+struct CleanWire {
+    // Field note that does not leak.
+    value: String,
+}
+
+/// Outer leak.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct LeakyWire {
+    /// Field leak.
+    value: String,
+}
+";
+        let schema_hits = find_json_schema_doc_comment_leaks(schema_sample);
+        assert_eq!(schema_hits.len(), 2, "{schema_hits:?}");
     }
 }

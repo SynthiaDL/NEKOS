@@ -261,7 +261,7 @@ pub(crate) fn inherit_options(
 mod tests {
     use super::*;
     use crate::components::{
-        planning::persistence::planning_document, planning::state::PlanningState,
+        planning::persistence::planning_document, planning::state::CheckedPlanningState,
     };
     use nekos_contracts::{Usage, persistence::CommitBatch};
 
@@ -328,7 +328,7 @@ mod tests {
         turn_id: &str,
         turn_sequence: u64,
     ) -> Session {
-        let mut docs = vec![planning_document(&PlanningState::default()).unwrap()];
+        let mut docs = vec![planning_document(&CheckedPlanningState::initial()).unwrap()];
         docs.push(
             Document::encode(
                 "nekos.narrative",

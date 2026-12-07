@@ -73,8 +73,11 @@ async fn business_rows_are_imported_once_preserving_facts_and_invalidating_old_l
     let storage = Storage::open(&path).await.unwrap();
     let current = storage.get_session(session_id).await.unwrap();
     assert_eq!(
-        planning_state(&storage, &current.boundary()).await.unwrap(),
-        later
+        planning_state(&storage, &current.boundary())
+            .await
+            .unwrap()
+            .as_state(),
+        &later
     );
     assert_eq!(
         load_context(&storage, session_id).await.unwrap().transcript[0].narrative,
@@ -109,8 +112,11 @@ async fn business_rows_are_imported_once_preserving_facts_and_invalidating_old_l
         .await
         .unwrap();
     assert_eq!(
-        planning_state(&storage, &fork.boundary()).await.unwrap(),
-        PlanningState::default()
+        planning_state(&storage, &fork.boundary())
+            .await
+            .unwrap()
+            .as_state(),
+        &PlanningState::default()
     );
     drop(storage);
     nekos_storage_migrate::apply(&path).unwrap();
@@ -118,8 +124,9 @@ async fn business_rows_are_imported_once_preserving_facts_and_invalidating_old_l
     assert_eq!(
         planning_state(&reopened, &current.boundary())
             .await
-            .unwrap(),
-        later
+            .unwrap()
+            .as_state(),
+        &later
     );
     assert_eq!(
         db.query_row::<String, _, _>("SELECT state_json FROM world_snapshots", [], |r| r.get(0))
@@ -274,12 +281,14 @@ async fn explicit_v19_migration_preserves_gameplay_and_resets_only_legacy_pressu
     let storage = Storage::open(&path).await.unwrap();
     let session = storage.get_session("session").await.unwrap();
     let migrated = planning_state(&storage, &session.boundary()).await.unwrap();
-    assert_eq!(migrated, expected);
-    let mut current = migrated;
+    assert_eq!(migrated.as_state(), &expected);
+    let mut current = migrated.into_state();
     current.drama.as_mut().unwrap().pressure = 3.4;
     assert_eq!(
-        PlanningState::decode(&serde_json::to_string(&current).unwrap()).unwrap(),
-        current
+        PlanningState::decode(&serde_json::to_string(&current).unwrap())
+            .unwrap()
+            .as_state(),
+        &current
     );
     let mut corrupt = old;
     corrupt["drama"]["unknown_gameplay_field"] = json!(true);

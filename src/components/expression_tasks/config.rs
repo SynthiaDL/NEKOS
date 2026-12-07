@@ -8,32 +8,51 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Logical turn lookback horizon for expression frequency statistics (`"full"` or `1..=1000`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Horizon {
+enum HorizonKind {
     Full,
-    Recent { turns: usize },
+    Recent(usize),
 }
 
+/// Validated logical turn lookback horizon for expression frequency statistics (`"full"` or `1..=1000`).
+///
+/// ```compile_fail
+/// use nekos::components::expression_tasks::config::Horizon;
+/// let _ = Horizon::Recent { turns: 0 };
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Horizon(HorizonKind);
+
 impl Horizon {
-    pub fn is_valid(self) -> bool {
-        match self {
-            Self::Full => true,
-            Self::Recent { turns } => turns > 0 && turns <= 1000,
+    pub const fn full() -> Self {
+        Self(HorizonKind::Full)
+    }
+
+    pub fn recent(turns: usize) -> Result<Self> {
+        if turns == 0 || turns > 1000 {
+            return Err(invalid("expression horizon must be 1..=1000 or full"));
+        }
+        Ok(Self(HorizonKind::Recent(turns)))
+    }
+
+    pub const fn turns(self) -> Option<usize> {
+        match self.0 {
+            HorizonKind::Full => None,
+            HorizonKind::Recent(turns) => Some(turns),
         }
     }
 
     pub fn start_index(self, history_len: usize) -> usize {
-        match self {
-            Self::Full => 0,
-            Self::Recent { turns } => history_len.saturating_sub(turns),
+        match self.0 {
+            HorizonKind::Full => 0,
+            HorizonKind::Recent(turns) => history_len.saturating_sub(turns),
         }
     }
 
     pub fn select<T>(self, history: &[T]) -> &[T] {
-        match self {
-            Self::Full => history,
-            Self::Recent { turns } => crate::components::context::recent_slice(history, turns),
+        match self.0 {
+            HorizonKind::Full => history,
+            HorizonKind::Recent(turns) => crate::components::context::recent_slice(history, turns),
         }
     }
 }
@@ -43,9 +62,9 @@ impl Serialize for Horizon {
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        match *self {
-            Self::Full => serializer.serialize_str("full"),
-            Self::Recent { turns } => {
+        match self.0 {
+            HorizonKind::Full => serializer.serialize_str("full"),
+            HorizonKind::Recent(turns) => {
                 serializer.serialize_u64(u64::try_from(turns).expect("horizon fits in u64"))
             }
         }
@@ -70,7 +89,7 @@ impl<'de> Deserialize<'de> for Horizon {
                 value: &str,
             ) -> std::result::Result<Self::Value, E> {
                 if value == "full" {
-                    Ok(Horizon::Full)
+                    Ok(Horizon::full())
                 } else {
                     Err(E::custom(EXPECTED))
                 }
@@ -80,10 +99,10 @@ impl<'de> Deserialize<'de> for Horizon {
                 self,
                 value: u64,
             ) -> std::result::Result<Self::Value, E> {
-                match usize::try_from(value) {
-                    Ok(turns) if (1..=1000).contains(&turns) => Ok(Horizon::Recent { turns }),
-                    _ => Err(E::custom(EXPECTED)),
-                }
+                usize::try_from(value)
+                    .ok()
+                    .and_then(|turns| Horizon::recent(turns).ok())
+                    .ok_or_else(|| E::custom(EXPECTED))
             }
 
             fn visit_i64<E: serde::de::Error>(
@@ -126,8 +145,53 @@ pub enum WorldMode {
     Review,
 }
 /// Marker for an expression task configuration whose fields and ruleset have been checked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TaskChecked;
+///
+/// ```compile_fail
+/// use nekos::components::expression_tasks::config::TaskChecked;
+/// let _ = TaskChecked { _private: () };
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskChecked {
+    namespace_task_fingerprint: String,
+}
+
+fn compute_namespace_task_fingerprint(data: &TaskConfigData) -> String {
+    #[derive(Serialize)]
+    struct RuleFingerprint<'a> {
+        id: &'a str,
+        enabled: bool,
+        actors: &'a [String],
+        definition: &'a str,
+    }
+    #[derive(Serialize)]
+    struct TaskFingerprint<'a> {
+        task: &'a str,
+        instructions: &'a str,
+        context: &'a ContextConfig,
+        speakers: &'a [String],
+        aliases: &'a BTreeMap<String, String>,
+        rules: Vec<RuleFingerprint<'a>>,
+    }
+    let rules = data
+        .ruleset
+        .rules
+        .iter()
+        .map(|r| RuleFingerprint {
+            id: &r.id,
+            enabled: r.enabled,
+            actors: &r.actors,
+            definition: &r.definition,
+        })
+        .collect();
+    nekos_inference::types::configuration_fingerprint(&TaskFingerprint {
+        task: &data.id,
+        instructions: &data.instructions,
+        context: &data.context,
+        speakers: &data.ruleset.speakers,
+        aliases: &data.ruleset.aliases,
+        rules,
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct TaskConfigData {
@@ -152,7 +216,7 @@ pub struct TaskConfigData {
 #[derive(Debug, Clone)]
 pub struct TaskConfig<State = nekos_contracts::state::Unchecked> {
     data: TaskConfigData,
-    _state: State,
+    state: State,
 }
 
 pub type CheckedExpressionTaskConfig = TaskConfig<TaskChecked>;
@@ -161,7 +225,7 @@ impl TaskConfig {
     pub fn new(data: TaskConfigData) -> Self {
         Self {
             data,
-            _state: nekos_contracts::state::Unchecked,
+            state: nekos_contracts::state::Unchecked,
         }
     }
     pub fn check(self) -> Result<TaskConfig<TaskChecked>> {
@@ -172,10 +236,7 @@ impl TaskConfig {
                 .validate()
                 .map_err(|e| e.at_field(format!("expression_tasks.{}", self.data.id)))?;
         }
-        Ok(TaskConfig {
-            data: self.data,
-            _state: TaskChecked,
-        })
+        Ok(self.into_checked())
     }
     fn check_fields(&self) -> Result<()> {
         if self.data.id.trim().is_empty()
@@ -189,9 +250,6 @@ impl TaskConfig {
                 "expression task requires ID, writer model, instructions, preservation note and context window <=1000",
             ));
         }
-        if !self.data.history.is_valid() {
-            return Err(invalid("expression task requires a valid history policy"));
-        }
         self.data
             .history
             .check_against_logical_window(
@@ -203,10 +261,16 @@ impl TaskConfig {
     }
     fn check_with_validated_ruleset(self) -> Result<TaskConfig<TaskChecked>> {
         self.check_fields()?;
-        Ok(TaskConfig {
+        Ok(self.into_checked())
+    }
+    fn into_checked(self) -> TaskConfig<TaskChecked> {
+        let namespace_task_fingerprint = compute_namespace_task_fingerprint(&self.data);
+        TaskConfig {
             data: self.data,
-            _state: TaskChecked,
-        })
+            state: TaskChecked {
+                namespace_task_fingerprint,
+            },
+        }
     }
 }
 
@@ -227,8 +291,12 @@ impl TaskConfig<TaskChecked> {
     pub fn into_unchecked(self) -> TaskConfig {
         TaskConfig {
             data: self.data,
-            _state: nekos_contracts::state::Unchecked,
+            state: nekos_contracts::state::Unchecked,
         }
+    }
+
+    pub(super) fn namespace_task_fingerprint(&self) -> &str {
+        &self.state.namespace_task_fingerprint
     }
 }
 
@@ -354,7 +422,6 @@ impl TryFrom<RawRule> for Rule {
                         allowed_hits,
                         probability_step,
                     )?;
-                    check_horizon(horizon)?;
                     groups.extend(raw.actors.iter().map(|actor| Group {
                         id: GroupId::Personal(actor.clone()),
                         actors: vec![actor.clone()],
@@ -442,18 +509,11 @@ impl RuleSet {
                         g.allowed_hits,
                         g.probability_step,
                     )?;
-                    check_horizon(g.horizon)?;
                 }
             }
         }
         Ok(())
     }
-}
-fn check_horizon(horizon: Horizon) -> Result<()> {
-    if !horizon.is_valid() {
-        return Err(invalid("expression horizon must be 1..=1000 or full"));
-    }
-    Ok(())
 }
 fn check_window(
     speaking_turn_window: usize,

@@ -46,28 +46,30 @@ async fn main() -> nekos::Result<()> {
         })?
         .parse::<AuditId>()
         .map_err(|error| nekos::Error::new(error).context("PROBE_AUDIT"))?;
-    let audit = prompts
-        .audits
-        .iter()
-        .find(|a| a.id == audit_id)
-        .ok_or_else(|| {
-            ConfigError::InvalidConfiguration(format!(
-                "PROBE_AUDIT selects unknown audit id {audit_id}"
-            ))
-        })?;
+    if prompts.audit(&audit_id).is_none() {
+        return Err(ConfigError::InvalidConfiguration(format!(
+            "PROBE_AUDIT selects unknown audit id {audit_id}"
+        ))
+        .into());
+    }
     let client = if export_only {
         None
     } else {
         let store = nekos_storage::Storage::open(dir.join("probe.sqlite3")).await?;
         Some(
             runtime
-                .prepare_selected_client(nekos::config::StartupClient::Audit(audit_id))?
+                .prepare_selected_client(nekos::config::StartupClient::Audit(audit_id.clone()))?
                 .build_structured(&store)?,
         )
     };
     // Variant B: PROBE_APPEND names a file appended to the production instructions.
     let variant = std::env::var("PROBE_VARIANT").expect("PROBE_VARIANT must label the experiment");
-    let mut variant_audit = audit.clone();
+    let mut raw_review = prompts.clone().into_unchecked();
+    let variant_audit = raw_review
+        .audits
+        .iter_mut()
+        .find(|a| a.id == audit_id)
+        .expect("selected audit exists");
     if let Ok(path) = std::env::var("PROBE_INSTRUCTIONS") {
         variant_audit.instructions = std::fs::read_to_string(path)?;
     }
@@ -82,6 +84,10 @@ async fn main() -> nekos::Result<()> {
             .instructions
             .push_str(&std::fs::read_to_string(path)?);
     }
+    let checked_review = raw_review.check()?;
+    let variant_audit = checked_review
+        .audit(&audit_id)
+        .expect("checked review preserves selected audit");
     let mut sessions = nekos_tools::ReplaySessions::default();
     let mut pending = FuturesUnordered::new();
     for name in &names {
@@ -108,7 +114,7 @@ async fn main() -> nekos::Result<()> {
             }
             let attempt = format!("stable-{variant}-{name}-{run}");
             let request = nekos::components::review::requests::audit_request(
-                &variant_audit,
+                variant_audit,
                 nekos::components::review::requests::AuditInput {
                     context: &context,
                     user_input: &current_input,

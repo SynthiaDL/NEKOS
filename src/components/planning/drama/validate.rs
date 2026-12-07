@@ -23,12 +23,10 @@ impl DramaState {
         committed: &[(usize, &str)],
         player: &str,
     ) -> Result<()> {
-        let pending: Vec<_> = committed
-            .iter()
-            .filter(|(n, _)| *n > self.appearances_through_turn)
-            .collect();
+        let start = committed.partition_point(|(n, _)| *n <= self.appearances_through_turn);
+        let pending = &committed[start..];
         if batches.len() != pending.len()
-            || batches.iter().zip(&pending).any(|(b, (n, _))| b.turn != *n)
+            || batches.iter().zip(pending).any(|(b, (n, _))| b.turn != *n)
         {
             return Err(invalid(
                 "appearance batches must cover each unobserved committed turn in order",

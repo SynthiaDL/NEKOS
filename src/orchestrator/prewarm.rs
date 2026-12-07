@@ -17,57 +17,120 @@ pub(super) type ReviewGroups =
 use tokio::sync::oneshot;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-type PrefixGroupDedupKey = (
-    &'static str,
-    String,
-    String,
-    String,
-    (bool, u64, usize),
-    Option<String>,
-    String,
-    String,
-    String,
-);
+#[derive(Debug, PartialEq, Eq)]
+enum DedupScope {
+    Shared(String),
+    PrivateLane(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PrefixGroupDedupKey {
+    backend: &'static str,
+    model: String,
+    identity: String,
+    scope: DedupScope,
+    compaction: nekos_inference::CompactionPolicy,
+    fixed: Vec<nekos_inference::types::ModelContent>,
+    instructions: String,
+    schema: serde_json::Value,
+}
 
 fn prefix_group_dedup_key(
     rt: &nekos_inference::Runtime,
     request: &nekos_inference::types::StructuredRequest,
     context: &nekos_inference::LogicalContext,
 ) -> Option<PrefixGroupDedupKey> {
-    use nekos_inference::{CacheStrategy, CompactionPolicy, PrefixScope};
+    use nekos_inference::{CacheStrategy, PrefixScope};
     match rt.backend().cache_strategy() {
         CacheStrategy::ExplicitCrossSession(_) => {}
         CacheStrategy::SingleSessionOnly(_) => return None,
     }
     let scope = match &context.prefix_scope {
-        PrefixScope::Shared(name) => format!("shared:{name}"),
-        PrefixScope::Private => format!(
-            "lane:{}",
+        PrefixScope::Shared(name) => DedupScope::Shared(name.clone()),
+        PrefixScope::Private => DedupScope::PrivateLane(
             context
                 .authority
                 .as_ref()
                 .map_or(request.name.as_str(), |a| a.lane.as_str())
+                .to_owned(),
         ),
     };
-    let compaction = match context.compaction {
-        CompactionPolicy::Full => (false, 0, 0),
-        CompactionPolicy::Compact {
-            limit_tokens,
-            retain_turns,
-        } => (true, limit_tokens, retain_turns),
-    };
-    let fixed_digest = nekos_inference::types::configuration_fingerprint(&context.fixed);
-    Some((
-        rt.backend().name(),
-        rt.backend().model().to_owned(),
-        rt.identity(),
+    Some(PrefixGroupDedupKey {
+        backend: rt.backend().name(),
+        model: rt.backend().model().to_owned(),
+        identity: rt.identity(),
         scope,
-        compaction,
-        context.required_from_entry_id.clone(),
-        fixed_digest,
-        request.instructions.clone(),
-        request.schema.to_string(),
-    ))
+        compaction: context.compaction,
+        fixed: context.fixed.clone(),
+        instructions: request.instructions.clone(),
+        schema: request.schema.clone(),
+    })
+}
+
+fn merge_earliest_required_entry(
+    current: &mut Option<String>,
+    candidate: Option<&str>,
+    history: &[nekos_inference::HistoryEntry],
+) {
+    let Some(candidate) = candidate else {
+        return;
+    };
+    let Some(existing) = current.as_deref() else {
+        *current = Some(candidate.to_owned());
+        return;
+    };
+    if existing == candidate {
+        return;
+    }
+    let existing_pos = history.iter().rposition(|entry| entry.id == existing);
+    let candidate_pos = history.iter().rposition(|entry| entry.id == candidate);
+    if match (existing_pos, candidate_pos) {
+        (Some(e), Some(c)) => c < e,
+        (None, Some(_)) => true,
+        _ => false,
+    } {
+        *current = Some(candidate.to_owned());
+    }
+}
+
+enum PendingGroupMember {
+    Review(ReviewBaseClientRef),
+    Background,
+}
+
+struct PendingPrefixGroup<'a> {
+    key: PrefixGroupDedupKey,
+    rt: &'a nekos_inference::Runtime,
+    request: nekos_inference::types::StructuredRequest,
+    context: nekos_inference::LogicalContext,
+    members: Vec<PendingGroupMember>,
+}
+
+fn register_pending_prefix_group<'a>(
+    pending: &mut Vec<PendingPrefixGroup<'a>>,
+    key: PrefixGroupDedupKey,
+    rt: &'a nekos_inference::Runtime,
+    request: nekos_inference::types::StructuredRequest,
+    context: nekos_inference::LogicalContext,
+    member: PendingGroupMember,
+) {
+    if let Some(existing) = pending.iter_mut().find(|group| group.key == key) {
+        merge_earliest_required_entry(
+            &mut existing.context.required_from_entry_id,
+            context.required_from_entry_id.as_deref(),
+            &existing.context.history,
+        );
+        existing.request.logical_context = Some(existing.context.clone());
+        existing.members.push(member);
+    } else {
+        pending.push(PendingPrefixGroup {
+            key,
+            rt,
+            request,
+            context,
+            members: vec![member],
+        });
+    }
 }
 
 /// Generation completion can be observed independently of foreground settlement.
@@ -179,14 +242,25 @@ impl ForegroundSession {
         if entry.poll_state() == WishPoll::Ready {
             let session = storage.get_session(target.session_id()).await?;
             let root = storage.root_session_id(&session.id).await?;
-            let history = storage
-                .history_from_head(session.last_turn_id, None)
-                .await?;
-            if entry.origin.matches(
-                &session.player_character,
-                &root,
-                history.iter().map(|t| t.id.as_str()),
-            ) {
+            let compatible = if entry.origin.root_session_id != root
+                || entry.origin.player_character != session.player_character
+            {
+                false
+            } else if entry.origin.origin_head.is_none()
+                || entry.origin.origin_head == session.last_turn_id
+            {
+                true
+            } else {
+                let history = storage
+                    .history_from_head(session.last_turn_id, None)
+                    .await?;
+                entry.origin.matches(
+                    &session.player_character,
+                    &root,
+                    history.iter().map(|t| t.id.as_str()),
+                )
+            };
+            if compatible {
                 let mut entry = self.wishes.take().expect("ready wish");
                 if let Some(lifecycle) = entry.lifecycle.take() {
                     lifecycle.settle(PrewarmConclusion::Transferred).await;
@@ -275,14 +349,14 @@ impl WishOrigin {
         &self,
         player: &str,
         root: &str,
-        mut ancestors: impl Iterator<Item = &'a str>,
+        ancestors: impl DoubleEndedIterator<Item = &'a str>,
     ) -> bool {
         self.root_session_id == root
             && self.player_character == player
             && self
                 .origin_head
                 .as_deref()
-                .is_none_or(|head| ancestors.any(|id| id == head))
+                .is_none_or(|head| ancestors.rev().any(|id| id == head))
     }
 }
 
@@ -526,7 +600,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             return Ok(());
         }
         session.drain_groups().await;
-        let mut bases = std::collections::BTreeMap::new();
+        let mut pending: Vec<PendingPrefixGroup<'_>> = Vec::new();
         for mut target in
             review_base_prewarm_targets(&self.review, context, &uuid::Uuid::now_v7().to_string())?
         {
@@ -554,18 +628,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 continue;
             };
             target.request.options = client.effective_options(target.request.options);
-            let group = match bases.entry(key) {
-                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(rt.prefix_group(
-                        target.request,
-                        target.context,
-                        &session.lanes,
-                        &session.group_tasks,
-                    )?)
-                }
-            };
-            session.groups.insert(target.client, group.clone());
+            register_pending_prefix_group(
+                &mut pending,
+                key,
+                rt,
+                target.request,
+                target.context,
+                PendingGroupMember::Review(target.client),
+            );
         }
         if let Some(planner) = &self.planner
             && let Some((mut request, logical)) = planner
@@ -575,13 +645,32 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             && let Some(key) = prefix_group_dedup_key(rt, &request, &logical)
         {
             request.options = client.effective_options(request.options);
-            let group = match bases.entry(key) {
-                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
-                    rt.prefix_group(request, logical, &session.lanes, &session.group_tasks)?,
-                ),
-            };
-            session.background_group = Some(group.clone());
+            register_pending_prefix_group(
+                &mut pending,
+                key,
+                rt,
+                request,
+                logical,
+                PendingGroupMember::Background,
+            );
+        }
+        for group in pending {
+            let prefix_group = group.rt.prefix_group(
+                group.request,
+                group.context,
+                &session.lanes,
+                &session.group_tasks,
+            )?;
+            for member in group.members {
+                match member {
+                    PendingGroupMember::Review(client) => {
+                        session.groups.insert(client, prefix_group.clone());
+                    }
+                    PendingGroupMember::Background => {
+                        session.background_group = Some(prefix_group.clone());
+                    }
+                }
+            }
         }
         session.group_boundary = Some(boundary);
         Ok(())
@@ -1043,12 +1132,10 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                             }
                             let ready = plan.accept(raw.output.value)?;
                             trace
-                                .record_stage(
-                                    "drama_wish_seed",
-                                    "local",
+                                .record_local_stage(
+                                    super::trace::LocalDiagnosticStage::DramaWishSeed,
                                     "wish-seed-v1",
                                     serde_json::to_string(&ready.seed_trace)?,
-                                    nekos_inference::types::ModelMetrics::default(),
                                 )
                                 .await?;
                             Ok(ready)
@@ -1273,5 +1360,166 @@ mod tests {
         assert!(
             matches!(adopted.await, Err(error) if matches!(error.downcast_ref::<nekos_inference::Error>(), Some(nekos_inference::Error::RequestTimeout(_))))
         );
+    }
+
+    #[test]
+    fn merge_earliest_required_entry_keeps_earliest_pin_across_members() {
+        let history = vec![
+            nekos_inference::HistoryEntry::user_text("t1", "first"),
+            nekos_inference::HistoryEntry::user_text("t2", "second"),
+            nekos_inference::HistoryEntry::user_text("t3", "third"),
+            nekos_inference::HistoryEntry::user_text("t4", "fourth"),
+        ];
+        let mut required = None;
+        merge_earliest_required_entry(&mut required, Some("t3"), &history);
+        assert_eq!(required.as_deref(), Some("t3"));
+        merge_earliest_required_entry(&mut required, None, &history);
+        assert_eq!(required.as_deref(), Some("t3"));
+        merge_earliest_required_entry(&mut required, Some("t4"), &history);
+        assert_eq!(required.as_deref(), Some("t3"));
+        merge_earliest_required_entry(&mut required, Some("t2"), &history);
+        assert_eq!(required.as_deref(), Some("t2"));
+        merge_earliest_required_entry(&mut required, Some("missing"), &history);
+        assert_eq!(required.as_deref(), Some("t2"));
+        let mut missing_first = Some("missing".to_owned());
+        merge_earliest_required_entry(&mut missing_first, Some("t4"), &history);
+        assert_eq!(missing_first.as_deref(), Some("t4"));
+    }
+
+    #[tokio::test]
+    async fn prefix_group_dedup_key_ignores_required_from_and_compares_fixed_directly() {
+        use nekos_inference::{
+            Authority, Backend, BackendFuture, BackendResponse, BaseSyncInput, CacheStrategy,
+            CompactionPolicy, ContextLimitPolicy, HistoryEntry, IncrementalForkTransport,
+            LogicalContext, PrefixScope, Runtime, SessionEvents, SessionPolicy,
+            types::{
+                CallOptions, Invocation, ModelContent, ModelOutput, OptionsChecked,
+                StructuredRequest,
+            },
+        };
+        use serde_json::{Value, json};
+
+        struct DummyForkBackend;
+        impl IncrementalForkTransport for DummyForkBackend {
+            fn sync_base_thread<'a>(
+                &'a self,
+                _: &'a Invocation<OptionsChecked>,
+                _: Option<&'a str>,
+                _: &'a BaseSyncInput,
+                _: &'a mut dyn SessionEvents,
+            ) -> BackendFuture<'a, ModelOutput<Value, String>> {
+                unreachable!()
+            }
+            fn create_ephemeral_fork<'a>(
+                &'a self,
+                _: &'a Invocation<OptionsChecked>,
+                _: &'a str,
+            ) -> BackendFuture<'a, String> {
+                unreachable!()
+            }
+            fn generate_ephemeral_fork<'a>(
+                &'a self,
+                _: &'a Invocation<OptionsChecked>,
+                _: &'a str,
+                _: &'a str,
+            ) -> BackendFuture<'a, BackendResponse> {
+                unreachable!()
+            }
+            fn generate_linear<'a>(
+                &'a self,
+                _: &'a Invocation<OptionsChecked>,
+                _: &'a LogicalContext,
+                _: Option<&'a str>,
+                _: &'a [HistoryEntry],
+                _: &'a mut dyn SessionEvents,
+            ) -> BackendFuture<'a, BackendResponse> {
+                unreachable!()
+            }
+        }
+        impl Backend for DummyForkBackend {
+            fn cache_strategy(&self) -> CacheStrategy<'_> {
+                CacheStrategy::ExplicitCrossSession(self)
+            }
+            fn name(&self) -> &'static str {
+                "dummy-fork"
+            }
+            fn model(&self) -> &'static str {
+                "dummy-model"
+            }
+            fn identity(&self) -> String {
+                "dummy-identity".into()
+            }
+            fn policy(&self) -> SessionPolicy {
+                SessionPolicy::new(ContextLimitPolicy::new(128_000, 0.8, 0.9).unwrap())
+            }
+        }
+
+        let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
+        let rt = Runtime::new(Arc::new(DummyForkBackend), storage);
+        let request = StructuredRequest {
+            logical_context: None,
+            name: "audit".into(),
+            instructions: "shared instructions".into(),
+            input: "".into(),
+            schema: json!({"type": "object", "properties": {"ok": {"type": "boolean"}}}),
+            options: CallOptions::default(),
+        };
+        let authority = Authority {
+            session_id: "s1".into(),
+            lane: "audit:a".into(),
+            context_revision: 0,
+            parent_turn_id: None,
+            attempt_id: None,
+            request_id: "r1".into(),
+            committed_turn_ids: vec!["t1".into(), "t2".into()],
+        };
+        let mut ctx_a = LogicalContext::snapshot("".into(), Some(authority));
+        ctx_a.prefix_scope = PrefixScope::Shared("review_full".into());
+        ctx_a.compaction = CompactionPolicy::compact(40_000, 4).unwrap();
+        ctx_a.fixed = vec![ModelContent::user_text("scene-a")];
+        ctx_a.history = vec![
+            HistoryEntry::user_text("t1", "first"),
+            HistoryEntry::user_text("t2", "second"),
+        ];
+        ctx_a.required_from_entry_id = Some("t1".into());
+
+        let mut ctx_b = ctx_a.clone();
+        ctx_b.required_from_entry_id = Some("t2".into());
+
+        let key_a = prefix_group_dedup_key(&rt, &request, &ctx_a).unwrap();
+        let key_b = prefix_group_dedup_key(&rt, &request, &ctx_b).unwrap();
+        assert_eq!(
+            key_a, key_b,
+            "different required_from_entry_id must deduplicate to the same fork base key"
+        );
+
+        let mut ctx_c = ctx_a.clone();
+        ctx_c.fixed = vec![ModelContent::user_text("scene-b")];
+        let key_c = prefix_group_dedup_key(&rt, &request, &ctx_c).unwrap();
+        assert_ne!(
+            key_a, key_c,
+            "distinct fixed context must not share a prefix group"
+        );
+    }
+
+    #[test]
+    fn wish_origin_matches_checks_ancestors_from_tail() {
+        let origin = WishOrigin {
+            root_session_id: "root-1".into(),
+            origin_head: Some("t3".into()),
+            player_character: "嘉祥".into(),
+        };
+        let chain = ["t1", "t2", "t3", "t4"];
+        assert!(origin.matches("嘉祥", "root-1", chain.iter().copied()));
+        assert!(!origin.matches("时雨", "root-1", chain.iter().copied()));
+        assert!(!origin.matches("嘉祥", "root-2", chain.iter().copied()));
+        assert!(!origin.matches("嘉祥", "root-1", ["t1", "t2"].iter().copied()));
+
+        let initial_origin = WishOrigin {
+            root_session_id: "root-1".into(),
+            origin_head: None,
+            player_character: "嘉祥".into(),
+        };
+        assert!(initial_origin.matches("嘉祥", "root-1", std::iter::empty()));
     }
 }

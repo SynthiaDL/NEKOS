@@ -46,7 +46,9 @@ fn wish_session<'a>(
     };
     state.background.foreground = foreground;
     WorldPlanningSession::new(
-        state,
+        nekos::components::planning::state::StoredPlanningState::new(state)
+            .check()
+            .unwrap(),
         settings,
         crate::planning_test_support::story_context(crate::planning_test_support::StoryFixture {
             session_id: "wish-session",
@@ -285,11 +287,13 @@ fn wish_gate_and_generation_wire_contracts_enforce_invariants() {
     }
 
     let ok_55: String = "字".repeat(55);
-    let parsed: WishGenerationOutput = serde_json::from_value(json!({
+    let parsed = serde_json::from_value::<WishGenerationOutput>(json!({
         "wish": format!("  {ok_55}  ")
     }))
+    .unwrap()
+    .check()
     .unwrap();
-    assert_eq!(parsed.wish, ok_55);
+    assert_eq!(parsed.wish(), ok_55);
 
     let too_long: String = "字".repeat(56);
     for bad in [
@@ -299,8 +303,11 @@ fn wish_gate_and_generation_wire_contracts_enforce_invariants() {
         json!({"wish": "ok", "why_now": "legacy"}),
         json!({"wish": "ok", "extra": true}),
     ] {
+        let checked = serde_json::from_value::<WishGenerationOutput>(bad.clone())
+            .map_err(nekos::Error::from)
+            .and_then(|raw| raw.check().map_err(nekos::Error::from));
         assert!(
-            serde_json::from_value::<WishGenerationOutput>(bad.clone()).is_err(),
+            checked.is_err(),
             "expected WishGenerationOutput error for {bad}"
         );
     }
@@ -570,21 +577,17 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
         }))
         .unwrap();
     for bad_verdict in [
-        WishGateVerdict {
-            evaluations: vec![WishEvaluation {
-                id: "w-realized".into(),
-                verdict: WishEvaluationVerdict::ActNow,
-            }],
-        },
-        WishGateVerdict {
-            evaluations: vec![WishEvaluation {
-                id: "unknown-id".into(),
-                verdict: WishEvaluationVerdict::Expired,
-            }],
-        },
-        WishGateVerdict {
-            evaluations: vec![],
-        },
+        WishGateVerdict::new(vec![WishEvaluation {
+            id: "w-realized".into(),
+            verdict: WishEvaluationVerdict::ActNow,
+        }])
+        .unwrap(),
+        WishGateVerdict::new(vec![WishEvaluation {
+            id: "unknown-id".into(),
+            verdict: WishEvaluationVerdict::Expired,
+        }])
+        .unwrap(),
+        WishGateVerdict::new(vec![]).unwrap(),
     ] {
         assert!(
             session
@@ -634,12 +637,13 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
         (
             None,
             None,
-            Some(WishGateVerdict {
-                evaluations: vec![WishEvaluation {
+            Some(
+                WishGateVerdict::new(vec![WishEvaluation {
                     id: "w-act-missing-partner".into(),
                     verdict: WishEvaluationVerdict::ActNow,
-                }],
-            }),
+                }])
+                .unwrap(),
+            ),
         ),
         |_| (),
     )
@@ -674,8 +678,8 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
         (
             None,
             None,
-            Some(WishGateVerdict {
-                evaluations: vec![
+            Some(
+                WishGateVerdict::new(vec![
                     WishEvaluation {
                         id: "w-mention".into(),
                         verdict: WishEvaluationVerdict::MentionAhead,
@@ -684,8 +688,9 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
                         id: "w-expired".into(),
                         verdict: WishEvaluationVerdict::Expired,
                     },
-                ],
-            }),
+                ])
+                .unwrap(),
+            ),
         ),
         |_| (),
     )
@@ -728,12 +733,13 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
         (
             None,
             None,
-            Some(WishGateVerdict {
-                evaluations: vec![WishEvaluation {
+            Some(
+                WishGateVerdict::new(vec![WishEvaluation {
                     id: "w-player".into(),
                     verdict: WishEvaluationVerdict::ActNow,
-                }],
-            }),
+                }])
+                .unwrap(),
+            ),
         ),
         |_| (),
     )
@@ -773,12 +779,13 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         block_new_reason: None,
         eligibility: chars.iter().map(|a| eligible(a, true)).collect(),
     };
-    let wish_gate = Some(WishGateVerdict {
-        evaluations: vec![WishEvaluation {
+    let wish_gate = Some(
+        WishGateVerdict::new(vec![WishEvaluation {
             id: "w-prio".into(),
             verdict: WishEvaluationVerdict::ActNow,
-        }],
-    });
+        }])
+        .unwrap(),
+    );
     let boundary = crate::planning_test_support::Boundary {
         config: &checked,
         player: "嘉祥",
@@ -1123,8 +1130,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
 
     // 2. CurrentProposal rejection returns wish to Dormant; FuturePlan rejection marks Expired.
     let mut current_rej_state = drama.clone();
-    proposals::apply(
-        &mut current_rej_state,
+    current_rej_state.reject_proposals(
         &[RejectionRecord {
             turn: 3,
             sources: vec!["audit".into()],
@@ -1146,8 +1152,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
     assert!(current_rej_state.creative.wishes[0].surfaced_turn.is_none());
 
     let mut future_rej_state = drama.clone();
-    proposals::apply(
-        &mut future_rej_state,
+    future_rej_state.reject_proposals(
         &[RejectionRecord {
             turn: 3,
             sources: vec!["audit".into()],

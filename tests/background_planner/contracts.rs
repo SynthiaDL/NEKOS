@@ -324,15 +324,13 @@ fn background_only_configuration_never_loads_drama_resources() {
     source["drama_designer"]["event_designer"]["comedy"]["instructions_files"] =
         toml::Value::Array(vec!["missing-opening.md".into()]);
     let file = PlanningConfigFile::parse(&toml::to_string(&source).unwrap()).unwrap();
-    let (planning, drama) = file.resolve(Path::new(".")).unwrap();
-    let planning = planning.unwrap();
-    assert!(drama.is_none());
+    let checked_planning = file.resolve(Path::new(".")).unwrap().unwrap();
+    assert!(checked_planning.drama().is_none());
     let fixture = planner();
-    let checked_planning =
-        nekos::components::planning::config::CheckedPlanningConfig::new(planning.clone(), drama)
-            .unwrap();
     let session = WorldPlanningSession::new(
-        fixture.state().clone(),
+        nekos::components::planning::state::StoredPlanningState::new(fixture.state().clone())
+            .check()
+            .unwrap(),
         &checked_planning,
         fixture.context().clone(),
         "continue".into(),
@@ -358,9 +356,9 @@ fn enabled_drama_requires_planner_before_reading_its_resources() {
 
 #[test]
 fn checked_planning_prompts_render_the_session_player_character() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::config::CheckedPlanningConfig;
     use nekos::components::planning::{PlanningTask, WorldPlanningSession};
+    let runtime_fixture = crate::common::RuntimeFixture::new();
 
     let mut config =
         crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
@@ -372,7 +370,9 @@ fn checked_planning_prompts_render_the_session_player_character() {
     let settings = CheckedPlanningConfig::new(planning, None).unwrap();
     let fixture = planner();
     let session = WorldPlanningSession::new(
-        fixture.state().clone(),
+        nekos::components::planning::state::StoredPlanningState::new(fixture.state().clone())
+            .check()
+            .unwrap(),
         &settings,
         fixture.context().clone(),
         "continue".into(),
@@ -431,22 +431,21 @@ fn background_task_binds_configured_history_policy_and_prefix_scope() {
         logical.prefix_scope,
         PrefixScope::Shared("background_full".into())
     );
-    assert_eq!(logical.compaction, CompactionPolicy::Full);
+    assert_eq!(logical.compaction, CompactionPolicy::full());
     assert_eq!(logical.history.len(), 3);
 
     // 2. Compact policy + prefix_scope = Private
     let mut planning = config.planner.clone().unwrap();
     planning.background = BackgroundContextConfig {
-        history: HistoryPolicy::Compact {
-            compaction_limit: 20_000,
-            retain_turns: 1,
-        },
+        history: HistoryPolicy::compact(20_000, 1).unwrap(),
         prefix_scope: PrefixScope::Private,
         contract: planning.background.contract.clone(),
     };
     let checked = CheckedPlanningConfig::new(planning, config.drama_designer.clone()).unwrap();
     let session = WorldPlanningSession::new(
-        planner.state().clone(),
+        nekos::components::planning::state::StoredPlanningState::new(planner.state().clone())
+            .check()
+            .unwrap(),
         &checked,
         planner.context().clone(),
         "continue".into(),
@@ -466,10 +465,7 @@ fn background_task_binds_configured_history_policy_and_prefix_scope() {
     assert_eq!(recent_logical.prefix_scope, PrefixScope::Private);
     assert_eq!(
         recent_logical.compaction,
-        CompactionPolicy::Compact {
-            limit_tokens: 20_000,
-            retain_turns: 1
-        }
+        CompactionPolicy::compact(20_000, 1).unwrap()
     );
     assert_eq!(recent_logical.history.len(), 3);
     recent.committed_turns = vec![99];
@@ -510,7 +506,9 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
     let mut context = super::support::context_with_turns(1);
     context.scene_context = "La Soleil 客厅午后".into();
     let session = WorldPlanningSession::new(
-        state,
+        nekos::components::planning::state::StoredPlanningState::new(state)
+            .check()
+            .unwrap(),
         &checked,
         context,
         "继续聊天".into(),

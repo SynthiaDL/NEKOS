@@ -127,7 +127,7 @@ fn label(key: &str) -> &str {
         "present" => "在场",
         "active_facets" => "正在表现的侧面",
         "diversity_weights" => "多样性权重",
-        "self_leave" => "自主转向与离场",
+        "draw_departure_permissions" => "自主转向与离场",
         "turn_away" => "可转向",
         "leave_scene" => "可离场",
         "kept_in_scene" => "留在场景的人物",
@@ -218,6 +218,9 @@ fn label(key: &str) -> &str {
         "partner_roll" => "搭档骰点",
         "allow_solo" => "允许独自",
         "source_turn" => "来源轮次",
+        "enabled" => "启用",
+        "id" => "ID",
+        "wish_id" => "愿望 ID",
         _ => key,
     }
 }
@@ -302,6 +305,7 @@ fn translated(value: &str) -> &str {
 fn scalar<'a>(value: &'a Value, key: &str) -> std::borrow::Cow<'a, str> {
     match value {
         Value::Null if key == "targets" => "独自表现".into(),
+        Value::Null if matches!(key, "partners" | "preferred_partner") => "独自".into(),
         Value::Null => "未记录".into(),
         Value::String(s)
             if matches!(
@@ -319,6 +323,8 @@ fn scalar<'a>(value: &'a Value, key: &str) -> std::borrow::Cow<'a, str> {
                     | "weight_sources"
                     | "mode"
                     | "surface_mode"
+                    | "tone_category"
+                    | "verdict"
             ) =>
         {
             translated(s).into()
@@ -814,22 +820,8 @@ fn write_wish_summary(out: &mut String, s: &DramaState) {
     }
 }
 
-fn draw(s: &DramaState, turn: usize, full: bool) -> String {
-    let Some(trace) = &s.last_trace else {
-        return "最近一次抽选：暂无抽选记录\n".into();
-    };
-    let mut out = match trace.get("turn").and_then(Value::as_u64) {
-        Some(n) => format!(
-            "Drama draw · 第 {n} 轮 · 已提交{}\n",
-            if n < turn as u64 {
-                format!("（当前已提交第 {turn} 轮）")
-            } else {
-                String::new()
-            }
-        ),
-        None => "Drama draw · 轮次未记录 · 已提交\n".into(),
-    };
-    let result = if let Some(skip) = trace.get("skip").and_then(Value::as_str) {
+fn draw_result_label(trace: &Value) -> String {
+    if let Some(skip) = trace.get("skip").and_then(Value::as_str) {
         format!("跳过常规抽选（{}）", translated(skip))
     } else if trace
         .get("realizations")
@@ -847,8 +839,25 @@ fn draw(s: &DramaState, turn: usize, full: bool) -> String {
         }
     } else {
         "未记录".into()
+    }
+}
+
+fn draw(s: &DramaState, turn: usize, full: bool) -> String {
+    let Some(trace) = &s.last_trace else {
+        return "最近一次抽选：暂无抽选记录\n".into();
     };
-    field(&mut out, "结果", &result, 1);
+    let mut out = match trace.get("turn").and_then(Value::as_u64) {
+        Some(n) => format!(
+            "Drama draw · 第 {n} 轮 · 已提交{}\n",
+            if n < turn as u64 {
+                format!("（当前已提交第 {turn} 轮）")
+            } else {
+                String::new()
+            }
+        ),
+        None => "Drama draw · 轮次未记录 · 已提交\n".into(),
+    };
+    field(&mut out, "结果", &draw_result_label(trace), 1);
     for key in [
         "pressure_before",
         "pressure_after",
@@ -1196,13 +1205,206 @@ mod tests {
     }
 }
 
-/// Chinese explanation shared by attempt diagnostics; raw JSON remains available below it.
-pub(super) fn counterpart_summary(trace: &Value) -> String {
+/// High-signal Chinese summary for `:debug attempt` `drama_draw` local diagnostics.
+/// Supports both `Option<DramaState>` snapshots emitted by the planner and direct trace objects.
+/// Returns `None` if the JSON does not match a recognized shape so callers can fall back to JSON.
+pub(super) fn draw_attempt_summary(raw: &Value) -> Option<String> {
+    const DRAW_KEYS: &[&str] = &[
+        "turn",
+        "skip",
+        "pressure_before",
+        "pressure_after",
+        "cooldown_before",
+        "cooldown_after",
+        "increment",
+        "probability",
+        "roll",
+        "activity_coupling",
+        "turn_tone",
+        "casting",
+        "reactive_comedy",
+        "environment",
+        "wish",
+        "facet_comedy",
+        "characterizations",
+        "counterpart_selection",
+        "counterpart_weights",
+        "realizations",
+    ];
+    if raw.is_null() {
+        return Some("Drama 未启用（无抽签记录）\n".into());
+    }
+    let obj = raw.as_object()?;
+    let trace = if let Some(last_trace) = obj.get("last_trace") {
+        if last_trace.is_null() {
+            let mut out = String::new();
+            let detail = match (
+                obj.get("pressure").and_then(Value::as_f64),
+                obj.get("cooldown_remaining").and_then(Value::as_u64),
+            ) {
+                (Some(pressure), Some(cooldown)) => {
+                    format!("暂无本轮抽签轨迹（当前压力={pressure:.2}，冷却剩余={cooldown} 轮）")
+                }
+                _ => "暂无本轮抽签轨迹".into(),
+            };
+            field(&mut out, "结果", &detail, 0);
+            return Some(out);
+        }
+        if !last_trace.is_object() {
+            return None;
+        }
+        last_trace
+    } else {
+        if !DRAW_KEYS.iter().any(|key| obj.contains_key(*key)) {
+            return None;
+        }
+        raw
+    };
+
     let mut out = String::new();
-    for key in ["counterpart_selection", "counterpart_weights"] {
-        if !trace[key].is_null() {
-            tree(&mut out, key, &trace[key], 0);
+    if let Some(turn) = trace.get("turn").and_then(Value::as_u64) {
+        field(&mut out, "轮次", &format!("第 {turn} 轮"), 0);
+    }
+    if trace.get("skip").is_some()
+        || trace.get("realizations").is_some()
+        || trace.get("roll").is_some()
+        || trace.get("probability").is_some()
+    {
+        field(&mut out, "结果", &draw_result_label(trace), 0);
+    }
+    for key in [
+        "skip",
+        "pressure_before",
+        "increment",
+        "pressure_after",
+        "cooldown_before",
+        "cooldown_after",
+        "probability",
+        "roll",
+        "activity_coupling",
+        "turn_tone",
+    ] {
+        if let Some(val) = trace.get(key)
+            && !val.is_null()
+        {
+            tree(&mut out, key, val, 0);
         }
     }
-    out
+    for key in [
+        "casting",
+        "counterpart_selection",
+        "counterpart_weights",
+        "characterizations",
+        "facet_comedy",
+        "reactive_comedy",
+        "environment",
+        "wish",
+        "realizations",
+    ] {
+        if let Some(val) = trace.get(key)
+            && !val.is_null()
+        {
+            if matches!(key, "counterpart_weights" | "realizations")
+                && val.as_array().is_some_and(Vec::is_empty)
+            {
+                continue;
+            }
+            tree(&mut out, key, val, 0);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WishSeedDiagnostic {
+    seed: String,
+    owners: Vec<String>,
+    owner_weights: Vec<u64>,
+    owner_roll: u64,
+    owner: String,
+    facets: Vec<String>,
+    facet_weights: Vec<u64>,
+    facet_roll: u64,
+    facet_id: String,
+    partners: Vec<Option<String>>,
+    partner_weights: Vec<u64>,
+    partner_roll: u64,
+    preferred_partner: Option<String>,
+}
+
+fn format_weighted_pool<'a>(items: impl Iterator<Item = &'a str>, weights: &[u64]) -> String {
+    let items: Vec<&str> = items.collect();
+    if items.is_empty() {
+        return "无".into();
+    }
+    if items.len() == weights.len() {
+        items
+            .into_iter()
+            .zip(weights)
+            .map(|(name, w)| format!("{name}({w})"))
+            .collect::<Vec<_>>()
+            .join("、")
+    } else {
+        let weights_text = weights
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("、");
+        format!("{}（权重：{weights_text}）", items.join("、"))
+    }
+}
+
+/// High-signal Chinese summary for `:debug attempt` `drama_wish_seed` local diagnostics.
+pub(super) fn wish_seed_summary(raw: &str) -> Option<String> {
+    let trace: WishSeedDiagnostic = serde_json::from_str(raw).ok()?;
+    let partner = trace.preferred_partner.as_deref().unwrap_or("独自");
+    let mut out = String::new();
+    field(
+        &mut out,
+        "抽签结果",
+        &format!(
+            "归属角色={} · 切面={} · 偏置对象={partner}",
+            trace.owner, trace.facet_id
+        ),
+        0,
+    );
+    field(&mut out, "抽签种子", &trace.seed, 0);
+    let owners_pool = format_weighted_pool(
+        trace.owners.iter().map(String::as_str),
+        &trace.owner_weights,
+    );
+    field(
+        &mut out,
+        "归属角色候选池",
+        &format!("{owners_pool}（骰点={} -> {}）", trace.owner_roll, trace.owner),
+        0,
+    );
+    let facets_pool = format_weighted_pool(
+        trace.facets.iter().map(String::as_str),
+        &trace.facet_weights,
+    );
+    field(
+        &mut out,
+        "切面候选池",
+        &format!(
+            "{facets_pool}（骰点={} -> {}）",
+            trace.facet_roll, trace.facet_id
+        ),
+        0,
+    );
+    let partners_pool = format_weighted_pool(
+        trace
+            .partners
+            .iter()
+            .map(|p| p.as_deref().unwrap_or("独自")),
+        &trace.partner_weights,
+    );
+    field(
+        &mut out,
+        "偏置对象候选池",
+        &format!("{partners_pool}（骰点={} -> {partner}）", trace.partner_roll),
+        0,
+    );
+    Some(out)
 }

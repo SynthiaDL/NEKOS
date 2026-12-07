@@ -23,7 +23,7 @@ Antigravity 的单条 ACP 消息有独立于模型上下文窗口的传输预算
 
 所有 CLI 后端子进程由 `inference` 统一构造，核心隔离契约：
 
-- **环境清空与目录隔离**：启动前清空继承环境，仅注入受管的专属 `HOME`、`XDG`、`TMPDIR`、由 NEKOS 启动时 PATH 中的绝对目录按原顺序组成的 `PATH`（后端入口与辅助程序共用，至少需要一个绝对目录）与平台最小 OS 白名单，不读取用户个人配置、项目 `AGENTS.md`/`CLAUDE.md` 或外部代理环境变量；工作目录须位于 Git/VCS 仓库外且祖先不含对应后端会无界扫描或隐式加载的配置标记（如 `antigravity` 的 `.codeium.y*ml` 与非 Git VCS 根、`claude-code` 的 `.claude/skills`；常规 `$HOME` 根目录下的个人 `.claude`/`.codex`/`.gemini` 不会阻塞非 VCS 子目录），祖先检查在启动解析与新建子进程时执行（不在已运行常驻进程的每次 RPC 热路径重扫外部目录）；`work_dir` 与同后端 `profile_dir` 互不重叠，跨后端 `profile_dir` 亦互不重叠，禁止符号链接/重解析点逃逸。
+- **环境清空与目录隔离**：启动前清空继承环境，仅注入受管的专属 `HOME`、`XDG`、`TMPDIR`、由 NEKOS 启动时 PATH 中的绝对目录按原顺序组成的 `PATH`（后端入口与辅助程序共用，至少需要一个绝对目录）与平台最小 OS 白名单，不读取用户个人配置、项目 `AGENTS.md`/`CLAUDE.md` 或外部代理环境变量；工作目录须位于 Git/VCS 仓库外且祖先不含对应后端会无界扫描或隐式加载的配置标记（如 `antigravity` 的 `.codeium.y*ml` 与非 Git VCS 根、`claude-code` 的 `.claude/skills`；常规 `$HOME` 根目录下的个人 `.claude`/`.codex`/`.gemini` 不会阻塞非 VCS 子目录），祖先检查在启动解析与新建子进程时执行（不在已运行常驻进程的每次 RPC 热路径重扫外部目录）；`work_dir` 与同后端及跨后端 `profile_dir` 均互不重叠，跨后端 `profile_dir` 亦互不重叠，禁止符号链接/重解析点逃逸。
 - **进程树隔离**：Unix 使用独立进程组（`process_group(0)`）；Windows 通过独立 crate [nekos-windows-isolation](../../../windows-isolation) 封装 Win32 Job Object（`KILL_ON_JOB_CLOSE` + `TerminateJobObject`、`CREATE_NEW_PROCESS_GROUP`、非交互加 `CREATE_NO_WINDOW`）与受保护 NTFS DACL，防止 `Ctrl+C` 误杀共享常驻进程或遗留孤儿进程树（核心 crate 维持 `unsafe_code = "forbid"`；Windows 真实 CLI 隔离待实测）。
 - **协议严格失败**：意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 均直接失败，不静默降级或替换模型。
 
@@ -45,7 +45,7 @@ Antigravity 的单条 ACP 消息有独立于模型上下文窗口的传输预算
   2. **空闲缓存 TTL 过期触发**：后端经验空闲缓存 TTL 到期时趁缓存已冷主动压缩，避免下次带冷全量前缀重试；
   3. **快速游玩大跳变保护**：结合增量字节估算 `last_input_tokens + delta_bytes / 3`，在快节奏推进或间歇任务积压多轮时提前防护单步跃过上限。
   离线审计工具 [tools/src/db_audit.rs](../../../tools/src/db_audit.rs) 共享同一常量执行 `delta_bytes / 3` 漂移校准检查，及时发现实际分词比例偏离估算的情况。
-- **泛化 `PrefixGroup` 统一预热与扇出**（详见 [inference/src/prefix_group.rs](../../../inference/src/prefix_group.rs)）：按后端、模型、缓存身份、`prefix_scope`、压缩策略、固定前缀、指令与 `outputSchema` 去重，为 `ExplicitCrossSession`（Codex `IncrementalFork` 基线线程）提供单写预热与并发多读扇出；`SingleSessionOnly` 透明走直连路径。
+- **泛化 `PrefixGroup` 统一预热与扇出**（详见 [inference/src/prefix_group.rs](../../../inference/src/prefix_group.rs)）：按后端、模型、缓存身份、`prefix_scope`、压缩策略、固定前缀、指令与 `outputSchema` 去重，为 `ExplicitCrossSession`（Codex `app-server` 与 Antigravity `agy acp` 的 `IncrementalFork` 基线会话）提供单写预热与并发多读扇出；`SingleSessionOnly` 透明走直连路径。
 
 ### Codex `IncrementalFork` 共享基线与设计取舍
 

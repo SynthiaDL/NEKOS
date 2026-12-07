@@ -257,6 +257,7 @@ async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
         let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
             .await
             .unwrap()
+            .into_state()
             .drama
             .unwrap();
         assert_eq!(state.directions.len(), 1);
@@ -314,6 +315,7 @@ async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
                 planning_state(&storage, &storage.boundary(&fork.id).await.unwrap())
                     .await
                     .unwrap()
+                    .into_state()
                     .drama
                     .unwrap();
             assert_eq!(partial_state.directions[0].core.selections.len(), 2);
@@ -412,7 +414,13 @@ async fn selected_comedy_review_and_revision_replay_after_writer_failure() {
         .await
         .unwrap();
     assert_eq!(
-        committed.drama.unwrap().creative.opening_trace.unwrap()["facet_comedy"]["requested"],
+        committed
+            .into_state()
+            .drama
+            .unwrap()
+            .creative
+            .opening_trace
+            .unwrap()["facet_comedy"]["requested"],
         true
     );
     assert!(inputs.lock().unwrap()[0].contains("原事项暂缓"));

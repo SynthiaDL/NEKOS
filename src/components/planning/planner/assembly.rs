@@ -365,7 +365,6 @@ impl WorldPlanningSession<'_> {
         }
         let value = result.state.result;
         let state = self.state.drama.as_ref();
-        let committed = self.context.committed_evidence()?;
         let player = &self.context.session.player_character;
         let turn = self.context.next_turn_number();
         let prepared = match value {
@@ -387,9 +386,9 @@ impl WorldPlanningSession<'_> {
                     })
                     .map(|w| w.id.as_str())
                     .collect();
-                if value.evaluations.len() != dormant_ids.len()
+                if value.evaluations().len() != dormant_ids.len()
                     || value
-                        .evaluations
+                        .evaluations()
                         .iter()
                         .any(|item| !dormant_ids.contains(item.id.as_str()))
                 {
@@ -401,6 +400,7 @@ impl WorldPlanningSession<'_> {
             }
             RecognitionResult::Persona(value) => {
                 let state = state.ok_or_else(|| invalid("missing drama state"))?;
+                let committed = self.context.committed_evidence()?;
                 crate::components::planning::drama::validate::validate_persona(
                     self.drama_config()?,
                     &value.eligibility,
@@ -429,6 +429,7 @@ impl WorldPlanningSession<'_> {
             }
             RecognitionResult::Interaction(value) => {
                 let state = state.ok_or_else(|| invalid("missing drama state"))?;
+                let committed = self.context.committed_evidence()?;
                 let mut characters = self.characters.clone();
                 characters.push(player.clone());
                 let activities = state.activities.clone().refreshed(
@@ -557,16 +558,17 @@ impl WorldPlanningSession<'_> {
                 candidate_ids: opportunity.candidates,
             });
         }
-        let expected: BTreeSet<_> = self
+        let through = u64::try_from(self.state.relationships.through)
+            .map_err(|_| invalid("relationship observation boundary exceeds turn range"))?;
+        let start = self
             .context
             .transcript
+            .partition_point(|t| t.turn.turn_sequence <= through);
+        let expected: BTreeSet<_> = self.context.transcript[start..]
             .iter()
             .map(|t| t.turn.turn_number())
-            .collect::<std::result::Result<BTreeSet<_>, _>>()
-            .map_err(|_| invalid("relationship turn exceeds platform index range"))?
-            .into_iter()
-            .filter(|turn| *turn > self.state.relationships.through)
-            .collect();
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|_| invalid("relationship turn exceeds platform index range"))?;
         let mut realized_turns = BTreeSet::new();
         let mut by_group = std::collections::BTreeMap::<String, Vec<usize>>::new();
         for realized in value.realizations {
@@ -658,7 +660,7 @@ impl WorldPlanningSession<'_> {
         for review in &value.reviews {
             if review.evidence.iter().any(|e| {
                 e.turn
-                    .is_some_and(|n| !committed.iter().any(|(t, _)| *t == n))
+                    .is_some_and(|n| committed.binary_search_by_key(&n, |(t, _)| *t).is_err())
             }) {
                 return Err(invalid("drama evidence outside committed branch"));
             }
@@ -963,10 +965,12 @@ impl WorldPlanningSession<'_> {
             .config
             .map(|c| c.event_designer().payoff.backoff_schedule_turns.clone())
             .unwrap_or_default();
+        let checked_state =
+            crate::components::planning::state::StoredPlanningState::new(self.state).check()?;
         Ok((
             self.context,
             PlannedWorld::new(
-                self.state,
+                checked_state,
                 inputs,
                 self.writer_contracts,
                 payoff_backoff_schedule,

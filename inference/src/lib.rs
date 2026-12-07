@@ -21,7 +21,7 @@ pub use types::{ContextLimitPolicy, ContextStatus, ContextWarning};
 
 use crate::compaction::{
     PrefixWindowInput, SavedAnchorState, entries_start_with, now_unix_secs, plan_prefix_window,
-    validate_compaction_policy, warn_if_compaction_limit_undersized,
+    warn_if_compaction_limit_undersized,
 };
 use crate::types::{
     CallInput, ModelContent, ModelOutput, StructuredRequest, configuration_fingerprint,
@@ -60,9 +60,12 @@ impl ContextKind {
     }
 }
 
+pub const MIN_COMPACTION_LIMIT_TOKENS: u64 = 1024;
+pub const MAX_RETAIN_TURNS: usize = 1000;
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum CompactionPolicy {
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum CompactionPolicyKind {
     Full,
     Compact {
         limit_tokens: u64,
@@ -70,14 +73,78 @@ pub enum CompactionPolicy {
     },
 }
 
+/// Validated history compaction policy for a logical inference context.
+///
+/// ```compile_fail
+/// use nekos_inference::CompactionPolicy;
+/// let _ = CompactionPolicy::Compact { limit_tokens: 0, retain_turns: 0 };
+/// ```
+///
+/// ```compile_fail
+/// use nekos_inference::CompactionPolicy;
+/// let _ = CompactionPolicy::Full;
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompactionPolicy(CompactionPolicyKind);
+
 impl CompactionPolicy {
+    pub const fn full() -> Self {
+        Self(CompactionPolicyKind::Full)
+    }
+
     pub fn compact(limit_tokens: u64, retain_turns: usize) -> Result<Self> {
-        let policy = Self::Compact {
+        if limit_tokens < MIN_COMPACTION_LIMIT_TOKENS
+            || !(1..=MAX_RETAIN_TURNS).contains(&retain_turns)
+        {
+            return Err(Error::InvalidConfiguration(format!(
+                "compaction policy requires limit_tokens >= {MIN_COMPACTION_LIMIT_TOKENS} and retain_turns in 1..={MAX_RETAIN_TURNS} (got limit_tokens={limit_tokens}, retain_turns={retain_turns})"
+            )));
+        }
+        Ok(Self(CompactionPolicyKind::Compact {
             limit_tokens,
             retain_turns,
-        };
-        validate_compaction_policy(policy)?;
-        Ok(policy)
+        }))
+    }
+
+    pub const fn is_full(self) -> bool {
+        matches!(self.0, CompactionPolicyKind::Full)
+    }
+
+    pub const fn limit_tokens(self) -> Option<u64> {
+        match self.0 {
+            CompactionPolicyKind::Full => None,
+            CompactionPolicyKind::Compact { limit_tokens, .. } => Some(limit_tokens),
+        }
+    }
+
+    pub const fn retain_turns(self) -> Option<usize> {
+        match self.0 {
+            CompactionPolicyKind::Full => None,
+            CompactionPolicyKind::Compact { retain_turns, .. } => Some(retain_turns),
+        }
+    }
+}
+
+impl Serialize for CompactionPolicy {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for CompactionPolicy {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        match CompactionPolicyKind::deserialize(deserializer)? {
+            CompactionPolicyKind::Full => Ok(Self::full()),
+            CompactionPolicyKind::Compact {
+                limit_tokens,
+                retain_turns,
+            } => Self::compact(limit_tokens, retain_turns).map_err(serde::de::Error::custom),
+        }
     }
 }
 
@@ -174,7 +241,7 @@ impl LogicalContext {
                 isolation: SnapshotIsolation::Strict,
             },
             prefix_scope: PrefixScope::Private,
-            compaction: CompactionPolicy::Full,
+            compaction: CompactionPolicy::full(),
             required_from_entry_id: None,
             fixed: vec![],
             history: vec![],
@@ -188,7 +255,7 @@ impl LogicalContext {
             authority,
             kind: ContextKind::History,
             prefix_scope: PrefixScope::Private,
-            compaction: CompactionPolicy::Full,
+            compaction: CompactionPolicy::full(),
             required_from_entry_id: None,
             fixed: vec![],
             history: vec![],
@@ -763,17 +830,11 @@ fn committed_history_prefix_len(
 
 impl Runtime {
     fn compute_identity(backend: &dyn Backend) -> String {
-        #[derive(Serialize)]
-        struct RuntimeIdentity {
-            protocol: &'static str,
-            backend: String,
-            cache_strategy: CacheStrategyKind,
-        }
-        configuration_fingerprint(&RuntimeIdentity {
-            protocol: "inference-runtime-v2",
-            backend: backend.identity(),
-            cache_strategy: backend.cache_strategy_kind(),
-        })
+        format!(
+            "inference-runtime-v2:{}:{}",
+            backend.cache_strategy_kind().as_str(),
+            backend.identity()
+        )
     }
 
     pub fn new(backend: Arc<dyn Backend>, store: Storage) -> Self {
@@ -840,7 +901,6 @@ impl Runtime {
     }
 
     pub fn with_policy(mut self, policy: SessionPolicy) -> Result<Self> {
-        self.identity = Self::compute_identity(self.backend.as_ref());
         self.policy = policy;
         Ok(self)
     }
@@ -1009,7 +1069,6 @@ impl Runtime {
         context: &LogicalContext,
     ) -> Result<types::Invocation<types::OptionsChecked>> {
         let request = types::Invocation::new(request).check()?;
-        validate_compaction_policy(context.compaction)?;
         if context.kind.is_history()
             && matches!(
                 self.backend.cache_strategy(),
@@ -1058,7 +1117,6 @@ impl Runtime {
             return Ok(false);
         }
         let request = types::Invocation::new(request).check()?;
-        validate_compaction_policy(context.compaction)?;
         match self.backend.cache_strategy() {
             CacheStrategy::SingleSessionOnly(_) => Ok(false),
             CacheStrategy::ExplicitCrossSession(_) => {
@@ -1112,7 +1170,6 @@ impl Runtime {
             return Ok(false);
         };
         let request = types::Invocation::new(request).check()?;
-        validate_compaction_policy(context.compaction)?;
         match self.backend.cache_strategy() {
             CacheStrategy::SingleSessionOnly(_) => {
                 let mut scope = orig_scope.clone();
@@ -1325,20 +1382,13 @@ impl Runtime {
             PrefixScope::Shared(name) => format!("shared:{name}"),
             PrefixScope::Private => format!("lane:{}", scope.lane),
         };
-        let instr_hash = configuration_fingerprint(&req.instructions);
-        let schema_hash = configuration_fingerprint(&req.schema);
-        let base_lane = format!(
-            "base:{scope_tag}:{}:{}",
-            &instr_hash[..12.min(instr_hash.len())],
-            &schema_hash[..12.min(schema_hash.len())]
-        );
         // Snapshot base keys predate native history forks. Keep their on-disk identity.
         let base = (
             &req.instructions,
             &req.schema,
             &context.fixed,
             context.compaction,
-            self.identity(),
+            &self.identity,
         );
         let fingerprint = match context.kind {
             ContextKind::History => {
@@ -1346,6 +1396,10 @@ impl Runtime {
             }
             ContextKind::Snapshot { .. } => configuration_fingerprint(&base),
         };
+        let base_lane = format!(
+            "base:{scope_tag}:{}",
+            &fingerprint[..12.min(fingerprint.len())]
+        );
         let key = serde_json::to_string(&(
             self.backend.name(),
             self.backend.model(),
@@ -1386,7 +1440,7 @@ impl Runtime {
             last_input_tokens: r.last_input_tokens,
             last_used_at: r.last_used_at,
         });
-        let plan = match plan_prefix_window(PrefixWindowInput {
+        let plan = plan_prefix_window(PrefixWindowInput {
             saved: saved_state,
             entries: &context.history,
             compaction: context.compaction,
@@ -1396,10 +1450,7 @@ impl Runtime {
             include_input_in_delta: false,
             cache_idle_ttl: self.backend.cache_idle_ttl(),
             now_unix_secs: now_unix_secs(),
-        }) {
-            Ok(plan) => plan,
-            Err(err) => return (Err(err), false),
-        };
+        });
         let active_entries = &context.history[plan.anchor_idx..];
         let messages = context.messages_for_entries(active_entries);
 
@@ -2240,7 +2291,7 @@ impl Runtime {
                 include_input_in_delta: true,
                 cache_idle_ttl: None,
                 now_unix_secs: now_unix_secs(),
-            })?;
+            });
             let active_entries = &context.history[plan.anchor_idx..];
             let tasks = scratch_cleanup.unwrap_or_default();
             let mut events = OneShotEvents(tasks);
@@ -2316,7 +2367,7 @@ impl Runtime {
             include_input_in_delta: true,
             cache_idle_ttl: self.backend.cache_idle_ttl(),
             now_unix_secs: now_unix_secs(),
-        })?;
+        });
         let active_entries = &context.history[plan.anchor_idx..];
         let active_messages = context.messages_for_entries(active_entries);
         let error_tokens = self.policy.context_limit.error_tokens();
@@ -2527,7 +2578,7 @@ impl Runtime {
                 include_input_in_delta: true,
                 cache_idle_ttl: None,
                 now_unix_secs: now_unix_secs(),
-            })?;
+            });
             let active_entries = &context.history[plan.anchor_idx..];
             let sync = SessionSyncInput {
                 active_entries,
@@ -2632,7 +2683,7 @@ impl Runtime {
             include_input_in_delta: true,
             cache_idle_ttl: self.backend.cache_idle_ttl(),
             now_unix_secs: now_unix_secs(),
-        })?;
+        });
         let active_entries = &context.history[plan.anchor_idx..];
         let active_messages = context.messages_for_entries(active_entries);
         let error_tokens = self.policy.context_limit.error_tokens();
@@ -2968,7 +3019,7 @@ impl Runtime {
             include_input_in_delta: false,
             cache_idle_ttl: self.backend.cache_idle_ttl(),
             now_unix_secs: now_unix_secs(),
-        })?;
+        });
         let active_entries = &context.history[plan.anchor_idx..];
         let messages = context.messages_for_entries(active_entries);
         let error_tokens = self.policy.context_limit.error_tokens();
@@ -3491,7 +3542,6 @@ pub fn complete_unmanaged_native(
 ) -> BackendFuture<'static, crate::types::NativeOutput<Value>> {
     Box::pin(async move {
         let context = request.take_logical_context()?;
-        validate_compaction_policy(context.compaction)?;
         let request = types::Invocation::new(request).check()?;
         if let Err(error) = backend.check_configuration() {
             backend.invalidate_configuration().await?;
@@ -3507,7 +3557,7 @@ pub fn complete_unmanaged_native(
             include_input_in_delta: false,
             cache_idle_ttl: None,
             now_unix_secs: now_unix_secs(),
-        })?;
+        });
         let active_entries = &context.history[plan.anchor_idx..];
         let tasks = TaskTracker::new();
         tasks.close();
@@ -3745,13 +3795,44 @@ mod tests {
         assert!(CompactionPolicy::compact(1023, 4).is_err());
         assert!(CompactionPolicy::compact(1024, 0).is_err());
         assert!(CompactionPolicy::compact(1024, 1001).is_err());
+        let compact = CompactionPolicy::compact(1024, 1).unwrap();
+        assert!(!compact.is_full());
+        assert_eq!(compact.limit_tokens(), Some(1024));
+        assert_eq!(compact.retain_turns(), Some(1));
+        assert!(CompactionPolicy::full().is_full());
+        assert_eq!(CompactionPolicy::full().limit_tokens(), None);
+        assert_eq!(CompactionPolicy::full().retain_turns(), None);
+
         assert_eq!(
-            CompactionPolicy::compact(1024, 1).unwrap(),
-            CompactionPolicy::Compact {
-                limit_tokens: 1024,
-                retain_turns: 1
-            }
+            serde_json::to_value(CompactionPolicy::full()).unwrap(),
+            json!("full")
         );
+        assert_eq!(
+            serde_json::from_value::<CompactionPolicy>(json!("full")).unwrap(),
+            CompactionPolicy::full()
+        );
+        assert_eq!(
+            serde_json::to_value(compact).unwrap(),
+            json!({"compact": {"limit_tokens": 1024, "retain_turns": 1}})
+        );
+        assert_eq!(
+            serde_json::from_value::<CompactionPolicy>(json!({
+                "compact": {"limit_tokens": 1024, "retain_turns": 1}
+            }))
+            .unwrap(),
+            compact
+        );
+        for bad in [
+            json!({"compact": {"limit_tokens": 1023, "retain_turns": 4}}),
+            json!({"compact": {"limit_tokens": 1024, "retain_turns": 0}}),
+            json!({"compact": {"limit_tokens": 1024, "retain_turns": 1001}}),
+            json!({"compact": {"limit_tokens": 1024, "retain_turns": 1, "extra": true}}),
+        ] {
+            assert!(
+                serde_json::from_value::<CompactionPolicy>(bad.clone()).is_err(),
+                "expected serde rejection for {bad}"
+            );
+        }
     }
 
     #[test]
@@ -4419,5 +4500,77 @@ mod tests {
         assert_eq!(r3.output.metrics.session_reused, Some(false));
 
         lanes.close().await;
+    }
+
+    #[tokio::test]
+    async fn runtime_identity_and_fork_base_target_avoid_nested_and_redundant_hashing() {
+        let store = Storage::open_in_memory().await.unwrap();
+        let fork_backend = Arc::new(MockForkBackend::new(1_000));
+        let single_backend = Arc::new(MockSingleSessionBackend::new());
+        let fork_rt = Runtime::new(fork_backend.clone(), store.clone());
+        let single_rt = Runtime::new(single_backend.clone(), store);
+
+        // Runtime identity is a non-nested canonical composite incorporating strategy + backend identity.
+        assert!(fork_rt.identity().contains(&fork_backend.identity()));
+        assert!(single_rt.identity().contains(&single_backend.identity()));
+        assert_ne!(fork_rt.identity(), single_rt.identity());
+
+        let updated_policy = SessionPolicy::new(ContextLimitPolicy::new(100_000, 0.7, 0.85).unwrap());
+        let fork_rt_same = fork_rt.clone().with_policy(updated_policy).unwrap();
+        assert_eq!(fork_rt.identity(), fork_rt_same.identity());
+
+        let scope = Authority {
+            session_id: "sess-1".into(),
+            lane: "audit:continuity".into(),
+            context_revision: 0,
+            parent_turn_id: None,
+            attempt_id: Some("att-1".into()),
+            request_id: "req-1".into(),
+            committed_turn_ids: vec![],
+        };
+        let req = types::Invocation::new(sample_request("audit")).check().unwrap();
+        let mut ctx = LogicalContext::snapshot("draft".into(), Some(scope.clone()));
+        ctx.fixed = vec![ModelContent::user_text("scene")];
+        let (key, fp, auth) = fork_rt.fork_base_target(&req, &ctx, &scope).unwrap();
+        assert_eq!(auth.lane, format!("base:lane:audit:continuity:{}", &fp[..12]));
+        assert_eq!(serde_json::from_str::<Value>(&key).unwrap()[5], fp);
+
+        // Changing instructions, schema, fixed, prefix_scope, or History options changes target.
+        let mut diff_instr = sample_request("audit");
+        diff_instr.instructions = "different instructions".into();
+        let (_, fp_instr, _) = fork_rt
+            .fork_base_target(&types::Invocation::new(diff_instr).check().unwrap(), &ctx, &scope)
+            .unwrap();
+        assert_ne!(fp, fp_instr);
+
+        let mut diff_schema = sample_request("audit");
+        diff_schema.schema = json!({"type": "object", "properties": {"other": {"type": "string"}}});
+        let (_, fp_schema, _) = fork_rt
+            .fork_base_target(&types::Invocation::new(diff_schema).check().unwrap(), &ctx, &scope)
+            .unwrap();
+        assert_ne!(fp, fp_schema);
+
+        let shared_ctx = ctx.clone().with_prefix_scope(PrefixScope::Shared("review".into()));
+        let (shared_key, shared_fp, shared_auth) =
+            fork_rt.fork_base_target(&req, &shared_ctx, &scope).unwrap();
+        assert_eq!(shared_fp, fp);
+        assert_eq!(shared_auth.lane, format!("base:shared:review:{}", &fp[..12]));
+        assert_ne!(shared_key, key);
+
+        let mut history_ctx = LogicalContext::history("draft".into(), Some(scope.clone()));
+        history_ctx.fixed = ctx.fixed.clone();
+        let (_, fp_hist, _) = fork_rt.fork_base_target(&req, &history_ctx, &scope).unwrap();
+        assert_ne!(fp, fp_hist);
+
+        let mut diff_opt_req = sample_request("audit");
+        diff_opt_req.options.reasoning_effort = Some("high".into());
+        let (_, fp_hist_opt, _) = fork_rt
+            .fork_base_target(
+                &types::Invocation::new(diff_opt_req).check().unwrap(),
+                &history_ctx,
+                &scope,
+            )
+            .unwrap();
+        assert_ne!(fp_hist, fp_hist_opt);
     }
 }

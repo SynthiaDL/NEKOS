@@ -43,12 +43,13 @@ pub struct Estimate {
 }
 /// Program-carried start of a concrete activity or scene.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ActivityStart {
     pub turn: Option<usize>,
     pub at: Option<String>,
     /// First confirmed observation; a duration lower bound, never a claimed real start.
     pub observed_at: Option<String>,
-    pub estimate: Option<Estimate>,
+    pub estimate: Estimate,
 }
 // A larger occasion several people are part of, such as breakfast, a nap or a queue; not a
 // conversation or a gesture. It bounds when someone may plausibly walk away from it.
@@ -62,7 +63,7 @@ pub struct ActivityScene {
     pub duration_basis: DurationBasis,
     // Index of the same occasion in the previous turn's scenes; null when it begins here.
     pub continues: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub since: Option<ActivityStart>,
 }
@@ -113,7 +114,7 @@ pub struct Activity {
     pub duration_basis: DurationBasis,
     // Index of the same activity in the immediately previous committed turn.
     pub continues: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub since: Option<ActivityStart>,
 }
@@ -158,10 +159,8 @@ impl State {
         committed: &[(usize, &str)],
         characters: &[String],
     ) -> Result<Self> {
-        let pending: Vec<_> = committed
-            .iter()
-            .filter(|(t, _)| *t > self.recognized_through_turn)
-            .collect();
+        let start = committed.partition_point(|(t, _)| *t <= self.recognized_through_turn);
+        let pending = &committed[start..];
         if pending.len() != batches.len()
             || pending.iter().zip(batches).any(|((t, _), b)| *t != b.turn)
         {
@@ -244,8 +243,8 @@ impl State {
         ) -> ActivityStart {
             let mut start = match old {
                 Some(mut s) => {
-                    if stated || s.estimate.is_none() {
-                        s.estimate = Some(estimate);
+                    if stated {
+                        s.estimate = estimate;
                     }
                     s
                 }
@@ -253,7 +252,7 @@ impl State {
                     turn: Some(turn),
                     at: start_of(turn),
                     observed_at: None,
-                    estimate: Some(estimate),
+                    estimate,
                 },
             };
             if start.at.is_none() && start.observed_at.is_none() {
@@ -471,7 +470,6 @@ mod tests {
                 .since()
                 .unwrap()
                 .estimate
-                .unwrap()
                 .longest,
             Span::QuarterHour
         );
@@ -480,7 +478,6 @@ mod tests {
                 .since()
                 .unwrap()
                 .estimate
-                .unwrap()
                 .longest,
             Span::Hours
         );
@@ -504,7 +501,10 @@ mod tests {
             turn: Some(1),
             at: None,
             observed_at: None,
-            estimate: None,
+            estimate: Estimate {
+                shortest: Span::FewMinutes,
+                longest: Span::QuarterHour,
+            },
         });
         invalids.push(a);
         for a in invalids {
@@ -580,5 +580,36 @@ mod tests {
         assert_eq!(state.turns[1].activities[0].since().unwrap().turn, Some(2));
         second.scenes.push(scene("another occasion", None));
         assert!(load(&[first, second]).is_err());
+    }
+    #[test]
+    fn activity_start_is_strict_and_activity_since_omits_from_schema() {
+        let start = serde_json::json!({
+            "turn": 1,
+            "at": "2026-10-22T10:00:00Z",
+            "observed_at": null,
+            "estimate": { "shortest": "few_minutes", "longest": "quarter_hour" }
+        });
+        assert!(serde_json::from_value::<ActivityStart>(start.clone()).is_ok());
+        let mut extra = start.clone();
+        extra["legacy"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<ActivityStart>(extra).is_err());
+        let mut null_estimate = start;
+        null_estimate["estimate"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<ActivityStart>(null_estimate).is_err());
+
+        let activity_json = serde_json::json!({
+            "matter": "tea",
+            "participants": ["a", "b"],
+            "shortest": "few_minutes",
+            "longest": "quarter_hour",
+            "duration_basis": "common_sense",
+            "continues": null
+        });
+        let decoded: Activity = serde_json::from_value(activity_json).unwrap();
+        assert!(decoded.since.is_none());
+        let schema = serde_json::to_value(schemars::schema_for!(Activity)).unwrap();
+        assert!(schema["properties"].get("since").is_none());
+        let scene_schema = serde_json::to_value(schemars::schema_for!(ActivityScene)).unwrap();
+        assert!(scene_schema["properties"].get("since").is_none());
     }
 }

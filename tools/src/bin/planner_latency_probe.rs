@@ -84,7 +84,8 @@ async fn main() -> nekos::Result<()> {
         )
         .into());
     }
-    let state = fixture.state;
+    let state = nekos::components::planning::state::StoredPlanningState::new(fixture.state)
+        .check()?;
     let mut context = nekos_tools::story_context(
         fixture.session,
         fixture.transcript,
@@ -232,9 +233,7 @@ async fn main() -> nekos::Result<()> {
                     &planner.state().background.foreground,
                     &planner.context().session.player_character,
                 );
-                config
-                    .characterizations()
-                    .validate_verdicts(&offered, &result.characterizations)?;
+                nekos::components::planning::DrawVerdicts::new(result).check_offered(&offered)?;
                 Ok(())
             } else {
                 let value =

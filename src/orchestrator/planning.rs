@@ -7,8 +7,7 @@ use crate::components::planning::PlanningTask;
 use crate::components::planning::WorldPlanningSession;
 use crate::components::planning::prepared::{CallEvent, OutputOrigin, PlanningCallExecutor};
 use crate::components::planning::recognition::Recognizing;
-use crate::components::planning::state::PlanningState;
-use nekos_inference::types::ModelMetrics;
+use crate::components::planning::state::CheckedPlanningState;
 use nekos_inference::types::StructuredClient;
 use nekos_storage::Storage;
 mod creative;
@@ -17,7 +16,7 @@ use super::prewarm::SubmittedRecognitions;
 
 pub(super) struct PlanningPipeline<'a, P> {
     pub(super) storage: &'a Storage,
-    pub(super) state: Option<&'a PlanningState>,
+    pub(super) state: Option<&'a CheckedPlanningState>,
     pub(super) config: Option<&'a crate::components::planning::config::CheckedPlanningConfig>,
     pub(super) clients: &'a std::collections::BTreeMap<PlanningTask, P>,
     pub(super) background_group: Option<&'a nekos_inference::PrefixGroup>,
@@ -118,22 +117,18 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         }
         if let Some(diagnostic) = planner.relationship_diagnostic()? {
             trace
-                .record_stage(
-                    "relationship_draw",
-                    "local",
+                .record_local_stage(
+                    super::trace::LocalDiagnosticStage::RelationshipDraw,
                     "relationship_opportunity_rng",
                     serde_json::to_string(&diagnostic)?,
-                    ModelMetrics::default(),
                 )
                 .await?;
         }
         trace
-            .record_stage(
-                "drama_draw",
-                "local",
+            .record_local_stage(
+                super::trace::LocalDiagnosticStage::DramaDraw,
                 "recency_weighted_rng",
                 planner.draw_diagnostic()?,
-                ModelMetrics::default(),
             )
             .await?;
         planner
@@ -212,12 +207,10 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         let (background, raw) = tokio::join!(background, recognition);
         for name in retry_stages.into_iter().flatten() {
             trace
-                .record_stage(
-                    "recognition_prewarm_timeout_retry",
-                    "local",
+                .record_local_stage(
+                    super::trace::LocalDiagnosticStage::RecognitionPrewarmTimeoutRetry,
                     "workflow",
                     serde_json::json!({"stage": name}).to_string(),
-                    ModelMetrics::default(),
                 )
                 .await?;
         }
@@ -305,9 +298,7 @@ pub(super) async fn record_events(
                     .await?;
             }
             CallEvent::Validation { label, error } => {
-                trace
-                    .record_stage(&label, "local", "validator", error, ModelMetrics::default())
-                    .await?;
+                trace.record_validation_stage(&label, error).await?;
             }
         }
     }

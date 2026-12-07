@@ -116,6 +116,7 @@ async fn no_comedy_candidates_keeps_installed_direction_and_normal_accounting() 
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(state.pressure.abs() < f64::EPSILON);
@@ -262,6 +263,7 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert_eq!(state.creative.hooks.len(), 1);
@@ -295,6 +297,7 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(state.directions.is_empty()); // Priority payoff is not a facet allocation.
@@ -327,6 +330,7 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert_eq!(state.creative.hooks[0].status, HookStatus::Recovered);
@@ -350,10 +354,7 @@ async fn prewarm_setups_respects_boundary_dedup_and_active_hook_cap() {
         *config.minute_cap_mut() = 0.0;
         config.event_designer_mut().setups.max_active_hooks = 1;
         config.event_designer_mut().setups.history =
-            nekos::components::context::HistoryPolicy::Compact {
-                compaction_limit: 20_000,
-                retain_turns: 2,
-            };
+            nekos::components::context::HistoryPolicy::compact(20_000, 2).unwrap();
     });
     let runtime = Arc::new(
         fixture_runtime(
@@ -370,10 +371,7 @@ async fn prewarm_setups_respects_boundary_dedup_and_active_hook_cap() {
 
     assert_eq!(
         runtime.debug_config().setups.unwrap().history,
-        nekos::components::context::HistoryPolicy::Compact {
-            compaction_limit: 20_000,
-            retain_turns: 2,
-        }
+        nekos::components::context::HistoryPolicy::compact(20_000, 2).unwrap()
     );
 
     // First prewarm scans latest committed turn (3); calling again on same boundary is deduped.
@@ -404,6 +402,7 @@ async fn prewarm_setups_respects_boundary_dedup_and_active_hook_cap() {
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert_eq!(state.creative.active_hook_count(None), 1);
@@ -664,7 +663,13 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
         .await
         .unwrap();
     assert_eq!(
-        committed.drama.unwrap().creative.opening_trace.unwrap()["facet_comedy"]["requested"],
+        committed
+            .into_state()
+            .drama
+            .unwrap()
+            .creative
+            .opening_trace
+            .unwrap()["facet_comedy"]["requested"],
         true
     );
 }
@@ -713,6 +718,7 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
     let state_t0 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     let beat = state_t0
@@ -751,6 +757,7 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
     let state_t1 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(state_t1.creative.selected_comedy_beat.is_none());
@@ -790,6 +797,7 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
     let state_t0 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     let proposed = state_t0.creative.running_gag.as_ref().unwrap();
@@ -805,6 +813,7 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
     let state_t1 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     let active = state_t1.creative.running_gag.as_ref().unwrap();
@@ -830,6 +839,7 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
     let state_t2 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(state_t2.creative.selected_comedy_beat.is_none());
@@ -999,10 +1009,7 @@ async fn prewarm_setups_invalidates_backend_session_after_empty_result_and_reuse
         *drama.minute_cap_mut() = 0.0;
         drama.event_designer_mut().setups.max_active_hooks = 5;
         drama.event_designer_mut().setups.history =
-            nekos::components::context::HistoryPolicy::Compact {
-                compaction_limit: 65_000,
-                retain_turns: 8,
-            };
+            nekos::components::context::HistoryPolicy::compact(65_000, 8).unwrap();
     });
 
     let hook_payload = |detail: &str| {

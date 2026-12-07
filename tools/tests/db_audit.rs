@@ -2622,3 +2622,152 @@ fn empty_setup_resets_do_not_trigger_cold_start_churn_while_non_empty_churn_stil
     assert_eq!(churns[0].session_id.as_deref(), Some("s-nonempty-churn"));
     assert_eq!(churns[0].attempt_id.as_deref(), Some("bad-3"));
 }
+
+#[test]
+fn rejects_corrupt_negative_integers_invalid_booleans_and_unknown_cache_strategy() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("corrupt.sqlite3");
+    let conn = create_current_db(&db_path);
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-corrupt",
+            stage_index: 0,
+            session_id: "s-corrupt",
+            stage: "writer_draft",
+            backend: "codex-app-server",
+            model: "gpt-test",
+            input: Some("dynamic input"),
+            output: "ok",
+            usage: usage(1_000, 0, 100),
+            created_at: 1_700_000_000,
+            cli_version: Some("1.0.0"),
+            instructions_bytes: Some(500),
+            session_reused: Some(false),
+        },
+    );
+    conn.execute(
+        "INSERT INTO turns (id, session_id, request_id, turn_sequence, user_input, end_time, usage_json)
+         VALUES ('t-corrupt', 's-corrupt', 'req-att-corrupt', 1, 'hi', '2026-11-19T00:01:00Z', '[]')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE generation_attempts SET linked_turn_id = 't-corrupt' WHERE id = 'att-corrupt'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE generation_stages
+         SET physical_input_tokens = 1000, context_window = 200000,
+             cache_strategy = 'explicit_cross_session', compacted = 0
+         WHERE attempt_id = 'att-corrupt' AND stage_index = 0",
+        [],
+    )
+    .unwrap();
+
+    let db_arg = db_path.to_str().unwrap();
+    let clean = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(
+        clean.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
+
+    // 1. Corrupt integers and invalid booleans must fail explicitly in both audit and --turn-inputs.
+    for (column, bad_sql, check_turn_inputs) in [
+        ("instructions_bytes", "-1", false),
+        ("physical_input_tokens", "-5", true),
+        ("context_window", "-10", true),
+        ("duration_ms", "-1", true),
+        ("session_reused", "2", false),
+        ("session_reused", "-1", false),
+        ("compacted", "2", true),
+        ("compacted", "-1", true),
+        ("cache_strategy", "'unknown_strategy'", true),
+        ("cache_strategy", "'implicit_cross_session'", true),
+    ] {
+        conn.execute(
+            &format!(
+                "UPDATE generation_stages SET {column} = {bad_sql}
+                 WHERE attempt_id = 'att-corrupt' AND stage_index = 0"
+            ),
+            [],
+        )
+        .unwrap();
+
+        let out = run_db_audit(&["--db", db_arg, "--json"]);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {column}={bad_sql}, stdout={}, stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(column) && stderr.contains("att-corrupt#0"),
+            "missing context for {column}={bad_sql}: {stderr}"
+        );
+
+        if check_turn_inputs {
+            let turn_out = run_db_audit(&["--db", db_arg, "--turn-inputs", "--json"]);
+            assert_eq!(
+                turn_out.status.code(),
+                Some(2),
+                "expected --turn-inputs exit 2 for {column}={bad_sql}, stderr={}",
+                String::from_utf8_lossy(&turn_out.stderr)
+            );
+            let turn_stderr = String::from_utf8_lossy(&turn_out.stderr);
+            assert!(
+                turn_stderr.contains(column) && turn_stderr.contains("att-corrupt#0"),
+                "missing --turn-inputs context for {column}={bad_sql}: {turn_stderr}"
+            );
+        }
+
+        // Restore valid row before next mutation.
+        conn.execute(
+            "UPDATE generation_stages
+             SET instructions_bytes = 500, physical_input_tokens = 1000,
+                 context_window = 200000, duration_ms = 100, session_reused = 0,
+                 compacted = 0, cache_strategy = 'explicit_cross_session'
+             WHERE attempt_id = 'att-corrupt' AND stage_index = 0",
+            [],
+        )
+        .unwrap();
+    }
+
+    // 2. Pre-migration v14 databases still allow auditing legacy `implicit_cross_session` read-only,
+    //    while unknown strategies remain rejected.
+    conn.pragma_update(None, "user_version", 14).unwrap();
+    conn.execute(
+        "UPDATE generation_stages SET cache_strategy = 'implicit_cross_session'
+         WHERE attempt_id = 'att-corrupt' AND stage_index = 0",
+        [],
+    )
+    .unwrap();
+    let legacy_ok = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(
+        legacy_ok.status.code(),
+        Some(0),
+        "v14 implicit_cross_session should remain auditable read-only, stderr={}",
+        String::from_utf8_lossy(&legacy_ok.stderr)
+    );
+    let legacy_turn_ok = run_db_audit(&["--db", db_arg, "--turn-inputs", "--json"]);
+    assert_eq!(
+        legacy_turn_ok.status.code(),
+        Some(0),
+        "v14 --turn-inputs implicit_cross_session should remain auditable, stderr={}",
+        String::from_utf8_lossy(&legacy_turn_ok.stderr)
+    );
+
+    conn.execute(
+        "UPDATE generation_stages SET cache_strategy = 'completely_invalid'
+         WHERE attempt_id = 'att-corrupt' AND stage_index = 0",
+        [],
+    )
+    .unwrap();
+    let legacy_bad = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(legacy_bad.status.code(), Some(2));
+}
