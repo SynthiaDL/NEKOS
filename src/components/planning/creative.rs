@@ -11,7 +11,9 @@ use crate::components::planning::drama::DramaConfig;
 use crate::components::planning::drama::DramaState;
 use crate::components::planning::drama::events::ComedyOpening;
 use crate::components::planning::drama::events::ComedyOpenings;
+use crate::components::planning::drama::events::ComedyOpeningsChecked;
 use crate::components::planning::drama::events::ComedyReview;
+use crate::components::planning::drama::events::ComedyReviewChecked;
 use crate::components::planning::drama::events::Opening;
 use crate::components::planning::drama::events::Openings;
 use crate::components::prompt::render_player_character;
@@ -279,7 +281,7 @@ enum CreativeRequest<'a> {
     Review(&'a SelectedOpening),
     Revise {
         selected: &'a SelectedOpening,
-        diagnosis: &'a ComedyReview,
+        diagnosis: &'a ComedyReview<ComedyReviewChecked>,
     },
 }
 #[derive(Serialize)]
@@ -296,7 +298,7 @@ struct CreativeInput<'a, T> {
     #[serde(skip_serializing_if = "Option::is_none")]
     selected_opening: Option<&'a ComedyOpening>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    diagnosis: Option<&'a ComedyReview>,
+    diagnosis: Option<&'a ComedyReview<ComedyReviewChecked>>,
 }
 pub(crate) struct CreativePlanning<'a> {
     origin: PlanningBoundaryId,
@@ -681,9 +683,7 @@ impl<'a> CreativePlanning<'a> {
     }
     fn output_schema(&self, kind: PlanningTask) -> Result<Value> {
         Ok(match kind {
-            PlanningTask::ComedyReview => {
-                serde_json::to_value(schemars::schema_for!(ComedyReview))?
-            }
+            PlanningTask::ComedyReview => ComedyReview::schema()?,
             PlanningTask::Comedy => {
                 ComedyOpenings::schema(self.config.event_designer().comedy.candidate_count)?
             }
@@ -794,9 +794,7 @@ impl<'a> CreativePlanning<'a> {
                 allow_gag_premise,
                 ..
             } => {
-                let mut result: ComedyOpenings = raw.decode()?;
-                let valid = super::designer::valid_comedy_opening_indices(
-                    &result,
+                let checked = raw.decode::<ComedyOpenings>()?.check_comedy(
                     constraints,
                     self.config.event_designer().comedy.candidate_count,
                     *allow_gag_premise,
@@ -805,8 +803,7 @@ impl<'a> CreativePlanning<'a> {
                 self.pick_comedy_outcome(
                     mode,
                     &task.direction_id,
-                    &valid,
-                    &mut result.candidates,
+                    checked,
                     |opening| SelectedContent::Comedy {
                         task: task.clone(),
                         constraints: constraints.clone(),
@@ -816,9 +813,7 @@ impl<'a> CreativePlanning<'a> {
                 )
             }
             OpeningPlan::ReactiveComedy { task, foreground } => {
-                let mut result: ComedyOpenings = raw.decode()?;
-                let valid = super::designer::valid_reactive_comedy_indices(
-                    &result,
+                let checked = raw.decode::<ComedyOpenings>()?.check_reactive(
                     foreground,
                     &self.context.session.player_character,
                     self.config.event_designer().reactive_comedy.candidate_count,
@@ -826,8 +821,7 @@ impl<'a> CreativePlanning<'a> {
                 self.pick_comedy_outcome(
                     mode,
                     &format!("reactive-turn-{}", self.turn),
-                    &valid,
-                    &mut result.candidates,
+                    checked,
                     |opening| SelectedContent::ReactiveComedy {
                         task: task.clone(),
                         foreground: foreground.clone(),
@@ -836,18 +830,16 @@ impl<'a> CreativePlanning<'a> {
                 )
             }
             OpeningPlan::Payoff { hook, foreground } => {
-                let mut result: Openings = raw.decode()?;
                 let constraints = super::designer::OpeningConstraints {
                     foreground: foreground.clone(),
                     required: vec![],
                     counterparts: vec![],
                 };
-                let valid = super::designer::valid_payoff_opening_indices(
-                    &result,
+                let checked = raw.decode::<Openings>()?.check_payoff(
                     &constraints,
                     self.config.event_designer().payoff.candidate_count,
                 )?;
-                if valid.is_empty() {
+                if checked.is_empty() {
                     (
                         json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate"}),
                         OpeningOutcome::Empty {
@@ -856,14 +848,15 @@ impl<'a> CreativePlanning<'a> {
                         },
                     )
                 } else {
+                    let valid = checked.indices().to_vec();
                     let (index, point) = crate::components::planning::drama::pick(
                         &self.seed,
                         phase,
                         &vec![1; valid.len()],
                     );
-                    let chosen = result.candidates.swap_remove(valid[index]);
+                    let (selected_index, chosen) = checked.take_selected(index);
                     (
-                        json!({"phase":phase,"valid_indices":&valid,"point":point,"selected_index":valid[index]}),
+                        json!({"phase":phase,"valid_indices":&valid,"point":point,"selected_index":selected_index}),
                         OpeningOutcome::Selected(Box::new(SelectedOpening {
                             origin: self.preparation,
                             revision: OpeningRevisionId::new(),
@@ -877,27 +870,26 @@ impl<'a> CreativePlanning<'a> {
                 }
             }
             OpeningPlan::ComedyEscalation { task, foreground } => {
-                let result: super::designer::ComedyEscalationOutput = raw.decode()?;
-                super::designer::validate_escalation_output(
-                    &result,
-                    &task.allowed_decisions,
-                    foreground,
-                    &self.context.session.player_character,
-                )?;
-                match result.decision {
-                    super::designer::EscalationDecision::Drop => (
+                let checked = raw
+                    .decode::<super::designer::ComedyEscalationOutput>()?
+                    .check(
+                        &task.allowed_decisions,
+                        foreground,
+                        &self.context.session.player_character,
+                    )?;
+                let decision = checked.decision();
+                match checked.into_checked() {
+                    super::designer::CheckedEscalation::Drop => (
                         json!({"phase":phase,"decision":"drop"}),
                         OpeningOutcome::EscalationDrop {
                             gag_id: task.gag_id.clone(),
                         },
                     ),
-                    super::designer::EscalationDecision::Escalate
-                    | super::designer::EscalationDecision::Resolve => {
-                        let closing_beat =
-                            result.decision == super::designer::EscalationDecision::Resolve;
-                        let opening = result.opening.expect("checked");
+                    super::designer::CheckedEscalation::Escalate(opening)
+                    | super::designer::CheckedEscalation::Resolve(opening) => {
+                        let closing_beat = decision == super::designer::EscalationDecision::Resolve;
                         (
-                            json!({"phase":phase,"decision":result.decision,"next_beat":task.next_beat,"closing_beat":closing_beat}),
+                            json!({"phase":phase,"decision":decision,"next_beat":task.next_beat,"closing_beat":closing_beat}),
                             OpeningOutcome::Selected(Box::new(SelectedOpening {
                                 origin: self.preparation,
                                 revision: OpeningRevisionId::new(),
@@ -913,19 +905,17 @@ impl<'a> CreativePlanning<'a> {
                 }
             }
             OpeningPlan::EnvironmentDesign { task, foreground } => {
-                let result: crate::components::planning::drama::events::EnvironmentCandidates =
-                    raw.decode()?;
-                let mut deduped = super::designer::dedup_environment_candidates(
-                    &result,
-                    self.config.event_designer().environment.candidate_count,
-                )?;
-                if deduped.is_empty() {
+                let checked = raw
+                    .decode::<crate::components::planning::drama::events::EnvironmentCandidates>()?
+                    .check(self.config.event_designer().environment.candidate_count)?;
+                let raw_count = checked.raw_count();
+                if checked.is_empty() {
                     (
                         json!({
                             "phase": phase,
                             "trigger_kind": task.trigger_kind,
                             "departure_tier": task.departure_tier,
-                            "raw_count": result.candidates.len(),
+                            "raw_count": raw_count,
                             "deduped_count": 0,
                             "selected_index": null,
                             "reason": "no eligible candidate",
@@ -936,19 +926,19 @@ impl<'a> CreativePlanning<'a> {
                         },
                     )
                 } else {
-                    let deduped_count = deduped.len();
+                    let deduped_count = checked.len();
                     let (index, point) = crate::components::planning::drama::pick(
                         &self.seed,
                         "environment-select-v1",
                         &vec![1; deduped_count],
                     );
-                    let chosen = deduped.swap_remove(index);
+                    let chosen = checked.take_selected(index);
                     (
                         json!({
                             "phase": phase,
                             "trigger_kind": task.trigger_kind,
                             "departure_tier": task.departure_tier,
-                            "raw_count": result.candidates.len(),
+                            "raw_count": raw_count,
                             "deduped_count": deduped_count,
                             "point": point,
                             "selected_index": index,
@@ -980,12 +970,11 @@ impl<'a> CreativePlanning<'a> {
         &self,
         mode: OpeningMode,
         owner_id: &str,
-        valid: &[usize],
-        candidates: &mut Vec<ComedyOpening>,
+        checked: ComedyOpenings<ComedyOpeningsChecked>,
         select: impl FnOnce(ComedyOpening) -> SelectedContent,
     ) -> (Value, OpeningOutcome) {
         let phase = mode.phase();
-        if valid.is_empty() {
+        if checked.is_empty() {
             (
                 json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate"}),
                 OpeningOutcome::Empty {
@@ -994,11 +983,12 @@ impl<'a> CreativePlanning<'a> {
                 },
             )
         } else {
+            let valid = checked.indices().to_vec();
             let (index, point) =
                 crate::components::planning::drama::pick(&self.seed, phase, &vec![1; valid.len()]);
-            let chosen = candidates.swap_remove(valid[index]);
+            let (selected_index, chosen) = checked.take_selected(index);
             (
-                json!({"phase":phase,"valid_indices":&valid,"point":point,"selected_index":valid[index]}),
+                json!({"phase":phase,"valid_indices":&valid,"point":point,"selected_index":selected_index}),
                 OpeningOutcome::Selected(Box::new(SelectedOpening {
                     origin: self.preparation,
                     revision: OpeningRevisionId::new(),
@@ -1224,8 +1214,10 @@ impl CreativePlanning<'_> {
             .transpose()
     }
 }
-pub(crate) fn decode_comedy_review(raw: SchemaValue<SchemaChecked>) -> Result<ComedyReview> {
-    Ok(raw.decode()?)
+pub(crate) fn decode_comedy_review(
+    raw: SchemaValue<SchemaChecked>,
+) -> Result<ComedyReview<ComedyReviewChecked>> {
+    Ok(raw.decode::<ComedyReview>()?.check()?)
 }
 
 impl SelectedOpening {
@@ -1244,7 +1236,7 @@ impl SelectedOpening {
     pub(crate) fn revision_task(
         &self,
         creative: &CreativePlanning<'_>,
-        diagnosis: &ComedyReview,
+        diagnosis: &ComedyReview<ComedyReviewChecked>,
     ) -> Result<Option<PlanningRequest>> {
         same_origin(&self.origin, &creative.preparation)?;
         if !diagnosis.requires_revision() {
@@ -1262,14 +1254,7 @@ impl SelectedOpening {
         raw: SchemaValue<SchemaChecked>,
         player: &str,
     ) -> Result<RevisedOpening> {
-        let mut value: ComedyOpenings = raw.decode()?;
-        if value.candidates.len() != 1 {
-            return Err(ComponentError::InvalidModelOutput(
-                "opening revision must return exactly one candidate".into(),
-            )
-            .into());
-        }
-        let candidate = value.candidates.remove(0);
+        let candidate = raw.decode::<ComedyOpenings>()?.into_single_candidate()?;
         let original = self.comedy_opening().ok_or_else(|| {
             ComponentError::InvalidModelOutput("only comedy openings can be revised".into())
         })?;
@@ -1338,14 +1323,14 @@ impl SelectedOpening {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn checked<T: schemars::JsonSchema>(value: Value) -> SchemaValue<SchemaChecked> {
+    fn checked_with_schema(schema: Value, value: Value) -> SchemaValue<SchemaChecked> {
         StructuredRequest {
             logical_context: None,
             name: "fixture".into(),
             instructions: String::new(),
             input: "".into(),
             options: CallOptions::default(),
-            schema: serde_json::to_value(schemars::schema_for!(T)).unwrap(),
+            schema,
         }
         .check_output(value)
         .unwrap()
@@ -1623,10 +1608,11 @@ mod tests {
         };
         let mut invalid = original.clone();
         invalid.actors.push("c".into());
+        let revision_schema = ComedyOpenings::schema(1).unwrap();
         assert!(
             selected
                 .prepare_revision(
-                    checked::<ComedyOpenings>(json!({"candidates":[invalid]})),
+                    checked_with_schema(revision_schema.clone(), json!({"candidates":[invalid]})),
                     "player"
                 )
                 .is_err()
@@ -1636,7 +1622,7 @@ mod tests {
         revised.buildup = "revised".into();
         let prepared = selected
             .prepare_revision(
-                checked::<ComedyOpenings>(json!({"candidates":[revised]})),
+                checked_with_schema(revision_schema.clone(), json!({"candidates":[revised]})),
                 "player",
             )
             .unwrap();
@@ -1647,7 +1633,7 @@ mod tests {
         };
         let foreign = selected
             .prepare_revision(
-                checked::<ComedyOpenings>(json!({"candidates":[revised]})),
+                checked_with_schema(revision_schema.clone(), json!({"candidates":[revised]})),
                 "player",
             )
             .unwrap();
@@ -1656,7 +1642,7 @@ mod tests {
         assert_eq!(other.comedy_opening().cloned(), before);
         let stale = selected
             .prepare_revision(
-                checked::<ComedyOpenings>(json!({"candidates":[revised]})),
+                checked_with_schema(revision_schema, json!({"candidates":[revised]})),
                 "player",
             )
             .unwrap();
@@ -1754,7 +1740,9 @@ mod tests {
                 .push(ready_payoff_hook());
         }
         let mut planner = WorldPlanningSession::new(
-            world,
+            crate::components::planning::state::StoredPlanningState::new(world)
+                .check()
+                .unwrap(),
             settings,
             empty_context(),
             "continue".into(),
@@ -1795,7 +1783,8 @@ mod tests {
         );
     }
     fn payoff_selection(creative: &CreativePlanning<'_>) -> OpeningSelection {
-        let candidates: Vec<_> = (0..creative.config.event_designer().payoff.candidate_count)
+        let count = creative.config.event_designer().payoff.candidate_count;
+        let candidates: Vec<_> = (0..count)
             .map(|_| Opening {
                 beginning: "begin".into(),
                 new_details: vec![],
@@ -1805,7 +1794,10 @@ mod tests {
             })
             .collect();
         creative
-            .choose(checked::<Openings>(json!({"candidates": candidates})))
+            .choose(checked_with_schema(
+                Openings::schema(count).unwrap(),
+                json!({"candidates": candidates}),
+            ))
             .unwrap()
     }
     #[test]
@@ -1968,7 +1960,9 @@ mod tests {
         state.last_trace = Some(json!({"diagnostic_only":"changed"}));
         state.creative.opening_trace = Some(json!({"diagnostic_only":"also changed"}));
         let mut left = WorldPlanningSession::new(
-            world,
+            crate::components::planning::state::StoredPlanningState::new(world)
+                .check()
+                .unwrap(),
             &planning,
             context.clone(),
             "continue".into(),
@@ -1983,7 +1977,9 @@ mod tests {
         )
         .unwrap();
         let mut right = WorldPlanningSession::new(
-            changed,
+            crate::components::planning::state::StoredPlanningState::new(changed)
+                .check()
+                .unwrap(),
             &second_planning,
             context.clone(),
             "continue".into(),
@@ -2023,8 +2019,11 @@ mod tests {
             })
             .collect();
         let raw = json!({"candidates":candidates});
-        let selected_a = a.choose(checked::<Openings>(raw.clone())).unwrap();
-        let selected_b = b.choose(checked::<Openings>(raw)).unwrap();
+        let payoff_schema = Openings::schema(first.event_designer().payoff.candidate_count).unwrap();
+        let selected_a = a
+            .choose(checked_with_schema(payoff_schema.clone(), raw.clone()))
+            .unwrap();
+        let selected_b = b.choose(checked_with_schema(payoff_schema, raw)).unwrap();
         left.apply_creative_state(a.finish(Some(selected_a)).unwrap())
             .unwrap();
         right
@@ -2051,7 +2050,7 @@ mod tests {
     fn single_beat_rejects_gag_premise_and_two_tier_escalation_enforces_schema_bounds() {
         use super::super::designer::{
             ComedyEscalationOutput, EscalationDecision, OpeningConstraints,
-            allowed_escalation_decisions, valid_comedy_opening_indices, validate_escalation_output,
+            allowed_escalation_decisions,
         };
         use super::super::drama::events::{ComedyBeatMode, ComedyOpening, ComedyOpenings};
 
@@ -2060,23 +2059,29 @@ mod tests {
             required: vec!["a".into()],
             counterparts: vec!["b".into()],
         };
-        let with_premise = ComedyOpenings {
-            candidates: vec![ComedyOpening {
-                mode: ComedyBeatMode::Volley,
-                buildup: "buildup".into(),
-                punch: "line".into(),
-                aftershock: Some("after".into()),
-                new_details: vec![],
-                actors: vec!["a".into(), "b".into()],
-                selection_actors: vec!["a".into()],
-                unresolved: "next".into(),
-                gag_premise: Some("ongoing bit".into()),
-            }],
-        };
-        assert!(valid_comedy_opening_indices(&with_premise, &constraints, 3, false, "player").is_err());
+        let with_premise = ComedyOpenings::new(vec![ComedyOpening {
+            mode: ComedyBeatMode::Volley,
+            buildup: "buildup".into(),
+            punch: "line".into(),
+            aftershock: Some("after".into()),
+            new_details: vec![],
+            actors: vec!["a".into(), "b".into()],
+            selection_actors: vec!["a".into()],
+            unresolved: "next".into(),
+            gag_premise: Some("ongoing bit".into()),
+        }]);
+        assert!(
+            with_premise
+                .clone()
+                .check_comedy(&constraints, 3, false, "player")
+                .is_err()
+        );
         assert_eq!(
-            valid_comedy_opening_indices(&with_premise, &constraints, 3, true, "player").unwrap(),
-            vec![0]
+            with_premise
+                .check_comedy(&constraints, 3, true, "player")
+                .unwrap()
+                .indices(),
+            &[0]
         );
 
         // Two-tier beat control (soft_beats = 3, hard_max_beats = 5)
@@ -2126,9 +2131,9 @@ mod tests {
             vec![EscalationDecision::Resolve, EscalationDecision::Drop]
         );
         assert!(!past5);
-        let escalate_out = ComedyEscalationOutput {
-            decision: EscalationDecision::Escalate,
-            opening: Some(ComedyOpening {
+        let escalate_out = ComedyEscalationOutput::new(
+            EscalationDecision::Escalate,
+            Some(ComedyOpening {
                 mode: ComedyBeatMode::Volley,
                 buildup: "b".into(),
                 punch: "p".into(),
@@ -2139,9 +2144,10 @@ mod tests {
                 unresolved: "u".into(),
                 gag_premise: None,
             }),
-        };
+        );
         assert!(
-            validate_escalation_output(&escalate_out, &b5, &["a".into(), "b".into()], "player")
+            escalate_out
+                .check(&b5, &["a".into(), "b".into()], "player")
                 .is_err()
         );
     }

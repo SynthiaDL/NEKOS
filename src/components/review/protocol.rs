@@ -1,22 +1,109 @@
-use crate::components::planning::proposals::ProposalCatalog;
-use crate::components::planning::proposals::Rejections;
-use crate::components::planning::proposals::RejectionsChecked;
+//! Review wire decoding and proposal-feedback validation boundary.
+//! Raw wire DTOs stay private to this module.
+use crate::components::{
+    planning::proposals::{ProposalCatalog, ProposalRejection, Rejections, RejectionsChecked},
+    review::{
+        client::{AuditTask, ReviewOutput, audit_task, continuity_audit_task, verify_context},
+        types::{
+            AuditResult, AuditResultData, CheckedAuditResult, CheckedContinuityAuditResult,
+            CheckedVerificationResult, VerificationResult, VerificationResultData,
+        },
+    },
+};
 use nekos_contracts::state::Unchecked;
-use nekos_inference::types::StructuredClient;
+use nekos_inference::{
+    LogicalContext,
+    types::{CallInput, InputPart, ModelOutput, StructuredClient},
+};
+use schemars::schema_for;
+use serde_json::Value;
+
+// Common audit response; provider strictness is enforced on its schema.
+// Wire DTOs accept metadata and tool extensions that their request schema permits,
+// and omit `///` doc comments so internal notes never leak into model schemas.
+#[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+struct AuditWire {
+    #[serde(default)]
+    proposal_rejections: Vec<ProposalRejection>,
+    requires_revision: bool,
+    review: String,
+}
+
+// Continuity audits must provide the narrative's elapsed time as a non-null integer.
+#[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+struct ContinuityAuditWire {
+    #[serde(default)]
+    proposal_rejections: Vec<ProposalRejection>,
+    requires_revision: bool,
+    review: String,
+    elapsed_minutes: u32,
+}
+
+pub(super) fn audit_schema(task: AuditTask) -> crate::Result<Value> {
+    Ok(match task {
+        AuditTask::General | AuditTask::Character => serde_json::to_value(schema_for!(AuditWire))?,
+        AuditTask::Continuity => serde_json::to_value(schema_for!(ContinuityAuditWire))?,
+    })
+}
+
+pub(super) fn verification_schema() -> crate::Result<Value> {
+    Ok(serde_json::to_value(schema_for!(AuditWire))?)
+}
+
+pub(super) fn decode_audit(task: AuditTask, value: Value) -> crate::Result<CheckedAuditResult> {
+    match task {
+        AuditTask::General | AuditTask::Character => {
+            let wire: AuditWire = serde_json::from_value(value)?;
+            Ok(AuditResult::new(AuditResultData {
+                proposal_rejections: wire.proposal_rejections,
+                requires_revision: wire.requires_revision,
+                review: wire.review,
+                elapsed_minutes: None,
+            })
+            .check(task)?)
+        }
+        AuditTask::Continuity => Ok(decode_continuity_audit(value)?.into_audit_checked()),
+    }
+}
+
+pub(super) fn decode_continuity_audit(value: Value) -> crate::Result<CheckedContinuityAuditResult> {
+    let wire: ContinuityAuditWire = serde_json::from_value(value)?;
+    Ok(AuditResult::new(AuditResultData {
+        proposal_rejections: wire.proposal_rejections,
+        requires_revision: wire.requires_revision,
+        review: wire.review,
+        elapsed_minutes: Some(wire.elapsed_minutes),
+    })
+    .check_continuity()?)
+}
+
+pub(super) fn decode_verification(value: Value) -> crate::Result<CheckedVerificationResult> {
+    let wire: AuditWire = serde_json::from_value(value)?;
+    Ok(VerificationResult::new(VerificationResultData {
+        proposal_rejections: wire.proposal_rejections,
+        passed: !wire.requires_revision,
+        review: wire.review,
+    })
+    .check())
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ReviewResult<T, State = Unchecked> {
     value: T,
     state: State,
 }
+
 #[derive(Debug, Clone)]
 pub(crate) struct FeedbackChecked {
     rejections: Rejections<RejectionsChecked>,
 }
+
 impl<T: serde::Serialize, State> serde::Serialize for ReviewResult<T, State> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         self.value.serialize(s)
     }
 }
+
 impl<T> ReviewResult<T, FeedbackChecked> {
     pub(crate) fn value(&self) -> &T {
         &self.value
@@ -26,24 +113,13 @@ impl<T> ReviewResult<T, FeedbackChecked> {
         (self.value, self.state.rejections)
     }
 }
-use crate::components::{
-    planning::proposals::ProposalRejection,
-    review::{
-        client::{AuditTask, ReviewOutput, audit_task, verify_context},
-        types::{AuditResult, VerificationResult},
-    },
-};
-use nekos_inference::{
-    LogicalContext,
-    types::{CallInput, InputPart, ModelOutput},
-};
 
 pub(crate) trait ProposalFeedbackPayload: serde::Serialize + Sized {
     fn proposal_rejections(&self) -> &[ProposalRejection];
     fn requires_revision(&self) -> bool;
 }
 
-impl ProposalFeedbackPayload for AuditResult {
+impl ProposalFeedbackPayload for CheckedAuditResult {
     fn proposal_rejections(&self) -> &[ProposalRejection] {
         &self.proposal_rejections
     }
@@ -52,7 +128,16 @@ impl ProposalFeedbackPayload for AuditResult {
     }
 }
 
-impl ProposalFeedbackPayload for VerificationResult {
+impl ProposalFeedbackPayload for CheckedContinuityAuditResult {
+    fn proposal_rejections(&self) -> &[ProposalRejection] {
+        &self.proposal_rejections
+    }
+    fn requires_revision(&self) -> bool {
+        self.requires_revision
+    }
+}
+
+impl ProposalFeedbackPayload for CheckedVerificationResult {
     fn proposal_rejections(&self) -> &[ProposalRejection] {
         &self.proposal_rejections
     }
@@ -95,9 +180,28 @@ struct AuditCall<'a, R: ?Sized> {
     instructions: &'a str,
 }
 
-impl<R: StructuredClient + ?Sized> ReviewCall<AuditResult> for AuditCall<'_, R> {
-    async fn execute(&self, context: &LogicalContext) -> crate::Result<ReviewOutput<AuditResult>> {
+impl<R: StructuredClient + ?Sized> ReviewCall<CheckedAuditResult> for AuditCall<'_, R> {
+    async fn execute(
+        &self,
+        context: &LogicalContext,
+    ) -> crate::Result<ReviewOutput<CheckedAuditResult>> {
         audit_task(self.client, self.task, self.instructions, context).await
+    }
+}
+
+struct ContinuityAuditCall<'a, R: ?Sized> {
+    client: &'a R,
+    instructions: &'a str,
+}
+
+impl<R: StructuredClient + ?Sized> ReviewCall<CheckedContinuityAuditResult>
+    for ContinuityAuditCall<'_, R>
+{
+    async fn execute(
+        &self,
+        context: &LogicalContext,
+    ) -> crate::Result<ReviewOutput<CheckedContinuityAuditResult>> {
+        continuity_audit_task(self.client, self.instructions, context).await
     }
 }
 
@@ -106,11 +210,13 @@ struct VerificationCall<'a, R: ?Sized> {
     instructions: &'a str,
 }
 
-impl<R: StructuredClient + ?Sized> ReviewCall<VerificationResult> for VerificationCall<'_, R> {
+impl<R: StructuredClient + ?Sized> ReviewCall<CheckedVerificationResult>
+    for VerificationCall<'_, R>
+{
     async fn execute(
         &self,
         context: &LogicalContext,
-    ) -> crate::Result<ReviewOutput<VerificationResult>> {
+    ) -> crate::Result<ReviewOutput<CheckedVerificationResult>> {
         verify_context(self.client, self.instructions, context).await
     }
 }
@@ -188,7 +294,7 @@ pub(crate) async fn checked_audit<R: StructuredClient>(
     proposals: &ProposalCatalog,
     request: super::requests::AuditRequest,
     previous: &mut Vec<ModelOutput<serde_json::Value>>,
-) -> crate::Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
+) -> crate::Result<ReviewOutput<ReviewResult<CheckedAuditResult, FeedbackChecked>>> {
     execute_with_feedback_check(
         proposals,
         request.context,
@@ -202,13 +308,32 @@ pub(crate) async fn checked_audit<R: StructuredClient>(
     .await
 }
 
+pub(crate) async fn checked_continuity_audit<R: StructuredClient>(
+    client: &R,
+    proposals: &ProposalCatalog,
+    request: super::requests::AuditRequest,
+    previous: &mut Vec<ModelOutput<serde_json::Value>>,
+) -> crate::Result<ReviewOutput<ReviewResult<CheckedContinuityAuditResult, FeedbackChecked>>> {
+    debug_assert_eq!(request.task, AuditTask::Continuity);
+    execute_with_feedback_check(
+        proposals,
+        request.context,
+        ContinuityAuditCall {
+            client,
+            instructions: &request.instructions,
+        },
+        previous,
+    )
+    .await
+}
+
 pub(crate) async fn checked_verification<R: StructuredClient>(
     client: &R,
     proposals: &ProposalCatalog,
     instructions: &str,
     context: LogicalContext,
     previous: &mut Vec<ModelOutput<serde_json::Value>>,
-) -> crate::Result<ReviewOutput<ReviewResult<VerificationResult, FeedbackChecked>>> {
+) -> crate::Result<ReviewOutput<ReviewResult<CheckedVerificationResult, FeedbackChecked>>> {
     execute_with_feedback_check(
         proposals,
         context,
@@ -219,4 +344,20 @@ pub(crate) async fn checked_verification<R: StructuredClient>(
         previous,
     )
     .await
+}
+
+#[cfg(test)]
+mod proposal_tests {
+    use super::{AuditTask, decode_audit, decode_verification};
+
+    #[test]
+    fn shared_wires_preserve_rejection_feedback() {
+        let rejection = serde_json::json!({"proposal_ref":"payoff:h:turn-3","scope":"current_proposal", "faulty_premise":"approval refutes complaint", "basis":"distinct claims", "future_impact":null});
+        let payload = serde_json::json!({"requires_revision":true,"review":"repair", "proposal_rejections":[rejection]});
+        let audit = decode_audit(AuditTask::General, payload.clone()).unwrap();
+        assert_eq!(audit.proposal_rejections.len(), 1);
+        let verification = decode_verification(payload).unwrap();
+        assert!(!verification.passed);
+        assert_eq!(audit.proposal_rejections, verification.proposal_rejections);
+    }
 }

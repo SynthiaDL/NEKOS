@@ -3,7 +3,7 @@ use super::{
     AuditId,
     client::{AuditTask, audit_schema},
     config::{
-        AuditConfig, AuditWorldMode, CheckedReviewConfig, HistoryPolicy, PrefixScope,
+        AuditWorldMode, CheckedAuditConfig, CheckedReviewConfig, HistoryPolicy, PrefixScope,
         SingleReviewConfig,
     },
     inputs::review_shared_input,
@@ -56,7 +56,7 @@ pub struct AuditRequest {
     pub instructions: String,
     pub context: LogicalContext,
 }
-pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest {
+pub fn audit_request(audit: CheckedAuditConfig<'_>, input: AuditInput<'_>) -> AuditRequest {
     let turn = input.turn();
     let world = match audit.world {
         AuditWorldMode::Review => {
@@ -246,7 +246,7 @@ pub(crate) fn review_base_prewarm_targets(
         &review.revision_continuity.prefix_scope,
     )?;
     if let Some((request, logical)) =
-        super::repetition::prewarm_target(&review.repetition, context, request_id)?
+        super::repetition::prewarm_target(review.repetition(), context, request_id)?
     {
         targets.push(ReviewBasePrewarmTarget {
             client: ReviewBaseClientRef::Repetition,
@@ -273,8 +273,21 @@ mod tests {
     use super::*;
     use crate::components::context::TranscriptTurn;
     use crate::components::review::AuditId;
+    use crate::components::review::config::AuditConfig;
     use nekos_contracts::persistence::ArchivedTurn;
     use nekos_contracts::persistence::Session;
+
+    fn checked_with_audits(audits: Vec<AuditConfig>) -> CheckedReviewConfig {
+        let mut raw = crate::components::review::config::file::ReviewConfigFile::parse(
+            include_str!("../../../review.toml"),
+        )
+        .unwrap()
+        .resolve(std::path::Path::new("."))
+        .unwrap()
+        .into_unchecked();
+        raw.audits = audits;
+        raw.check().unwrap()
+    }
     fn context() -> StoryContext {
         StoryContext {
             session: Session {
@@ -309,12 +322,12 @@ mod tests {
         let draft = crate::components::writing::TurnDraft::new(77, "candidate".into())
             .check("player")
             .unwrap();
-        let policy = HistoryPolicy::Compact {
-            compaction_limit: 55_000,
-            retain_turns: 1,
-        };
+        let policy = HistoryPolicy::compact(55_000, 1).unwrap();
+        let cont_id = AuditId::new("arbitrary-name").unwrap();
+        let general_id = AuditId::new("general-name").unwrap();
+        let no_world_id = AuditId::new("no-world-name").unwrap();
         let config = AuditConfig {
-            id: AuditId::new("arbitrary-name").unwrap(),
+            id: cont_id.clone(),
             task: AuditTask::Continuity,
             instructions: "for {{PLAYER_CHARACTER}}".into(),
             task_instructions: String::new(),
@@ -322,8 +335,20 @@ mod tests {
             world: AuditWorldMode::Review,
             prefix_scope: PrefixScope::Private,
         };
+        let general = AuditConfig {
+            id: general_id.clone(),
+            task: AuditTask::General,
+            ..config.clone()
+        };
+        let no_world = AuditConfig {
+            id: no_world_id.clone(),
+            task: AuditTask::General,
+            world: AuditWorldMode::None,
+            ..config.clone()
+        };
+        let checked = checked_with_audits(vec![config, general, no_world]);
         let request = audit_request(
-            &config,
+            checked.audit(&cont_id).unwrap(),
             AuditInput {
                 context: &context,
                 user_input: "new-input",
@@ -370,12 +395,8 @@ mod tests {
         assert!(input.contains("## 本轮计时契约"));
         assert!(!input.contains("elapsed_minutes"));
 
-        let general = AuditConfig {
-            task: AuditTask::General,
-            ..config.clone()
-        };
         let general_req = audit_request(
-            &general,
+            checked.audit(&general_id).unwrap(),
             AuditInput {
                 context: &context,
                 user_input: "new-input",
@@ -390,12 +411,8 @@ mod tests {
         assert!(general_input.contains("world"));
         assert!(!general_input.contains("## 本轮计时契约"));
 
-        let no_world = AuditConfig {
-            world: AuditWorldMode::None,
-            ..config
-        };
         let stripped = audit_request(
-            &no_world,
+            checked.audit(&no_world_id).unwrap(),
             AuditInput {
                 context: &context,
                 user_input: "new-input",
@@ -417,10 +434,7 @@ mod tests {
         let draft = crate::components::writing::TurnDraft::new(77, "candidate".into())
             .check("player")
             .unwrap();
-        let policy = HistoryPolicy::Compact {
-            compaction_limit: 55_000,
-            retain_turns: 1,
-        };
+        let policy = HistoryPolicy::compact(55_000, 1).unwrap();
         let config = SingleReviewConfig {
             instructions: "check".into(),
             task_instructions: String::new(),
@@ -483,7 +497,7 @@ mod tests {
         for target in &full_targets {
             assert_eq!(
                 target.context.compaction,
-                nekos_inference::CompactionPolicy::Full
+                nekos_inference::CompactionPolicy::full()
             );
             assert_eq!(target.context.required_from_entry_id, None);
         }

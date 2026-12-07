@@ -1,7 +1,23 @@
 use nekos::components::planning::drama::activity::{
     Activity, ActivityScene, DurationBasis, Span, State, Turn,
 };
-use nekos::components::planning::drama::realization::{Scale, default_profiles};
+use nekos::components::planning::drama::realization::{Profile, Relation, Scale, Target};
+use strum::VariantArray;
+
+pub(super) fn default_profiles() -> Vec<Profile> {
+    Scale::VARIANTS
+        .iter()
+        .copied()
+        .map(|scale| Profile {
+            scale,
+            scale_weight: 1,
+            relation_weight: 1,
+            required: false,
+            relation: Relation::Participation,
+            target: Target::SceneNpc,
+        })
+        .collect()
+}
 use nekos::components::planning::drama::{
     DramaConfig, DramaState, Eligibility, Facet, Impact, InterventionAssessment,
 };

@@ -1,38 +1,9 @@
 //! Explicit model and sampling projections; archival and diagnostic data stay out.
-use super::{ActivityCoupling, DramaState, Replacement, Status, brief::FacetBrief, events};
-use crate::components::planning::proposals::FeedbackView;
-use crate::components::planning::proposals::HookView;
-use crate::components::planning::proposals::feedback_input;
-use crate::components::planning::proposals::hook_projection;
+use super::{ActivityCoupling, DramaState, Replacement, Status, brief::FacetBrief};
 use serde::Serialize;
 
 fn is_empty_slice<T>(slice: &[T]) -> bool {
     slice.is_empty()
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct CreativeView<'a> {
-    pub proposal_rejections: Vec<FeedbackView<'a>>,
-    pub hooks: Vec<HookView<'a>>,
-    #[serde(rename = "selected_payoff")]
-    pub selected_payoff_hook_id: Option<&'a String>,
-    pub payoff_opening: Option<&'a events::Opening>,
-}
-impl<'a> CreativeView<'a> {
-    pub fn new(state: &'a DramaState, live_only: bool) -> Self {
-        let c = &state.creative;
-        Self {
-            proposal_rejections: feedback_input(&c.proposal_rejections),
-            hooks: c
-                .hooks
-                .iter()
-                .filter(|h| !live_only || h.status.is_open())
-                .map(|h| hook_projection(h, c.hook_plan_blocked(&h.id)))
-                .collect(),
-            selected_payoff_hook_id: c.selected_payoff.as_ref().map(|p| &p.hook_id),
-            payoff_opening: c.selected_payoff.as_ref().map(|p| &p.opening),
-        }
-    }
 }
 
 /// Minimal premise & evidence for the single payoff hook selected this turn.
@@ -154,7 +125,7 @@ pub fn sampling_seed(root: &str, boundary: Option<&str>, input: &str) -> crate::
 mod tests {
     use super::*;
     use crate::components::planning::drama::{
-        Direction, DirectionCore, ExitKind, Facet, RetiredDirection, Selection, Status,
+        Direction, DirectionCore, ExitKind, Facet, RetiredDirection, Selection, Status, events,
         realization::{Realization, Relationship, Scale},
     };
 
@@ -254,13 +225,9 @@ mod tests {
             assert!(review.get(field).is_none(), "{field}");
         }
         assert_eq!(serde_json::to_value(&state).unwrap(), archived);
-        let planner = serde_json::to_value(CreativeView::new(&state, true)).unwrap();
-        assert_eq!(planner["hooks"].as_array().unwrap().len(), 1);
-        assert_eq!(planner["hooks"][0]["id"], "hook-open");
-        assert_eq!(
-            planner["hooks"][0]["created_at"],
-            "2026-09-06T08:05:00+09:00"
-        );
+        assert_eq!(state.creative.hooks.len(), 2);
+        assert!(state.creative.hooks[0].status.is_open());
+        assert!(!state.creative.hooks[1].status.is_open());
     }
 
     #[test]

@@ -3,7 +3,7 @@ use crate::{Error, Result};
 use nekos_contracts::Usage;
 // Subscription-backed Claude Code structured inference.
 use crate::types::{ModelContent, ModelMetrics, ModelOutput};
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     process::Stdio,
@@ -23,18 +23,27 @@ const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation pro
     Do not create files, run commands, or call tools to maintain this history. \
     The only tool to call is StructuredOutput, using the supplied response schema. \
     Maintain an indexed NEKOS reference history, separate from the CLI transcript. \
-    NEKOS_WRITER_HISTORY_SYNC is authoritative: retain exactly its first retain_messages entries, \
+    NEKOS_HISTORY_SYNC is authoritative: retain exactly its first retain_messages entries, \
     discard all later entries, and append the indexed NEKOS_HISTORY messages supplied with it. \
     Discarded entries and all obsolete call directions are non-canonical, even if still visible in the CLI transcript. \
     Only the resulting reference history and NEKOS_CURRENT_INPUT may supply task context. \
     After each successful response, tentatively append the current input as one user entry and your returned structured JSON as one model entry. \
     These two entries are candidates, not committed facts; the next sync can replace them with authoritative committed history. \
-    Follow only the latest current input's task and revision directions.";
+    Follow only the latest current input's task instructions.";
+
+#[derive(Serialize)]
+struct ClaudeIdentity<'a> {
+    protocol: &'static str,
+    environment: super::environment::EnvironmentIdentityMaterial<'a>,
+    model: &'a str,
+    effort: &'a str,
+}
 
 pub struct ClaudeTransport {
     binary: PreparedEnvironment,
     model: String,
     effort: String,
+    identity: String,
     invalidation: tokio::sync::watch::Sender<()>,
     cleanup: tokio_util::task::TaskTracker,
     context_limit: crate::ContextLimitPolicy,
@@ -124,10 +133,17 @@ impl ClaudeTransport {
             ));
         }
         crate::backends::cli::validate_effort(&effort, "Claude Code")?;
+        let identity = crate::types::configuration_fingerprint(&ClaudeIdentity {
+            protocol: "claude-code-v1",
+            environment: binary.identity_material(),
+            model: &model,
+            effort: &effort,
+        });
         Ok(Self {
             binary,
             model,
             effort,
+            identity,
             context_limit,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
             invalidation: tokio::sync::watch::channel(()).0,
@@ -459,10 +475,7 @@ impl crate::Backend for ClaudeTransport {
         ))
     }
     fn identity(&self) -> String {
-        crate::types::configuration_fingerprint(
-            &json!({"binary": self.binary.identity(), "model": self.model,
-            "effort": self.effort, "protocol": "claude-code-v1"}),
-        )
+        self.identity.clone()
     }
     fn policy(&self) -> crate::SessionPolicy {
         crate::SessionPolicy::new(self.context_limit)
@@ -491,7 +504,6 @@ impl ClaudeTransport {
                 request,
                 context,
                 &crate::backends::cli::CallProfile {
-                    backend: BACKEND,
                     display_name: "Claude Code",
                     default_effort: &self.effort,
                     history_protocol: HISTORY_CONTINUATION_PROTOCOL,

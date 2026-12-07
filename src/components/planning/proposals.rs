@@ -155,6 +155,7 @@ impl Proposal {
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProposalWire {
     reference: String,
     kind: ProposalKind,
@@ -224,6 +225,7 @@ impl TryFrom<ProposalWire> for Proposal {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct RejectionRecord {
     pub turn: usize,
     pub sources: Vec<String>,
@@ -428,33 +430,6 @@ impl crate::components::planning::drama::events::CreativeState {
     }
 }
 
-/// Remove only creative instructions. Events, established setup details and evidence survive.
-pub fn apply(
-    state: &mut DramaState,
-    records: &[RejectionRecord],
-    payoff_backoff_schedule: &[usize],
-) {
-    state.reject_proposals(records, payoff_backoff_schedule);
-}
-
-/// Model-facing feedback deliberately excludes archived rejected content.
-#[derive(Debug, Clone, Serialize)]
-pub struct FeedbackView<'a> {
-    turn: usize,
-    sources: &'a [String],
-    rejection: &'a ProposalRejection,
-}
-pub fn feedback_input(records: &[RejectionRecord]) -> Vec<FeedbackView<'_>> {
-    records
-        .iter()
-        .map(|r| FeedbackView {
-            turn: r.turn,
-            sources: &r.sources,
-            rejection: &r.rejection,
-        })
-        .collect()
-}
-
 /// Writer-facing rejection feedback omits internal audit sources, proposal refs, and turn counters,
 /// and is scoped to same-turn revisions or entities still active in the Writer projection.
 #[derive(Debug, Clone, Serialize)]
@@ -465,6 +440,25 @@ pub struct WriterFeedbackView<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     future_impact: Option<&'a str>,
 }
+impl<'a> From<&'a RejectionRecord> for WriterFeedbackView<'a> {
+    fn from(r: &'a RejectionRecord) -> Self {
+        let (scope, future_impact) = match &r.rejection.scope {
+            RejectionScope::CurrentProposal => (ScopeWire::CurrentProposal, None),
+            RejectionScope::FuturePlan { impact } => (ScopeWire::FuturePlan, Some(impact.as_str())),
+        };
+        Self {
+            scope,
+            faulty_premise: &r.rejection.faulty_premise,
+            basis: &r.rejection.basis,
+            future_impact,
+        }
+    }
+}
+pub fn writer_rejection_requirements_input(
+    records: &[RejectionRecord],
+) -> Vec<WriterFeedbackView<'_>> {
+    records.iter().map(WriterFeedbackView::from).collect()
+}
 pub fn writer_feedback_input<'a>(
     records: &'a [RejectionRecord],
     turn: usize,
@@ -473,59 +467,8 @@ pub fn writer_feedback_input<'a>(
     records
         .iter()
         .filter(|r| r.turn == turn || active_owners.contains(r.original.owner_id()))
-        .map(|r| {
-            let (scope, future_impact) = match &r.rejection.scope {
-                RejectionScope::CurrentProposal => (ScopeWire::CurrentProposal, None),
-                RejectionScope::FuturePlan { impact } => {
-                    (ScopeWire::FuturePlan, Some(impact.as_str()))
-                }
-            };
-            WriterFeedbackView {
-                scope,
-                faulty_premise: &r.rejection.faulty_premise,
-                basis: &r.rejection.basis,
-                future_impact,
-            }
-        })
+        .map(WriterFeedbackView::from)
         .collect()
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct HookView<'a> {
-    id: &'a str,
-    proposal: HookProposalView<'a>,
-    status: HookStatus,
-    evidence: &'a [crate::components::planning::drama::events::Citation],
-    ready_since: Option<usize>,
-    created_turn: usize,
-    created_at: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    future_plan_disabled: Option<bool>,
-}
-#[derive(Debug, Clone, Serialize)]
-struct HookProposalView<'a> {
-    detail: &'a str,
-    existing_evidence: &'a Option<crate::components::planning::drama::events::Citation>,
-    earliest_time: &'a Option<String>,
-}
-pub fn hook_projection(
-    h: &crate::components::planning::drama::events::Hook,
-    blocked: bool,
-) -> HookView<'_> {
-    HookView {
-        id: &h.id,
-        status: h.status,
-        evidence: &h.evidence,
-        ready_since: h.ready_since,
-        created_turn: h.created_turn,
-        created_at: &h.created_at,
-        future_plan_disabled: blocked.then_some(true),
-        proposal: HookProposalView {
-            detail: &h.proposal.detail,
-            existing_evidence: &h.proposal.existing_evidence,
-            earliest_time: &h.proposal.earliest_time,
-        },
-    }
 }
 
 fn is_empty_slice<T>(slice: &[T]) -> bool {
@@ -908,5 +851,23 @@ mod wire_tests {
         assert_eq!(serde_json::to_value(opening).unwrap(), wire);
         wire["kind"] = json!("setup");
         assert!(serde_json::from_value::<Proposal>(wire).is_err());
+    }
+
+    #[test]
+    fn proposal_wire_and_rejection_record_deny_unknown_fields() {
+        let mut proposal_wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"mode":"closing","buildup":"begin","punch":"line","aftershock":"after","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next","gag_premise":null}});
+        let record_wire = json!({
+            "turn": 1,
+            "sources": ["continuity"],
+            "rejection": {"proposal_ref":"p", "scope":"current_proposal", "faulty_premise":"premise", "basis":"evidence", "future_impact":null},
+            "original": proposal_wire.clone()
+        });
+        assert!(serde_json::from_value::<RejectionRecord>(record_wire.clone()).is_ok());
+        let mut extra_record = record_wire;
+        extra_record["legacy"] = json!(1);
+        assert!(serde_json::from_value::<RejectionRecord>(extra_record).is_err());
+
+        proposal_wire["legacy"] = json!(1);
+        assert!(serde_json::from_value::<Proposal>(proposal_wire).is_err());
     }
 }

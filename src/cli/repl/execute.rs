@@ -197,7 +197,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     async fn planning_state(
         &self,
         boundary: &Boundary,
-    ) -> Result<nekos::components::planning::state::PlanningState> {
+    ) -> Result<nekos::components::planning::state::CheckedPlanningState> {
         let snapshot = self.snapshot(&boundary.session_id).await?;
         if let Some(state) = snapshot
             .planning
@@ -428,7 +428,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                     .transpose()?
                     .unwrap_or(0);
                 events.push(Event::Drama {
-                    state: state.drama.map(Box::new),
+                    state: state.into_state().drama.map(Box::new),
                     turn,
                     view,
                 });

@@ -14,7 +14,6 @@ pub struct OptionsConfigData {
     pub enabled: bool,
     pub option_count: usize,
     pub history: HistoryPolicy,
-    pub thinking_enabled: bool,
     pub protocol_repair_attempts: usize,
     pub instructions: String,
 }
@@ -53,12 +52,6 @@ impl OptionsConfig {
         if !(1..=8).contains(&self.data.option_count) {
             return Err(Error::InvalidConfiguration(
                 "options.option_count must be in 1..=8".into(),
-            ));
-        }
-        if !self.data.history.is_valid() {
-            return Err(Error::InvalidConfiguration(
-                "options.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }"
-                    .into(),
             ));
         }
         if self.data.protocol_repair_attempts > 3 {
@@ -140,8 +133,7 @@ mod tests {
             .unwrap();
         assert!(checked.enabled);
         assert_eq!(checked.option_count, 3);
-        assert_eq!(checked.history, HistoryPolicy::Full);
-        assert!(checked.thinking_enabled);
+        assert_eq!(checked.history, HistoryPolicy::full());
         assert_eq!(checked.protocol_repair_attempts, 1);
         assert!(checked.instructions.contains("{{PLAYER_CHARACTER}}"));
         assert!(checked.instructions.contains("{{OPTION_COUNT}}"));
@@ -165,15 +157,26 @@ mod tests {
             .unwrap();
         assert!(err.to_string().contains("recent_events"));
 
-        let wrong_version =
-            include_str!("../../../../options.toml").replace("version = 3", "version = 2");
-        let err = file::OptionsConfigFile::parse(&wrong_version)
+        let with_legacy_thinking = format!(
+            "{}\nthinking_enabled = true\n",
+            include_str!("../../../../options.toml")
+        );
+        let err = file::OptionsConfigFile::parse(&with_legacy_thinking)
             .err()
             .unwrap();
-        assert!(
-            err.to_string()
-                .contains("unsupported options config version")
-        );
+        assert!(err.to_string().contains("thinking_enabled"));
+
+        for stale in [2, 3] {
+            let wrong_version = include_str!("../../../../options.toml")
+                .replace("version = 4", &format!("version = {stale}"));
+            let err = file::OptionsConfigFile::parse(&wrong_version)
+                .err()
+                .unwrap();
+            assert!(
+                err.to_string()
+                    .contains("unsupported options config version")
+            );
+        }
 
         let with_legacy_history_window = include_str!("../../../../options.toml")
             .replace("history = \"full\"", "history_window = \"full\"");
@@ -208,36 +211,26 @@ mod tests {
             assert_eq!(raw.check().unwrap().protocol_repair_attempts, good_repair);
         }
 
-        for bad_policy in [
-            HistoryPolicy::Compact {
-                compaction_limit: 512,
-                retain_turns: 4,
-            },
-            HistoryPolicy::Compact {
-                compaction_limit: 60000,
-                retain_turns: 0,
-            },
-            HistoryPolicy::Compact {
-                compaction_limit: 60000,
-                retain_turns: 1001,
-            },
-        ] {
-            let mut bad_history = valid_config();
-            bad_history.history = bad_policy;
-            assert!(bad_history.check().is_err(), "history={bad_policy:?}");
+        for (limit, retain) in [(512, 4), (60000, 0), (60000, 1001)] {
+            assert!(
+                HistoryPolicy::compact(limit, retain).is_err(),
+                "limit={limit}, retain={retain}"
+            );
+            let bad_toml = include_str!("../../../../options.toml").replace(
+                "history = \"full\"",
+                &format!("history = {{ compaction_limit = {limit}, retain_turns = {retain} }}"),
+            );
+            assert!(
+                file::OptionsConfigFile::parse(&bad_toml).is_err(),
+                "limit={limit}, retain={retain}"
+            );
         }
 
         let mut compact_history = valid_config();
-        compact_history.history = HistoryPolicy::Compact {
-            compaction_limit: 60000,
-            retain_turns: 8,
-        };
+        compact_history.history = HistoryPolicy::compact(60000, 8).unwrap();
         assert_eq!(
             compact_history.check().unwrap().history,
-            HistoryPolicy::Compact {
-                compaction_limit: 60000,
-                retain_turns: 8,
-            }
+            HistoryPolicy::compact(60000, 8).unwrap()
         );
 
         let mut empty_instructions = valid_config();

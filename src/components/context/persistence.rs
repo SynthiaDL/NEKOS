@@ -2,18 +2,18 @@
 use super::{StoryContext, TranscriptTurn};
 use crate::components::persistence::{Error, Result};
 use crate::components::writing::persistence::narratives;
-use nekos_contracts::persistence::{ArchivedTurn, Session};
+use nekos_contracts::persistence::{ArchivedTurn, Boundary};
 use nekos_storage::Storage;
 
-pub async fn transcript(storage: &Storage, session_id: &str) -> Result<Vec<TranscriptTurn>> {
-    let turns = storage.history(session_id).await?;
+pub async fn transcript(storage: &Storage, boundary: &Boundary) -> Result<Vec<TranscriptTurn>> {
+    let turns = storage.history_at(boundary).await?;
     hydrate_transcript(storage, turns).await
 }
 
 pub async fn load_context(storage: &Storage, session_id: &str) -> Result<StoryContext> {
     let session = storage.get_session(session_id).await?;
-    // Pin history to the head captured above, even if a different request commits concurrently.
-    let transcript = transcript_at(storage, &session).await?;
+    // Pin history to the boundary captured above, even if a different request commits concurrently.
+    let transcript = transcript(storage, &session.boundary()).await?;
     let initial_time = storage.session_initial_time(session_id).await?;
     let current_time = transcript
         .last()
@@ -28,13 +28,6 @@ pub async fn load_context(storage: &Storage, session_id: &str) -> Result<StoryCo
         scene_context,
         transcript,
     })
-}
-
-async fn transcript_at(storage: &Storage, session: &Session) -> Result<Vec<TranscriptTurn>> {
-    let turns = storage
-        .history_from_head(session.last_turn_id.clone(), None)
-        .await?;
-    hydrate_transcript(storage, turns).await
 }
 
 async fn hydrate_transcript(
@@ -54,7 +47,7 @@ async fn hydrate_transcript(
                         turn.id
                     ))
                 })?
-                .narrative;
+                .into_narrative();
             Ok(TranscriptTurn { turn, narrative })
         })
         .collect()
@@ -62,13 +55,13 @@ async fn hydrate_transcript(
 
 pub async fn search_history(
     storage: &Storage,
-    session_id: &str,
+    boundary: &Boundary,
     query: &str,
 ) -> Result<Vec<TranscriptTurn>> {
     if query.is_empty() {
         return Ok(vec![]);
     }
-    Ok(transcript(storage, session_id)
+    Ok(transcript(storage, boundary)
         .await?
         .into_iter()
         .filter(|t| t.turn.user_input.contains(query) || t.narrative.contains(query))

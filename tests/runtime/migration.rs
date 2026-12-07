@@ -206,3 +206,59 @@ async fn runtime_rejects_legacy_wal_database_without_checkpointing_it() {
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert_eq!(std::fs::read(&wal_path).unwrap(), wal_before);
 }
+
+#[tokio::test]
+async fn v14_implicit_cross_session_is_rejected_by_runtime_then_migrated_to_v15() {
+    use nekos_contracts::backend::CacheStrategyKind;
+    use tokio_rusqlite::rusqlite::Connection;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("v14-implicit.sqlite3");
+    {
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(nekos_storage_schema::SQL).unwrap();
+        db.pragma_update(None, "user_version", 14).unwrap();
+        db.execute_batch(
+            r#"INSERT INTO sessions(id, player_character, initial_time)
+                 VALUES ('s1', '嘉祥', '2026-10-01T12:00:00Z');
+               INSERT INTO session_last_turns(session_id) VALUES ('s1');
+               INSERT INTO generation_attempts(id, session_id, request_id, kind, status)
+                 VALUES ('att-1', 's1', 'req-1', 'turn', 'completed');
+               INSERT INTO generation_stages
+                 (attempt_id, stage_index, stage, backend, model, output, usage_json, cache_strategy)
+               VALUES
+                 ('att-1', 0, 'writer', 'http-legacy', 'm1', 'out0',
+                  '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"visible_output_tokens":5,"reasoning_tokens":0,"total_tokens":15}',
+                  'implicit_cross_session'),
+                 ('att-1', 1, 'writer', 'codex-app-server', 'm2', 'out1',
+                  '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"visible_output_tokens":5,"reasoning_tokens":0,"total_tokens":15}',
+                  'explicit_cross_session'),
+                 ('att-1', 2, 'writer', 'claude-code', 'm3', 'out2',
+                  '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"visible_output_tokens":5,"reasoning_tokens":0,"total_tokens":15}',
+                  'single_session_only');"#,
+        )
+        .unwrap();
+    }
+    let before = std::fs::read(&path).unwrap();
+    let Err(error) = Storage::open(&path).await else {
+        panic!("v14 database unexpectedly opened in v15 runtime");
+    };
+    assert!(matches!(error, StorageError::IncompatibleDatabaseSchema(_)));
+    assert!(error.to_string().contains("nekos-storage-migrate"));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    nekos_storage_migrate::apply(&path).unwrap();
+
+    let storage = Storage::open(&path).await.unwrap();
+    let stages = storage.stages("att-1").await.unwrap();
+    assert_eq!(stages.len(), 3);
+    assert_eq!(stages[0].cache_strategy, None);
+    assert_eq!(
+        stages[1].cache_strategy,
+        Some(CacheStrategyKind::ExplicitCrossSession)
+    );
+    assert_eq!(
+        stages[2].cache_strategy,
+        Some(CacheStrategyKind::SingleSessionOnly)
+    );
+}

@@ -94,7 +94,7 @@ impl Storage {
                 tx.execute(
                     "UPDATE generation_attempts
                      SET status = 'cancelled', error = NULL, finished_at = unixepoch()
-                     WHERE id = ?1 AND linked_turn_id IS NULL",
+                     WHERE id = ?1 AND linked_turn_id IS NULL AND status = 'running'",
                     rusqlite::params![attempt_id],
                 )?;
                 tx.commit()?;
@@ -112,7 +112,7 @@ impl Storage {
                 tx.execute(
                     "UPDATE generation_attempts
                      SET status = 'failed', error = ?2, finished_at = unixepoch()
-                     WHERE id = ?1 AND linked_turn_id IS NULL",
+                     WHERE id = ?1 AND linked_turn_id IS NULL AND status = 'running'",
                     rusqlite::params![values.0, values.1],
                 )?;
                 tx.commit()?;
@@ -236,6 +236,8 @@ impl Storage {
                 }
                 sql.push_str(" ORDER BY created_at DESC, id DESC");
                 if let Some(lim) = limit {
+                    // SQLite LIMIT takes a signed 64-bit integer; saturating huge query bounds
+                    // does not persist data and matches an unbounded row cap.
                     params.push(Box::new(i64::try_from(lim).unwrap_or(i64::MAX)));
                     let _ = write!(sql, " LIMIT ?{}", params.len());
                 }
@@ -433,11 +435,29 @@ fn finish_read_only(db: &rusqlite::Connection, attempt: &str) -> rusqlite::Resul
         WHERE id=?1 AND kind IN ('options','prewarm') AND status='running' AND linked_turn_id IS NULL", [attempt])
 }
 
+fn encode_optional_u64(value: Option<u64>, column: &str) -> rusqlite::Result<Option<i64>> {
+    value
+        .map(|raw| {
+            i64::try_from(raw).map_err(|_| {
+                rusqlite::Error::ToSqlConversionFailure(Box::new(
+                    DocumentError::InvalidStoredDocument(format!(
+                        "generation_stages.{column} exceeds SQLite i64::MAX: {raw}"
+                    )),
+                ))
+            })
+        })
+        .transpose()
+}
+
 fn insert_stage(
     db: &rusqlite::Connection,
     stage: &GenerationStage,
     usage: &str,
 ) -> rusqlite::Result<()> {
+    let instructions_bytes = encode_optional_u64(stage.instructions_bytes, "instructions_bytes")?;
+    let physical_input_tokens =
+        encode_optional_u64(stage.physical_input_tokens, "physical_input_tokens")?;
+    let context_window = encode_optional_u64(stage.context_window, "context_window")?;
     db.execute(
         "INSERT INTO generation_stages
          (attempt_id, stage_index, stage, backend, model, input, output, usage_json,
@@ -454,20 +474,15 @@ fn insert_stage(
             stage.input,
             stage.output,
             usage,
+            // Diagnostic durations saturate only above i64::MAX per persistence.md.
             i64::try_from(stage.duration_ms).unwrap_or(i64::MAX),
             i64::from(stage.request_attempts),
             i64::try_from(stage.retry_wait_ms).unwrap_or(i64::MAX),
             stage.cli_version,
-            stage
-                .instructions_bytes
-                .map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX)),
+            instructions_bytes,
             stage.session_reused.map(i64::from),
-            stage
-                .physical_input_tokens
-                .map(|tokens| i64::try_from(tokens).unwrap_or(i64::MAX)),
-            stage
-                .context_window
-                .map(|window| i64::try_from(window).unwrap_or(i64::MAX)),
+            physical_input_tokens,
+            context_window,
             stage.cache_strategy.map(CacheStrategyKind::as_str),
             stage.prefix_cache_key,
             stage.compacted.map(i64::from),
@@ -761,7 +776,7 @@ mod tests {
                 cli_version: Some("claude-code 1.2.3".into()),
                 instructions_bytes: Some(4096),
                 session_reused: Some(false),
-                cache_strategy: Some(CacheStrategyKind::ImplicitCrossSession),
+                cache_strategy: Some(CacheStrategyKind::SingleSessionOnly),
                 prefix_cache_key: Some("prefix-1".into()),
                 compacted: Some(false),
                 physical_input_tokens: Some(120_000),
@@ -833,10 +848,168 @@ mod tests {
             raw_flags,
             vec![
                 (None, None, None),
-                (Some(0), Some("implicit_cross_session".into()), Some(0)),
+                (Some(0), Some("single_session_only".into()), Some(0)),
                 (Some(1), Some("explicit_cross_session".into()), Some(1)),
                 (Some(1), Some("single_session_only".into()), Some(0)),
             ]
         );
+
+        // Legacy `implicit_cross_session` was retired in v15 and must fail on readback.
+        storage
+            .connection
+            .call(|db| {
+                db.execute(
+                    "UPDATE generation_stages SET cache_strategy = 'implicit_cross_session'
+                     WHERE attempt_id = 'attempt' AND stage_index = 1",
+                    [],
+                )?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .unwrap();
+        let err = storage.stages("attempt").await.unwrap_err();
+        assert!(matches!(err, crate::Error::Database(_)), "{err}");
+        assert!(err.to_string().contains("implicit_cross_session"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn cancel_and_fail_do_not_overwrite_completed_read_only_attempts() {
+        let storage = Storage::open_in_memory().await.unwrap();
+        let session = storage
+            .create_session_with_documents("time", "player", vec![])
+            .await
+            .unwrap();
+
+        for (id, kind) in [
+            ("opt-completed", AttemptKind::Options),
+            ("prewarm-completed", AttemptKind::Prewarm),
+        ] {
+            storage
+                .start_attempt(CheckedGenerationAttempt::running(
+                    id.into(),
+                    session.id.clone(),
+                    format!("req-{id}"),
+                    None,
+                    kind,
+                ))
+                .await
+                .unwrap();
+            storage.complete_read_only_attempt(id).await.unwrap();
+
+            storage.cancel_attempt(id).await.unwrap();
+            let after_cancel = storage.get_attempt(id).await.unwrap().unwrap();
+            assert_eq!(after_cancel.status, AttemptStatus::Completed);
+            assert_eq!(after_cancel.linked_turn_id, None);
+
+            storage.fail_attempt(id, "late failure").await.unwrap();
+            let after_fail = storage.get_attempt(id).await.unwrap().unwrap();
+            assert_eq!(after_fail.status, AttemptStatus::Completed);
+            assert_eq!(after_fail.linked_turn_id, None);
+        }
+
+        storage
+            .record_prewarm(
+                session.id.clone(),
+                None,
+                "req-standalone-prewarm".into(),
+                GenerationStage {
+                    attempt_id: "prewarm-standalone".into(),
+                    stage_index: 0,
+                    stage: "prewarm".into(),
+                    backend: "fake".into(),
+                    model: "fake-model".into(),
+                    input: None,
+                    output: "{}".into(),
+                    usage: nekos_contracts::Usage::ZERO,
+                    duration_ms: 5,
+                    request_attempts: 1,
+                    retry_wait_ms: 0,
+                    cli_version: None,
+                    instructions_bytes: None,
+                    session_reused: None,
+                    cache_strategy: None,
+                    prefix_cache_key: None,
+                    compacted: None,
+                    physical_input_tokens: None,
+                    context_window: None,
+                },
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        storage.cancel_attempt("prewarm-standalone").await.unwrap();
+        storage
+            .fail_attempt("prewarm-standalone", "late failure")
+            .await
+            .unwrap();
+        assert_eq!(
+            storage
+                .get_attempt("prewarm-standalone")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            AttemptStatus::Completed
+        );
+
+        // Running attempts still transition cleanly and remain immutable once terminal.
+        for (id, kind) in [
+            ("opt-cancel", AttemptKind::Options),
+            ("prewarm-cancel", AttemptKind::Prewarm),
+            ("turn-cancel", AttemptKind::Turn),
+        ] {
+            storage
+                .start_attempt(CheckedGenerationAttempt::running(
+                    id.into(),
+                    session.id.clone(),
+                    format!("req-{id}"),
+                    None,
+                    kind,
+                ))
+                .await
+                .unwrap();
+            storage.cancel_attempt(id).await.unwrap();
+            assert_eq!(
+                storage.get_attempt(id).await.unwrap().unwrap().status,
+                AttemptStatus::Cancelled
+            );
+            storage.fail_attempt(id, "should not overwrite").await.unwrap();
+            assert_eq!(
+                storage.get_attempt(id).await.unwrap().unwrap().status,
+                AttemptStatus::Cancelled
+            );
+        }
+
+        for (id, kind) in [
+            ("opt-fail", AttemptKind::Options),
+            ("prewarm-fail", AttemptKind::Prewarm),
+            ("turn-fail", AttemptKind::Turn),
+        ] {
+            storage
+                .start_attempt(CheckedGenerationAttempt::running(
+                    id.into(),
+                    session.id.clone(),
+                    format!("req-{id}"),
+                    None,
+                    kind,
+                ))
+                .await
+                .unwrap();
+            storage.fail_attempt(id, "expected failure").await.unwrap();
+            assert_eq!(
+                storage.get_attempt(id).await.unwrap().unwrap().status,
+                AttemptStatus::Failed {
+                    error: "expected failure".into()
+                }
+            );
+            storage.cancel_attempt(id).await.unwrap();
+            assert_eq!(
+                storage.get_attempt(id).await.unwrap().unwrap().status,
+                AttemptStatus::Failed {
+                    error: "expected failure".into()
+                }
+            );
+        }
     }
 }

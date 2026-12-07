@@ -59,38 +59,6 @@ impl TryFrom<ActivityTimeFields> for ActivityTimeConfig {
     }
 }
 
-#[cfg(test)]
-impl Default for ActivityTimeConfig {
-    fn default() -> Self {
-        let (shortest_minutes, longest_minutes) = Span::VARIANTS
-            .iter()
-            .map(|&span| {
-                let (shortest, longest) = match span {
-                    Span::FewMinutes => (2.0, 5.0),
-                    Span::QuarterHour => (10.0, 20.0),
-                    Span::HalfHour => (20.0, 40.0),
-                    Span::Hour => (45.0, 90.0),
-                    Span::Hours => (120.0, 300.0),
-                };
-                ((span, shortest), (span, longest))
-            })
-            .unzip();
-        Self {
-            approach_floor_permille: 150,
-            ordinary_activity_release_rate: 1.0,
-            player_activity_release_rate: 0.5,
-            shortest_minutes,
-            longest_minutes,
-        }
-    }
-}
-
-/// Range used for activities recognized before ranges existed and without any estimate.
-const UNKNOWN: Estimate = Estimate {
-    shortest: Span::FewMinutes,
-    longest: Span::HalfHour,
-};
-
 impl ActivityTimeConfig {
     pub fn new(
         approach_floor_permille: u32,
@@ -152,17 +120,16 @@ impl ActivityTimeConfig {
     }
 
     /// Plausible range in minutes.
-    pub fn bounds(&self, estimate: Option<Estimate>) -> (f64, f64) {
-        let e = estimate.unwrap_or(UNKNOWN);
+    pub fn bounds(&self, estimate: Estimate) -> (f64, f64) {
         (
-            self.shortest_minutes[&e.shortest],
-            self.longest_minutes[&e.longest],
+            self.shortest_minutes[&estimate.shortest],
+            self.longest_minutes[&estimate.longest],
         )
     }
 
     /// Chance an activity has ended `minutes` after it began: none before the shortest
     /// plausible length, certain after the longest, log-uniform in between.
-    fn ended(&self, estimate: Option<Estimate>, minutes: f64) -> f64 {
+    fn ended(&self, estimate: Estimate, minutes: f64) -> f64 {
         let (shortest, longest) = self.bounds(estimate);
         if minutes <= shortest {
             0.0
@@ -176,7 +143,7 @@ impl ActivityTimeConfig {
     /// Per-mille chance that an activity still running `t1` minutes after it began ends by `t2`.
     pub fn leave_permille(
         &self,
-        estimate: Option<Estimate>,
+        estimate: Estimate,
         previous_elapsed_minutes: f64,
         current_elapsed_minutes: f64,
         scope: ReleaseScope,
@@ -198,7 +165,7 @@ impl ActivityTimeConfig {
     /// Per-mille weight for drawing an NPC whose activity has run `t` minutes as a counterpart.
     pub fn approach_permille(
         &self,
-        estimate: Option<Estimate>,
+        estimate: Estimate,
         elapsed_minutes: f64,
         scope: ReleaseScope,
     ) -> u32 {
@@ -228,14 +195,30 @@ mod tests {
     use super::*;
     use Span::{FewMinutes, Hour, QuarterHour};
 
-    #[allow(clippy::unnecessary_wraps)]
-    fn range(shortest: Span, longest: Span) -> Option<Estimate> {
-        Some(Estimate { shortest, longest })
+    fn test_time_config() -> ActivityTimeConfig {
+        let (shortest_minutes, longest_minutes) = Span::VARIANTS
+            .iter()
+            .map(|&span| {
+                let (shortest, longest) = match span {
+                    Span::FewMinutes => (2.0, 5.0),
+                    Span::QuarterHour => (10.0, 20.0),
+                    Span::HalfHour => (20.0, 40.0),
+                    Span::Hour => (45.0, 90.0),
+                    Span::Hours => (120.0, 300.0),
+                };
+                ((span, shortest), (span, longest))
+            })
+            .unzip();
+        ActivityTimeConfig::new(150, 1.0, 0.5, shortest_minutes, longest_minutes).unwrap()
+    }
+
+    fn range(shortest: Span, longest: Span) -> Estimate {
+        Estimate { shortest, longest }
     }
 
     #[test]
     fn nothing_ends_before_the_shortest_and_everything_after_the_longest() {
-        let c = ActivityTimeConfig::default();
+        let c = test_time_config();
         let breakfast = range(QuarterHour, Hour);
         assert_eq!(
             c.leave_permille(breakfast, 0.0, 3.0, ReleaseScope::Scene),
@@ -258,7 +241,7 @@ mod tests {
 
     #[test]
     fn wider_ranges_spread_the_same_interval_thinner() {
-        let c = ActivityTimeConfig::default();
+        let c = test_time_config();
         let chat = range(FewMinutes, QuarterHour);
         let leaning = range(FewMinutes, Hour);
         assert!(
@@ -274,7 +257,7 @@ mod tests {
 
     #[test]
     fn approach_weight_has_a_floor_and_rises_with_elapsed_time() {
-        let c = ActivityTimeConfig::default();
+        let c = test_time_config();
         assert_eq!(
             c.approach_permille(range(Hour, Span::Hours), 0.0, ReleaseScope::Scene),
             150
@@ -287,18 +270,18 @@ mod tests {
 
     #[test]
     fn tables_must_increase_and_keep_shortest_below_longest() {
-        let mut c = ActivityTimeConfig::default();
+        let mut c = test_time_config();
         assert!(c.validate().is_ok());
         c.shortest_minutes.insert(QuarterHour, 1.0);
         assert!(c.validate().is_err());
-        let mut c = ActivityTimeConfig::default();
+        let mut c = test_time_config();
         c.shortest_minutes.insert(FewMinutes, 5.0);
         assert!(c.validate().is_err());
     }
 
     #[test]
     fn deserialization_rejects_missing_spans_and_preserves_the_wire_shape() {
-        let config = ActivityTimeConfig::default();
+        let config = test_time_config();
         let value = serde_json::to_value(&config).unwrap();
         let decoded: ActivityTimeConfig = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), value);
@@ -313,7 +296,7 @@ mod tests {
     fn release_rates_are_independent_and_preserve_time_boundaries() {
         use ReleaseScope::{OrdinaryActivity, PlayerActivity, Scene};
 
-        let mut c = ActivityTimeConfig::default();
+        let mut c = test_time_config();
         let span = range(QuarterHour, Hour);
         assert_eq!(c.leave_permille(span, 0.0, 30.0, OrdinaryActivity), 500);
         assert_eq!(c.leave_permille(span, 0.0, 30.0, PlayerActivity), 293);
@@ -339,7 +322,7 @@ mod tests {
 
     #[test]
     fn rates_are_required_finite_and_positive() {
-        let base = serde_json::to_value(ActivityTimeConfig::default()).unwrap();
+        let base = serde_json::to_value(test_time_config()).unwrap();
         for key in [
             "ordinary_activity_release_rate",
             "player_activity_release_rate",
@@ -356,7 +339,7 @@ mod tests {
         for rate in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut c = ActivityTimeConfig {
                 player_activity_release_rate: rate,
-                ..ActivityTimeConfig::default()
+                ..test_time_config()
             };
             assert!(c.validate().is_err());
             c.player_activity_release_rate = 0.5;

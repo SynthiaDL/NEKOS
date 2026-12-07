@@ -83,7 +83,7 @@ impl PrefixGroup {
             || self.context.fixed != context.fixed
             || self.context.history != context.history
             || self.context.compaction != context.compaction
-            || self.context.required_from_entry_id != context.required_from_entry_id
+            || !required_from_satisfied(&self.context, context)
         {
             return Err(Error::InvalidConfiguration(
                 "prefix group execute requested for a different logical context".into(),
@@ -138,6 +138,30 @@ impl PrefixGroup {
 
 fn closed() -> Error {
     Error::Incomplete("prefix group is closed".into())
+}
+
+fn required_from_satisfied(group: &LogicalContext, caller: &LogicalContext) -> bool {
+    let Some(caller_id) = caller.required_from_entry_id.as_deref() else {
+        return true;
+    };
+    if group.required_from_entry_id.as_deref() == Some(caller_id) {
+        return true;
+    }
+    let Some(caller_idx) = group.history.iter().position(|entry| entry.id == caller_id) else {
+        return true;
+    };
+    match group.compaction.retain_turns() {
+        None => true,
+        Some(retain_turns) => {
+            let retain_idx = group.history.len().saturating_sub(retain_turns);
+            let group_pin_idx = group
+                .required_from_entry_id
+                .as_deref()
+                .and_then(|id| group.history.iter().position(|entry| entry.id == id));
+            let guaranteed_idx = group_pin_idx.map_or(retain_idx, |pin| pin.min(retain_idx));
+            guaranteed_idx <= caller_idx
+        }
+    }
 }
 
 impl Runtime {
@@ -296,8 +320,28 @@ impl ForkBaseService {
             if active.is_empty() && uncertain {
                 if let Ok(Some(mut record)) = self.rt.store.backend_conversation(&self.key).await {
                     record.state = super::ConversationState::Stale;
-                    if let Err(error) = self.rt.save(record).await {
+                    let handle = record.handle.clone();
+                    if let Err(error) = self.rt.save(record.clone()).await {
                         tracing::error!(%error, "failed to invalidate uncertain fork base");
+                    }
+                    if let Some(handle) = handle {
+                        match self.rt.backend.close(&handle).await {
+                            Ok(()) => {
+                                record.handle = None;
+                                if let Err(error) = self.rt.save(record).await {
+                                    tracing::error!(
+                                        %error,
+                                        "failed to clear closed uncertain fork base handle"
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                tracing::warn!(
+                                    %error,
+                                    "failed to close uncertain fork base handle"
+                                );
+                            }
+                        }
                     }
                 }
                 break;

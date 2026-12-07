@@ -552,3 +552,31 @@ async fn long_session_hydrates_once_through_options_and_commit() {
     assert_eq!(new.story.session, disk.session);
     assert_eq!(new.story.current_time, disk.current_time);
 }
+
+#[tokio::test]
+async fn turn_drops_cancel_receiver_before_committing_progress() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let harness = Harness::new(vec![]).await;
+    let mut executor = harness.executor().await;
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    let saw_committing = Arc::new(AtomicBool::new(false));
+    let saw_closed_at_commit = Arc::new(AtomicBool::new(false));
+    let saw_committing_cb = Arc::clone(&saw_committing);
+    let saw_closed_cb = Arc::clone(&saw_closed_at_commit);
+    let progress = move |stage: nekos::orchestrator::TurnProgress| {
+        if matches!(stage, nekos::orchestrator::TurnProgress::Committing) {
+            saw_committing_cb.store(true, Ordering::SeqCst);
+            saw_closed_cb.store(cancel_tx.is_closed(), Ordering::SeqCst);
+        }
+    };
+    let outcome = executor
+        .execute_with(Command::Turn(FIRST_INPUT.into()), &progress, Some(cancel_rx))
+        .await;
+    assert!(outcome.failure.is_none());
+    assert!(saw_committing.load(Ordering::SeqCst));
+    assert!(
+        saw_closed_at_commit.load(Ordering::SeqCst),
+        "cancel_rx must be dropped before local commit begins"
+    );
+}

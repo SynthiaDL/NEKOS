@@ -1,13 +1,14 @@
 //! Review request construction and wire decoding; provider transports remain business neutral.
 use crate::{
     Result,
-    components::review::types::{AuditResult, VerificationResult},
+    components::review::types::{
+        CheckedAuditResult, CheckedContinuityAuditResult, CheckedVerificationResult,
+    },
 };
 use nekos_inference::{
     LogicalContext,
     types::{CallOptions, ModelOutput, StructuredClient, StructuredRequest},
 };
-use schemars::schema_for;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub type ReviewOutput<T> = ModelOutput<T>;
@@ -21,22 +22,16 @@ pub enum AuditTask {
 }
 /// Build the task's business contract independently of the inference provider.
 pub fn audit_schema(task: AuditTask) -> Result<Value> {
-    use super::wire::{AuditWire, ContinuityAuditWire};
-    Ok(match task {
-        AuditTask::General | AuditTask::Character => serde_json::to_value(schema_for!(AuditWire))?,
-        AuditTask::Continuity => serde_json::to_value(schema_for!(ContinuityAuditWire))?,
-    })
+    super::protocol::audit_schema(task)
 }
 /// Interpret an audit payload after the complete request schema has been checked.
 /// Wire DTOs accept metadata and tool extensions that their request schema permits.
-pub fn decode_audit(task: AuditTask, value: Value) -> Result<AuditResult> {
-    use super::wire::{AuditWire, ContinuityAuditWire};
-    Ok(match task {
-        AuditTask::General | AuditTask::Character => {
-            serde_json::from_value::<AuditWire>(value)?.into()
-        }
-        AuditTask::Continuity => serde_json::from_value::<ContinuityAuditWire>(value)?.into(),
-    })
+pub fn decode_audit(task: AuditTask, value: Value) -> Result<CheckedAuditResult> {
+    super::protocol::decode_audit(task, value)
+}
+/// Interpret a verification payload through the shared audit wire boundary.
+pub fn decode_verification(value: Value) -> Result<CheckedVerificationResult> {
+    super::protocol::decode_verification(value)
 }
 /// Execute an explicit audit task using its provider-independent wire contract.
 pub async fn audit_task(
@@ -44,7 +39,7 @@ pub async fn audit_task(
     task_kind: AuditTask,
     instructions: &str,
     context: &LogicalContext,
-) -> Result<ReviewOutput<AuditResult>> {
+) -> Result<ReviewOutput<CheckedAuditResult>> {
     let lane = context
         .authority
         .as_ref()
@@ -63,6 +58,30 @@ pub async fn audit_task(
         .into_completion();
     out.try_map(|value| decode_audit(task_kind, value))
 }
+/// Execute a continuity audit task whose checked output guarantees `elapsed_minutes`.
+pub(crate) async fn continuity_audit_task(
+    client: &(impl StructuredClient + ?Sized),
+    instructions: &str,
+    context: &LogicalContext,
+) -> Result<ReviewOutput<CheckedContinuityAuditResult>> {
+    let lane = context
+        .authority
+        .as_ref()
+        .map_or("audit:continuity", |a| a.lane.as_str());
+    let schema = audit_schema(AuditTask::Continuity)?;
+    let task = StructuredRequest {
+        logical_context: Some(context.clone()),
+        name: lane.into(),
+        instructions: instructions.into(),
+        input: context.input.clone(),
+        schema,
+        options: CallOptions::default(),
+    };
+    let out = nekos_inference::types::execute_typed::<Value>(client, task)
+        .await?
+        .into_completion();
+    out.try_map(super::protocol::decode_continuity_audit)
+}
 /// Execute verification independently of audit configuration.
 /// Shares `AuditWire` on the wire (`passed = !requires_revision`) so verification
 /// can reuse the same output-schema prefix cache as `AuditWire` audits.
@@ -70,8 +89,8 @@ pub async fn verify_context(
     client: &(impl StructuredClient + ?Sized),
     instructions: &str,
     context: &LogicalContext,
-) -> Result<ReviewOutput<VerificationResult>> {
-    let schema = serde_json::to_value(schema_for!(super::wire::AuditWire))?;
+) -> Result<ReviewOutput<CheckedVerificationResult>> {
+    let schema = super::protocol::verification_schema()?;
     let task = StructuredRequest {
         logical_context: Some(context.clone()),
         name: "verification".into(),
@@ -83,7 +102,7 @@ pub async fn verify_context(
     let out = nekos_inference::types::execute_typed::<Value>(client, task)
         .await?
         .into_completion();
-    out.try_map(|value| Ok(serde_json::from_value::<super::wire::AuditWire>(value)?.into()))
+    out.try_map(decode_verification)
 }
 
 #[cfg(test)]
@@ -287,7 +306,7 @@ mod task_contract_tests {
         let labels = recognize(&client, "instructions", context.clone())
             .await
             .unwrap();
-        assert!(labels.value.rules.is_empty());
+        assert!(labels.value.is_empty());
         let schemas = probe.schemas.lock().unwrap();
         let continuity = &schemas[0]["properties"];
         assert!(continuity.get("elapsed_minutes").is_some());

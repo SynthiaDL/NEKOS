@@ -4,7 +4,7 @@ use super::support::{
 use crate::common::fixture_runtime;
 use nekos::components::review::{
     client::{AuditTask, ReviewOutput},
-    types::{AuditResult, VerificationResult},
+    types::{AuditResult, AuditResultData, VerificationResult, VerificationResultData},
 };
 use nekos::components::sessions::create_session;
 use nekos::components::writing::persistence::writer_response;
@@ -28,33 +28,35 @@ async fn revision_is_written_once_and_verified_before_commit() {
     let write_inputs = writer.writes.clone();
     let histories = writer.histories.clone();
     let mut audits = VecDeque::new();
-    audits.push_back(Ok(AuditResult {
+    audits.push_back(Ok(AuditResult::new(AuditResultData {
         proposal_rejections: Vec::new(),
         requires_revision: true,
         review: "需要修复。".into(),
         elapsed_minutes: Some(4),
-    }));
+    })));
     for _ in 0..3 {
-        audits.push_back(Ok(AuditResult {
+        audits.push_back(Ok(AuditResult::new(AuditResultData {
             proposal_rejections: Vec::new(),
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
-        }));
+        })));
     }
-    audits.push_back(Ok(AuditResult {
+    audits.push_back(Ok(AuditResult::new(AuditResultData {
         proposal_rejections: Vec::new(),
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(7),
-    }));
+    })));
     let corrector = FakeReviewClient {
         audits: Arc::new(Mutex::new(audits)),
-        verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
-            proposal_rejections: Vec::new(),
-            passed: true,
-            review: "通过。".into(),
-        })]))),
+        verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult::new(
+            VerificationResultData {
+                proposal_rejections: Vec::new(),
+                passed: true,
+                review: "通过。".into(),
+            },
+        ))]))),
     };
     let config = isolated_turn_prompts(&runtime_fixture);
     let runtime = fixture_runtime(storage.clone(), writer, corrector, config).unwrap();
@@ -119,46 +121,46 @@ async fn failed_verification_gets_another_targeted_revision() {
     let write_inputs = writer.writes.clone();
     let histories = writer.histories.clone();
     let mut audits = VecDeque::new();
-    audits.push_back(Ok(AuditResult {
+    audits.push_back(Ok(AuditResult::new(AuditResultData {
         proposal_rejections: Vec::new(),
         requires_revision: true,
         review: "删除职责表达。".into(),
         elapsed_minutes: Some(4),
-    }));
+    })));
     for _ in 0..3 {
-        audits.push_back(Ok(AuditResult {
+        audits.push_back(Ok(AuditResult::new(AuditResultData {
             proposal_rejections: Vec::new(),
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
-        }));
+        })));
     }
     // The rejected first revision now receives its own parallel continuity check.
-    audits.push_back(Ok(AuditResult {
+    audits.push_back(Ok(AuditResult::new(AuditResultData {
         proposal_rejections: Vec::new(),
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(1),
-    }));
-    audits.push_back(Ok(AuditResult {
+    })));
+    audits.push_back(Ok(AuditResult::new(AuditResultData {
         proposal_rejections: Vec::new(),
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(9),
-    }));
+    })));
     let corrector = FakeReviewClient {
         audits: Arc::new(Mutex::new(audits)),
         verification: Arc::new(Mutex::new(VecDeque::from([
-            Ok(VerificationResult {
+            Ok(VerificationResult::new(VerificationResultData {
                 proposal_rejections: Vec::new(),
                 passed: false,
                 review: "仍有一句职责残留。".into(),
-            }),
-            Ok(VerificationResult {
+            })),
+            Ok(VerificationResult::new(VerificationResultData {
                 proposal_rejections: Vec::new(),
                 passed: true,
                 review: "通过。".into(),
-            }),
+            })),
         ]))),
     };
     let runtime = fixture_runtime(
@@ -240,7 +242,7 @@ impl ParallelRevisionCorrector {
                 ));
             }
         }
-        Ok(output(AuditResult {
+        Ok(output(AuditResult::new(AuditResultData {
             proposal_rejections: Vec::new(),
             requires_revision: if revision {
                 self.continuity == CheckOutcome::Reject
@@ -249,7 +251,7 @@ impl ParallelRevisionCorrector {
             },
             review: "核查本轮状态。".into(),
             elapsed_minutes: Some(if revision { 7 } else { 1 }),
-        }))
+        })))
     }
     async fn verify_context(
         &self,
@@ -261,11 +263,11 @@ impl ParallelRevisionCorrector {
                 "verification transport failed".into(),
             ));
         }
-        Ok(output(VerificationResult {
+        Ok(output(VerificationResult::new(VerificationResultData {
             proposal_rejections: Vec::new(),
             passed: self.verification == CheckOutcome::Pass,
             review: "核查修复结果。".into(),
-        }))
+        })))
     }
 }
 impl StructuredClient for ParallelRevisionCorrector {
@@ -373,25 +375,25 @@ impl TypedAuditCorrector {
         let lane = context.authority.as_ref().unwrap().lane.clone();
         self.tasks.lock().unwrap().push((task, lane.clone()));
         let revision = lane == "revision_continuity";
-        std::future::ready(Ok(output(AuditResult {
+        std::future::ready(Ok(output(AuditResult::new(AuditResultData {
             proposal_rejections: vec![],
             requires_revision: task == nekos::components::review::client::AuditTask::Continuity
                 && !revision,
             review: "repair".into(),
             elapsed_minutes: (task == nekos::components::review::client::AuditTask::Continuity)
                 .then_some(if revision { 7 } else { 4 }),
-        })))
+        }))))
     }
 
     fn verify_context(
         _: &LogicalContext,
     ) -> impl Future<Output = nekos_inference::Result<ReviewOutput<VerificationResult>>> + Send
     {
-        std::future::ready(Ok(output(VerificationResult {
+        std::future::ready(Ok(output(VerificationResult::new(VerificationResultData {
             proposal_rejections: vec![],
             passed: true,
             review: "accepted".into(),
-        })))
+        }))))
     }
 }
 impl StructuredClient for TypedAuditCorrector {
@@ -494,9 +496,9 @@ impl StructuredClient for FunctionWriter {
 #[tokio::test]
 async fn function_clients_keep_revision_prompts_signatures_and_final_model_separate() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
-    for (draft_model, revision_model, preserve_signatures) in [
-        ("draft-model", "revision-model", true),
-        ("same-model", "same-model", false),
+    for (draft_model, revision_model) in [
+        ("draft-model", "revision-model"),
+        ("same-model", "same-model"),
     ] {
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -513,7 +515,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             instructions: Arc::default(),
         };
         let revision_history = revision_writer.inner.histories.clone();
-        let revision_writes = revision_writer.inner.writes.clone();
+        let revision_inputs = revision_writer.inner.writes.clone();
         let revision_instructions = revision_writer.instructions.clone();
         let original = FakeReviewClient::passing(1);
         original.audits.lock().unwrap()[0]
@@ -525,16 +527,15 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             .verification
             .lock()
             .unwrap()
-            .push_back(Ok(VerificationResult {
+            .push_back(Ok(VerificationResult::new(VerificationResultData {
                 proposal_rejections: vec![],
                 passed: true,
                 review: "通过".into(),
-            }));
+            })));
         let continuity = FakeReviewClient::passing(1);
         let mut p = isolated_turn_prompts(&runtime_fixture);
         p.options.enabled = false;
         p.revision_writer.instructions = "revision instructions only".into();
-        p.revision_writer.retain_attempt_thought_signatures = preserve_signatures;
         let clients = nekos::orchestrator::Clients {
             draft: draft_writer,
             revision: revision_writer,
@@ -571,7 +572,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             *revision_instructions.lock().unwrap(),
             vec!["revision instructions only"]
         );
-        let rev_input = revision_writes.lock().unwrap()[0].clone();
+        let rev_input = revision_inputs.lock().unwrap()[0].clone();
         assert!(!rev_input.contains("依系统指令生成下一互动拍"));
         if draft_model == revision_model {
             assert!(rev_input.contains("针对你上一轮刚输出的待修订稿"));
@@ -584,17 +585,21 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             assert!(rev_input.contains("## 当前时间"));
             assert!(rev_input.contains("## 本轮用户输入"));
         }
+        let has_signature = revision_history.lock().unwrap()[0]
+            .iter()
+            .flat_map(|m| &m.parts)
+            .any(|p| p.get("thoughtSignature").is_some());
+        assert_eq!(has_signature, draft_model == revision_model);
+        let stored = writer_response(&storage, &turn.turn_id, revision_model)
+            .await
+            .unwrap()
+            .expect("committed writer response must be attributed to revision model");
         assert!(
-            revision_history.lock().unwrap()[0]
+            stored
+                .parts
                 .iter()
-                .flat_map(|m| &m.parts)
-                .all(|p| p.get("thoughtSignature").is_none())
-        );
-        assert!(
-            writer_response(&storage, &turn.turn_id, revision_model)
-                .await
-                .unwrap()
-                .is_some()
+                .all(|p| p.get("thoughtSignature").is_none()),
+            "committed writer response must strip attempt thought signatures"
         );
         assert!(
             writer_response(&storage, &turn.turn_id, "unused-model")

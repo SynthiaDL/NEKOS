@@ -1,5 +1,5 @@
 //! Shared mechanics for streaming CLI inference; wire protocols stay with each backend.
-use crate::types::{CallOptions, ModelContent};
+use crate::types::ModelContent;
 use crate::{Error, Result};
 use serde_json::Value;
 use std::{path::Path, time::Duration};
@@ -197,16 +197,9 @@ pub(crate) fn history_sync_input_with_counts(
 ) -> Result<String> {
     let appended = history.len().saturating_sub(retained);
     Ok(format!(
-        "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={discard}]\n{}[NEKOS_WRITER_HISTORY_SYNC_END append_messages={appended}]\n[NEKOS_CURRENT_INPUT]\n{input}",
+        "[NEKOS_HISTORY_SYNC retain_messages={retained} discard_messages={discard}]\n{}[NEKOS_HISTORY_SYNC_END append_messages={appended}]\n[NEKOS_CURRENT_INPUT]\n{input}",
         history_text(history, retained, backend)?
     ))
-}
-
-pub(crate) fn validate_options(options: &CallOptions, backend: &str) -> Result<()> {
-    if options.thinking_enabled == Some(false) {
-        return Err(CallOptions::unsupported(backend, "thinking_enabled=false"));
-    }
-    Ok(())
 }
 
 pub(crate) fn validate_effort(effort: &str, backend: &str) -> Result<()> {
@@ -321,7 +314,6 @@ pub(crate) enum FixedReference {
     Input,
 }
 pub(crate) struct CallProfile<'a> {
-    pub backend: &'static str,
     pub display_name: &'static str,
     pub default_effort: &'a str,
     pub history_protocol: &'static str,
@@ -343,7 +335,6 @@ pub(crate) fn prepare_call<'a>(
     profile: &CallProfile<'a>,
 ) -> Result<PreparedCall<'a>> {
     let request = request.request();
-    validate_options(&request.options, profile.backend)?;
     let effort = request
         .options
         .reasoning_effort
@@ -395,7 +386,7 @@ mod tests {
                 isolation: SnapshotIsolation::Strict,
             },
             prefix_scope: PrefixScope::Private,
-            compaction: CompactionPolicy::Full,
+            compaction: CompactionPolicy::full(),
             required_from_entry_id: None,
             fixed: vec![ModelContent::model_text("native fixed reference")],
             history: vec![HistoryEntry::user_text("t1", "committed history")],
@@ -454,7 +445,6 @@ mod tests {
         .check()
         .unwrap();
         let system_profile = CallProfile {
-            backend: "antigravity",
             display_name: "Antigravity",
             default_effort: "low",
             history_protocol: "history protocol",
@@ -538,15 +528,15 @@ mod tests {
         )
         .unwrap();
         let short_prefix = short
-            .split_once("[NEKOS_WRITER_HISTORY_SYNC_END")
+            .split_once("[NEKOS_HISTORY_SYNC_END")
             .expect("sync end marker")
             .0;
         assert!(
             longer.starts_with(short_prefix),
             "appending history messages must preserve the full cold-seed prefix byte-for-byte"
         );
-        assert!(short.contains("[NEKOS_WRITER_HISTORY_SYNC_END append_messages=2]\n[NEKOS_CURRENT_INPUT]\nreq A"));
-        assert!(longer.contains("[NEKOS_WRITER_HISTORY_SYNC_END append_messages=4]\n[NEKOS_CURRENT_INPUT]\nreq B"));
+        assert!(short.contains("[NEKOS_HISTORY_SYNC_END append_messages=2]\n[NEKOS_CURRENT_INPUT]\nreq A"));
+        assert!(longer.contains("[NEKOS_HISTORY_SYNC_END append_messages=4]\n[NEKOS_CURRENT_INPUT]\nreq B"));
     }
 
     #[tokio::test]

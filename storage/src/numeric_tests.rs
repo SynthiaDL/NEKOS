@@ -133,3 +133,76 @@ async fn session_revision_and_history_reject_negative_values() {
         Err(crate::Error::Database(_))
     ));
 }
+
+#[tokio::test]
+async fn insert_stage_rejects_overflowing_metadata_while_saturating_durations() {
+    let storage = Storage::open(":memory:").await.unwrap();
+    let session = storage
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+        .await
+        .unwrap();
+    storage
+        .start_attempt(CheckedGenerationAttempt::running(
+            "attempt".into(),
+            session.id,
+            "request".into(),
+            None,
+            nekos_contracts::persistence::AttemptKind::Turn,
+        ))
+        .await
+        .unwrap();
+
+    let base_stage = GenerationStage {
+        attempt_id: "attempt".into(),
+        stage_index: 0,
+        stage: "stage".into(),
+        backend: "provider".into(),
+        model: "model".into(),
+        input: None,
+        output: "output".into(),
+        usage: nekos_contracts::Usage::ZERO,
+        duration_ms: u64::MAX,
+        request_attempts: 1,
+        retry_wait_ms: u64::MAX,
+        cli_version: None,
+        instructions_bytes: Some(100),
+        session_reused: Some(false),
+        cache_strategy: Some(CacheStrategyKind::ExplicitCrossSession),
+        prefix_cache_key: None,
+        compacted: Some(false),
+        physical_input_tokens: Some(200),
+        context_window: Some(300),
+    };
+
+    for (column, mutate) in [
+        (
+            "instructions_bytes",
+            (|s: &mut GenerationStage| s.instructions_bytes = Some(u64::MAX))
+                as fn(&mut GenerationStage),
+        ),
+        ("physical_input_tokens", |s: &mut GenerationStage| {
+            s.physical_input_tokens = Some(u64::MAX);
+        }),
+        ("context_window", |s: &mut GenerationStage| {
+            s.context_window = Some(u64::MAX);
+        }),
+    ] {
+        let mut overflowing = base_stage.clone();
+        mutate(&mut overflowing);
+        let err = storage.record_stage(overflowing).await.unwrap_err();
+        assert!(
+            matches!(err, crate::Error::Database(_)),
+            "{column}: {err}"
+        );
+        assert!(err.to_string().contains(column), "{column}: {err}");
+    }
+    assert!(storage.stages("attempt").await.unwrap().is_empty());
+
+    // Diagnostic durations still saturate to i64::MAX on writeback.
+    storage.record_stage(base_stage).await.unwrap();
+    let stored = storage.stages("attempt").await.unwrap();
+    assert_eq!(stored.len(), 1);
+    let max_i64 = u64::try_from(i64::MAX).unwrap();
+    assert_eq!(stored[0].duration_ms, max_i64);
+    assert_eq!(stored[0].retry_wait_ms, max_i64);
+}

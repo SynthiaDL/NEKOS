@@ -9,7 +9,9 @@ use nekos::components::planning::RepetitionView;
 use nekos::components::planning::drama::events::{EnvironmentTier, EnvironmentTriggerKind};
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::proposals::{self, ProposalRejection, RejectionScope};
-use nekos::components::review::types::{AuditResult, VerificationResult};
+use nekos::components::review::types::{
+    AuditResult, AuditResultData, VerificationResult, VerificationResultData,
+};
 use nekos::components::sessions::create_session;
 use nekos_contracts::persistence::AttemptStatus;
 use nekos_inference::types::{ModelOutput, StructuredClient, StructuredRequest};
@@ -137,11 +139,11 @@ impl StructuredClient for EnvRejectReviewClient {
             if request.name == "verification" {
                 return Ok(output(super::support::review_wire(
                     &request,
-                    serde_json::to_value(VerificationResult {
+                    serde_json::to_value(VerificationResult::new(VerificationResultData {
                         passed: true,
                         review: "ok".into(),
                         proposal_rejections: vec![],
-                    })?,
+                    }))?,
                 )));
             }
             let mut count = self.audit_calls.lock().unwrap();
@@ -162,12 +164,12 @@ impl StructuredClient for EnvRejectReviewClient {
                         })
                         .map(str::to_owned)
                 });
-            let mut result = AuditResult {
+            let mut result = AuditResult::new(AuditResultData {
                 requires_revision: false,
                 elapsed_minutes: Some(5),
                 review: "ok".into(),
                 proposal_rejections: vec![],
-            };
+            });
             if is_first && let Some(reference) = proposal_ref {
                 result.requires_revision = true;
                 result.review = "环境提案与已提交事实冲突。".into();
@@ -289,6 +291,7 @@ async fn environment_entry_triggers_reconciles_and_projects_views_across_sqlite_
     let state_t1 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(state_t1.creative.selected_environment.is_none());
@@ -340,6 +343,7 @@ async fn environment_empty_candidates_and_cache_replay_idempotency() {
     let after_empty = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(after_empty.creative.selected_environment.is_none());
@@ -453,6 +457,7 @@ async fn environment_proposal_rejection_clears_selected_and_pending_review() {
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(state.creative.selected_environment.is_none());

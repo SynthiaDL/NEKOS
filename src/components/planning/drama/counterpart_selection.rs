@@ -22,7 +22,35 @@ pub struct CounterpartSelection {
     include_player: bool,
     ratio: Option<(u64, u64)>,
 }
+fn validate_core_share(core_share: f64) -> Result<u64> {
+    // Decimal millionths keep all weights bounded and make 0.25 exactly 1/4.
+    let units = core_share * 1_000_000.0;
+    if !core_share.is_finite()
+        || core_share <= 0.0
+        || core_share >= 0.5
+        || !(1.0..=499_999.0).contains(&units.round())
+        || (units - units.round()).abs() > 1e-8
+    {
+        return Err(invalid(
+            "counterpart_selection.core_share must be finite, strictly between 0 and 0.5, with at most six decimal places",
+        ));
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "rounded finite integer is validated within 1..=499999 above"
+    )]
+    Ok(units.round() as u64)
+}
+
 impl CounterpartSelectionConfig {
+    pub(crate) fn validate_static(&self) -> Result<()> {
+        if let Self::CorePartnerBias { core_share, .. } = self {
+            validate_core_share(*core_share)?;
+        }
+        Ok(())
+    }
+
     pub fn check(&self, characters: &[String]) -> Result<CounterpartSelection> {
         let mut partners = BTreeMap::new();
         let mut include = false;
@@ -33,18 +61,7 @@ impl CounterpartSelectionConfig {
             core_share,
         } = self
         {
-            // Decimal millionths keep all weights bounded and make 0.25 exactly 1/4.
-            let units = core_share * 1_000_000.0;
-            if !core_share.is_finite()
-                || *core_share <= 0.0
-                || *core_share >= 0.5
-                || !(1.0..=499_999.0).contains(&units.round())
-                || (units - units.round()).abs() > 1e-8
-            {
-                return Err(invalid(
-                    "counterpart_selection.core_share must be finite, strictly between 0 and 0.5, with at most six decimal places",
-                ));
-            }
+            let numerator = validate_core_share(*core_share)?;
             for [a, b] in partner_pairs {
                 if a == b
                     || !characters.contains(a)
@@ -59,12 +76,6 @@ impl CounterpartSelectionConfig {
                 partners.insert(a.clone(), b.clone());
                 partners.insert(b.clone(), a.clone());
             }
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "rounded finite integer is validated within 1..=499999 above"
-            )]
-            let numerator = units.round() as u64;
             let mut a = numerator;
             let mut b = 1_000_000;
             while b != 0 {
@@ -129,6 +140,13 @@ pub struct WishPartnerSelection {
 }
 
 impl WishPartnerSelectionConfig {
+    pub(crate) fn validate_static(&self) -> Result<()> {
+        if let Self::CorePartnerBias { core_share, .. } = self {
+            validate_core_share(*core_share)?;
+        }
+        Ok(())
+    }
+
     pub fn check(&self, characters: &[String]) -> Result<WishPartnerSelection> {
         let (delegate, include_player, allow_solo) = match self {
             Self::Uniform {
@@ -223,19 +241,19 @@ mod tests {
             -0.1,
             0.0,
             1e-16,
-            0.0000001,
-            0.1234567,
-            0.49999999999999994,
+            0.000_000_1,
+            0.123_456_7,
+            0.499_999_999_999_999_94,
             0.5,
             1.0,
         ] {
             assert!(config(&[], share).check(&roster()).is_err(), "{share}");
         }
         for (share, ratio) in [
-            (0.000001, (1, 1_000_000)),
+            (0.000_001, (1, 1_000_000)),
             (0.1, (1, 10)),
             (0.3, (3, 10)),
-            (0.499999, (499999, 1_000_000)),
+            (0.499_999, (499_999, 1_000_000)),
         ] {
             assert_eq!(
                 config(&[], share).check(&roster()).unwrap().ratio(),
@@ -243,7 +261,7 @@ mod tests {
             );
         }
         let huge_roster = (0..3000).map(|n| format!("actor{n}")).collect::<Vec<_>>();
-        assert!(config(&[], 0.000001).check(&huge_roster).is_err());
+        assert!(config(&[], 0.000_001).check(&huge_roster).is_err());
     }
     #[test]
     fn modes_require_only_their_real_fields() {

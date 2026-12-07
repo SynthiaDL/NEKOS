@@ -179,26 +179,15 @@ pub fn init_logging(config: &nekos::config::StartupConfig) -> Result<()> {
 }
 
 /// Apply explicit probe overrides through the production configuration boundary.
-/// Existing thinking settings remain subject to the selected backend's constraints.
 pub fn reconfigure_client(
-    config: &nekos::config::ClientConfig,
+    _config: &nekos::config::ClientConfig,
     backend: nekos::config::BackendKind,
     model: &str,
     effort: Option<&str>,
 ) -> Result<nekos::config::ClientConfig> {
-    let options = config.backend().call_options();
     let mut map = serde_json::Map::new();
     map.insert("backend".into(), backend.wire_id().into());
     map.insert("model".into(), model.into());
-    map.insert(
-        "thinking".into(),
-        match options.thinking_enabled {
-            None => "backend",
-            Some(true) => "enabled",
-            Some(false) => "disabled",
-        }
-        .into(),
-    );
     if let Some(effort) = effort {
         map.insert("reasoning_effort".into(), effort.into());
     }
@@ -209,12 +198,12 @@ pub fn reconfigure_client(
 mod client_override_tests {
     use super::*;
     use nekos::config::{BackendKind, ClientConfig};
+    use nekos_inference::types::CallOptions;
 
-    fn cli_client(backend: &str, thinking: &str, effort: &str) -> ClientConfig {
+    fn cli_client(backend: &str, effort: &str) -> ClientConfig {
         serde_json::from_value(serde_json::json!({
             "backend": backend,
             "model": "fixture",
-            "thinking": thinking,
             "reasoning_effort": effort,
         }))
         .unwrap()
@@ -222,7 +211,7 @@ mod client_override_tests {
 
     #[test]
     fn backend_override_requires_explicit_effort_for_cli_backends() {
-        let source = cli_client("antigravity", "backend", "low");
+        let source = cli_client("antigravity", "low");
         for backend in [
             BackendKind::Antigravity,
             BackendKind::CodexAppServer,
@@ -234,13 +223,13 @@ mod client_override_tests {
 
     #[test]
     fn backend_override_preserves_supported_explicit_options() {
-        let source = cli_client("antigravity", "enabled", "low");
+        let source = cli_client("antigravity", "low");
         let changed =
             reconfigure_client(&source, BackendKind::CodexAppServer, "next-model", Some("high"))
                 .unwrap();
         let (backend, model) = changed.into_parts();
         assert_eq!(backend.kind(), BackendKind::CodexAppServer);
-        assert_eq!(backend.call_options().thinking_enabled, Some(true));
+        assert_eq!(backend.call_options(), CallOptions::default());
         assert_eq!(backend.reasoning_effort(), Some("high"));
         assert_eq!(model, "next-model");
     }

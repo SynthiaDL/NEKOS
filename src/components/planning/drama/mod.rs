@@ -55,13 +55,10 @@ pub struct InterventionConfig {
 }
 
 impl InterventionConfig {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         let d = &self.diversity;
         if d.appearance_window == 0 || d.appearance_window > 1000 || d.appearance_penalty > 1000 {
             return Err(invalid("invalid diversity configuration"));
-        }
-        if !self.activity_coupling.history.is_valid() {
-            return Err(invalid("invalid activity coupling history policy"));
         }
         if self.max_direction_actors == 0 {
             return Err(invalid("invalid intervention configuration"));
@@ -137,7 +134,6 @@ pub struct InterventionAssessment {
     pub facts: crate::components::planning::drama::events::FactReview,
     pub activity_turns: Vec<crate::components::planning::drama::activity::Turn>,
     pub required_actors: Vec<String>,
-    #[serde(default)]
     pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
 
@@ -273,7 +269,7 @@ pub struct Facet {
     pub id: String,
     pub characters: Vec<String>,
     pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub boundary: Option<String>,
     pub impact: Impact,
     pub comedy_eligible: bool,
@@ -288,7 +284,7 @@ pub struct SelectedFacet {
     pub id: String,
     pub characters: Vec<String>,
     pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub boundary: Option<String>,
     pub impact: Impact,
 }
@@ -318,6 +314,7 @@ impl From<Facet> for SelectedFacet {
 }
 
 mod config;
+pub(crate) use config::validate_sampling_bounds;
 pub use config::{ConfigChecked, DramaConfig};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -365,8 +362,34 @@ pub struct Review {
     pub evidence: Vec<Evidence>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "Eligibility")]
+struct EligibilityWire {
+    actor: String,
+    // Can act on her own initiative in the committed scene.
+    available: bool,
+    // Only explicit incompatible facet IDs; not a model-selected shortlist.
+    exclusions: Vec<String>,
+    // Facets still driving the actor, not all facets ever observed.
+    active_facets: Vec<ActiveFacet>,
+}
+
+impl From<EligibilityWire> for Eligibility {
+    fn from(wire: EligibilityWire) -> Self {
+        Self {
+            actor: wire.actor,
+            available: wire.available,
+            exclusions: wire.exclusions,
+            active_facets: wire.active_facets,
+            present: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(from = "EligibilityWire")]
+#[schemars(with = "EligibilityWire")]
 pub struct Eligibility {
     pub actor: String,
     // Can act on her own initiative in the committed scene.
@@ -375,10 +398,8 @@ pub struct Eligibility {
     pub exclusions: Vec<String>,
     // Facets still driving the actor, not all facets ever observed.
     pub active_facets: Vec<ActiveFacet>,
-    /// Legacy projection field for diagnostics. Final foreground
-    /// membership lives in Candidate during planning. Never requested from the model.
-    #[serde(default)]
-    #[schemars(skip)]
+    // Legacy projection field for diagnostics. Final foreground
+    // membership lives in Candidate during planning. Never requested from the model.
     pub present: bool,
 }
 
@@ -392,13 +413,13 @@ pub struct ActiveFacet {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub characterization: Option<crate::components::planning::characterization::Chosen>,
     pub actor: String,
     pub facet: SelectedFacet,
     pub realization: crate::components::planning::drama::realization::Realization,
     /// The scene she may not walk away from yet; she expresses this direction within it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stays_in: Option<String>,
 }
 impl Selection {
@@ -618,8 +639,7 @@ mod tests {
             .intervention_mut()
             .activity_coupling
             .strong_coupling_allowed_facets = vec!["f0".into()];
-        config.facets_mut()[0].profiles =
-            crate::components::planning::drama::realization::default_profiles();
+        config.facets_mut()[0].profiles = test_profiles();
         let gate = ActivityCoupling {
             current_step: "共同操作".into(),
             strong_coupling: true,
@@ -715,6 +735,25 @@ mod tests {
         }
     }
 
+    fn drama_writer_contracts() -> brief::DramaWriterContracts {
+        static CONTRACTS: std::sync::OnceLock<brief::DramaWriterContracts> =
+            std::sync::OnceLock::new();
+        CONTRACTS
+            .get_or_init(|| {
+                crate::components::planning::config::file::PlanningConfigFile::parse(include_str!(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml")
+                ))
+                .unwrap()
+                .resolve(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+                .unwrap()
+                .unwrap()
+                .writer_contracts()
+                .drama
+                .expect("tracked planning.toml declares drama writer contracts")
+            })
+            .clone()
+    }
+
     fn test_direction(config: &DramaConfig, actor: &str, id: &str) -> Direction {
         Direction {
             core: DirectionCore {
@@ -756,7 +795,7 @@ mod tests {
         advance_intervention(&mut state, &config, &assessment, &actors, 2, 0.0).unwrap();
         assert!(state.directions.is_empty());
         assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
-        let contracts = brief::test_drama_writer_contracts();
+        let contracts = drama_writer_contracts();
         let brief = serde_json::to_value(state.writer_projection(2, &contracts)).unwrap();
         assert!(brief.get("actual_events").is_none());
         assert!(brief.get("paused_events").is_none());
@@ -781,7 +820,7 @@ mod tests {
             directions: vec![direction],
             ..Default::default()
         };
-        let contracts = brief::test_drama_writer_contracts();
+        let contracts = drama_writer_contracts();
         let pending_brief = serde_json::to_value(state.writer_projection(2, &contracts)).unwrap();
         assert!(pending_brief["directions_by_actor"][0].get("opening").is_none());
         assert_eq!(pending_brief["direction_openings"][0]["buildup"], "pick up rope");
@@ -928,12 +967,12 @@ mod tests {
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
         assert_eq!(state.directions[0].core.selections[0].actor, "a");
         assert_eq!(
-            state.last_trace.as_ref().unwrap()["self_leave"]["a"]["turn_away"],
+            state.last_trace.as_ref().unwrap()["draw_departure_permissions"]["a"]["turn_away"],
             true
         );
         assert!(
             serde_json::to_value(
-                state.writer_projection(4, &brief::test_drama_writer_contracts())
+                state.writer_projection(4, &drama_writer_contracts())
             )
             .unwrap()
             .get("protected_actors")
@@ -1117,13 +1156,12 @@ mod tests {
             )
             .is_empty()
         );
-        c.facets_mut()[0].profiles =
-            crate::components::planning::drama::realization::default_profiles()
-                .into_iter()
-                .filter(|p| {
-                    p.scale == crate::components::planning::drama::realization::Scale::MultiBeat
-                })
-                .collect();
+        c.facets_mut()[0].profiles = test_profiles()
+            .into_iter()
+            .filter(|p| {
+                p.scale == crate::components::planning::drama::realization::Scale::MultiBeat
+            })
+            .collect();
         c.clone().check(&actors).unwrap();
         for seed in 0..100 {
             assert_eq!(
@@ -1154,10 +1192,7 @@ mod tests {
             ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
             EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig, SetupsConfig,
         };
-        let history = HistoryPolicy::Compact {
-            compaction_limit: 65000,
-            retain_turns: 8,
-        };
+        let history = HistoryPolicy::compact(65000, 8).unwrap();
         let step = ComedyStepConfig {
             history,
             timeout_seconds: 180,
@@ -1255,6 +1290,41 @@ mod tests {
         }
     }
 
+    fn test_profiles() -> Vec<realization::Profile> {
+        use strum::VariantArray;
+        realization::Scale::VARIANTS
+            .iter()
+            .copied()
+            .map(|scale| realization::Profile {
+                scale,
+                scale_weight: 1,
+                relation_weight: 1,
+                required: false,
+                relation: realization::Relation::Participation,
+                target: realization::Target::SceneNpc,
+            })
+            .collect()
+    }
+
+    fn test_time_config() -> time::ActivityTimeConfig {
+        use activity::Span;
+        use strum::VariantArray;
+        let (shortest_minutes, longest_minutes) = Span::VARIANTS
+            .iter()
+            .map(|&span| {
+                let (shortest, longest) = match span {
+                    Span::FewMinutes => (2.0, 5.0),
+                    Span::QuarterHour => (10.0, 20.0),
+                    Span::HalfHour => (20.0, 40.0),
+                    Span::Hour => (45.0, 90.0),
+                    Span::Hours => (120.0, 300.0),
+                };
+                ((span, shortest), (span, longest))
+            })
+            .unzip();
+        time::ActivityTimeConfig::new(150, 1.0, 0.5, shortest_minutes, longest_minutes).unwrap()
+    }
+
     fn fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
         let actors: Vec<String> = ["a", "b", "c"].into_iter().map(String::from).collect();
         let config = DramaConfig::new(
@@ -1268,10 +1338,7 @@ mod tests {
                 counterpart_selection: CounterpartSelectionConfig::Uniform {},
                 activity_coupling: ActivityCouplingConfig {
                     enabled: false,
-                    history: crate::components::context::HistoryPolicy::Compact {
-                        compaction_limit: 22000,
-                        retain_turns: 8,
-                    },
+                    history: crate::components::context::HistoryPolicy::compact(22000, 8).unwrap(),
                     instructions: "fixture coupling instructions".into(),
                     strong_coupling_allowed_facets: vec![],
                 },
@@ -1280,8 +1347,7 @@ mod tests {
                     appearance_penalty: 2,
                 },
                 cooldown_turns: 2,
-                activity_time:
-                    crate::components::planning::drama::time::ActivityTimeConfig::default(),
+                activity_time: test_time_config(),
                 max_direction_actors: 4,
                 sampling_seed: None,
             },
@@ -1295,10 +1361,7 @@ mod tests {
                     impact: Impact::SingleOrMultiBeat,
                     comedy_eligible: true,
                     wish_eligible: true,
-                    profiles: crate::components::planning::drama::realization::default_profiles()
-                        .into_iter()
-                        .take(1)
-                        .collect(),
+                    profiles: test_profiles().into_iter().take(1).collect(),
                 })
                 .collect(),
             1.0,
@@ -1310,7 +1373,7 @@ mod tests {
                 pair: 2,
                 trio: 1,
             },
-            brief::test_drama_writer_contracts(),
+            drama_writer_contracts(),
         );
         let assessment = InterventionAssessment {
             facts: crate::components::planning::drama::events::FactReview::default(),
@@ -1473,7 +1536,7 @@ mod tests {
         );
         assert!(
             serde_json::to_value(
-                state.writer_projection(2, &brief::test_drama_writer_contracts())
+                state.writer_projection(2, &drama_writer_contracts())
             )
             .unwrap()
             .get("directions_by_actor")
@@ -1790,7 +1853,7 @@ mod tests {
                 cfg.event_designer_mut().reactive_comedy.enabled = true;
                 cfg.event_designer_mut().reactive_comedy.probability = probability;
                 let checked = cfg.check(&actors).unwrap();
-                let foreground = vec!["a".to_owned(), "b".to_owned()];
+                let foreground = ["a".to_owned(), "b".to_owned()];
                 assessment.eligibility = actors
                     .iter()
                     .map(|actor| Eligibility {
@@ -2118,15 +2181,12 @@ mod tests {
         cfg.event_designer_mut().reactive_comedy.enabled = true;
         cfg.event_designer_mut().reactive_comedy.probability = 1.0;
         let checked = cfg.check(&actors).unwrap();
-        let compact = |limit, retain| HistoryPolicy::Compact {
-            compaction_limit: limit,
-            retain_turns: retain,
-        };
+        let compact = |limit, retain| HistoryPolicy::compact(limit, retain).unwrap();
         let settings = CheckedPlanningConfig::new(
             PlanningConfig::from_data(PlanningConfigData {
                 characters: actors.clone(),
                 background: BackgroundContextConfig {
-                    history: HistoryPolicy::Full,
+                    history: HistoryPolicy::full(),
                     prefix_scope: PrefixScope::Private,
                     contract: "bg".into(),
                 },
@@ -2203,7 +2263,9 @@ mod tests {
 
         let run_case = |update: BackgroundUpdate, required_actors: Vec<String>| {
             let mut planner = WorldPlanningSession::new(
-                make_state(),
+                crate::components::planning::state::StoredPlanningState::new(make_state())
+                    .check()
+                    .unwrap(),
                 &settings,
                 crate::planning_test_support::story_context(
                     crate::planning_test_support::StoryFixture {
@@ -2351,7 +2413,7 @@ mod tests {
         cfg.event_designer_mut().reactive_comedy.enabled = true;
         cfg.event_designer_mut().comedy_escalation.enabled = true;
         let checked = cfg.check(&actors).unwrap();
-        let foreground = vec!["a".to_owned(), "b".to_owned()];
+        let foreground = ["a".to_owned(), "b".to_owned()];
         assessment.eligibility = actors
             .iter()
             .map(|actor| Eligibility {
@@ -2595,22 +2657,21 @@ mod tests {
         // w_aged turns >= 10 -> expired by max_dormant_turns;
         // w_offscreen_partner has ActNow with offscreen 'c' -> filtered out locally by foreground!
         // w_player has ActNow with 'player' -> valid and surfaces!
-        let gate = WishGateVerdict {
-            evaluations: vec![
-                WishEvaluation {
-                    id: "w_offscreen_partner".into(),
-                    verdict: WishEvaluationVerdict::ActNow,
-                },
-                WishEvaluation {
-                    id: "w_player".into(),
-                    verdict: WishEvaluationVerdict::ActNow,
-                },
-                WishEvaluation {
-                    id: "w_aged".into(),
-                    verdict: WishEvaluationVerdict::OwnerOffscreen,
-                },
-            ],
-        };
+        let gate = WishGateVerdict::new(vec![
+            WishEvaluation {
+                id: "w_offscreen_partner".into(),
+                verdict: WishEvaluationVerdict::ActNow,
+            },
+            WishEvaluation {
+                id: "w_player".into(),
+                verdict: WishEvaluationVerdict::ActNow,
+            },
+            WishEvaluation {
+                id: "w_aged".into(),
+                verdict: WishEvaluationVerdict::OwnerOffscreen,
+            },
+        ])
+        .unwrap();
         let ctx = DramaAdvanceContext {
             config: &checked,
             committed_foreground: &foreground,
@@ -2792,5 +2853,40 @@ mod tests {
             state.creative.wishes[0].closed_reason.as_deref(),
             Some("conflict with world")
         );
+    }
+
+    #[test]
+    fn eligibility_wire_rejects_present_and_intervention_assessment_requires_pending_requests() {
+        let wire = serde_json::json!({
+            "actor": "a",
+            "available": true,
+            "exclusions": [],
+            "active_facets": []
+        });
+        let decoded: Eligibility = serde_json::from_value(wire.clone()).unwrap();
+        assert!(!decoded.present);
+
+        let mut with_present = wire.clone();
+        with_present["present"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<Eligibility>(with_present).is_err());
+
+        let schema =
+            serde_json::to_value(schemars::schema_for!(crate::components::planning::PersonaResult))
+                .unwrap();
+        let props = schema["$defs"]["Eligibility"]["properties"]
+            .as_object()
+            .unwrap();
+        assert!(props.get("present").is_none());
+        assert_eq!(props.len(), 4);
+
+        let missing_pending = serde_json::json!({
+            "reviews": [],
+            "eligibility": [wire],
+            "block_new_reason": null,
+            "facts": {"hooks": [], "running_gag": null, "reactive_performed": null, "environment_performed": null, "wish_performed": null},
+            "activity_turns": [],
+            "required_actors": []
+        });
+        assert!(serde_json::from_value::<InterventionAssessment>(missing_pending).is_err());
     }
 }

@@ -8,13 +8,13 @@ use crate::components::review::config::CheckedReviewConfig;
 use crate::components::review::feedback::ReviewWorldContext;
 use crate::components::review::protocol::{FeedbackChecked, ReviewResult};
 use crate::components::review::requirements::{RevisionDecision, RevisionState};
-use crate::components::review::types::VerificationResult;
+use crate::components::review::types::CheckedVerificationResult;
 use crate::components::writing::client::WriterOutput;
 use crate::components::writing::config::CheckedWritingConfig;
 use crate::components::writing::{
     CheckedTurnDraft, RevisionInput, Writing, WritingInput, WritingSession,
 };
-use nekos_inference::types::{ModelContent, ModelMetrics, StructuredClient};
+use nekos_inference::types::{ModelContent, StructuredClient};
 use nekos_storage::Storage;
 
 /// Workflow identity and deterministic boundary for this turn narrative attempt.
@@ -87,7 +87,7 @@ struct Drafted {
 }
 
 struct RevisionCheckResults {
-    verification: ReviewResult<VerificationResult, FeedbackChecked>,
+    verification: ReviewResult<CheckedVerificationResult, FeedbackChecked>,
     continuity: Assessment,
 }
 
@@ -139,18 +139,22 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             world_context.writer_timing(),
         ))?;
         let turn = scope.turn();
-        let output = trace
-            .capture("writer_draft", writing.draft(&turn, &session).await)
-            .await?;
-        trace
-            .record_model_stage(
-                "writer_draft",
-                self.draft_client.backend_name(),
-                self.draft_client.model_name(),
-                &output,
-            )
-            .await?;
-        let written = writing.accept_draft(&turn, &mut session, output)?;
+        let written = {
+            let trace = &mut *trace;
+            writing
+                .draft(&turn, &mut session, |raw| async move {
+                    trace
+                        .record_model_stage(
+                            "writer_draft",
+                            self.draft_client.backend_name(),
+                            self.draft_client.model_name(),
+                            &raw,
+                        )
+                        .await
+                })
+                .await
+        };
+        let written = trace.capture("writer_draft", written).await?;
         log_writer_completion("draft", scope.attempt_id, None, &written.output);
         Ok(Drafted {
             output: written.output,
@@ -185,33 +189,39 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                     round,
                     max_rounds: max_revision_rounds,
                 });
-                let written = revision_writing
-                    .revise(
-                        &scope.writing(
-                            &world_context.revision_world_input,
-                            world_context.writer_timing(),
-                        ),
-                        &RevisionInput {
-                            candidate: state.candidate(&draft.output.value),
-                            repair: &state.repair(&self.review.prompts),
-                        },
-                        &mut draft.session,
-                    )
-                    .await;
                 let diagnostic_name = if round == 1 {
                     "writer_revision".into()
                 } else {
                     format!("writer_revision_{round}")
                 };
+                let written = {
+                    let trace = &mut *trace;
+                    let revision_stage = diagnostic_name.as_str();
+                    revision_writing
+                        .revise(
+                            &scope.writing(
+                                &world_context.revision_world_input,
+                                world_context.writer_timing(),
+                            ),
+                            &RevisionInput {
+                                candidate: state.candidate(&draft.output.value),
+                                repair: &state.repair(&self.review.prompts),
+                            },
+                            &mut draft.session,
+                            |raw| async move {
+                                trace
+                                    .record_model_stage(
+                                        revision_stage,
+                                        self.revision_client.backend_name(),
+                                        self.revision_client.model_name(),
+                                        &raw,
+                                    )
+                                    .await
+                            },
+                        )
+                        .await
+                };
                 let written = trace.capture(&diagnostic_name, written).await?;
-                trace
-                    .record_model_stage(
-                        &diagnostic_name,
-                        self.revision_client.backend_name(),
-                        self.revision_client.model_name(),
-                        &written.output,
-                    )
-                    .await?;
                 log_writer_completion("revision", scope.attempt_id, Some(round), &written.output);
 
                 let checks = self
@@ -257,12 +267,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 accepted.expect("a passing verification sets the accepted revision");
             (value, response, true, Vec::new())
         } else {
-            let pre_turn_len = draft.session.history.len().saturating_sub(2);
-            let mut prefix = Vec::with_capacity(pre_turn_len + 1);
-            prefix.push(ModelContent::user_text(
-                crate::components::context::context_cache_prefix(scope.context),
-            ));
-            prefix.extend_from_slice(&draft.session.history[..pre_turn_len]);
+            let prefix = draft.session.unrevised_committed_prefix(scope.context);
             (
                 audit.report.accept_unrevised(draft.output.value),
                 draft.response,
@@ -270,7 +275,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 prefix,
             )
         };
-        let writer_model = draft.session.history_model;
+        let writer_model = draft.session.into_history_model();
         let expression_labels = audit
             .candidate_labels
             .into_iter()
@@ -370,7 +375,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 .await?;
         }
         let verification = verification?;
-        let continuity = Assessment::from_revision_continuity(continuity?.value)?;
+        let continuity = Assessment::from_revision_continuity(continuity?.value);
 
         Ok(RevisionCheckResults {
             verification: verification.value,

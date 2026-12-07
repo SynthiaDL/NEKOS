@@ -279,15 +279,14 @@ impl SetupGenerationPlan {
         &self,
         checked: nekos_inference::types::SchemaValue<nekos_inference::types::SchemaChecked>,
     ) -> Result<ReadySetup> {
-        let proposals: crate::components::planning::drama::events::HookProposals =
-            checked.decode()?;
-        let hook = proposals.sample(
-            &self.target_turns,
-            self.target_turns.iter().copied(),
-            self.candidate_count,
-            &self.seed,
-            self.scanned_turn,
-        )?;
+        let proposals = checked
+            .decode::<crate::components::planning::drama::events::HookProposals>()?
+            .check(
+                &self.target_turns,
+                self.target_turns.iter().copied(),
+                self.candidate_count,
+            )?;
+        let hook = proposals.sample(&self.seed, self.scanned_turn);
         Ok(ReadySetup {
             scanned_turn: self.scanned_turn,
             scanned_at: self.scanned_at.clone(),
@@ -313,24 +312,19 @@ impl WishGenerationPlan {
         value: serde_json::Value,
     ) -> Result<crate::components::planning::drama::wish::ReadyWish> {
         use crate::components::planning::drama::{
-            events::{CharacterWish, WishGenerationOutput, WishStatus},
+            events::WishGenerationOutput,
             wish::ReadyWish,
         };
-        let generated: WishGenerationOutput = self.request.request.check_output(value)?.decode()?;
+        let generated = self
+            .request
+            .request
+            .check_output(value)?
+            .decode::<WishGenerationOutput>()?
+            .check()?;
+        let wish = generated.into_character_wish(self.wish_id, self.target, self.origin_turn)?;
         Ok(ReadyWish {
             seed_trace: self.seed_trace,
-            wish: CharacterWish {
-                id: self.wish_id,
-                owner: self.target.owner,
-                facet_id: self.target.facet.id,
-                preferred_partner: self.target.preferred_partner,
-                wish: generated.wish,
-                origin_turn: self.origin_turn,
-                status: WishStatus::Dormant,
-                surfaced_turn: None,
-                unperformed_attempts: 0,
-                closed_reason: None,
-            },
+            wish,
         })
     }
 }
@@ -692,10 +686,8 @@ impl WorldPlanningSession<'_> {
             &wish_cfg.instructions,
             &self.context().session.player_character,
         );
-        let structured = Self::request_for::<
-            _,
-            crate::components::planning::drama::events::WishGenerationOutput,
-        >(
+        let schema = crate::components::planning::drama::events::WishGenerationOutput::schema()?;
+        let structured = Self::request_with_schema(
             PlanningTask::WishGeneration,
             &instructions,
             &WishGenerationInput {
@@ -710,6 +702,7 @@ impl WorldPlanningSession<'_> {
                     preferred_partner: target.preferred_partner.as_deref(),
                 },
             },
+            schema,
         )?;
         let wish_id = format!("wish_{turn}_{}", drama.creative.wishes.len() + 1);
         Ok(Some(WishGenerationPlan {
@@ -932,11 +925,12 @@ impl WorldPlanningSession<'_> {
     ) -> Result<PlanningRequest> {
         let metric_window = self.recent_turns_window(self.persona_metric_window);
         let mut turns: BTreeSet<_> = metric_window.iter().copied().collect();
-        let appearances: Vec<_> = self
-            .context()
-            .transcript
+        let through = u64::try_from(state.appearances_through_turn)
+            .map_err(|_| invalid("appearance observation boundary exceeds turn range"))?;
+        let transcript = &self.context().transcript;
+        let start = transcript.partition_point(|t| t.turn.turn_sequence <= through);
+        let appearances: Vec<_> = transcript[start..]
             .iter()
-            .filter(|t| t.turn.turn_sequence > state.appearances_through_turn as u64)
             .map(|t| t.turn.turn_sequence)
             .collect();
         turns.extend(&appearances);
@@ -964,11 +958,12 @@ impl WorldPlanningSession<'_> {
         state: &crate::components::planning::drama::DramaState,
         rules: &str,
     ) -> Result<PlanningRequest> {
-        let activities: Vec<_> = self
-            .context()
-            .transcript
+        let through = u64::try_from(state.activities.recognized_through_turn)
+            .map_err(|_| invalid("activity observation boundary exceeds turn range"))?;
+        let transcript = &self.context().transcript;
+        let start = transcript.partition_point(|t| t.turn.turn_sequence <= through);
+        let activities: Vec<_> = transcript[start..]
             .iter()
-            .filter(|t| t.turn.turn_sequence > state.activities.recognized_through_turn as u64)
             .map(|t| t.turn.turn_sequence)
             .collect();
         let mut turns: BTreeSet<_> = activities.iter().copied().collect();
@@ -1018,7 +1013,7 @@ impl WorldPlanningSession<'_> {
                 self.context()
                     .transcript
                     .iter()
-                    .position(|t| &t.turn.id == id)
+                    .rposition(|t| &t.turn.id == id)
                     .ok_or_else(|| invalid("event observation boundary outside committed branch"))?
                     + 1
             }
@@ -1109,11 +1104,10 @@ impl WorldPlanningSession<'_> {
         let opportunity_turns = self.recent_turns_window(self.relationships_opportunity_window);
         let through = u64::try_from(self.state().relationships.through)
             .map_err(|_| invalid("relationship observation boundary exceeds turn range"))?;
-        let realization_turns: Vec<_> = self
-            .context()
-            .transcript
+        let transcript = &self.context().transcript;
+        let start = transcript.partition_point(|t| t.turn.turn_sequence <= through);
+        let realization_turns: Vec<_> = transcript[start..]
             .iter()
-            .filter(|t| t.turn.turn_sequence > through)
             .map(|t| t.turn.turn_sequence)
             .collect();
         let mut turns: BTreeSet<_> = opportunity_turns.iter().copied().collect();
@@ -1220,7 +1214,9 @@ mod snapshot_tests {
         let mut world = PlanningState::default();
         world.background.foreground = vec!["巧克力".into(), "香草".into()];
         let planner = WorldPlanningSession::new(
-            world,
+            crate::components::planning::state::StoredPlanningState::new(world)
+                .check()
+                .unwrap(),
             &config,
             context.clone(),
             "uncommitted input".into(),
@@ -1345,7 +1341,9 @@ mod snapshot_tests {
             created_at: "2026-10-20T12:05:00Z".into(),
         });
         let planner = WorldPlanningSession::new(
-            world,
+            crate::components::planning::state::StoredPlanningState::new(world)
+                .check()
+                .unwrap(),
             &config,
             context.clone(),
             "uncommitted input".into(),

@@ -1,4 +1,4 @@
-version = 19
+version = 20
 database = ".nekos/nekos_v4.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -48,190 +48,158 @@ model_context_windows = { "gpt-6.2-sol" = 450000 }
 backend = "antigravity"
 model = "gemini-4-neon-low"
 reasoning_effort = "low"
-thinking = "backend"
 
 [revision]
 backend = "antigravity"
 model = "gemini-4-neon-low"
 reasoning_effort = "low"
-thinking = "backend"
 
 [verification]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [revision_continuity]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [expression_tasks.argon_expression]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [audits.continuity_reality]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [audits.provenance_authority]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [audits.self_reference]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [audits.stable_character]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [audits.interaction_continuity]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [planning.background]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [planning.persona]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [planning.interaction]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [planning.events]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [planning.characterizations]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [planning.relationships]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [planning.coupling]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "enabled"
 
 [planning.setups]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "enabled"
 
 [planning.comedy]
 backend = "antigravity"
 model = "gemini-4-neon-low"
 reasoning_effort = "low"
-thinking = "backend"
 
 [planning.payoff]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "enabled"
 
 [planning.comedy_review]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [planning.comedy_revision]
 backend = "antigravity"
 model = "gemini-4-neon-low"
 reasoning_effort = "low"
-thinking = "backend"
 
 [planning.turn_tone]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "enabled"
 
 [planning.reactive_comedy]
 backend = "antigravity"
 model = "gemini-4-neon-low"
 reasoning_effort = "low"
-thinking = "backend"
 
 [planning.comedy_escalation]
 backend = "antigravity"
 model = "gemini-4-neon-low"
 reasoning_effort = "low"
-thinking = "backend"
 
 [planning.environment_gate]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "enabled"
 
 [planning.environment_design]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "backend"
 
 [planning.wish_generation]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "backend"
 
 [planning.wish_gate]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "enabled"
 
 [planning.input_constraints]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [repetition]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
-thinking = "backend"
 
 [options]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-thinking = "backend"

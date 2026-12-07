@@ -98,7 +98,7 @@ fn rejected_payoff_preserves_real_facts_and_another_recovery_opportunity() {
         3,
     )
     .unwrap();
-    apply(&mut s, &records, &[3, 6, 12]);
+    s.reject_proposals(&records, &[3, 6, 12]);
     assert!(s.creative.selected_payoff.is_none());
     // CurrentProposal payoff rejection preserves the hook's facts/status while applying stepped backoff.
     assert!(s.creative.ready_hook(4).is_none());
@@ -109,7 +109,7 @@ fn rejected_payoff_preserves_real_facts_and_another_recovery_opportunity() {
     assert_eq!(s.creative.hooks[0].payoff_miss_count, 1);
     assert_eq!(s.creative.hooks[0].payoff_backoff_until_turn, Some(6));
     // Re-applying the same records is idempotent (does not double-count backoff).
-    apply(&mut s, &records, &[3, 6, 12]);
+    s.reject_proposals(&records, &[3, 6, 12]);
     assert_eq!(s.creative.proposal_rejections.len(), 1);
     assert_eq!(s.creative.hooks[0].payoff_miss_count, 1);
     assert_eq!(s.creative.hooks[0].payoff_backoff_until_turn, Some(6));
@@ -129,19 +129,20 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
         3,
     )
     .unwrap();
-    apply(&mut s, &records, &[3, 6, 12]);
+    s.reject_proposals(&records, &[3, 6, 12]);
     assert!(s.creative.ready_hook(4).is_none());
     assert_eq!(s.creative.hooks, before.creative.hooks);
-    let world = PlanningState {
+    let mut world = PlanningState {
         drama: Some(s),
         ..Default::default()
     };
+    world.background.foreground = vec!["红豆".into()];
     let (writer, authority) = render_inputs(
         Some(
             &nekos::components::planning::output::WorldInputs::from_background(
                 nekos::components::planning::background::BackgroundUpdate {
                     target_time: "clock".into(),
-                    foreground: vec![],
+                    foreground: vec!["红豆".into()],
                     updates: vec![],
                     visible: vec![],
                     offscreen_exits: vec![],
@@ -155,18 +156,49 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
         3,
     )
     .unwrap();
-    let planner_view = serde_json::to_value(
-        nekos::components::planning::drama::projection::CreativeView::new(
-            world.drama.as_ref().unwrap(),
-            true,
-        ),
+    let planning_cfg = nekos::components::planning::config::file::PlanningConfigFile::load(
+        std::path::Path::new("planning.toml"),
+    )
+    .unwrap()
+    .resolve_checked(std::path::Path::new("."))
+    .unwrap()
+    .unwrap();
+    let story = nekos::components::context::StoryContext {
+        session: nekos_contracts::persistence::Session {
+            id: "sess-feedback".into(),
+            player_character: "嘉祥".into(),
+            scene_id: None,
+            fork_origin: None,
+            last_turn_id: None,
+            context_revision: 0,
+        },
+        current_time: "2026-09-03T12:05:00+09:00".into(),
+        scene_context: "店内".into(),
+        transcript: vec![],
+    };
+    let session = nekos::components::planning::WorldPlanningSession::new(
+        nekos::components::planning::state::StoredPlanningState::new(world.clone())
+            .check()
+            .unwrap(),
+        &planning_cfg,
+        story,
+        String::new(),
+        "seed".into(),
     )
     .unwrap();
-    assert!(planner_view["hooks"][0]["proposal"].get("trigger_window").is_none());
-    assert_eq!(
-        planner_view["hooks"][0]["proposal"]["detail"],
-        "配方背面有红豆当年的批准记录"
-    );
+    let events_req = session
+        .recognition_tasks()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.task == nekos::components::planning::PlanningTask::Events)
+        .expect("events recognition task");
+    let events_json: serde_json::Value =
+        serde_json::from_str(&events_req.request.input.text()).unwrap();
+    let event_hook = &events_json["drama"]["state"]["creative"]["hooks"][0];
+    assert_eq!(event_hook["id"], "approval");
+    assert_eq!(event_hook["detail"], "配方背面有红豆当年的批准记录");
+    assert_eq!(event_hook["future_plan_disabled"], true);
+    assert!(event_hook.get("trigger_window").is_none());
     let view: serde_json::Value = serde_json::from_str(
         authority
             .lines()
@@ -176,8 +208,13 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     .unwrap();
     assert!(view.get("drama").is_none());
     assert!(!writer.contains("红豆如何认错"));
+    assert!(!writer.contains("配方背面有红豆当年的批准记录"));
     assert!(!writer.contains("## 本轮计时契约"));
+    assert!(writer.contains("future impact"));
+    assert!(!writer.contains("proposal_ref"));
     assert!(authority.contains("红豆批准配方就不能抱怨嘉祥当面认可私下批评"));
+    assert!(authority.contains("\"rejected\":true"));
+    assert!(!authority.contains("红豆如何认错"));
     assert!(!authority.contains("\"original\""));
     assert!(!authority.contains("\"sources\""));
 }
@@ -190,7 +227,7 @@ fn setup_rejection_is_hidden_from_writer_and_preserves_hook_history() {
     r.proposal_ref = "setup:approval:turn-2".into();
     let mut records = vec![];
     merge_rejections(&mut records, &catalog(&s, 2), &[r], "audit", 2).unwrap();
-    apply(&mut s, &records, &[3, 6, 12]);
+    s.reject_proposals(&records, &[3, 6, 12]);
     assert_eq!(s.creative.hooks.len(), 1);
     let drama_contracts: nekos::components::planning::drama::brief::DramaWriterContracts =
         serde_json::from_str(include_str!("../prompts/planning/drama-writer-contracts.json"))
@@ -235,11 +272,20 @@ fn current_saved_state_requires_feedback_while_review_wire_allows_no_rejections(
         .unwrap()
         .remove("proposal_rejections");
     assert!(PlanningState::decode(&value.to_string()).is_err());
-    let audit: nekos::components::review::types::AuditResult =
-        serde_json::from_value(json!({"requires_revision":false,"review":"通过"})).unwrap();
-    let verification: nekos::components::review::types::VerificationResult =
-        serde_json::from_value(json!({"passed":true,"review":"通过"})).unwrap();
-    assert!(audit.proposal_rejections.is_empty() && verification.proposal_rejections.is_empty());
+    let audit = nekos::components::review::client::decode_audit(
+        nekos::components::review::client::AuditTask::General,
+        json!({"requires_revision":false,"review":"通过"}),
+    )
+    .unwrap();
+    let verification = nekos::components::review::client::decode_verification(
+        json!({"requires_revision":false,"review":"通过"}),
+    )
+    .unwrap();
+    assert!(
+        audit.proposal_rejections.is_empty()
+            && verification.passed
+            && verification.proposal_rejections.is_empty()
+    );
 }
 
 #[test]
@@ -281,12 +327,12 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_hooks() {
         r.proposal_ref = "opening:recipe-direction:turn-3".into();
         let mut records = vec![];
         merge_rejections(&mut records, &catalog(&s, 3), &[r], "audit", 3).unwrap();
-        apply(&mut s, &records, &[3, 6, 12]);
+        s.reject_proposals(&records, &[3, 6, 12]);
         assert_eq!(s.creative.hooks, before);
         assert!(s.directions.iter().all(|d| d.opening.is_none()));
         assert_eq!(s.directions.len(), 1);
         assert!(s.ended.is_empty());
-        apply(&mut s, &records, &[3, 6, 12]);
+        s.reject_proposals(&records, &[3, 6, 12]);
         assert_eq!(s.directions.len(), 1);
         assert!(s.ended.is_empty());
     }
@@ -304,7 +350,7 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
         3,
     )
     .unwrap();
-    apply(&mut s, &records, &[3, 6, 12]);
+    s.reject_proposals(&records, &[3, 6, 12]);
     s.creative.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "approval".into(),
         opening: Opening {
@@ -364,8 +410,8 @@ fn feedback_preserves_distinct_grounds_and_literal_source_labels() {
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].sources, ["audit,a", "audit"]);
     assert_eq!(records[1].sources, ["audit"]);
-    apply(&mut state, &records, &[3, 6, 12]);
-    apply(&mut state, &records, &[3, 6, 12]);
+    state.reject_proposals(&records, &[3, 6, 12]);
+    state.reject_proposals(&records, &[3, 6, 12]);
     assert_eq!(state.creative.proposal_rejections, records);
 }
 
@@ -383,7 +429,7 @@ fn future_impacts_and_sources_survive_incremental_state_application() {
     for (value, source) in [(first.clone(), "a"), (second, "b"), (first, "c")] {
         let mut records = vec![];
         merge_rejections(&mut records, &proposals, &[value], source, 3).unwrap();
-        apply(&mut state, &records, &[3, 6, 12]);
+        state.reject_proposals(&records, &[3, 6, 12]);
     }
     assert_eq!(state.creative.proposal_rejections.len(), 2);
     assert_eq!(state.creative.proposal_rejections[0].sources, ["a", "c"]);
@@ -438,7 +484,7 @@ fn merge_rejections(
 #[test]
 fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repetition() {
     use nekos::components::planning::{
-        RepetitionView,
+        PlanReview,
         background::BackgroundUpdate,
         drama::{Direction, DirectionCore, Status},
         output::WorldInputs,
@@ -502,7 +548,7 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
         3,
     )
     .unwrap();
-    apply(&mut s, &records, &[3, 6, 12]);
+    s.reject_proposals(&records, &[3, 6, 12]);
 
     let world = PlanningState {
         drama: Some(s),
@@ -540,14 +586,7 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
     assert_eq!(review.matches("\"proposal_rejections\"").count(), 1);
 
     // 3. RepetitionView JSON contains proposals[].reference without duplicating proposal content.
-    let rep_view = RepetitionView {
-        writing: world.repetition_writing_view(3),
-        proposals: next_proposals
-            .iter()
-            .map(Proposal::reference_view)
-            .collect(),
-        active_running_gag: None,
-    };
+    let rep_view = PlanReview::repetition_view_for(Some(&world), &next_proposals, 3).unwrap();
     let rep_json: serde_json::Value = serde_json::to_value(&rep_view).unwrap();
     let rep_text = rep_json.to_string();
     assert!(!rep_text.contains("SECRET_GAG_PREMISE"));

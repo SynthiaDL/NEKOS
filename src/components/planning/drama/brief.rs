@@ -592,21 +592,30 @@ fn build_conditional_writer_contract(
 }
 
 #[cfg(test)]
-pub(crate) fn test_drama_writer_contracts() -> DramaWriterContracts {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/prompts/planning/drama-writer-contracts.json"
-    )))
-    .unwrap()
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::components::planning::drama::events::{
         ComedyBeatMode, ComedyOpening, RunningGag, RunningGagOrigin, RunningGagStatus,
         SelectedComedyBeat, StandaloneComedyKind,
     };
+
+    fn drama_writer_contracts() -> DramaWriterContracts {
+        static CONTRACTS: std::sync::OnceLock<DramaWriterContracts> = std::sync::OnceLock::new();
+        CONTRACTS
+            .get_or_init(|| {
+                crate::components::planning::config::file::PlanningConfigFile::parse(include_str!(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml")
+                ))
+                .unwrap()
+                .resolve(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+                .unwrap()
+                .unwrap()
+                .writer_contracts()
+                .drama
+                .expect("tracked planning.toml declares drama writer contracts")
+            })
+            .clone()
+    }
 
     #[test]
     fn writer_projection_strips_gag_premise_and_internal_counters() {
@@ -641,7 +650,7 @@ mod tests {
             end_reason: None,
             source_turn: 1,
         });
-        let contracts = test_drama_writer_contracts();
+        let contracts = drama_writer_contracts();
         let value = serde_json::to_value(state.writer_projection(3, &contracts)).unwrap();
         assert!(value["comedy_beat"].is_object());
         assert_eq!(value["comedy_beat"]["kind"], "escalation");
@@ -838,7 +847,7 @@ mod tests {
             },
         ];
 
-        let contracts = test_drama_writer_contracts();
+        let contracts = drama_writer_contracts();
         let value = serde_json::to_value(state.writer_projection(4, &contracts)).unwrap();
         let text = value.to_string();
 
@@ -911,7 +920,7 @@ mod tests {
             Direction, DirectionCore, Impact, SelectedFacet, Selection,
             realization::{Realization, Relationship, Scale},
         };
-        let contracts = test_drama_writer_contracts();
+        let contracts = drama_writer_contracts();
         let empty = DramaState::default();
         assert!(empty.writer_projection(1, &contracts).is_none());
 

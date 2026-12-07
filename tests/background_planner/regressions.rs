@@ -12,13 +12,14 @@ use std::path::Path;
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 fn settings() -> CheckedPlanningConfig {
-    let (p, d) = PlanningConfigFile::load(Path::new("planning.toml"))
+    let (mut planning, drama) = PlanningConfigFile::load(Path::new("planning.toml"))
         .unwrap()
         .resolve(Path::new("."))
-        .unwrap();
-    let mut planning = p.unwrap();
+        .unwrap()
+        .unwrap()
+        .into_unchecked();
     planning.relationships.enabled = false;
-    CheckedPlanningConfig::new(planning, d).unwrap()
+    CheckedPlanningConfig::new(planning, drama).unwrap()
 }
 fn background(actors: &[String]) -> Background {
     Background::new(BackgroundUpdate {
@@ -98,7 +99,7 @@ fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable()
     .unwrap();
     let mut records = vec![];
     rejected.merge_into(&mut records, "audit", 2);
-    apply(&mut drama, &records, &[3, 6, 12]);
+    drama.reject_proposals(&records, &[3, 6, 12]);
     assert_eq!(drama.creative.hooks.len(), 1);
     assert_eq!(drama.directions.len(), 1);
     assert!(drama.directions[0].opening.is_none());
@@ -210,7 +211,9 @@ fn capacity_limits_new_batch() {
             CheckedPlanningConfig::new(planning.clone(), Some(config.check(&actors).unwrap()))
                 .unwrap();
         let mut planner = WorldPlanningSession::new(
-            initial,
+            nekos::components::planning::state::StoredPlanningState::new(initial)
+                .check()
+                .unwrap(),
             &settings,
             context(usize::from(existing)),
             String::new(),

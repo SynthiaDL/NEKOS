@@ -37,7 +37,7 @@ cargo run -p nekos-storage-migrate -- apply --database /path/to/nekos.db --reset
 
 支持的早期 Planning 历史快照会按版本链式升级至当前格式（过早版本直接拒绝）。早期依赖可见提交边界的关系基线会根据升级前快照及 parent 链按边界物化状态以保留原读取语义，可能增加物理文档和库大小。仅在存在依赖历史边界的旧文档时才计算继承关系，沿父子边传递最近的源文档。升级后的当前格式不再包含迁移待办，也没有运行时活动重核协议。
 
-Narrative v1 转为 v2，移除退役的内嵌 options；已有 v2 的省略 elapsed_minutes 也按既有零值语义补齐。历史 Usage 缺失的缓存写入、可见输出和推理 token 项显式补 0，保留已有数值；这不是恢复了未知真实计量。
+支持的早期 Narrative 历史文档同样按版本升级并规范化至当前格式（逐版本转换逻辑以 [storage-migrate 源码](src) 与 Git 历史为准）。历史 Usage 缺失的缓存写入、可见输出和推理 token 项显式补 0，保留已有数值；这不是恢复了未知真实计量。
 
 升级失效旧 prepared_results、backend_conversations、backend_prefix_caches、受影响 ExpressionTasks 标签缓存及退役 balance 派生缓存，不删除远端资源。保留 Options、正文、Writer 原生响应及 thought signature、尝试状态、阶段输入与用量。历史阶段已有的共享前缀键随列迁移保留，缺少的缓存策略、前缀键与压缩标记保留为空。旧业务表、具名 migration marker 和历史备份保留为恢复证据，不属于当前读集。
 

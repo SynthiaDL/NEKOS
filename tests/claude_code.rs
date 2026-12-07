@@ -40,7 +40,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::Logical
             isolation: SnapshotIsolation::Strict,
         },
         prefix_scope: PrefixScope::Private,
-        compaction: CompactionPolicy::Full,
+        compaction: CompactionPolicy::full(),
         required_from_entry_id: None,
         authority: Some(Authority {
             session_id: session.into(),
@@ -235,15 +235,19 @@ async fn structured_components_isolate_processes_and_support_overrides() {
         let output = client.complete(request.clone()).await.unwrap();
         assert_eq!(output.value["greeting"], "hello");
         assert_eq!(output.usage.input_tokens, 150); // not cumulative modelUsage
-        for options in [CallOptions {
-            thinking_enabled: Some(false),
-            ..Default::default()
-        }] {
+        for options in [
+            CallOptions {
+                reasoning_effort: Some("   ".into()),
+            },
+            CallOptions {
+                reasoning_effort: Some("invalid-effort".into()),
+            },
+        ] {
             let mut bad = request.clone();
             bad.options = options;
             assert!(matches!(
                 client.complete(bad.clone()).await,
-                Err(InferenceError::UnsupportedCallOption { .. })
+                Err(InferenceError::InvalidCallOptions(_))
             ));
         }
         rows.push(evidence(&capture).remove(0));

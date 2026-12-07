@@ -13,7 +13,7 @@ async fn selected_enabled_bindings_preserve_factory_identity_and_effective_optio
     let revision = runtime["revision"].as_table_mut().unwrap();
     revision.insert("backend".into(), "claude-code".into());
     revision.insert("model".into(), "sonnet".into());
-    revision.insert("thinking".into(), "enabled".into());
+    revision.insert("reasoning_effort".into(), "medium".into());
     runtime["llm_backends"]["claude_code"] = toml::from_str::<toml::Value>(
         r#"
 enabled = true
@@ -84,14 +84,10 @@ environment = { profile_dir = ".nekos/backends/claude-code/profile", work_dir = 
         assert!(selected.cache_identity().is_some());
         assert_eq!(selected.cache_identity(), independent.cache_identity());
         let defaults = selected.effective_options(CallOptions::default());
-        assert_eq!(
-            defaults.thinking_enabled,
-            raw.backend().call_options().thinking_enabled
-        );
+        assert_eq!(defaults, raw.backend().call_options());
         for options in [
             CallOptions::default(),
             CallOptions {
-                thinking_enabled: Some(true),
                 reasoning_effort: Some("explicit-request-effort".into()),
             },
         ] {

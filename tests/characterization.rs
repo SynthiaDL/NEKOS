@@ -47,13 +47,13 @@ fn selection(actor: &str, facet: &str, partner: Option<&str>, scale: Scale) -> S
     }
 }
 fn settings(enabled: bool) -> &'static nekos::components::planning::config::CheckedPlanningConfig {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     static ENABLED: std::sync::OnceLock<
         nekos::components::planning::config::CheckedPlanningConfig,
     > = std::sync::OnceLock::new();
     static DISABLED: std::sync::OnceLock<
         nekos::components::planning::config::CheckedPlanningConfig,
     > = std::sync::OnceLock::new();
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let owner = if enabled { &ENABLED } else { &DISABLED };
     owner.get_or_init(|| {
         let mut cfg =
@@ -80,7 +80,9 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession<'static
     drama.appearances_through_turn = usize::try_from(turns).unwrap();
     state.drama = Some(drama);
     WorldPlanningSession::new(
-        state,
+        nekos::components::planning::state::StoredPlanningState::new(state)
+            .check()
+            .unwrap(),
         settings(enabled),
         crate::planning_test_support::story_context(crate::planning_test_support::StoryFixture {
             session_id: "test",
@@ -193,14 +195,22 @@ fn applicable_subset_and_zero_weights() {
     let fg = vec!["红豆".into(), "椰子".into()];
     let offered = cs.offered(&fg, "嘉祥");
     let vs: Vec<String> = vec![];
-    assert!(cs.validate_verdicts(&offered, &vs).is_ok());
+    let check_offered = |ids: Vec<String>| {
+        nekos::components::planning::DrawVerdicts::new(
+            nekos::components::planning::CharacterizationsResult {
+                characterizations: ids,
+            },
+        )
+        .check_offered(&offered)
+    };
+    assert!(check_offered(vs.clone()).is_ok());
     let subset = vec![offered[0].id.clone()];
-    assert!(cs.validate_verdicts(&offered, &subset).is_ok());
-    assert!(cs.validate_verdicts(&offered, &["unknown".into()]).is_err());
-    assert!(
-        cs.validate_verdicts(&offered, &[subset[0].clone(), subset[0].clone()])
-            .is_err()
+    assert_eq!(
+        check_offered(subset.clone()).unwrap().characterizations(),
+        subset.as_slice()
     );
+    assert!(check_offered(vec!["unknown".into()]).is_err());
+    assert!(check_offered(vec![subset[0].clone(), subset[0].clone()]).is_err());
     let mut ss = vec![selection(
         "红豆",
         "azuki_1",
@@ -383,7 +393,7 @@ fn ordinary_allocations_wait_for_post_draw_characterizations() {
         trio: 0,
     };
     let chars = vec!["红豆".into(), "椰子".into()];
-    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"hooks":[]},"activity_turns":[],"required_actors":[]})).unwrap();
+    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"hooks":[]},"activity_turns":[],"required_actors":[],"pending_requests":[]})).unwrap();
     let mut ordinary = DramaState::default();
     {
         crate::planning_test_support::advance(
@@ -452,7 +462,9 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
         opening: None,
     });
     p = WorldPlanningSession::new(
-        world,
+        nekos::components::planning::state::StoredPlanningState::new(world)
+            .check()
+            .unwrap(),
         settings(true),
         p.context().clone(),
         String::new(),
@@ -535,7 +547,9 @@ fn two_phase_session<'cfg>(
     };
     state.background.foreground = committed_foreground;
     WorldPlanningSession::new(
-        state,
+        nekos::components::planning::state::StoredPlanningState::new(state)
+            .check()
+            .unwrap(),
         settings,
         crate::planning_test_support::story_context(crate::planning_test_support::StoryFixture {
             session_id: "two-phase-fixture",
@@ -999,7 +1013,6 @@ fn characterization_preference_probability_routes_at_zero_default_and_one() {
 
 #[test]
 fn deferred_install_never_prematurely_releases_live_required_counterpart() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::background::{BackgroundAction, BackgroundUpdate};
     use nekos::components::planning::characterization::Candidate;
     use nekos::components::planning::drama::realization::{
@@ -1009,6 +1022,7 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
         CharacterizationsResult, EventsResult, InteractionResult, PersonaResult, Recognition,
         RecognitionResult,
     };
+    let runtime_fixture = crate::common::RuntimeFixture::new();
 
     let chars = vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()];
     let mut drama = config();

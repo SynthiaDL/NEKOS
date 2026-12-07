@@ -32,7 +32,7 @@ impl ReplayClient {
         request: &AuditRequest,
     ) -> nekos::Result<
         nekos::components::review::client::ReviewOutput<
-            nekos::components::review::types::AuditResult,
+            nekos::components::review::types::CheckedAuditResult,
         >,
     > {
         match self {
@@ -87,16 +87,15 @@ async fn run_attempt(
         fixture.current_time,
         fixture.scene_context,
     );
-    let state: nekos::components::planning::state::PlanningState =
+    let state =
         nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
     let worlds = nekos_tools::world_inputs(&context, &state, None, world_prompts)?;
     let draft = fixture.draft.check(&context.session.player_character)?;
     let attempt_id = format!("probe-{}", fixture.attempt.id);
     let wall = Instant::now();
     let mut pending: FuturesUnordered<_> = prompts
-        .audits
-        .iter()
-        .filter(|a| a.history == nekos::components::context::HistoryPolicy::Full)
+        .audits()
+        .filter(|a| a.history == nekos::components::context::HistoryPolicy::full())
         .map(|audit| {
             let request = nekos::components::review::requests::audit_request(
                 audit,
@@ -246,7 +245,6 @@ async fn main() -> nekos::Result<()> {
         "backend": backend,
         "model": model,
         "reasoning_effort": effort,
-        "thinking": "backend",
     }))?;
     let store = nekos_storage::Storage::open(out.join("probe.sqlite3")).await?;
     let config = nekos::config::prepare_client(config, runtime.llm_backends())?;

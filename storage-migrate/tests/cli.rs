@@ -2263,3 +2263,133 @@ fn v12_and_v13_to_v14_retires_legacy_antigravity_and_strips_sealed_prefix_count(
     assert_eq!(v12_post.legacy_records, 0);
     assert!(v12_post.issues.is_empty(), "{:?}", v12_post.issues);
 }
+
+#[test]
+fn v14_to_v15_clears_implicit_cross_session_and_rejects_unknown_cache_strategy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v14.sqlite3");
+    let db = seed_current(&path);
+    db.pragma_update(None, "user_version", 14).unwrap();
+    db.execute_batch(
+        r#"INSERT INTO generation_attempts(id, session_id, request_id, kind, status)
+             VALUES ('a1', 's', 'r1', 'turn', 'completed');
+           INSERT INTO generation_stages
+             (attempt_id, stage_index, stage, backend, model, output, usage_json, cache_strategy)
+           VALUES
+             ('a1', 0, 'writer', 'http-legacy', 'm1', 'out0',
+              '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"visible_output_tokens":5,"reasoning_tokens":0,"total_tokens":15}',
+              'implicit_cross_session'),
+             ('a1', 1, 'writer', 'codex-app-server', 'm2', 'out1',
+              '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"visible_output_tokens":5,"reasoning_tokens":0,"total_tokens":15}',
+              'explicit_cross_session'),
+             ('a1', 2, 'writer', 'claude-code', 'm3', 'out2',
+              '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"visible_output_tokens":5,"reasoning_tokens":0,"total_tokens":15}',
+              'single_session_only'),
+             ('a1', 3, 'writer', 'local', 'm4', 'out3',
+              '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"visible_output_tokens":5,"reasoning_tokens":0,"total_tokens":15}',
+              NULL);"#,
+    )
+    .unwrap();
+    drop(db);
+
+    assert_eq!(check(&path).unwrap(), DatabaseState::Legacy);
+    let audited = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(audited.layout, DatabaseState::Legacy);
+    assert_eq!(audited.legacy_records, 1);
+    assert_eq!(
+        audited.legacy_locations,
+        vec!["generation_stages/a1/0/cache_strategy"]
+    );
+    assert!(audited.issues.is_empty(), "{:?}", audited.issues);
+
+    let report = nekos_storage_migrate::apply_with_options(
+        &path,
+        nekos_storage_migrate::MigrationOptions {
+            reset_unverified_activities: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(report.changed_records, 1);
+    assert!(report.backup.is_some());
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value::<i32, _>(None, "user_version", |r| r.get(0))
+            .unwrap(),
+        VERSION
+    );
+    let strategies: Vec<(i64, Option<String>)> = db
+        .prepare("SELECT stage_index, cache_strategy FROM generation_stages ORDER BY stage_index")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        strategies,
+        vec![
+            (0, None),
+            (1, Some("explicit_cross_session".into())),
+            (2, Some("single_session_only".into())),
+            (3, None),
+        ]
+    );
+    drop(db);
+
+    let post_audit = nekos_storage_migrate::audit(&path).unwrap();
+    assert_eq!(post_audit.layout, DatabaseState::Current);
+    assert_eq!(post_audit.legacy_records, 0);
+    assert!(post_audit.issues.is_empty(), "{:?}", post_audit.issues);
+
+    // Repeating apply on migrated v15 DB is a no-op.
+    let noop = nekos_storage_migrate::apply_with_options(
+        &path,
+        nekos_storage_migrate::MigrationOptions {
+            reset_unverified_activities: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(noop.changed_records, 0);
+    assert!(noop.backup.is_none());
+
+    // An unrecognized non-null cache_strategy on v14 must fail and roll back cleanly.
+    let bad_path = dir.path().join("v14-bad.sqlite3");
+    let db = seed_current(&bad_path);
+    db.pragma_update(None, "user_version", 14).unwrap();
+    db.execute_batch(
+        r#"INSERT INTO generation_attempts(id, session_id, request_id, kind, status)
+             VALUES ('a1', 's', 'r1', 'turn', 'completed');
+           INSERT INTO generation_stages
+             (attempt_id, stage_index, stage, backend, model, output, usage_json, cache_strategy)
+           VALUES
+             ('a1', 0, 'writer', 'http-legacy', 'm1', 'out0',
+              '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"visible_output_tokens":5,"reasoning_tokens":0,"total_tokens":15}',
+              'implicit_cross_session'),
+             ('a1', 1, 'writer', 'unknown', 'm2', 'out1',
+              '{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"visible_output_tokens":5,"reasoning_tokens":0,"total_tokens":15}',
+              'bogus_strategy');"#,
+    )
+    .unwrap();
+    drop(db);
+
+    let bad_audit = nekos_storage_migrate::audit(&bad_path).unwrap();
+    assert_eq!(bad_audit.layout, DatabaseState::Legacy);
+    assert_eq!(bad_audit.issues.len(), 1);
+    assert!(apply(&bad_path).is_err());
+
+    let db = Connection::open(&bad_path).unwrap();
+    assert_eq!(
+        db.pragma_query_value::<i32, _>(None, "user_version", |r| r.get(0))
+            .unwrap(),
+        14
+    );
+    let restored: String = db
+        .query_row(
+            "SELECT cache_strategy FROM generation_stages WHERE attempt_id='a1' AND stage_index=0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(restored, "implicit_cross_session");
+}

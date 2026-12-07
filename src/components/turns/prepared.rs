@@ -42,8 +42,20 @@ impl PreparedTurn {
         })
     }
 
+    pub fn end_time(&self) -> &str {
+        &self.end_time
+    }
+
+    pub fn draft(&self) -> &CheckedTurnDraft {
+        &self.result
+    }
+
+    pub fn world_snapshot(&self) -> Option<&crate::components::planning::PlanningCommit> {
+        self.world_snapshot.as_ref()
+    }
+
     /// The persistence adapter consumes already-checked component content.
-    pub(crate) fn into_parts(self) -> PreparedTurnParts {
+    pub(super) fn into_parts(self) -> PreparedTurnParts {
         PreparedTurnParts {
             world_snapshot: self.world_snapshot,
             end_time: self.end_time,
@@ -52,8 +64,8 @@ impl PreparedTurn {
     }
 }
 
-pub(crate) struct PreparedTurnParts {
-    pub(crate) world_snapshot: Option<crate::components::planning::PlanningCommit>,
-    pub(crate) end_time: String,
-    pub(crate) result: CheckedTurnDraft,
+pub(super) struct PreparedTurnParts {
+    pub(super) world_snapshot: Option<crate::components::planning::PlanningCommit>,
+    pub(super) end_time: String,
+    pub(super) result: CheckedTurnDraft,
 }

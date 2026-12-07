@@ -228,12 +228,17 @@ pub fn apply_with_options(
                         .or_default() += outcome.removed_antigravity;
                 }
             }
+            let mut stage_cache_updates = 0usize;
+            if version < 15 {
+                stage_cache_updates = migrations::migrate_v14_to_v15(&tx)
+                    .context("clear legacy implicit_cross_session cache_strategy values")?;
+            }
             tx.execute_batch(SQL)?;
             validate(&tx).context("validate migrated database layout")?;
             let mut report =
                 data::migrate(&tx, version < 12, options.reset_unverified_activities)
                     .context("migrate persistent data formats")?;
-            report.changed_records += conversation_updates;
+            report.changed_records += conversation_updates + stage_cache_updates;
             for (category, count) in pre_cleared_caches {
                 *report.invalidated_caches.entry(category).or_default() += count;
             }

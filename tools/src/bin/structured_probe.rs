@@ -26,8 +26,6 @@ struct Args {
     schema: PathBuf,
     #[arg(long)]
     output: PathBuf,
-    #[arg(long, value_parser = ["backend", "enabled"])]
-    thinking: String,
 }
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -50,7 +48,6 @@ async fn main() -> Result<()> {
     let mut map = serde_json::Map::new();
     map.insert("backend".into(), backend.into());
     map.insert("model".into(), args.model.into());
-    map.insert("thinking".into(), args.thinking.into());
     map.insert("reasoning_effort".into(), args.effort.into());
     let config: ClientConfig = serde_json::from_value(serde_json::Value::Object(map))?;
     let storage = nekos_storage::Storage::open_in_memory().await?;

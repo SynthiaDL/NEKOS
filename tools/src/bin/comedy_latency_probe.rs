@@ -127,15 +127,24 @@ async fn main() -> nekos::Result<()> {
                 match decoded {
                     Ok(result) => {
                         let constraints = case.input.opening_constraints()?;
-                        let validation = nekos::components::planning::designer::valid_comedy_opening_indices(
-                            &result.value, constraints, count, true, case.input.player_character());
+                        let raw_value = serde_json::to_value(&result.value)?;
+                        let count_matches = raw_value["candidates"]
+                            .as_array()
+                            .map_or(0, Vec::len)
+                            <= count;
+                        let validation = result.value.check_comedy(
+                            constraints,
+                            count,
+                            true,
+                            case.input.player_character(),
+                        );
                         artifact["ok"] = true.into();
-                        artifact["count_matches"] = (result.value.candidates.len() <= count).into();
+                        artifact["count_matches"] = count_matches.into();
                         artifact["valid_indices"] = match validation {
-                            Ok(valid) => serde_json::json!(valid),
+                            Ok(checked) => serde_json::json!(checked.indices()),
                             Err(error) => { artifact["validation_error"] = error.to_string().into(); serde_json::json!([]) }
                         };
-                        artifact["value"] = serde_json::to_value(result.value)?;
+                        artifact["value"] = raw_value;
                         artifact["usage"] = serde_json::to_value(result.usage)?;
                         artifact["metrics"] = serde_json::json!({"duration_ms":result.metrics.duration_ms,
                             "request_attempts":result.metrics.request_attempts,"retry_wait_ms":result.metrics.retry_wait_ms});

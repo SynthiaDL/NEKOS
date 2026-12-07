@@ -11,7 +11,7 @@ use crate::{
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-pub const WRITING_CONFIG_VERSION: u32 = 5;
+pub const WRITING_CONFIG_VERSION: u32 = 6;
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,8 +26,6 @@ pub struct WritingConfigFile {
 struct RawDraftWritingConfig {
     history: HistoryPolicy,
     instructions_files: Vec<PathBuf>,
-    thinking_enabled: bool,
-    retain_attempt_thought_signatures: bool,
     turn_reminder_file: String,
     world_boundary_file: PathBuf,
     draft_task_file: PathBuf,
@@ -38,8 +36,6 @@ struct RawDraftWritingConfig {
 struct RawRevisionWritingConfig {
     history: HistoryPolicy,
     instructions_files: Vec<PathBuf>,
-    thinking_enabled: bool,
-    retain_attempt_thought_signatures: bool,
     turn_reminder_file: String,
     world_boundary_file: PathBuf,
     revision_prompts_file: PathBuf,
@@ -78,8 +74,6 @@ impl RawDraftWritingConfig {
         Ok(WritingConfig::new(super::WritingConfigData {
             instructions: instructions(base, &self.instructions_files)?,
             history: self.history,
-            thinking_enabled: self.thinking_enabled,
-            retain_attempt_thought_signatures: self.retain_attempt_thought_signatures,
             turn_reminder,
             world_boundary,
             stage_prompts: WritingStagePrompts::Draft { task: draft_task },
@@ -98,8 +92,6 @@ impl RawRevisionWritingConfig {
         Ok(WritingConfig::new(super::WritingConfigData {
             instructions: instructions(base, &self.instructions_files)?,
             history: self.history,
-            thinking_enabled: self.thinking_enabled,
-            retain_attempt_thought_signatures: self.retain_attempt_thought_signatures,
             turn_reminder,
             world_boundary,
             stage_prompts: WritingStagePrompts::Revision(RevisionPrompts {

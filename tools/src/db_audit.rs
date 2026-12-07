@@ -244,7 +244,7 @@ impl StageRow {
     }
 
     fn started_at(&self) -> i64 {
-        let dur_secs = i64::try_from(self.duration_ms / 1_000).unwrap_or(0);
+        let dur_secs = i64::try_from(self.duration_ms / 1_000).unwrap_or(i64::MAX);
         self.created_at.saturating_sub(dur_secs).max(0)
     }
 
@@ -369,7 +369,13 @@ pub fn audit_database(db_path: &Path, filters: &AuditFilters) -> Result<AuditRep
     let stages = if stage_columns.is_empty() {
         Vec::new()
     } else {
-        load_stages(&conn, &stage_columns, has_attempts_table, filters)?
+        load_stages(
+            &conn,
+            schema_version,
+            &stage_columns,
+            has_attempts_table,
+            filters,
+        )?
     };
     let prior_key_context = if stage_columns.is_empty() {
         PriorKeyContext::default()
@@ -442,8 +448,94 @@ fn table_columns(conn: &Connection, table: &str) -> Result<BTreeSet<String>, Str
     Ok(cols)
 }
 
+fn decode_optional_u64(
+    raw: Option<i64>,
+    column: &str,
+    attempt_id: &str,
+    stage_index: i64,
+) -> Result<Option<u64>, String> {
+    raw.map(|v| {
+        u64::try_from(v).map_err(|_| {
+            format!("generation_stages/{attempt_id}#{stage_index} 的 {column} 为非法负数: {v}")
+        })
+    })
+    .transpose()
+}
+
+fn decode_required_u64(
+    raw: i64,
+    column: &str,
+    attempt_id: &str,
+    stage_index: i64,
+) -> Result<u64, String> {
+    u64::try_from(raw).map_err(|_| {
+        format!("generation_stages/{attempt_id}#{stage_index} 的 {column} 为非法负数: {raw}")
+    })
+}
+
+fn decode_optional_bool(
+    raw: Option<i64>,
+    column: &str,
+    attempt_id: &str,
+    stage_index: i64,
+) -> Result<Option<bool>, String> {
+    match raw {
+        None => Ok(None),
+        Some(0) => Ok(Some(false)),
+        Some(1) => Ok(Some(true)),
+        Some(invalid) => Err(format!(
+            "generation_stages/{attempt_id}#{stage_index} 的 {column} 为非法布尔值: {invalid}（仅允许 NULL/0/1）"
+        )),
+    }
+}
+
+fn decode_cache_strategy(
+    raw: Option<String>,
+    schema_version: i32,
+    attempt_id: &str,
+    stage_index: i64,
+) -> Result<Option<String>, String> {
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    if nekos_contracts::backend::CacheStrategyKind::decode(&value).is_ok()
+        || (schema_version < nekos_storage_schema::VERSION && value == "implicit_cross_session")
+    {
+        return Ok(Some(value));
+    }
+    Err(format!(
+        "generation_stages/{attempt_id}#{stage_index} 的 cache_strategy 非法（schema v{schema_version}）: {value:?}"
+    ))
+}
+
+struct RawStageRow {
+    attempt_id: String,
+    stage_index: i64,
+    session_id: Option<String>,
+    stage: String,
+    backend: String,
+    model: String,
+    input: Option<String>,
+    output: String,
+    usage_json: String,
+    created_at: i64,
+    cli_version: Option<String>,
+    instructions_bytes: Option<i64>,
+    session_reused: Option<i64>,
+    replayed_warning: bool,
+    prefix_cache_key: Option<String>,
+    previous_base_attempt: Option<String>,
+    cache_strategy: Option<String>,
+    compacted: Option<i64>,
+    physical_input_tokens: Option<i64>,
+    duration_ms: Option<i64>,
+    attempt_status: Option<String>,
+    context_window: Option<i64>,
+}
+
 fn load_stages(
     conn: &Connection,
+    schema_version: i32,
     columns: &BTreeSet<String>,
     has_attempts_table: bool,
     filters: &AuditFilters,
@@ -508,6 +600,11 @@ fn load_stages(
     } else {
         "NULL"
     };
+    let context_window_expr = if columns.contains("context_window") {
+        "gs.context_window"
+    } else {
+        "NULL"
+    };
     let duration_ms_expr = if columns.contains("duration_ms") {
         "gs.duration_ms"
     } else {
@@ -551,7 +648,7 @@ fn load_stages(
              SELECT 1 FROM generation_stages prior WHERE prior.attempt_id = gs.attempt_id \
              AND prior.stage_index = gs.stage_index - 1 AND {previous_backend} = 'local' AND prior.model = 'prewarm' \
          ) ELSE 0 END, {prefix_key_expr}, {previous_base_expr}, {cache_strategy_expr}, {compacted_expr}, \
-         {physical_input_tokens_expr}, {duration_ms_expr}, {attempt_status_expr} \
+         {physical_input_tokens_expr}, {duration_ms_expr}, {attempt_status_expr}, {context_window_expr} \
          FROM generation_stages gs {join_clause}"
     );
 
@@ -587,75 +684,117 @@ fn load_stages(
         .map_err(|err| format!("准备 generation_stages 查询失败: {err}"))?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(params), |row| {
-            let input: Option<String> = row.get(6)?;
-            let output: String = row.get(7)?;
-            let usage_json: String = row.get(8)?;
-            let instructions_bytes_raw: Option<i64> = row.get(11)?;
-            let session_reused_raw: Option<i64> = row.get(12)?;
-            let usage = serde_json::from_str::<Usage>(&usage_json).map_err(|err| err.to_string());
-            let instructions_bytes = instructions_bytes_raw.and_then(|v| u64::try_from(v).ok());
-            let session_reused = match session_reused_raw {
-                Some(0) => Some(false),
-                Some(1) => Some(true),
-                _ => None,
-            };
-            let stage: String = row.get(3)?;
-            let setup_candidates_empty =
-                stage == "drama_setups" && setup_output_has_no_usable_candidates(&output);
-            let backend: String = row.get(4)?;
-            let model: String = row.get(5)?;
-            let replayed_warning: bool = row.get(13)?;
-            let context_diagnostic =
-                if backend == "local" && model == "context_guard" && !replayed_warning {
-                    serde_json::from_str(&output).ok()
-                } else {
-                    None
-                };
-            let compacted_raw: Option<i64> = row.get(17)?;
-            let compacted = match compacted_raw {
-                Some(0) => Some(false),
-                Some(1) => Some(true),
-                _ => None,
-            };
-            let physical_input_tokens_raw: Option<i64> = row.get(18)?;
-            let physical_input_tokens =
-                physical_input_tokens_raw.and_then(|v| u64::try_from(v).ok());
-            let duration_ms_raw: Option<i64> = row.get(19)?;
-            let duration_ms = duration_ms_raw
-                .and_then(|v| u64::try_from(v).ok())
-                .unwrap_or(0);
-            Ok(StageRow {
+            Ok(RawStageRow {
                 attempt_id: row.get(0)?,
                 stage_index: row.get(1)?,
                 session_id: row.get(2)?,
-                attempt_status: row.get(20)?,
-                stage,
-                backend,
-                model,
-                has_input: input.is_some(),
-                input_bytes: input.as_deref().map_or(0, |s| s.len() as u64),
-                output_non_empty: !output.is_empty(),
-                setup_candidates_empty,
-                usage_json,
-                usage,
-                duration_ms,
+                stage: row.get(3)?,
+                backend: row.get(4)?,
+                model: row.get(5)?,
+                input: row.get(6)?,
+                output: row.get(7)?,
+                usage_json: row.get(8)?,
                 created_at: row.get(9)?,
                 cli_version: row.get(10)?,
-                instructions_bytes,
-                session_reused,
-                physical_input_tokens,
-                cache_strategy: row.get(16)?,
+                instructions_bytes: row.get(11)?,
+                session_reused: row.get(12)?,
+                replayed_warning: row.get(13)?,
                 prefix_cache_key: row.get(14)?,
-                compacted,
                 previous_base_attempt: row.get(15)?,
-                context_diagnostic,
+                cache_strategy: row.get(16)?,
+                compacted: row.get(17)?,
+                physical_input_tokens: row.get(18)?,
+                duration_ms: row.get(19)?,
+                attempt_status: row.get(20)?,
+                context_window: row.get(21)?,
             })
         })
         .map_err(|err| format!("执行 generation_stages 查询失败: {err}"))?;
 
     let mut result = Vec::new();
     for row in rows {
-        result.push(row.map_err(|err| format!("读取 generation_stages 行失败: {err}"))?);
+        let raw = row.map_err(|err| format!("读取 generation_stages 行失败: {err}"))?;
+        let instructions_bytes = decode_optional_u64(
+            raw.instructions_bytes,
+            "instructions_bytes",
+            &raw.attempt_id,
+            raw.stage_index,
+        )?;
+        let session_reused = decode_optional_bool(
+            raw.session_reused,
+            "session_reused",
+            &raw.attempt_id,
+            raw.stage_index,
+        )?;
+        let compacted = decode_optional_bool(
+            raw.compacted,
+            "compacted",
+            &raw.attempt_id,
+            raw.stage_index,
+        )?;
+        let physical_input_tokens = decode_optional_u64(
+            raw.physical_input_tokens,
+            "physical_input_tokens",
+            &raw.attempt_id,
+            raw.stage_index,
+        )?;
+        let _context_window = decode_optional_u64(
+            raw.context_window,
+            "context_window",
+            &raw.attempt_id,
+            raw.stage_index,
+        )?;
+        let duration_ms = decode_optional_u64(
+            raw.duration_ms,
+            "duration_ms",
+            &raw.attempt_id,
+            raw.stage_index,
+        )?
+        .unwrap_or(0);
+        let cache_strategy = decode_cache_strategy(
+            raw.cache_strategy,
+            schema_version,
+            &raw.attempt_id,
+            raw.stage_index,
+        )?;
+        let usage = serde_json::from_str::<Usage>(&raw.usage_json).map_err(|err| err.to_string());
+        let setup_candidates_empty =
+            raw.stage == "drama_setups" && setup_output_has_no_usable_candidates(&raw.output);
+        let context_diagnostic =
+            if raw.backend == "local" && raw.model == "context_guard" && !raw.replayed_warning {
+                serde_json::from_str(&raw.output).ok()
+            } else {
+                None
+            };
+        result.push(StageRow {
+            attempt_id: raw.attempt_id,
+            stage_index: raw.stage_index,
+            session_id: raw.session_id,
+            attempt_status: raw.attempt_status,
+            stage: raw.stage,
+            backend: raw.backend,
+            model: raw.model,
+            has_input: raw.input.is_some(),
+            input_bytes: raw
+                .input
+                .as_deref()
+                .map_or(0, |s| u64::try_from(s.len()).unwrap_or(u64::MAX)),
+            output_non_empty: !raw.output.is_empty(),
+            setup_candidates_empty,
+            usage_json: raw.usage_json,
+            usage,
+            duration_ms,
+            created_at: raw.created_at,
+            cli_version: raw.cli_version,
+            instructions_bytes,
+            session_reused,
+            physical_input_tokens,
+            cache_strategy,
+            prefix_cache_key: raw.prefix_cache_key,
+            compacted,
+            previous_base_attempt: raw.previous_base_attempt,
+            context_diagnostic,
+        });
     }
     Ok(result)
 }
@@ -2271,7 +2410,10 @@ pub fn render_chinese_report(report: &AuditReport) -> String {
     out
 }
 
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "audit token/byte ratios are diagnostic floating-point metrics where 53-bit f64 mantissa precision is sufficient"
+)]
 fn u64_to_f64(value: u64) -> f64 {
     value as f64
 }
@@ -2285,12 +2427,18 @@ fn ratio_u64(numerator: u64, denominator: u64) -> f64 {
 }
 
 #[allow(
-    clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    reason = "prompt bloat threshold scales non-negative sent_bytes by finite positive multiplier and clamps to [0, u64::MAX] before integer conversion"
 )]
 fn prompt_bloat_threshold(sent_bytes: u64) -> u64 {
-    ((sent_bytes as f64) * PROMPT_BLOAT_BYTE_MULTIPLIER) as u64 + PROMPT_BLOAT_EXTRA_TOKENS
+    let scaled = u64_to_f64(sent_bytes) * PROMPT_BLOAT_BYTE_MULTIPLIER;
+    let base = if !scaled.is_finite() || scaled >= u64_to_f64(u64::MAX) {
+        u64::MAX
+    } else {
+        scaled.max(0.0).trunc() as u64
+    };
+    base.saturating_add(PROMPT_BLOAT_EXTRA_TOKENS)
 }
 
 fn median_f64(values: &mut [f64]) -> f64 {
@@ -2319,7 +2467,7 @@ pub struct TurnStageProfile {
     pub stage: String,
     pub backend: String,
     pub model: String,
-    pub duration_ms: i64,
+    pub duration_ms: u64,
     pub input_bytes: usize,
     pub input_tokens: u64,
     pub cached_input_tokens: u64,
@@ -2371,6 +2519,10 @@ pub fn profile_turn_inputs(
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|err| format!("无法以只读方式打开数据库 {}: {err}", db_path.display()))?;
+
+    let schema_version: i32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|err| format!("读取 PRAGMA user_version 失败: {err}"))?;
 
     let stage_columns = table_columns(&conn, "generation_stages")?;
     if !stage_columns.contains("input") {
@@ -2490,26 +2642,29 @@ pub fn profile_turn_inputs(
             stage,
             backend,
             model,
-            duration_ms,
+            duration_ms_raw,
             input,
             usage_json,
             physical_raw,
             window_raw,
-            cache_strategy,
+            cache_strategy_raw,
             prefix_cache_key,
             compacted_raw,
         ) = row.map_err(|err| format!("解析阶段记录失败: {err}"))?;
+        let duration_ms =
+            decode_required_u64(duration_ms_raw, "duration_ms", &attempt_id, stage_index)?;
+        let physical_input_tokens =
+            decode_optional_u64(physical_raw, "physical_input_tokens", &attempt_id, stage_index)?;
+        let context_window =
+            decode_optional_u64(window_raw, "context_window", &attempt_id, stage_index)?;
+        let cache_strategy =
+            decode_cache_strategy(cache_strategy_raw, schema_version, &attempt_id, stage_index)?;
+        let compacted =
+            decode_optional_bool(compacted_raw, "compacted", &attempt_id, stage_index)?;
         let Some(input_text) = input.filter(|s| !s.is_empty()) else {
             continue;
         };
         let usage: Option<Usage> = serde_json::from_str(&usage_json).ok();
-        let physical_input_tokens = physical_raw.and_then(|v| u64::try_from(v).ok());
-        let context_window = window_raw.and_then(|v| u64::try_from(v).ok());
-        let compacted = match compacted_raw {
-            Some(0) => Some(false),
-            Some(1) => Some(true),
-            _ => None,
-        };
         stages.push(inspect_stage_input(
             stage_index,
             stage,
@@ -2543,7 +2698,7 @@ fn inspect_stage_input(
     stage: String,
     backend: String,
     model: String,
-    duration_ms: i64,
+    duration_ms: u64,
     input: &str,
     usage: Option<&Usage>,
     physical_input_tokens: Option<u64>,
@@ -2676,7 +2831,10 @@ fn detect_turn_input_warnings(stages: &[TurnStageProfile]) -> Vec<TurnInputWarni
     warnings
 }
 
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "stage duration formatting is a display-only conversion from milliseconds to seconds"
+)]
 pub fn render_turn_profile_report(profile: &TurnInputProfile) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "=== NEKOS 单轮组件视野与输入体积剖面 ===");
@@ -2769,4 +2927,16 @@ pub fn render_turn_profile_report(profile: &TurnInputProfile) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PROMPT_BLOAT_EXTRA_TOKENS, prompt_bloat_threshold};
+
+    #[test]
+    fn prompt_bloat_threshold_handles_normal_and_saturating_bounds() {
+        assert_eq!(prompt_bloat_threshold(0), PROMPT_BLOAT_EXTRA_TOKENS);
+        assert_eq!(prompt_bloat_threshold(10_000), 12_000 + PROMPT_BLOAT_EXTRA_TOKENS);
+        assert_eq!(prompt_bloat_threshold(u64::MAX), u64::MAX);
+    }
 }

@@ -1,6 +1,8 @@
 //! Post-planning world products, review feedback boundary and commit encoding.
 use crate::components::planning::output::{ReviewView, WorldInputs, WriterContracts, WritingView};
-use crate::components::planning::state::PlanningState;
+use crate::components::planning::state::{
+    CheckedPlanningState, PlanningState, StoredPlanningState,
+};
 
 /// Tentative planning product with a private world representation.
 ///
@@ -12,19 +14,19 @@ use crate::components::planning::state::PlanningState;
 /// ```
 #[derive(Debug, Clone)]
 pub struct PlannedWorld {
-    snapshot: PlanningState,
+    snapshot: CheckedPlanningState,
     inputs: WorldInputs,
     writer_contracts: WriterContracts,
     payoff_backoff_schedule: Vec<usize>,
 }
 
 impl PlannedWorld {
-    pub(crate) fn state(&self) -> &PlanningState {
+    pub(crate) fn state(&self) -> &CheckedPlanningState {
         &self.snapshot
     }
 
     pub(super) fn new(
-        snapshot: PlanningState,
+        snapshot: CheckedPlanningState,
         inputs: WorldInputs,
         writer_contracts: WriterContracts,
         payoff_backoff_schedule: Vec<usize>,
@@ -115,13 +117,19 @@ impl PlanReview {
 
     pub fn refresh(&mut self) {
         if let Some(plan) = self.plan.as_mut()
-            && let Some(state) = plan.snapshot.drama.as_mut()
+            && plan.snapshot.drama.is_some()
         {
-            crate::components::planning::proposals::apply(
-                state,
-                &self.rejections[self.previous_rejections..],
-                &plan.payoff_backoff_schedule,
-            );
+            let mut state =
+                std::mem::replace(&mut plan.snapshot, CheckedPlanningState::initial()).into_state();
+            if let Some(drama) = state.drama.as_mut() {
+                drama.reject_proposals(
+                    &self.rejections[self.previous_rejections..],
+                    &plan.payoff_backoff_schedule,
+                );
+            }
+            plan.snapshot = StoredPlanningState::new(state)
+                .check()
+                .expect("rejecting drama proposals preserves checked PlanningState invariants");
         }
     }
 
@@ -140,10 +148,20 @@ impl PlanReview {
     }
 
     pub fn repetition_view(&self) -> Option<crate::components::planning::RepetitionView<'_>> {
-        let active_running_gag = self
-            .plan
-            .as_ref()
-            .and_then(|p| p.snapshot.drama.as_ref())
+        Self::repetition_view_for(
+            self.plan.as_ref().map(|p| p.snapshot.as_state()),
+            &self.proposals,
+            self.turn,
+        )
+    }
+
+    pub fn repetition_view_for<'a>(
+        state: Option<&'a PlanningState>,
+        proposals: &'a [crate::components::planning::proposals::Proposal],
+        turn: usize,
+    ) -> Option<crate::components::planning::RepetitionView<'a>> {
+        let active_running_gag = state
+            .and_then(|s| s.drama.as_ref())
             .and_then(|d| d.creative.running_gag.as_ref())
             .filter(|g| g.pending_beat_review)
             .map(
@@ -157,12 +175,8 @@ impl PlanReview {
                 },
             );
         let view = crate::components::planning::RepetitionView {
-            writing: self
-                .plan
-                .as_ref()
-                .and_then(|p| p.snapshot.repetition_writing_view(self.turn)),
-            proposals: self
-                .proposals
+            writing: state.and_then(|s| s.repetition_writing_view(turn)),
+            proposals: proposals
                 .iter()
                 .map(crate::components::planning::proposals::Proposal::reference_view)
                 .collect(),
@@ -177,7 +191,7 @@ impl PlanReview {
         crate::components::planning::proposals::review_feedback_view(
             &self.proposals,
             &self.rejections,
-            self.plan.as_ref().map(|p| &p.snapshot),
+            self.plan.as_ref().map(|p| p.snapshot.as_state()),
             self.turn,
         )
     }
@@ -193,7 +207,7 @@ impl PlanReview {
 /// Planning's prepared persistence payload; consumers use its timeline contract and codec.
 #[derive(Debug, Clone)]
 pub struct PlanningCommit {
-    snapshot: PlanningState,
+    snapshot: CheckedPlanningState,
 }
 
 impl PlanningCommit {
@@ -203,13 +217,8 @@ impl PlanningCommit {
 
     pub(crate) fn into_document(
         self,
-    ) -> Result<nekos_contracts::persistence::Document, nekos_contracts::persistence::DocumentError>
-    {
-        nekos_contracts::persistence::Document::encode(
-            crate::components::planning::persistence::PLANNING,
-            self.snapshot.version,
-            &self.snapshot,
-        )
+    ) -> crate::components::persistence::Result<nekos_contracts::persistence::Document> {
+        crate::components::planning::persistence::planning_document(&self.snapshot)
     }
 }
 
@@ -219,18 +228,35 @@ mod tests {
     use crate::components::context::StoryContext;
     use crate::components::planning::proposals::{ProposalRejection, RejectionScope, Rejections};
     use crate::components::planning::{background::BackgroundUpdate, drama::events::*};
-    use crate::components::turns::{PreparedTurn, PreparedTurnParts};
+    use crate::components::turns::PreparedTurn;
     use crate::components::writing::TurnDraft;
     use nekos_contracts::persistence::Session;
 
     const NOW: &str = "2026-10-20T12:00:00Z";
 
-    fn plan(at: &str) -> PlannedWorld {
+    fn drama_writer_contracts() -> crate::components::planning::drama::brief::DramaWriterContracts {
+        static CONTRACTS: std::sync::OnceLock<
+            crate::components::planning::drama::brief::DramaWriterContracts,
+        > = std::sync::OnceLock::new();
+        CONTRACTS
+            .get_or_init(|| {
+                crate::components::planning::config::file::PlanningConfigFile::parse(include_str!(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml")
+                ))
+                .unwrap()
+                .resolve(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+                .unwrap()
+                .unwrap()
+                .writer_contracts()
+                .drama
+                .expect("tracked planning.toml declares drama writer contracts")
+            })
+            .clone()
+    }
+
+    fn plan_with_state(at: &str, state: PlanningState) -> PlannedWorld {
         PlannedWorld::new(
-            PlanningState {
-                through_time: Some(at.into()),
-                ..PlanningState::default()
-            },
+            StoredPlanningState::new(state).check().unwrap(),
             WorldInputs::from_background(BackgroundUpdate {
                 target_time: at.into(),
                 foreground: vec!["a".into()],
@@ -240,9 +266,7 @@ mod tests {
             })
             .with_timing(NOW, at),
             WriterContracts {
-                drama: Some(
-                    crate::components::planning::drama::brief::test_drama_writer_contracts(),
-                ),
+                drama: Some(drama_writer_contracts()),
                 environment: None,
                 wish: None,
                 relationship: None,
@@ -251,10 +275,23 @@ mod tests {
         )
     }
 
+    fn plan(at: &str) -> PlannedWorld {
+        plan_with_state(
+            at,
+            PlanningState {
+                through_time: Some(at.into()),
+                ..PlanningState::default()
+            },
+        )
+    }
+
     #[test]
     fn feedback_updates_views_and_commit_without_modifying_original_plan_or_facts() {
-        let mut plan = plan(NOW);
-        let drama = plan.snapshot.drama.as_mut().unwrap();
+        let mut state = PlanningState {
+            through_time: Some(NOW.into()),
+            ..PlanningState::default()
+        };
+        let drama = state.drama.as_mut().unwrap();
         drama.creative.hooks.push(Hook {
             id: "hook".into(),
             proposal: HookCandidate {
@@ -280,6 +317,7 @@ mod tests {
                 unresolved: "next".into(),
             },
         });
+        let plan = plan_with_state(NOW, state);
         let original = plan.snapshot.clone();
         let mut review = PlanReview::new(Some(plan.clone()), 3);
         let mut another_review = PlanReview::new(Some(plan.clone()), 3);
@@ -308,7 +346,7 @@ mod tests {
         let document = reviewed.unwrap().into_commit().into_document().unwrap();
         let committed: PlanningState = document.decode(PlanningState::VERSION).unwrap();
         let creative = &committed.drama.unwrap().creative;
-        let before = &original.drama.unwrap().creative;
+        let before = &original.as_state().drama.as_ref().unwrap().creative;
         assert_eq!(creative.hooks.len(), before.hooks.len());
         assert_eq!(creative.hooks[0].proposal, before.hooks[0].proposal);
         assert_eq!(creative.hooks[0].evidence, before.hooks[0].evidence);
@@ -318,6 +356,81 @@ mod tests {
         assert_eq!(creative.hooks[0].payoff_backoff_until_turn, Some(6));
         assert!(creative.selected_payoff.is_none());
         assert_eq!(creative.proposal_rejections.len(), 1);
+    }
+
+    #[test]
+    fn plan_review_repetition_view_projects_pending_running_gag_and_excludes_ended_and_metadata() {
+        let mut state = PlanningState {
+            through_time: Some(NOW.into()),
+            ..PlanningState::default()
+        };
+        let drama = state.drama.as_mut().unwrap();
+        drama.creative.running_gag = Some(RunningGag {
+            id: "gag-live".into(),
+            origin: RunningGagOrigin::ReactiveComedy,
+            premise: "LIVE_GAG_PREMISE".into(),
+            actors: vec!["a".into()],
+            current_beat: 2,
+            prior_beats: vec!["beat-1".into(), "beat-2".into()],
+            pending_beat_review: true,
+            pending_resolution: true,
+            status: RunningGagStatus::Active,
+            end_reason: None,
+            source_turn: 1,
+        });
+        drama.creative.ended_running_gags.push(RunningGag {
+            id: "gag-ended".into(),
+            origin: RunningGagOrigin::FacetComedy,
+            premise: "ENDED_GAG_PREMISE".into(),
+            actors: vec!["a".into()],
+            current_beat: 1,
+            prior_beats: vec!["ended-beat".into()],
+            pending_beat_review: false,
+            pending_resolution: false,
+            status: RunningGagStatus::Resolved,
+            end_reason: Some("ENDED_GAG_REASON".into()),
+            source_turn: 1,
+        });
+        let plan = plan_with_state(NOW, state.clone());
+
+        let review = PlanReview::new(Some(plan), 3);
+        let view = review.repetition_view().expect("active running gag view");
+        let json = serde_json::to_value(&view).unwrap();
+        let serialized = json.to_string();
+        assert_eq!(json["active_running_gag"]["id"], "gag-live");
+        assert_eq!(json["active_running_gag"]["premise"], "LIVE_GAG_PREMISE");
+        assert_eq!(json["active_running_gag"]["actors"], serde_json::json!(["a"]));
+        assert_eq!(json["active_running_gag"]["next_beat"], 3);
+        assert_eq!(json["active_running_gag"]["closing_beat"], true);
+        assert_eq!(
+            json["active_running_gag"]["prior_beats"],
+            serde_json::json!(["beat-1", "beat-2"])
+        );
+        for forbidden in [
+            "origin",
+            "source_turn",
+            "ended_running_gags",
+            "gag-ended",
+            "ENDED_GAG_PREMISE",
+            "ENDED_GAG_REASON",
+        ] {
+            assert!(
+                !serialized.contains(forbidden),
+                "repetition_view must exclude `{forbidden}`: {serialized}"
+            );
+        }
+
+        state
+            .drama
+            .as_mut()
+            .unwrap()
+            .creative
+            .running_gag
+            .as_mut()
+            .unwrap()
+            .pending_beat_review = false;
+        let inactive = PlanReview::new(Some(plan_with_state(NOW, state)), 3);
+        assert!(inactive.repetition_view().is_none());
     }
 
     #[test]
@@ -338,26 +451,29 @@ mod tests {
         let draft = TurnDraft::new(2, "a: hello".into())
             .check("player")
             .unwrap();
-        for at in ["2026-10-20T11:59:00Z", "invalid"] {
-            assert!(PreparedTurn::new(&context, draft.clone(), Some(plan(at))).is_err());
-        }
+        assert!(
+            StoredPlanningState::new(PlanningState {
+                through_time: Some("invalid".into()),
+                ..PlanningState::default()
+            })
+            .check()
+            .is_err()
+        );
+        assert!(
+            PreparedTurn::new(&context, draft.clone(), Some(plan("2026-10-20T11:59:00Z"))).is_err()
+        );
         for (planned, expected_end) in [
             (None, "2026-10-20T12:02:00Z"),
             (Some(plan(NOW)), "2026-10-20T12:02:00Z"),
             (Some(plan("2026-10-20T12:10:00Z")), "2026-10-20T12:12:00Z"),
         ] {
-            let original = planned.as_ref().map(|p| p.snapshot.clone());
-            let PreparedTurnParts {
-                world_snapshot: world,
-                end_time: end,
-                result,
-            } = PreparedTurn::new(&context, draft.clone(), planned)
-                .unwrap()
-                .into_parts();
-            assert_eq!(end, expected_end);
-            assert_eq!(result, draft);
-            let decoded = world.map(|p| {
-                p.into_document()
+            let original = planned.as_ref().map(|p| p.snapshot.as_state().clone());
+            let prepared = PreparedTurn::new(&context, draft.clone(), planned).unwrap();
+            assert_eq!(prepared.end_time(), expected_end);
+            assert_eq!(prepared.draft(), &draft);
+            let decoded = prepared.world_snapshot().map(|p| {
+                p.clone()
+                    .into_document()
                     .unwrap()
                     .decode::<PlanningState>(PlanningState::VERSION)
                     .unwrap()

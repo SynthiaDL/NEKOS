@@ -242,57 +242,35 @@ impl DramaConfig {
         })
     }
 }
+pub(crate) fn validate_sampling_bounds(
+    turn_pressure: f64,
+    minute_cap: f64,
+    minutes_per_pressure: f64,
+    probability_divisor: f64,
+    cast_size_weights: CastSizeWeights,
+) -> Result<()> {
+    if !turn_pressure.is_finite()
+        || turn_pressure < 0.0
+        || !minute_cap.is_finite()
+        || minute_cap < 0.0
+        || !minutes_per_pressure.is_finite()
+        || minutes_per_pressure <= 0.0
+        || !probability_divisor.is_finite()
+        || probability_divisor <= 0.0
+        || cast_size_weights.sum() == 0
+    {
+        return Err(invalid("invalid sampling configuration"));
+    }
+    Ok(())
+}
+
 impl DramaConfigData {
     fn validate(&self, characters: &[String]) -> Result<()> {
         if self.enabled {
             self.writer_contracts.validate()?;
         }
         self.characterizations.validate(&self.facets, characters)?;
-        self.event_designer.facet_comedy.validate()?;
-        self.event_designer.reactive_comedy.validate()?;
-        self.event_designer.comedy_escalation.validate()?;
-        self.event_designer.environment.validate()?;
-        self.event_designer.wish.validate()?;
-        self.event_designer.payoff.validate()?;
-        let check_step = |history: crate::components::context::HistoryPolicy,
-                          timeout: u64,
-                          instructions: &str,
-                          require_instructions: bool| {
-            if !history.is_valid()
-                || timeout == 0
-                || (require_instructions && instructions.trim().is_empty())
-            {
-                Err(invalid("invalid event designer function configuration"))
-            } else {
-                Ok(())
-            }
-        };
-        let c = &self.event_designer.comedy;
-        if c.candidate_count == 0 || c.candidate_count > 20 {
-            return Err(invalid("invalid event designer function configuration"));
-        }
-        check_step(
-            c.history,
-            c.timeout_seconds,
-            &c.instructions,
-            self.event_designer.facet_comedy.enabled,
-        )?;
-        self.event_designer.setups.validate()?;
-        let comedy_review_active = self.event_designer.comedy_review_enabled
-            && (self.event_designer.facet_comedy.enabled
-                || self.event_designer.reactive_comedy.enabled
-                || self.event_designer.comedy_escalation.enabled);
-        for step in [
-            &self.event_designer.comedy_review,
-            &self.event_designer.comedy_revision,
-        ] {
-            check_step(
-                step.history,
-                step.timeout_seconds,
-                &step.instructions,
-                comedy_review_active,
-            )?;
-        }
+        self.event_designer.validate()?;
         self.intervention.validate()?;
         let gate = &self.intervention.activity_coupling;
         if gate.enabled
@@ -313,18 +291,13 @@ impl DramaConfigData {
                 "invalid activity coupling instructions or allowed facet subset",
             ));
         }
-        if !self.turn_pressure.is_finite()
-            || self.turn_pressure < 0.0
-            || !self.minute_cap.is_finite()
-            || self.minute_cap < 0.0
-            || !self.minutes_per_pressure.is_finite()
-            || self.minutes_per_pressure <= 0.0
-            || !self.probability_divisor.is_finite()
-            || self.probability_divisor <= 0.0
-            || self.cast_size_weights.sum() == 0
-        {
-            return Err(invalid("invalid sampling configuration"));
-        }
+        validate_sampling_bounds(
+            self.turn_pressure,
+            self.minute_cap,
+            self.minutes_per_pressure,
+            self.probability_divisor,
+            self.cast_size_weights,
+        )?;
         self.validate_facets(characters)
     }
 

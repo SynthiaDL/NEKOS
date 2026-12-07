@@ -27,6 +27,7 @@ struct RawReviewPrompts {
     no_hard_requirements: String,
     findings_intro: String,
     soft_adjustments_intro: String,
+    writer_rejection_requirements_intro: String,
     rejection_requirements_intro: String,
 }
 
@@ -40,6 +41,7 @@ impl RawReviewPrompts {
             no_hard_requirements: self.no_hard_requirements,
             findings_intro: self.findings_intro,
             soft_adjustments_intro: self.soft_adjustments_intro,
+            writer_rejection_requirements_intro: self.writer_rejection_requirements_intro,
             rejection_requirements_intro: self.rejection_requirements_intro,
         }
     }
@@ -51,14 +53,6 @@ impl RawReviewPrompts {
             .map_err(|error| Error::Json(error).at_file(&full_path))?;
         Ok(raw.into_prompts())
     }
-}
-
-#[cfg(test)]
-pub(crate) fn tracked_prompts() -> ReviewPrompts {
-    let raw: RawReviewPrompts =
-        serde_json::from_str(include_str!("../../../../prompts/review/runtime-prompts.json"))
-            .expect("tracked review runtime-prompts.json is valid");
-    raw.into_prompts()
 }
 
 #[derive(Clone, Deserialize)]

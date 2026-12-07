@@ -486,10 +486,42 @@ async fn session_policy_derives_rotation_limits_from_explicit_context_policy_and
     let p = SessionPolicy::new(limit);
     assert_eq!(p.context_limit.error_tokens(), 405_000);
 
-    assert!(CompactionPolicy::compact(1_024, 1).is_ok());
+    let compact = CompactionPolicy::compact(1_024, 1).unwrap();
+    assert!(!compact.is_full());
+    assert_eq!(compact.limit_tokens(), Some(1_024));
+    assert_eq!(compact.retain_turns(), Some(1));
     assert!(CompactionPolicy::compact(1_023, 1).is_err());
     assert!(CompactionPolicy::compact(4_096, 0).is_err());
     assert!(CompactionPolicy::compact(4_096, 1_001).is_err());
+    assert_eq!(
+        serde_json::to_value(CompactionPolicy::full()).unwrap(),
+        json!("full")
+    );
+    assert_eq!(
+        serde_json::from_value::<CompactionPolicy>(json!("full")).unwrap(),
+        CompactionPolicy::full()
+    );
+    assert_eq!(
+        serde_json::to_value(compact).unwrap(),
+        json!({"compact": {"limit_tokens": 1_024, "retain_turns": 1}})
+    );
+    assert_eq!(
+        serde_json::from_value::<CompactionPolicy>(json!({
+            "compact": {"limit_tokens": 1_024, "retain_turns": 1}
+        }))
+        .unwrap(),
+        compact
+    );
+    for invalid in [
+        json!({"compact": {"limit_tokens": 1_023, "retain_turns": 1}}),
+        json!({"compact": {"limit_tokens": 4_096, "retain_turns": 0}}),
+        json!({"compact": {"limit_tokens": 4_096, "retain_turns": 1_001}}),
+    ] {
+        assert!(
+            serde_json::from_value::<CompactionPolicy>(invalid.clone()).is_err(),
+            "serde must reject invalid compaction policy {invalid}"
+        );
+    }
 }
 
 #[test]
@@ -1035,11 +1067,8 @@ async fn review_base_reuses_the_opening_thread_as_committed_history_grows() {
     use nekos_contracts::persistence::ArchivedTurn;
 
     for policy in [
-        HistoryPolicy::Full,
-        HistoryPolicy::Compact {
-            compaction_limit: 1_024,
-            retain_turns: 2,
-        },
+        HistoryPolicy::full(),
+        HistoryPolicy::compact(1_024, 2).unwrap(),
     ] {
         let backend = Arc::new(ForkBackend::default());
         let store = Storage::open_in_memory().await.unwrap();
@@ -1091,13 +1120,12 @@ async fn review_base_reuses_the_opening_thread_as_committed_history_grows() {
         assert_eq!(syncs[1].0.as_deref(), Some("base-1"));
         assert_eq!(syncs[2].0.as_deref(), Some("base-1"));
         assert!(syncs[2].1.contains("STORY_2") && !syncs[2].1.contains("STORY_1"));
-        match policy {
-            HistoryPolicy::Full => assert_eq!(syncs[3].0.as_deref(), Some("base-1")),
-            HistoryPolicy::Compact { .. } => {
-                assert!(syncs[3].0.is_none());
-                assert!(syncs[3].1.contains("STORY_2") && syncs[3].1.contains("STORY_3"));
-                assert!(!syncs[3].1.contains("STORY_1"));
-            }
+        if policy.is_full() {
+            assert_eq!(syncs[3].0.as_deref(), Some("base-1"));
+        } else {
+            assert!(syncs[3].0.is_none());
+            assert!(syncs[3].1.contains("STORY_2") && syncs[3].1.contains("STORY_3"));
+            assert!(!syncs[3].1.contains("STORY_1"));
         }
     }
 }
@@ -1744,7 +1772,72 @@ async fn foreground_rebuilds_a_missing_parent_once_and_retires_an_uncertain_pare
     tracker.wait().await;
     let rows = store.backend_conversations_for_session(&session.id).await.unwrap();
     assert_eq!(rows[0].state, nekos_inference::ConversationState::Stale);
+    assert_eq!(rows[0].handle, None);
+    assert_eq!(&*backend.closed.lock().unwrap(), &["base-2"]);
     assert_eq!(backend.forks.lock().unwrap().len(), 2);
+
+    // Rebuilding after retiring the uncertain base must not double-close base-2.
+    backend.fork_uncertain.store(false, Ordering::SeqCst);
+    let next_tracker = tokio_util::task::TaskTracker::new();
+    let next_group = rt
+        .prefix_group(request(), ctx.clone(), &owner, &next_tracker)
+        .unwrap();
+    next_group.execute(&rt, request(), &ctx).await.unwrap();
+    assert_eq!(&*backend.closed.lock().unwrap(), &["base-2"]);
+    drop(next_group);
+    next_tracker.close();
+    next_tracker.wait().await;
+}
+
+#[tokio::test]
+async fn prefix_group_honors_earliest_required_from_and_rejects_unretained_earlier_pin() {
+    let backend = Arc::new(ForkBackend::default());
+    let store = Storage::open_in_memory().await.unwrap();
+    let session = store
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
+        .await
+        .unwrap();
+    let owner =
+        nekos_inference::SessionLanes::new(store.own_session(&session.id).unwrap()).unwrap();
+    let tracker = tokio_util::task::TaskTracker::new();
+    let rt = Runtime::new(backend.clone(), store);
+
+    let mut group_ctx = fork_context(&session.id);
+    group_ctx.compaction = nekos_inference::CompactionPolicy::compact(40_000, 2).unwrap();
+    group_ctx.history = vec![
+        HistoryEntry::user_text("t1", "turn 1"),
+        HistoryEntry::user_text("t2", "turn 2"),
+        HistoryEntry::user_text("t3", "turn 3"),
+        HistoryEntry::user_text("t4", "turn 4"),
+    ];
+    group_ctx.required_from_entry_id = Some("t2".into());
+
+    let group = rt
+        .prefix_group(request(), group_ctx.clone(), &owner, &tracker)
+        .unwrap();
+
+    // A caller requiring a later entry (t3) or no pin (None) is satisfied by the t2-pinned group.
+    let mut later_ctx = group_ctx.clone();
+    later_ctx.required_from_entry_id = Some("t3".into());
+    group.execute(&rt, request(), &later_ctx).await.unwrap();
+
+    let mut unpinned_ctx = group_ctx.clone();
+    unpinned_ctx.required_from_entry_id = None;
+    group.execute(&rt, request(), &unpinned_ctx).await.unwrap();
+
+    // A caller requiring an earlier entry (t1) outside the group's guaranteed window is rejected.
+    let mut earlier_ctx = group_ctx.clone();
+    earlier_ctx.required_from_entry_id = Some("t1".into());
+    assert!(matches!(
+        group.execute(&rt, request(), &earlier_ctx).await,
+        Err(InferenceError::InvalidConfiguration(_))
+    ));
+
+    assert_eq!(backend.syncs.lock().unwrap().len(), 1);
+    drop(group);
+    tracker.close();
+    tracker.wait().await;
+    owner.close().await;
 }
 
 #[tokio::test]

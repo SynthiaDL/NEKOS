@@ -65,9 +65,8 @@ fn referenced_prompt_file_failure_preserves_both_paths_and_io_cause() {
 fn invalid_call_options_are_typed_before_diagnostic_aggregation() {
     let options = CallOptions {
         reasoning_effort: Some("   ".into()),
-        ..CallOptions::default()
     };
-    let failure = options.validate().unwrap_err();
+    let failure = options.check().unwrap_err();
     assert!(matches!(failure, InferenceError::InvalidCallOptions(_)));
     let diagnostic = nekos::Error::from(failure).context("preparing model request");
     assert!(diagnostic.is::<InferenceError>());

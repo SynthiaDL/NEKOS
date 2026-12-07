@@ -4,6 +4,7 @@ use crate::components::error::Error;
 use crate::components::error::Result;
 use crate::components::planning::drama::pick;
 use crate::components::turns::time::timestamp;
+use nekos_contracts::state::Unchecked;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -19,6 +20,24 @@ pub struct CreativeTaskConfig {
     pub timeout_seconds: u64,
     pub instructions: String,
 }
+impl CreativeTaskConfig {
+    pub(crate) fn validate_static(&self, field: &str) -> Result<()> {
+        if self.candidate_count == 0 || self.candidate_count > 20 {
+            return Err(invalid(&format!("{field}.candidate_count must be in 1..=20")));
+        }
+        if self.timeout_seconds == 0 {
+            return Err(invalid(&format!("{field}.timeout_seconds must be >= 1")));
+        }
+        Ok(())
+    }
+    pub(crate) fn validate(&self, field: &str, require_instructions: bool) -> Result<()> {
+        self.validate_static(field)?;
+        if require_instructions && self.instructions.trim().is_empty() {
+            return Err(invalid(&format!("{field}.instructions must not be empty")));
+        }
+        Ok(())
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SetupsConfig {
@@ -30,7 +49,7 @@ pub struct SetupsConfig {
     pub instructions: String,
 }
 impl SetupsConfig {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate_static(&self) -> Result<()> {
         if self.candidate_count == 0 || self.candidate_count > 20 {
             return Err(invalid("setups.candidate_count must be in 1..=20"));
         }
@@ -40,14 +59,13 @@ impl SetupsConfig {
         if self.max_scheduled_hooks == 0 || self.max_scheduled_hooks > 200 {
             return Err(invalid("setups.max_scheduled_hooks must be in 1..=200"));
         }
-        if !self.history.is_valid() {
-            return Err(invalid(
-                "setups.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
-            ));
-        }
         if self.timeout_seconds == 0 {
             return Err(invalid("setups.timeout_seconds must be >= 1"));
         }
+        Ok(())
+    }
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_static()?;
         if self.instructions.trim().is_empty() {
             return Err(invalid("setups.instructions must not be empty"));
         }
@@ -66,14 +84,9 @@ pub struct PayoffConfig {
     pub instructions: String,
 }
 impl PayoffConfig {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate_static(&self) -> Result<()> {
         if self.candidate_count == 0 || self.candidate_count > 20 {
             return Err(invalid("payoff.candidate_count must be in 1..=20"));
-        }
-        if !self.history.is_valid() {
-            return Err(invalid(
-                "payoff.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
-            ));
         }
         if self.timeout_seconds == 0 {
             return Err(invalid("payoff.timeout_seconds must be >= 1"));
@@ -88,6 +101,10 @@ impl PayoffConfig {
                 "payoff.ordinary_priority_pressure must be finite and > 0",
             ));
         }
+        Ok(())
+    }
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_static()?;
         if self.instructions.trim().is_empty() {
             return Err(invalid("payoff.instructions must not be empty"));
         }
@@ -109,6 +126,21 @@ pub struct ComedyStepConfig {
     pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub instructions: String,
+}
+impl ComedyStepConfig {
+    pub(crate) fn validate_static(&self, field: &str) -> Result<()> {
+        if self.timeout_seconds == 0 {
+            return Err(invalid(&format!("{field}.timeout_seconds must be >= 1")));
+        }
+        Ok(())
+    }
+    pub(crate) fn validate(&self, field: &str, require_instructions: bool) -> Result<()> {
+        self.validate_static(field)?;
+        if require_instructions && self.instructions.trim().is_empty() {
+            return Err(invalid(&format!("{field}.instructions must not be empty")));
+        }
+        Ok(())
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -137,22 +169,24 @@ pub struct ReactiveComedyConfig {
     pub instructions: String,
 }
 impl ReactiveComedyConfig {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate_static(&self) -> Result<()> {
         if !self.probability.is_finite() || !(0.0..=1.0).contains(&self.probability) {
             return Err(invalid(
                 "reactive_comedy.probability must be finite and in [0, 1]",
             ));
         }
-        if self.candidate_count == 0 {
-            return Err(invalid("reactive_comedy.candidate_count must be >= 1"));
-        }
-        if !self.history.is_valid() {
-            return Err(invalid(
-                "reactive_comedy.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
-            ));
+        if self.candidate_count == 0 || self.candidate_count > 20 {
+            return Err(invalid("reactive_comedy.candidate_count must be in 1..=20"));
         }
         if self.timeout_seconds == 0 {
             return Err(invalid("reactive_comedy.timeout_seconds must be >= 1"));
+        }
+        Ok(())
+    }
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_static()?;
+        if self.enabled && self.instructions.trim().is_empty() {
+            return Err(invalid("reactive_comedy.instructions must not be empty"));
         }
         Ok(())
     }
@@ -168,7 +202,7 @@ pub struct ComedyEscalationConfig {
     pub instructions: String,
 }
 impl ComedyEscalationConfig {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate_static(&self) -> Result<()> {
         if self.soft_beats < 2 {
             return Err(invalid("comedy_escalation.soft_beats must be >= 2"));
         }
@@ -177,13 +211,15 @@ impl ComedyEscalationConfig {
                 "comedy_escalation.hard_max_beats must be >= soft_beats",
             ));
         }
-        if !self.history.is_valid() {
-            return Err(invalid(
-                "comedy_escalation.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
-            ));
-        }
         if self.timeout_seconds == 0 {
             return Err(invalid("comedy_escalation.timeout_seconds must be >= 1"));
+        }
+        Ok(())
+    }
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_static()?;
+        if self.enabled && self.instructions.trim().is_empty() {
+            return Err(invalid("comedy_escalation.instructions must not be empty"));
         }
         Ok(())
     }
@@ -228,7 +264,7 @@ pub struct EnvironmentConfig {
     pub writer_contract: String,
 }
 impl EnvironmentConfig {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate_static(&self) -> Result<()> {
         if !self.entry_probability.is_finite() || !(0.0..=1.0).contains(&self.entry_probability) {
             return Err(invalid(
                 "environment.entry_probability must be finite and in [0, 1]",
@@ -261,17 +297,16 @@ impl EnvironmentConfig {
         if self.dedup_window == 0 {
             return Err(invalid("environment.dedup_window must be >= 1"));
         }
-        if self.candidate_count == 0 {
-            return Err(invalid("environment.candidate_count must be >= 1"));
-        }
-        if !self.history.is_valid() {
-            return Err(invalid(
-                "environment.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
-            ));
+        if self.candidate_count == 0 || self.candidate_count > 20 {
+            return Err(invalid("environment.candidate_count must be in 1..=20"));
         }
         if self.timeout_seconds == 0 {
             return Err(invalid("environment.timeout_seconds must be >= 1"));
         }
+        Ok(())
+    }
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_static()?;
         if self.enabled && self.instructions.trim().is_empty() {
             return Err(invalid("environment.instructions must not be empty"));
         }
@@ -305,7 +340,7 @@ pub struct WishConfig {
     pub partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
 }
 impl WishConfig {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate_static(&self) -> Result<()> {
         if self.target_pool_size == 0 {
             return Err(invalid("wish.target_pool_size must be >= 1"));
         }
@@ -337,14 +372,14 @@ impl WishConfig {
         if !self.probability_divisor.is_finite() || self.probability_divisor <= 0.0 {
             return Err(invalid("wish.probability_divisor must be finite and > 0.0"));
         }
-        if !self.history.is_valid() {
-            return Err(invalid(
-                "wish.history must be \"full\" or { compaction_limit >= 1024, retain_turns in 1..=1000 }",
-            ));
-        }
         if self.timeout_seconds == 0 {
             return Err(invalid("wish.timeout_seconds must be >= 1"));
         }
+        self.partner_selection.validate_static()?;
+        Ok(())
+    }
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_static()?;
         if self.enabled && self.instructions.trim().is_empty() {
             return Err(invalid("wish.instructions must not be empty"));
         }
@@ -374,17 +409,57 @@ pub struct CreativePlanningConfig {
     pub environment: EnvironmentConfig,
     pub wish: WishConfig,
 }
+impl CreativePlanningConfig {
+    pub(crate) fn validate_static(&self) -> Result<()> {
+        self.facet_comedy.validate()?;
+        self.comedy.validate_static("comedy")?;
+        self.setups.validate_static()?;
+        self.payoff.validate_static()?;
+        self.comedy_review.validate_static("comedy_review")?;
+        self.comedy_revision.validate_static("comedy_revision")?;
+        self.reactive_comedy.validate_static()?;
+        self.comedy_escalation.validate_static()?;
+        self.environment.validate_static()?;
+        self.wish.validate_static()?;
+        Ok(())
+    }
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.facet_comedy.validate()?;
+        self.comedy.validate("comedy", self.facet_comedy.enabled)?;
+        self.setups.validate()?;
+        self.payoff.validate()?;
+        let comedy_review_active = self.comedy_review_enabled
+            && (self.facet_comedy.enabled
+                || self.reactive_comedy.enabled
+                || self.comedy_escalation.enabled);
+        self.comedy_review
+            .validate("comedy_review", comedy_review_active)?;
+        self.comedy_revision
+            .validate("comedy_revision", comedy_review_active)?;
+        self.reactive_comedy.validate()?;
+        self.comedy_escalation.validate()?;
+        self.environment.validate()?;
+        self.wish.validate()?;
+        Ok(())
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Citation {
     pub turn: usize,
 }
 impl Citation {
-    pub fn validate(&self, committed: &[(usize, &str)]) -> Result<()> {
-        self.validate_turns(committed.iter().map(|(turn, _)| *turn))
+    pub(crate) fn validate(&self, committed: &[(usize, &str)]) -> Result<()> {
+        if committed
+            .binary_search_by_key(&self.turn, |(turn, _)| *turn)
+            .is_err()
+        {
+            return Err(invalid("evidence needs a committed turn on this branch"));
+        }
+        Ok(())
     }
-    fn validate_turns(&self, mut committed: impl Iterator<Item = usize>) -> Result<()> {
-        if !committed.any(|turn| turn == self.turn) {
+    fn validate_in(&self, committed: &BTreeSet<usize>) -> Result<()> {
+        if !committed.contains(&self.turn) {
             return Err(invalid("evidence needs a committed turn on this branch"));
         }
         Ok(())
@@ -458,15 +533,129 @@ impl Opening {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Openings {
-    pub candidates: Vec<Opening>,
+#[schemars(rename = "Openings")]
+struct OpeningsWire {
+    candidates: Vec<Opening>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpeningsChecked {
+    valid_indices: Vec<usize>,
+}
+
+/// Payoff opening candidates; must pass scene and deduplication checks before selection.
+///
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::{Openings, OpeningsChecked};
+/// let checked: Openings<OpeningsChecked> = serde_json::from_str(r#"{"candidates":[]}"#).unwrap();
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::Openings;
+/// fn read_unchecked(openings: &Openings) {
+///     let _ = openings.indices();
+/// }
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::OpeningsChecked;
+/// let _ = OpeningsChecked { valid_indices: vec![] };
+/// ```
+#[derive(Debug, Clone)]
+pub struct Openings<State = Unchecked> {
+    candidates: Vec<Opening>,
+    state: State,
+}
+
+impl<'de> Deserialize<'de> for Openings<Unchecked> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let wire = OpeningsWire::deserialize(deserializer)?;
+        Ok(Self::new(wire.candidates))
+    }
+}
+
+impl Serialize for Openings<Unchecked> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        OpeningsWire {
+            candidates: self.candidates.clone(),
+        }
+        .serialize(serializer)
+    }
 }
 
 impl Openings {
+    pub fn new(candidates: Vec<Opening>) -> Self {
+        Self {
+            candidates,
+            state: Unchecked,
+        }
+    }
+
     pub fn schema(max_candidate_count: usize) -> Result<serde_json::Value> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
+        let mut schema = serde_json::to_value(schemars::schema_for!(OpeningsWire))?;
         schema["properties"]["candidates"]["maxItems"] = max_candidate_count.into();
         Ok(schema)
+    }
+
+    pub fn check_payoff(
+        self,
+        constraints: &crate::components::planning::designer::OpeningConstraints,
+        max_candidate_count: usize,
+    ) -> Result<Openings<OpeningsChecked>> {
+        if self.candidates.len() > max_candidate_count {
+            return Err(Error::InvalidModelOutput(
+                "return at most the configured candidate count".into(),
+            ));
+        }
+        let mut beginnings = BTreeSet::new();
+        let valid_indices = self
+            .candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                beginnings.insert(p.beginning.trim())
+                    && p.validate_payoff(&constraints.foreground)
+                    && constraints
+                        .counterparts
+                        .iter()
+                        .all(|a| p.actors.contains(a))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        Ok(Openings {
+            candidates: self.candidates,
+            state: OpeningsChecked { valid_indices },
+        })
+    }
+}
+
+impl Openings<OpeningsChecked> {
+    pub fn indices(&self) -> &[usize] {
+        &self.state.valid_indices
+    }
+
+    pub fn candidates(&self) -> Vec<&Opening> {
+        self.state
+            .valid_indices
+            .iter()
+            .map(|&index| &self.candidates[index])
+            .collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.state.valid_indices.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.state.valid_indices.is_empty()
+    }
+
+    pub(crate) fn take_selected(mut self, valid_pos: usize) -> (usize, Opening) {
+        let original_index = self.state.valid_indices[valid_pos];
+        (original_index, self.candidates.swap_remove(original_index))
     }
 }
 
@@ -655,15 +844,74 @@ pub struct EnvironmentCandidate {
     pub sensory_details: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct EnvironmentCandidates {
-    pub candidates: Vec<EnvironmentCandidate>,
+#[schemars(rename = "EnvironmentCandidates")]
+struct EnvironmentCandidatesWire {
+    candidates: Vec<EnvironmentCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentCandidatesChecked {
+    raw_count: usize,
+}
+
+/// Environment design candidates; must pass field validation and deduplication before selection.
+///
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::{
+///     EnvironmentCandidates, EnvironmentCandidatesChecked,
+/// };
+/// let checked: EnvironmentCandidates<EnvironmentCandidatesChecked> =
+///     serde_json::from_str(r#"{"candidates":[]}"#).unwrap();
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::EnvironmentCandidates;
+/// fn read_unchecked(candidates: &EnvironmentCandidates) {
+///     let _ = candidates.candidates();
+/// }
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::EnvironmentCandidatesChecked;
+/// let _ = EnvironmentCandidatesChecked { raw_count: 0 };
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentCandidates<State = Unchecked> {
+    candidates: Vec<EnvironmentCandidate>,
+    state: State,
+}
+
+impl<'de> Deserialize<'de> for EnvironmentCandidates<Unchecked> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let wire = EnvironmentCandidatesWire::deserialize(deserializer)?;
+        Ok(Self::new(wire.candidates))
+    }
+}
+
+impl Serialize for EnvironmentCandidates<Unchecked> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        EnvironmentCandidatesWire {
+            candidates: self.candidates.clone(),
+        }
+        .serialize(serializer)
+    }
 }
 
 impl EnvironmentCandidates {
+    pub fn new(candidates: Vec<EnvironmentCandidate>) -> Self {
+        Self {
+            candidates,
+            state: Unchecked,
+        }
+    }
+
     pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
+        let mut schema = serde_json::to_value(schemars::schema_for!(EnvironmentCandidatesWire))?;
         schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
         if let Some(details) =
             schema["$defs"]["EnvironmentCandidate"]["properties"].get_mut("sensory_details")
@@ -672,6 +920,67 @@ impl EnvironmentCandidates {
             details["maxItems"] = 2.into();
         }
         Ok(schema)
+    }
+
+    pub fn check(
+        self,
+        candidate_count: usize,
+    ) -> Result<EnvironmentCandidates<EnvironmentCandidatesChecked>> {
+        let raw_count = self.candidates.len();
+        if raw_count > candidate_count {
+            return Err(Error::InvalidModelOutput(
+                "environment_design exceeded candidate_count".into(),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::with_capacity(raw_count);
+        for candidate in self.candidates {
+            let condition_trimmed = candidate.condition.trim();
+            if condition_trimmed.is_empty()
+                || !(1..=2).contains(&candidate.sensory_details.len())
+                || candidate
+                    .sensory_details
+                    .iter()
+                    .any(|d| d.trim().is_empty())
+            {
+                return Err(Error::InvalidModelOutput(
+                    "invalid environment candidate fields".into(),
+                ));
+            }
+            if seen.insert(condition_trimmed.to_owned()) {
+                out.push(candidate);
+            }
+        }
+        Ok(EnvironmentCandidates {
+            candidates: out,
+            state: EnvironmentCandidatesChecked { raw_count },
+        })
+    }
+}
+
+impl EnvironmentCandidates<EnvironmentCandidatesChecked> {
+    pub fn candidates(&self) -> &[EnvironmentCandidate] {
+        &self.candidates
+    }
+
+    pub fn raw_count(&self) -> usize {
+        self.state.raw_count
+    }
+
+    pub fn len(&self) -> usize {
+        self.candidates.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.candidates.is_empty()
+    }
+
+    pub fn into_candidates(self) -> Vec<EnvironmentCandidate> {
+        self.candidates
+    }
+
+    pub(crate) fn take_selected(mut self, index: usize) -> EnvironmentCandidate {
+        self.candidates.swap_remove(index)
     }
 }
 
@@ -777,10 +1086,27 @@ pub struct EligibleWish {
 #[serde(try_from = "WishGateWire")]
 #[schemars(with = "WishGateWire")]
 pub struct WishGateVerdict {
-    pub evaluations: Vec<WishEvaluation>,
+    evaluations: Vec<WishEvaluation>,
 }
 
 impl WishGateVerdict {
+    pub fn new(evaluations: Vec<WishEvaluation>) -> Result<Self> {
+        let mut seen_ids = BTreeSet::new();
+        for item in &evaluations {
+            if item.id.trim().is_empty() {
+                return Err(invalid("wish_gate evaluations entries require non-empty id"));
+            }
+            if !seen_ids.insert(item.id.as_str()) {
+                return Err(invalid("wish_gate evaluations must have unique ids"));
+            }
+        }
+        Ok(Self { evaluations })
+    }
+
+    pub fn evaluations(&self) -> &[WishEvaluation] {
+        &self.evaluations
+    }
+
     pub fn eligible_wishes(&self) -> Vec<EligibleWish> {
         self.evaluations
             .iter()
@@ -820,18 +1146,7 @@ struct WishGateWire {
 impl TryFrom<WishGateWire> for WishGateVerdict {
     type Error = String;
     fn try_from(w: WishGateWire) -> std::result::Result<Self, String> {
-        let mut seen_ids = BTreeSet::new();
-        for item in &w.evaluations {
-            if item.id.trim().is_empty() {
-                return Err("wish_gate evaluations entries require non-empty id".into());
-            }
-            if !seen_ids.insert(item.id.as_str()) {
-                return Err("wish_gate evaluations must have unique ids".into());
-            }
-        }
-        Ok(Self {
-            evaluations: w.evaluations,
-        })
+        Self::new(w.evaluations).map_err(|error| error.to_string())
     }
 }
 
@@ -847,13 +1162,6 @@ impl Serialize for WishGateVerdict {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(try_from = "WishGenerationOutputWire")]
-#[schemars(with = "WishGenerationOutputWire")]
-pub struct WishGenerationOutput {
-    pub wish: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "WishGenerationOutput")]
@@ -861,23 +1169,44 @@ struct WishGenerationOutputWire {
     wish: String,
 }
 
-impl TryFrom<WishGenerationOutputWire> for WishGenerationOutput {
-    type Error = String;
-    fn try_from(w: WishGenerationOutputWire) -> std::result::Result<Self, String> {
-        let trimmed_wish = w.wish.trim();
-        if trimmed_wish.is_empty() {
-            return Err("wish_generation requires non-empty wish".into());
-        }
-        if trimmed_wish.chars().count() > 55 {
-            return Err("wish_generation wish must be at most 55 characters".into());
-        }
-        Ok(Self {
-            wish: trimmed_wish.to_owned(),
-        })
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WishGenerationChecked {
+    _private: (),
+}
+
+/// Generated character wish text; must pass length and non-blank checks before entering the pool.
+///
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::{WishGenerationChecked, WishGenerationOutput};
+/// let checked: WishGenerationOutput<WishGenerationChecked> =
+///     serde_json::from_str(r#"{"wish":"想喝红茶"}"#).unwrap();
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::WishGenerationOutput;
+/// fn read_unchecked(output: &WishGenerationOutput) {
+///     let _ = output.wish();
+/// }
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::WishGenerationChecked;
+/// let _ = WishGenerationChecked { _private: () };
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WishGenerationOutput<State = Unchecked> {
+    wish: String,
+    state: State,
+}
+
+impl<'de> Deserialize<'de> for WishGenerationOutput<Unchecked> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let wire = WishGenerationOutputWire::deserialize(deserializer)?;
+        Ok(Self::new(wire.wish))
     }
 }
 
-impl Serialize for WishGenerationOutput {
+impl Serialize for WishGenerationOutput<WishGenerationChecked> {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
@@ -889,17 +1218,256 @@ impl Serialize for WishGenerationOutput {
     }
 }
 
+impl WishGenerationOutput {
+    pub fn new(wish: String) -> Self {
+        Self {
+            wish,
+            state: Unchecked,
+        }
+    }
+
+    pub fn schema() -> Result<serde_json::Value> {
+        Ok(serde_json::to_value(schemars::schema_for!(
+            WishGenerationOutputWire
+        ))?)
+    }
+
+    pub fn check(self) -> Result<WishGenerationOutput<WishGenerationChecked>> {
+        let trimmed_wish = self.wish.trim();
+        if trimmed_wish.is_empty() {
+            return Err(invalid("wish_generation requires non-empty wish"));
+        }
+        if trimmed_wish.chars().count() > 55 {
+            return Err(invalid(
+                "wish_generation wish must be at most 55 characters",
+            ));
+        }
+        Ok(WishGenerationOutput {
+            wish: trimmed_wish.to_owned(),
+            state: WishGenerationChecked { _private: () },
+        })
+    }
+}
+
+impl WishGenerationOutput<WishGenerationChecked> {
+    pub fn wish(&self) -> &str {
+        &self.wish
+    }
+
+    pub fn into_wish(self) -> String {
+        self.wish
+    }
+
+    pub fn into_character_wish(
+        self,
+        id: String,
+        target: crate::components::planning::drama::wish::WishSeedTarget,
+        origin_turn: usize,
+    ) -> Result<CharacterWish> {
+        if id.trim().is_empty()
+            || target.owner.trim().is_empty()
+            || target.facet.id.trim().is_empty()
+            || target
+                .preferred_partner
+                .as_ref()
+                .is_some_and(|partner| partner.trim().is_empty())
+            || origin_turn == 0
+        {
+            return Err(invalid("invalid character wish metadata"));
+        }
+        Ok(CharacterWish {
+            id,
+            owner: target.owner,
+            facet_id: target.facet.id,
+            preferred_partner: target.preferred_partner,
+            wish: self.wish,
+            origin_turn,
+            status: WishStatus::Dormant,
+            surfaced_turn: None,
+            unperformed_attempts: 0,
+            closed_reason: None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ComedyOpenings {
-    pub candidates: Vec<ComedyOpening>,
+#[schemars(rename = "ComedyOpenings")]
+struct ComedyOpeningsWire {
+    candidates: Vec<ComedyOpening>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComedyOpeningsChecked {
+    valid_indices: Vec<usize>,
+}
+
+/// Comedy opening candidates; must pass mode, casting, and deduplication checks before selection.
+///
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::{ComedyOpenings, ComedyOpeningsChecked};
+/// let checked: ComedyOpenings<ComedyOpeningsChecked> =
+///     serde_json::from_str(r#"{"candidates":[]}"#).unwrap();
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::ComedyOpenings;
+/// fn read_unchecked(openings: &ComedyOpenings) {
+///     let _ = openings.indices();
+/// }
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::ComedyOpeningsChecked;
+/// let _ = ComedyOpeningsChecked { valid_indices: vec![] };
+/// ```
+#[derive(Debug, Clone)]
+pub struct ComedyOpenings<State = Unchecked> {
+    candidates: Vec<ComedyOpening>,
+    state: State,
+}
+
+impl<'de> Deserialize<'de> for ComedyOpenings<Unchecked> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let wire = ComedyOpeningsWire::deserialize(deserializer)?;
+        Ok(Self::new(wire.candidates))
+    }
+}
+
+impl Serialize for ComedyOpenings<Unchecked> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        ComedyOpeningsWire {
+            candidates: self.candidates.clone(),
+        }
+        .serialize(serializer)
+    }
 }
 
 impl ComedyOpenings {
+    pub fn new(candidates: Vec<ComedyOpening>) -> Self {
+        Self {
+            candidates,
+            state: Unchecked,
+        }
+    }
+
     pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
+        let mut schema = serde_json::to_value(schemars::schema_for!(ComedyOpeningsWire))?;
         schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
         Ok(schema)
+    }
+
+    pub fn check_comedy(
+        self,
+        constraints: &crate::components::planning::designer::OpeningConstraints,
+        max_candidate_count: usize,
+        allow_gag_premise: bool,
+        player: &str,
+    ) -> Result<ComedyOpenings<ComedyOpeningsChecked>> {
+        if self.candidates.len() > max_candidate_count {
+            return Err(Error::InvalidModelOutput(
+                "return at most the configured candidate count".into(),
+            ));
+        }
+        if !allow_gag_premise
+            && self
+                .candidates
+                .iter()
+                .any(|p| p.mode != ComedyBeatMode::Closing || p.gag_premise.is_some())
+        {
+            return Err(Error::InvalidModelOutput(
+                "single_beat direction must use closing mode without a running gag premise".into(),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        let valid_indices = self
+            .candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                seen.insert((p.buildup.trim(), p.punch.trim()))
+                    && crate::components::planning::designer::valid_comedy_opening(
+                        p,
+                        constraints,
+                        allow_gag_premise,
+                        player,
+                    )
+            })
+            .map(|(i, _)| i)
+            .collect();
+        Ok(ComedyOpenings {
+            candidates: self.candidates,
+            state: ComedyOpeningsChecked { valid_indices },
+        })
+    }
+
+    pub fn check_reactive(
+        self,
+        foreground: &[String],
+        player: &str,
+        max_candidate_count: usize,
+    ) -> Result<ComedyOpenings<ComedyOpeningsChecked>> {
+        if self.candidates.len() > max_candidate_count {
+            return Err(Error::InvalidModelOutput(
+                "return at most the configured candidate count".into(),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        let valid_indices = self
+            .candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                seen.insert((p.buildup.trim(), p.punch.trim()))
+                    && crate::components::planning::designer::valid_reactive_comedy_opening(
+                        p, foreground, player,
+                    )
+            })
+            .map(|(i, _)| i)
+            .collect();
+        Ok(ComedyOpenings {
+            candidates: self.candidates,
+            state: ComedyOpeningsChecked { valid_indices },
+        })
+    }
+
+    pub(crate) fn into_single_candidate(mut self) -> Result<ComedyOpening> {
+        if self.candidates.len() != 1 {
+            return Err(Error::InvalidModelOutput(
+                "opening revision must return exactly one candidate".into(),
+            ));
+        }
+        Ok(self.candidates.remove(0))
+    }
+}
+
+impl ComedyOpenings<ComedyOpeningsChecked> {
+    pub fn indices(&self) -> &[usize] {
+        &self.state.valid_indices
+    }
+
+    pub fn candidates(&self) -> Vec<&ComedyOpening> {
+        self.state
+            .valid_indices
+            .iter()
+            .map(|&index| &self.candidates[index])
+            .collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.state.valid_indices.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.state.valid_indices.is_empty()
+    }
+
+    pub(crate) fn take_selected(mut self, valid_pos: usize) -> (usize, ComedyOpening) {
+        let original_index = self.state.valid_indices[valid_pos];
+        (original_index, self.candidates.swap_remove(original_index))
     }
 }
 
@@ -911,12 +1479,6 @@ pub struct ComedyReviewIssue {
     pub required_change: String,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(try_from = "ComedyReviewWire")]
-#[schemars(with = "ComedyReviewWire")]
-pub struct ComedyReview {
-    pub issues: Vec<ComedyReviewIssue>,
-}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "ComedyReview")]
@@ -924,23 +1486,64 @@ struct ComedyReviewWire {
     requires_revision: bool,
     issues: Vec<ComedyReviewIssue>,
 }
-impl TryFrom<ComedyReviewWire> for ComedyReview {
-    type Error = String;
-    fn try_from(w: ComedyReviewWire) -> std::result::Result<Self, String> {
-        if w.requires_revision == w.issues.is_empty() {
-            return Err("opening review verdict contradicts issues".into());
-        }
-        let review = Self { issues: w.issues };
-        review.validate().map_err(|e| e.to_string())?;
-        Ok(review)
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComedyReviewChecked {
+    _private: (),
+}
+
+/// Pre-draft comedy review diagnosis; verdict and substantive issues are validated at the boundary.
+///
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::{ComedyReview, ComedyReviewChecked};
+/// let checked: ComedyReview<ComedyReviewChecked> =
+///     serde_json::from_str(r#"{"requires_revision":false,"issues":[]}"#).unwrap();
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::ComedyReview;
+/// fn read_unchecked(review: &ComedyReview) {
+///     let _ = review.requires_revision();
+/// }
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::ComedyReviewChecked;
+/// let _ = ComedyReviewChecked { _private: () };
+/// ```
+#[derive(Debug, Clone)]
+pub struct ComedyReview<State = Unchecked> {
+    requires_revision: bool,
+    issues: Vec<ComedyReviewIssue>,
+    _state: State,
+}
+
+impl<'de> Deserialize<'de> for ComedyReview<Unchecked> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let wire = ComedyReviewWire::deserialize(deserializer)?;
+        Ok(Self::new(wire.requires_revision, wire.issues))
     }
 }
 
 impl ComedyReview {
-    pub fn requires_revision(&self) -> bool {
-        !self.issues.is_empty()
+    pub fn new(requires_revision: bool, issues: Vec<ComedyReviewIssue>) -> Self {
+        Self {
+            requires_revision,
+            issues,
+            _state: Unchecked,
+        }
     }
-    fn validate(&self) -> Result<()> {
+
+    pub fn schema() -> Result<serde_json::Value> {
+        Ok(serde_json::to_value(schemars::schema_for!(
+            ComedyReviewWire
+        ))?)
+    }
+
+    pub fn check(self) -> Result<ComedyReview<ComedyReviewChecked>> {
+        if self.requires_revision == self.issues.is_empty() {
+            return Err(invalid("opening review verdict contradicts issues"));
+        }
         if self.issues.iter().any(|i| {
             i.actor.trim().is_empty()
                 || i.issue.trim().is_empty()
@@ -948,7 +1551,21 @@ impl ComedyReview {
         }) {
             return Err(invalid("opening review needs substantive issues"));
         }
-        Ok(())
+        Ok(ComedyReview {
+            requires_revision: self.requires_revision,
+            issues: self.issues,
+            _state: ComedyReviewChecked { _private: () },
+        })
+    }
+}
+
+impl ComedyReview<ComedyReviewChecked> {
+    pub fn requires_revision(&self) -> bool {
+        !self.issues.is_empty()
+    }
+
+    pub fn issues(&self) -> &[ComedyReviewIssue] {
+        &self.issues
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -958,30 +1575,86 @@ pub struct HookCandidate {
     pub existing_evidence: Option<Citation>,
     pub earliest_time: Option<String>,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct HookProposals {
-    pub candidates: Vec<HookCandidate>,
+#[schemars(rename = "HookProposals")]
+struct HookProposalsWire {
+    candidates: Vec<HookCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookProposalsChecked {
+    _private: (),
+}
+
+/// Setup hook proposals; must pass turn-citation, timestamp, and candidate-limit checks before sampling.
+///
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::{HookProposals, HookProposalsChecked};
+/// let checked: HookProposals<HookProposalsChecked> =
+///     serde_json::from_str(r#"{"candidates":[]}"#).unwrap();
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::HookProposals;
+/// fn sample_unchecked(proposals: &HookProposals) {
+///     let _ = proposals.sample("seed", 1);
+/// }
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::events::HookProposalsChecked;
+/// let _ = HookProposalsChecked { _private: () };
+/// ```
+#[derive(Debug, Clone)]
+pub struct HookProposals<State = Unchecked> {
+    candidates: Vec<HookCandidate>,
+    _state: State,
+}
+
+impl<'de> Deserialize<'de> for HookProposals<Unchecked> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let wire = HookProposalsWire::deserialize(deserializer)?;
+        Ok(Self::new(wire.candidates))
+    }
+}
+
+impl Serialize for HookProposals<Unchecked> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        HookProposalsWire {
+            candidates: self.candidates.clone(),
+        }
+        .serialize(serializer)
+    }
 }
 
 impl HookProposals {
+    pub fn new(candidates: Vec<HookCandidate>) -> Self {
+        Self {
+            candidates,
+            _state: Unchecked,
+        }
+    }
+
     /// Keep the setup wire schema turn-invariant so single-session prefix caches stay reusable;
-    /// `sample` enforces `existing_evidence.turn ∈ target_turns` deterministically at the boundary.
+    /// `check` enforces `existing_evidence.turn ∈ target_turns` deterministically at the boundary.
     pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
+        let mut schema = serde_json::to_value(schemars::schema_for!(HookProposalsWire))?;
         schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
         schema["$defs"]["Citation"]["properties"]["turn"]["minimum"] = 1.into();
         Ok(schema)
     }
 
-    pub fn sample(
-        &self,
+    pub fn check(
+        self,
         target_turns: &[usize],
-        committed: impl Iterator<Item = usize> + Clone,
+        committed: impl IntoIterator<Item = usize>,
         count: usize,
-        seed: &str,
-        scanned_turn: usize,
-    ) -> Result<Option<HookCandidate>> {
+    ) -> Result<HookProposals<HookProposalsChecked>> {
         if self.candidates.len() > count {
             return Err(invalid(&format!(
                 "setup candidate limit exceeded: maximum={count}; got={}",
@@ -989,9 +1662,10 @@ impl HookProposals {
             )));
         }
         let target_set: BTreeSet<usize> = target_turns.iter().copied().collect();
+        let committed_set: BTreeSet<usize> = committed.into_iter().collect();
         let mut details = BTreeSet::new();
         let mut valid = Vec::new();
-        for c in &self.candidates {
+        for c in self.candidates {
             if c.detail.trim().is_empty() {
                 continue;
             }
@@ -1003,7 +1677,7 @@ impl HookProposals {
                 ));
             }
             if let Some(cite) = &c.existing_evidence {
-                cite.validate_turns(committed.clone())?;
+                cite.validate_in(&committed_set)?;
                 if !target_set.is_empty() && !target_set.contains(&cite.turn) {
                     return Err(invalid(&format!(
                         "setup existing_evidence.turn {} must belong to target_turns {:?}",
@@ -1011,19 +1685,36 @@ impl HookProposals {
                     )));
                 }
             }
-            if details.insert(c.detail.trim()) {
+            if details.insert(c.detail.trim().to_owned()) {
                 valid.push(c);
             }
         }
-        if valid.is_empty() {
-            return Ok(None);
+        Ok(HookProposals {
+            candidates: valid,
+            _state: HookProposalsChecked { _private: () },
+        })
+    }
+}
+
+impl HookProposals<HookProposalsChecked> {
+    pub fn candidates(&self) -> &[HookCandidate] {
+        &self.candidates
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.candidates.is_empty()
+    }
+
+    pub fn sample(&self, seed: &str, scanned_turn: usize) -> Option<HookCandidate> {
+        if self.candidates.is_empty() {
+            return None;
         }
         let (index, _) = pick(
             seed,
             &format!("setup-turn-{scanned_turn}"),
-            &vec![1; valid.len()],
+            &vec![1; self.candidates.len()],
         );
-        Ok(Some(valid[index].clone()))
+        Some(self.candidates[index].clone())
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1881,30 +2572,20 @@ impl CreativeState {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn accept_hooks(
         &mut self,
-        proposals: &HookProposals,
-        target_turns: &[usize],
-        committed: &[(usize, &str)],
-        count: usize,
+        proposals: &HookProposals<HookProposalsChecked>,
+        scanned_turn: usize,
         seed: &str,
         turn: usize,
         at: &str,
     ) -> Result<()> {
-        let scanned_turn = target_turns.iter().copied().max().unwrap_or(turn);
-        let picked = proposals.sample(
-            target_turns,
-            committed.iter().map(|(turn, _)| *turn),
-            count,
-            seed,
-            scanned_turn,
-        )?;
+        let picked = proposals.sample(seed, scanned_turn);
         self.accept_prewarmed_setup(scanned_turn, at, picked, turn)
     }
 }
 
-impl Serialize for ComedyReview {
+impl Serialize for ComedyReview<ComedyReviewChecked> {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
@@ -1971,15 +2652,23 @@ mod wire_tests {
     #[test]
     fn comedy_review_checks_wire_verdict_before_deriving_it_from_issues() {
         let accepted = json!({"requires_revision":false,"issues":[]});
-        let review: ComedyReview = serde_json::from_value(accepted.clone()).unwrap();
+        let review = serde_json::from_value::<ComedyReview>(accepted.clone())
+            .unwrap()
+            .check()
+            .unwrap();
         assert!(!review.requires_revision());
         assert_eq!(serde_json::to_value(review).unwrap(), accepted);
         assert!(
             serde_json::from_value::<ComedyReview>(json!({"requires_revision":true,"issues":[]}))
+                .unwrap()
+                .check()
                 .is_err()
         );
         let revised = json!({"requires_revision":true,"issues":[{"actor":"a","issue":"contradiction","required_change":"repair"}]});
-        let review: ComedyReview = serde_json::from_value(revised.clone()).unwrap();
+        let review = serde_json::from_value::<ComedyReview>(revised.clone())
+            .unwrap()
+            .check()
+            .unwrap();
         assert!(review.requires_revision());
         assert_eq!(serde_json::to_value(review).unwrap(), revised);
     }
@@ -2264,23 +2953,15 @@ mod wire_tests {
     #[test]
     fn unpromoted_proposed_hooks_expire_on_next_turn_and_setup_schema_binds_target_turns() {
         let mut state = CreativeState::default();
-        let proposals = HookProposals {
-            candidates: vec![HookCandidate {
-                detail: "碗底还剩蜜香蛋奶液".into(),
-                existing_evidence: None,
-                earliest_time: None,
-            }],
-        };
+        let proposals = HookProposals::new(vec![HookCandidate {
+            detail: "碗底还剩蜜香蛋奶液".into(),
+            existing_evidence: None,
+            earliest_time: None,
+        }])
+        .check(&[12], [12], 5)
+        .unwrap();
         state
-            .accept_hooks(
-                &proposals,
-                &[12],
-                &[(12, "narrative")],
-                5,
-                "seed",
-                13,
-                "2026-09-04T06:28:00+09:00",
-            )
+            .accept_hooks(&proposals, 12, "seed", 13, "2026-09-04T06:28:00+09:00")
             .unwrap();
         assert_eq!(state.last_setup_turn, Some(12));
         assert_eq!(state.hooks.len(), 1);
@@ -2310,17 +2991,12 @@ mod wire_tests {
             schema["$defs"]["Citation"]["properties"]["turn"]["minimum"],
             json!(1)
         );
-        let bad = HookProposals {
-            candidates: vec![HookCandidate {
-                detail: "older turn detail".into(),
-                existing_evidence: Some(Citation { turn: 12 }),
-                earliest_time: None,
-            }],
-        };
-        assert!(
-            bad.sample(&[14], [12, 14].into_iter(), 5, "seed", 14)
-                .is_err()
-        );
+        let bad = HookProposals::new(vec![HookCandidate {
+            detail: "older turn detail".into(),
+            existing_evidence: Some(Citation { turn: 12 }),
+            earliest_time: None,
+        }]);
+        assert!(bad.check(&[14], [12, 14], 5).is_err());
     }
 
     fn sample_wire_comedy_opening() -> ComedyOpening {
@@ -2394,7 +3070,7 @@ mod wire_tests {
             source_turn: 73,
         });
         let raw = serde_json::to_string(&ps).unwrap();
-        assert_eq!(PlanningState::decode(&raw).unwrap(), ps);
+        assert_eq!(PlanningState::decode(&raw).unwrap().as_state(), &ps);
     }
 
     #[test]
@@ -2507,7 +3183,7 @@ mod wire_tests {
         assert_eq!(creative_decoded, drama.creative);
 
         let raw = serde_json::to_string(&ps).unwrap();
-        assert_eq!(PlanningState::decode(&raw).unwrap(), ps);
+        assert_eq!(PlanningState::decode(&raw).unwrap().as_state(), &ps);
     }
 
     #[test]
@@ -2532,5 +3208,42 @@ mod wire_tests {
         assert!(opening.validate_payoff(&foreground));
         opening.unresolved.clear();
         assert!(!opening.validate_payoff(&foreground));
+    }
+
+    #[test]
+    fn reactive_comedy_and_escalation_require_instructions_when_enabled_and_bound_candidates() {
+        let history = HistoryPolicy::compact(65_000, 8).unwrap();
+        let mut reactive = ReactiveComedyConfig {
+            enabled: true,
+            probability: 0.5,
+            candidate_count: 1,
+            history,
+            timeout_seconds: 60,
+            instructions: "   ".into(),
+        };
+        assert!(reactive.validate().is_err());
+        reactive.enabled = false;
+        assert!(reactive.validate().is_ok());
+        reactive.candidate_count = 21;
+        assert!(reactive.validate().is_err());
+        reactive.enabled = true;
+        reactive.candidate_count = 20;
+        reactive.instructions = "non-empty".into();
+        assert!(reactive.validate().is_ok());
+
+        let mut escalation = ComedyEscalationConfig {
+            enabled: true,
+            soft_beats: 3,
+            hard_max_beats: 5,
+            history,
+            timeout_seconds: 60,
+            instructions: " \t ".into(),
+        };
+        assert!(escalation.validate().is_err());
+        escalation.enabled = false;
+        assert!(escalation.validate().is_ok());
+        escalation.enabled = true;
+        escalation.instructions = "non-empty".into();
+        assert!(escalation.validate().is_ok());
     }
 }

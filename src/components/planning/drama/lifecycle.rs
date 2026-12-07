@@ -310,7 +310,7 @@ impl DramaState {
 
 impl DramaState {
     /// Reject creative execution while preserving established events, hook facts and evidence.
-    pub(crate) fn reject_proposals(
+    pub fn reject_proposals(
         &mut self,
         records: &[crate::components::planning::proposals::RejectionRecord],
         payoff_backoff_schedule: &[usize],

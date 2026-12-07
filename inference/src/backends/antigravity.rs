@@ -20,6 +20,7 @@ use super::environment::PreparedEnvironment;
 use crate::types::{ModelContent, ModelMetrics, ModelOutput, configuration_fingerprint};
 use crate::{Error, Result};
 use nekos_contracts::Usage;
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -92,15 +93,58 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STDERR_GRACE: Duration = Duration::from_millis(250);
 
-/// Explicit pool lifecycle settings owned by the `[llm_backends.antigravity]` config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AntigravityPoolConfig {
-    pub idle_evict: Duration,
-    pub init_timeout: Duration,
+pub struct PoolConfigChecked {
+    _private: (),
+}
+
+/// Explicit pool lifecycle settings owned by the `[llm_backends.antigravity]` config.
+///
+/// ```compile_fail
+/// use std::time::Duration;
+/// use nekos_inference::backends::antigravity::{AntigravityPoolConfig, AntigravityTransport};
+/// use nekos_inference::backends::environment::PreparedEnvironment;
+/// fn use_unchecked(binary: PreparedEnvironment) {
+///     let raw = AntigravityPoolConfig::new(Duration::from_secs(60), Duration::from_secs(10));
+///     let _ = AntigravityTransport::new_pool(binary, raw);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use nekos_inference::backends::antigravity::CheckedAntigravityPoolConfig;
+/// fn mutate_checked(mut cfg: CheckedAntigravityPoolConfig) {
+///     cfg.idle_evict = std::time::Duration::ZERO;
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AntigravityPoolConfig<State = nekos_contracts::state::Unchecked> {
+    idle_evict: Duration,
+    init_timeout: Duration,
+    state: State,
+}
+
+pub type CheckedAntigravityPoolConfig = AntigravityPoolConfig<PoolConfigChecked>;
+
+impl<State> AntigravityPoolConfig<State> {
+    pub fn idle_evict(&self) -> Duration {
+        self.idle_evict
+    }
+
+    pub fn init_timeout(&self) -> Duration {
+        self.init_timeout
+    }
 }
 
 impl AntigravityPoolConfig {
-    pub fn validate(self) -> Result<Self> {
+    pub fn new(idle_evict: Duration, init_timeout: Duration) -> Self {
+        Self {
+            idle_evict,
+            init_timeout,
+            state: nekos_contracts::state::Unchecked,
+        }
+    }
+
+    pub fn check(self) -> Result<CheckedAntigravityPoolConfig> {
         if self.idle_evict.is_zero() {
             return Err(Error::InvalidConfiguration(
                 "Antigravity idle_evict must be at least 1 second".into(),
@@ -111,7 +155,21 @@ impl AntigravityPoolConfig {
                 "Antigravity init_timeout must be at least 1 second".into(),
             ));
         }
-        Ok(self)
+        Ok(AntigravityPoolConfig {
+            idle_evict: self.idle_evict,
+            init_timeout: self.init_timeout,
+            state: PoolConfigChecked { _private: () },
+        })
+    }
+}
+
+impl AntigravityPoolConfig<PoolConfigChecked> {
+    pub fn into_unchecked(self) -> AntigravityPoolConfig {
+        AntigravityPoolConfig {
+            idle_evict: self.idle_evict,
+            init_timeout: self.init_timeout,
+            state: nekos_contracts::state::Unchecked,
+        }
     }
 }
 
@@ -121,7 +179,7 @@ pub struct AntigravityPool(Arc<PoolInner>);
 
 struct PoolInner {
     binary: PreparedEnvironment,
-    config: AntigravityPoolConfig,
+    config: CheckedAntigravityPoolConfig,
     helper: Option<PathBuf>,
     next_id: AtomicU64,
     tasks: TaskTracker,
@@ -192,7 +250,6 @@ impl Drop for AcpProcess {
 }
 
 struct AcquireRequest {
-    schema_fp: String,
     schema: Value,
     reply: oneshot::Sender<Result<PoolLease>>,
 }
@@ -226,6 +283,11 @@ enum PoolCommand {
     },
     Reset(oneshot::Sender<()>),
     Shutdown(oneshot::Sender<()>),
+}
+
+struct PoolSlot {
+    schema: Value,
+    state: SlotState,
 }
 
 enum SlotState {
@@ -335,10 +397,20 @@ impl Drop for PromptCancelGuard {
     }
 }
 
+#[derive(Serialize)]
+struct AntigravityIdentity<'a> {
+    protocol: &'static str,
+    environment: super::environment::EnvironmentIdentityMaterial<'a>,
+    cwd: &'a Path,
+    model: &'a str,
+    effort: &'a str,
+}
+
 pub struct AntigravityTransport {
     pool: AntigravityPool,
     model: String,
     effort: String,
+    identity: String,
     context_limit: crate::ContextLimitPolicy,
     turn_timeout: Duration,
 }
@@ -346,18 +418,21 @@ pub struct AntigravityTransport {
 impl AntigravityTransport {
     pub fn new_pool(
         binary: PreparedEnvironment,
-        config: AntigravityPoolConfig,
+        config: CheckedAntigravityPoolConfig,
     ) -> Result<AntigravityPool> {
-        Self::pool_with_helper(binary, config, Some(resolve_helper_bin(None)?))
+        Ok(Self::pool_with_helper(
+            binary,
+            config,
+            Some(resolve_helper_bin(None)?),
+        ))
     }
 
     fn pool_with_helper(
         binary: PreparedEnvironment,
-        config: AntigravityPoolConfig,
+        config: CheckedAntigravityPoolConfig,
         helper: Option<PathBuf>,
-    ) -> Result<AntigravityPool> {
-        let config = config.validate()?;
-        Ok(AntigravityPool(Arc::new(PoolInner {
+    ) -> AntigravityPool {
+        AntigravityPool(Arc::new(PoolInner {
             binary,
             config,
             helper,
@@ -367,7 +442,7 @@ impl AntigravityTransport {
             shutdown: tokio_util::sync::CancellationToken::new(),
             manager: OnceLock::new(),
             disk_cleanup: OnceLock::new(),
-        })))
+        }))
     }
 
     pub fn with_shared_pool(
@@ -377,10 +452,18 @@ impl AntigravityTransport {
         context_limit: crate::ContextLimitPolicy,
     ) -> Result<Self> {
         validate_model_and_effort(&model, &effort)?;
+        let identity = configuration_fingerprint(&AntigravityIdentity {
+            protocol: ACP_PROTOCOL_VERSION,
+            environment: pool.0.binary.identity_material(),
+            cwd: pool.0.binary.work_dir(),
+            model: &model,
+            effort: &effort,
+        });
         Ok(Self {
             pool: pool.clone(),
             model,
             effort,
+            identity,
             context_limit,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
         })
@@ -394,22 +477,20 @@ impl AntigravityTransport {
     ) -> Result<Self> {
         let pool = Self::pool_with_helper(
             binary,
-            AntigravityPoolConfig {
-                idle_evict: DEFAULT_IDLE_EVICT,
-                init_timeout: DEFAULT_INIT_TIMEOUT,
-            },
+            AntigravityPoolConfig::new(DEFAULT_IDLE_EVICT, DEFAULT_INIT_TIMEOUT).check()?,
             None,
-        )?;
+        );
         Self::with_shared_pool(&pool, model, effort, context_limit)
     }
 
-    pub fn with_pool_config(self, config: AntigravityPoolConfig) -> Result<Self> {
+    #[must_use]
+    pub fn with_pool_config(self, config: CheckedAntigravityPoolConfig) -> Self {
         let pool = Self::pool_with_helper(
             self.pool.0.binary.clone(),
             config,
             self.pool.0.helper.clone(),
-        )?;
-        Ok(Self { pool, ..self })
+        );
+        Self { pool, ..self }
     }
 
     pub fn with_helper_bin(self, helper: PathBuf) -> Result<Self> {
@@ -417,14 +498,13 @@ impl AntigravityTransport {
             self.pool.0.binary.clone(),
             self.pool.0.config,
             Some(resolve_helper_bin(Some(helper))?),
-        )?;
+        );
         Ok(Self { pool, ..self })
     }
 
     pub fn with_init_timeout(self, timeout: Duration) -> Result<Self> {
-        let mut cfg = self.pool.0.config;
-        cfg.init_timeout = timeout;
-        self.with_pool_config(cfg)
+        let cfg = AntigravityPoolConfig::new(self.pool.0.config.idle_evict(), timeout).check()?;
+        Ok(self.with_pool_config(cfg))
     }
 
     pub fn with_turn_timeout(mut self, timeout: Duration) -> Result<Self> {
@@ -438,7 +518,6 @@ impl AntigravityTransport {
     }
 
     fn check_options(&self, options: &crate::types::CallOptions) -> Result<()> {
-        super::cli::validate_options(options, BACKEND)?;
         super::cli::validate_effort(
             options.reasoning_effort.as_deref().unwrap_or(&self.effort),
             BACKEND,
@@ -1061,13 +1140,7 @@ impl crate::Backend for AntigravityTransport {
         ))
     }
     fn identity(&self) -> String {
-        configuration_fingerprint(&json!({
-            "protocol": ACP_PROTOCOL_VERSION,
-            "binary": self.pool.0.binary.identity(),
-            "cwd": self.pool.0.binary.work_dir(),
-            "model": self.model,
-            "effort": self.effort,
-        }))
+        self.identity.clone()
     }
     fn policy(&self) -> crate::SessionPolicy {
         crate::SessionPolicy::new(self.context_limit)
@@ -1088,11 +1161,9 @@ impl PoolInner {
     }
 
     async fn acquire(self: &Arc<Self>, schema: &Value) -> Result<PoolLease> {
-        let schema_fp = configuration_fingerprint(schema);
         let (reply, rx) = oneshot::channel();
         self.manager_sender()
             .send(PoolCommand::Acquire(AcquireRequest {
-                schema_fp,
                 schema: schema.clone(),
                 reply,
             }))
@@ -1359,7 +1430,7 @@ async fn run_pool_actor(
     owner: std::sync::Weak<PoolInner>,
     mut rx: mpsc::UnboundedReceiver<PoolCommand>,
 ) {
-    let mut slots: HashMap<String, SlotState> = HashMap::new();
+    let mut slots: HashMap<String, PoolSlot> = HashMap::new();
     let mut next_gen: u64 = 1;
 
     loop {
@@ -1397,13 +1468,21 @@ async fn run_pool_actor(
                 generation,
                 result,
             } => {
-                if let Some(SlotState::Starting {
-                    generation: current_gen,
+                if let Some(PoolSlot {
+                    state:
+                        SlotState::Starting {
+                            generation: current_gen,
+                            ..
+                        },
                     ..
                 }) = slots.get(&schema_fp)
                     && *current_gen == generation
                 {
-                    let Some(SlotState::Starting { waiters, .. }) = slots.remove(&schema_fp) else {
+                    let Some(PoolSlot {
+                        schema,
+                        state: SlotState::Starting { waiters, .. },
+                    }) = slots.remove(&schema_fp)
+                    else {
                         unreachable!();
                     };
                     match result {
@@ -1426,12 +1505,15 @@ async fn run_pool_actor(
                             }
                             slots.insert(
                                 schema_fp,
-                                SlotState::Ready {
-                                    generation,
-                                    process,
-                                    in_flight,
-                                    last_used: Instant::now(),
-                                    open_sessions: HashSet::new(),
+                                PoolSlot {
+                                    schema,
+                                    state: SlotState::Ready {
+                                        generation,
+                                        process,
+                                        in_flight,
+                                        last_used: Instant::now(),
+                                        open_sessions: HashSet::new(),
+                                    },
                                 },
                             );
                         }
@@ -1454,11 +1536,15 @@ async fn run_pool_actor(
                 broken,
             } => {
                 let mut remove = false;
-                if let Some(SlotState::Ready {
-                    generation: current_gen,
-                    process,
-                    in_flight,
-                    last_used,
+                if let Some(PoolSlot {
+                    state:
+                        SlotState::Ready {
+                            generation: current_gen,
+                            process,
+                            in_flight,
+                            last_used,
+                            ..
+                        },
                     ..
                 }) = slots.get_mut(&schema_fp)
                     && *current_gen == generation
@@ -1479,7 +1565,7 @@ async fn run_pool_actor(
                 session_id,
                 reply,
             } => {
-                let needs = match slots.get(&schema_fp) {
+                let needs = match slots.get(&schema_fp).map(|slot| &slot.state) {
                     Some(SlotState::Ready {
                         generation: current_gen,
                         open_sessions,
@@ -1494,9 +1580,13 @@ async fn run_pool_actor(
                 generation,
                 session_id,
             } => {
-                if let Some(SlotState::Ready {
-                    generation: current_gen,
-                    open_sessions,
+                if let Some(PoolSlot {
+                    state:
+                        SlotState::Ready {
+                            generation: current_gen,
+                            open_sessions,
+                            ..
+                        },
                     ..
                 }) = slots.get_mut(&schema_fp)
                     && *current_gen == generation
@@ -1506,12 +1596,12 @@ async fn run_pool_actor(
             }
             PoolCommand::TakeSessionForClose { session_id, reply } => {
                 let mut found = None;
-                for state in slots.values_mut() {
+                for slot in slots.values_mut() {
                     if let SlotState::Ready {
                         process,
                         open_sessions,
                         ..
-                    } = state
+                    } = &mut slot.state
                         && open_sessions.remove(&session_id)
                     {
                         found = Some(process.clone());
@@ -1565,38 +1655,49 @@ fn try_deliver_lease(
 
 fn handle_acquire(
     pool: &Arc<PoolInner>,
-    slots: &mut HashMap<String, SlotState>,
+    slots: &mut HashMap<String, PoolSlot>,
     next_gen: &mut u64,
     req: AcquireRequest,
 ) {
     if req.reply.is_closed() {
         return;
     }
-    if let Some(state) = slots.get_mut(&req.schema_fp) {
-        match state {
-            SlotState::Ready {
-                generation,
-                process,
-                in_flight,
-                last_used,
-                ..
-            } if !process.is_closed() => {
-                if try_deliver_lease(pool, &req.schema_fp, *generation, process, req.reply) {
-                    *in_flight += 1;
-                    *last_used = Instant::now();
+    let existing_fp = slots
+        .iter()
+        .find(|(_, slot)| slot.schema == req.schema)
+        .map(|(fp, _)| fp.clone());
+    let schema_fp = if let Some(fp) = existing_fp {
+        if let Some(slot) = slots.get_mut(&fp) {
+            match &mut slot.state {
+                SlotState::Ready {
+                    generation,
+                    process,
+                    in_flight,
+                    last_used,
+                    ..
+                } if !process.is_closed() => {
+                    if try_deliver_lease(pool, &fp, *generation, process, req.reply) {
+                        *in_flight += 1;
+                        *last_used = Instant::now();
+                    }
+                    return;
                 }
-                return;
-            }
-            SlotState::Starting { waiters, .. } => {
-                waiters.push(req.reply);
-                return;
-            }
-            SlotState::Ready { .. } => {
-                // Dead process; replace it below.
-                slots.remove(&req.schema_fp);
+                SlotState::Starting { waiters, .. } => {
+                    waiters.push(req.reply);
+                    return;
+                }
+                SlotState::Ready { .. } => {
+                    // Dead process; replace it below reusing its already-computed schema_fp.
+                    slots.remove(&fp);
+                }
             }
         }
-    }
+        fp
+    } else {
+        // Compute the 128-bit schema fingerprint only on a cold miss (for the
+        // deterministic workspace directory `acp-<short_fp>` and plugin name).
+        configuration_fingerprint(&req.schema)
+    };
 
     let Some(tx) = pool.manager.get().cloned() else {
         let _ = req.reply.send(Err(Error::AppServer(
@@ -1607,14 +1708,16 @@ fn handle_acquire(
 
     let generation = *next_gen;
     *next_gen = next_gen.saturating_add(1);
-    let schema_fp = req.schema_fp.clone();
     let schema = req.schema;
 
     slots.insert(
         schema_fp.clone(),
-        SlotState::Starting {
-            generation,
-            waiters: vec![req.reply],
+        PoolSlot {
+            schema: schema.clone(),
+            state: SlotState::Starting {
+                generation,
+                waiters: vec![req.reply],
+            },
         },
     );
     let pool_clone = pool.clone();
@@ -1633,32 +1736,32 @@ fn handle_acquire(
 }
 
 fn next_idle_deadline(
-    slots: &HashMap<String, SlotState>,
+    slots: &HashMap<String, PoolSlot>,
     idle_evict: Option<Duration>,
 ) -> Option<Instant> {
     let idle_evict = idle_evict?;
     slots
         .values()
-        .filter_map(|state| match state {
+        .filter_map(|slot| match slot.state {
             SlotState::Ready {
                 in_flight: 0,
                 last_used,
                 ..
-            } => Some(*last_used + idle_evict),
+            } => Some(last_used + idle_evict),
             _ => None,
         })
         .min()
 }
 
-fn evict_expired_idle(slots: &mut HashMap<String, SlotState>, idle_evict: Duration) {
+fn evict_expired_idle(slots: &mut HashMap<String, PoolSlot>, idle_evict: Duration) {
     let now = Instant::now();
-    slots.retain(|key, state| {
+    slots.retain(|key, slot| {
         if let SlotState::Ready {
             in_flight: 0,
             last_used,
             ..
-        } = state
-            && now.duration_since(*last_used) >= idle_evict
+        } = slot.state
+            && now.duration_since(last_used) >= idle_evict
         {
             tracing::debug!(schema_fp = %key, "evicting idle Antigravity ACP process");
             return false;
@@ -2233,5 +2336,138 @@ mod tests {
             prompt_err,
             Error::AntigravityConversationMissing(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn pool_acquire_matches_active_slots_by_schema_equality_before_hashing() {
+        use crate::backends::environment::CliEnvironment;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("fake-agy.exe");
+        std::fs::write(&bin, "stub").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&bin, perms).unwrap();
+        }
+        let prepared = CliEnvironment::new(
+            dir.path().join("profile"),
+            dir.path().join("work"),
+            Vec::new(),
+        )
+        .resolve(dir.path(), BACKEND)
+        .unwrap()
+        .prepare(&bin.to_string_lossy(), BACKEND)
+        .unwrap();
+        let cfg = AntigravityPoolConfig::new(DEFAULT_IDLE_EVICT, DEFAULT_INIT_TIMEOUT)
+            .check()
+            .unwrap();
+        let pool = AntigravityTransport::pool_with_helper(prepared, cfg, None);
+
+        let (manager_tx, _manager_rx) = mpsc::unbounded_channel();
+        let _ = pool.0.manager.set(manager_tx);
+        // Cancel shutdown so any spawned connect exits immediately without spawning a subprocess.
+        pool.0.shutdown.cancel();
+
+        let schema_a = json!({"type": "object", "properties": {"ok": {"type": "boolean"}}});
+        let schema_b = json!({"type": "object", "properties": {"msg": {"type": "string"}}});
+
+        let (stdin_tx, _stdin_rx) = mpsc::channel(1);
+        let (reg_tx, _reg_rx) = mpsc::unbounded_channel();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let process = Arc::new(AcpProcess {
+            cli_version: None,
+            workspace: SchemaWorkspace {
+                path: dir.path().to_path_buf(),
+                tool_name: "mcp_p_test_out_emit_result".into(),
+                mcp_servers: json!([]),
+            },
+            stdin: stdin_tx,
+            registrations: reg_tx,
+            stop: stop.clone(),
+        });
+
+        let sentinel_fp = "sentinel-precomputed-slot-fp".to_owned();
+        let mut slots = HashMap::new();
+        slots.insert(
+            sentinel_fp.clone(),
+            PoolSlot {
+                schema: schema_a.clone(),
+                state: SlotState::Ready {
+                    generation: 1,
+                    process,
+                    in_flight: 0,
+                    last_used: Instant::now(),
+                    open_sessions: HashSet::new(),
+                },
+            },
+        );
+        let mut next_gen = 2u64;
+
+        // Warm hit: matches `schema_a` via PartialEq and returns the existing slot key directly.
+        let (reply, rx) = oneshot::channel();
+        handle_acquire(
+            &pool.0,
+            &mut slots,
+            &mut next_gen,
+            AcquireRequest {
+                schema: schema_a.clone(),
+                reply,
+            },
+        );
+        let lease = rx.await.unwrap().unwrap();
+        assert_eq!(lease.schema_fp, sentinel_fp);
+        drop(lease);
+
+        // Dead slot replacement reuses the existing slot's fingerprint without rehashing,
+        // and a concurrent acquire coalesces onto the Starting slot by schema equality.
+        stop.cancel();
+        let (reply_1, _rx_1) = oneshot::channel();
+        handle_acquire(
+            &pool.0,
+            &mut slots,
+            &mut next_gen,
+            AcquireRequest {
+                schema: schema_a.clone(),
+                reply: reply_1,
+            },
+        );
+        assert!(matches!(
+            slots.get(&sentinel_fp).map(|s| &s.state),
+            Some(SlotState::Starting { waiters, .. }) if waiters.len() == 1
+        ));
+        let (reply_2, _rx_2) = oneshot::channel();
+        handle_acquire(
+            &pool.0,
+            &mut slots,
+            &mut next_gen,
+            AcquireRequest {
+                schema: schema_a,
+                reply: reply_2,
+            },
+        );
+        assert!(matches!(
+            slots.get(&sentinel_fp).map(|s| &s.state),
+            Some(SlotState::Starting { waiters, .. }) if waiters.len() == 2
+        ));
+
+        // Cold miss for an unseen schema computes configuration_fingerprint(&schema_b) once.
+        let expected_b_fp = configuration_fingerprint(&schema_b);
+        let (reply_b, _rx_b) = oneshot::channel();
+        handle_acquire(
+            &pool.0,
+            &mut slots,
+            &mut next_gen,
+            AcquireRequest {
+                schema: schema_b,
+                reply: reply_b,
+            },
+        );
+        assert!(slots.contains_key(&expected_b_fp));
+
+        pool.0.connections.close();
+        pool.0.connections.wait().await;
     }
 }

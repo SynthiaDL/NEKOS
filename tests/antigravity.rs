@@ -44,7 +44,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> LogicalContext {
             isolation: SnapshotIsolation::Linear,
         },
         prefix_scope: PrefixScope::Private,
-        compaction: CompactionPolicy::Full,
+        compaction: CompactionPolicy::full(),
         required_from_entry_id: None,
         authority: Some(Authority {
             session_id: session.into(),
@@ -382,9 +382,6 @@ async fn tool_metadata_is_removed_but_unknown_fields_still_fail() {
             &c,
             "instructions",
             &common::history_context(&[], "probe tool metadata"),
-            nekos::components::writing::client::WriterOptions {
-                thinking_enabled: true,
-            },
         )
         .await;
         if extra {
@@ -412,9 +409,6 @@ async fn missing_or_unexpected_tool_call_fails_closed() {
         &c,
         "instructions",
         &common::history_context(&[], "turn without emit_result"),
-        nekos::components::writing::client::WriterOptions {
-            thinking_enabled: true,
-        },
     )
     .await
     .unwrap_err();
@@ -434,9 +428,6 @@ async fn missing_or_unexpected_tool_call_fails_closed() {
         &c,
         "instructions",
         &common::history_context(&[], "turn with forbidden tool"),
-        nekos::components::writing::client::WriterOptions {
-            thinking_enabled: true,
-        },
     )
     .await
     .unwrap_err();
@@ -469,9 +460,6 @@ async fn writer_history_and_acp_usage() {
         &c,
         "writer instructions: 不得调用工具。",
         &common::history_context(&history, input),
-        nekos::components::writing::client::WriterOptions {
-            thinking_enabled: true,
-        },
     )
     .await
     .unwrap();
@@ -479,9 +467,6 @@ async fn writer_history_and_acp_usage() {
         &c,
         "writer instructions",
         &common::history_context(&history, input),
-        nekos::components::writing::client::WriterOptions {
-            thinking_enabled: true,
-        },
     )
     .await
     .unwrap();
@@ -527,24 +512,14 @@ async fn configuration_is_explicit() {
             .is_err()
     );
     assert!(
-        AntigravityTransport::new_pool(
-            cli_env.prepared(),
-            AntigravityPoolConfig {
-                idle_evict: Duration::ZERO,
-                init_timeout: Duration::from_secs(10),
-            },
-        )
-        .is_err()
+        AntigravityPoolConfig::new(Duration::ZERO, Duration::from_secs(10))
+            .check()
+            .is_err()
     );
     assert!(
-        AntigravityTransport::new_pool(
-            cli_env.prepared(),
-            AntigravityPoolConfig {
-                idle_evict: Duration::from_mins(1),
-                init_timeout: Duration::ZERO,
-            },
-        )
-        .is_err()
+        AntigravityPoolConfig::new(Duration::from_mins(1), Duration::ZERO)
+            .check()
+            .is_err()
     );
 }
 
@@ -785,7 +760,7 @@ async fn snapshot_strict_and_shared_prefix_group_fork_and_batch_cleanup() {
             isolation: SnapshotIsolation::Strict,
         },
         prefix_scope: PrefixScope::Shared("review_full".into()),
-        compaction: CompactionPolicy::Full,
+        compaction: CompactionPolicy::full(),
         required_from_entry_id: None,
         authority: Some(Authority {
             session_id: session.clone(),
@@ -1098,10 +1073,9 @@ async fn acp_pool_reuses_processes_by_schema_across_models() {
 
     let pool = AntigravityTransport::new_pool(
         cli_env.prepared(),
-        AntigravityPoolConfig {
-            idle_evict: Duration::from_mins(30),
-            init_timeout: Duration::from_secs(10),
-        },
+        AntigravityPoolConfig::new(Duration::from_mins(30), Duration::from_secs(10))
+            .check()
+            .unwrap(),
     )
     .unwrap();
     let policy = nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap();
@@ -1219,10 +1193,9 @@ async fn acp_pool_resumes_linear_session_after_idle_process_exits() {
     let env = common::CliEnvironmentFixture::new(fake.binary_string(), "antigravity");
     let pool = AntigravityTransport::new_pool(
         env.prepared(),
-        AntigravityPoolConfig {
-            idle_evict: Duration::from_millis(250),
-            init_timeout: Duration::from_secs(10),
-        },
+        AntigravityPoolConfig::new(Duration::from_millis(250), Duration::from_secs(10))
+            .check()
+            .unwrap(),
     )
     .unwrap();
     let transport = AntigravityTransport::with_shared_pool(
@@ -1354,10 +1327,9 @@ async fn dropped_waiter_after_lease_delivery_does_not_leak_idle_eviction() {
 
     let pool = AntigravityTransport::new_pool(
         cli_env.prepared(),
-        AntigravityPoolConfig {
-            idle_evict: Duration::from_millis(180),
-            init_timeout: Duration::from_secs(10),
-        },
+        AntigravityPoolConfig::new(Duration::from_millis(180), Duration::from_secs(10))
+            .check()
+            .unwrap(),
     )
     .unwrap();
     let policy = nekos_inference::ContextLimitPolicy::new(256_000, 0.8, 0.9).unwrap();

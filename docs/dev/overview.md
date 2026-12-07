@@ -36,7 +36,7 @@ flowchart BT
     nekos --> tools
     storage --> tools
     inference --> tools
-    nekos -. dev .-> fakes
+    fakes -. dev .-> nekos
 ```
 
 关键边界：
@@ -94,7 +94,7 @@ flowchart TD
 | `AttemptTrace` / `TurnProgress` | 结构化阶段追踪（动态输入、完整 `Usage`、本地抽签/门控诊断）与终端无关的实时进度事件。 |
 | `History` vs `Snapshot` Lane | 物理会话的两种逻辑上下文模式：`History` 增量承接已提交对话历史（Writer）；`Snapshot` 面向只读快照请求（规划、审校、Options），区分 `Strict` / `Linear` 隔离语义并统一由 `HistoryPolicy` 与后端无关的 `prefix_scope` 控制压缩和共享。 |
 | `CacheStrategy` / `PrefixGroup` | `inference/` 统一缓存策略（`ExplicitCrossSession` 的 Codex / Antigravity `IncrementalFork` 与 `SingleSessionOnly` 的 Claude Code）、三信号 Compaction 状态机与泛化单写多读前缀组（取代旧 `ForkGroup`），统一管理共享基线预热与并发扇出。 |
-| `Native Response` / `Thought Signature` | 模型原生回复对象与思考签名，仅同后端同模型链复用（`thought_signatures` 仅在同一 attempt 返修内按配置保留，提交时剥离）；跨模型/跨后端返修只传可见文本，提交时归属终稿产出模型。 |
+| `Native Response` / `Thought Signature` | 模型原生回复对象与思考签名，仅同后端同模型链复用（`thought_signatures` 仅在同一 attempt 返修内保留，提交时剥离）；跨模型/跨后端返修只传可见文本，提交时归属终稿产出模型。 |
 | `Direction` | 给 Writer 的待演出提案，演出或退出后转入历史记账；所有事实识别直接以已提交正文为准，不再维护独立事件账本。 |
 | `Hook`（`Setups` / `Payoff`） | 提交后空闲预热扫描最新已提交正文产生的伏笔（带 `created_at`、未来定时休眠池与活跃池上限），由 `Events` 维护生命周期并在后续回合由 `Payoff` 回收（四路落空统一阶梯退避且不自动删枪）。 |
 | `Character Wish` | 待机人物愿望：空闲期低频蓄水生成具象小企划，线上由 `WishGate` 门控并零额外延迟直投 Writer，落地后汇入正文与后续伏笔闭环。 |
@@ -141,8 +141,8 @@ flowchart TD
 
 - **全量回归**：`cargo test --workspace` 与 `cargo clippy --workspace --all-targets`（默认成员仅为主包 `nekos`，完整回归必须带 `--workspace`）。
 - **关键契约守卫测试**：
-  - [tests/projection_matrix.rs](../../tests/projection_matrix.rs)：单点守卫 Writer / Review / Repetition / Options 等全部下游对世界与提案字段的“应见 / 禁见”边界。
-  - [tests/repo_hygiene.rs](../../tests/repo_hygiene.rs)：校验跟踪配置与场景文件加载、维护文档相对链接有效性（禁止链接 `worklog/`）、用户文档与发布 README 的发布包自包含白名单、证据库对齐及 JSON 候选目录（`drama-characterizations.json` / `relationship-groups.json`）的规范 ID 卫生。
+  - [tests/projection_matrix.rs](../../tests/projection_matrix.rs)：单点守卫 Writer（含初稿与否决后返修）/ Review（专项审校、终验、返修连续性）/ Repetition / ExpressionTasks / Options / Planning 识别与门控等全部下游对世界与提案字段的“应见 / 禁见”边界。
+  - [tests/repo_hygiene.rs](../../tests/repo_hygiene.rs)：校验跟踪配置与场景文件加载、维护文档相对链接有效性（禁止链接 `worklog/`）、用户文档与发布 README 的发布包自包含白名单、证据库对齐、JSON 候选目录规范 ID 卫生，以及源码静态守卫（禁止对外 `pub fn validate*/valid_*/is_valid*`、禁止 `#[cfg(test)] pub` 放宽可见性、底层三包业务中立性、运行时禁 `sha2` 与未审批新增生产 `Mutex`/`RwLock`、配置模块禁 `Default`/`#[serde(default)]`、以及 `JsonSchema` 类型禁 `///` 文档注释泄漏）。
   - [test-fakes/](../../test-fakes)：离线假 CLI 对端（`FakeCliFixture`），用于确定性测试并发、取消、隔离与协议错误。
 - **离线诊断工具**：
   - `cargo run -p nekos-tools --bin db_audit -- --db <path> --turn-inputs`：只读审计真实存档的缓存策略与压缩分布、缓存命中、估算漂移、输入膨胀、字段视野与 CLI 版本漂移。

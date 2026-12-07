@@ -131,14 +131,6 @@ pub async fn generate_options(
         Err(error) => return fail(error.into(), stages),
     };
 
-    let options = CallOptions {
-        thinking_enabled: client
-            .effective_options(CallOptions::default())
-            .thinking_enabled
-            .or(Some(config.thinking_enabled)),
-        ..Default::default()
-    };
-
     for attempt in 0..=config.protocol_repair_attempts {
         let stage_name = if attempt == 0 {
             "options_generation".to_owned()
@@ -156,7 +148,7 @@ pub async fn generate_options(
             instructions: instructions.clone(),
             input: CallInput::Text(input_text.clone()),
             schema: schema.clone(),
-            options: options.clone(),
+            options: CallOptions::default(),
         };
 
         let mut raw = match client.complete_native(request).await {
@@ -287,18 +279,11 @@ mod tests {
         }
     }
 
-    fn checked_config(
-        protocol_repair_attempts: usize,
-        thinking_enabled: bool,
-    ) -> CheckedOptionsConfig {
+    fn checked_config(protocol_repair_attempts: usize) -> CheckedOptionsConfig {
         OptionsConfig::new(config::OptionsConfigData {
             enabled: true,
             option_count: 3,
-            history: HistoryPolicy::Compact {
-                compaction_limit: 60000,
-                retain_turns: 2,
-            },
-            thinking_enabled,
+            history: HistoryPolicy::compact(60000, 2).unwrap(),
             protocol_repair_attempts,
             instructions: "扮演 {{PLAYER_CHARACTER}} 的参谋，生成 {{OPTION_COUNT}} 条选项。".into(),
         })
@@ -359,11 +344,10 @@ mod tests {
         let client = ConfiguredClient::new(
             mock,
             CallOptions {
-                thinking_enabled: Some(false),
-                ..Default::default()
+                reasoning_effort: Some("high".into()),
             },
         );
-        let config = checked_config(1, true);
+        let config = checked_config(1);
         let ctx = story_context();
         let turn = TurnContext::new(&ctx, "", "req-opt", "att-opt");
         let mut planning = PlanningState::default();
@@ -396,7 +380,7 @@ mod tests {
         assert_eq!(reqs.len(), 1);
         let req = &reqs[0];
         assert_eq!(req.instructions, "扮演 嘉祥 的参谋，生成 3 条选项。");
-        assert_eq!(req.options.thinking_enabled, Some(false));
+        assert_eq!(req.options.reasoning_effort.as_deref(), Some("high"));
         let lc = req.logical_context.as_ref().unwrap();
         assert_eq!(
             lc.kind,
@@ -407,10 +391,7 @@ mod tests {
         assert_eq!(lc.prefix_scope, PrefixScope::Private);
         assert_eq!(
             lc.compaction,
-            CompactionPolicy::Compact {
-                limit_tokens: 60000,
-                retain_turns: 2,
-            }
+            CompactionPolicy::compact(60000, 2).unwrap()
         );
         assert_eq!(lc.authority.as_ref().unwrap().lane, "options_generation");
         let input_json: Value = serde_json::from_str(&req.input.text()).unwrap();
@@ -442,7 +423,7 @@ mod tests {
             ]
         });
         let client = MockOptionsClient::new(vec![bad_npc.clone(), valid_response_json()]);
-        let config = checked_config(1, true);
+        let config = checked_config(1);
         let ctx = story_context();
         let turn = TurnContext::new(&ctx, "", "req-opt", "att-opt");
 
@@ -456,7 +437,7 @@ mod tests {
 
         let reqs = client.requests();
         assert_eq!(reqs.len(), 2);
-        assert_eq!(reqs[1].options.thinking_enabled, Some(true));
+        assert_eq!(reqs[1].options, CallOptions::default());
         let repair_json: Value = serde_json::from_str(&reqs[1].input.text()).unwrap();
         assert!(repair_json.get("player_hint").is_none());
         assert!(repair_json.get("world").is_none());
@@ -491,7 +472,7 @@ mod tests {
             ]
         });
         let client = MockOptionsClient::new(vec![bad_schema, bad_count]);
-        let config = checked_config(1, true);
+        let config = checked_config(1);
         let ctx = story_context();
         let turn = TurnContext::new(&ctx, "", "req-opt", "att-opt");
 

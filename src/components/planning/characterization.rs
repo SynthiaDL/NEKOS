@@ -59,15 +59,17 @@ impl Config {
     pub fn is_disabled(&self) -> bool {
         !self.enabled
     }
-    pub(crate) fn validate(&self, facets: &[Facet], characters: &[String]) -> Result<()> {
-        if !self.characterization_preference_probability.is_finite()
-            || !(0.0..=1.0).contains(&self.characterization_preference_probability)
-        {
+    pub(crate) fn validate_preference_probability(probability: f64) -> Result<()> {
+        if !probability.is_finite() || !(0.0..=1.0).contains(&probability) {
             return Err(Error::InvalidConfiguration(
                 "characterization_preference_probability must be finite and within [0.0, 1.0]"
                     .into(),
             ));
         }
+        Ok(())
+    }
+    pub(crate) fn validate(&self, facets: &[Facet], characters: &[String]) -> Result<()> {
+        Self::validate_preference_probability(self.characterization_preference_probability)?;
         if !self.enabled {
             return Ok(());
         }
@@ -105,13 +107,6 @@ impl Config {
                     )
             })
             .collect()
-    }
-    pub fn validate_verdicts(&self, offered: &[&Candidate], verdicts: &[String]) -> Result<()> {
-        validate_verdict_ids(
-            offered.iter().map(|c| c.id.as_str()),
-            verdicts,
-            "applicable characterization IDs must be unique members of the offered pool",
-        )
     }
     pub fn assign(
         &self,

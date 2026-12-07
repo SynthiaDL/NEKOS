@@ -9,18 +9,33 @@ pub mod config;
 pub mod inputs;
 pub(crate) mod native_history;
 pub mod requests;
-pub mod types;
 use crate::Result;
 use crate::components::context::{
-    HistoryEntry, PrefixScope, TurnContext, context_cache_prefix, full_logical_authority,
+    HistoryEntry, PrefixScope, StoryContext, TurnContext, context_cache_prefix,
+    full_logical_authority,
 };
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::client::WriterOutput;
 use crate::components::writing::config::CheckedWritingConfig;
 use nekos_inference::{
-    ContextKind, LogicalContext,
-    types::{ModelContent, StructuredClient},
+    ContextKind, HistoryLaneOutcome, LogicalContext,
+    types::{ModelContent, ModelOutput, StructuredClient},
 };
+
+pub(crate) const WRITER_LANE: &str = "writer";
+
+/// Build Writing's history-lane completion outcome for a committed turn.
+pub(crate) fn history_lane_outcome(
+    committed_messages: Option<&[ModelContent]>,
+) -> HistoryLaneOutcome<'_> {
+    match committed_messages {
+        Some(committed_messages) => HistoryLaneOutcome::Reconcile {
+            lane: WRITER_LANE,
+            committed_messages,
+        },
+        None => HistoryLaneOutcome::Invalidate { lane: WRITER_LANE },
+    }
+}
 
 /// Inputs owned by Writing, independent of review state and scheduling.
 #[derive(Clone, Copy)]
@@ -40,11 +55,26 @@ pub(crate) struct Writing<'a, W> {
     pub(crate) history: &'a [ModelContent],
 }
 pub(crate) struct WritingSession {
-    pub(crate) history: Vec<ModelContent>,
-    pub(crate) history_model: String,
-    pub(crate) history_backend: &'static str,
-    pub(crate) draft_input: String,
-    pub(crate) last_world_input: String,
+    history: Vec<ModelContent>,
+    committed_len: usize,
+    history_model: String,
+    history_backend: &'static str,
+    draft_input: String,
+    last_world_input: String,
+}
+impl WritingSession {
+    /// Pre-turn committed prefix (fixed context cache prefix + committed history prior to
+    /// the current turn's draft) used to reconcile the physical writer lane on an unrevised commit.
+    pub(crate) fn unrevised_committed_prefix(&self, context: &StoryContext) -> Vec<ModelContent> {
+        let mut prefix = Vec::with_capacity(self.committed_len + 1);
+        prefix.push(ModelContent::user_text(context_cache_prefix(context)));
+        prefix.extend_from_slice(&self.history[..self.committed_len]);
+        prefix
+    }
+
+    pub(crate) fn into_history_model(self) -> String {
+        self.history_model
+    }
 }
 pub(crate) struct Written {
     pub(crate) output: WriterOutput<CheckedTurnDraft>,
@@ -54,6 +84,7 @@ impl<W: StructuredClient> Writing<'_, W> {
     pub(crate) fn prepare(&self, input: &WritingInput<'_>) -> Result<WritingSession> {
         let scope = &input.turn;
         let history = self.history.to_vec();
+        let committed_len = history.len();
         let text = self::requests::writer_draft_input(
             scope.context,
             scope.input,
@@ -65,27 +96,33 @@ impl<W: StructuredClient> Writing<'_, W> {
             history_model: self.client.model_name().to_owned(),
             history_backend: self.client.backend_name(),
             history,
+            committed_len,
             draft_input: text,
             last_world_input: input.world_input.to_owned(),
         })
     }
-    pub(crate) async fn draft(
+    pub(crate) async fn draft<F, Fut>(
         &self,
         scope: &TurnContext<'_>,
-        session: &WritingSession,
-    ) -> Result<WriterOutput<TurnDraft>> {
-        client::write_context(
+        session: &mut WritingSession,
+        record_stage: F,
+    ) -> Result<Written>
+    where
+        F: FnOnce(ModelOutput<serde_json::Value>) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        let output = client::write_checked(
             self.client,
             &crate::components::prompt::render_player_character(
                 &self.config.instructions,
                 &scope.context.session.player_character,
             ),
             &writer_logical_context(scope, self.config, &session.history, &session.draft_input),
-            crate::components::writing::client::WriterOptions {
-                thinking_enabled: self.config.thinking_enabled,
-            },
+            &scope.context.session.player_character,
+            record_stage,
         )
-        .await
+        .await?;
+        accept_written(&mut session.history, &mut session.draft_input, output)
     }
     /// Build a `(StructuredRequest, LogicalContext)` pair for background `writer_draft` prewarm,
     /// sharing the exact committed history, instructions, schema and options used by `draft()`.
@@ -98,57 +135,20 @@ impl<W: StructuredClient> Writing<'_, W> {
             &self.config.instructions,
             &scope.context.session.player_character,
         );
-        let request = client::writer_request(
-            self.client,
-            &instructions,
-            &context,
-            crate::components::writing::client::WriterOptions {
-                thinking_enabled: self.config.thinking_enabled,
-            },
-        )?;
+        let request = client::writer_request(&instructions, &context)?;
         Ok((request, context))
     }
-    pub(crate) fn accept_draft(
-        &self,
-        scope: &TurnContext<'_>,
-        session: &mut WritingSession,
-        output: WriterOutput<TurnDraft>,
-    ) -> Result<Written> {
-        self.accept(
-            scope,
-            &mut session.history,
-            &mut session.draft_input,
-            output,
-        )
-    }
-    fn accept(
-        &self,
-        scope: &TurnContext<'_>,
-        history: &mut Vec<ModelContent>,
-        input: &mut String,
-        output: WriterOutput<TurnDraft>,
-    ) -> Result<Written> {
-        let output = WriterOutput {
-            value: output
-                .value
-                .check(&scope.context.session.player_character)?,
-            usage: output.usage,
-            metrics: output.metrics,
-            input: output.input,
-            context: output.context,
-        };
-        let (output, response) =
-            extract_native_response(output, self.config.retain_attempt_thought_signatures)?;
-        history.push(ModelContent::user_text(std::mem::take(input)));
-        history.push(response.clone());
-        Ok(Written { output, response })
-    }
-    pub(crate) async fn revise(
+    pub(crate) async fn revise<F, Fut>(
         &self,
         writing_input: &WritingInput<'_>,
         revision: &RevisionInput<'_>,
         session: &mut WritingSession,
-    ) -> Result<Written> {
+        record_stage: F,
+    ) -> Result<Written>
+    where
+        F: FnOnce(ModelOutput<serde_json::Value>) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
         let scope = &writing_input.turn;
         let same_session = session.history_model == self.client.model_name()
             && session.history_backend == self.client.backend_name();
@@ -156,11 +156,6 @@ impl<W: StructuredClient> Writing<'_, W> {
             transfer_history(&mut session.history)?;
             session.history_model = self.client.model_name().into();
             session.history_backend = self.client.backend_name();
-        }
-        if !self.config.retain_attempt_thought_signatures {
-            for message in &mut session.history {
-                message.clear_thought_signatures();
-            }
         }
         let mut input = if same_session {
             let updated_world = (writing_input.world_input != session.last_world_input)
@@ -186,20 +181,30 @@ impl<W: StructuredClient> Writing<'_, W> {
             )?
         };
         let history = &mut session.history;
-        let output = client::write_context(
+        let output = client::write_checked(
             self.client,
             &crate::components::prompt::render_player_character(
                 &self.config.instructions,
                 &scope.context.session.player_character,
             ),
             &writer_logical_context(scope, self.config, history, &input),
-            crate::components::writing::client::WriterOptions {
-                thinking_enabled: self.config.thinking_enabled,
-            },
+            &scope.context.session.player_character,
+            record_stage,
         )
         .await?;
-        self.accept(scope, history, &mut input, output)
+        accept_written(history, &mut input, output)
     }
+}
+
+fn accept_written(
+    history: &mut Vec<ModelContent>,
+    input: &mut String,
+    output: WriterOutput<CheckedTurnDraft>,
+) -> Result<Written> {
+    let (output, response) = extract_native_response(output)?;
+    history.push(ModelContent::user_text(std::mem::take(input)));
+    history.push(response.clone());
+    Ok(Written { output, response })
 }
 
 // Model-native metadata and hidden thought text cannot cross a Writer model boundary.
@@ -220,16 +225,10 @@ fn transfer_history(history: &mut [ModelContent]) -> Result<()> {
 
 fn extract_native_response<T: serde::Serialize>(
     mut output: WriterOutput<T>,
-    preserve_revision_thought_signature: bool,
 ) -> Result<(WriterOutput<T>, ModelContent)> {
     let response = match output.context.take() {
         Some(response) => response,
         None => ModelContent::model_text(serde_json::to_string(&output.value)?),
-    };
-    let response = if preserve_revision_thought_signature {
-        response
-    } else {
-        response.without_thought_signatures()
     };
     Ok((output, response))
 }
@@ -265,7 +264,7 @@ fn writer_logical_context(
             scope.context,
             scope.attempt_id,
             scope.request_id,
-            "writer",
+            WRITER_LANE,
         )),
         kind: ContextKind::History,
         prefix_scope: PrefixScope::Private,
@@ -302,7 +301,7 @@ mod tests {
         assert!(transfer_history(&mut opaque).is_err());
     }
     #[test]
-    fn same_attempt_native_parts_follow_explicit_signature_policy() {
+    fn same_attempt_native_parts_are_preserved_and_missing_context_falls_back_to_json() {
         let mut native = ModelContent::model_text("visible");
         native.parts.insert(
             0,
@@ -315,15 +314,14 @@ mod tests {
             input: None,
             context: Some(native.clone()),
         };
-        let (consumed, preserved) = extract_native_response(output, true).unwrap();
+        let (consumed, preserved) = extract_native_response(output).unwrap();
         assert_eq!(preserved, native);
         assert!(consumed.context.is_none());
-        let replay = WriterOutput {
-            context: Some(native.clone()),
-            ..consumed
-        };
-        let (_, stripped) = extract_native_response(replay, false).unwrap();
-        assert_eq!(stripped, native.without_thought_signatures());
+        let (_, fallback) = extract_native_response(consumed).unwrap();
+        assert_eq!(
+            fallback,
+            ModelContent::model_text(r#"{"narrative":"visible"}"#)
+        );
     }
 
     #[test]
@@ -376,12 +374,7 @@ mod tests {
         let scope = TurnContext::new(&ctx, "嘉祥：检查烤箱。", "req-3", "att-3");
         let cfg = WritingConfig::new(WritingConfigData {
             instructions: "writer prompt".into(),
-            history: HistoryPolicy::Compact {
-                compaction_limit: 50000,
-                retain_turns: 4,
-            },
-            thinking_enabled: true,
-            retain_attempt_thought_signatures: true,
+            history: HistoryPolicy::compact(50000, 4).unwrap(),
             turn_reminder: None,
             world_boundary: "boundary".into(),
             stage_prompts: WritingStagePrompts::Draft {
@@ -409,10 +402,7 @@ mod tests {
         assert_eq!(logical.prefix_scope, PrefixScope::Private);
         assert_eq!(
             logical.compaction,
-            CompactionPolicy::Compact {
-                limit_tokens: 50000,
-                retain_turns: 4,
-            }
+            CompactionPolicy::compact(50000, 4).unwrap()
         );
         assert!(logical.required_from_entry_id.is_none());
         let auth = logical.authority.as_ref().unwrap();
@@ -429,5 +419,228 @@ mod tests {
         assert_eq!(logical.history[3].id, "revision:att-3:1");
         assert_eq!(logical.history[3].messages, vec![history[6].clone(), history[7].clone()]);
         assert_eq!(logical.input.text(), "rev2-in");
+    }
+
+    #[test]
+    fn history_lane_outcome_uses_writer_lane_for_reconcile_and_invalidate() {
+        let messages = vec![ModelContent::user_text("u")];
+        assert!(matches!(
+            history_lane_outcome(Some(&messages)),
+            HistoryLaneOutcome::Reconcile {
+                lane: WRITER_LANE,
+                committed_messages,
+            } if committed_messages == messages.as_slice()
+        ));
+        assert!(matches!(
+            history_lane_outcome(None),
+            HistoryLaneOutcome::Invalidate { lane: WRITER_LANE }
+        ));
+    }
+
+    #[tokio::test]
+    async fn draft_exposes_unrevised_prefix_and_preserves_telemetry_on_validation_failure() {
+        use crate::components::context::{HistoryPolicy, StoryContext};
+        use crate::components::writing::config::{
+            WritingConfig, WritingConfigData, WritingStagePrompts,
+        };
+        use nekos_contracts::persistence::Session;
+        use nekos_inference::types::{CacheFuture, NativeOutput, StructuredRequest};
+
+        struct StubWriter {
+            narrative: &'static str,
+        }
+        impl StructuredClient for StubWriter {
+            fn model_name(&self) -> &'static str {
+                "stub-writer-model"
+            }
+            fn backend_name(&self) -> &'static str {
+                "stub-backend"
+            }
+            fn complete(
+                &self,
+                _: StructuredRequest,
+            ) -> CacheFuture<'_, ModelOutput<serde_json::Value>> {
+                Box::pin(async { unreachable!("Writing uses native completions") })
+            }
+            fn complete_native(
+                &self,
+                _: StructuredRequest,
+            ) -> CacheFuture<'_, NativeOutput<serde_json::Value>> {
+                let narrative = self.narrative;
+                Box::pin(async move {
+                    Ok(ModelOutput {
+                        value: serde_json::json!({ "narrative": narrative }),
+                        usage: Usage {
+                            input_tokens: 17,
+                            ..Usage::ZERO
+                        },
+                        metrics: ModelMetrics::default(),
+                        input: Some("rendered draft".into()),
+                        context: Some(ModelContent::model_text(narrative)),
+                    })
+                })
+            }
+        }
+
+        let ctx = StoryContext {
+            session: Session {
+                id: "sess-1".into(),
+                player_character: "嘉祥".into(),
+                scene_id: None,
+                fork_origin: None,
+                last_turn_id: None,
+                context_revision: 0,
+            },
+            current_time: "2026-09-03T12:10:00+09:00".into(),
+            scene_context: "店内很安静。".into(),
+            transcript: Vec::new(),
+        };
+        let scope = TurnContext::new(&ctx, "嘉祥：早安。", "req-1", "att-1");
+        let cfg = WritingConfig::new(WritingConfigData {
+            instructions: "writer prompt".into(),
+            history: HistoryPolicy::compact(50000, 4).unwrap(),
+            turn_reminder: None,
+            world_boundary: "boundary".into(),
+            stage_prompts: WritingStagePrompts::Draft {
+                task: "draft task".into(),
+            },
+        })
+        .check()
+        .unwrap();
+        let committed_history = vec![
+            ModelContent::user_text("u1"),
+            ModelContent::model_text("a1"),
+        ];
+
+        let ok_client = StubWriter {
+            narrative: "香草：主人早安。",
+        };
+        let writing = Writing {
+            client: &ok_client,
+            config: &cfg,
+            history: &committed_history,
+        };
+        let mut session = writing
+            .prepare(&WritingInput {
+                turn: scope,
+                world_input: "",
+                timing: None,
+            })
+            .unwrap();
+        let mut recorded_ok = None;
+        let written = writing
+            .draft(&scope, &mut session, |raw| async {
+                recorded_ok = Some(raw);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(written.output.value.narrative, "香草：主人早安。");
+        assert_eq!(recorded_ok.unwrap().usage.input_tokens, 17);
+        assert_eq!(session.history.len(), 4);
+        assert_eq!(
+            session.unrevised_committed_prefix(&ctx),
+            vec![
+                ModelContent::user_text(context_cache_prefix(&ctx)),
+                committed_history[0].clone(),
+                committed_history[1].clone(),
+            ]
+        );
+        assert_eq!(session.into_history_model(), "stub-writer-model");
+
+        let bad_client = StubWriter {
+            narrative: "嘉祥：越界了。",
+        };
+        let bad_writing = Writing {
+            client: &bad_client,
+            config: &cfg,
+            history: &committed_history,
+        };
+        let mut bad_session = bad_writing
+            .prepare(&WritingInput {
+                turn: scope,
+                world_input: "",
+                timing: None,
+            })
+            .unwrap();
+        let mut recorded_bad = None;
+        let err = bad_writing
+            .draft(&scope, &mut bad_session, |raw| async {
+                recorded_bad = Some(raw);
+                Ok(())
+            })
+            .await
+            .err()
+            .expect("invalid draft must fail validation");
+        assert!(err.to_string().contains("嘉祥："));
+        assert_eq!(
+            recorded_bad
+                .expect("raw stage must be recorded before validation failure")
+                .value["narrative"],
+            "嘉祥：越界了。"
+        );
+        assert_eq!(bad_session.history, committed_history);
+
+        let rev_cfg = WritingConfig::new(WritingConfigData {
+            instructions: "revision prompt".into(),
+            history: HistoryPolicy::compact(50000, 4).unwrap(),
+            turn_reminder: None,
+            world_boundary: "boundary".into(),
+            stage_prompts: WritingStagePrompts::Revision(
+                crate::components::writing::config::RevisionPrompts {
+                    section_intro: "section intro".into(),
+                    continuation_intro: "continuation intro".into(),
+                    rules: "rules".into(),
+                },
+            ),
+        })
+        .check()
+        .unwrap();
+        let rev_writing = Writing {
+            client: &bad_client,
+            config: &rev_cfg,
+            history: &committed_history,
+        };
+        let mut rev_session = writing
+            .prepare(&WritingInput {
+                turn: scope,
+                world_input: "",
+                timing: None,
+            })
+            .unwrap();
+        let draft_written = writing
+            .draft(&scope, &mut rev_session, |_| async { Ok(()) })
+            .await
+            .unwrap();
+        let history_before_rev = rev_session.history.clone();
+        let mut recorded_rev_bad = None;
+        let rev_err = rev_writing
+            .revise(
+                &WritingInput {
+                    turn: scope,
+                    world_input: "",
+                    timing: None,
+                },
+                &RevisionInput {
+                    candidate: &draft_written.output.value,
+                    repair: "fix tone",
+                },
+                &mut rev_session,
+                |raw| async {
+                    recorded_rev_bad = Some(raw);
+                    Ok(())
+                },
+            )
+            .await
+            .err()
+            .expect("invalid revision must fail validation");
+        assert!(rev_err.to_string().contains("嘉祥："));
+        assert_eq!(
+            recorded_rev_bad
+                .expect("raw revision stage must be recorded before validation failure")
+                .value["narrative"],
+            "嘉祥：越界了。"
+        );
+        assert_eq!(rev_session.history, history_before_rev);
     }
 }

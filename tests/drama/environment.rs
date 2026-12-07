@@ -1,4 +1,3 @@
-use nekos::components::planning::designer::dedup_environment_candidates;
 use nekos::components::planning::drama::events::{
     CreativeState, EnvironmentCandidates, EnvironmentGateVerdict, EnvironmentTier,
     EnvironmentTriggerKind, FactReview, PendingEnvironmentReview,
@@ -40,11 +39,7 @@ fn environment_candidates_validation_and_dedup_preserve_order() {
         "candidates": []
     }))
     .unwrap();
-    assert!(
-        dedup_environment_candidates(&valid_empty, 4)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(valid_empty.check(4).unwrap().is_empty());
 
     let two: EnvironmentCandidates = serde_json::from_value(json!({
         "candidates": [
@@ -54,10 +49,11 @@ fn environment_candidates_validation_and_dedup_preserve_order() {
         ]
     }))
     .unwrap();
-    let deduped = dedup_environment_candidates(&two, 3).unwrap();
+    let deduped = two.check(3).unwrap();
+    assert_eq!(deduped.raw_count(), 3);
     assert_eq!(deduped.len(), 2);
-    assert_eq!(deduped[0].condition, "街口雾气未散。");
-    assert_eq!(deduped[1].condition, "对面面包房今天休业。");
+    assert_eq!(deduped.candidates()[0].condition, "街口雾气未散。");
+    assert_eq!(deduped.candidates()[1].condition, "对面面包房今天休业。");
 
     // Exceeding candidate_count, blank condition, or 0/3 sensory_details are rejected.
     let too_many: EnvironmentCandidates = serde_json::from_value(json!({
@@ -67,25 +63,25 @@ fn environment_candidates_validation_and_dedup_preserve_order() {
         ]
     }))
     .unwrap();
-    assert!(dedup_environment_candidates(&too_many, 1).is_err());
+    assert!(too_many.check(1).is_err());
 
     let blank_cond: EnvironmentCandidates = serde_json::from_value(json!({
         "candidates": [{"condition": "   ", "sensory_details": ["a"]}]
     }))
     .unwrap();
-    assert!(dedup_environment_candidates(&blank_cond, 4).is_err());
+    assert!(blank_cond.check(4).is_err());
 
     let zero_sensory: EnvironmentCandidates = serde_json::from_value(json!({
         "candidates": [{"condition": "一", "sensory_details": []}]
     }))
     .unwrap();
-    assert!(dedup_environment_candidates(&zero_sensory, 4).is_err());
+    assert!(zero_sensory.check(4).is_err());
 
     let three_sensory: EnvironmentCandidates = serde_json::from_value(json!({
         "candidates": [{"condition": "一", "sensory_details": ["a", "b", "c"]}]
     }))
     .unwrap();
-    assert!(dedup_environment_candidates(&three_sensory, 4).is_err());
+    assert!(three_sensory.check(4).is_err());
 }
 
 #[test]

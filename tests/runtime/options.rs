@@ -289,7 +289,10 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         .unwrap();
 
     // Seed PlanningState with foreground and hidden spoiler/event fields.
-    let mut state = planning_state(&storage, &session.boundary()).await.unwrap();
+    let mut state = planning_state(&storage, &session.boundary())
+        .await
+        .unwrap()
+        .into_state();
     state.background.foreground = vec!["香草".into()];
     state.background.actors.insert(
         "红豆".into(),
@@ -358,7 +361,12 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
 
     // Save updated planning state into initial_documents via commit? No, update a turn or initial?
     // Let's commit 1 turn or test via a 1-turn commit, or save via storage.commit_batch!
-    let doc = planning_document(&state).unwrap();
+    let doc = planning_document(
+        &nekos::components::planning::state::StoredPlanningState::new(state)
+            .check()
+            .unwrap(),
+    )
+    .unwrap();
     storage
         .commit_batch(nekos_contracts::persistence::CommitBatch {
             expected: session.boundary(),

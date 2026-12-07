@@ -1,5 +1,6 @@
 use super::{
-    ClientConfig, Error, LlmBackendsConfig, LoggingConfig, PreparedBinding, PreparedClient, Result,
+    CheckedLlmBackendsConfig, ClientConfig, Error, LoggingConfig, PreparedBinding, PreparedClient,
+    Result,
 };
 use crate::components::{planning::PlanningTask, review::AuditId};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -51,7 +52,7 @@ pub struct StartupConfig<State = StartupChecked> {
     options: crate::components::options::CheckedOptionsConfig,
     player_character: String,
     logging: LoggingConfig,
-    llm_backends: LlmBackendsConfig,
+    llm_backends: CheckedLlmBackendsConfig,
     draft: ClientConfig,
     revision: ClientConfig,
     audits: BTreeMap<AuditId, ClientConfig>,
@@ -163,7 +164,7 @@ impl StartupConfig<Unchecked> {
         options: crate::components::options::CheckedOptionsConfig,
         player_character: String,
         logging: LoggingConfig,
-        llm_backends: LlmBackendsConfig,
+        llm_backends: CheckedLlmBackendsConfig,
         draft: ClientConfig,
         revision: ClientConfig,
         audits: BTreeMap<AuditId, ClientConfig>,
@@ -304,7 +305,7 @@ impl StartupConfig<Unchecked> {
 }
 
 fn check_client_history(
-    backends: &LlmBackendsConfig,
+    backends: &CheckedLlmBackendsConfig,
     field: String,
     client: &ClientConfig,
     history: impl Into<Option<crate::components::context::HistoryPolicy>>,

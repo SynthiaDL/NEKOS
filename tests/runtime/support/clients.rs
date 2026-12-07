@@ -2,8 +2,9 @@ use crate::common::StartupFixture;
 use nekos::Result;
 use nekos::components::review::config::AuditConfig;
 use nekos::components::review::config::ReviewConfig;
-use nekos::components::review::types::AuditResult;
-use nekos::components::review::types::VerificationResult;
+use nekos::components::review::types::{
+    AuditResult, AuditResultData, VerificationResult,
+};
 use nekos::components::scenes::SceneFile;
 use nekos::components::writing::TurnDraft;
 use nekos::components::writing::config::WritingConfig;
@@ -145,12 +146,12 @@ impl FakeReviewClient {
             audits: Arc::new(Mutex::new(
                 (0..turns * 6)
                     .map(|_| {
-                        Ok(AuditResult {
+                        Ok(AuditResult::new(AuditResultData {
                             proposal_rejections: Vec::new(),
                             requires_revision: false,
                             review: "通过。".into(),
                             elapsed_minutes: Some(1),
-                        })
+                        }))
                     })
                     .collect(),
             )),
@@ -246,9 +247,7 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
         planner: None,
         writer: WritingConfig::new(nekos::components::writing::config::WritingConfigData {
             instructions: "writer style".into(),
-            history: nekos::components::context::HistoryPolicy::Full,
-            thinking_enabled: true,
-            retain_attempt_thought_signatures: true,
+            history: nekos::components::context::HistoryPolicy::full(),
             turn_reminder: None,
             world_boundary: baseline.writer.world_boundary.clone(),
             stage_prompts: baseline.writer.stage_prompts.clone(),
@@ -256,9 +255,7 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
         revision_writer: WritingConfig::new(
             nekos::components::writing::config::WritingConfigData {
                 instructions: "writer style".into(),
-                history: nekos::components::context::HistoryPolicy::Full,
-                thinking_enabled: true,
-                retain_attempt_thought_signatures: true,
+                history: nekos::components::context::HistoryPolicy::full(),
                 turn_reminder: None,
                 world_boundary: baseline.revision_writer.world_boundary.clone(),
                 stage_prompts: baseline.revision_writer.stage_prompts.clone(),
@@ -269,10 +266,7 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
             repetition: nekos::components::review::repetition::RepetitionConfig {
                 enabled: false,
                 actors: vec!["巧克力".into(), "香草".into()],
-                history: nekos::components::context::HistoryPolicy::Compact {
-                    compaction_limit: 50_000,
-                    retain_turns: 16,
-                },
+                history: nekos::components::context::HistoryPolicy::compact(50_000, 16).unwrap(),
                 instructions: "repetition instructions".into(),
                 finding_intro: baseline.review.repetition.finding_intro.clone(),
                 revision_guidance: "## 重复修正的局部授权\n局部重复修正说明。".into(),
@@ -292,12 +286,9 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
                         nekos::components::review::client::AuditTask::General
                     },
                     history: if index == 0 {
-                        nekos::components::context::HistoryPolicy::Full
+                        nekos::components::context::HistoryPolicy::full()
                     } else {
-                        nekos::components::context::HistoryPolicy::Compact {
-                            compaction_limit: 50_000,
-                            retain_turns: 5,
-                        }
+                        nekos::components::context::HistoryPolicy::compact(50_000, 5).unwrap()
                     },
                     world: nekos::components::review::config::AuditWorldMode::Review,
                     prefix_scope: nekos::components::context::PrefixScope::Private,
@@ -306,13 +297,13 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(
             verification: nekos::components::review::config::VerificationConfig {
                 instructions: "critic".into(),
                 task_instructions: String::new(),
-                history: nekos::components::context::HistoryPolicy::Full,
+                history: nekos::components::context::HistoryPolicy::full(),
                 prefix_scope: nekos::components::context::PrefixScope::Private,
             },
             revision_continuity: nekos::components::review::config::SingleReviewConfig {
                 instructions: "critic".into(),
                 task_instructions: String::new(),
-                history: nekos::components::context::HistoryPolicy::Full,
+                history: nekos::components::context::HistoryPolicy::full(),
                 prefix_scope: nekos::components::context::PrefixScope::Private,
             },
         }),

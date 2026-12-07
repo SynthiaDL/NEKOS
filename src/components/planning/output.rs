@@ -321,7 +321,7 @@ impl<'a> RelationshipView<'a> {
 }
 
 /// Read-only observable world projection for `Options` generation.
-/// Strictly excludes off-screen private locations, event ledger summaries, uncommitted directions,
+/// Strictly excludes off-screen private locations, uncommitted directions,
 /// openings, running gags, hooks, payoffs, proposal rejections, and internal pressures/counters.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct OptionsWorldView<'a> {

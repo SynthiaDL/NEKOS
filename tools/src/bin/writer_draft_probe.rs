@@ -98,7 +98,6 @@ async fn main() -> nekos::Result<()> {
     } else {
         writer_prompt.turn_reminder.clone()
     };
-    let thinking = writer_prompt.thinking_enabled;
     let mut fixture_settings = Vec::new();
     let mut pending_inputs = Vec::new();
     for name in &fixtures {
@@ -193,11 +192,7 @@ async fn main() -> nekos::Result<()> {
                             "revision artifact must contain the original model context".into(),
                         )
                     })?)?;
-                history.push(if writer_prompt.retain_attempt_thought_signatures {
-                    response
-                } else {
-                    response.without_thought_signatures()
-                });
+                history.push(response);
                 let revision = writer_revision_turn_input(
                     &context,
                     &fixture.current_input,
@@ -276,8 +271,7 @@ async fn main() -> nekos::Result<()> {
                     dir.join(format!("request-{variant}-{name}-{run}.json")),
                     serde_json::to_string_pretty(
                         &serde_json::json!({"instructions":instructions,"fixed":logical.fixed,
-                        "history":logical.history,"input":logical.input.text(),"authority":logical.authority,
-                        "thinking_enabled":thinking}),
+                        "history":logical.history,"input":logical.input.text(),"authority":logical.authority}),
                     )?,
                 )?;
                 continue;
@@ -302,9 +296,7 @@ async fn main() -> nekos::Result<()> {
         pending.push(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),
-                    nekos::components::writing::client::write_context(&writer, instructions,
-&logical,
-nekos::components::writing::client::WriterOptions { thinking_enabled: thinking }),
+                    nekos::components::writing::client::write_context(&writer, instructions, &logical),
                 )
                 .await;
                 let record = match result {

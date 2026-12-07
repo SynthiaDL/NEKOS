@@ -12,7 +12,6 @@ pub(crate) mod requirements;
 pub mod client;
 pub mod inputs;
 pub mod types;
-pub(crate) mod wire;
 
 pub mod requests;
 

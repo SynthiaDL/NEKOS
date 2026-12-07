@@ -1,4 +1,5 @@
 //! One post-draft repetition assessment. Evidence and edit authority stay typed until rendering.
+use super::config::CheckedRepetitionConfig;
 use crate::{
     Result,
     components::{
@@ -65,11 +66,6 @@ impl RepetitionConfig {
                     .into(),
             ));
         }
-        if !self.history.is_valid() {
-            return Err(crate::config::Error::InvalidConfiguration(
-                "repetition requires a valid history policy".into(),
-            ));
-        }
         self.history
             .check_against_logical_window(self.replay_window, "repetition.replay_window")
             .map_err(crate::config::Error::InvalidConfiguration)?;
@@ -102,7 +98,7 @@ pub struct RepetitionRequest {
 }
 
 fn render_instructions(
-    config: &RepetitionConfig,
+    config: CheckedRepetitionConfig<'_>,
     player_character: &str,
 ) -> Result<(Vec<String>, String)> {
     let player = player_character.trim();
@@ -128,7 +124,7 @@ fn render_instructions(
 /// Build the idle prewarm target for `repetition`'s private strict prefix base, sharing the exact
 /// instructions, schema, compaction policy, and `required_from_entry_id` used by `prepare()`.
 pub(crate) fn prewarm_target(
-    config: &RepetitionConfig,
+    config: CheckedRepetitionConfig<'_>,
     context: &StoryContext,
     request_id: &str,
 ) -> Result<Option<(StructuredRequest, LogicalContext)>> {
@@ -152,14 +148,14 @@ pub(crate) fn prewarm_target(
         name: "repetition".into(),
         instructions,
         input: CallInput::Text(String::new()),
-        schema: serde_json::to_value(schema_for!(RepetitionResult))?,
+        schema: repetition_schema()?,
         options: CallOptions::default(),
     };
     Ok(Some((request, logical)))
 }
 
 pub fn prepare(
-    config: &RepetitionConfig,
+    config: CheckedRepetitionConfig<'_>,
     input: &RepetitionInput<'_>,
 ) -> Result<RepetitionRequest> {
     #[derive(Serialize)]
@@ -238,58 +234,78 @@ pub fn prepare(
     })
 }
 
+// Raw repetition wire DTOs stay private to this boundary module and omit `///`
+// doc comments so internal notes never leak into the model-facing JSON Schema.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum Dimension {
+enum Dimension {
     Recent,
     Replay,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum EditableScope {
+enum EditableScope {
     RewriteRealization,
     ReviseUncommittedOpening,
     ContinueCommittedEventOnly,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Feedback {
+struct Feedback {
     #[schemars(length(min = 1))]
-    pub fragment: String,
+    fragment: String,
     #[schemars(length(min = 1))]
-    pub instruction: String,
+    instruction: String,
     #[schemars(length(min = 1))]
-    pub actors: Vec<String>,
+    actors: Vec<String>,
     #[schemars(length(min = 1))]
-    pub evidence: Vec<Evidence>,
-    pub planner_refs: Vec<String>,
+    evidence: Vec<Evidence>,
+    planner_refs: Vec<String>,
     #[schemars(length(min = 1))]
-    pub preserve: Vec<String>,
-    pub editable_scope: EditableScope,
+    preserve: Vec<String>,
+    editable_scope: EditableScope,
 }
 // Each evidence group belongs to its own configured window, even in merged feedback.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Evidence {
-    pub dimension: Dimension,
+struct Evidence {
+    dimension: Dimension,
     #[schemars(length(min = 1))]
-    pub turns: Vec<u64>,
+    turns: Vec<u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RepetitionResult {
-    pub feedback: Vec<Feedback>,
+struct RepetitionResult {
+    feedback: Vec<Feedback>,
 }
+
+/// Build the repetition wire JSON schema without exporting raw wire DTOs.
+pub fn repetition_schema() -> Result<serde_json::Value> {
+    Ok(serde_json::to_value(schema_for!(RepetitionResult))?)
+}
+
 /// Only request-bound, validated feedback may authorize a revision.
+///
+/// ```compile_fail
+/// use nekos::components::review::repetition::RepetitionAssessment;
+/// fn deserialize_checked(raw: &str) -> RepetitionAssessment {
+///     serde_json::from_str(raw).unwrap()
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use nekos::components::review::repetition::RepetitionResult;
+/// let _: RepetitionResult = unimplemented!();
+/// ```
 #[derive(Debug, Clone, Serialize)]
 pub struct RepetitionAssessment {
     result: RepetitionResult,
 }
 impl RepetitionAssessment {
-    pub fn result(&self) -> &RepetitionResult {
-        &self.result
+    pub fn feedback_count(&self) -> usize {
+        self.result.feedback.len()
     }
     pub fn requires_revision(&self) -> bool {
         !self.result.feedback.is_empty()
@@ -323,7 +339,7 @@ pub async fn assess(
         name: "repetition".into(),
         instructions: request.instructions.clone(),
         input: request.context.input.clone(),
-        schema: serde_json::to_value(schema_for!(RepetitionResult))?,
+        schema: repetition_schema()?,
         options: CallOptions::default(),
     };
     execute_typed::<RepetitionResult>(client, task)
@@ -335,7 +351,13 @@ fn invalid(message: impl Into<String>) -> anyhow::Error {
     ComponentError::InvalidModelOutput(format!("repetition: {}", message.into())).into()
 }
 impl RepetitionRequest {
-    pub fn accept(&self, result: RepetitionResult) -> Result<RepetitionAssessment> {
+    /// Decode a raw repetition payload through the wire boundary and validate it against this request.
+    pub fn decode_and_accept(&self, value: serde_json::Value) -> Result<RepetitionAssessment> {
+        let result: RepetitionResult =
+            serde_json::from_value(value).map_err(|error| invalid(error.to_string()))?;
+        self.accept(result)
+    }
+    fn accept(&self, result: RepetitionResult) -> Result<RepetitionAssessment> {
         let mut fragments = BTreeSet::new();
         for feedback in &result.feedback {
             if !fragments.insert(&feedback.fragment) {
@@ -425,7 +447,7 @@ pub(crate) struct RepetitionCheck {
 }
 impl RepetitionCheck {
     pub(crate) fn prepare(
-        config: &RepetitionConfig,
+        config: CheckedRepetitionConfig<'_>,
         turn: &TurnContext<'_>,
         world_context: &super::feedback::ReviewWorldContext,
         draft: &CheckedTurnDraft,
@@ -463,10 +485,7 @@ mod tests {
         RepetitionConfig {
             enabled: true,
             actors: vec!["npc".into()],
-            history: HistoryPolicy::Compact {
-                compaction_limit: 55_000,
-                retain_turns: 16,
-            },
+            history: HistoryPolicy::compact(55_000, 16).unwrap(),
             instructions: "for {{PLAYER_CHARACTER}}".into(),
             finding_intro: include_str!("../../../prompts/review/repetition-finding-intro.md")
                 .trim()
@@ -476,6 +495,17 @@ mod tests {
             focus_window: 4,
             replay_window: 16,
         }
+    }
+    fn checked_config(repetition: RepetitionConfig) -> super::super::config::CheckedReviewConfig {
+        let mut raw = super::super::config::file::ReviewConfigFile::parse(include_str!(
+            "../../../review.toml"
+        ))
+        .unwrap()
+        .resolve(std::path::Path::new("."))
+        .unwrap()
+        .into_unchecked();
+        raw.repetition = repetition;
+        raw.check().unwrap()
     }
     fn context() -> StoryContext {
         StoryContext {
@@ -506,8 +536,9 @@ mod tests {
         }
     }
     fn request(context: &StoryContext) -> RepetitionRequest {
+        let checked = checked_config(config());
         prepare(
-            &config(),
+            checked.repetition(),
             &RepetitionInput {
                 context,
                 user_input: "current input",
@@ -552,8 +583,9 @@ mod tests {
         let mut story = context();
         story.transcript[4].turn.user_input = "line 1\n\"quoted\" input-5".into();
         story.transcript[4].narrative = "npc: \"quoted\"\nline 2".into();
+        let checked = checked_config(config());
         let request = prepare(
-            &config(),
+            checked.repetition(),
             &RepetitionInput {
                 context: &story,
                 user_input: "current \"input\"\nnext line",
@@ -602,10 +634,7 @@ mod tests {
         assert_eq!(request.context.prefix_scope, PrefixScope::Private);
         assert_eq!(
             request.context.compaction,
-            nekos_inference::CompactionPolicy::Compact {
-                limit_tokens: 55_000,
-                retain_turns: 16,
-            }
+            nekos_inference::CompactionPolicy::compact(55_000, 16).unwrap()
         );
         assert_eq!(
             request.context.required_from_entry_id.as_deref(),
@@ -781,8 +810,9 @@ mod tests {
                 },
             },
         ];
+        let checked = checked_config(config());
         let request = prepare(
-            &config(),
+            checked.repetition(),
             &RepetitionInput {
                 context: &context,
                 user_input: "current input",
@@ -819,7 +849,7 @@ mod tests {
         empty_story.transcript.clear();
         empty_story.session.last_turn_id = None;
         let empty_with_planner = prepare(
-            &config(),
+            checked.repetition(),
             &RepetitionInput {
                 context: &empty_story,
                 user_input: "current input",
@@ -851,7 +881,14 @@ mod tests {
     #[test]
     fn feedback_authorizes_adjustment_without_enforcing_aesthetic_goal_in_verification() {
         let cfg = config();
-        let prompts = super::super::config::file::tracked_prompts();
+        let prompts = super::super::config::file::ReviewConfigFile::parse(include_str!(
+            "../../../review.toml"
+        ))
+        .unwrap()
+        .resolve(std::path::Path::new("."))
+        .unwrap()
+        .prompts
+        .clone();
         let assessment = request(&context()).accept(result()).unwrap();
         let finding = assessment.finding(&cfg.finding_intro, "## 重复修正的局部授权\n局部授权细则");
         assert_eq!(
@@ -886,10 +923,11 @@ mod tests {
     fn runtime_player_character_is_excluded_from_repetition_actors() {
         let mut cfg = config();
         cfg.actors = vec!["npc".into(), "player".into()];
+        let checked = checked_config(cfg);
 
         let context = context();
         let request = prepare(
-            &cfg,
+            checked.repetition(),
             &RepetitionInput {
                 context: &context,
                 user_input: "current input",

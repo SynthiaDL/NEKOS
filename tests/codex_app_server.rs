@@ -292,7 +292,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::Logical
             isolation: SnapshotIsolation::Linear,
         },
         prefix_scope: PrefixScope::Private,
-        compaction: CompactionPolicy::Full,
+        compaction: CompactionPolicy::full(),
         required_from_entry_id: None,
         authority: Some(Authority {
             session_id: session.into(),

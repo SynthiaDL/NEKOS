@@ -147,7 +147,7 @@ fn prepare(
         })
         .collect();
     let p = WorldPlanningSession::new(
-        state,
+        nekos::components::planning::state::StoredPlanningState::new(state).check()?,
         planner,
         StoryContext {
             session: Session {

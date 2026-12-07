@@ -14,7 +14,6 @@ pub(super) struct DramaTrace {
     pub increment: f64,
     pub probability: f64,
     pub roll: Option<f64>,
-    #[serde(rename = "self_leave")]
     pub draw_departure_permissions: BTreeMap<String, DeparturePermission>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skip: Option<String>,

@@ -30,7 +30,7 @@ fn migrate_decode_with_reset(source: &str, reset: bool) -> anyhow::Result<Planni
         [],
         |row| row.get(0),
     )?;
-    Ok(PlanningState::decode(&payload)?)
+    Ok(PlanningState::decode(&payload)?.into_state())
 }
 
 fn sample_v20_selection() -> Value {
@@ -503,7 +503,10 @@ fn v17_and_v18_archive_deployed_directions_without_fabricating_evidence() {
             }
         }
         assert!(saved["drama"].get("protected_actors").is_none());
-        assert_eq!(PlanningState::decode(&saved.to_string()).unwrap(), decoded);
+        assert_eq!(
+            PlanningState::decode(&saved.to_string()).unwrap().as_state(),
+            &decoded
+        );
     }
 }
 

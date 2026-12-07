@@ -1,16 +1,84 @@
 //! Explicit process environments for CLI inference and authentication.
 use crate::{Error, Result};
+use nekos_contracts::state::Unchecked;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::process::Command;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvironmentChecked {
+    backend: String,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CliEnvironment {
-    pub profile_dir: PathBuf,
-    pub work_dir: PathBuf,
-    pub allowed_exceptions: Vec<IsolationException>,
+struct CliEnvironmentWire {
+    profile_dir: PathBuf,
+    work_dir: PathBuf,
+    allowed_exceptions: Vec<IsolationException>,
+}
+
+#[derive(Serialize)]
+struct CliEnvironmentIdentity<'a> {
+    profile_dir: &'a Path,
+    work_dir: &'a Path,
+    allowed_exceptions: &'a [IsolationException],
+}
+
+#[derive(Serialize)]
+pub(super) struct EnvironmentIdentityMaterial<'a> {
+    policy: &'static str,
+    profile: &'a str,
+    settings: CliEnvironmentIdentity<'a>,
+    path: &'a [u8],
+    binary: &'a [u8],
+    backend: &'a str,
+}
+
+/// Explicit process environment settings for CLI inference and authentication.
+///
+/// ```compile_fail
+/// use nekos_inference::backends::environment::CliEnvironment;
+/// fn prepare_unchecked(env: &CliEnvironment) {
+///     let _ = env.prepare("claude", "claude-code");
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use nekos_inference::backends::environment::CheckedCliEnvironment;
+/// fn decode_checked(source: &str) {
+///     let _: CheckedCliEnvironment = serde_json::from_str(source).unwrap();
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use nekos_inference::backends::environment::CheckedCliEnvironment;
+/// fn mutate_checked(mut env: CheckedCliEnvironment) {
+///     env.profile_dir.clear();
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CliEnvironment<State = Unchecked> {
+    profile_dir: PathBuf,
+    work_dir: PathBuf,
+    allowed_exceptions: Vec<IsolationException>,
+    state: State,
+}
+
+pub type CheckedCliEnvironment = CliEnvironment<EnvironmentChecked>;
+
+impl<'de> Deserialize<'de> for CliEnvironment<Unchecked> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let wire = CliEnvironmentWire::deserialize(deserializer)?;
+        Ok(Self::new(
+            wire.profile_dir,
+            wire.work_dir,
+            wire.allowed_exceptions,
+        ))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -20,11 +88,56 @@ pub enum IsolationException {
     ManagedSettings,
 }
 
-impl CliEnvironment {
+impl<State> CliEnvironment<State> {
+    pub fn profile_dir(&self) -> &Path {
+        &self.profile_dir
+    }
+
+    pub fn work_dir(&self) -> &Path {
+        &self.work_dir
+    }
+
+    pub fn allowed_exceptions(&self) -> &[IsolationException] {
+        &self.allowed_exceptions
+    }
+}
+
+impl CliEnvironment<Unchecked> {
+    pub fn new(
+        profile_dir: PathBuf,
+        work_dir: PathBuf,
+        allowed_exceptions: Vec<IsolationException>,
+    ) -> Self {
+        Self {
+            profile_dir,
+            work_dir,
+            allowed_exceptions,
+            state: Unchecked,
+        }
+    }
+
     /// Resolve explicit paths without creating directories or starting a process.
-    pub fn resolve(&mut self, base: &Path, backend: &str) -> Result<()> {
+    pub fn resolve(mut self, base: &Path, backend: &str) -> Result<CheckedCliEnvironment> {
         if !matches!(backend, "claude-code" | "codex-app-server" | "antigravity") {
             return Err(Error::InvalidConfiguration("unknown CLI backend".into()));
+        }
+        if self
+            .allowed_exceptions
+            .contains(&IsolationException::SharedKeyring)
+            && backend != "antigravity"
+        {
+            return Err(Error::InvalidConfiguration(
+                "shared-keyring is only supported for Antigravity".into(),
+            ));
+        }
+        if backend == "antigravity"
+            && self
+                .allowed_exceptions
+                .contains(&IsolationException::ManagedSettings)
+        {
+            return Err(Error::InvalidConfiguration(
+                "Antigravity managed-settings scope has not been verified".into(),
+            ));
         }
         for path in [&mut self.profile_dir, &mut self.work_dir] {
             if path.as_os_str().is_empty() {
@@ -63,7 +176,29 @@ impl CliEnvironment {
             }
         }
         reject_project_ancestors(&self.work_dir, backend)?;
-        Ok(())
+        Ok(CliEnvironment {
+            profile_dir: self.profile_dir,
+            work_dir: self.work_dir,
+            allowed_exceptions: self.allowed_exceptions,
+            state: EnvironmentChecked {
+                backend: backend.to_owned(),
+            },
+        })
+    }
+}
+
+impl CliEnvironment<EnvironmentChecked> {
+    pub fn backend(&self) -> &str {
+        &self.state.backend
+    }
+
+    pub fn into_unchecked(self) -> CliEnvironment<Unchecked> {
+        CliEnvironment {
+            profile_dir: self.profile_dir,
+            work_dir: self.work_dir,
+            allowed_exceptions: self.allowed_exceptions,
+            state: Unchecked,
+        }
     }
 
     pub fn prepare(&self, binary: &str, backend: &str) -> Result<PreparedEnvironment> {
@@ -84,34 +219,17 @@ impl CliEnvironment {
         backend: &str,
         allow_pending_authentication: bool,
     ) -> Result<PreparedEnvironment> {
-        if !matches!(backend, "claude-code" | "codex-app-server" | "antigravity") {
-            return Err(Error::InvalidConfiguration("unknown CLI backend".into()));
-        }
-        if self
-            .allowed_exceptions
-            .contains(&IsolationException::SharedKeyring)
-            && backend != "antigravity"
-        {
-            return Err(Error::InvalidConfiguration(
-                "shared-keyring is only supported for Antigravity".into(),
-            ));
-        }
-        if backend == "antigravity"
-            && self
-                .allowed_exceptions
-                .contains(&IsolationException::ManagedSettings)
-        {
-            return Err(Error::InvalidConfiguration(
-                "Antigravity managed-settings scope has not been verified".into(),
-            ));
+        if self.state.backend != backend {
+            return Err(Error::InvalidConfiguration(format!(
+                "CLI environment was resolved for {} but prepared for {backend}",
+                self.state.backend
+            )));
         }
         if !cfg!(any(target_os = "linux", target_os = "windows")) {
             return Err(Error::InvalidConfiguration(
                 "CLI profile isolation currently supports Linux and Windows only".into(),
             ));
         }
-        let mut checked = self.clone();
-        checked.resolve(Path::new("."), backend)?;
         let path = backend_path(&std::env::var_os("PATH").unwrap_or_default())?;
         let binary = resolve_binary(binary, &path)?;
         let binary = std::path::absolute(binary)?;
@@ -120,18 +238,18 @@ impl CliEnvironment {
                 "CLI binary is not a file".into(),
             ));
         }
-        private_directory_root(&checked.profile_dir)?;
-        private_directory_root(&checked.work_dir)?;
+        private_directory_root(&self.profile_dir)?;
+        private_directory_root(&self.work_dir)?;
         for directory in ["home", "config", "cache", "data", "state", "tmp"] {
-            private_directory_under(&checked.profile_dir, directory)?;
+            private_directory_under(&self.profile_dir, directory)?;
         }
         match backend {
-            "codex-app-server" => private_directory_under(&checked.profile_dir, "home/.codex")?,
-            "claude-code" => private_directory_under(&checked.profile_dir, "home/.claude")?,
+            "codex-app-server" => private_directory_under(&self.profile_dir, "home/.codex")?,
+            "claude-code" => private_directory_under(&self.profile_dir, "home/.claude")?,
             _ => {}
         }
-        let authentication = checked.profile_dir.join("authentication");
-        private_directory_under(&checked.profile_dir, "authentication")?;
+        let authentication = self.profile_dir.join("authentication");
+        private_directory_under(&self.profile_dir, "authentication")?;
         let _authentication_lock = authentication_lock(&authentication, false)?;
         let state = load_or_init_state(&authentication)?;
         if !allow_pending_authentication && state.pending {
@@ -139,20 +257,24 @@ impl CliEnvironment {
                 "上次后端认证未完成；请重新执行 login/logout 恢复，暂不可生成".into(),
             ));
         }
-        let cwd = checked.work_dir.join(&state.identity);
-        private_directory_under(&checked.work_dir, &state.identity)?;
+        let cwd = self.work_dir.join(&state.identity);
+        private_directory_under(&self.work_dir, &state.identity)?;
         let rev = binary_revision(&binary)?;
-        let backend_name = backend.into();
-        let identity = crate::types::configuration_fingerprint(&serde_json::json!({
-            "policy": "cli-environment-v5",
-            "profile": &state.identity,
-            "settings": &checked,
-            "path": path.as_encoded_bytes(),
-            "binary": binary.as_os_str().as_encoded_bytes(),
-            "backend": &backend_name,
-        }));
+        let backend_name: String = backend.into();
+        let identity = crate::types::configuration_fingerprint(&EnvironmentIdentityMaterial {
+            policy: "cli-environment-v5",
+            profile: &state.identity,
+            settings: CliEnvironmentIdentity {
+                profile_dir: &self.profile_dir,
+                work_dir: &self.work_dir,
+                allowed_exceptions: &self.allowed_exceptions,
+            },
+            path: path.as_encoded_bytes(),
+            binary: binary.as_os_str().as_encoded_bytes(),
+            backend: &backend_name,
+        });
         Ok(PreparedEnvironment {
-            settings: checked,
+            settings: self.clone(),
             path,
             version: Arc::new(super::version::VersionProbeCache::new(rev)),
             binary,
@@ -166,7 +288,7 @@ impl CliEnvironment {
 
 #[derive(Clone, Debug)]
 pub struct PreparedEnvironment {
-    settings: CliEnvironment,
+    settings: CheckedCliEnvironment,
     path: std::ffi::OsString,
     binary: PathBuf,
     pub(super) version: Arc<super::version::VersionProbeCache>,
@@ -177,6 +299,7 @@ pub struct PreparedEnvironment {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct ProfileState {
     identity: String,
     pending: bool,
@@ -247,6 +370,37 @@ fn load_or_init_state(authentication: &Path) -> Result<ProfileState> {
     Ok(state)
 }
 
+mod auth_guard_sealed {
+    pub trait Sealed {}
+}
+
+/// Proof that an authentication lock and its pinned working directory guards are held.
+pub trait AuthenticationLockGuard: auth_guard_sealed::Sealed {
+    #[doc(hidden)]
+    fn authentication_dir(&self) -> &Path;
+}
+
+/// Holds the shared cross-process authentication status lock and pinned working directories.
+#[must_use]
+pub struct AuthenticationStatusGuard {
+    authentication: PathBuf,
+    lock: std::fs::File,
+    _directories: Vec<DirectoryGuard>,
+}
+
+impl Drop for AuthenticationStatusGuard {
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
+}
+
+impl auth_guard_sealed::Sealed for AuthenticationStatusGuard {}
+impl AuthenticationLockGuard for AuthenticationStatusGuard {
+    fn authentication_dir(&self) -> &Path {
+        &self.authentication
+    }
+}
+
 /// Holds the cross-process authentication lock. An unfinished operation leaves
 /// a durable marker; only a subsequent authentication operation may recover it.
 #[must_use]
@@ -254,6 +408,7 @@ pub struct AuthenticationChange {
     authentication: PathBuf,
     identity: String,
     lock: std::fs::File,
+    _directories: Vec<DirectoryGuard>,
 }
 impl AuthenticationChange {
     pub fn finish(self) -> Result<()> {
@@ -273,6 +428,13 @@ impl AuthenticationChange {
 impl Drop for AuthenticationChange {
     fn drop(&mut self) {
         let _ = self.lock.unlock();
+    }
+}
+
+impl auth_guard_sealed::Sealed for AuthenticationChange {}
+impl AuthenticationLockGuard for AuthenticationChange {
+    fn authentication_dir(&self) -> &Path {
+        &self.authentication
     }
 }
 
@@ -628,15 +790,8 @@ impl PreparedEnvironment {
                 "invalid managed path component".into(),
             ));
         }
-        let mut guards = vec![
-            ensure_private_dir(&self.settings.work_dir)?,
-            ensure_private_dir(&self.cwd)?,
-        ];
-        let mut current = self.cwd.clone();
-        for component in relative.components() {
-            current.push(component);
-            guards.push(ensure_private_dir(&current)?);
-        }
+        let mut guards = vec![ensure_private_single_dir(&self.settings.work_dir)?];
+        guards.extend(ensure_private_dir_under(&self.cwd, relative)?);
         reject_project_ancestors(subdir, &self.backend)?;
         Ok(guards)
     }
@@ -665,18 +820,28 @@ impl PreparedEnvironment {
         staged.persist(file)?;
         Ok(())
     }
-    /// Credential-changing operations rotate the profile generation before
-    /// invoking the upstream CLI, including failed or cancelled login attempts.
-    pub fn authentication_status_lock(&self) -> Result<std::fs::File> {
+    /// Acquire the shared authentication status lock and pin managed directories
+    /// before building an authentication status command.
+    pub fn authentication_status_lock(&self) -> Result<AuthenticationStatusGuard> {
         let authentication = self.settings.profile_dir.join("authentication");
         let lock = authentication_lock(&authentication, false)?;
         self.validate_identity_under_authentication_lock(true)?;
-        Ok(lock)
+        let directories = self.ensure_managed_subdir(&self.cwd)?;
+        Ok(AuthenticationStatusGuard {
+            authentication,
+            lock,
+            _directories: directories,
+        })
     }
+    /// Credential-changing operations acquire the exclusive lock, pin managed directories,
+    /// validate command environment preconditions, and rotate the profile generation before
+    /// invoking the upstream CLI, including failed or cancelled login attempts.
     pub fn begin_authentication_change(&self) -> Result<AuthenticationChange> {
         let authentication = self.settings.profile_dir.join("authentication");
         let lock = authentication_lock(&authentication, true)?;
         self.validate_identity_under_authentication_lock(true)?;
+        let directories = self.ensure_managed_subdir(&self.cwd)?;
+        let _ = self.build_command_inner()?;
         let next_identity = uuid::Uuid::now_v7().to_string();
         write_state(
             &authentication,
@@ -689,6 +854,7 @@ impl PreparedEnvironment {
             authentication,
             identity: next_identity,
             lock,
+            _directories: directories,
         })
     }
     pub(super) fn backend_name(&self) -> &str {
@@ -751,11 +917,35 @@ impl PreparedEnvironment {
     pub fn identity(&self) -> &str {
         &self.identity
     }
+    pub(super) fn identity_material(&self) -> EnvironmentIdentityMaterial<'_> {
+        EnvironmentIdentityMaterial {
+            policy: "cli-environment-v5",
+            profile: &self.profile_identity,
+            settings: CliEnvironmentIdentity {
+                profile_dir: &self.settings.profile_dir,
+                work_dir: &self.settings.work_dir,
+                allowed_exceptions: &self.settings.allowed_exceptions,
+            },
+            path: self.path.as_encoded_bytes(),
+            binary: self.binary.as_os_str().as_encoded_bytes(),
+            backend: &self.backend,
+        }
+    }
     pub fn command(&self) -> Result<Command> {
         self.build_command_with_authentication_policy(false)
     }
-    pub fn command_for_authentication(&self) -> Result<Command> {
-        self.build_command_with_authentication_policy(true)
+    /// Build an authentication command while holding an active authentication lock
+    /// and pinned working directory guards obtained from this environment.
+    pub fn command_for_authentication(
+        &self,
+        guard: &impl AuthenticationLockGuard,
+    ) -> Result<Command> {
+        if guard.authentication_dir() != self.settings.profile_dir.join("authentication") {
+            return Err(Error::InvalidConfiguration(
+                "authentication lock does not match prepared CLI profile".into(),
+            ));
+        }
+        self.build_command_inner()
     }
     /// Attribute a probed version only when the executable stays stable through spawn.
     pub(super) async fn spawn_versioned(
@@ -1065,16 +1255,27 @@ type DirectoryGuard = nekos_windows_isolation::PrivateDirectory;
 #[cfg(unix)]
 struct DirectoryGuard;
 
-fn ensure_private_dir(path: &Path) -> Result<DirectoryGuard> {
+fn ensure_private_single_dir(path: &Path) -> Result<DirectoryGuard> {
     check_no_symlink(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true).mode(0o700);
-        builder.create(path)?;
+        builder.mode(0o700);
+        match builder.create(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
         check_no_symlink(path)?;
-        if std::fs::metadata(path)?.permissions().mode() & 0o077 != 0 {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if !metadata.is_dir() {
+            return Err(Error::InvalidConfiguration(format!(
+                "CLI path is not a directory: {}",
+                path.display()
+            )));
+        }
+        if metadata.permissions().mode() & 0o077 != 0 {
             return Err(Error::InvalidConfiguration(format!(
                 "CLI directory must have private permissions: {}",
                 path.display()
@@ -1084,11 +1285,6 @@ fn ensure_private_dir(path: &Path) -> Result<DirectoryGuard> {
     }
     #[cfg(windows)]
     {
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
-        }
         let created = nekos_windows_isolation::create_private_directory(path)?;
         if !created {
             check_no_symlink(path)?;
@@ -1102,17 +1298,57 @@ fn ensure_private_dir(path: &Path) -> Result<DirectoryGuard> {
     }
 }
 
+/// Create `root` and any missing parent components step-by-step without recursive
+/// directory creation, checking every newly created component and `root` itself for
+/// symlinks/reparse points and private permissions. Pre-existing host symlinks strictly
+/// above `root` (e.g. a symlinked home or temp root) remain allowed.
 fn private_directory_root(root: &Path) -> Result<()> {
-    ensure_private_dir(root).map(drop)
+    let mut existing = root.to_path_buf();
+    let mut missing = Vec::new();
+    while match std::fs::symlink_metadata(&existing) {
+        Ok(_) => false,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => return Err(error.into()),
+    } {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        missing.push(name.to_os_string());
+        if !existing.pop() {
+            break;
+        }
+    }
+    if missing.is_empty() {
+        ensure_private_single_dir(root)?;
+        return Ok(());
+    }
+    let mut current = std::fs::canonicalize(&existing)?;
+    for part in missing.into_iter().rev() {
+        current.push(part);
+        ensure_private_single_dir(&current)?;
+    }
+    Ok(())
+}
+
+/// Ensure `root` and every intermediate and leaf component of `relative` (existing or
+/// newly created) is a private non-symlink directory, keeping Windows directory guards open.
+fn ensure_private_dir_under(root: &Path, relative: impl AsRef<Path>) -> Result<Vec<DirectoryGuard>> {
+    let mut guards = vec![ensure_private_single_dir(root)?];
+    let mut current = root.to_path_buf();
+    for component in relative.as_ref().components() {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return Err(Error::InvalidConfiguration(
+                "invalid managed path component".into(),
+            ));
+        }
+        current.push(component);
+        guards.push(ensure_private_single_dir(&current)?);
+    }
+    Ok(guards)
 }
 
 fn private_directory_under(root: &Path, relative: impl AsRef<Path>) -> Result<()> {
-    let mut current = root.to_path_buf();
-    for component in relative.as_ref().components() {
-        current.push(component);
-        ensure_private_dir(&current)?;
-    }
-    Ok(())
+    ensure_private_dir_under(root, relative).map(drop)
 }
 
 #[cfg(test)]
@@ -1128,11 +1364,16 @@ mod tests {
     }
 
     fn settings(root: &Path) -> CliEnvironment {
-        CliEnvironment {
-            profile_dir: root.join("profile"),
-            work_dir: root.join("work"),
-            allowed_exceptions: vec![],
-        }
+        CliEnvironment::new(root.join("profile"), root.join("work"), vec![])
+    }
+
+    fn resolve_and_prepare(
+        env: CliEnvironment,
+        binary: &str,
+        backend: &str,
+    ) -> Result<PreparedEnvironment> {
+        env.resolve(Path::new("."), backend)?
+            .prepare(binary, backend)
     }
 
     #[test]
@@ -1166,7 +1407,9 @@ mod tests {
     fn profile_identity_persists_and_environments_are_separate() {
         let root = tempfile::tempdir().unwrap();
         let binary = dummy_binary(root.path());
-        let config = settings(root.path());
+        let config = settings(root.path())
+            .resolve(Path::new("."), "claude-code")
+            .unwrap();
         let first = config.prepare(&binary, "claude-code").unwrap();
         let second = config.prepare(&binary, "claude-code").unwrap();
         assert_eq!(first.identity(), second.identity());
@@ -1174,8 +1417,7 @@ mod tests {
         let other_binary = dummy_binary(other.path());
         assert_ne!(
             first.identity(),
-            settings(other.path())
-                .prepare(&other_binary, "claude-code")
+            resolve_and_prepare(settings(other.path()), &other_binary, "claude-code")
                 .unwrap()
                 .identity()
         );
@@ -1206,28 +1448,16 @@ mod tests {
         std::fs::write(root.path().join("CLAUDE.md"), "home note").unwrap();
         for backend in ["codex-app-server", "antigravity", "claude-code"] {
             assert!(
-                settings(root.path()).prepare(&binary, backend).is_ok(),
+                resolve_and_prepare(settings(root.path()), &binary, backend).is_ok(),
                 "{backend} should allow non-VCS home-style markers"
             );
         }
 
         // .claude/skills is conservatively rejected for claude-code, allowed for others.
         std::fs::create_dir_all(root.path().join(".claude/skills")).unwrap();
-        assert!(
-            settings(root.path())
-                .prepare(&binary, "claude-code")
-                .is_err()
-        );
-        assert!(
-            settings(root.path())
-                .prepare(&binary, "antigravity")
-                .is_ok()
-        );
-        assert!(
-            settings(root.path())
-                .prepare(&binary, "codex-app-server")
-                .is_ok()
-        );
+        assert!(resolve_and_prepare(settings(root.path()), &binary, "claude-code").is_err());
+        assert!(resolve_and_prepare(settings(root.path()), &binary, "antigravity").is_ok());
+        assert!(resolve_and_prepare(settings(root.path()), &binary, "codex-app-server").is_ok());
         std::fs::remove_dir_all(root.path().join(".claude/skills")).unwrap();
 
         // Antigravity-specific unbounded config / VCS markers.
@@ -1235,15 +1465,11 @@ mod tests {
             let marker_path = root.path().join(marker);
             std::fs::write(&marker_path, "canary").unwrap();
             assert!(
-                settings(root.path())
-                    .prepare(&binary, "antigravity")
-                    .is_err(),
+                resolve_and_prepare(settings(root.path()), &binary, "antigravity").is_err(),
                 "antigravity must reject ancestor {marker}"
             );
             assert!(
-                settings(root.path())
-                    .prepare(&binary, "codex-app-server")
-                    .is_ok(),
+                resolve_and_prepare(settings(root.path()), &binary, "codex-app-server").is_ok(),
                 "codex-app-server should ignore antigravity marker {marker}"
             );
             std::fs::remove_file(&marker_path).unwrap();
@@ -1253,14 +1479,17 @@ mod tests {
         std::fs::create_dir_all(root.path().join(".git")).unwrap();
         for backend in ["codex-app-server", "antigravity", "claude-code"] {
             assert!(
-                settings(root.path()).prepare(&binary, backend).is_err(),
+                resolve_and_prepare(settings(root.path()), &binary, backend).is_err(),
                 "{backend} must reject ancestor .git"
             );
         }
         std::fs::remove_dir_all(root.path().join(".git")).unwrap();
 
-        let mut config = settings(root.path());
-        config.work_dir = config.profile_dir.join("work");
+        let config = CliEnvironment::new(
+            root.path().join("profile"),
+            root.path().join("profile/work"),
+            vec![],
+        );
         assert!(config.resolve(Path::new("."), "claude-code").is_err());
     }
 
@@ -1271,19 +1500,63 @@ mod tests {
         let binary = dummy_binary(root.path());
         let outside = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(outside.path(), root.path().join("profile")).unwrap();
+        assert!(resolve_and_prepare(settings(root.path()), &binary, "claude-code").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_intermediate_directories_and_creates_private_ancestors() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let binary = dummy_binary(root.path());
+        let outside = tempfile::tempdir().unwrap();
+
+        // 1. Symlinked intermediate directory inside profile_dir must be rejected before creating children.
+        let profile = root.path().join("profile");
+        let work = root.path().join("work");
+        private_directory_root(&profile).unwrap();
+        std::os::unix::fs::symlink(outside.path(), profile.join("home")).unwrap();
+        assert!(private_directory_under(&profile, "home/.codex").is_err());
+        assert!(!outside.path().join(".codex").exists());
+        let env = CliEnvironment::new(profile, work, vec![])
+            .resolve(root.path(), "codex-app-server")
+            .unwrap();
+        assert!(env.prepare(&binary, "codex-app-server").is_err());
+        assert!(!outside.path().join(".codex").exists());
+
+        // 2. Symlinked intermediate directory inside managed work_dir must be rejected.
+        let clean = tempfile::tempdir().unwrap();
+        let clean_bin = dummy_binary(clean.path());
+        let prepared = resolve_and_prepare(settings(clean.path()), &clean_bin, "claude-code")
+            .unwrap();
+        let mid_link = prepared.work_dir().join("mid");
+        std::os::unix::fs::symlink(outside.path(), &mid_link).unwrap();
         assert!(
-            settings(root.path())
-                .prepare(&binary, "claude-code")
+            prepared
+                .ensure_managed_subdir(&mid_link.join("leaf"))
                 .is_err()
         );
+        assert!(!outside.path().join("leaf").exists());
+
+        // 3. Newly created nested root components must all be private (0o700).
+        let nested_root = clean.path().join("nested_a/nested_b/profile_leaf");
+        private_directory_root(&nested_root).unwrap();
+        for dir in [
+            clean.path().join("nested_a"),
+            clean.path().join("nested_a/nested_b"),
+            nested_root,
+        ] {
+            let mode = std::fs::symlink_metadata(&dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{} must be private", dir.display());
+        }
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn child_receives_only_explicit_environment() {
         let root = tempfile::tempdir().unwrap();
-        let prepared = settings(root.path())
-            .prepare("/usr/bin/env", "claude-code")
+        let prepared = resolve_and_prepare(settings(root.path()), "/usr/bin/env", "claude-code")
             .unwrap();
         let output = prepared.command().unwrap().output().await.unwrap();
         assert!(output.status.success());
@@ -1312,8 +1585,7 @@ mod tests {
     async fn cancelling_output_collection_kills_descendant_holding_pipe() {
         let root = tempfile::tempdir().unwrap();
         let pid_file = root.path().join("pid");
-        let prepared = settings(root.path())
-            .prepare("/bin/sh", "claude-code")
+        let prepared = resolve_and_prepare(settings(root.path()), "/bin/sh", "claude-code")
             .unwrap();
         let child = prepared
             .spawn(|command| {
@@ -1365,9 +1637,12 @@ mod tests {
             "@echo off\r\nif defined OPENAI_API_KEY exit /b 80\r\necho USERPROFILE=%USERPROFILE%\r\necho APPDATA=%APPDATA%\r\necho LOCALAPPDATA=%LOCALAPPDATA%\r\necho CLAUDE_CONFIG_DIR=%CLAUDE_CONFIG_DIR%\r\n",
         )
         .unwrap();
-        let prepared = settings(root.path())
-            .prepare(bin_dir.join("claude").to_str().unwrap(), "claude-code")
-            .unwrap();
+        let prepared = resolve_and_prepare(
+            settings(root.path()),
+            bin_dir.join("claude").to_str().unwrap(),
+            "claude-code",
+        )
+        .unwrap();
         assert_eq!(
             prepared.binary.file_name().unwrap(),
             std::ffi::OsStr::new("claude.cmd")
@@ -1437,9 +1712,12 @@ mod tests {
             "@echo off\r\n\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -Command \"[Console]::WriteLine($PID); [Threading.Thread]::Sleep(120000)\"\r\n",
         )
         .unwrap();
-        let prepared = settings(root.path())
-            .prepare(launcher.to_str().unwrap(), "claude-code")
-            .unwrap();
+        let prepared = resolve_and_prepare(
+            settings(root.path()),
+            launcher.to_str().unwrap(),
+            "claude-code",
+        )
+        .unwrap();
         let mut child = prepared
             .spawn(|command| {
                 command
@@ -1480,8 +1758,11 @@ mod tests {
     #[test]
     fn rejects_parent_dir_before_absolute_normalization() {
         let root = tempfile::tempdir().unwrap();
-        let mut config = settings(root.path());
-        config.work_dir = PathBuf::from("../escaped-work");
+        let config = CliEnvironment::new(
+            root.path().join("profile"),
+            PathBuf::from("../escaped-work"),
+            vec![],
+        );
         assert!(config.resolve(root.path(), "claude-code").is_err());
     }
 
@@ -1505,9 +1786,7 @@ mod tests {
     fn managed_subdir_and_file_target_reject_symlinks() {
         let root = tempfile::tempdir().unwrap();
         let binary = dummy_binary(root.path());
-        let prepared = settings(root.path())
-            .prepare(&binary, "claude-code")
-            .unwrap();
+        let prepared = resolve_and_prepare(settings(root.path()), &binary, "claude-code").unwrap();
         let outside = tempfile::tempdir().unwrap();
         let escaped_dir = prepared.work_dir().join("inference-link");
         std::os::unix::fs::symlink(outside.path(), &escaped_dir).unwrap();
@@ -1542,9 +1821,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let script = root.path().join("length.cmd");
         std::fs::write(&script, "@exit /b 0").unwrap();
-        let prepared = settings(root.path())
-            .prepare(script.to_str().unwrap(), "claude-code")
-            .unwrap();
+        let prepared = resolve_and_prepare(
+            settings(root.path()),
+            script.to_str().unwrap(),
+            "claude-code",
+        )
+        .unwrap();
         let launch = |arg: &str| {
             prepared.spawn(|command| {
                 command.arg(arg);
@@ -1600,7 +1882,9 @@ mod tests {
     fn concurrent_preparation_uses_one_profile_identity() {
         let root = tempfile::tempdir().unwrap();
         let binary = dummy_binary(root.path());
-        let config = settings(root.path());
+        let config = settings(root.path())
+            .resolve(Path::new("."), "codex-app-server")
+            .unwrap();
         let threads: Vec<_> = (0..8)
             .map(|_| {
                 let config = config.clone();
@@ -1623,10 +1907,12 @@ mod tests {
     fn authentication_change_invalidates_existing_preparations() {
         let directory = tempfile::tempdir().unwrap();
         let binary = dummy_binary(directory.path());
-        let config = settings(directory.path());
+        let config = settings(directory.path())
+            .resolve(Path::new("."), "claude-code")
+            .unwrap();
         let first = config.prepare(&binary, "claude-code").unwrap();
         let other = config.prepare(&binary, "claude-code").unwrap();
-        let credential = config.profile_dir.join("home/.claude/test-credential");
+        let credential = config.profile_dir().join("home/.claude/test-credential");
         std::fs::write(&credential, "test-only").unwrap();
         let change = first.begin_authentication_change().unwrap();
         assert!(first.command().is_err());
@@ -1644,7 +1930,9 @@ mod tests {
     fn interrupted_authentication_requires_explicit_recovery() {
         let root = tempfile::tempdir().unwrap();
         let binary = dummy_binary(root.path());
-        let config = settings(root.path());
+        let config = settings(root.path())
+            .resolve(Path::new("."), "claude-code")
+            .unwrap();
         let first = config.prepare(&binary, "claude-code").unwrap();
         drop(first.begin_authentication_change().unwrap());
         assert!(config.prepare(&binary, "claude-code").is_err());
@@ -1652,12 +1940,12 @@ mod tests {
             .prepare_for_authentication(&binary, "claude-code")
             .unwrap();
         assert!(recovery.command().is_err());
-        assert!(recovery.command_for_authentication().is_ok());
-        recovery
-            .begin_authentication_change()
-            .unwrap()
-            .finish()
-            .unwrap();
+        let status_guard = recovery.authentication_status_lock().unwrap();
+        assert!(recovery.command_for_authentication(&status_guard).is_ok());
+        drop(status_guard);
+        let change = recovery.begin_authentication_change().unwrap();
+        assert!(recovery.command_for_authentication(&change).is_ok());
+        change.finish().unwrap();
         assert!(config.prepare(&binary, "claude-code").is_ok());
     }
 
@@ -1665,11 +1953,13 @@ mod tests {
     fn failed_authentication_finalization_keeps_profile_blocked() {
         let root = tempfile::tempdir().unwrap();
         let binary = dummy_binary(root.path());
-        let config = settings(root.path());
+        let config = settings(root.path())
+            .resolve(Path::new("."), "claude-code")
+            .unwrap();
         let first = config.prepare(&binary, "claude-code").unwrap();
         let change = first.begin_authentication_change().unwrap();
         drop(change);
-        let state = read_state(&config.profile_dir.join("authentication")).unwrap();
+        let state = read_state(&config.profile_dir().join("authentication")).unwrap();
         assert!(state.pending);
         assert!(config.prepare(&binary, "claude-code").is_err());
     }
@@ -1683,7 +1973,9 @@ mod tests {
         let link = root.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let binary = dummy_binary(&link);
-        let config = settings(&link);
+        let config = settings(&link)
+            .resolve(Path::new("."), "antigravity")
+            .unwrap();
         assert!(config.prepare(&binary, "antigravity").is_ok());
         assert!(!link.join("profile/home/.codex").exists());
         assert!(!link.join("profile/home/.claude").exists());
@@ -1694,7 +1986,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join("binary.exe");
         std::fs::write(&binary, "first").unwrap();
-        let config = settings(root.path());
+        let config = settings(root.path())
+            .resolve(Path::new("."), "claude-code")
+            .unwrap();
         let first = config
             .prepare(binary.to_str().unwrap(), "claude-code")
             .unwrap();
@@ -1722,7 +2016,9 @@ mod tests {
     fn codex_command_sets_codex_home_and_git_ceiling_directories() {
         let root = tempfile::tempdir().unwrap();
         let binary = dummy_binary(root.path());
-        let config = settings(root.path());
+        let config = settings(root.path())
+            .resolve(Path::new("."), "codex-app-server")
+            .unwrap();
         let prepared = config.prepare(&binary, "codex-app-server").unwrap();
         let command = prepared.command().unwrap();
         let env: std::collections::BTreeMap<_, _> = command.as_std().get_envs().collect();
@@ -1740,8 +2036,7 @@ mod tests {
     fn check_identity_tolerates_transient_ancestor_git_while_spawn_rejects() {
         let root = tempfile::tempdir().unwrap();
         let binary = dummy_binary(root.path());
-        let prepared = settings(root.path())
-            .prepare(&binary, "codex-app-server")
+        let prepared = resolve_and_prepare(settings(root.path()), &binary, "codex-app-server")
             .unwrap();
         std::fs::create_dir_all(root.path().join(".git")).unwrap();
         assert!(prepared.check_identity().is_ok());
@@ -1753,19 +2048,86 @@ mod tests {
     fn exceptions_are_explicit_and_backend_scoped() {
         let directory = tempfile::tempdir().unwrap();
         let binary = dummy_binary(directory.path());
-        let mut config = settings(directory.path());
-        config.allowed_exceptions = vec![IsolationException::SharedKeyring];
-        assert!(config.prepare(&binary, "codex-app-server").is_err());
-        assert!(config.prepare(&binary, "claude-code").is_err());
-        let agy = config.prepare(&binary, "antigravity").unwrap();
-        assert!(agy.summary().contains("部分隔离"));
-        config.allowed_exceptions = vec![IsolationException::ManagedSettings];
+        let shared_keyring = CliEnvironment::new(
+            directory.path().join("profile"),
+            directory.path().join("work"),
+            vec![IsolationException::SharedKeyring],
+        );
         assert!(
-            config
+            shared_keyring
+                .clone()
+                .resolve(Path::new("."), "codex-app-server")
+                .is_err()
+        );
+        assert!(
+            shared_keyring
+                .clone()
+                .resolve(Path::new("."), "claude-code")
+                .is_err()
+        );
+        let agy_checked = shared_keyring
+            .resolve(Path::new("."), "antigravity")
+            .unwrap();
+        // Resolved environment cannot be prepared for a different backend.
+        assert!(agy_checked.prepare(&binary, "claude-code").is_err());
+        let agy = agy_checked.prepare(&binary, "antigravity").unwrap();
+        assert!(agy.summary().contains("部分隔离"));
+
+        let managed = CliEnvironment::new(
+            directory.path().join("profile"),
+            directory.path().join("work"),
+            vec![IsolationException::ManagedSettings],
+        );
+        assert!(
+            managed
+                .clone()
+                .resolve(Path::new("."), "antigravity")
+                .is_err()
+        );
+        assert!(
+            managed
+                .resolve(Path::new("."), "claude-code")
+                .unwrap()
                 .prepare(&binary, "claude-code")
                 .unwrap()
                 .summary()
                 .contains("部分隔离")
         );
+    }
+
+    #[test]
+    fn profile_state_rejects_unknown_fields() {
+        let valid_id = uuid::Uuid::now_v7().to_string();
+        let ok: ProfileState = serde_json::from_value(serde_json::json!({
+            "identity": valid_id,
+            "pending": false,
+        }))
+        .unwrap();
+        assert!(!ok.pending);
+
+        assert!(
+            serde_json::from_value::<ProfileState>(serde_json::json!({
+                "identity": valid_id,
+                "pending": false,
+                "extra_field": "unexpected",
+            }))
+            .is_err()
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("state.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "identity": valid_id,
+                "pending": false,
+                "extra_field": 123,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            read_state(dir.path()),
+            Err(Error::InvalidConfiguration(_))
+        ));
     }
 }

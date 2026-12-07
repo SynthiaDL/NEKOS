@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Usage {
     pub input_tokens: u64,
     pub cached_input_tokens: u64,
@@ -74,5 +75,12 @@ mod tests {
                 "{field}"
             );
         }
+
+        let mut with_unknown = serde_json::to_value(&usage).unwrap();
+        with_unknown
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_field".into(), serde_json::json!(1));
+        assert!(serde_json::from_value::<Usage>(with_unknown).is_err());
     }
 }

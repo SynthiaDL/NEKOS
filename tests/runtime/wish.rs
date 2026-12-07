@@ -7,7 +7,9 @@ use nekos::components::planning::PlanningTask;
 use nekos::components::planning::drama::events::WishStatus;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::proposals::{ProposalRejection, RejectionScope};
-use nekos::components::review::types::{AuditResult, VerificationResult};
+use nekos::components::review::types::{
+    AuditResult, AuditResultData, VerificationResult, VerificationResultData,
+};
 use nekos::components::sessions::{create_session, fork_at_validating_planning};
 use nekos_contracts::persistence::AttemptStatus;
 use nekos_inference::types::{ModelOutput, StructuredClient, StructuredRequest};
@@ -166,11 +168,11 @@ impl StructuredClient for WishRejectReviewClient {
             if request.name == "verification" {
                 return Ok(output(super::support::review_wire(
                     &request,
-                    serde_json::to_value(VerificationResult {
+                    serde_json::to_value(VerificationResult::new(VerificationResultData {
                         passed: true,
                         review: "ok".into(),
                         proposal_rejections: vec![],
-                    })?,
+                    }))?,
                 )));
             }
             let mut count = self.audit_calls.lock().unwrap();
@@ -191,12 +193,12 @@ impl StructuredClient for WishRejectReviewClient {
                         })
                         .map(str::to_owned)
                 });
-            let mut result = AuditResult {
+            let mut result = AuditResult::new(AuditResultData {
                 requires_revision: false,
                 elapsed_minutes: Some(5),
                 review: "ok".into(),
                 proposal_rejections: vec![],
-            };
+            });
             if is_first && let Some(reference) = proposal_ref {
                 result.requires_revision = true;
                 result.review = "愿望提案与已提交事实冲突。".into();
@@ -326,6 +328,7 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
     let state_t1 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(state_t1.creative.selected_wish.is_some());
@@ -345,6 +348,7 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
     let state_t2 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(state_t2.creative.selected_wish.is_none());
@@ -405,6 +409,7 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
     let after_fast = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(after_fast.creative.wishes.is_empty());
@@ -442,6 +447,7 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
     let after_adopt = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert_eq!(after_adopt.creative.wishes.len(), 1);
@@ -497,6 +503,7 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
     let fork_state = planning_state(&storage, &storage.boundary(&forked.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(
@@ -536,6 +543,7 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
     let earlier_state = planning_state(&storage, &storage.boundary(&earlier_fork.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert!(earlier_state.creative.wishes.is_empty());
@@ -597,6 +605,7 @@ async fn wish_runtime_review_rejection_handles_current_proposal_and_future_plan(
         let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
             .await
             .unwrap()
+            .into_state()
             .drama
             .unwrap();
         assert!(state.creative.selected_wish.is_none());

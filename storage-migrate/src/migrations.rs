@@ -671,6 +671,33 @@ pub(crate) fn migrate_v13_to_v14(
     })
 }
 
+pub(crate) fn migrate_v14_to_v15(tx: &rusqlite::Connection) -> anyhow::Result<usize> {
+    let updated = tx.execute(
+        "UPDATE generation_stages
+         SET cache_strategy = NULL
+         WHERE cache_strategy = 'implicit_cross_session'",
+        [],
+    )?;
+    let mut stmt = tx.prepare(
+        "SELECT attempt_id, stage_index, cache_strategy
+         FROM generation_stages
+         WHERE cache_strategy IS NOT NULL
+           AND cache_strategy NOT IN ('explicit_cross_session', 'single_session_only')
+         ORDER BY attempt_id, stage_index
+         LIMIT 1",
+    )?;
+    let invalid: Option<(String, i64, rusqlite::types::Value)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .next()
+        .transpose()?;
+    if let Some((attempt_id, stage_index, value)) = invalid {
+        anyhow::bail!(
+            "generation_stages/{attempt_id}/{stage_index} contains unrecognized cache_strategy {value:?}"
+        );
+    }
+    Ok(updated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -49,6 +49,18 @@ pub struct DrawCharacterizations {
     ids: Vec<String>,
     origin: PlanningBoundaryId,
 }
+/// Model-selected characterization IDs; must pass pool validation before consumption.
+///
+/// ```compile_fail
+/// use nekos::components::planning::DrawVerdicts;
+/// fn read_unchecked(verdicts: &DrawVerdicts) {
+///     let _ = verdicts.characterizations();
+/// }
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::OfferedVerdictsChecked;
+/// let _ = OfferedVerdictsChecked { _private: () };
+/// ```
 pub struct DrawVerdicts<State = nekos_contracts::state::Unchecked> {
     value: CharacterizationsResult,
     state: State,
@@ -56,8 +68,18 @@ pub struct DrawVerdicts<State = nekos_contracts::state::Unchecked> {
 pub struct DrawChecked {
     origin: PlanningBoundaryId,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedVerdictsChecked {
+    _private: (),
+}
 impl DrawVerdicts {
-    fn check(self, task: &DrawCharacterizations) -> Result<DrawVerdicts<DrawChecked>> {
+    pub fn new(value: CharacterizationsResult) -> Self {
+        Self {
+            value,
+            state: nekos_contracts::state::Unchecked,
+        }
+    }
+    pub fn check(self, task: &DrawCharacterizations) -> Result<DrawVerdicts<DrawChecked>> {
         crate::components::planning::characterization::validate_verdict_ids(
             task.ids.iter().map(String::as_str),
             &self.value.characterizations,
@@ -69,6 +91,28 @@ impl DrawVerdicts {
                 origin: task.origin,
             },
         })
+    }
+    pub fn check_offered(
+        self,
+        offered: &[&crate::components::planning::characterization::Candidate],
+    ) -> Result<DrawVerdicts<OfferedVerdictsChecked>> {
+        crate::components::planning::characterization::validate_verdict_ids(
+            offered.iter().map(|c| c.id.as_str()),
+            &self.value.characterizations,
+            "applicable characterization IDs must be unique members of the offered pool",
+        )?;
+        Ok(DrawVerdicts {
+            value: self.value,
+            state: OfferedVerdictsChecked { _private: () },
+        })
+    }
+}
+impl DrawVerdicts<OfferedVerdictsChecked> {
+    pub fn characterizations(&self) -> &[String] {
+        &self.value.characterizations
+    }
+    pub fn into_result(self) -> CharacterizationsResult {
+        self.value
     }
 }
 impl DrawVerdicts<DrawChecked> {
@@ -131,11 +175,7 @@ impl DrawCharacterizations {
         &self,
         value: CharacterizationsResult,
     ) -> Result<DrawVerdicts<DrawChecked>> {
-        DrawVerdicts {
-            value,
-            state: nekos_contracts::state::Unchecked,
-        }
-        .check(self)
+        DrawVerdicts::new(value).check(self)
     }
     pub(crate) async fn recognize<C: nekos_inference::types::StructuredClient + ?Sized>(
         &self,

@@ -271,7 +271,7 @@ mod tests {
                 options: CallOptions::default(),
             },
             vec![],
-            crate::components::context::HistoryPolicy::Full,
+            crate::components::context::HistoryPolicy::full(),
         )
     }
     // The mapped domain value deliberately has no Deserialize implementation.

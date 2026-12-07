@@ -1,12 +1,10 @@
 //! Candidate acceptance rules used by creative planning and isolated replay.
 use crate::Result;
 use crate::components::error::Error as ComponentError;
-use crate::components::planning::drama::events::{
-    ComedyBeatMode, ComedyOpening, ComedyOpenings, Openings,
-};
+use crate::components::planning::drama::events::{ComedyBeatMode, ComedyOpening};
+use nekos_contracts::state::Unchecked;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
 pub struct OpeningConstraints {
@@ -55,16 +53,83 @@ pub enum EscalationDecision {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ComedyEscalationOutput {
-    pub decision: EscalationDecision,
-    pub opening: Option<ComedyOpening>,
+#[schemars(rename = "ComedyEscalationOutput")]
+struct ComedyEscalationOutputWire {
+    decision: EscalationDecision,
+    opening: Option<ComedyOpening>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EscalationChecked {
+    _private: (),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckedEscalation {
+    Escalate(ComedyOpening),
+    Resolve(ComedyOpening),
+    Drop,
+}
+
+/// Running-gag escalation decision and optional beat; validated against allowed decisions and scene rules.
+///
+/// ```compile_fail
+/// use nekos::components::planning::designer::{ComedyEscalationOutput, EscalationChecked};
+/// let checked: ComedyEscalationOutput<EscalationChecked> =
+///     serde_json::from_str(r#"{"decision":"drop","opening":null}"#).unwrap();
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::designer::ComedyEscalationOutput;
+/// fn read_unchecked(output: &ComedyEscalationOutput) {
+///     let _ = output.decision();
+/// }
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::designer::EscalationChecked;
+/// let _ = EscalationChecked { _private: () };
+/// ```
+#[derive(Debug, Clone)]
+pub struct ComedyEscalationOutput<State = Unchecked> {
+    decision: EscalationDecision,
+    opening: Option<ComedyOpening>,
+    _state: State,
+}
+
+impl<'de> Deserialize<'de> for ComedyEscalationOutput<Unchecked> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let wire = ComedyEscalationOutputWire::deserialize(deserializer)?;
+        Ok(Self::new(wire.decision, wire.opening))
+    }
+}
+
+impl Serialize for ComedyEscalationOutput<Unchecked> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        ComedyEscalationOutputWire {
+            decision: self.decision,
+            opening: self.opening.clone(),
+        }
+        .serialize(serializer)
+    }
 }
 
 impl ComedyEscalationOutput {
+    pub fn new(decision: EscalationDecision, opening: Option<ComedyOpening>) -> Self {
+        Self {
+            decision,
+            opening,
+            _state: Unchecked,
+        }
+    }
+
     /// Keep the escalation wire schema turn-invariant so single-session prefix caches stay reusable;
-    /// `validate_escalation_output` enforces `decision ∈ allowed_decisions` deterministically at the boundary.
+    /// `check` enforces `decision ∈ allowed_decisions` deterministically at the boundary.
     pub fn schema() -> Result<serde_json::Value> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
+        let mut schema = serde_json::to_value(schemars::schema_for!(ComedyEscalationOutputWire))?;
         let required = schema["required"]
             .as_array_mut()
             .expect("ComedyEscalationOutput schema has required array");
@@ -73,6 +138,76 @@ impl ComedyEscalationOutput {
             required.push(key);
         }
         Ok(schema)
+    }
+
+    pub fn check(
+        self,
+        allowed: &[EscalationDecision],
+        foreground: &[String],
+        player: &str,
+    ) -> Result<ComedyEscalationOutput<EscalationChecked>> {
+        if !allowed.contains(&self.decision) {
+            return Err(ComponentError::InvalidModelOutput(
+                "comedy escalation decision is not allowed at this beat".into(),
+            )
+            .into());
+        }
+        match self.decision {
+            EscalationDecision::Escalate | EscalationDecision::Resolve => {
+                let opening = self.opening.as_ref().ok_or_else(|| {
+                    ComponentError::InvalidModelOutput(
+                        "escalate/resolve decision requires an opening".into(),
+                    )
+                })?;
+                let expected_mode = match self.decision {
+                    EscalationDecision::Escalate => ComedyBeatMode::Volley,
+                    EscalationDecision::Resolve => ComedyBeatMode::Closing,
+                    EscalationDecision::Drop => unreachable!(),
+                };
+                if !valid_escalation_opening(opening, expected_mode, foreground, player) {
+                    return Err(ComponentError::InvalidModelOutput(
+                        "escalation opening must match decision mode, omit gag_premise, and satisfy standalone constraints"
+                            .into(),
+                    )
+                    .into());
+                }
+            }
+            EscalationDecision::Drop => {
+                if self.opening.is_some() {
+                    return Err(ComponentError::InvalidModelOutput(
+                        "drop decision requires null opening".into(),
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(ComedyEscalationOutput {
+            decision: self.decision,
+            opening: self.opening,
+            _state: EscalationChecked { _private: () },
+        })
+    }
+}
+
+impl ComedyEscalationOutput<EscalationChecked> {
+    pub fn decision(&self) -> EscalationDecision {
+        self.decision
+    }
+
+    pub fn opening(&self) -> Option<&ComedyOpening> {
+        self.opening.as_ref()
+    }
+
+    pub fn into_checked(self) -> CheckedEscalation {
+        match self.decision {
+            EscalationDecision::Escalate => {
+                CheckedEscalation::Escalate(self.opening.expect("checked escalate opening"))
+            }
+            EscalationDecision::Resolve => {
+                CheckedEscalation::Resolve(self.opening.expect("checked resolve opening"))
+            }
+            EscalationDecision::Drop => CheckedEscalation::Drop,
+        }
     }
 }
 
@@ -184,177 +319,10 @@ pub(crate) fn valid_escalation_opening(
         && valid_comedy_beat_texts(candidate, player)
 }
 
-pub(crate) fn validate_escalation_output(
-    output: &ComedyEscalationOutput,
-    allowed: &[EscalationDecision],
-    foreground: &[String],
-    player: &str,
-) -> Result<()> {
-    if !allowed.contains(&output.decision) {
-        return Err(ComponentError::InvalidModelOutput(
-            "comedy escalation decision is not allowed at this beat".into(),
-        )
-        .into());
-    }
-    match output.decision {
-        EscalationDecision::Escalate | EscalationDecision::Resolve => {
-            let opening = output.opening.as_ref().ok_or_else(|| {
-                ComponentError::InvalidModelOutput(
-                    "escalate/resolve decision requires an opening".into(),
-                )
-            })?;
-            let expected_mode = match output.decision {
-                EscalationDecision::Escalate => ComedyBeatMode::Volley,
-                EscalationDecision::Resolve => ComedyBeatMode::Closing,
-                EscalationDecision::Drop => unreachable!(),
-            };
-            if !valid_escalation_opening(opening, expected_mode, foreground, player) {
-                return Err(ComponentError::InvalidModelOutput(
-                    "escalation opening must match decision mode, omit gag_premise, and satisfy standalone constraints"
-                        .into(),
-                )
-                .into());
-            }
-        }
-        EscalationDecision::Drop => {
-            if output.opening.is_some() {
-                return Err(ComponentError::InvalidModelOutput(
-                    "drop decision requires null opening".into(),
-                )
-                .into());
-            }
-        }
-    }
-    Ok(())
-}
-
-pub fn valid_comedy_opening_indices(
-    result: &ComedyOpenings,
-    constraints: &OpeningConstraints,
-    max_candidate_count: usize,
-    allow_gag_premise: bool,
-    player: &str,
-) -> Result<Vec<usize>> {
-    if result.candidates.len() > max_candidate_count {
-        return Err(ComponentError::InvalidModelOutput(
-            "return at most the configured candidate count".into(),
-        )
-        .into());
-    }
-    if !allow_gag_premise
-        && result
-            .candidates
-            .iter()
-            .any(|p| p.mode != ComedyBeatMode::Closing || p.gag_premise.is_some())
-    {
-        return Err(ComponentError::InvalidModelOutput(
-            "single_beat direction must use closing mode without a running gag premise".into(),
-        )
-        .into());
-    }
-    let mut seen = BTreeSet::new();
-    Ok(result
-        .candidates
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| {
-            seen.insert((p.buildup.trim(), p.punch.trim()))
-                && valid_comedy_opening(p, constraints, allow_gag_premise, player)
-        })
-        .map(|(i, _)| i)
-        .collect())
-}
-
-pub(crate) fn valid_reactive_comedy_indices(
-    result: &ComedyOpenings,
-    foreground: &[String],
-    player: &str,
-    max_candidate_count: usize,
-) -> Result<Vec<usize>> {
-    if result.candidates.len() > max_candidate_count {
-        return Err(ComponentError::InvalidModelOutput(
-            "return at most the configured candidate count".into(),
-        )
-        .into());
-    }
-    let mut seen = BTreeSet::new();
-    Ok(result
-        .candidates
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| {
-            seen.insert((p.buildup.trim(), p.punch.trim()))
-                && valid_reactive_comedy_opening(p, foreground, player)
-        })
-        .map(|(i, _)| i)
-        .collect())
-}
-
-pub fn dedup_environment_candidates(
-    result: &crate::components::planning::drama::events::EnvironmentCandidates,
-    candidate_count: usize,
-) -> Result<Vec<crate::components::planning::drama::events::EnvironmentCandidate>> {
-    if result.candidates.len() > candidate_count {
-        return Err(ComponentError::InvalidModelOutput(
-            "environment_design exceeded candidate_count".into(),
-        )
-        .into());
-    }
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::with_capacity(result.candidates.len());
-    for candidate in &result.candidates {
-        let condition_trimmed = candidate.condition.trim();
-        if condition_trimmed.is_empty()
-            || !(1..=2).contains(&candidate.sensory_details.len())
-            || candidate
-                .sensory_details
-                .iter()
-                .any(|d| d.trim().is_empty())
-        {
-            return Err(ComponentError::InvalidModelOutput(
-                "invalid environment candidate fields".into(),
-            )
-            .into());
-        }
-        if seen.insert(condition_trimmed.to_owned()) {
-            out.push(candidate.clone());
-        }
-    }
-    Ok(out)
-}
-
-pub fn valid_payoff_opening_indices(
-    result: &Openings,
-    constraints: &OpeningConstraints,
-    max_candidate_count: usize,
-) -> Result<Vec<usize>> {
-    if result.candidates.len() > max_candidate_count {
-        return Err(ComponentError::InvalidModelOutput(
-            "return at most the configured candidate count".into(),
-        )
-        .into());
-    }
-    let mut beginnings = BTreeSet::new();
-    Ok(result
-        .candidates
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| {
-            beginnings.insert(p.beginning.trim())
-                && p.validate_payoff(&constraints.foreground)
-                && constraints
-                    .counterparts
-                    .iter()
-                    .all(|a| p.actors.contains(a))
-        })
-        .map(|(i, _)| i)
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::planning::drama::events::ComedyOpening;
+    use crate::components::planning::drama::events::{ComedyOpening, ComedyOpenings, Openings};
 
     fn sample_opening(buildup: &str) -> ComedyOpening {
         ComedyOpening {
@@ -389,37 +357,31 @@ mod tests {
         };
         let schema = Openings::schema(5).unwrap();
         for count in [0, 1, 3, 5] {
-            let result = Openings {
-                candidates: (0..count).map(opening).collect(),
-            };
+            let result = Openings::new((0..count).map(opening).collect());
             assert!(
                 SchemaValue::new(serde_json::to_value(&result).unwrap())
                     .check(&schema, "payoff")
                     .is_ok()
             );
             assert_eq!(
-                valid_payoff_opening_indices(&result, &constraints, 5).unwrap(),
+                result.check_payoff(&constraints, 5).unwrap().indices(),
                 (0..count).collect::<Vec<_>>()
             );
         }
-        let excessive = Openings {
-            candidates: (0..6).map(opening).collect(),
-        };
+        let excessive = Openings::new((0..6).map(opening).collect());
         assert!(
             SchemaValue::new(serde_json::to_value(&excessive).unwrap())
                 .check(&schema, "payoff")
                 .is_err()
         );
-        assert!(valid_payoff_opening_indices(&excessive, &constraints, 5).is_err());
+        assert!(excessive.check_payoff(&constraints, 5).is_err());
         let mut offscreen = opening(2);
         offscreen.actors = vec!["椰子".into()];
         offscreen.selection_actors = vec!["椰子".into()];
-        let result = Openings {
-            candidates: vec![opening(0), opening(0), opening(1), offscreen],
-        };
+        let result = Openings::new(vec![opening(0), opening(0), opening(1), offscreen]);
         assert_eq!(
-            valid_payoff_opening_indices(&result, &constraints, 5).unwrap(),
-            vec![0, 2]
+            result.check_payoff(&constraints, 5).unwrap().indices(),
+            &[0, 2]
         );
     }
 
@@ -430,31 +392,33 @@ mod tests {
             required: vec!["巧克力".into()],
             counterparts: vec!["香草".into()],
         };
-        let empty = ComedyOpenings { candidates: vec![] };
-        assert_eq!(
-            valid_comedy_opening_indices(&empty, &constraints, 3, true, "").unwrap(),
-            Vec::<usize>::new()
+        let empty = ComedyOpenings::new(vec![]);
+        assert!(
+            empty
+                .check_comedy(&constraints, 3, true, "")
+                .unwrap()
+                .indices()
+                .is_empty()
         );
-        let two_of_three = ComedyOpenings {
-            candidates: vec![
-                sample_opening("a"),
-                sample_opening(" a "),
-                sample_opening("b"),
-            ],
-        };
+        let two_of_three = ComedyOpenings::new(vec![
+            sample_opening("a"),
+            sample_opening(" a "),
+            sample_opening("b"),
+        ]);
         assert_eq!(
-            valid_comedy_opening_indices(&two_of_three, &constraints, 3, true, "").unwrap(),
-            vec![0, 2]
+            two_of_three
+                .check_comedy(&constraints, 3, true, "")
+                .unwrap()
+                .indices(),
+            &[0, 2]
         );
-        let too_many = ComedyOpenings {
-            candidates: vec![
-                sample_opening("a"),
-                sample_opening("b"),
-                sample_opening("c"),
-                sample_opening("d"),
-            ],
-        };
-        assert!(valid_comedy_opening_indices(&too_many, &constraints, 3, true, "").is_err());
+        let too_many = ComedyOpenings::new(vec![
+            sample_opening("a"),
+            sample_opening("b"),
+            sample_opening("c"),
+            sample_opening("d"),
+        ]);
+        assert!(too_many.check_comedy(&constraints, 3, true, "").is_err());
 
         let mut blank = sample_opening("  ");
         assert!(!blank.validate(&constraints.foreground, &constraints.required));
@@ -496,12 +460,17 @@ mod tests {
         valid_volley.mode = ComedyBeatMode::Volley;
         valid_volley.gag_premise = Some("连续梗".into());
 
-        let mixed = ComedyOpenings {
-            candidates: vec![volley_without_premise, closing_with_premise, valid_volley],
-        };
+        let mixed = ComedyOpenings::new(vec![
+            volley_without_premise,
+            closing_with_premise,
+            valid_volley,
+        ]);
         assert_eq!(
-            valid_comedy_opening_indices(&mixed, &constraints, 3, true, "").unwrap(),
-            vec![2]
+            mixed
+                .check_comedy(&constraints, 3, true, "")
+                .unwrap()
+                .indices(),
+            &[2]
         );
 
         let mut reactive_closing = sample_opening("r1");
@@ -513,12 +482,14 @@ mod tests {
         let mut reactive_bad_prefix = sample_opening("r3");
         reactive_bad_prefix.selection_actors.clear();
         reactive_bad_prefix.punch = "嘉祥：抢话了".into();
-        let reactive = ComedyOpenings {
-            candidates: vec![reactive_closing, reactive_volley, reactive_bad_prefix],
-        };
+        let reactive =
+            ComedyOpenings::new(vec![reactive_closing, reactive_volley, reactive_bad_prefix]);
         assert_eq!(
-            valid_reactive_comedy_indices(&reactive, &constraints.foreground, "嘉祥", 3).unwrap(),
-            vec![0, 1]
+            reactive
+                .check_reactive(&constraints.foreground, "嘉祥", 3)
+                .unwrap()
+                .indices(),
+            &[0, 1]
         );
     }
 }

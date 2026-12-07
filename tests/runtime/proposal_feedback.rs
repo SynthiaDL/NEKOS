@@ -7,7 +7,7 @@ use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::review::{
     client::{AuditTask, ReviewOutput},
-    types::{AuditResult, VerificationResult},
+    types::{AuditResult, AuditResultData, VerificationResult, VerificationResultData},
 };
 use nekos::components::sessions::create_session;
 use nekos_inference::types::{CacheFuture, StructuredClient, StructuredRequest};
@@ -68,12 +68,12 @@ impl ProposalCorrector {
     {
         let scope = context.authority.as_ref().unwrap();
         let shared = context.input.text();
-        let mut result = AuditResult {
+        let mut result = AuditResult::new(AuditResultData {
             proposal_rejections: vec![],
             requires_revision: false,
             review: "通过".into(),
             elapsed_minutes: Some(1),
-        };
+        });
         if scope.lane == "audit:audit_0" {
             let mut calls = self.audit_calls.lock().unwrap();
             *calls += 1;
@@ -103,7 +103,7 @@ impl ProposalCorrector {
         let mut calls = self.verification_calls.lock().unwrap();
         *calls += 1;
         let reject = self.reject_in_verification && *calls == 1;
-        std::future::ready(Ok(output(VerificationResult {
+        std::future::ready(Ok(output(VerificationResult::new(VerificationResultData {
             passed: !reject,
             review: if reject {
                 "返修仍以已接单为前提安排赶工；拒绝未来计划。"
@@ -116,7 +116,7 @@ impl ProposalCorrector {
             } else {
                 vec![]
             },
-        })))
+        }))))
     }
 }
 impl StructuredClient for ProposalCorrector {
@@ -322,6 +322,7 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
+        .into_state()
         .drama
         .unwrap();
     assert_eq!(state.creative.proposal_rejections.len(), 1);

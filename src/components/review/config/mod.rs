@@ -20,6 +20,7 @@ pub struct ReviewPrompts {
     pub no_hard_requirements: String,
     pub findings_intro: String,
     pub soft_adjustments_intro: String,
+    pub writer_rejection_requirements_intro: String,
     pub rejection_requirements_intro: String,
 }
 
@@ -67,8 +68,7 @@ impl AuditWorldMode {
         }
     }
 }
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct AuditConfig {
     pub id: AuditId,
     pub task: AuditTask,
@@ -77,6 +77,64 @@ pub struct AuditConfig {
     pub history: HistoryPolicy,
     pub world: AuditWorldMode,
     pub prefix_scope: PrefixScope,
+}
+
+/// Read-only view of a single audit inside a validated `CheckedReviewConfig`.
+///
+/// ```compile_fail
+/// use nekos::components::review::{
+///     config::AuditConfig,
+///     requests::{AuditInput, audit_request},
+/// };
+/// fn reject_raw(audit: &AuditConfig, input: AuditInput<'_>) {
+///     let _ = audit_request(audit, input);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use nekos::components::review::config::{AuditConfig, CheckedAuditConfig};
+/// fn forge(audit: &AuditConfig) -> CheckedAuditConfig<'_> {
+///     CheckedAuditConfig { config: audit }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct CheckedAuditConfig<'a> {
+    config: &'a AuditConfig,
+}
+
+impl std::ops::Deref for CheckedAuditConfig<'_> {
+    type Target = AuditConfig;
+    fn deref(&self) -> &Self::Target {
+        self.config
+    }
+}
+
+/// Read-only view of repetition settings inside a validated `CheckedReviewConfig`.
+///
+/// ```compile_fail
+/// use nekos::components::review::repetition::{RepetitionConfig, RepetitionInput, prepare};
+/// fn reject_raw(config: &RepetitionConfig, input: &RepetitionInput<'_>) {
+///     let _ = prepare(config, input);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use nekos::components::review::config::CheckedRepetitionConfig;
+/// use nekos::components::review::repetition::RepetitionConfig;
+/// fn forge(config: &RepetitionConfig) -> CheckedRepetitionConfig<'_> {
+///     CheckedRepetitionConfig { config }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct CheckedRepetitionConfig<'a> {
+    config: &'a super::repetition::RepetitionConfig,
+}
+
+impl std::ops::Deref for CheckedRepetitionConfig<'_> {
+    type Target = super::repetition::RepetitionConfig;
+    fn deref(&self) -> &Self::Target {
+        self.config
+    }
 }
 #[derive(Debug, Clone)]
 pub struct SingleReviewConfig {
@@ -120,6 +178,10 @@ impl ReviewConfig {
                 &self.data.prompts.soft_adjustments_intro,
             ),
             (
+                "writer_rejection_requirements_intro",
+                &self.data.prompts.writer_rejection_requirements_intro,
+            ),
+            (
                 "rejection_requirements_intro",
                 &self.data.prompts.rejection_requirements_intro,
             ),
@@ -146,9 +208,9 @@ impl ReviewConfig {
         }
         let mut ids = std::collections::BTreeSet::new();
         for a in &self.data.audits {
-            if a.instructions.trim().is_empty() || !a.history.is_valid() {
+            if a.instructions.trim().is_empty() {
                 return Err(Error::InvalidConfiguration(
-                    "audit requires instructions and valid history policy".into(),
+                    "audit requires non-empty instructions".into(),
                 ));
             }
             if matches!(a.id.as_str(), "revision_continuity" | "verification") {
@@ -175,9 +237,9 @@ impl ReviewConfig {
             }
         }
         for stage in [&self.data.verification, &self.data.revision_continuity] {
-            if stage.instructions.trim().is_empty() || !stage.history.is_valid() {
+            if stage.instructions.trim().is_empty() {
                 return Err(Error::InvalidConfiguration(
-                    "review functions require instructions and valid history policies".into(),
+                    "review functions require non-empty instructions".into(),
                 ));
             }
         }
@@ -256,8 +318,28 @@ impl std::ops::Deref for ReviewConfig<ConfigChecked> {
 }
 
 impl ReviewConfig<ConfigChecked> {
-    pub fn continuity(&self) -> &AuditConfig {
-        &self.data.audits[self.state.continuity_index]
+    pub fn audits(&self) -> impl ExactSizeIterator<Item = CheckedAuditConfig<'_>> {
+        self.data
+            .audits
+            .iter()
+            .map(|config| CheckedAuditConfig { config })
+    }
+    pub fn audit(&self, id: &AuditId) -> Option<CheckedAuditConfig<'_>> {
+        self.data
+            .audits
+            .iter()
+            .find(|audit| &audit.id == id)
+            .map(|config| CheckedAuditConfig { config })
+    }
+    pub fn continuity(&self) -> CheckedAuditConfig<'_> {
+        CheckedAuditConfig {
+            config: &self.data.audits[self.state.continuity_index],
+        }
+    }
+    pub fn repetition(&self) -> CheckedRepetitionConfig<'_> {
+        CheckedRepetitionConfig {
+            config: &self.data.repetition,
+        }
     }
     pub fn continuity_index(&self) -> usize {
         self.state.continuity_index
@@ -429,10 +511,7 @@ mod tests {
 
     #[test]
     fn shared_prefix_scope_requires_identical_history_policies() {
-        let compact = HistoryPolicy::Compact {
-            compaction_limit: 55_000,
-            retain_turns: 5,
-        };
+        let compact = HistoryPolicy::compact(55_000, 5).unwrap();
         let mut mismatch_audit = config();
         let shared = mismatch_audit
             .audits
@@ -454,7 +533,7 @@ mod tests {
         allowed.verification.prefix_scope = PrefixScope::Private;
         allowed.verification.history = compact;
         allowed.audits[0].prefix_scope = PrefixScope::Private;
-        allowed.audits[0].history = HistoryPolicy::Full;
+        allowed.audits[0].history = HistoryPolicy::full();
         allowed.check().unwrap();
     }
 
@@ -462,23 +541,17 @@ mod tests {
     fn repetition_history_retain_turns_cannot_be_smaller_than_replay_window() {
         let mut bad = config();
         bad.repetition.replay_window = 16;
-        bad.repetition.history = HistoryPolicy::Compact {
-            compaction_limit: 55_000,
-            retain_turns: 15,
-        };
+        bad.repetition.history = HistoryPolicy::compact(55_000, 15).unwrap();
         let err = bad.check().unwrap_err().to_string();
         assert!(err.contains("repetition.replay_window"), "{err}");
 
         let mut ok_exact = config();
         ok_exact.repetition.replay_window = 16;
-        ok_exact.repetition.history = HistoryPolicy::Compact {
-            compaction_limit: 55_000,
-            retain_turns: 16,
-        };
+        ok_exact.repetition.history = HistoryPolicy::compact(55_000, 16).unwrap();
         ok_exact.check().unwrap();
 
         let mut ok_full = config();
-        ok_full.repetition.history = HistoryPolicy::Full;
+        ok_full.repetition.history = HistoryPolicy::full();
         ok_full.check().unwrap();
     }
 
@@ -501,6 +574,16 @@ mod tests {
         untrimmed.prompts.findings_intro = " 请落实 ".into();
         let err = untrimmed.check().unwrap_err().to_string();
         assert!(err.contains("prompts.findings_intro"), "{err}");
+
+        let mut blank_writer_intro = config();
+        blank_writer_intro
+            .prompts
+            .writer_rejection_requirements_intro = "  ".into();
+        let err = blank_writer_intro.check().unwrap_err().to_string();
+        assert!(
+            err.contains("prompts.writer_rejection_requirements_intro"),
+            "{err}"
+        );
     }
 
     #[test]

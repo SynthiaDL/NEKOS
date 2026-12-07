@@ -1,36 +1,67 @@
 //! Turn-based labels and deterministic, independently configured suppression scopes.
 use super::config::{DecisionConfig, Eligibility, Rule, RuleSet, TaskChecked, TaskConfig};
 use rand::{Rng, SeedableRng};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Detection {
-    pub actor: String,
-    pub turn: String,
-    pub present: bool,
-    pub evidence: String,
-}
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct RuleResult {
-    pub rule_id: String,
-    pub results: Vec<Detection>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Recognition {
-    pub rules: Vec<RuleResult>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Validated turn-level expression label produced only by the `expression_tasks` boundary.
+///
+/// ```compile_fail
+/// use nekos::components::expression_tasks::policy::Label;
+/// fn deserialize_label(raw: &str) -> Label {
+///     serde_json::from_str(raw).unwrap()
+/// }
+/// ```
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Label {
-    pub rule_id: String,
-    pub actor: String,
-    pub present: bool,
-    pub evidence: String,
+    rule_id: String,
+    actor: String,
+    present: bool,
+    evidence: String,
+}
+
+impl Label {
+    pub(super) fn checked(
+        rule_id: String,
+        actor: String,
+        present: bool,
+        evidence: String,
+    ) -> crate::components::error::Result<Self> {
+        if rule_id.trim().is_empty()
+            || actor.trim().is_empty()
+            || (present && evidence.trim().is_empty())
+            || (!present && !evidence.is_empty())
+        {
+            return Err(crate::components::error::Error::InvalidModelOutput(
+                "expression label requires non-empty rule_id/actor and consistent present/evidence"
+                    .into(),
+            ));
+        }
+        Ok(Self {
+            rule_id,
+            actor,
+            present,
+            evidence,
+        })
+    }
+
+    pub fn rule_id(&self) -> &str {
+        &self.rule_id
+    }
+
+    pub fn actor(&self) -> &str {
+        &self.actor
+    }
+
+    pub fn present(&self) -> bool {
+        self.present
+    }
+
+    pub fn evidence(&self) -> &str {
+        &self.evidence
+    }
 }
 /// All speech by a speaker in this turn, with action spans excluded.
 pub fn speech(rules: &RuleSet, narrative: &str, player: &str) -> BTreeMap<String, String> {
@@ -71,38 +102,95 @@ pub fn speech(rules: &RuleSet, narrative: &str, player: &str) -> BTreeMap<String
     out
 }
 pub type Selection = BTreeMap<usize, BTreeMap<String, BTreeSet<String>>>;
+
+fn select_history_tail<T, F>(
+    task: &TaskConfig<TaskChecked>,
+    turn_count: usize,
+    mut speech_at: F,
+    mut on_selected: impl FnMut(usize, T),
+) -> Selection
+where
+    T: Borrow<BTreeMap<String, String>>,
+    F: FnMut(usize) -> T,
+{
+    struct ActiveGroup<'a> {
+        rule_id: &'a str,
+        actors: &'a [String],
+        start_index: usize,
+        remaining: usize,
+    }
+    let mut active = Vec::new();
+    for r in task.ruleset.rules.iter().filter(|r| r.enabled) {
+        if let DecisionConfig::Frequency { groups } = &r.decision {
+            for g in groups {
+                if g.speaking_turn_window > 0 {
+                    active.push(ActiveGroup {
+                        rule_id: &r.id,
+                        actors: &g.actors,
+                        start_index: g.horizon.start_index(turn_count),
+                        remaining: g.speaking_turn_window,
+                    });
+                }
+            }
+        }
+    }
+    let mut selected = Selection::new();
+    for i in (0..turn_count).rev() {
+        if !active.iter().any(|g| g.remaining > 0 && i >= g.start_index) {
+            break;
+        }
+        let turn_speech = speech_at(i);
+        let speech_map = turn_speech.borrow();
+        let mut turn_selected = false;
+        for g in &mut active {
+            if g.remaining == 0 || i < g.start_index {
+                continue;
+            }
+            if g.actors.iter().any(|actor| speech_map.contains_key(actor)) {
+                g.remaining -= 1;
+                turn_selected = true;
+                let rule_entry = selected
+                    .entry(i)
+                    .or_default()
+                    .entry(g.rule_id.to_owned())
+                    .or_default();
+                for actor in g.actors {
+                    if speech_map.contains_key(actor) {
+                        rule_entry.insert(actor.clone());
+                    }
+                }
+            }
+        }
+        if turn_selected {
+            on_selected(i, turn_speech);
+        }
+    }
+    selected
+}
+
 /// Select only samples consumed by an enabled policy. No rule-name dispatch.
 pub fn history_selection(
     task: &TaskConfig<TaskChecked>,
     turns: &[BTreeMap<String, String>],
 ) -> Selection {
-    let mut selected = Selection::new();
-    let mut add = |i: usize, r: &Rule, a: &str| {
-        selected
-            .entry(i)
-            .or_default()
-            .entry(r.id.clone())
-            .or_default()
-            .insert(a.into());
-    };
-    for r in task.ruleset.rules.iter().filter(|r| r.enabled) {
-        if let DecisionConfig::Frequency { groups } = &r.decision {
-            for g in groups {
-                for i in (g.horizon.start_index(turns.len())..turns.len())
-                    .rev()
-                    .filter(|i| g.actors.iter().any(|actor| turns[*i].contains_key(actor)))
-                    .take(g.speaking_turn_window)
-                {
-                    for actor in &g.actors {
-                        if turns[i].contains_key(actor) {
-                            add(i, r, actor);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    selected
+    select_history_tail(task, turns.len(), |i| &turns[i], |_, _| {})
+}
+
+/// Tail-first lazy selection that computes speech only until every active group has
+/// gathered its speaking window or reached its lookback horizon.
+pub(super) fn select_history_lazy<F>(
+    task: &TaskConfig<TaskChecked>,
+    turn_count: usize,
+    speech_at: F,
+) -> (Selection, BTreeMap<usize, BTreeMap<String, String>>)
+where
+    F: FnMut(usize) -> BTreeMap<String, String>,
+{
+    let mut speeches = BTreeMap::new();
+    let selection = select_history_tail(task, turn_count, speech_at, |i, speech| {
+        speeches.insert(i, speech);
+    });
+    (selection, speeches)
 }
 #[derive(Debug, Serialize)]
 pub struct Gate {

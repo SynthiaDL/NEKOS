@@ -4,7 +4,7 @@ use super::support::{
 };
 use crate::common::fixture_runtime;
 use nekos::components::error::Error as ComponentError;
-use nekos::components::review::types::AuditResult;
+use nekos::components::review::types::{AuditResult, AuditResultData};
 use nekos::components::sessions::create_session;
 use nekos_inference::Error as InferenceError;
 use std::{
@@ -64,12 +64,12 @@ async fn every_configured_audit_is_executed_and_recorded() {
         FakeWriter::successful(1),
         FakeReviewClient {
             audits: Arc::new(Mutex::new(VecDeque::from_iter((0..5).map(|_| {
-                Ok(AuditResult {
+                Ok(AuditResult::new(AuditResultData {
                     proposal_rejections: Vec::new(),
                     requires_revision: false,
                     review: "通过。".into(),
                     elapsed_minutes: Some(1),
-                })
+                }))
             })))),
             verification: Arc::new(Mutex::new(VecDeque::new())),
         },
@@ -111,24 +111,24 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
     let corrector = FakeReviewClient {
         audits: Arc::new(Mutex::new(VecDeque::from([
             Err(ComponentError::InvalidModelOutput("audit failed".into()).into()),
-            Ok(AuditResult {
+            Ok(AuditResult::new(AuditResultData {
                 proposal_rejections: Vec::new(),
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
-            }),
-            Ok(AuditResult {
+            })),
+            Ok(AuditResult::new(AuditResultData {
                 proposal_rejections: Vec::new(),
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
-            }),
-            Ok(AuditResult {
+            })),
+            Ok(AuditResult::new(AuditResultData {
                 proposal_rejections: Vec::new(),
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
-            }),
+            })),
         ]))),
         verification: Arc::new(Mutex::new(VecDeque::new())),
     };
@@ -160,12 +160,12 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
         .await
         .unwrap();
     let pass = || {
-        Ok(AuditResult {
+        Ok(AuditResult::new(AuditResultData {
             proposal_rejections: Vec::new(),
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
-        })
+        }))
     };
     let corrector = FakeReviewClient {
         audits: Arc::new(Mutex::new(VecDeque::from([
@@ -205,7 +205,6 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
 
 #[tokio::test]
 async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     #[derive(Clone)]
     struct Gated {
         calls: Arc<std::sync::atomic::AtomicUsize>,
@@ -239,6 +238,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
             })
         }
     }
+    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await

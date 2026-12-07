@@ -85,11 +85,13 @@ async fn empty_input_is_revised_when_the_audit_rejects_the_draft() {
         first.review = "修复空输入续写中的错误".into();
     }
     corrector.verification.lock().unwrap().push_back(Ok(
-        nekos::components::review::types::VerificationResult {
-            passed: true,
-            review: "已修复".into(),
-            proposal_rejections: vec![],
-        },
+        nekos::components::review::types::VerificationResult::new(
+            nekos::components::review::types::VerificationResultData {
+                passed: true,
+                review: "已修复".into(),
+                proposal_rejections: vec![],
+            },
+        ),
     ));
     let inputs = writer.writes.clone();
     let runtime = fixture_runtime(

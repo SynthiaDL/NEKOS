@@ -3,7 +3,6 @@ use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use nekos::Result;
 use nekos::orchestrator::Orchestrator;
 use nekos_inference::types::StructuredClient;
-use std::io::IsTerminal;
 mod command;
 mod drama_debug;
 mod execute;
@@ -140,20 +139,17 @@ async fn run_loop<
         );
         let prior_owner = executor.foreground().cloned();
         let execution = if is_turn_generating {
-            let show_progress = std::io::stderr().is_terminal();
-            let progress = move |p: nekos::orchestrator::TurnProgress| {
-                if show_progress {
-                    eprintln!("{}", p.description());
-                }
-            };
+            let progress = terminal::Terminal::progress_reporter();
             let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
             let ctrl_c_task = tokio::spawn(async move {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    eprintln!("正在取消当前回合并清理后端会话...");
-                    let _ = cancel_tx.send(());
-                    if tokio::signal::ctrl_c().await.is_ok() {
-                        std::process::exit(130);
-                    }
+                if handle_turn_ctrl_c(
+                    tokio::signal::ctrl_c,
+                    cancel_tx,
+                    terminal::Terminal::print_cancelling,
+                )
+                .await
+                {
+                    std::process::exit(130);
                 }
             });
             let execution = executor
@@ -190,5 +186,24 @@ async fn run_loop<
     }
     Ok(std::process::ExitCode::SUCCESS)
 }
+
+async fn handle_turn_ctrl_c<F, Fut>(
+    mut wait_ctrl_c: F,
+    cancel_tx: tokio::sync::oneshot::Sender<()>,
+    on_cancelling: impl FnOnce(),
+) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<()>>,
+{
+    if wait_ctrl_c().await.is_ok() && cancel_tx.send(()).is_ok() {
+        on_cancelling();
+        if wait_ctrl_c().await.is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests;

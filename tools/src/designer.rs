@@ -1,9 +1,7 @@
 //! Isolated designer artifacts and request envelopes; production validation stays in NEKOS.
 use nekos::Result;
 use nekos::components::error::Error as ComponentError;
-use nekos::components::planning::designer::{
-    OpeningConstraints, valid_comedy_opening_indices, valid_payoff_opening_indices,
-};
+use nekos::components::planning::designer::OpeningConstraints;
 use nekos::components::planning::drama::events::ComedyOpenings;
 use nekos::components::planning::drama::events::CreativePlanningConfig;
 use nekos::components::planning::drama::events::CreativeState;
@@ -327,16 +325,19 @@ pub fn validate_designer_output(
 ) -> Result<Value> {
     match &input.state {
         PhaseChecked::Comedy { constraints, .. } => {
-            let result: ComedyOpenings = raw.decode()?;
-            Ok(
-                serde_json::json!({"valid_indices": valid_comedy_opening_indices(&result, constraints, candidate_count, true, &input.player_character)?}),
-            )
+            let checked = raw.decode::<ComedyOpenings>()?.check_comedy(
+                constraints,
+                candidate_count,
+                true,
+                &input.player_character,
+            )?;
+            Ok(serde_json::json!({"valid_indices": checked.indices()}))
         }
         PhaseChecked::Payoff { constraints, .. } => {
-            let result: Openings = raw.decode()?;
-            Ok(
-                serde_json::json!({"valid_indices": valid_payoff_opening_indices(&result, constraints, candidate_count)?}),
-            )
+            let checked = raw
+                .decode::<Openings>()?
+                .check_payoff(constraints, candidate_count)?;
+            Ok(serde_json::json!({"valid_indices": checked.indices()}))
         }
         PhaseChecked::Setups { target_turns } => {
             let committed = input
@@ -347,18 +348,22 @@ pub fn validate_designer_output(
                 .map(|t| (t.turn, t.narrative.as_str()))
                 .collect::<Vec<_>>();
             let turn = committed.iter().map(|(turn, _)| *turn).max().unwrap_or(0) + 1;
+            let scanned_turn = target_turns.iter().copied().max().unwrap_or(turn);
             let at = input
                 .reference
                 .get("committed_time")
                 .and_then(|v| v.as_str())
                 .filter(|s| nekos::components::turns::time::timestamp(s).is_ok())
                 .unwrap_or("1970-01-01T00:00:00Z");
+            let proposals = raw.decode::<HookProposals>()?.check(
+                target_turns,
+                committed.iter().map(|(turn, _)| *turn),
+                candidate_count,
+            )?;
             let mut state = CreativeState::default();
             state.accept_hooks(
-                &raw.decode()?,
-                target_turns,
-                &committed,
-                candidate_count,
+                &proposals,
+                scanned_turn,
                 &serde_json::to_string(input)?,
                 turn,
                 at,

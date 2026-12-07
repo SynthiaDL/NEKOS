@@ -325,16 +325,36 @@ async fn native_unsupported_options_are_errors() {
         let (backend, _fixture, _environment) = backend(kind);
         let storage = Storage::open_in_memory().await.unwrap();
         let rt = Runtime::new(backend, storage);
-        for opt in [CallOptions {
-            thinking_enabled: Some(false),
-            ..Default::default()
-        }] {
+        let mut r = request();
+        r.options = CallOptions {
+            reasoning_effort: Some("   ".into()),
+        };
+        assert!(
+            matches!(
+                rt.execute(r, &context("ordinary")).await,
+                Err(InferenceError::InvalidCallOptions(_))
+            ),
+            "{kind}"
+        );
+        if kind == "codex" {
+            let mut history_ctx = context("ordinary");
+            history_ctx.kind = nekos_inference::ContextKind::History;
+            assert!(
+                matches!(
+                    rt.execute(request(), &history_ctx).await,
+                    Err(InferenceError::UnsupportedCallOption { .. })
+                ),
+                "{kind}"
+            );
+        } else {
             let mut r = request();
-            r.options = opt;
+            r.options = CallOptions {
+                reasoning_effort: Some("unsupported-effort".into()),
+            };
             assert!(
                 matches!(
                     rt.execute(r, &context("ordinary")).await,
-                    Err(InferenceError::UnsupportedCallOption { .. })
+                    Err(InferenceError::InvalidCallOptions(_))
                 ),
                 "{kind}"
             );
