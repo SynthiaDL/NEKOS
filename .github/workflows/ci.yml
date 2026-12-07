@@ -14,6 +14,7 @@ permissions:
 
 env:
   RUST_TOOLCHAIN: "1.98.0"
+  CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
 
 jobs:
@@ -56,6 +57,46 @@ jobs:
     name: Test (x86_64-pc-windows-msvc)
     runs-on: windows-latest
     steps:
+      - name: Configure Windows Defender exclusions and lld-link
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $exclusions = @(
+            $env:GITHUB_WORKSPACE,
+            (Join-Path $env:USERPROFILE ".cargo"),
+            (Join-Path $env:USERPROFILE ".rustup"),
+            $env:TEMP,
+            $env:RUNNER_TEMP
+          ) | Where-Object { $_ } | Select-Object -Unique
+          if ((Get-Command Add-MpPreference -ErrorAction SilentlyContinue) -and
+              (Get-Service WinDefend -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "Running" })) {
+            Add-MpPreference -ExclusionPath $exclusions
+            Write-Host "Added Windows Defender exclusions: $($exclusions -join ', ')"
+          } else {
+            Write-Host "Windows Defender service not running; skipping exclusions."
+          }
+
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          $lld = Get-Command lld-link.exe -ErrorAction SilentlyContinue
+          if ($lld) {
+            $lldPath = $lld.Source
+          } else {
+            $candidates = @("C:\Program Files\LLVM\bin\lld-link.exe") + @(
+              Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\Llvm\x64\bin\lld-link.exe" -ErrorAction SilentlyContinue |
+                ForEach-Object { $_.FullName }
+            )
+            $lldPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if ($lldPath) {
+              [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$(Split-Path -Parent $lldPath)`n", $utf8NoBom)
+            }
+          }
+          if (-not $lldPath) {
+            throw "lld-link.exe not found on runner"
+          }
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link.exe`n", $utf8NoBom)
+          Write-Host "Configured lld-link: $lldPath"
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
