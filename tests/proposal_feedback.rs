@@ -71,7 +71,6 @@ fn fixture() -> DramaState {
             new_details: vec![],
             actors: vec!["红豆".into()],
             selection_actors: vec!["红豆".into()],
-            unresolved: "红豆如何认错".into(),
         },
     });
     s
@@ -207,14 +206,14 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     )
     .unwrap();
     assert!(view.get("drama").is_none());
-    assert!(!writer.contains("红豆如何认错"));
+    assert!(!writer.contains("红豆自己批准过，大家揭穿她嘴硬"));
     assert!(!writer.contains("配方背面有红豆当年的批准记录"));
     assert!(!writer.contains("## 本轮计时契约"));
     assert!(writer.contains("future impact"));
     assert!(!writer.contains("proposal_ref"));
     assert!(authority.contains("红豆批准配方就不能抱怨嘉祥当面认可私下批评"));
     assert!(authority.contains("\"rejected\":true"));
-    assert!(!authority.contains("红豆如何认错"));
+    assert!(!authority.contains("红豆自己批准过，大家揭穿她嘴硬"));
     assert!(!authority.contains("\"original\""));
     assert!(!authority.contains("\"sources\""));
 }
@@ -358,7 +357,6 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
             new_details: vec![],
             actors: vec!["红豆".into()],
             selection_actors: vec!["红豆".into()],
-            unresolved: "现在想怎么改配方".into(),
         },
     });
     let next = catalog(&s, 4);
@@ -377,7 +375,7 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
         },
     );
     let (writer, _) = render_inputs(Some(&inputs), Some(&world), &next, &records, 4).unwrap();
-    assert!(writer.contains("现在想怎么改配方"));
+    assert!(writer.contains("看见自己的试吃记录，红豆想起当年的口味"));
     assert!(writer.contains("批准记录与她的抱怨并不矛盾"));
     assert!(!writer.contains("\"rejected\":true"));
 }

@@ -424,10 +424,9 @@ mod tests {
             hook_id: "hk-payoff".into(),
             opening: Opening {
                 beginning: "REJECTED_PAYOFF_OPENING_TEXT".into(),
-                new_details: vec![],
+                new_details: vec!["REJECTED_PAYOFF_DETAIL".into()],
                 actors: vec!["红豆".into()],
                 selection_actors: vec!["红豆".into()],
-                unresolved: "REJECTED_PAYOFF_UNRESOLVED".into(),
             },
         });
         let world_inputs = WorldInputs::from_background(BackgroundUpdate {
@@ -537,12 +536,12 @@ mod tests {
         assert!(verification_text.contains("终验检查"));
         assert!(verification_text.contains("\"rejected\":true"));
         assert!(!verification_text.contains("REJECTED_PAYOFF_OPENING_TEXT"));
-        assert!(!verification_text.contains("REJECTED_PAYOFF_UNRESOLVED"));
+        assert!(!verification_text.contains("REJECTED_PAYOFF_DETAIL"));
 
         assert!(continuity_text.contains("## 本轮计时契约"));
         assert!(continuity_text.contains("\"rejected\":true"));
         assert!(!continuity_text.contains("REJECTED_PAYOFF_OPENING_TEXT"));
-        assert!(!continuity_text.contains("REJECTED_PAYOFF_UNRESOLVED"));
+        assert!(!continuity_text.contains("REJECTED_PAYOFF_DETAIL"));
         assert!(!continuity_text.contains("终验检查"));
     }
 }

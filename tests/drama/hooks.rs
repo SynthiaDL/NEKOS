@@ -144,7 +144,6 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
             new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec![],
-            unresolved: "next".into(),
         },
     });
     assert!(
@@ -480,7 +479,6 @@ fn stepped_payoff_backoff_rotates_resets_on_new_evidence_and_never_auto_expires(
             new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec![],
-            unresolved: "next".into(),
         },
     });
     state

@@ -514,13 +514,11 @@ pub struct Opening {
     pub new_details: Vec<String>,
     pub actors: Vec<String>,
     pub selection_actors: Vec<String>,
-    pub unresolved: String,
 }
 impl Opening {
     /// A payoff has no newly drawn facets; selection actors identify its initiators.
     pub(crate) fn validate_payoff(&self, foreground: &[String]) -> bool {
         !self.beginning.trim().is_empty()
-            && !self.unresolved.trim().is_empty()
             && !self.actors.is_empty()
             && self.actors.iter().all(|a| foreground.contains(a))
             && self
@@ -2678,7 +2676,7 @@ mod wire_tests {
         let mut wire = serde_json::to_value(CreativeState::default()).unwrap();
         wire["selected_payoff"] = json!("hook");
         assert!(serde_json::from_value::<CreativeState>(wire.clone()).is_err());
-        wire["payoff_opening"] = json!({"beginning":"begin","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next"});
+        wire["payoff_opening"] = json!({"beginning":"begin","new_details":[],"actors":["a"],"selection_actors":["a"]});
         let state: CreativeState = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(state.selected_payoff.as_ref().unwrap().hook_id, "hook");
         assert_eq!(serde_json::to_value(state).unwrap(), wire);
@@ -3194,7 +3192,6 @@ mod wire_tests {
             new_details: vec![],
             actors: foreground.clone(),
             selection_actors: vec!["红豆".into()],
-            unresolved: "嘉祥是否需要续茶".into(),
         };
         assert!(opening.validate_payoff(&foreground));
         opening.selection_actors.push("红豆".into());
@@ -3206,7 +3203,7 @@ mod wire_tests {
         opening.actors = foreground.clone();
         opening.selection_actors.clear();
         assert!(opening.validate_payoff(&foreground));
-        opening.unresolved.clear();
+        opening.beginning.clear();
         assert!(!opening.validate_payoff(&foreground));
     }
 

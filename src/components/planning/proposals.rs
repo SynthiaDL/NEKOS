@@ -602,7 +602,6 @@ struct ReviewPayoffOpening<'a> {
     #[serde(skip_serializing_if = "is_empty_slice")]
     new_details: &'a [String],
     actors: &'a [String],
-    unresolved: &'a str,
 }
 
 #[derive(Serialize)]
@@ -665,7 +664,6 @@ impl<'a> ReviewProposalContent<'a> {
                 beginning: &opening.beginning,
                 new_details: &opening.new_details,
                 actors: &opening.actors,
-                unresolved: &opening.unresolved,
             }),
             ProposalContent::Setup { candidate, .. } => Self::Setup(ReviewSetupCandidate {
                 detail: &candidate.detail,

@@ -314,7 +314,6 @@ mod tests {
                 new_details: vec![],
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],
-                unresolved: "next".into(),
             },
         });
         let plan = plan_with_state(NOW, state);
