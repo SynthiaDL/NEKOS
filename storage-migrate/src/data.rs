@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 #[derive(Debug, Default)]
 pub struct DataInspection {
@@ -30,26 +31,47 @@ struct Plan {
     materialized_documents: usize,
 }
 
+fn migrate_planning_payload(
+    version: u32,
+    payload: &str,
+    ctx: planning::MigrationContext<'_>,
+) -> Result<(u32, String, bool, planning::BackfillActorMap)> {
+    let value: Value = serde_json::from_str(payload)?;
+    ensure!(!value.is_null(), "JSON null is not a tombstone");
+    let (migrated, reset) = planning::migrate(value, version, ctx)?;
+    let actors = planning::extract_current_actors(&migrated)?;
+    Ok((36, serde_json::to_string(&migrated)?, reset, actors))
+}
+
 fn document_payload<'a>(
     kind: &str,
     version: u32,
     payload: &str,
     turn: Option<usize>,
-    turn_time: &dyn Fn(usize) -> Option<&'a str>,
-    fallback_time: Option<&str>,
+    turn_time: &'a dyn Fn(usize) -> Option<&'a str>,
+    fallback_time: Option<&'a str>,
 ) -> Result<(u32, String, bool)> {
     let mut value: Value = serde_json::from_str(payload)?;
     if !kind.starts_with("nekos.") {
         return Ok((version, payload.to_owned(), false));
     }
     ensure!(!value.is_null(), "JSON null is not a tombstone");
-    let mut reset = false;
+    let reset = false;
     let current = match kind {
         "nekos.planning" => {
-            let migrated = planning::migrate(value, version, turn, turn_time, fallback_time, true)?;
-            value = migrated.0;
-            reset = migrated.1;
-            35
+            let (current, converted, was_reset, _) = migrate_planning_payload(
+                version,
+                payload,
+                planning::MigrationContext {
+                    turn,
+                    turn_time,
+                    fallback_time,
+                    parent_actors: None,
+                    parent_time: None,
+                    reset: true,
+                },
+            )?;
+            return Ok((current, converted, was_reset));
         }
         "nekos.narrative" => {
             ensure!(
@@ -196,6 +218,7 @@ fn same_payload(a: &str, b: &str) -> bool {
 }
 
 struct TurnMetadata {
+    session_id: String,
     parent: Option<String>,
     number: usize,
     time: String,
@@ -293,19 +316,22 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
     );
     let mut turns_map = BTreeMap::new();
     {
-        let mut q = db.prepare("SELECT id, parent_turn_id, turn_sequence, end_time FROM turns")?;
+        let mut q =
+            db.prepare("SELECT id, session_id, parent_turn_id, turn_sequence, end_time FROM turns")?;
         for row in q.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, usize>(2)?,
-                r.get::<_, String>(3)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, usize>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })? {
-            let (id, parent, seq, end_time) = row?;
+            let (id, session_id, parent, seq, end_time) = row?;
             turns_map.insert(
                 id,
                 TurnMetadata {
+                    session_id,
                     parent,
                     number: seq,
                     time: end_time,
@@ -324,13 +350,13 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
         }
     }
     let mut has_boundary_dependent_planning = false;
-    for (table, column) in [
-        ("initial_documents", "session_id"),
-        ("commit_documents", "turn_id"),
-    ] {
-        let mut query = db.prepare(&format!(
-            "SELECT {column},kind,version,payload_json FROM {table} ORDER BY {column},kind"
-        ))?;
+    let mut initial_actors_by_session: BTreeMap<String, Rc<planning::BackfillActorMap>> =
+        BTreeMap::new();
+    // 1. Inspect and plan all initial_documents (and capture migrated initial offscreen actors per session).
+    {
+        let mut query = db.prepare(
+            "SELECT session_id,kind,version,payload_json FROM initial_documents ORDER BY session_id,kind",
+        )?;
         let documents = query
             .query_map([], |r| {
                 Ok((
@@ -342,26 +368,14 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for (owner, kind, version, payload) in documents {
-            let location = format!("{table}/{owner}/{kind}");
+            let location = format!("initial_documents/{owner}/{kind}");
             if !kind.starts_with("nekos.") {
                 plan.inspection.opaque_documents.push(location.clone());
             }
-            let committed = if table == "commit_documents" {
-                Some(
-                    turns_map
-                        .get(&owner)
-                        .context("commit document references a missing turn")?,
-                )
-            } else {
-                None
-            };
-            let turn = committed.map(|t| t.number);
-            let fallback_time = committed
-                .map(|t| t.time.as_str())
-                .or_else(|| session_times.get(&owner).map(String::as_str));
+            let fallback_time = session_times.get(&owner).map(String::as_str);
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
-                    "nekos.planning" if (16..=35).contains(&version) => 35,
+                    "nekos.planning" if (16..=36).contains(&version) => 36,
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
                     "nekos.response.writer" | "nekos.options" | "nekos.expression-tasks"
                         if version == 1 =>
@@ -378,7 +392,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                 };
                 if version != current {
                     plan.documents.push(DocumentChange {
-                        table,
+                        table: "initial_documents",
                         owner,
                         kind,
                         version: current,
@@ -389,14 +403,129 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                 }
                 continue;
             };
-            has_boundary_dependent_planning |=
-                kind == "nekos.planning" && (16..=18).contains(&version);
+            if kind == "nekos.planning" {
+                has_boundary_dependent_planning |= (16..=18).contains(&version);
+                let no_turn_time = |_| None;
+                match migrate_planning_payload(
+                    version,
+                    &payload,
+                    planning::MigrationContext {
+                        turn: None,
+                        turn_time: &no_turn_time,
+                        fallback_time,
+                        parent_actors: None,
+                        parent_time: None,
+                        reset: true,
+                    },
+                )
+                .with_context(|| location.clone())
+                {
+                    Ok((current, converted, reset, actors)) => {
+                        initial_actors_by_session.insert(owner.clone(), Rc::new(actors));
+                        if reset {
+                            plan.inspection.reset_required.push(location.clone());
+                        }
+                        if version != current || !same_payload(&payload, &converted) {
+                            plan.inspection.legacy_records += 1;
+                            plan.inspection.legacy_locations.push(location.clone());
+                            plan.clear_caches = true;
+                            plan.documents.push(DocumentChange {
+                                table: "initial_documents",
+                                owner,
+                                kind,
+                                version: current,
+                                payload: Some(converted),
+                            });
+                        }
+                    }
+                    Err(error) => plan.inspection.issues.push(format!("{error:#}")),
+                }
+                continue;
+            }
+            match document_payload(&kind, version, &payload, None, &|_| None, fallback_time)
+                .with_context(|| location.clone())
+            {
+                Ok((current, converted, reset)) => {
+                    if reset {
+                        plan.inspection.reset_required.push(location.clone());
+                    }
+                    if version != current || !same_payload(&payload, &converted) {
+                        plan.inspection.legacy_records += 1;
+                        plan.inspection.legacy_locations.push(location.clone());
+                        plan.clear_caches = true;
+                        plan.documents.push(DocumentChange {
+                            table: "initial_documents",
+                            owner,
+                            kind,
+                            version: current,
+                            payload: Some(converted),
+                        });
+                    }
+                }
+                Err(error) => plan.inspection.issues.push(format!("{error:#}")),
+            }
+        }
+    }
+    // 2. Non-planning commit_documents are independent of turn ancestry.
+    {
+        let mut query = db.prepare(
+            "SELECT turn_id,kind,version,payload_json FROM commit_documents WHERE kind!='nekos.planning' ORDER BY turn_id,kind",
+        )?;
+        let documents = query
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, u32>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (owner, kind, version, payload) in documents {
+            let location = format!("commit_documents/{owner}/{kind}");
+            if !kind.starts_with("nekos.") {
+                plan.inspection.opaque_documents.push(location.clone());
+            }
+            let committed = turns_map
+                .get(&owner)
+                .context("commit document references a missing turn")?;
+            let turn = Some(committed.number);
+            let fallback_time = Some(committed.time.as_str());
+            let Some(payload) = payload else {
+                let current = match kind.as_str() {
+                    "nekos.narrative" if (1..=2).contains(&version) => 2,
+                    "nekos.response.writer" | "nekos.options" | "nekos.expression-tasks"
+                        if version == 1 =>
+                    {
+                        1
+                    }
+                    k if !k.starts_with("nekos.") => version,
+                    _ => {
+                        plan.inspection.issues.push(format!(
+                            "{location}: unsupported tombstone version {version}"
+                        ));
+                        continue;
+                    }
+                };
+                if version != current {
+                    plan.documents.push(DocumentChange {
+                        table: "commit_documents",
+                        owner,
+                        kind,
+                        version: current,
+                        payload: None,
+                    });
+                    plan.inspection.legacy_records += 1;
+                    plan.inspection.legacy_locations.push(location.clone());
+                }
+                continue;
+            };
             match document_payload(
                 &kind,
                 version,
                 &payload,
                 turn,
-                &|number| committed.and_then(|_| turn_time(&owner, number)),
+                &|number| turn_time(&owner, number),
                 fallback_time,
             )
             .with_context(|| location.clone())
@@ -410,7 +539,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                         plan.inspection.legacy_locations.push(location.clone());
                         plan.clear_caches = true;
                         plan.documents.push(DocumentChange {
-                            table,
+                            table: "commit_documents",
                             owner,
                             kind,
                             version: current,
@@ -422,10 +551,147 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             }
         }
     }
+    // 3. Walk the turn DAG once in O(N) preorder to migrate `nekos.planning` commits and
+    //    backfill v36 offscreen timing/stint trajectories across all sessions and branches.
+    let mut effective_actors_by_turn: BTreeMap<String, Rc<planning::BackfillActorMap>> =
+        BTreeMap::new();
+    {
+        let mut query = db.prepare(
+            "SELECT turn_id,version,payload_json FROM commit_documents WHERE kind='nekos.planning' ORDER BY turn_id",
+        )?;
+        let mut planning_commits: BTreeMap<String, (u32, Option<String>)> = BTreeMap::new();
+        for row in query.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, u32>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })? {
+            let (turn_id, version, payload) = row?;
+            if !turns_map.contains_key(&turn_id) {
+                bail!("commit document references a missing turn");
+            }
+            if payload.is_some() && (16..=18).contains(&version) {
+                has_boundary_dependent_planning = true;
+            }
+            planning_commits.insert(turn_id, (version, payload));
+        }
+
+        let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut roots: Vec<&str> = Vec::new();
+        for (id, turn) in &turns_map {
+            if let Some(parent) = &turn.parent {
+                children.entry(parent.as_str()).or_default().push(id.as_str());
+            } else {
+                roots.push(id.as_str());
+            }
+        }
+        let empty_actors = Rc::new(planning::BackfillActorMap::new());
+        let mut stack: Vec<(&str, Rc<planning::BackfillActorMap>, Option<&str>)> =
+            Vec::with_capacity(roots.len());
+        for &root_id in roots.iter().rev() {
+            let root = &turns_map[root_id];
+            let initial_actors = initial_actors_by_session
+                .get(&root.session_id)
+                .cloned()
+                .unwrap_or_else(|| Rc::clone(&empty_actors));
+            let initial_time = session_times.get(&root.session_id).map(String::as_str);
+            stack.push((root_id, initial_actors, initial_time));
+        }
+        while let Some((turn_id, parent_actors, parent_time)) = stack.pop() {
+            let turn = &turns_map[turn_id];
+            let effective_actors = if let Some((version, payload_opt)) =
+                planning_commits.get(turn_id)
+            {
+                let location = format!("commit_documents/{turn_id}/nekos.planning");
+                if let Some(payload) = payload_opt {
+                    let lookup_time = |number| turn_time(turn_id, number);
+                    match migrate_planning_payload(
+                        *version,
+                        payload,
+                        planning::MigrationContext {
+                            turn: Some(turn.number),
+                            turn_time: &lookup_time,
+                            fallback_time: Some(turn.time.as_str()),
+                            parent_actors: Some(&parent_actors),
+                            parent_time,
+                            reset: true,
+                        },
+                    )
+                    .with_context(|| location.clone())
+                    {
+                        Ok((current, converted, reset, actors)) => {
+                            if reset {
+                                plan.inspection.reset_required.push(location.clone());
+                            }
+                            if *version != current || !same_payload(payload, &converted) {
+                                plan.inspection.legacy_records += 1;
+                                plan.inspection.legacy_locations.push(location.clone());
+                                plan.clear_caches = true;
+                                plan.documents.push(DocumentChange {
+                                    table: "commit_documents",
+                                    owner: turn_id.to_owned(),
+                                    kind: "nekos.planning".into(),
+                                    version: current,
+                                    payload: Some(converted),
+                                });
+                            }
+                            Rc::new(actors)
+                        }
+                        Err(error) => {
+                            plan.inspection.issues.push(format!("{error:#}"));
+                            Rc::clone(&parent_actors)
+                        }
+                    }
+                } else {
+                    if (16..=36).contains(version) {
+                        if *version != 36 {
+                            plan.documents.push(DocumentChange {
+                                table: "commit_documents",
+                                owner: turn_id.to_owned(),
+                                kind: "nekos.planning".into(),
+                                version: 36,
+                                payload: None,
+                            });
+                            plan.inspection.legacy_records += 1;
+                            plan.inspection.legacy_locations.push(location);
+                        }
+                    } else {
+                        plan.inspection.issues.push(format!(
+                            "{location}: unsupported tombstone version {version}"
+                        ));
+                    }
+                    Rc::clone(&empty_actors)
+                }
+            } else {
+                Rc::clone(&parent_actors)
+            };
+            if has_boundary_dependent_planning {
+                effective_actors_by_turn.insert(turn_id.to_owned(), Rc::clone(&effective_actors));
+            }
+            if let Some(kids) = children.get(turn_id) {
+                for &child_id in kids.iter().rev() {
+                    stack.push((
+                        child_id,
+                        Rc::clone(&effective_actors),
+                        Some(turn.time.as_str()),
+                    ));
+                }
+            }
+        }
+    }
     // Explicit documents were already converted at their own boundary. Materialize
     // only sparse descendants that inherit a boundary-dependent legacy source.
     if has_boundary_dependent_planning {
-        materialize_inherited_planning(db, &turns_map, &turn_time, &mut plan)?;
+        materialize_inherited_planning(
+            db,
+            &turns_map,
+            &session_times,
+            &initial_actors_by_session,
+            &effective_actors_by_turn,
+            &turn_time,
+            &mut plan,
+        )?;
     }
     for table in ["turns", "generation_stages"] {
         let columns = if table == "turns" {
@@ -557,6 +823,9 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
 fn materialize_inherited_planning<'a>(
     db: &Connection,
     turns_map: &BTreeMap<String, TurnMetadata>,
+    session_times: &BTreeMap<String, String>,
+    initial_actors_by_session: &BTreeMap<String, Rc<planning::BackfillActorMap>>,
+    effective_actors_by_turn: &BTreeMap<String, Rc<planning::BackfillActorMap>>,
     turn_time: &dyn Fn(&str, usize) -> Option<&'a str>,
     plan: &mut Plan,
 ) -> Result<()> {
@@ -586,16 +855,34 @@ fn materialize_inherited_planning<'a>(
         let version = row.get(2)?;
         let payload: String = row.get(3)?;
         let location = format!("commit_documents/{id}/nekos.planning");
-        let fallback = turns_map.get(&id).map(|t| t.time.as_str());
-        match document_payload(
-            "nekos.planning",
+        let meta = turns_map.get(&id);
+        let fallback = meta.map(|t| t.time.as_str());
+        let parent_actors = meta.and_then(|t| {
+            t.parent
+                .as_deref()
+                .and_then(|pid| effective_actors_by_turn.get(pid))
+                .or_else(|| initial_actors_by_session.get(&t.session_id))
+        });
+        let parent_time = meta.and_then(|t| {
+            t.parent
+                .as_deref()
+                .and_then(|pid| turns_map.get(pid).map(|p| p.time.as_str()))
+                .or_else(|| session_times.get(&t.session_id).map(String::as_str))
+        });
+        let lookup_time = |number| turn_time(&id, number);
+        match migrate_planning_payload(
             version,
             &payload,
-            Some(number),
-            &|number| turn_time(&id, number),
-            fallback,
+            planning::MigrationContext {
+                turn: Some(number),
+                turn_time: &lookup_time,
+                fallback_time: fallback,
+                parent_actors: parent_actors.map(Rc::as_ref),
+                parent_time,
+                reset: true,
+            },
         ) {
-            Ok((current, converted, reset)) => {
+            Ok((current, converted, reset, _)) => {
                 if reset {
                     plan.inspection.reset_required.push(location.clone());
                 }
@@ -963,6 +1250,7 @@ mod tests {
             (
                 id.to_owned(),
                 TurnMetadata {
+                    session_id: "s".to_owned(),
                     parent: parent.map(str::to_owned),
                     number,
                     time: id.to_owned(),

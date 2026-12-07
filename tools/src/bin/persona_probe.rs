@@ -114,11 +114,11 @@ fn prepare(
         if !state.background.foreground.contains(a) {
             state.background.actors.insert(
                 a.clone(),
-                nekos::components::planning::background::BackgroundAction {
-                    actor: a.clone(),
-                    location: "其他房间".into(),
-                    action: "休息".into(),
-                },
+                nekos::components::planning::background::OffscreenActorState::new(
+                    "其他房间",
+                    "休息",
+                    time,
+                ),
             );
         }
     }

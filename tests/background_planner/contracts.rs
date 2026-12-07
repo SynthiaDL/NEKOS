@@ -159,6 +159,59 @@ fn public_background_boundary_rejects_silent_exit_and_accepts_split_exits() {
 }
 
 #[test]
+fn background_task_projects_offscreen_timing_and_stint_trajectory() {
+    use nekos::components::planning::background::{BackgroundUpdateRecord, OffscreenActorState};
+    let mut p = planner();
+    super::support::edit_initial_state(&mut p, |s| {
+        s.background.actors.insert(
+            "巧克力".into(),
+            OffscreenActorState::new("一楼厨房", "准备茶点", "2026-01-01T00:00:00Z"),
+        );
+        s.background.actors.insert(
+            "香草".into(),
+            OffscreenActorState {
+                location: "二楼走廊".into(),
+                action: "抱着毛毯走向客厅".into(),
+                offscreen_since: "2025-12-31T23:40:00Z".into(),
+                updated_at: "2025-12-31T23:55:00Z".into(),
+                prior_updates: vec![BackgroundUpdateRecord {
+                    at: "2025-12-31T23:40:00Z".into(),
+                    location: "二楼卧室".into(),
+                    action: "叠好换洗衣物".into(),
+                }],
+            },
+        );
+    });
+    let req = p.background_task().unwrap().request;
+    let input: serde_json::Value = serde_json::from_str(&req.input.text()).unwrap();
+    let ch = &input["background"]["actors"]["巧克力"];
+    assert_eq!(ch["offscreen_since"], "2026-01-01T00:00:00Z");
+    assert_eq!(ch["updated_at"], "2026-01-01T00:00:00Z");
+    assert!(ch.get("prior_updates").is_none());
+
+    let va = &input["background"]["actors"]["香草"];
+    assert_eq!(va["offscreen_since"], "2025-12-31T23:40:00Z");
+    assert_eq!(va["updated_at"], "2025-12-31T23:55:00Z");
+    assert_eq!(
+        va["prior_updates"],
+        serde_json::json!([{
+            "at": "2025-12-31T23:40:00Z",
+            "location": "二楼卧室",
+            "action": "叠好换洗衣物"
+        }])
+    );
+    // Wire output schema stays invariant (`updates` items still only carry actor/location/action).
+    let props = req.schema["$defs"]["BackgroundAction"]["properties"]
+        .as_object()
+        .unwrap();
+    let keys: std::collections::BTreeSet<&str> = props.keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        std::collections::BTreeSet::from(["actor", "location", "action"])
+    );
+}
+
+#[test]
 fn obsolete_configuration_versions_and_fields_are_rejected() {
     let source = std::fs::read_to_string("planning.toml").unwrap();
     let dir = tempfile::tempdir().unwrap();

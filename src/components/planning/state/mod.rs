@@ -29,7 +29,7 @@ impl Default for PlanningState {
     }
 }
 impl PlanningState {
-    pub const VERSION: u32 = 35;
+    pub const VERSION: u32 = 36;
 
     pub fn decode(raw: &str) -> Result<Self> {
         let value: serde_json::Value =
@@ -44,6 +44,7 @@ impl PlanningState {
         if let Some(t) = &state.through_time {
             timestamp(t)?;
         }
+        crate::components::planning::background::check_decoded_actors(&state.background.actors)?;
         Ok(state)
     }
 }
@@ -57,7 +58,7 @@ mod tests {
         let state = PlanningState::default();
         let mut value = serde_json::to_value(&state).unwrap();
         assert_eq!(PlanningState::decode(&value.to_string()).unwrap(), state);
-        for version in [16, 18, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36] {
+        for version in [16, 18, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 37] {
             value["version"] = serde_json::json!(version);
             let error = PlanningState::decode(&value.to_string()).unwrap_err();
             assert!(error.to_string().contains("nekos-storage-migrate"));
@@ -65,5 +66,38 @@ mod tests {
         value["version"] = serde_json::json!(PlanningState::VERSION);
         value["drama"]["activities"]["recheck_required"] = serde_json::json!(false);
         assert!(PlanningState::decode(&value.to_string()).is_err());
+
+        // Malformed offscreen timing or legacy actor format is rejected at decode boundary.
+        let mut bad_actors = serde_json::to_value(&state).unwrap();
+        bad_actors["background"]["actors"] = serde_json::json!({
+            "b": {
+                "location": "卧室",
+                "action": "睡觉",
+                "offscreen_since": "2026-10-01T08:10:00Z",
+                "updated_at": "2026-10-01T08:05:00Z",
+                "prior_updates": []
+            }
+        });
+        assert!(PlanningState::decode(&bad_actors.to_string()).is_err());
+
+        bad_actors["background"]["actors"] = serde_json::json!({
+            "b": {
+                "location": "卧室",
+                "action": "睡觉",
+                "offscreen_since": "2026-10-01T08:00:00Z",
+                "updated_at": "2026-10-01T08:10:00Z",
+                "prior_updates": [{"at": "2026-10-01T08:15:00Z", "location": "客厅", "action": "喝茶"}]
+            }
+        });
+        assert!(PlanningState::decode(&bad_actors.to_string()).is_err());
+
+        bad_actors["background"]["actors"] = serde_json::json!({
+            "b": {
+                "actor": "b",
+                "location": "卧室",
+                "action": "睡觉"
+            }
+        });
+        assert!(PlanningState::decode(&bad_actors.to_string()).is_err());
     }
 }

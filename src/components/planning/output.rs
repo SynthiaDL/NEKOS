@@ -600,7 +600,7 @@ mod repetition_tests {
 #[cfg(test)]
 mod options_world_view_tests {
     use super::super::{
-        background::BackgroundAction,
+        background::OffscreenActorState,
         drama::{
             Appearance, AppearanceBatch, Direction, DirectionCore, Facet, Selection, Status,
             events::{
@@ -626,11 +626,11 @@ mod options_world_view_tests {
         state.background.foreground = vec!["巧克力".into(), "香草".into()];
         state.background.actors.insert(
             "红豆".into(),
-            BackgroundAction {
-                actor: "红豆".into(),
-                location: "SECRET_PRIVATE_ROOM".into(),
-                action: "SECRET_OFFSCREEN_ACTION".into(),
-            },
+            OffscreenActorState::new(
+                "SECRET_PRIVATE_ROOM",
+                "SECRET_OFFSCREEN_ACTION",
+                "2026-10-01T08:00:00Z",
+            ),
         );
 
         let drama = state.drama.as_mut().unwrap();

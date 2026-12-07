@@ -1341,6 +1341,230 @@ pub(super) fn migrate_v34_to_v35(mut world: Value) -> anyhow::Result<Value> {
     Ok(world)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BackfillUpdate {
+    pub at: String,
+    pub location: String,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BackfillActor {
+    pub location: String,
+    pub action: String,
+    pub offscreen_since: String,
+    pub updated_at: String,
+    pub prior_updates: Vec<BackfillUpdate>,
+}
+
+pub(super) type BackfillActorMap = std::collections::BTreeMap<String, BackfillActor>;
+
+fn parse_rfc3339(value: &str) -> Option<time::OffsetDateTime> {
+    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
+}
+
+pub(super) fn extract_current_actors(world: &Value) -> anyhow::Result<BackfillActorMap> {
+    let actors = world["background"]["actors"]
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("invalid background actors"))?;
+    let mut out = BackfillActorMap::new();
+    for (name, actor) in actors {
+        let obj = actor
+            .as_object()
+            .ok_or_else(|| anyhow::anyhow!("invalid background actor entry"))?;
+        let location = obj
+            .get("location")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("invalid background actor location"))?;
+        let action = obj
+            .get("action")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("invalid background actor action"))?;
+        let offscreen_since = obj
+            .get("offscreen_since")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("invalid background actor offscreen_since"))?;
+        let updated_at = obj
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("invalid background actor updated_at"))?;
+        let prior_raw = obj
+            .get("prior_updates")
+            .and_then(Value::as_array)
+            .ok_or_else(|| anyhow::anyhow!("invalid background actor prior_updates"))?;
+        let mut prior_updates = Vec::with_capacity(prior_raw.len());
+        for entry in prior_raw {
+            let row = entry
+                .as_object()
+                .ok_or_else(|| anyhow::anyhow!("invalid prior_updates entry"))?;
+            prior_updates.push(BackfillUpdate {
+                at: row
+                    .get("at")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow::anyhow!("invalid prior_updates at"))?
+                    .to_owned(),
+                location: row
+                    .get("location")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow::anyhow!("invalid prior_updates location"))?
+                    .to_owned(),
+                action: row
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow::anyhow!("invalid prior_updates action"))?
+                    .to_owned(),
+            });
+        }
+        out.insert(
+            name.clone(),
+            BackfillActor {
+                location: location.to_owned(),
+                action: action.to_owned(),
+                offscreen_since: offscreen_since.to_owned(),
+                updated_at: updated_at.to_owned(),
+                prior_updates,
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// Upgrade `background.actors` from v35 `{actor, location, action}` entries to v36
+/// `{location, action, offscreen_since, updated_at, prior_updates}` using ancestor
+/// state along the turn DAG (resetting on time jump or fresh offscreen entry).
+pub(super) fn migrate_v35_to_v36(
+    mut world: Value,
+    parent_actors: Option<&BackfillActorMap>,
+    parent_time: Option<&str>,
+    fallback_time: Option<&str>,
+) -> anyhow::Result<Value> {
+    let through_time = world
+        .get("through_time")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if let Some(t) = through_time.as_deref() {
+        anyhow::ensure!(valid_rfc3339(t), "invalid through_time");
+    }
+    let settled_at = through_time
+        .as_deref()
+        .or_else(|| parent_time.filter(|s| valid_rfc3339(s)))
+        .or_else(|| fallback_time.filter(|s| valid_rfc3339(s)))
+        .unwrap_or("1970-01-01T00:00:00Z")
+        .to_owned();
+    let settled_ts = parse_rfc3339(&settled_at)
+        .ok_or_else(|| anyhow::anyhow!("invalid settled_at timestamp"))?;
+    let is_jump = match (
+        through_time.as_deref().and_then(parse_rfc3339),
+        parent_time.and_then(parse_rfc3339),
+    ) {
+        (Some(tt), Some(pt)) => tt > pt,
+        _ => false,
+    };
+
+    let background = world
+        .get_mut("background")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| anyhow::anyhow!("invalid historical Planning background"))?;
+    anyhow::ensure!(
+        background
+            .keys()
+            .all(|k| matches!(k.as_str(), "actors" | "foreground")),
+        "unknown historical Planning background field"
+    );
+    let legacy_actors = background
+        .get("actors")
+        .and_then(Value::as_object)
+        .ok_or_else(|| anyhow::anyhow!("invalid historical Planning background actors"))?;
+    let mut upgraded_actors = serde_json::Map::new();
+    for (name, raw) in legacy_actors {
+        anyhow::ensure!(
+            !name.trim().is_empty(),
+            "blank historical Planning background actor key"
+        );
+        let entry = raw
+            .as_object()
+            .ok_or_else(|| anyhow::anyhow!("invalid historical Planning background actor"))?;
+        anyhow::ensure!(
+            entry
+                .keys()
+                .all(|k| matches!(k.as_str(), "actor" | "location" | "action")),
+            "unknown field in historical Planning background actor"
+        );
+        if let Some(actor_field) = entry.get("actor") {
+            anyhow::ensure!(
+                actor_field.is_string(),
+                "invalid actor field in historical Planning background actor"
+            );
+        }
+        let location = entry
+            .get("location")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| anyhow::anyhow!("invalid location in historical Planning background actor"))?;
+        let action = entry
+            .get("action")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| anyhow::anyhow!("invalid action in historical Planning background actor"))?;
+
+        let next = if !is_jump
+            && let Some(prev) = parent_actors.and_then(|map| map.get(name))
+        {
+            if prev.location == location && prev.action == action {
+                prev.clone()
+            } else if parse_rfc3339(&prev.updated_at).is_some_and(|prev_ts| settled_ts >= prev_ts) {
+                let mut prior_updates = prev.prior_updates.clone();
+                prior_updates.push(BackfillUpdate {
+                    at: prev.updated_at.clone(),
+                    location: prev.location.clone(),
+                    action: prev.action.clone(),
+                });
+                BackfillActor {
+                    location: location.to_owned(),
+                    action: action.to_owned(),
+                    offscreen_since: prev.offscreen_since.clone(),
+                    updated_at: settled_at.clone(),
+                    prior_updates,
+                }
+            } else {
+                BackfillActor {
+                    location: location.to_owned(),
+                    action: action.to_owned(),
+                    offscreen_since: settled_at.clone(),
+                    updated_at: settled_at.clone(),
+                    prior_updates: Vec::new(),
+                }
+            }
+        } else {
+            BackfillActor {
+                location: location.to_owned(),
+                action: action.to_owned(),
+                offscreen_since: settled_at.clone(),
+                updated_at: settled_at.clone(),
+                prior_updates: Vec::new(),
+            }
+        };
+
+        upgraded_actors.insert(
+            name.clone(),
+            json!({
+                "location": next.location,
+                "action": next.action,
+                "offscreen_since": next.offscreen_since,
+                "updated_at": next.updated_at,
+                "prior_updates": next.prior_updates.iter().map(|u| json!({
+                    "at": u.at,
+                    "location": u.location,
+                    "action": u.action,
+                })).collect::<Vec<_>>(),
+            }),
+        );
+    }
+    background.insert("actors".into(), Value::Object(upgraded_actors));
+    world["version"] = json!(36);
+    Ok(world)
+}
+
 fn validate_current_comedy_opening(opening: &Value) -> anyhow::Result<()> {
     let obj = opening
         .as_object()
@@ -1459,16 +1683,23 @@ fn validate_activity(activity: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) fn migrate<'a>(
+#[derive(Clone, Copy)]
+pub(super) struct MigrationContext<'a> {
+    pub turn: Option<usize>,
+    pub turn_time: &'a dyn Fn(usize) -> Option<&'a str>,
+    pub fallback_time: Option<&'a str>,
+    pub parent_actors: Option<&'a BackfillActorMap>,
+    pub parent_time: Option<&'a str>,
+    pub reset: bool,
+}
+
+pub(super) fn migrate(
     mut value: Value,
     version: u32,
-    turn: Option<usize>,
-    turn_time: &dyn Fn(usize) -> Option<&'a str>,
-    fallback_time: Option<&str>,
-    reset: bool,
+    ctx: MigrationContext<'_>,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=35).contains(&version),
+        (16..=36).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1476,13 +1707,13 @@ pub(super) fn migrate<'a>(
         "Planning envelope/payload mismatch or invalid background"
     );
     if version == 16 {
-        value = migrate_v16_to_v17(value, turn)?;
+        value = migrate_v16_to_v17(value, ctx.turn)?;
     }
     if version <= 17 {
-        value = migrate_v17_to_v18(value, turn)?;
+        value = migrate_v17_to_v18(value, ctx.turn)?;
     }
     if version <= 18 {
-        value = migrate_v18_to_v19(value, turn)?;
+        value = migrate_v18_to_v19(value, ctx.turn)?;
     }
     if version <= 19 {
         value = migrate_v19_to_v20(value);
@@ -1537,7 +1768,7 @@ pub(super) fn migrate<'a>(
                 .ok_or_else(|| anyhow::anyhow!("invalid recheck_required"))?;
             if required {
                 anyhow::ensure!(
-                    reset,
+                    ctx.reset,
                     "unverified activities require --reset-unverified-activities"
                 );
                 object.insert("turns".into(), json!([]));
@@ -1577,7 +1808,7 @@ pub(super) fn migrate<'a>(
         value = migrate_v31_to_v32(value)?;
     }
     if version <= 32 {
-        value = migrate_v32_to_v33(value, turn, turn_time, fallback_time)?;
+        value = migrate_v32_to_v33(value, ctx.turn, ctx.turn_time, ctx.fallback_time)?;
     }
     if version <= 33 {
         value = migrate_v33_to_v34(value)?;
@@ -1585,7 +1816,10 @@ pub(super) fn migrate<'a>(
     if version <= 34 {
         value = migrate_v34_to_v35(value)?;
     }
-    value["version"] = json!(35);
+    if version <= 35 {
+        value = migrate_v35_to_v36(value, ctx.parent_actors, ctx.parent_time, ctx.fallback_time)?;
+    }
+    value["version"] = json!(36);
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -1617,10 +1851,95 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
             || value["observed_through_turn_id"].is_string(),
         "invalid observed_through_turn_id"
     );
+    let background = value["background"]
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("invalid background"))?;
     anyhow::ensure!(
-        value["background"]["actors"].is_object() && value["background"]["foreground"].is_array(),
-        "invalid background fields"
+        background
+            .keys()
+            .all(|k| matches!(k.as_str(), "actors" | "foreground")),
+        "unknown background field"
     );
+    let actors = background
+        .get("actors")
+        .and_then(Value::as_object)
+        .ok_or_else(|| anyhow::anyhow!("invalid background actors"))?;
+    anyhow::ensure!(
+        background
+            .get("foreground")
+            .and_then(Value::as_array)
+            .is_some_and(|a| a.iter().all(Value::is_string)),
+        "invalid background foreground"
+    );
+    for (name, entry) in actors {
+        anyhow::ensure!(!name.trim().is_empty(), "blank background actor key");
+        let obj = entry
+            .as_object()
+            .ok_or_else(|| anyhow::anyhow!("invalid background actor state"))?;
+        anyhow::ensure!(
+            obj.len() == 5
+                && obj.keys().all(|k| matches!(
+                    k.as_str(),
+                    "location" | "action" | "offscreen_since" | "updated_at" | "prior_updates"
+                )),
+            "invalid current background actor fields"
+        );
+        anyhow::ensure!(
+            obj["location"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty())
+                && obj["action"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty()),
+            "blank current background actor location/action"
+        );
+        let since = obj["offscreen_since"]
+            .as_str()
+            .and_then(parse_rfc3339)
+            .ok_or_else(|| anyhow::anyhow!("invalid background actor offscreen_since"))?;
+        let updated = obj["updated_at"]
+            .as_str()
+            .and_then(parse_rfc3339)
+            .ok_or_else(|| anyhow::anyhow!("invalid background actor updated_at"))?;
+        anyhow::ensure!(
+            since <= updated,
+            "background actor offscreen_since exceeds updated_at"
+        );
+        let prior = obj["prior_updates"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("invalid background actor prior_updates"))?;
+        let mut cursor = since;
+        for record in prior {
+            let row = record
+                .as_object()
+                .ok_or_else(|| anyhow::anyhow!("invalid background prior_updates entry"))?;
+            anyhow::ensure!(
+                row.len() == 3
+                    && row
+                        .keys()
+                        .all(|k| matches!(k.as_str(), "at" | "location" | "action")),
+                "invalid background prior_updates fields"
+            );
+            anyhow::ensure!(
+                row["location"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+                    && row["action"]
+                        .as_str()
+                        .is_some_and(|s| !s.trim().is_empty()),
+                "blank background prior_updates location/action"
+            );
+            let at = row["at"]
+                .as_str()
+                .and_then(parse_rfc3339)
+                .ok_or_else(|| anyhow::anyhow!("invalid background prior_updates at"))?;
+            anyhow::ensure!(
+                at >= cursor && at <= updated,
+                "background prior_updates timestamp out of order"
+            );
+            cursor = at;
+        }
+    }
     let relations = &value["relationships"];
     for field in ["through", "last_advanced_turn"] {
         anyhow::ensure!(

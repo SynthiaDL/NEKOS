@@ -1399,11 +1399,29 @@ pub(super) fn render_planning(
             }
         }
         Some(PlanningAction::Background) => {
-            writeln!(
-                out,
-                "=== 背景事实状态 ===\n{}",
-                serde_json::to_string_pretty(&state.background)?
-            )?;
+            writeln!(out, "=== 背景事实状态 ===")?;
+            if state.background.foreground.is_empty() {
+                writeln!(out, "前台人物: (无)")?;
+            } else {
+                writeln!(out, "前台人物: {}", state.background.foreground.join(", "))?;
+            }
+            if state.background.actors.is_empty() {
+                writeln!(out, "离屏人物: (无)")?;
+            } else {
+                writeln!(out, "离屏人物 ({}):", state.background.actors.len())?;
+                for (name, actor) in &state.background.actors {
+                    writeln!(
+                        out,
+                        "- {name}@{}（离屏自 {}，更新于 {}，历史 {} 条）：{}",
+                        actor.location,
+                        actor.offscreen_since,
+                        actor.updated_at,
+                        actor.prior_updates.len(),
+                        actor.action
+                    )?;
+                }
+            }
+            writeln!(out, "{}", serde_json::to_string_pretty(&state.background)?)?;
         }
         Some(PlanningAction::Relationships) => {
             writeln!(

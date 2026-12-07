@@ -386,7 +386,7 @@ async fn explicit_v24_migration_initializes_current_environment_fields() {
 
 #[tokio::test]
 async fn every_supported_frozen_planning_fixture_migrates_to_runtime_current_format() {
-    for version in 16..=27 {
+    for version in 16..=35 {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(format!("planning-v{version}.db"));
         let db = legacy_database(&path);
@@ -531,5 +531,77 @@ async fn business_migration_preserves_real_options_and_their_fork_visibility() {
             .await
             .unwrap(),
         Some(options)
+    );
+}
+
+#[tokio::test]
+async fn v35_to_v36_backfilled_background_actors_decode_cleanly_at_runtime() {
+    use nekos::components::planning::background::BackgroundUpdateRecord;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v35-runtime-decode.sqlite3");
+    let storage = Storage::open(&path).await.unwrap();
+    let session =
+        nekos::components::sessions::create_session(&storage, "2026-10-01T08:00:00Z", "嘉祥")
+            .await
+            .unwrap();
+    drop(storage);
+
+    let make_v35 = |through: &str, loc: &str, act: &str| {
+        let mut doc = historical_planning::state(35);
+        doc["through_time"] = json!(through);
+        doc["background"]["actors"] = json!({
+            "草莓": {"actor": "草莓", "location": loc, "action": act}
+        });
+        doc.to_string()
+    };
+
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE initial_documents SET version=35, payload_json=?1 WHERE session_id=?2 AND kind='nekos.planning'",
+        params![historical_planning::state(35).to_string(), session.id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json)
+         VALUES('t1',?1,NULL,'r1',1,'u1','2026-10-01T08:05:00Z','[]'),
+               ('t2',?1,'t1','r2',2,'u2','2026-10-01T08:10:00Z','[]')",
+        params![session.id],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE session_last_turns SET last_turn_id='t2' WHERE session_id=?1",
+        params![session.id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO commit_documents(turn_id,kind,version,payload_json) VALUES
+         ('t1','nekos.planning',35,?1),
+         ('t2','nekos.planning',35,?2)",
+        params![
+            make_v35("2026-10-01T08:00:00Z", "投沙包摊", "投出第一枚沙包"),
+            make_v35("2026-10-01T08:05:00Z", "投沙包摊", "赢下小灯塔挂件"),
+        ],
+    )
+    .unwrap();
+    drop(db);
+
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    let reloaded = storage.get_session(&session.id).await.unwrap();
+    let state = planning_state(&storage, &reloaded.boundary()).await.unwrap();
+    assert_eq!(state.version, PlanningState::VERSION);
+    let ichigo = &state.background.actors["草莓"];
+    assert_eq!(ichigo.location, "投沙包摊");
+    assert_eq!(ichigo.action, "赢下小灯塔挂件");
+    assert_eq!(ichigo.offscreen_since, "2026-10-01T08:00:00Z");
+    assert_eq!(ichigo.updated_at, "2026-10-01T08:05:00Z");
+    assert_eq!(
+        ichigo.prior_updates,
+        vec![BackgroundUpdateRecord {
+            at: "2026-10-01T08:00:00Z".into(),
+            location: "投沙包摊".into(),
+            action: "投出第一枚沙包".into(),
+        }]
     );
 }

@@ -2096,7 +2096,8 @@ mod tests {
     #[test]
     fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_session() {
         use crate::components::planning::background::{
-            BackgroundAction, BackgroundState, BackgroundUpdate, OffscreenExit,
+            BackgroundAction, BackgroundState, BackgroundUpdate, OffscreenActorState,
+            OffscreenExit,
             OffscreenExitReason, Perceptible,
         };
         use crate::components::planning::config::{
@@ -2179,11 +2180,7 @@ mod tests {
             };
             bg.actors.insert(
                 "c".into(),
-                BackgroundAction {
-                    actor: "c".into(),
-                    location: "bedroom".into(),
-                    action: "recording".into(),
-                },
+                OffscreenActorState::new("bedroom", "recording", T1),
             );
             PlanningState {
                 background: bg,
