@@ -326,8 +326,9 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
             let value = if r.name == "drama_setups" {
+                let target_turn = input["target_turns"][0].as_u64().unwrap_or(1);
                 serde_json::json!({"candidates": if self.empty { vec![] } else { vec![serde_json::json!({
-                    "detail":"巧克力收好贝壳挂件", "existing_evidence":null, "earliest_time":null
+                    "detail":"巧克力收好贝壳挂件", "evidence":{"turn": target_turn}, "earliest_time":null
                 })] }})
             } else if r.name == "drama_comedy_escalation" {
                 let decision = self

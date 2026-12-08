@@ -334,7 +334,7 @@ impl DramaState {
                         self.creative.running_gag = None;
                     }
                 }
-                ProposalKind::Setup | ProposalKind::Payoff => {
+                ProposalKind::Payoff => {
                     if self
                         .creative
                         .selected_payoff

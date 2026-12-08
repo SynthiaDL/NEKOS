@@ -1666,7 +1666,6 @@ mod tests {
         direction.core.evidence.push(realized);
         assert!(direction.core.is_realized(&selection));
 
-        assert!(events::HookStatus::Proposed.is_open());
         assert!(events::HookStatus::Established.is_open());
         assert!(events::HookStatus::Ready.is_open());
         assert!(!events::HookStatus::Recovered.is_open());

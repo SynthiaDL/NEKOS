@@ -19,7 +19,6 @@ fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire(
     use nekos::components::planning::drama::events::Citation;
     use nekos::components::planning::drama::events::FactReview;
     use nekos::components::planning::drama::events::Hook;
-    use nekos::components::planning::drama::events::HookCandidate;
     use nekos::components::planning::drama::events::HookStatus;
     use nekos::components::planning::drama::realization::Realization;
     use nekos::components::planning::drama::realization::Relation;
@@ -86,14 +85,11 @@ fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire(
             opening: None,
         });
         state.creative.hooks.push(Hook {
-            id: "hook-unplanted".into(),
-            proposal: HookCandidate {
-                detail: "落在地毯边的小铃铛".into(),
-                existing_evidence: None,
-                earliest_time: None,
-            },
-            status: HookStatus::Proposed,
-            evidence: vec![],
+            id: "hook-closed".into(),
+            detail: "落在地毯边的小铃铛".into(),
+            earliest_time: None,
+            status: HookStatus::Invalidated,
+            evidence: vec![Citation { turn: 1 }],
             ready_since: None,
             payoff_miss_count: 0,
             payoff_backoff_until_turn: None,
@@ -102,11 +98,8 @@ fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire(
         });
         state.creative.hooks.push(Hook {
             id: "hook-kept".into(),
-            proposal: HookCandidate {
-                detail: "沙发扶手上的流苏".into(),
-                existing_evidence: Some(Citation { turn: 1 }),
-                earliest_time: None,
-            },
+            detail: "沙发扶手上的流苏".into(),
+            earliest_time: None,
             status: HookStatus::Established,
             evidence: vec![Citation { turn: 1 }],
             ready_since: None,

@@ -404,7 +404,7 @@ mod tests {
         let valid_existing = request
             .check_output(json!({"candidates":[{
                 "detail":"香草口袋里的草莓贴纸",
-                "existing_evidence":{"turn":2},
+                "evidence":{"turn":2},
                 "earliest_time":null
             }]}))
             .unwrap();
@@ -416,25 +416,19 @@ mod tests {
             )
             .is_ok()
         );
-        let valid_new = request
-            .check_output(json!({"candidates":[{
-                "detail":"桌上刚放好的点心袋",
-                "existing_evidence":null,
-                "earliest_time":null
-            }]}))
-            .unwrap();
         assert!(
-            validate_designer_output(
-                &checked,
-                config.event_designer().setups.candidate_count,
-                valid_new,
-            )
-            .is_ok()
+            request
+                .check_output(json!({"candidates":[{
+                    "detail":"桌上刚放好的点心袋",
+                    "evidence":null,
+                    "earliest_time":null
+                }]}))
+                .is_err()
         );
         let backward_mining = request
             .check_output(json!({"candidates":[{
                 "detail":"旧回合的一楼瓷杯",
-                "existing_evidence":{"turn":1},
+                "evidence":{"turn":1},
                 "earliest_time":null
             }]}))
             .unwrap();
@@ -455,13 +449,10 @@ mod tests {
             "player_character":"嘉祥", "foreground":["香草"],
             "committed_turns":[{"turn":1,"narrative":"桌上留着一盒红茶糖。"}],
             "task":{
-                "id":"tea-hook", "created_turn":1, "created_at":"2026-10-19T10:00:00Z",
+                "id":"tea-hook", "detail":"桌上的红茶糖", "earliest_time":null,
+                "created_turn":1, "created_at":"2026-10-19T10:00:00Z",
                 "status":"ready", "evidence":[{"turn":1}], "ready_since":1,
-                "payoff_backoff_until_turn":null, "payoff_miss_count":0,
-                "proposal":{
-                    "detail":"桌上的红茶糖", "existing_evidence":{"turn":1},
-                    "earliest_time":null
-                }
+                "payoff_backoff_until_turn":null, "payoff_miss_count":0
             }
         }))
         .unwrap();

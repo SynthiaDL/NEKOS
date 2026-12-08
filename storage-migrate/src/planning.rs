@@ -1704,6 +1704,77 @@ pub(super) fn migrate_v37_to_v38(mut world: Value) -> anyhow::Result<Value> {
     Ok(world)
 }
 
+/// Remove retired optional-setup state: drop `proposed` hooks and `"setup"` proposal rejections,
+/// flatten `hook.proposal.{detail,earliest_time}` onto `Hook`, and drop `existing_evidence`.
+pub(super) fn migrate_v38_to_v39(mut world: Value) -> anyhow::Result<Value> {
+    if let Some(creative) = world
+        .pointer_mut("/drama/creative")
+        .and_then(Value::as_object_mut)
+    {
+        let selected_payoff_id = creative
+            .get("selected_payoff")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if let Some(hooks) = creative.get_mut("hooks").and_then(Value::as_array_mut) {
+            let mut migrated = Vec::with_capacity(hooks.len());
+            for mut hook in hooks.drain(..) {
+                let obj = hook
+                    .as_object_mut()
+                    .ok_or_else(|| anyhow::anyhow!("invalid historical v38 hook"))?;
+                let status = obj
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow::anyhow!("missing historical v38 hook status"))?;
+                if status == "proposed" {
+                    let id = obj.get("id").and_then(Value::as_str);
+                    anyhow::ensure!(
+                        selected_payoff_id.as_deref() != id || id.is_none(),
+                        "proposed hook cannot be selected_payoff"
+                    );
+                    continue;
+                }
+                anyhow::ensure!(
+                    matches!(status, "established" | "ready" | "recovered" | "invalidated"),
+                    "invalid historical v38 hook status {status}"
+                );
+                let mut proposal = obj
+                    .remove("proposal")
+                    .ok_or_else(|| anyhow::anyhow!("missing historical v38 hook proposal"))?;
+                let prop = proposal
+                    .as_object_mut()
+                    .ok_or_else(|| anyhow::anyhow!("invalid historical v38 hook proposal"))?;
+                let detail = prop
+                    .remove("detail")
+                    .ok_or_else(|| anyhow::anyhow!("missing historical v38 hook detail"))?;
+                anyhow::ensure!(
+                    detail.as_str().is_some_and(|s| !s.trim().is_empty()),
+                    "invalid historical v38 hook detail"
+                );
+                let earliest_time = prop.remove("earliest_time").unwrap_or(Value::Null);
+                anyhow::ensure!(
+                    earliest_time.is_null()
+                        || earliest_time.as_str().is_some_and(valid_rfc3339),
+                    "invalid historical v38 hook earliest_time"
+                );
+                obj.insert("detail".into(), detail);
+                obj.insert("earliest_time".into(), earliest_time);
+                migrated.push(hook);
+            }
+            *hooks = migrated;
+        }
+        if let Some(rejections) = creative
+            .get_mut("proposal_rejections")
+            .and_then(Value::as_array_mut)
+        {
+            rejections.retain(|record| {
+                record.pointer("/original/kind").and_then(Value::as_str) != Some("setup")
+            });
+        }
+    }
+    world["version"] = json!(39);
+    Ok(world)
+}
+
 fn validate_current_payoff_opening(opening: &Value) -> anyhow::Result<()> {
     let obj = opening
         .as_object()
@@ -1755,23 +1826,6 @@ fn validate_current_comedy_opening(opening: &Value) -> anyhow::Result<()> {
             && obj.get("key_line").is_none()
             && obj.get("comic_mechanism").is_none(),
         "invalid or legacy comedy opening fields"
-    );
-    Ok(())
-}
-
-fn validate_current_hook_proposal(proposal: &Value) -> anyhow::Result<()> {
-    let obj = proposal
-        .as_object()
-        .ok_or_else(|| anyhow::anyhow!("invalid current hook proposal"))?;
-    anyhow::ensure!(
-        obj.get("detail")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty())
-            && obj.get("trigger_window").is_none()
-            && obj.get("future_direction").is_none()
-            && obj.get("required_conditions").is_none()
-            && obj.get("invalidating_conditions").is_none(),
-        "legacy hook proposal fields must be migrated away"
     );
     Ok(())
 }
@@ -1869,7 +1923,7 @@ pub(super) fn migrate(
     ctx: MigrationContext<'_>,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=38).contains(&version),
+        (16..=39).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1995,7 +2049,10 @@ pub(super) fn migrate(
     if version <= 37 {
         value = migrate_v37_to_v38(value)?;
     }
-    value["version"] = json!(38);
+    if version <= 38 {
+        value = migrate_v38_to_v39(value)?;
+    }
+    value["version"] = json!(39);
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -2184,7 +2241,19 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
         if let Some(hooks) = creative.get("hooks").and_then(Value::as_array) {
             for hook in hooks {
                 anyhow::ensure!(
-                    hook.get("event_id").is_none()
+                    hook.get("proposal").is_none()
+                        && hook.get("event_id").is_none()
+                        && hook
+                            .get("detail")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.trim().is_empty())
+                        && hook
+                            .get("earliest_time")
+                            .is_some_and(|v| v.is_null() || v.as_str().is_some_and(valid_rfc3339))
+                        && matches!(
+                            hook.get("status").and_then(Value::as_str),
+                            Some("established" | "ready" | "recovered" | "invalidated")
+                        )
                         && hook
                             .get("created_at")
                             .and_then(Value::as_str)
@@ -2196,10 +2265,6 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
                         && hook.get("reason").is_none(),
                     "invalid current hook fields"
                 );
-                let proposal = hook
-                    .get("proposal")
-                    .ok_or_else(|| anyhow::anyhow!("missing current hook proposal"))?;
-                validate_current_hook_proposal(proposal)?;
             }
         }
         for direction in drama["directions"].as_array().unwrap() {
@@ -2245,7 +2310,7 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
                     } else if orig.get("kind").and_then(Value::as_str) == Some("payoff") {
                         validate_current_payoff_opening(content)?;
                     } else if orig.get("kind").and_then(Value::as_str) == Some("setup") {
-                        validate_current_hook_proposal(content)?;
+                        anyhow::bail!("legacy setup proposal rejection must be migrated away");
                     }
                 }
             }

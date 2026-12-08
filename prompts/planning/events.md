@@ -16,7 +16,6 @@
 `facts={hooks,running_gag,reactive_performed,environment_performed,wish_performed}`。`hooks` 只输出状态或证据发生变化的活跃伏笔，没有变化时为空数组；省略表示保留，不表示结束或删除。
 
 - `hooks` 只输出状态或证据发生变化的伏笔：`id/status/evidence`。各状态语义如下：
-  - `proposed`：尚未由终稿正文建立。
   - `established`：已由终稿正文建立且前提仍有效，但眼下尚未到来自然展开的现场契机（例如核心人物或物件当前离屏/不在同一场景、`detail` 明确绑定的特定地点或活动环节尚未进入，或众人正忙于冲突事务）。
   - `ready`：已满足 `earliest_time`（如有），且结合 `detail` 与当前 `committed_time`、`foreground` 及最新已提交正文确立的地点、话题与氛围，**眼下已适合由在场人物自然提起、察觉、承接或推进该伏笔**。
     - 区分**“提起/开头的契机”**与**“最终兑现的方式”**：只要 `detail` 未明确限定专属场所或回避他人，且核心人物/物件在当前现场、氛围相容，就不额外加设原文未声明的前提条件。

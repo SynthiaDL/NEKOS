@@ -136,15 +136,10 @@ struct PayoffHookView<'a> {
 
 impl<'a> PayoffHookView<'a> {
     fn from_hook(hook: &'a crate::components::planning::drama::events::Hook) -> Self {
-        let evidence: BTreeSet<usize> = hook
-            .evidence
-            .iter()
-            .chain(hook.proposal.existing_evidence.iter())
-            .map(|citation| citation.turn)
-            .collect();
+        let evidence: BTreeSet<usize> = hook.evidence.iter().map(|citation| citation.turn).collect();
         Self {
-            detail: &hook.proposal.detail,
-            earliest_time: hook.proposal.earliest_time.as_deref(),
+            detail: &hook.detail,
+            earliest_time: hook.earliest_time.as_deref(),
             evidence: evidence.into_iter().collect(),
         }
     }
@@ -1457,7 +1452,7 @@ mod tests {
         use crate::components::context::{
             ContextKind, PrefixScope, SnapshotIsolation, TranscriptTurn,
         };
-        use crate::components::planning::drama::events::{Hook, HookCandidate, HookStatus};
+        use crate::components::planning::drama::events::{Hook, HookStatus};
         use nekos_contracts::persistence::ArchivedTurn;
 
         let config = crate::components::planning::config::file::load_drama_config(
@@ -1497,13 +1492,11 @@ mod tests {
         let recent_turn = total_turns - 1;
         let hook = Hook {
             id: "old-hook".into(),
-            proposal: HookCandidate {
-                detail: "early setup detail".into(),
-                existing_evidence: Some(Citation { turn: 1 }),
-                earliest_time: Some("2026-10-01T12:15:00Z".into()),
-            },
+            detail: "early setup detail".into(),
+            earliest_time: Some("2026-10-01T12:15:00Z".into()),
             status: HookStatus::Ready,
             evidence: vec![
+                Citation { turn: 1 },
                 Citation { turn: 2 },
                 Citation { turn: 2 },
                 Citation { turn: recent_turn },
@@ -1653,17 +1646,14 @@ mod tests {
         assert_eq!(selected.comedy_opening().unwrap().actors, ["a", "b"]);
     }
     fn ready_payoff_hook() -> crate::components::planning::drama::events::Hook {
-        use crate::components::planning::drama::events::HookCandidate;
+        use crate::components::planning::drama::events::Citation;
         use crate::components::planning::drama::events::HookStatus;
         crate::components::planning::drama::events::Hook {
             id: "ready".into(),
-            proposal: HookCandidate {
-                detail: "existing detail".into(),
-                existing_evidence: None,
-                earliest_time: None,
-            },
+            detail: "existing detail".into(),
+            earliest_time: None,
             status: HookStatus::Ready,
-            evidence: vec![],
+            evidence: vec![Citation { turn: 1 }],
             ready_since: Some(1),
             payoff_backoff_until_turn: None,
             payoff_miss_count: 0,

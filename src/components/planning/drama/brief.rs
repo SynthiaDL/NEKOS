@@ -233,8 +233,6 @@ pub struct WriterBrief<'a> {
     suspended_directions: Vec<Vec<&'a str>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     replaced_actors: Vec<&'a str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    optional_setups: Vec<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     payoff: Option<PayoffBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -252,7 +250,6 @@ impl WriterBrief<'_> {
             && self.direction_openings.is_empty()
             && self.suspended_directions.is_empty()
             && self.replaced_actors.is_empty()
-            && self.optional_setups.is_empty()
             && self.payoff.is_none()
             && self.comedy_beat.is_none()
             && self.activity_coupling.is_none()
@@ -267,8 +264,6 @@ pub struct RepetitionBrief<'a> {
     directions_by_actor: Vec<ActorDirection<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     direction_openings: Vec<ComedyOpeningBrief<'a>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    optional_setups: Vec<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     payoff: Option<PayoffBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -283,7 +278,6 @@ impl RepetitionBrief<'_> {
     pub fn is_empty(&self) -> bool {
         self.directions_by_actor.is_empty()
             && self.direction_openings.is_empty()
-            && self.optional_setups.is_empty()
             && self.payoff.is_none()
             && self.comedy_beat.is_none()
             && self.activity_coupling.is_none()
@@ -295,13 +289,10 @@ impl DramaState {
     fn suspended(d: &Direction) -> bool {
         d.core.status == Status::Paused
     }
-    fn writer_active_owners(&self, turn: usize) -> std::collections::BTreeSet<&str> {
+    fn writer_active_owners(&self) -> std::collections::BTreeSet<&str> {
         let mut active_owners = std::collections::BTreeSet::new();
         for d in self.directions().filter(|d| !Self::suspended(d)) {
             active_owners.insert(d.core.id.as_str());
-        }
-        for h in self.creative.proposed_setups_at(turn) {
-            active_owners.insert(h.id.as_str());
         }
         if let Some(p) = &self.creative.selected_payoff {
             active_owners.insert(p.hook_id.as_str());
@@ -354,7 +345,7 @@ impl DramaState {
         let sel = self.creative.selected_payoff.as_ref()?;
         let hook = self.creative.hooks.iter().find(|h| h.id == sel.hook_id)?;
         Some(PayoffBrief {
-            premise: &hook.proposal.detail,
+            premise: &hook.detail,
             cue: &sel.opening.cue,
             actors: &sel.opening.actors,
         })
@@ -381,7 +372,7 @@ impl DramaState {
             })
     }
     fn raw_writer_brief(&self, turn: usize) -> RawWriterBrief<'_> {
-        let active_owners = self.writer_active_owners(turn);
+        let active_owners = self.writer_active_owners();
         let directions_by_actor = self.projected_actor_directions(turn);
         let direction_openings = self.projected_direction_openings();
         let suspended_directions: Vec<Vec<&str>> = self
@@ -390,11 +381,6 @@ impl DramaState {
             .map(|d| d.core.selections.iter().map(|s| s.actor.as_str()).collect())
             .collect();
         let replaced_actors: Vec<&str> = self.replaced.iter().map(|r| r.actor.as_str()).collect();
-        let optional_setups: Vec<&str> = self
-            .creative
-            .proposed_setups_at(turn)
-            .map(|h| h.proposal.detail.as_str())
-            .collect();
         let payoff = self.projected_payoff();
         let comedy_beat = self.projected_comedy_beat();
         let activity_coupling = self.activity_coupling.as_ref().filter(|a| a.strong_coupling);
@@ -408,7 +394,6 @@ impl DramaState {
             direction_openings,
             suspended_directions,
             replaced_actors,
-            optional_setups,
             payoff,
             comedy_beat,
             activity_coupling,
@@ -443,15 +428,10 @@ impl DramaState {
         Ok(Some(raw.into_brief(contracts)))
     }
     pub fn repetition_projection(&self, turn: usize) -> Option<RepetitionBrief<'_>> {
-        let active_owners = self.writer_active_owners(turn);
+        let active_owners = self.writer_active_owners();
         let brief = RepetitionBrief {
             directions_by_actor: self.projected_actor_directions(turn),
             direction_openings: self.projected_direction_openings(),
-            optional_setups: self
-                .creative
-                .proposed_setups_at(turn)
-                .map(|h| h.proposal.detail.as_str())
-                .collect(),
             payoff: self.projected_payoff(),
             comedy_beat: self.projected_comedy_beat(),
             activity_coupling: self.activity_coupling.as_ref().filter(|a| a.strong_coupling),
@@ -470,7 +450,6 @@ struct RawWriterBrief<'a> {
     direction_openings: Vec<ComedyOpeningBrief<'a>>,
     suspended_directions: Vec<Vec<&'a str>>,
     replaced_actors: Vec<&'a str>,
-    optional_setups: Vec<&'a str>,
     payoff: Option<PayoffBrief<'a>>,
     comedy_beat: Option<ComedyBeatBrief<'a>>,
     activity_coupling: Option<&'a ActivityCoupling>,
@@ -483,7 +462,6 @@ impl<'a> RawWriterBrief<'a> {
             && self.direction_openings.is_empty()
             && self.suspended_directions.is_empty()
             && self.replaced_actors.is_empty()
-            && self.optional_setups.is_empty()
             && self.payoff.is_none()
             && self.comedy_beat.is_none()
             && self.activity_coupling.is_none()
@@ -501,7 +479,6 @@ impl<'a> RawWriterBrief<'a> {
             direction_openings: self.direction_openings,
             suspended_directions: self.suspended_directions,
             replaced_actors: self.replaced_actors,
-            optional_setups: self.optional_setups,
             payoff: self.payoff,
             comedy_beat: self.comedy_beat,
             activity_coupling: self.activity_coupling,
@@ -641,7 +618,7 @@ mod tests {
             drama::{
                 Direction, DirectionCore, Impact, SelectedFacet, Selection,
                 events::{
-                    Citation, Hook, HookCandidate, HookStatus, Opening,
+                    Citation, Hook, HookStatus, Opening,
                     SelectedPayoff,
                 },
                 realization::{Realization, Relationship, Scale},
@@ -720,27 +697,9 @@ mod tests {
             opening: None,
         });
         state.creative.hooks.push(Hook {
-            id: "hook-setup-4".into(),
-            proposal: HookCandidate {
-                detail: "SETUP_DETAIL".into(),
-                existing_evidence: None,
-                earliest_time: Some("2026-09-03T13:00:00+09:00".into()),
-            },
-            status: HookStatus::Proposed,
-            evidence: vec![],
-            ready_since: None,
-            payoff_backoff_until_turn: Some(9),
-            payoff_miss_count: 1,
-            created_turn: 4,
-            created_at: "2026-09-03T11:55:00+09:00".into(),
-        });
-        state.creative.hooks.push(Hook {
             id: "hook-payoff-2".into(),
-            proposal: HookCandidate {
-                detail: "PAYOFF_DETAIL".into(),
-                existing_evidence: Some(Citation { turn: 2 }),
-                earliest_time: None,
-            },
+            detail: "PAYOFF_DETAIL".into(),
+            earliest_time: None,
             status: HookStatus::Ready,
             evidence: vec![Citation { turn: 2 }],
             ready_since: Some(3),
@@ -816,7 +775,7 @@ mod tests {
         assert!(value["direction_openings"][0].get("unresolved").is_none());
         assert!(value["direction_openings"][0].get("new_details").is_none());
         assert_eq!(value["suspended_directions"], serde_json::json!([["b"]]));
-        assert_eq!(value["optional_setups"], serde_json::json!(["SETUP_DETAIL"]));
+        assert!(value.get("optional_setups").is_none());
         assert_eq!(
             value["payoff"],
             serde_json::json!({"premise": "PAYOFF_DETAIL", "cue": "PAYOFF_CUE", "actors": ["a"]})

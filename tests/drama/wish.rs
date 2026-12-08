@@ -4,9 +4,9 @@ use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::config::CheckedPlanningConfig;
 use nekos::components::planning::config::file::PlanningConfigFile;
 use nekos::components::planning::drama::events::{
-    CharacterWish, EnvironmentGateVerdict, EnvironmentTriggerKind, FactReview, Hook,
-    HookCandidate, HookStatus, RunningGag, RunningGagOrigin, RunningGagStatus, SelectedWish,
-    TurnToneCategory, TurnToneVerdict, WishEvaluation, WishEvaluationVerdict, WishGateVerdict,
+    CharacterWish, EnvironmentGateVerdict, EnvironmentTriggerKind, FactReview, Hook, HookStatus,
+    RunningGag, RunningGagOrigin, RunningGagStatus, SelectedWish, TurnToneCategory,
+    TurnToneVerdict, WishEvaluation, WishEvaluationVerdict, WishGateVerdict,
     WishGenerationOutput, WishStatus, WishSurfaceMode,
 };
 use nekos::components::planning::drama::{
@@ -804,11 +804,8 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
     s_payoff.creative.hooks.push(Hook {
         id: "hook-ready".into(),
-        proposal: HookCandidate {
-            detail: "detail".into(),
-            existing_evidence: None,
-            earliest_time: None,
-        },
+        detail: "detail".into(),
+        earliest_time: None,
         status: HookStatus::Ready,
         evidence: vec![],
         ready_since: Some(1),

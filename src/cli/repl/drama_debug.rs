@@ -168,10 +168,8 @@ fn label(key: &str) -> &str {
         "changes" => "已发生变化",
         "source_direction" => "来源方向",
         "player_dependency" => "玩家依赖",
-        "proposal" => "伏笔提案",
         "detail" => "细节",
         "earliest_time" => "最早时间",
-        "existing_evidence" => "已有证据",
         "ready_since" => "可回收起始轮",
         "payoff_backoff_until_turn" => "回收退避截止轮",
         "payoff_miss_count" => "回收未落地次数",
@@ -471,8 +469,8 @@ fn hook_line(out: &mut String, h: &Hook, committed_time: Option<&str>) -> Result
         ),
         1,
     );
-    field(out, "细节", &h.proposal.detail, 2);
-    if let Some(earliest) = h.proposal.earliest_time.as_deref() {
+    field(out, "细节", &h.detail, 2);
+    if let Some(earliest) = h.earliest_time.as_deref() {
         field(out, "最早时间", earliest, 2);
     }
     if h.payoff_miss_count > 0 || h.payoff_backoff_until_turn.is_some() {
@@ -983,10 +981,10 @@ mod tests {
         s.creative.last_setup_turn = Some(24);
         s.creative.hooks.push(
             serde_json::from_value(json!({
-                "id":"h08", "status":"established", "evidence":[],
+                "id":"h08", "detail":"留在桌上的便签", "earliest_time":null,
+                "status":"established", "evidence":[{"turn":24}],
                 "ready_since":null, "payoff_backoff_until_turn":null, "payoff_miss_count":0,
-                "created_turn":24, "created_at":"2026-10-19T10:40:00Z",
-                "proposal":{"detail":"留在桌上的便签", "existing_evidence":null, "earliest_time":null}
+                "created_turn":24, "created_at":"2026-10-19T10:40:00Z"
             }))
             .unwrap(),
         );
@@ -1135,10 +1133,10 @@ mod tests {
         let mut s = fixture();
         s.creative.hooks.push(
             serde_json::from_value(json!({
-                "id":"h09", "status":"invalidated", "evidence":[],
+                "id":"h09", "detail":"十二点前叫醒午睡的香草", "earliest_time":null,
+                "status":"invalidated", "evidence":[{"turn":18}],
                 "ready_since":null, "payoff_backoff_until_turn":null, "payoff_miss_count":0,
-                "created_turn":18, "created_at":"2026-10-19T09:00:00Z",
-                "proposal":{"detail":"十二点前叫醒午睡的香草", "existing_evidence":null, "earliest_time":null}
+                "created_turn":18, "created_at":"2026-10-19T09:00:00Z"
             }))
             .unwrap(),
         );

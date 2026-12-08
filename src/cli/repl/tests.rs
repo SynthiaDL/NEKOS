@@ -3225,7 +3225,7 @@ async fn orchestrator_debug_config_populates_writing_expression_and_drama_interv
 #[test]
 fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_json() {
     use nekos::components::expression_tasks::policy::{Decision, Gate};
-    use nekos::components::planning::drama::events::{ComedyBeatMode, ComedyOpening, HookCandidate};
+    use nekos::components::planning::drama::events::{ComedyBeatMode, ComedyOpening};
     use nekos::components::planning::proposals::{
         Proposal, ProposalContent, ProposalRejection, RejectionScope,
     };
@@ -3539,7 +3539,7 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
             turn: 7,
             sources: vec!["continuity".into()],
             rejection: ProposalRejection {
-                proposal_ref: "setup:h2:turn-7".into(),
+                proposal_ref: "payoff:h2:turn-7".into(),
                 scope: RejectionScope::FuturePlan {
                     impact: "不能再假设今天有外送订单".into(),
                 },
@@ -3547,13 +3547,13 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
                 basis: "场景前情明确说明今日仅堂食".into(),
             },
             original: Proposal {
-                reference: "setup:h2:turn-7".into(),
-                content: ProposalContent::Setup {
+                reference: "payoff:h2:turn-7".into(),
+                content: ProposalContent::Payoff {
                     hook_id: "h2".into(),
-                    candidate: HookCandidate {
-                        detail: "柜台后的外送单".into(),
-                        existing_evidence: None,
-                        earliest_time: None,
+                    opening: nekos::components::planning::drama::events::Opening {
+                        cue: "查看柜台后的外送单".into(),
+                        actors: vec!["香草".into()],
+                        selection_actors: vec!["香草".into()],
                     },
                 },
             },
@@ -3571,7 +3571,7 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
         "来源: continuity、verification",
         "错误前提: 香草当前不在店面前台",
         "依据: 第 6 轮已确认香草去后厨拿面粉",
-        "2. 提案引用: setup:h2:turn-7（第 7 轮 · 类型=伏笔设定 · 归属=h2）",
+        "2. 提案引用: payoff:h2:turn-7（第 7 轮 · 类型=伏笔回收 · 归属=h2）",
         "范围: 影响后续规划",
         "未来影响: 不能再假设今天有外送订单",
     ] {

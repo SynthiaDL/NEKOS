@@ -668,7 +668,7 @@ impl WorldPlanningSession<'_> {
             .hooks
             .iter()
             .filter(|h| h.status.is_open())
-            .map(|h| h.proposal.detail.as_str())
+            .map(|h| h.detail.as_str())
             .collect();
         let recent_wishes = drama
             .creative
@@ -753,8 +753,8 @@ impl WorldPlanningSession<'_> {
         let mut scheduled_hooks = Vec::new();
         for h in drama.creative.hooks.iter().filter(|h| h.status.is_open()) {
             let summary = SetupHookSummary {
-                detail: &h.proposal.detail,
-                earliest_time: h.proposal.earliest_time.as_deref(),
+                detail: &h.detail,
+                earliest_time: h.earliest_time.as_deref(),
             };
             if h.is_time_dormant(&latest.turn.end_time) {
                 scheduled_hooks.push(summary);
@@ -830,7 +830,7 @@ impl WorldPlanningSession<'_> {
                         })
                         .map(|h| PendingHookView {
                             id: &h.id,
-                            detail: &h.proposal.detail,
+                            detail: &h.detail,
                         })
                         .collect()
                 })
@@ -1036,8 +1036,8 @@ impl WorldPlanningSession<'_> {
                     id: &h.id,
                     status: h.status,
                     created_at: &h.created_at,
-                    detail: &h.proposal.detail,
-                    earliest_time: h.proposal.earliest_time.as_deref(),
+                    detail: &h.detail,
+                    earliest_time: h.earliest_time.as_deref(),
                     evidence: h.evidence.iter().map(|c| c.turn).collect(),
                     future_plan_disabled: blocked.then_some(true),
                 }
@@ -1271,9 +1271,7 @@ mod snapshot_tests {
 
     #[test]
     fn recognition_requests_flatten_turn_windows_and_hook_evidence() {
-        use crate::components::planning::drama::events::{
-            Citation, Hook, HookCandidate, HookStatus,
-        };
+        use crate::components::planning::drama::events::{Citation, Hook, HookStatus};
         let config = crate::components::planning::config::file::PlanningConfigFile::load(
             std::path::Path::new("planning.toml"),
         )
@@ -1312,11 +1310,8 @@ mod snapshot_tests {
         let drama = world.drama.get_or_insert_with(Default::default);
         drama.creative.hooks.push(Hook {
             id: "hook-with-evidence".into(),
-            proposal: HookCandidate {
-                detail: "有证据伏笔".into(),
-                existing_evidence: Some(Citation { turn: 1 }),
-                earliest_time: None,
-            },
+            detail: "有证据伏笔".into(),
+            earliest_time: None,
             status: HookStatus::Established,
             evidence: vec![Citation { turn: 1 }, Citation { turn: 2 }],
             ready_since: None,
@@ -1327,12 +1322,9 @@ mod snapshot_tests {
         });
         drama.creative.hooks.push(Hook {
             id: "hook-without-evidence".into(),
-            proposal: HookCandidate {
-                detail: "无证据伏笔".into(),
-                existing_evidence: None,
-                earliest_time: None,
-            },
-            status: HookStatus::Proposed,
+            detail: "无证据伏笔".into(),
+            earliest_time: None,
+            status: HookStatus::Established,
             evidence: vec![],
             ready_since: None,
             payoff_backoff_until_turn: None,

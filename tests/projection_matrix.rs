@@ -201,14 +201,11 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         }),
     });
 
-    // Open hook (unselected), proposed turn-3 setup, selected payoff hook, and closed (recovered) hook.
+    // Open hook (unselected), selected payoff hook, scheduled dormant hook, and closed (recovered) hook.
     drama.creative.hooks.push(Hook {
         id: "hk-open".into(),
-        proposal: HookCandidate {
-            detail: "OPEN_HOOK_DETAIL".into(),
-            existing_evidence: None,
-            earliest_time: None,
-        },
+        detail: "OPEN_HOOK_DETAIL".into(),
+        earliest_time: None,
         status: HookStatus::Ready,
         evidence: vec![Citation { turn: 2 }],
         ready_since: Some(3),
@@ -218,27 +215,9 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         created_at: "2026-09-03T12:00:00+09:00".into(),
     });
     drama.creative.hooks.push(Hook {
-        id: "hk-proposed".into(),
-        proposal: HookCandidate {
-            detail: "PROPOSED_SETUP_DETAIL".into(),
-            existing_evidence: None,
-            earliest_time: None,
-        },
-        status: HookStatus::Proposed,
-        evidence: vec![],
-        ready_since: None,
-        payoff_miss_count: 0,
-        payoff_backoff_until_turn: None,
-        created_turn: 3,
-        created_at: "2026-09-03T12:05:00+09:00".into(),
-    });
-    drama.creative.hooks.push(Hook {
         id: "hk-payoff".into(),
-        proposal: HookCandidate {
-            detail: "SELECTED_PAYOFF_DETAIL".into(),
-            existing_evidence: Some(Citation { turn: 2 }),
-            earliest_time: None,
-        },
+        detail: "SELECTED_PAYOFF_DETAIL".into(),
+        earliest_time: None,
         status: HookStatus::Ready,
         evidence: vec![Citation { turn: 2 }],
         ready_since: Some(3),
@@ -257,11 +236,8 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
     });
     drama.creative.hooks.push(Hook {
         id: "hk-scheduled".into(),
-        proposal: HookCandidate {
-            detail: "SCHEDULED_DORMANT_HOOK_DETAIL".into(),
-            existing_evidence: Some(Citation { turn: 2 }),
-            earliest_time: Some("2026-09-03T18:00:00+09:00".into()),
-        },
+        detail: "SCHEDULED_DORMANT_HOOK_DETAIL".into(),
+        earliest_time: Some("2026-09-03T18:00:00+09:00".into()),
         status: HookStatus::Established,
         evidence: vec![Citation { turn: 2 }],
         ready_since: None,
@@ -272,11 +248,8 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
     });
     drama.creative.hooks.push(Hook {
         id: "hk-closed".into(),
-        proposal: HookCandidate {
-            detail: "CLOSED_HOOK_DETAIL".into(),
-            existing_evidence: None,
-            earliest_time: None,
-        },
+        detail: "CLOSED_HOOK_DETAIL".into(),
+        earliest_time: None,
         status: HookStatus::Recovered,
         evidence: vec![Citation { turn: 1 }],
         ready_since: Some(2),
@@ -914,8 +887,7 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         // Unselected open hook excluded everywhere; proposal catalog is Review only.
         ("OPEN_HOOK_DETAIL", [false, false, false, false, false]),
         ("proposal_catalog", [false, true, false, false, false]),
-        // Proposed setup & selected payoff expose detail/cue to Writer/Repetition/Review.
-        ("PROPOSED_SETUP_DETAIL", [true, true, false, true, false]),
+        // Selected payoff exposes detail/cue to Writer/Repetition/Review.
         ("SELECTED_PAYOFF_DETAIL", [true, true, false, true, false]),
         ("PAYOFF_OPENING_CUE", [true, true, false, true, false]),
         ("DIR_OPENING_UNRESOLVED", [true, true, false, true, false]),

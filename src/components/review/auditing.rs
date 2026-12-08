@@ -244,7 +244,7 @@ mod tests {
         context::{StoryContext, TranscriptTurn},
         planning::{
             background::BackgroundUpdate,
-            drama::events::{Citation, Hook, HookCandidate, HookStatus, Opening, SelectedPayoff},
+            drama::events::{Citation, Hook, HookStatus, Opening, SelectedPayoff},
             output::WorldInputs,
             proposals::{
                 ProposalCatalog, ProposalRejection, RejectionScope, Rejections, catalog,
@@ -407,11 +407,8 @@ mod tests {
         let drama = planning.drama.as_mut().unwrap();
         drama.creative.hooks.push(Hook {
             id: "hk-payoff".into(),
-            proposal: HookCandidate {
-                detail: "PAYOFF_HOOK_DETAIL".into(),
-                existing_evidence: None,
-                earliest_time: None,
-            },
+            detail: "PAYOFF_HOOK_DETAIL".into(),
+            earliest_time: None,
             status: HookStatus::Ready,
             evidence: vec![Citation { turn: 2 }],
             ready_since: Some(3),

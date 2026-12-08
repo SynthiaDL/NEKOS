@@ -36,7 +36,7 @@
 - actors：实际涉及反馈的 NPC，必须来自“本任务固定配置”的 `actors` 名单且不重复；没有问题的人物不必列出。
 - evidence：按 dimension=recent 或 replay 分组列出真实证据 turns。每种维度至多一组，轮次去重；recent 只能引用已提交对话记录中 `turn >= recent_from_turn` 的轮次，replay 只能引用已提交对话记录中 `turn >= replay_from_turn` 的轮次（早于各自边界的背景轮次一律不得引用）。同一片段有两类问题时合并反馈，但每类证据仍分别遵守自己的窗口。不要列没有证据的维度。
 - editable_scope：只修改 Writer 本轮具体演法时为 rewrite_realization；需要改变未发生 opening 的重复细节时为 revise_uncommitted_opening；活动已在正文发生、仅改变本轮继续方式时为 continue_committed_event_only。权限不从人物是否有方向推断，不另填一份 origin。
-- planner_refs：仅引用 planner_context.proposals[].reference 中与片段相关的值，没有则为空。revise_uncommitted_opening 必须引用相关且尚未发生的 opening、payoff 开端、`environment:*` 或 `wish:*` 提案，不能只引用 setup 或已提交事件。不能借此更换 facet、角色化或独立关系取向。
+- planner_refs：仅引用 planner_context.proposals[].reference 中与片段相关的值，没有则为空。revise_uncommitted_opening 必须引用相关且尚未发生的 opening、payoff 开端、`environment:*` 或 `wish:*` 提案，不能引用已提交事件。不能借此更换 facet、角色化或独立关系取向。
 
 允许直接省略冗余片段，并清理仅依赖被删起因的后续回应；不要求每删一句就补一个新笑点。不能以取消选中方向作为省略方法，也不能为避免重复虚构已经发生的前情、改认行为人或增加承诺。
 

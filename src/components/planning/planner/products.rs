@@ -294,11 +294,8 @@ mod tests {
         let drama = state.drama.as_mut().unwrap();
         drama.creative.hooks.push(Hook {
             id: "hook".into(),
-            proposal: HookCandidate {
-                detail: "established detail".into(),
-                existing_evidence: None,
-                earliest_time: None,
-            },
+            detail: "established detail".into(),
+            earliest_time: None,
             status: HookStatus::Ready,
             evidence: vec![Citation { turn: 2 }],
             ready_since: Some(3),
@@ -346,7 +343,8 @@ mod tests {
         let creative = &committed.drama.unwrap().creative;
         let before = &original.as_state().drama.as_ref().unwrap().creative;
         assert_eq!(creative.hooks.len(), before.hooks.len());
-        assert_eq!(creative.hooks[0].proposal, before.hooks[0].proposal);
+        assert_eq!(creative.hooks[0].detail, before.hooks[0].detail);
+        assert_eq!(creative.hooks[0].earliest_time, before.hooks[0].earliest_time);
         assert_eq!(creative.hooks[0].evidence, before.hooks[0].evidence);
         assert_eq!(creative.hooks[0].status, before.hooks[0].status);
         // Repeated refresh() must apply CurrentProposal payoff backoff idempotently once.

@@ -527,7 +527,7 @@ mod tests {
 mod repetition_tests {
     use super::*;
     use crate::components::planning::{
-        drama::events::{HookCandidate, Opening},
+        drama::events::Opening,
         proposals::{Proposal, ProposalContent},
     };
 
@@ -562,17 +562,6 @@ mod repetition_tests {
                     opening,
                 },
             },
-            Proposal {
-                reference: "setup:h2:turn-4".into(),
-                content: ProposalContent::Setup {
-                    hook_id: "h2".into(),
-                    candidate: HookCandidate {
-                        detail: "远处的海报".into(),
-                        existing_evidence: None,
-                        earliest_time: None,
-                    },
-                },
-            },
         ];
         let view = RepetitionView {
             writing: None,
@@ -581,7 +570,7 @@ mod repetition_tests {
         };
         assert_eq!(
             view.references(),
-            vec!["opening:d1:turn-4", "payoff:h1:turn-4", "setup:h2:turn-4"]
+            vec!["opening:d1:turn-4", "payoff:h1:turn-4"]
         );
         assert_eq!(
             view.pending_opening_references(),
@@ -601,9 +590,9 @@ mod options_world_view_tests {
         drama::{
             Appearance, AppearanceBatch, Direction, DirectionCore, Facet, Selection, Status,
             events::{
-                ComedyBeatMode, ComedyOpening, Hook,
-                HookCandidate, HookStatus, Opening, RunningGag, RunningGagOrigin, RunningGagStatus,
-                SelectedComedyBeat, SelectedPayoff, StandaloneComedyKind,
+                ComedyBeatMode, ComedyOpening, Hook, HookStatus, Opening, RunningGag,
+                RunningGagOrigin, RunningGagStatus, SelectedComedyBeat, SelectedPayoff,
+                StandaloneComedyKind,
             },
             realization::{Realization, Relationship, Scale},
         },
@@ -678,11 +667,8 @@ mod options_world_view_tests {
 
         drama.creative.hooks.push(Hook {
             id: "SECRET_HOOK_ID".into(),
-            proposal: HookCandidate {
-                detail: "SECRET_HOOK_DETAIL".into(),
-                existing_evidence: None,
-                earliest_time: None,
-            },
+            detail: "SECRET_HOOK_DETAIL".into(),
+            earliest_time: None,
             status: HookStatus::Ready,
             evidence: vec![],
             ready_since: Some(2),

@@ -2,7 +2,6 @@
 use crate::components::error::Error;
 use crate::components::error::Result;
 use crate::components::planning::drama::DramaState;
-use crate::components::planning::drama::events::HookStatus;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -65,7 +64,6 @@ impl TryFrom<ProposalRejectionWire> for ProposalRejection {
 #[serde(rename_all = "snake_case")]
 pub enum ProposalKind {
     Opening,
-    Setup,
     Payoff,
     ReactiveComedy,
     ComedyEscalation,
@@ -77,10 +75,6 @@ pub enum ProposalContent {
     Opening {
         direction_id: String,
         opening: crate::components::planning::drama::events::ComedyOpening,
-    },
-    Setup {
-        hook_id: String,
-        candidate: crate::components::planning::drama::events::HookCandidate,
     },
     Payoff {
         hook_id: String,
@@ -133,7 +127,6 @@ impl Proposal {
     pub fn kind(&self) -> ProposalKind {
         match self.content {
             ProposalContent::Opening { .. } => ProposalKind::Opening,
-            ProposalContent::Setup { .. } => ProposalKind::Setup,
             ProposalContent::Payoff { .. } => ProposalKind::Payoff,
             ProposalContent::ReactiveComedy { .. } => ProposalKind::ReactiveComedy,
             ProposalContent::ComedyEscalation { .. } => ProposalKind::ComedyEscalation,
@@ -144,9 +137,7 @@ impl Proposal {
     pub fn owner_id(&self) -> &str {
         match &self.content {
             ProposalContent::Opening { direction_id, .. } => direction_id,
-            ProposalContent::Setup { hook_id, .. } | ProposalContent::Payoff { hook_id, .. } => {
-                hook_id
-            }
+            ProposalContent::Payoff { hook_id, .. } => hook_id,
             ProposalContent::ReactiveComedy { beat_id, .. } => beat_id,
             ProposalContent::ComedyEscalation { gag_id, .. } => gag_id,
             ProposalContent::Environment { id, .. } => id,
@@ -167,7 +158,6 @@ struct ProposalWire {
 enum ProposalContentWire {
     ComedyOpening(crate::components::planning::drama::events::ComedyOpening),
     Opening(crate::components::planning::drama::events::Opening),
-    Setup(crate::components::planning::drama::events::HookCandidate),
     Environment(crate::components::planning::drama::events::SelectedEnvironmentProposal),
     Wish(crate::components::planning::drama::events::CharacterWish),
 }
@@ -179,12 +169,6 @@ impl TryFrom<ProposalWire> for Proposal {
                 ProposalContent::Opening {
                     direction_id: w.owner_id,
                     opening,
-                }
-            }
-            (ProposalKind::Setup, ProposalContentWire::Setup(candidate)) => {
-                ProposalContent::Setup {
-                    hook_id: w.owner_id,
-                    candidate,
                 }
             }
             (ProposalKind::Payoff, ProposalContentWire::Opening(opening)) => {
@@ -261,15 +245,6 @@ pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
                 },
             });
         }
-    }
-    for h in state.creative.proposed_setups_at(turn) {
-        out.push(Proposal {
-            reference: format!("setup:{}:turn-{turn}", h.id),
-            content: ProposalContent::Setup {
-                hook_id: h.id.clone(),
-                candidate: h.proposal.clone(),
-            },
-        });
     }
     if let Some(payoff) = &state.creative.selected_payoff {
         out.push(Proposal {
@@ -420,12 +395,7 @@ impl crate::components::planning::drama::events::CreativeState {
         self.proposal_rejections.iter().any(|r| {
             r.original.owner_id() == id
                 && r.original.kind() != ProposalKind::Opening
-                && (r.rejection.scope.is_future()
-                    || (r.original.kind() == ProposalKind::Setup
-                        && self
-                            .hooks
-                            .iter()
-                            .any(|h| h.id == id && h.status == HookStatus::Proposed)))
+                && r.rejection.scope.is_future()
         })
     }
 }
@@ -602,15 +572,6 @@ struct ReviewPayoffOpening<'a> {
 }
 
 #[derive(Serialize)]
-struct ReviewSetupCandidate<'a> {
-    detail: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    existing_evidence: Option<&'a crate::components::planning::drama::events::Citation>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    earliest_time: Option<&'a str>,
-}
-
-#[derive(Serialize)]
 struct ReviewEnvironmentProposal<'a> {
     trigger_kind: crate::components::planning::drama::events::EnvironmentTriggerKind,
     condition: &'a str,
@@ -633,7 +594,6 @@ struct ReviewWishProposal<'a> {
 enum ReviewProposalContent<'a> {
     ComedyOpening(ReviewComedyOpening<'a>),
     Payoff(ReviewPayoffOpening<'a>),
-    Setup(ReviewSetupCandidate<'a>),
     Environment(ReviewEnvironmentProposal<'a>),
     Wish(ReviewWishProposal<'a>),
 }
@@ -659,11 +619,6 @@ impl<'a> ReviewProposalContent<'a> {
             ProposalContent::Payoff { opening, .. } => Self::Payoff(ReviewPayoffOpening {
                 cue: &opening.cue,
                 actors: &opening.actors,
-            }),
-            ProposalContent::Setup { candidate, .. } => Self::Setup(ReviewSetupCandidate {
-                detail: &candidate.detail,
-                existing_evidence: candidate.existing_evidence.as_ref(),
-                earliest_time: candidate.earliest_time.as_deref(),
             }),
             ProposalContent::Environment { proposal, .. } => {
                 Self::Environment(ReviewEnvironmentProposal {
@@ -809,7 +764,6 @@ impl Serialize for ProposalContent {
             | Self::ReactiveComedy { opening, .. }
             | Self::ComedyEscalation { opening, .. } => opening.serialize(serializer),
             Self::Payoff { opening, .. } => opening.serialize(serializer),
-            Self::Setup { candidate, .. } => candidate.serialize(serializer),
             Self::Environment { proposal, .. } => proposal.serialize(serializer),
             Self::Wish { wish, .. } => wish.serialize(serializer),
         }
@@ -842,6 +796,8 @@ mod wire_tests {
         let opening: Proposal = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(opening.owner_id(), "d");
         assert_eq!(serde_json::to_value(opening).unwrap(), wire);
+        wire["kind"] = json!("payoff");
+        assert!(serde_json::from_value::<Proposal>(wire.clone()).is_err());
         wire["kind"] = json!("setup");
         assert!(serde_json::from_value::<Proposal>(wire).is_err());
     }

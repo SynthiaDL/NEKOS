@@ -1030,7 +1030,6 @@ fn proposal_kind_label(kind: nekos::components::planning::proposals::ProposalKin
     use nekos::components::planning::proposals::ProposalKind;
     match kind {
         ProposalKind::Opening => "喜剧开场",
-        ProposalKind::Setup => "伏笔设定",
         ProposalKind::Payoff => "伏笔回收",
         ProposalKind::ReactiveComedy => "反应式吐槽",
         ProposalKind::ComedyEscalation => "连续回加码",

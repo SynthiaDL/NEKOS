@@ -283,23 +283,22 @@ fn v22_legacy_opening_fixture() -> Value {
             "turn": 2,
             "sources": ["verification"],
             "rejection": {
-                "proposal_ref": "setup:h1:turn-2",
+                "proposal_ref": "payoff:h1:turn-2",
                 "scope": "current_proposal",
-                "faulty_premise": "bad setup",
+                "faulty_premise": "bad payoff",
                 "basis": "fact",
                 "future_impact": null
             },
             "original": {
-                "reference": "setup:h1:turn-2",
-                "kind": "setup",
+                "reference": "payoff:h1:turn-2",
+                "kind": "payoff",
                 "owner_id": "h1",
                 "content": {
-                    "detail": "d",
-                    "existing_evidence": null,
-                    "future_direction": "f",
-                    "earliest_time": null,
-                    "required_conditions": [],
-                    "invalidating_conditions": []
+                    "beginning": "香草提起之前的约定",
+                    "new_details": [],
+                    "actors": ["香草"],
+                    "selection_actors": ["香草"],
+                    "unresolved": null
                 }
             }
         }
@@ -321,7 +320,7 @@ fn v22_to_v23_clears_legacy_openings_and_opening_rejections_only() {
     assert_eq!(drama.creative.proposal_rejections.len(), 1);
     assert_eq!(
         drama.creative.proposal_rejections[0].original.reference,
-        "setup:h1:turn-2"
+        "payoff:h1:turn-2"
     );
 
     let mut malformed = old.clone();

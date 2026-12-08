@@ -776,39 +776,26 @@ mod tests {
     #[test]
     fn opening_edit_authority_uses_typed_pending_proposals_not_reference_spelling() {
         use crate::components::planning::{
-            drama::events::{ComedyBeatMode, ComedyOpening, HookCandidate},
+            drama::events::{ComedyBeatMode, ComedyOpening},
             proposals::{Proposal, ProposalContent},
         };
         let context = context();
-        let proposals = [
-            Proposal {
-                reference: "renamed-current-proposal".into(),
-                content: ProposalContent::Opening {
-                    direction_id: "d".into(),
-                    opening: ComedyOpening {
-                        mode: ComedyBeatMode::Closing,
-                        buildup: "extra comment".into(),
-                        punch: "line".into(),
-                        aftershock: Some("after".into()),
-                        actors: vec!["npc".into()],
-                        selection_actors: vec!["npc".into()],
-                        unresolved: None,
-                        gag_premise: None,
-                    },
+        let proposals = [Proposal {
+            reference: "renamed-current-proposal".into(),
+            content: ProposalContent::Opening {
+                direction_id: "d".into(),
+                opening: ComedyOpening {
+                    mode: ComedyBeatMode::Closing,
+                    buildup: "extra comment".into(),
+                    punch: "line".into(),
+                    aftershock: Some("after".into()),
+                    actors: vec!["npc".into()],
+                    selection_actors: vec!["npc".into()],
+                    unresolved: None,
+                    gag_premise: None,
                 },
             },
-            Proposal {
-                reference: "opening:misleading-label".into(),
-                content: ProposalContent::Setup {
-                    hook_id: "h".into(),
-                    candidate: HookCandidate {
-                        detail: "detail".into(),
-                        existing_evidence: None,
-                        earliest_time: None,
-                    },
-                },
-            },
-        ];
+        }];
         let checked = checked_config(config());
         let request = prepare(
             checked.repetition(),

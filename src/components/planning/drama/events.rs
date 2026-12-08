@@ -470,7 +470,6 @@ impl Citation {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum HookStatus {
-    Proposed,
     Established,
     Ready,
     Recovered,
@@ -478,7 +477,7 @@ pub enum HookStatus {
 }
 impl HookStatus {
     pub fn is_open(self) -> bool {
-        matches!(self, Self::Proposed | Self::Established | Self::Ready)
+        matches!(self, Self::Established | Self::Ready)
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -1574,7 +1573,7 @@ impl ComedyReview<ComedyReviewChecked> {
 #[serde(deny_unknown_fields)]
 pub struct HookCandidate {
     pub detail: String,
-    pub existing_evidence: Option<Citation>,
+    pub evidence: Citation,
     pub earliest_time: Option<String>,
 }
 
@@ -1643,7 +1642,7 @@ impl HookProposals {
     }
 
     /// Keep the setup wire schema turn-invariant so single-session prefix caches stay reusable;
-    /// `check` enforces `existing_evidence.turn ∈ target_turns` deterministically at the boundary.
+    /// `check` enforces `evidence.turn ∈ target_turns` deterministically at the boundary.
     pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
         let mut schema = serde_json::to_value(schemars::schema_for!(HookProposalsWire))?;
         schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
@@ -1678,14 +1677,12 @@ impl HookProposals {
                     "setup candidate earliest_time must be valid RFC3339",
                 ));
             }
-            if let Some(cite) = &c.existing_evidence {
-                cite.validate_in(&committed_set)?;
-                if !target_set.is_empty() && !target_set.contains(&cite.turn) {
-                    return Err(invalid(&format!(
-                        "setup existing_evidence.turn {} must belong to target_turns {:?}",
-                        cite.turn, target_turns
-                    )));
-                }
+            c.evidence.validate_in(&committed_set)?;
+            if !target_set.is_empty() && !target_set.contains(&c.evidence.turn) {
+                return Err(invalid(&format!(
+                    "setup evidence.turn {} must belong to target_turns {:?}",
+                    c.evidence.turn, target_turns
+                )));
             }
             if details.insert(c.detail.trim().to_owned()) {
                 valid.push(c);
@@ -1723,7 +1720,8 @@ impl HookProposals<HookProposalsChecked> {
 #[serde(deny_unknown_fields)]
 pub struct Hook {
     pub id: String,
-    pub proposal: HookCandidate,
+    pub detail: String,
+    pub earliest_time: Option<String>,
     pub status: HookStatus,
     pub evidence: Vec<Citation>,
     pub ready_since: Option<usize>,
@@ -1735,7 +1733,7 @@ pub struct Hook {
 impl Hook {
     pub fn is_time_dormant(&self, committed_time: &str) -> bool {
         self.status == HookStatus::Established
-            && self.proposal.earliest_time.as_deref().is_some_and(|t| {
+            && self.earliest_time.as_deref().is_some_and(|t| {
                 timestamp(t).is_ok_and(|et| timestamp(committed_time).is_ok_and(|now| now < et))
             })
     }
@@ -2275,9 +2273,6 @@ impl CreativeState {
             for c in &r.evidence {
                 c.validate(committed)?;
             }
-            if h.status != HookStatus::Proposed && r.status == HookStatus::Proposed {
-                return Err(invalid("hook establishment evidence cannot be reset"));
-            }
             if matches!(
                 r.status,
                 HookStatus::Established | HookStatus::Ready | HookStatus::Recovered
@@ -2285,15 +2280,7 @@ impl CreativeState {
                 && r.evidence.is_empty()
             {
                 return Err(invalid(
-                    "unperformed setup cannot be established or recovered",
-                ));
-            }
-            if h.status == HookStatus::Proposed
-                && r.evidence.iter().any(|c| c.turn < h.created_turn)
-                && h.proposal.existing_evidence.is_none()
-            {
-                return Err(invalid(
-                    "new setup detail cannot retroactively alter committed history",
+                    "hook without committed evidence cannot stay established or recover",
                 ));
             }
             if r.status == HookStatus::Recovered
@@ -2304,7 +2291,7 @@ impl CreativeState {
                 ));
             }
             if r.status == HookStatus::Ready
-                && h.proposal.earliest_time.as_ref().is_some_and(|t| {
+                && h.earliest_time.as_ref().is_some_and(|t| {
                     timestamp(t).is_ok_and(|t| timestamp(at).is_ok_and(|now| now < t))
                 })
             {
@@ -2337,12 +2324,6 @@ impl CreativeState {
             && hook.status.is_open()
         {
             hook.record_payoff_bounce(turn, payoff_backoff_schedule);
-        }
-        // Expire any proposed optional_setup from an earlier turn that was not planted in prose.
-        for hook in &mut self.hooks {
-            if hook.status == HookStatus::Proposed && hook.created_turn < turn {
-                hook.status = HookStatus::Invalidated;
-            }
         }
         Ok(())
     }
@@ -2517,13 +2498,6 @@ impl CreativeState {
         self.selected_environment = None;
         self.selected_wish = None;
     }
-    pub fn proposed_setups_at(&self, turn: usize) -> impl Iterator<Item = &Hook> {
-        self.hooks.iter().filter(move |h| {
-            h.status == HookStatus::Proposed
-                && h.created_turn == turn
-                && !self.hook_plan_blocked(&h.id)
-        })
-    }
     pub fn ready_hook(&self, turn: usize) -> Option<&Hook> {
         self.hooks
             .iter()
@@ -2549,20 +2523,16 @@ impl CreativeState {
     ) -> Result<()> {
         if let Some(proposal) = proposal {
             timestamp(scanned_at)?;
-            let evidence: Vec<_> = proposal.existing_evidence.clone().into_iter().collect();
             let id = format!("hook-t{scanned_turn}-{turn}");
             if self.hooks.iter().any(|h| h.id == id) {
                 return Err(invalid("duplicate prewarmed setup hook id"));
             }
             self.hooks.push(Hook {
                 id,
-                status: if evidence.is_empty() {
-                    HookStatus::Proposed
-                } else {
-                    HookStatus::Established
-                },
-                evidence,
-                proposal,
+                detail: proposal.detail,
+                earliest_time: proposal.earliest_time,
+                status: HookStatus::Established,
+                evidence: vec![proposal.evidence],
                 ready_since: None,
                 payoff_backoff_until_turn: None,
                 payoff_miss_count: 0,
@@ -2961,11 +2931,11 @@ mod wire_tests {
     }
 
     #[test]
-    fn unpromoted_proposed_hooks_expire_on_next_turn_and_setup_schema_binds_target_turns() {
+    fn accepted_setup_hooks_start_established_and_setup_schema_binds_target_turns() {
         let mut state = CreativeState::default();
         let proposals = HookProposals::new(vec![HookCandidate {
-            detail: "碗底还剩蜜香蛋奶液".into(),
-            existing_evidence: None,
+            detail: "香草约好晚上一起试做焦糖布丁".into(),
+            evidence: Citation { turn: 12 },
             earliest_time: None,
         }])
         .check(&[12], [12], 5)
@@ -2975,20 +2945,28 @@ mod wire_tests {
             .unwrap();
         assert_eq!(state.last_setup_turn, Some(12));
         assert_eq!(state.hooks.len(), 1);
-        assert_eq!(state.hooks[0].status, HookStatus::Proposed);
+        assert_eq!(state.hooks[0].status, HookStatus::Established);
+        assert_eq!(state.hooks[0].evidence, vec![Citation { turn: 12 }]);
         assert_eq!(state.hooks[0].created_at, "2026-09-04T06:28:00+09:00");
+        assert_eq!(state.active_hook_count(Some("2026-09-04T06:30:00+09:00")), 1);
 
-        // Turn 14 review omits the unplanted proposed hook -> auto-invalidated.
-        state
-            .reconcile(
-                &FactReview::default(),
-                &[(13, "turn 13 did not plant it")],
-                "2026-09-04T06:30:00+09:00",
-                14,
-            )
-            .unwrap();
-        assert_eq!(state.hooks[0].status, HookStatus::Invalidated);
-        assert_eq!(state.active_hook_count(Some("2026-09-04T06:30:00+09:00")), 0);
+        // Missing or null evidence is rejected at deserialization.
+        assert!(
+            serde_json::from_value::<HookProposals>(json!({"candidates":[{
+                "detail": "无证据微线索",
+                "evidence": null,
+                "earliest_time": null
+            }]}))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<HookProposals>(json!({"candidates":[{
+                "detail": "旧字段名",
+                "existing_evidence": {"turn": 12},
+                "earliest_time": null
+            }]}))
+            .is_err()
+        );
 
         // Setup schema stays turn-invariant for cache reuse; semantic sampling rejects older turns.
         let schema = HookProposals::schema(5).unwrap();
@@ -3003,7 +2981,7 @@ mod wire_tests {
         );
         let bad = HookProposals::new(vec![HookCandidate {
             detail: "older turn detail".into(),
-            existing_evidence: Some(Citation { turn: 12 }),
+            evidence: Citation { turn: 12 },
             earliest_time: None,
         }]);
         assert!(bad.check(&[14], [12, 14], 5).is_err());

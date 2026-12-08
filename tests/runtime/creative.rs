@@ -4,6 +4,7 @@ use super::support::{
 };
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
+use nekos::components::planning::drama::events::{Citation, HookReview, HookStatus};
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::sessions::{create_session, fork_before_validating_planning};
 use nekos_inference::Error as InferenceError;
@@ -267,10 +268,11 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         .drama
         .unwrap();
     assert_eq!(state.creative.hooks.len(), 1);
-    assert_eq!(state.creative.hooks[0].status, HookStatus::Proposed);
+    assert_eq!(state.creative.hooks[0].status, HookStatus::Established);
+    assert_eq!(state.creative.hooks[0].evidence, vec![Citation { turn: 1 }]);
     assert_eq!(state.creative.last_setup_turn, Some(1));
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
-    assert!(received_inputs.lock().unwrap()[1].contains("optional_setups"));
+    assert!(!received_inputs.lock().unwrap()[1].contains("optional_setups"));
 
     let cite = |turn| Citation { turn };
     let id = state.creative.hooks[0].id.clone();
@@ -420,7 +422,12 @@ async fn prewarm_setups_respects_boundary_dedup_and_active_hook_cap() {
     );
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
 
-    // Next turn expires unplanted Proposed hook (active_hook_count returns to 0) -> prewarm resumes for turn 5.
+    // Next turn invalidates the active hook via Events review (active_hook_count returns to 0) -> prewarm resumes for turn 5.
+    planner.facts.lock().unwrap().hooks = vec![HookReview {
+        id: state.creative.hooks[0].id.clone(),
+        status: HookStatus::Invalidated,
+        evidence: vec![Citation { turn: 4 }],
+    }];
     runtime
         .run_turn_in(&mut selected, "", "expire", &|_| {}, None)
         .await
@@ -1013,20 +1020,20 @@ async fn prewarm_setups_invalidates_backend_session_after_empty_result_and_reuse
             nekos::components::context::HistoryPolicy::compact(65_000, 8).unwrap();
     });
 
-    let hook_payload = |detail: &str| {
+    let hook_payload = |detail: &str, turn: usize| {
         serde_json::json!({
             "candidates": [{
                 "detail": detail,
-                "existing_evidence": null,
+                "evidence": { "turn": turn },
                 "earliest_time": null,
             }]
         })
     };
     let setup_backend = Arc::new(SetupSessionBackend {
         responses: Mutex::new(VecDeque::from([
-            hook_payload("桌边留着一枚亮晶晶的贝壳"),
+            hook_payload("桌边留着一枚亮晶晶的贝壳", 1),
             serde_json::json!({ "candidates": [] }),
-            hook_payload("茶壶盖上挂着一圈水汽"),
+            hook_payload("茶壶盖上挂着一圈水汽", 3),
         ])),
         incoming_handles: Mutex::new(Vec::new()),
         closed_handles: Mutex::new(Vec::new()),

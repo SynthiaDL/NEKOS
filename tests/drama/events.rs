@@ -7,7 +7,7 @@ use nekos::components::planning::drama::events::HookReview;
 use nekos::components::planning::drama::events::HookStatus;
 
 #[test]
-fn unplanted_proposed_hooks_auto_expire_on_next_turn_while_established_survive() {
+fn accepted_setup_hooks_start_established_and_survive_omitted_review() {
     let committed = vec![(1, "ball shell"), (2, "quiet tea")];
     let mut state = CreativeState::default();
     state
@@ -15,35 +15,21 @@ fn unplanted_proposed_hooks_auto_expire_on_next_turn_while_established_survive()
             1,
             "2026-10-14T10:00:00Z",
             Some(HookCandidate {
-                detail: "unplanted new detail".into(),
-                existing_evidence: None,
+                detail: "existing shell".into(),
+                evidence: citation(1),
                 earliest_time: None,
             }),
             2,
         )
         .unwrap();
-    state
-        .accept_prewarmed_setup(
-            1,
-            "2026-10-14T10:00:00Z",
-            Some(HookCandidate {
-                detail: "existing shell".into(),
-                existing_evidence: Some(citation(1)),
-                earliest_time: None,
-            }),
-            3,
-        )
-        .unwrap();
-    assert_eq!(state.hooks[0].status, HookStatus::Proposed);
-    assert_eq!(state.hooks[1].status, HookStatus::Established);
-    assert_eq!(state.active_hook_count(Some("2026-10-14T10:00:00Z")), 2);
+    assert_eq!(state.hooks[0].status, HookStatus::Established);
+    assert_eq!(state.hooks[0].evidence, vec![citation(1)]);
+    assert_eq!(state.active_hook_count(Some("2026-10-14T10:00:00Z")), 1);
 
-    // On turn 3, the turn-2 Proposed hook was never established -> auto-expires to Invalidated.
     state
         .reconcile(&FactReview::default(), &committed, "2026-10-14T10:05:00Z", 3)
         .unwrap();
-    assert_eq!(state.hooks[0].status, HookStatus::Invalidated);
-    assert_eq!(state.hooks[1].status, HookStatus::Established);
+    assert_eq!(state.hooks[0].status, HookStatus::Established);
     assert_eq!(state.active_hook_count(Some("2026-10-14T10:05:00Z")), 1);
 }
 
@@ -57,7 +43,7 @@ fn hook_created_at_roundtrips_and_invalid_timestamp_is_rejected() {
                 "not-a-timestamp",
                 Some(HookCandidate {
                     detail: "shell".into(),
-                    existing_evidence: None,
+                    evidence: citation(1),
                     earliest_time: None,
                 }),
                 2,
@@ -72,7 +58,7 @@ fn hook_created_at_roundtrips_and_invalid_timestamp_is_rejected() {
             "2026-10-14T10:00:00Z",
             Some(HookCandidate {
                 detail: "shell".into(),
-                existing_evidence: Some(citation(1)),
+                evidence: citation(1),
                 earliest_time: None,
             }),
             2,
@@ -99,7 +85,7 @@ fn invalidated_and_recovered_hooks_cannot_be_reopened() {
             "2026-10-14T11:30:00Z",
             Some(HookCandidate {
                 detail: "noon nap reminder".into(),
-                existing_evidence: Some(citation(1)),
+                evidence: citation(1),
                 earliest_time: None,
             }),
             2,
@@ -149,7 +135,7 @@ fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
     let committed_turns = committed.iter().map(|(turn, _)| *turn);
     let checked = HookProposals::new(vec![HookCandidate {
         detail: "committed detail".into(),
-        existing_evidence: Some(citation(1)),
+        evidence: citation(1),
         earliest_time: None,
     }])
     .check(&[1], committed_turns.clone(), 5)
@@ -158,7 +144,7 @@ fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
     assert!(
         HookProposals::new(vec![HookCandidate {
             detail: "uncommitted detail".into(),
-            existing_evidence: Some(citation(2)),
+            evidence: citation(2),
             earliest_time: None,
         }])
         .check(&[1, 2], committed_turns, 5)

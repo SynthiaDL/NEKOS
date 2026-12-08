@@ -67,7 +67,7 @@ impl DramaState {
                 .find(|h| h.id == sel.hook_id)
                 .map(|h| ReviewSelectedPayoffView {
                     hook_id: &h.id,
-                    detail: &h.proposal.detail,
+                    detail: &h.detail,
                     evidence: h.evidence.iter().map(|c| c.turn).collect(),
                 })
         });
@@ -171,11 +171,8 @@ mod tests {
         }
         state.creative.hooks.push(events::Hook {
             id: "hook-open".into(),
-            proposal: events::HookCandidate {
-                detail: "open detail".into(),
-                existing_evidence: Some(events::Citation { turn: 1 }),
-                earliest_time: None,
-            },
+            detail: "open detail".into(),
+            earliest_time: None,
             status: events::HookStatus::Established,
             evidence: vec![events::Citation { turn: 1 }],
             ready_since: None,
@@ -186,11 +183,8 @@ mod tests {
         });
         state.creative.hooks.push(events::Hook {
             id: "hook-closed".into(),
-            proposal: events::HookCandidate {
-                detail: "closed detail".into(),
-                existing_evidence: Some(events::Citation { turn: 1 }),
-                earliest_time: None,
-            },
+            detail: "closed detail".into(),
+            earliest_time: None,
             status: events::HookStatus::Recovered,
             evidence: vec![events::Citation { turn: 1 }, events::Citation { turn: 2 }],
             ready_since: Some(2),
@@ -235,11 +229,8 @@ mod tests {
         let mut state = DramaState::default();
         state.creative.hooks.push(events::Hook {
             id: "hook-open".into(),
-            proposal: events::HookCandidate {
-                detail: "open detail".into(),
-                existing_evidence: Some(events::Citation { turn: 1 }),
-                earliest_time: None,
-            },
+            detail: "open detail".into(),
+            earliest_time: None,
             status: events::HookStatus::Ready,
             evidence: vec![events::Citation { turn: 1 }],
             ready_since: Some(2),

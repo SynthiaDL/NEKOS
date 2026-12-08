@@ -190,7 +190,6 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
 #[test]
 fn recognition_filters_archives_without_deleting_history_or_designer_context() {
     use nekos::components::planning::drama::events::Hook;
-    use nekos::components::planning::drama::events::HookCandidate;
     use nekos::components::planning::drama::events::HookStatus;
     let mut planner = planner_with_drama(true);
     super::support::edit_initial_state(&mut planner, |initial| {
@@ -203,11 +202,8 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
                 .to_owned();
             creative.hooks.push(Hook {
                 id,
-                proposal: HookCandidate {
-                    detail: "细节".into(),
-                    existing_evidence: None,
-                    earliest_time: None,
-                },
+                detail: "细节".into(),
+                earliest_time: None,
                 status,
                 evidence: vec![],
                 ready_since: None,
@@ -217,30 +213,12 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
                 created_at: "2026-01-01T00:00:00Z".into(),
             });
         }
-        // Add a clock-dormant Established hook (earliest_time > committed_time) and a future Proposed hook.
+        // Add a clock-dormant Established hook (earliest_time > committed_time).
         creative.hooks.push(Hook {
             id: "dormant-future".into(),
-            proposal: HookCandidate {
-                detail: "晚饭后一起确认奶油".into(),
-                existing_evidence: None,
-                earliest_time: Some("2026-01-01T06:00:00Z".into()),
-            },
+            detail: "晚饭后一起确认奶油".into(),
+            earliest_time: Some("2026-01-01T06:00:00Z".into()),
             status: HookStatus::Established,
-            evidence: vec![],
-            ready_since: None,
-            payoff_miss_count: 0,
-            payoff_backoff_until_turn: None,
-            created_turn: 1,
-            created_at: "2026-01-01T00:00:00Z".into(),
-        });
-        creative.hooks.push(Hook {
-            id: "proposed-future".into(),
-            proposal: HookCandidate {
-                detail: "稍后要送的围裙".into(),
-                existing_evidence: None,
-                earliest_time: Some("2026-01-01T06:00:00Z".into()),
-            },
-            status: HookStatus::Proposed,
             evidence: vec![],
             ready_since: None,
             payoff_miss_count: 0,
@@ -263,7 +241,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
         .iter()
         .map(|entry| entry["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, vec!["proposed", "established", "ready", "proposed-future"]);
+    assert_eq!(ids, vec!["established", "ready"]);
     assert!(hooks.iter().all(|h| h["created_at"] == "2026-01-01T00:00:00Z"));
     assert!(hooks.iter().all(|h| h.get("trigger_window").is_none()));
     assert_eq!(*planner.state(), before);
@@ -276,13 +254,13 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
             .creative
             .hooks
             .len(),
-        HookStatus::VARIANTS.len() + 2
+        HookStatus::VARIANTS.len() + 1
     );
 }
 
 #[test]
 fn setup_input_separates_scheduled_hooks_and_player_rejection_applies_backoff() {
-    use nekos::components::planning::drama::events::{Citation, Hook, HookCandidate, HookStatus};
+    use nekos::components::planning::drama::events::{Citation, Hook, HookStatus};
     use nekos::components::planning::{PlanningTask, RecognitionResult};
     use serde_json::json;
 
@@ -299,11 +277,8 @@ fn setup_input_separates_scheduled_hooks_and_player_rejection_applies_backoff() 
         let creative = &mut initial.drama.as_mut().unwrap().creative;
         creative.hooks.push(Hook {
             id: "hook-ready".into(),
-            proposal: HookCandidate {
-                detail: "柜台后的配方纸条".into(),
-                existing_evidence: None,
-                earliest_time: None,
-            },
+            detail: "柜台后的配方纸条".into(),
+            earliest_time: None,
             status: HookStatus::Ready,
             evidence: vec![Citation { turn: 1 }],
             ready_since: Some(1),
@@ -314,11 +289,8 @@ fn setup_input_separates_scheduled_hooks_and_player_rejection_applies_backoff() 
         });
         creative.hooks.push(Hook {
             id: "hook-scheduled".into(),
-            proposal: HookCandidate {
-                detail: "晚上打烊后再一起试奶油".into(),
-                existing_evidence: None,
-                earliest_time: Some("2026-01-01T20:00:00Z".into()),
-            },
+            detail: "晚上打烊后再一起试奶油".into(),
+            earliest_time: Some("2026-01-01T20:00:00Z".into()),
             status: HookStatus::Established,
             evidence: vec![Citation { turn: 1 }],
             ready_since: None,

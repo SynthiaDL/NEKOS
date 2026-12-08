@@ -72,11 +72,8 @@ fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable()
     drama.directions = vec![direction];
     drama.creative.hooks.push(Hook {
         id: "hook-1".into(),
-        proposal: HookCandidate {
-            detail: "ongoing detail".into(),
-            existing_evidence: Some(Citation { turn: 1 }),
-            earliest_time: None,
-        },
+        detail: "ongoing detail".into(),
+        earliest_time: None,
         status: HookStatus::Established,
         evidence: vec![Citation { turn: 1 }],
         ready_since: None,

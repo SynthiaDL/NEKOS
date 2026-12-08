@@ -2,7 +2,7 @@ use crate::common::{StartupFixture, checked_planning, load_config};
 use nekos::components::planning::PlanningTask;
 use nekos::components::planning::background::OffscreenActorState;
 use nekos::components::planning::drama::events::{
-    ComedyBeatMode, ComedyOpening, Hook, HookCandidate, HookStatus, RunningGag, RunningGagOrigin,
+    ComedyBeatMode, ComedyOpening, Hook, HookStatus, RunningGag, RunningGagOrigin,
     RunningGagStatus, SelectedComedyBeat, StandaloneComedyKind,
 };
 use nekos::components::planning::drama::{Direction, DirectionCore, Status as DirectionStatus};
@@ -317,11 +317,8 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
     });
     drama.creative.hooks.push(Hook {
         id: "hook-secret".into(),
-        proposal: HookCandidate {
-            detail: "SECRET_HOOK_PREMISE".into(),
-            existing_evidence: None,
-            earliest_time: None,
-        },
+        detail: "SECRET_HOOK_PREMISE".into(),
+        earliest_time: None,
         status: HookStatus::Established,
         evidence: vec![],
         ready_since: None,

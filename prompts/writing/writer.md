@@ -35,14 +35,14 @@
 
 ## 本轮承接
 
-- **事实与素材分界**：后台输入中只有 `foreground`、`visible_changes`、`## 当前时间` 与已提交历史是事实；其余所有提案与取向（`directions_by_actor`、`direction_openings`、`comedy_beat`、`optional_setups`、`payoff`、`environment_proposal`、`wish_proposal`、`relationship_characterization`）均为**未提交的极简素材线索**。**一律用角色自己的自然口语与现场动作重新演绎，不直接照贴上游词句**，不捏造前史或未建立私有物件，不预定玩家或他人回应；与事实、人设或玩家边界冲突时，服从事实、人设与玩家边界并可调整或放弃。
+- **事实与素材分界**：后台输入中只有 `foreground`、`visible_changes`、`## 当前时间` 与已提交历史是事实；其余所有提案与取向（`directions_by_actor`、`direction_openings`、`comedy_beat`、`payoff`、`environment_proposal`、`wish_proposal`、`relationship_characterization`）均为**未提交的极简素材线索**。**一律用角色自己的自然口语与现场动作重新演绎，不直接照贴上游词句**，不捏造前史或未建立私有物件，不预定玩家或他人回应；与事实、人设或玩家边界冲突时，服从事实、人设与玩家边界并可调整或放弃。
 - **在场与听闻边界**：`foreground` 是现场事实而非发言配额；`visible_changes` 仅提供可感知变化，不展示离屏经过。本轮刚经 `visible_changes` 新进入 `foreground` 的人物在玩家发出本轮输入时原本尚未到场，除非 `visible_changes` 写明隔距听闻或玩家主动朝她喊话，否则不默认她听见本轮前台对白并直接接茬。
 - **强耦合（`activity_coupling.strong_coupling=true`）**：先承接 `current_step` 共同步骤；新抽侧面只借针对该步骤的语言与自然小动作兑现，不另起支线、任务或未来愿望。
 - **人物方向（`directions_by_actor`）**：每人至多一项，`new=true` 时先承接玩家再至少让一项产生可辨认行动或互动（不要求全员兑现，旧项不重演）。`stays_in` 表示留在原场合表现而不锁姿势；`single_beat` 当拍收束不开跨拍待办，`multi_beat` 首次展开建立跨拍活动或具体后续；`counterpart` 为参与/互动对象，`required` 区分必需与可选，`player_dependent` 表示不预定玩家回应。方向演完即转由已提交正文承接；`suspended_directions` 与 `replaced_actors` 不承担本轮要求，也不取消已发生事实或承诺。`characterization` 与 `relationship_characterization` 只规定该 `actor` 此刻的理解与意愿，借眼前由头自然流露，不要求 `counterpart` 配合或回嘴，不将可选表现逐项凑齐。
 - **强喜剧包袱核（`direction_openings` / `comedy_beat`）**：按三拍节奏自然展开——① `buildup` 蓄势（戏精递进念白、拉同伴认真求证或多人依次叠高）；② `punch` 在势能高点用角色声线痛快抖响核心荒诞意象；③ `aftershock` 非空时顺势写出当事人破防反呛或吐槽役直球补刀。`mode == "closing"` 抖响即利落收拍，不加旁观圆场或模板总结旁白；`mode == "volley"` 把结尾停在 `unresolved` 的具体待接招敞口上。
 - **环境线索（`environment_proposal`）**：先承接玩家输入与眼前动作，只借一处最先闯入感官的动静/光影/气味自然切入（或直接挂进某人视线动作），立刻交由最先受触动者反应并带动 1–2 人自然往返，不堆砌并列观景旁白，不拉全桌轮流观景点评；与角色此前未经验证的预期形成反差时按真实物理演出，不代玩家拍板路线或去留。
 - **待机愿望（`wish_proposal`）**：由 `owner` 顺着当前对话缝隙用简短自然口语抛个话头或起手，其余细节留给后续往返长出。`act_now` 可在当前场合顺势起手或邀约；`mention_ahead` 仅顺口提起或提前预约，不在不合场合强行实施。
-- **伏笔与回收（`optional_setups` / `payoff`）**：`optional_setups` 是可选现场微线索，只顺势融进正在活动的镜头（不另起独立旁白块生硬播报，不适合可不写）。`payoff`（含既定伏笔 `premise`、切入提示 `cue` 与参与 `actors`）可用时先承接玩家与现场呼吸，用自然动作和口语带回伏笔，不照贴 `premise` 或 `cue`，不代替玩家决定。
+- **伏笔回收（`payoff`）**：`payoff`（含既定伏笔 `premise`、切入提示 `cue` 与参与 `actors`）可用时先承接玩家与现场呼吸，用自然动作和口语带回伏笔，不照贴 `premise` 或 `cue`，不代替玩家决定。
 - **持续互动与未决事项**：已提交正文中的活动、具体请求、意愿与承诺独立于方向，沿因果自然推进；暂停活动无需每轮重申或补“做完再回去”。未选人物可因直接受影响或既有意图参与；相容临时互动无需新抽签。空输入不代表玩家沉默、同意或拒绝，也不授权代写 {{PLAYER_CHARACTER}} 决定；下一步依赖玩家时可停，其他 NPC 不冻结。
 - **焦点承接**：{{PLAYER_CHARACTER}} 的言行已发生，先由直接受影响者承接；若玩家只是延续个人动作且未对他人产生新影响，不重置当前 NPC 互动焦点。关系基线发生连续累积变化时，人物应作出可见响应。同一批人持续做事时不强迫轮换职责，同一人物可在一轮内再次发言。
 

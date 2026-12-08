@@ -51,11 +51,8 @@ fn fixture() -> DramaState {
     let mut s = DramaState::default();
     s.creative.hooks.push(Hook {
         id: "approval".into(),
-        proposal: HookCandidate {
-            detail: "配方背面有红豆当年的批准记录".into(),
-            existing_evidence: None,
-            earliest_time: None,
-        },
+        detail: "配方背面有红豆当年的批准记录".into(),
+        earliest_time: None,
         status: HookStatus::Ready,
         evidence: vec![Citation { turn: 2 }],
         ready_since: Some(3),
@@ -102,7 +99,11 @@ fn rejected_payoff_preserves_real_facts_and_another_recovery_opportunity() {
     assert!(s.creative.ready_hook(4).is_none());
     assert_eq!(s.creative.ready_hook(6).unwrap().id, "approval");
     assert_eq!(s.creative.hooks[0].status, HookStatus::Ready);
-    assert_eq!(s.creative.hooks[0].proposal, before.creative.hooks[0].proposal);
+    assert_eq!(s.creative.hooks[0].detail, before.creative.hooks[0].detail);
+    assert_eq!(
+        s.creative.hooks[0].earliest_time,
+        before.creative.hooks[0].earliest_time
+    );
     assert_eq!(s.creative.hooks[0].evidence, before.creative.hooks[0].evidence);
     assert_eq!(s.creative.hooks[0].payoff_miss_count, 1);
     assert_eq!(s.creative.hooks[0].payoff_backoff_until_turn, Some(6));
@@ -215,30 +216,6 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     assert!(!authority.contains("红豆自己批准过，大家揭穿她嘴硬"));
     assert!(!authority.contains("\"original\""));
     assert!(!authority.contains("\"sources\""));
-}
-#[test]
-fn setup_rejection_is_hidden_from_writer_and_preserves_hook_history() {
-    let mut s = fixture();
-    s.creative.hooks[0].status = HookStatus::Proposed;
-    s.creative.selected_payoff = None;
-    let mut r = rejection(RejectionScope::CurrentProposal);
-    r.proposal_ref = "setup:approval:turn-2".into();
-    let mut records = vec![];
-    merge_rejections(&mut records, &catalog(&s, 2), &[r], "audit", 2).unwrap();
-    s.reject_proposals(&records, &[3, 6, 12]);
-    assert_eq!(s.creative.hooks.len(), 1);
-    let drama_contracts: nekos::components::planning::drama::brief::DramaWriterContracts =
-        serde_json::from_str(include_str!("../prompts/planning/drama-writer-contracts.json"))
-            .unwrap();
-    assert!(
-        serde_json::to_value(s.writer_projection(2, &drama_contracts))
-            .unwrap()
-            .get("optional_setups")
-            .is_none()
-    );
-    // A later independently established detail is allowed to survive.
-    s.creative.hooks[0].status = HookStatus::Established;
-    assert!(!s.creative.hook_plan_blocked("approval"));
 }
 #[test]
 fn reject_invalid_or_contradictory_feedback_and_merge_duplicate_audits() {

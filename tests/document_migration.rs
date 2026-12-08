@@ -812,3 +812,99 @@ async fn v37_to_v38_clears_closing_unresolved_strips_new_details_and_renames_pay
     bad_new_details["drama"]["creative"]["payoff_opening"]["new_details"] = json!([]);
     assert!(PlanningState::decode(&bad_new_details.to_string()).is_err());
 }
+
+#[tokio::test]
+async fn v38_to_v39_drops_proposed_hooks_and_setup_rejections_and_decodes_cleanly_at_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v38-runtime-decode.sqlite3");
+    let storage = Storage::open(&path).await.unwrap();
+    let session =
+        nekos::components::sessions::create_session(&storage, "2026-10-01T08:00:00Z", "嘉祥")
+            .await
+            .unwrap();
+    drop(storage);
+
+    let mut v38 = historical_planning::state(38);
+    v38["drama"]["creative"]["hooks"] = json!([
+        {
+            "id": "hook-proposed",
+            "proposal": {
+                "detail": "巧克力嘴角沾了巧克力酱",
+                "existing_evidence": null,
+                "earliest_time": null
+            },
+            "status": "proposed",
+            "evidence": [],
+            "ready_since": null,
+            "payoff_backoff_until_turn": null,
+            "payoff_miss_count": 0,
+            "created_turn": 2,
+            "created_at": "2026-10-01T08:05:00Z"
+        },
+        {
+            "id": "hook-ready",
+            "proposal": {
+                "detail": "枫约回店后拿茶叶给草莓闻香",
+                "existing_evidence": {"turn": 1},
+                "earliest_time": null
+            },
+            "status": "ready",
+            "evidence": [{"turn": 1}],
+            "ready_since": 2,
+            "payoff_backoff_until_turn": null,
+            "payoff_miss_count": 0,
+            "created_turn": 2,
+            "created_at": "2026-10-01T08:05:00Z"
+        }
+    ]);
+    v38["drama"]["creative"]["proposal_rejections"] = json!([
+        {
+            "turn": 2,
+            "sources": ["continuity_reality"],
+            "rejection": {
+                "proposal_ref": "setup:hook-proposed:turn-2",
+                "scope": "current_proposal",
+                "faulty_premise": "premise",
+                "basis": "basis",
+                "future_impact": null
+            },
+            "original": {
+                "reference": "setup:hook-proposed:turn-2",
+                "kind": "setup",
+                "owner_id": "hook-proposed",
+                "content": {
+                    "detail": "巧克力嘴角沾了巧克力酱",
+                    "existing_evidence": null,
+                    "earliest_time": null
+                }
+            }
+        }
+    ]);
+
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE initial_documents SET version=38, payload_json=?1 WHERE session_id=?2 AND kind='nekos.planning'",
+        params![v38.to_string(), session.id],
+    )
+    .unwrap();
+    drop(db);
+
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    let reloaded = storage.get_session(&session.id).await.unwrap();
+    let state = planning_state(&storage, &reloaded.boundary()).await.unwrap();
+    assert_eq!(state.version, PlanningState::VERSION);
+    let drama = state.drama.as_ref().unwrap();
+    assert_eq!(drama.creative.hooks.len(), 1);
+    assert_eq!(drama.creative.hooks[0].id, "hook-ready");
+    assert_eq!(drama.creative.hooks[0].detail, "枫约回店后拿茶叶给草莓闻香");
+    assert!(drama.creative.proposal_rejections.is_empty());
+
+    let mut bad_proposed = serde_json::to_value(&state).unwrap();
+    bad_proposed["drama"]["creative"]["hooks"][0]["status"] = json!("proposed");
+    assert!(PlanningState::decode(&bad_proposed.to_string()).is_err());
+
+    let mut bad_nested = serde_json::to_value(&state).unwrap();
+    bad_nested["drama"]["creative"]["hooks"][0]["proposal"] = json!({"detail": "legacy"});
+    assert!(PlanningState::decode(&bad_nested.to_string()).is_err());
+}

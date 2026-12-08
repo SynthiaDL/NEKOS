@@ -12,24 +12,25 @@ use nekos::components::planning::drama::events::HookStatus;
 
 const AT: &str = "2026-10-04T10:00:00Z";
 
-fn hook_candidate(existing: Option<Citation>) -> HookCandidate {
+fn hook_candidate(evidence: Citation) -> HookCandidate {
     HookCandidate {
         detail: "shell".into(),
-        existing_evidence: existing,
+        evidence,
         earliest_time: Some("2026-10-05T10:00:00Z".into()),
     }
 }
 
-fn hook_candidates(existing: Option<Citation>) -> HookProposals {
-    HookProposals::new(vec![hook_candidate(existing)])
+fn hook_candidates(evidence: Citation) -> HookProposals {
+    HookProposals::new(vec![hook_candidate(evidence)])
 }
 
 #[test]
-fn setup_generation_records_last_setup_turn_and_does_not_establish_new_details() {
+fn setup_generation_records_last_setup_turn_and_establishes_committed_hooks() {
     let mut s = CreativeState::default();
-    let checked = hook_candidates(None).check(&[1], [1], 5).unwrap();
+    let checked = hook_candidates(citation(1)).check(&[1], [1], 5).unwrap();
     s.accept_hooks(&checked, 1, "seed", 2, AT).unwrap();
-    assert_eq!(s.hooks[0].status, HookStatus::Proposed);
+    assert_eq!(s.hooks[0].status, HookStatus::Established);
+    assert_eq!(s.hooks[0].evidence, vec![citation(1)]);
     assert_eq!(s.hooks[0].created_at, AT);
     assert_eq!(s.last_setup_turn, Some(1));
     assert!(s.ready_hook(2).is_none());
@@ -41,7 +42,7 @@ fn hook_can_be_invalidated_by_committed_change_and_rejects_blank_detail() {
     let mut state = CreativeState::default();
     let committed = vec![(1, "ball shell"), (2, "finished playing and went home")];
     let committed_turns = committed.iter().map(|(turn, _)| *turn);
-    let mut blank_candidate = hook_candidate(Some(citation(1)));
+    let mut blank_candidate = hook_candidate(citation(1));
     blank_candidate.detail = "   ".into();
     let blank = HookProposals::new(vec![blank_candidate])
         .check(&[1], committed_turns.clone(), 5)
@@ -51,7 +52,7 @@ fn hook_can_be_invalidated_by_committed_change_and_rejects_blank_detail() {
     assert!(blank_state.hooks.is_empty());
     assert_eq!(blank_state.last_setup_turn, Some(1));
 
-    let proposals = hook_candidates(Some(citation(1)))
+    let proposals = hook_candidates(citation(1))
         .check(&[1], committed_turns, 5)
         .unwrap();
     state.accept_hooks(&proposals, 1, "seed", 2, AT).unwrap();
@@ -75,7 +76,7 @@ fn hook_can_be_invalidated_by_committed_change_and_rejects_blank_detail() {
 fn invalidation_requires_committed_evidence_and_failure_preserves_hook() {
     let mut state = CreativeState::default();
     let committed = [(1, "ball shell"), (2, "opportunity ended")];
-    let checked = hook_candidates(Some(citation(1)))
+    let checked = hook_candidates(citation(1))
         .check(&[1], committed.iter().map(|(turn, _)| *turn), 5)
         .unwrap();
     state.accept_hooks(&checked, 1, "seed", 2, AT).unwrap();
@@ -112,7 +113,7 @@ fn invalidation_requires_committed_evidence_and_failure_preserves_hook() {
 fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     let mut s = CreativeState::default();
     let committed = vec![(1, "ball shell"), (2, "made a necklace")];
-    let checked = hook_candidates(Some(citation(1)))
+    let checked = hook_candidates(citation(1))
         .check(&[1], committed.iter().map(|(turn, _)| *turn), 5)
         .unwrap();
     s.accept_hooks(&checked, 1, "seed", 2, AT).unwrap();
@@ -180,7 +181,8 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     state.pressure = 3.0;
     state.creative.hooks.push(Hook {
         id: "ready".into(),
-        proposal: hook_candidate(None),
+        detail: "shell".into(),
+        earliest_time: Some("2026-10-05T10:00:00Z".into()),
         status: HookStatus::Ready,
         evidence: vec![citation(1)],
         ready_since: Some(2),
@@ -240,7 +242,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
 fn hook_deltas_preserve_establishment_and_recovery_still_needs_new_proof() {
     let mut state = CreativeState::default();
     let committed = vec![(1, "ball shell"), (2, "made a necklace")];
-    let checked = hook_candidates(Some(citation(1)))
+    let checked = hook_candidates(citation(1))
         .check(&[1], committed.iter().map(|(turn, _)| *turn), 5)
         .unwrap();
     state.accept_hooks(&checked, 1, "seed", 2, AT).unwrap();
@@ -281,7 +283,7 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
     let committed = [(1, "old turn"), (2, "latest turn")];
     let committed_turns = committed.iter().map(|(turn, _)| *turn);
     let before = state.clone();
-    let out_of_scope = hook_candidates(Some(citation(1)));
+    let out_of_scope = hook_candidates(citation(1));
     let message = out_of_scope
         .check(&[2], committed_turns.clone(), 5)
         .unwrap_err()
@@ -309,8 +311,8 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
 
     // This established hook has earliest_time = 2026-10-05T10:00:00Z (> AT = 2026-10-04T10:00:00Z),
     // so at AT it is clock-dormant (counted against max_scheduled_hooks, not max_active_hooks).
-    let checked = hook_candidates(Some(citation(2)))
-        .check(&[2], committed_turns.clone(), 5)
+    let checked = hook_candidates(citation(2))
+        .check(&[2], committed_turns, 5)
         .unwrap();
     state.accept_hooks(&checked, 2, "seed", 3, AT).unwrap();
     assert!(state.hooks[0].is_time_dormant(AT));
@@ -326,18 +328,6 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
     assert_eq!(state.scheduled_hook_count(Some(woken_at)), 0);
     assert!(!state.has_setup_capacity(&make_cfg(1, 2), woken_at));
     assert!(state.has_setup_capacity(&make_cfg(2, 2), woken_at));
-
-    // A Proposed hook with future earliest_time is never clock-dormant so T+1 can check planting.
-    let mut proposed_state = CreativeState::default();
-    let proposed = hook_candidates(None)
-        .check(&[2], committed_turns, 5)
-        .unwrap();
-    proposed_state
-        .accept_hooks(&proposed, 2, "seed", 3, AT)
-        .unwrap();
-    assert!(!proposed_state.hooks[0].is_time_dormant(AT));
-    assert_eq!(proposed_state.active_hook_count(Some(AT)), 1);
-    assert_eq!(proposed_state.scheduled_hook_count(Some(AT)), 0);
 }
 
 #[test]
@@ -350,28 +340,28 @@ fn setup_schema_is_turn_invariant_and_sample_rejects_backward_mining() {
     );
     let valid_existing = serde_json::json!({"candidates":[{
         "detail": "shell",
-        "existing_evidence": {"turn": 3},
+        "evidence": {"turn": 3},
         "earliest_time": null
     }]});
     assert!(jsonschema::validate(&schema, &valid_existing).is_ok());
 
-    let valid_new = serde_json::json!({"candidates":[{
+    let null_evidence = serde_json::json!({"candidates":[{
         "detail": "new shell",
-        "existing_evidence": null,
+        "evidence": null,
         "earliest_time": null
     }]});
-    assert!(jsonschema::validate(&schema, &valid_new).is_ok());
+    assert!(jsonschema::validate(&schema, &null_evidence).is_err());
 
     let zero_turn = serde_json::json!({"candidates":[{
         "detail": "zero turn",
-        "existing_evidence": {"turn": 0},
+        "evidence": {"turn": 0},
         "earliest_time": null
     }]});
     assert!(jsonschema::validate(&schema, &zero_turn).is_err());
 
     let unexpected_trigger_window = serde_json::json!({"candidates":[{
         "detail": "legacy field",
-        "existing_evidence": null,
+        "evidence": {"turn": 3},
         "trigger_window": "obsolete",
         "earliest_time": null
     }]});
@@ -379,13 +369,13 @@ fn setup_schema_is_turn_invariant_and_sample_rejects_backward_mining() {
 
     let backward_mining: HookProposals = serde_json::from_value(serde_json::json!({"candidates":[{
         "detail": "old shell",
-        "existing_evidence": {"turn": 2},
+        "evidence": {"turn": 2},
         "earliest_time": null
     }]}))
     .unwrap();
     assert!(backward_mining.check(&[3], [2, 3], 1).is_err());
 
-    let candidate = serde_json::to_value(hook_candidate(None)).unwrap();
+    let candidate = serde_json::to_value(hook_candidate(citation(3))).unwrap();
     let excessive = serde_json::json!({"candidates": [candidate, candidate]});
     assert!(jsonschema::validate(&schema, &excessive).is_err());
 
@@ -396,10 +386,10 @@ fn setup_schema_is_turn_invariant_and_sample_rejects_backward_mining() {
 fn setup_candidate_limit_error_preserves_state() {
     let state = CreativeState::default();
     let before = state.clone();
-    let candidate = hook_candidate(None);
+    let candidate = hook_candidate(citation(1));
     let proposals = HookProposals::new(vec![candidate.clone(), candidate]);
     let message = proposals
-        .check(&[1], std::iter::empty(), 1)
+        .check(&[1], [1], 1)
         .unwrap_err()
         .to_string();
     assert!(message.contains("candidate limit exceeded"));
@@ -414,7 +404,8 @@ fn stepped_payoff_backoff_rotates_resets_on_new_evidence_and_never_auto_expires(
     for (id, ready_since) in [("h1", 1), ("h2", 2)] {
         state.hooks.push(Hook {
             id: id.into(),
-            proposal: hook_candidate(None),
+            detail: "shell".into(),
+            earliest_time: Some("2026-10-05T10:00:00Z".into()),
             status: HookStatus::Ready,
             evidence: vec![citation(1)],
             ready_since: Some(ready_since),
@@ -521,7 +512,8 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
 
     let make_ready_hook = || Hook {
         id: "ready-hook".into(),
-        proposal: hook_candidate(None),
+        detail: "shell".into(),
+        earliest_time: Some("2026-10-05T10:00:00Z".into()),
         status: HookStatus::Ready,
         evidence: vec![citation(1)],
         ready_since: Some(1),
