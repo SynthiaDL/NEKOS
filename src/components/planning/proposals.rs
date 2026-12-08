@@ -590,17 +590,14 @@ struct ReviewComedyOpening<'a> {
     punch: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     aftershock: Option<&'a str>,
-    #[serde(skip_serializing_if = "is_empty_slice")]
-    new_details: &'a [String],
     actors: &'a [String],
-    unresolved: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unresolved: Option<&'a str>,
 }
 
 #[derive(Serialize)]
 struct ReviewPayoffOpening<'a> {
-    beginning: &'a str,
-    #[serde(skip_serializing_if = "is_empty_slice")]
-    new_details: &'a [String],
+    cue: &'a str,
     actors: &'a [String],
 }
 
@@ -655,14 +652,12 @@ impl<'a> ReviewProposalContent<'a> {
                     buildup: &opening.buildup,
                     punch: &opening.punch,
                     aftershock: opening.aftershock.as_deref(),
-                    new_details: &opening.new_details,
                     actors: &opening.actors,
-                    unresolved: &opening.unresolved,
+                    unresolved: opening.unresolved.as_deref(),
                 })
             }
             ProposalContent::Payoff { opening, .. } => Self::Payoff(ReviewPayoffOpening {
-                beginning: &opening.beginning,
-                new_details: &opening.new_details,
+                cue: &opening.cue,
                 actors: &opening.actors,
             }),
             ProposalContent::Setup { candidate, .. } => Self::Setup(ReviewSetupCandidate {
@@ -843,7 +838,7 @@ mod wire_tests {
 
     #[test]
     fn proposal_wire_dispatches_content_by_kind() {
-        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"mode":"closing","buildup":"begin","punch":"line","aftershock":"after","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next","gag_premise":null}});
+        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"mode":"closing","buildup":"begin","punch":"line","aftershock":"after","actors":["a"],"selection_actors":["a"],"unresolved":null,"gag_premise":null}});
         let opening: Proposal = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(opening.owner_id(), "d");
         assert_eq!(serde_json::to_value(opening).unwrap(), wire);
@@ -853,7 +848,7 @@ mod wire_tests {
 
     #[test]
     fn proposal_wire_and_rejection_record_deny_unknown_fields() {
-        let mut proposal_wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"mode":"closing","buildup":"begin","punch":"line","aftershock":"after","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next","gag_premise":null}});
+        let mut proposal_wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"mode":"closing","buildup":"begin","punch":"line","aftershock":"after","actors":["a"],"selection_actors":["a"],"unresolved":null,"gag_premise":null}});
         let record_wire = json!({
             "turn": 1,
             "sources": ["continuity"],

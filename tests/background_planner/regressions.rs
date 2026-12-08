@@ -62,10 +62,9 @@ fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable()
             buildup: "start".into(),
             punch: "line".into(),
             aftershock: Some("after".into()),
-            new_details: vec![],
             actors: vec![actor.clone()],
             selection_actors: vec![actor.clone()],
-            unresolved: "next".into(),
+            unresolved: None,
             gag_premise: None,
         }),
     };

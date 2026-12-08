@@ -1601,22 +1601,119 @@ pub(super) fn migrate_v36_to_v37(mut world: Value) -> anyhow::Result<Value> {
     Ok(world)
 }
 
+fn migrate_v37_payoff_opening(opening: &mut Value) -> anyhow::Result<()> {
+    let obj = opening
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("invalid historical v37 payoff opening"))?;
+    let beginning = obj
+        .remove("beginning")
+        .ok_or_else(|| anyhow::anyhow!("missing v37 payoff opening beginning"))?;
+    anyhow::ensure!(
+        beginning.as_str().is_some_and(|s| !s.trim().is_empty()),
+        "invalid v37 payoff opening beginning"
+    );
+    obj.remove("new_details");
+    obj.insert("cue".into(), beginning);
+    Ok(())
+}
+
+fn migrate_v37_comedy_opening(opening: &mut Value) -> anyhow::Result<()> {
+    let obj = opening
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("invalid historical v37 comedy opening"))?;
+    obj.remove("new_details");
+    match obj.get("mode").and_then(Value::as_str) {
+        Some("closing") => {
+            obj.insert("unresolved".into(), Value::Null);
+        }
+        Some("volley") => {
+            anyhow::ensure!(
+                obj.get("unresolved")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty()),
+                "invalid v37 volley comedy opening unresolved"
+            );
+        }
+        _ => anyhow::bail!("invalid v37 comedy opening mode"),
+    }
+    Ok(())
+}
+
+/// Remove `new_details` from payoff and comedy openings, rename payoff `beginning` to `cue`,
+/// and clear `unresolved` to `null` on `closing` comedy openings (retained non-blank for `volley`).
+pub(super) fn migrate_v37_to_v38(mut world: Value) -> anyhow::Result<Value> {
+    if let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) {
+        if let Some(directions) = drama.get_mut("directions").and_then(Value::as_array_mut) {
+            for direction in directions {
+                if let Some(opening) = direction.get_mut("opening").filter(|v| !v.is_null()) {
+                    migrate_v37_comedy_opening(opening)?;
+                }
+            }
+        }
+        if let Some(ended) = drama.get_mut("ended").and_then(Value::as_array_mut) {
+            for retired in ended {
+                if let Some(opening) = retired
+                    .get_mut("direction")
+                    .and_then(|d| d.get_mut("opening"))
+                    .filter(|v| !v.is_null())
+                {
+                    migrate_v37_comedy_opening(opening)?;
+                }
+            }
+        }
+        if let Some(creative) = drama.get_mut("creative").and_then(Value::as_object_mut) {
+            if let Some(opening) = creative
+                .get_mut("payoff_opening")
+                .filter(|v| !v.is_null())
+            {
+                migrate_v37_payoff_opening(opening)?;
+            }
+            if let Some(opening) = creative
+                .get_mut("selected_comedy_beat")
+                .and_then(|b| b.get_mut("opening"))
+                .filter(|v| !v.is_null())
+            {
+                migrate_v37_comedy_opening(opening)?;
+            }
+            if let Some(rejections) = creative
+                .get_mut("proposal_rejections")
+                .and_then(Value::as_array_mut)
+            {
+                for record in rejections {
+                    if let Some(orig) = record.get_mut("original").and_then(Value::as_object_mut)
+                        && let Some(kind) = orig
+                            .get("kind")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                        && let Some(content) = orig.get_mut("content").filter(|v| !v.is_null())
+                    {
+                        if matches!(
+                            kind.as_str(),
+                            "opening" | "reactive_comedy" | "comedy_escalation"
+                        ) {
+                            migrate_v37_comedy_opening(content)?;
+                        } else if kind == "payoff" {
+                            migrate_v37_payoff_opening(content)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    world["version"] = json!(38);
+    Ok(world)
+}
+
 fn validate_current_payoff_opening(opening: &Value) -> anyhow::Result<()> {
     let obj = opening
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("invalid current payoff opening"))?;
     anyhow::ensure!(
-        obj.len() == 4
-            && obj.keys().all(|k| matches!(
-                k.as_str(),
-                "beginning" | "new_details" | "actors" | "selection_actors"
-            ))
-            && obj["beginning"]
-                .as_str()
-                .is_some_and(|s| !s.trim().is_empty())
-            && obj["new_details"]
-                .as_array()
-                .is_some_and(|a| a.iter().all(Value::is_string))
+        obj.len() == 3
+            && obj
+                .keys()
+                .all(|k| matches!(k.as_str(), "cue" | "actors" | "selection_actors"))
+            && obj["cue"].as_str().is_some_and(|s| !s.trim().is_empty())
             && obj["actors"]
                 .as_array()
                 .is_some_and(|a| a.iter().all(Value::is_string))
@@ -1632,6 +1729,14 @@ fn validate_current_comedy_opening(opening: &Value) -> anyhow::Result<()> {
     let obj = opening
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("invalid current comedy opening"))?;
+    let valid_unresolved = match obj.get("mode").and_then(Value::as_str) {
+        Some("closing") => obj.get("unresolved").is_none_or(Value::is_null),
+        Some("volley") => obj
+            .get("unresolved")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty()),
+        _ => false,
+    };
     anyhow::ensure!(
         obj.get("buildup")
             .and_then(Value::as_str)
@@ -1643,11 +1748,13 @@ fn validate_current_comedy_opening(opening: &Value) -> anyhow::Result<()> {
             && obj
                 .get("aftershock")
                 .is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| !s.trim().is_empty()))
+            && valid_unresolved
+            && obj.get("new_details").is_none()
             && obj.get("setup").is_none()
             && obj.get("foil_or_ally").is_none()
             && obj.get("key_line").is_none()
             && obj.get("comic_mechanism").is_none(),
-        "legacy comedy opening fields must be migrated away"
+        "invalid or legacy comedy opening fields"
     );
     Ok(())
 }
@@ -1762,7 +1869,7 @@ pub(super) fn migrate(
     ctx: MigrationContext<'_>,
 ) -> anyhow::Result<(Value, bool)> {
     anyhow::ensure!(
-        (16..=37).contains(&version),
+        (16..=38).contains(&version),
         "unsupported Planning version {version}"
     );
     anyhow::ensure!(
@@ -1885,7 +1992,10 @@ pub(super) fn migrate(
     if version <= 36 {
         value = migrate_v36_to_v37(value)?;
     }
-    value["version"] = json!(37);
+    if version <= 37 {
+        value = migrate_v37_to_v38(value)?;
+    }
+    value["version"] = json!(38);
     validate_current(&value)?;
     Ok((value, was_reset))
 }

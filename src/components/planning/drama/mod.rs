@@ -838,10 +838,9 @@ mod tests {
             buildup: "pick up rope".into(),
             punch: "this is a tactical rope".into(),
             aftershock: Some("b points out the obvious".into()),
-            new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],
-            unresolved: "will play".into(),
+            unresolved: None,
             gag_premise: None,
         });
         let mut state = DramaState {
@@ -1017,10 +1016,9 @@ mod tests {
             buildup: "start".into(),
             punch: "line".into(),
             aftershock: Some("after".into()),
-            new_details: vec![],
             actors: vec![actor.into()],
             selection_actors: vec![actor.into()],
-            unresolved: "continue".into(),
+            unresolved: None,
             gag_premise: None,
         };
         let mut needs_b = test_direction(&c, "a", "needs-b");
@@ -1619,10 +1617,9 @@ mod tests {
             buildup: "begin".into(),
             punch: "line".into(),
             aftershock: Some("after".into()),
-            new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],
-            unresolved: "next".into(),
+            unresolved: None,
             gag_premise: None,
         });
         assert!(direction.pending_opening().is_some());
@@ -2544,10 +2541,9 @@ mod tests {
             buildup: "b".into(),
             punch: "p".into(),
             aftershock: Some("a".into()),
-            new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],
-            unresolved: "u".into(),
+            unresolved: Some("u".into()),
             gag_premise: None,
         };
         let mut rej_state = DramaState::default();

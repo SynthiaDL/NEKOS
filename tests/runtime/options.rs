@@ -338,10 +338,9 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
             buildup: "SECRET_REACTIVE_PREMISE".into(),
             punch: "SECRET_SAMPLE_LINE".into(),
             aftershock: Some("香草".into()),
-            new_details: vec![],
             actors: vec!["香草".into()],
             selection_actors: vec![],
-            unresolved: "香草是否拆穿".into(),
+            unresolved: Some("香草是否拆穿".into()),
             gag_premise: None,
         },
     });

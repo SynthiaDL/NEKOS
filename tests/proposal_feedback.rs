@@ -67,8 +67,7 @@ fn fixture() -> DramaState {
     s.creative.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "approval".into(),
         opening: Opening {
-            beginning: "红豆自己批准过，大家揭穿她嘴硬".into(),
-            new_details: vec![],
+            cue: "红豆自己批准过，大家揭穿她嘴硬".into(),
             actors: vec!["红豆".into()],
             selection_actors: vec!["红豆".into()],
         },
@@ -305,10 +304,9 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_hooks() {
                 buildup: "buildup".into(),
                 punch: "punch".into(),
                 aftershock: Some("aftershock".into()),
-                new_details: vec![],
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],
-                unresolved: "next".into(),
+                unresolved: None,
                 gag_premise: None,
             }),
             core: DirectionCore {
@@ -353,8 +351,7 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
     s.creative.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "approval".into(),
         opening: Opening {
-            beginning: "看见自己的试吃记录，红豆想起当年的口味".into(),
-            new_details: vec![],
+            cue: "看见自己的试吃记录，红豆想起当年的口味".into(),
             actors: vec!["红豆".into()],
             selection_actors: vec!["红豆".into()],
         },
@@ -504,10 +501,9 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
             buildup: "把点心盒当成机密".into(),
             punch: "这是机密点心！".into(),
             aftershock: Some("香草冷面拆穿".into()),
-            new_details: vec![],
             actors: vec!["红豆".into()],
             selection_actors: vec!["红豆".into()],
-            unresolved: "香草是否接招".into(),
+            unresolved: Some("香草是否接招".into()),
             gag_premise: Some("SECRET_GAG_PREMISE".into()),
         }),
     });
@@ -521,10 +517,9 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
             buildup: "加码收尾".into(),
             punch: "直接封箱！".into(),
             aftershock: None,
-            new_details: vec![],
             actors: vec!["红豆".into()],
             selection_actors: vec![],
-            unresolved: "收束".into(),
+            unresolved: None,
             gag_premise: None,
         },
     });

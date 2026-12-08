@@ -140,8 +140,7 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     s.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: id,
         opening: nekos::components::planning::drama::events::Opening {
-            beginning: "payoff".into(),
-            new_details: vec![],
+            cue: "payoff".into(),
             actors: vec!["a".into()],
             selection_actors: vec![],
         },
@@ -475,8 +474,7 @@ fn stepped_payoff_backoff_rotates_resets_on_new_evidence_and_never_auto_expires(
     state.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "h1".into(),
         opening: nekos::components::planning::drama::events::Opening {
-            beginning: "try payoff".into(),
-            new_details: vec![],
+            cue: "try payoff".into(),
             actors: vec!["a".into()],
             selection_actors: vec![],
         },

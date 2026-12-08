@@ -474,7 +474,7 @@ mod tests {
         let count = config.event_designer().payoff.candidate_count;
         let request = designer_request(config.event_designer(), &checked).unwrap();
         let opening = json!({
-            "beginning":"香草拿起红茶糖准备品尝。", "new_details":[],
+            "cue":"香草拿起红茶糖准备品尝",
             "actors":["香草"], "selection_actors":["香草"]
         });
         let raw = request

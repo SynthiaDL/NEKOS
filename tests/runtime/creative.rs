@@ -74,7 +74,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     assert!(!writer_input.contains("relation_weight"));
     assert!(!writer_input.contains("persona_facets\":\"mostly_"));
     assert!(writer_input.contains("开端"));
-    assert!(!writer_input.contains("相容细节4") || !writer_input.contains("相容细节3")); // Only selected candidate.
+    assert!(!writer_input.contains("开端4：") || !writer_input.contains("开端3：")); // Only selected candidate.
     let fork = fork_before_validating_planning(&storage, &session.id, &second.turn_id)
         .await
         .unwrap();
@@ -316,7 +316,8 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         vec!["巧克力"]
     );
     assert_eq!(state.creative.hooks[0].status, HookStatus::Ready); // No uncommitted success.
-    assert!(received_inputs.lock().unwrap()[2].contains("payoff_opening"));
+    assert!(received_inputs.lock().unwrap()[2].contains("\"payoff\":{\"premise\":"));
+    assert!(!received_inputs.lock().unwrap()[2].contains("payoff_opening"));
 
     planner.facts.lock().unwrap().hooks = vec![HookReview {
         id,
@@ -656,9 +657,9 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
     assert!(calls[0].get("facet_comedy").is_none());
     let before_writer = first_inputs.lock().unwrap()[0].clone();
     let after_writer = inputs.lock().unwrap()[0].clone();
-    assert!(!before_writer.contains("相容细节"));
+    assert!(!before_writer.contains("direction_openings"));
     assert!(before_writer.contains("realization"));
-    assert!(after_writer.contains("相容细节"));
+    assert!(after_writer.contains("direction_openings"));
     let committed = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();

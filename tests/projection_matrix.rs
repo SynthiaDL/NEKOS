@@ -164,10 +164,9 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
             buildup: "DIR_OPENING_BUILDUP".into(),
             punch: "DIR_OPENING_PUNCH".into(),
             aftershock: Some("DIR_OPENING_AFTERSHOCK".into()),
-            new_details: vec!["DIR_OPENING_DETAIL".into()],
             actors: vec!["红豆".into()],
             selection_actors: vec!["红豆".into()],
-            unresolved: "DIR_OPENING_UNRESOLVED".into(),
+            unresolved: Some("DIR_OPENING_UNRESOLVED".into()),
             gag_premise: Some("SECRET_DIR_GAG_PREMISE".into()),
         }),
     });
@@ -195,10 +194,9 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
             buildup: "PAUSED_DIR_OPENING_SECRET".into(),
             punch: "PAUSED_DIR_PUNCH_SECRET".into(),
             aftershock: None,
-            new_details: vec![],
             actors: vec!["椰子".into()],
             selection_actors: vec!["椰子".into()],
-            unresolved: "PAUSED_DIR_UNRESOLVED_SECRET".into(),
+            unresolved: None,
             gag_premise: None,
         }),
     });
@@ -252,8 +250,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
     drama.creative.selected_payoff = Some(SelectedPayoff {
         hook_id: "hk-payoff".into(),
         opening: Opening {
-            beginning: "PAYOFF_OPENING_BEGINNING".into(),
-            new_details: vec!["PAYOFF_OPENING_DETAIL".into()],
+            cue: "PAYOFF_OPENING_CUE".into(),
             actors: vec!["红豆".into()],
             selection_actors: vec!["红豆".into()],
         },
@@ -303,8 +300,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
                 content: ProposalContent::Payoff {
                     hook_id: "hk-closed".into(),
                     opening: Opening {
-                        beginning: "old".into(),
-                        new_details: vec![],
+                        cue: "old".into(),
                         actors: vec!["巧克力".into()],
                         selection_actors: vec!["巧克力".into()],
                     },
@@ -325,8 +321,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
                 content: ProposalContent::Payoff {
                     hook_id: "hk-payoff".into(),
                     opening: Opening {
-                        beginning: "old".into(),
-                        new_details: vec![],
+                        cue: "old".into(),
                         actors: vec!["红豆".into()],
                         selection_actors: vec!["红豆".into()],
                     },
@@ -346,10 +341,9 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
             buildup: "COMEDY_BEAT_BUILDUP".into(),
             punch: "COMEDY_BEAT_PUNCH".into(),
             aftershock: Some("COMEDY_BEAT_AFTERSHOCK".into()),
-            new_details: vec![],
             actors: vec!["红豆".into()],
             selection_actors: vec![],
-            unresolved: "COMEDY_UNRESOLVED".into(),
+            unresolved: None,
             gag_premise: Some("SECRET_GAG_PREMISE".into()),
         },
     });
@@ -920,11 +914,11 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         // Unselected open hook excluded everywhere; proposal catalog is Review only.
         ("OPEN_HOOK_DETAIL", [false, false, false, false, false]),
         ("proposal_catalog", [false, true, false, false, false]),
-        // Proposed setup & selected payoff expose detail/opening to Writer/Repetition/Review.
+        // Proposed setup & selected payoff expose detail/cue to Writer/Repetition/Review.
         ("PROPOSED_SETUP_DETAIL", [true, true, false, true, false]),
         ("SELECTED_PAYOFF_DETAIL", [true, true, false, true, false]),
-        ("PAYOFF_OPENING_BEGINNING", [true, true, false, true, false]),
-        ("PAYOFF_OPENING_DETAIL", [true, true, false, true, false]),
+        ("PAYOFF_OPENING_CUE", [true, true, false, true, false]),
+        ("DIR_OPENING_UNRESOLVED", [true, true, false, true, false]),
         // Direction characterization text is visible; weak coupling stays Review-only; char ID excluded everywhere.
         ("CHAR_INTENT_TEXT", [true, true, false, true, false]),
         ("SECRET_WEAK_COUPLING_STEP", [false, true, false, false, false]),
@@ -1471,8 +1465,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
             "\"sources\"",
             "\"original\"",
             "终验检查",
-            "PAYOFF_OPENING_BEGINNING",
-            "PAYOFF_OPENING_DETAIL",
+            "PAYOFF_OPENING_CUE",
             "DIR_OPENING_BUILDUP",
             "DIR_OPENING_PUNCH",
             "## 本轮计时契约",
@@ -1542,8 +1535,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     assert!(verification_text.contains("REVISION_FUTURE_IMPACT_OPENING"));
     assert!(verification_text.contains("\"rejected\":true"));
     for forbidden in [
-        "PAYOFF_OPENING_BEGINNING",
-        "PAYOFF_OPENING_DETAIL",
+        "PAYOFF_OPENING_CUE",
         "DIR_OPENING_BUILDUP",
         "DIR_OPENING_PUNCH",
         "SECRET_AUDIT_SOURCE_TAG",
@@ -1588,8 +1580,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     assert!(revision_continuity_text.contains("\"rejected\":true"));
     assert!(revision_continuity_text.contains("payoff:hk-payoff:turn-3"));
     for forbidden in [
-        "PAYOFF_OPENING_BEGINNING",
-        "PAYOFF_OPENING_DETAIL",
+        "PAYOFF_OPENING_CUE",
         "DIR_OPENING_BUILDUP",
         "DIR_OPENING_PUNCH",
         "终验检查",
@@ -1809,7 +1800,7 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
         "OFFSCREEN_PRIVATE_ACTION",
         "VISIBLE_DEPARTURE_OBS",
         "DIR_OPENING_BUILDUP",
-        "PAYOFF_OPENING_BEGINNING",
+        "PAYOFF_OPENING_CUE",
         "COMEDY_BEAT_BUILDUP",
         "ENV_PROPOSAL_COND",
         "WISH_PROPOSAL_TEXT",
@@ -1880,7 +1871,7 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
         "proposal_catalog",
         "proposal_rejections",
         "ACTIVE_REJECTION_PREMISE",
-        "PAYOFF_OPENING_BEGINNING",
+        "PAYOFF_OPENING_CUE",
         "DIR_OPENING_BUILDUP",
         "COMEDY_BEAT_BUILDUP",
         "ENV_PROPOSAL_COND",
@@ -1953,7 +1944,7 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
         "ACTIVE_RUNNING_GAG_PREMISE",
         "ACTIVE_GAG_PRIOR_BEAT_1",
         "DIR_OPENING_BUILDUP",
-        "PAYOFF_OPENING_BEGINNING",
+        "PAYOFF_OPENING_CUE",
         "COMEDY_BEAT_BUILDUP",
         "ENV_PROPOSAL_COND",
         "WISH_PROPOSAL_TEXT",

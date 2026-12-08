@@ -690,11 +690,125 @@ async fn v36_to_v37_strips_payoff_opening_unresolved_and_decodes_cleanly_at_runt
     let drama = state.drama.as_ref().unwrap();
     let selected = drama.creative.selected_payoff.as_ref().unwrap();
     assert_eq!(selected.hook_id, "hook-1");
-    assert_eq!(selected.opening.beginning, "巧克力顺手捏起糖纸递回糖盒旁");
-    assert_eq!(selected.opening.new_details, vec!["糖纸沾了一点糖霜"]);
+    assert_eq!(selected.opening.cue, "巧克力顺手捏起糖纸递回糖盒旁");
     assert_eq!(drama.creative.proposal_rejections.len(), 1);
 
-    let mut invalid_v37 = serde_json::to_value(&state).unwrap();
-    invalid_v37["drama"]["creative"]["payoff_opening"]["unresolved"] = json!("stale");
-    assert!(PlanningState::decode(&invalid_v37.to_string()).is_err());
+    let mut invalid_v38 = serde_json::to_value(&state).unwrap();
+    invalid_v38["drama"]["creative"]["payoff_opening"]["unresolved"] = json!("stale");
+    assert!(PlanningState::decode(&invalid_v38.to_string()).is_err());
+}
+
+#[tokio::test]
+async fn v37_to_v38_clears_closing_unresolved_strips_new_details_and_renames_payoff_cue_at_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v37-runtime-decode.sqlite3");
+    let storage = Storage::open(&path).await.unwrap();
+    let session =
+        nekos::components::sessions::create_session(&storage, "2026-10-01T08:00:00Z", "嘉祥")
+            .await
+            .unwrap();
+    drop(storage);
+
+    let mut v37 = historical_planning::state(37);
+    v37["drama"]["creative"]["hooks"] = json!([{
+        "id": "hook-1",
+        "proposal": {
+            "detail": "柜台上的旧糖纸",
+            "existing_evidence": null,
+            "earliest_time": null
+        },
+        "status": "ready",
+        "evidence": [],
+        "ready_since": 1,
+        "payoff_backoff_until_turn": null,
+        "payoff_miss_count": 0,
+        "created_turn": 1,
+        "created_at": "2026-10-01T08:00:00Z"
+    }]);
+    v37["drama"]["creative"]["selected_payoff"] = json!("hook-1");
+    v37["drama"]["creative"]["payoff_opening"] = json!({
+        "beginning": "草莓借茶单话题问闻茶叶",
+        "new_details": ["茶罐盖微松"],
+        "actors": ["草莓", "枫"],
+        "selection_actors": ["草莓"]
+    });
+    v37["drama"]["creative"]["selected_comedy_beat"] = json!({
+        "id": "reactive-turn-3",
+        "kind": "reactive",
+        "opening": {
+            "mode": "closing",
+            "buildup": "蓄势",
+            "punch": "爆点",
+            "aftershock": null,
+            "new_details": ["多余细节"],
+            "actors": ["巧克力"],
+            "selection_actors": [],
+            "unresolved": "本拍收束",
+            "gag_premise": null
+        }
+    });
+    v37["drama"]["directions"] = json!([{
+        "direction": {
+            "id": "dir-1",
+            "selections": [],
+            "created_turn": 1,
+            "created_at": "2026-10-01T08:00:00Z",
+            "status": "pending",
+            "evidence": [],
+            "reason": ""
+        },
+        "opening": {
+            "mode": "volley",
+            "buildup": "蓄势",
+            "punch": "爆点",
+            "aftershock": "补刀",
+            "new_details": ["旧细节"],
+            "actors": ["巧克力", "香草"],
+            "selection_actors": ["巧克力"],
+            "unresolved": "香草怎么接招",
+            "gag_premise": "前提"
+        }
+    }]);
+
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE initial_documents SET version=37, payload_json=?1 WHERE session_id=?2 AND kind='nekos.planning'",
+        params![v37.to_string(), session.id],
+    )
+    .unwrap();
+    drop(db);
+
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    let reloaded = storage.get_session(&session.id).await.unwrap();
+    let state = planning_state(&storage, &reloaded.boundary()).await.unwrap();
+    assert_eq!(state.version, PlanningState::VERSION);
+    let drama = state.drama.as_ref().unwrap();
+    assert_eq!(
+        drama.creative.selected_payoff.as_ref().unwrap().opening.cue,
+        "草莓借茶单话题问闻茶叶"
+    );
+    assert_eq!(
+        drama
+            .creative
+            .selected_comedy_beat
+            .as_ref()
+            .unwrap()
+            .opening
+            .unresolved,
+        None
+    );
+    assert_eq!(
+        drama.directions[0].opening.as_ref().unwrap().unresolved.as_deref(),
+        Some("香草怎么接招")
+    );
+
+    let mut bad_closing = serde_json::to_value(&state).unwrap();
+    bad_closing["drama"]["creative"]["selected_comedy_beat"]["opening"]["unresolved"] =
+        json!("非法敞口");
+    assert!(PlanningState::decode(&bad_closing.to_string()).is_err());
+
+    let mut bad_new_details = serde_json::to_value(&state).unwrap();
+    bad_new_details["drama"]["creative"]["payoff_opening"]["new_details"] = json!([]);
+    assert!(PlanningState::decode(&bad_new_details.to_string()).is_err());
 }

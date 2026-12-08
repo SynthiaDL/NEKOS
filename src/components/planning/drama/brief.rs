@@ -1,7 +1,6 @@
 //! Model projections exclude sampling pools and legacy progress fields by construction.
 use super::{ActivityCoupling, Direction, DramaState, Evidence, SelectedFacet, Status};
 use crate::components::planning::drama::events::ComedyOpening;
-use crate::components::planning::drama::events::Opening;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,20 +171,10 @@ impl<'a> From<&'a SelectedFacet> for FacetBrief<'a> {
 }
 
 #[derive(Serialize)]
-pub struct PayoffOpeningBrief<'a> {
-    beginning: &'a str,
-    #[serde(skip_serializing_if = "is_empty_slice")]
-    new_details: &'a [String],
+pub struct PayoffBrief<'a> {
+    premise: &'a str,
+    cue: &'a str,
     actors: &'a [String],
-}
-impl<'a> From<&'a Opening> for PayoffOpeningBrief<'a> {
-    fn from(opening: &'a Opening) -> Self {
-        Self {
-            beginning: &opening.beginning,
-            new_details: &opening.new_details,
-            actors: &opening.actors,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -195,10 +184,9 @@ pub struct ComedyOpeningBrief<'a> {
     punch: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     aftershock: Option<&'a str>,
-    #[serde(skip_serializing_if = "is_empty_slice")]
-    new_details: &'a [String],
     actors: &'a [String],
-    unresolved: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unresolved: Option<&'a str>,
 }
 impl<'a> From<&'a ComedyOpening> for ComedyOpeningBrief<'a> {
     fn from(o: &'a ComedyOpening) -> Self {
@@ -207,9 +195,8 @@ impl<'a> From<&'a ComedyOpening> for ComedyOpeningBrief<'a> {
             buildup: &o.buildup,
             punch: &o.punch,
             aftershock: o.aftershock.as_deref(),
-            new_details: &o.new_details,
             actors: &o.actors,
-            unresolved: &o.unresolved,
+            unresolved: o.unresolved.as_deref(),
         }
     }
 }
@@ -221,10 +208,9 @@ pub struct ComedyBeatBrief<'a> {
     punch: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     aftershock: Option<&'a str>,
-    #[serde(skip_serializing_if = "is_empty_slice")]
-    new_details: &'a [String],
     actors: &'a [String],
-    unresolved: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unresolved: Option<&'a str>,
 }
 #[derive(Serialize)]
 pub struct ActorDirection<'a> {
@@ -250,9 +236,7 @@ pub struct WriterBrief<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     optional_setups: Vec<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    payoff: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    payoff_opening: Option<PayoffOpeningBrief<'a>>,
+    payoff: Option<PayoffBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     comedy_beat: Option<ComedyBeatBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -270,7 +254,6 @@ impl WriterBrief<'_> {
             && self.replaced_actors.is_empty()
             && self.optional_setups.is_empty()
             && self.payoff.is_none()
-            && self.payoff_opening.is_none()
             && self.comedy_beat.is_none()
             && self.activity_coupling.is_none()
             && self.proposal_rejections.is_empty()
@@ -287,9 +270,7 @@ pub struct RepetitionBrief<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     optional_setups: Vec<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    payoff: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    payoff_opening: Option<PayoffOpeningBrief<'a>>,
+    payoff: Option<PayoffBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     comedy_beat: Option<ComedyBeatBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -304,7 +285,6 @@ impl RepetitionBrief<'_> {
             && self.direction_openings.is_empty()
             && self.optional_setups.is_empty()
             && self.payoff.is_none()
-            && self.payoff_opening.is_none()
             && self.comedy_beat.is_none()
             && self.activity_coupling.is_none()
             && self.proposal_rejections.is_empty()
@@ -370,6 +350,15 @@ impl DramaState {
             .filter_map(|d| d.pending_opening().map(ComedyOpeningBrief::from))
             .collect()
     }
+    fn projected_payoff(&self) -> Option<PayoffBrief<'_>> {
+        let sel = self.creative.selected_payoff.as_ref()?;
+        let hook = self.creative.hooks.iter().find(|h| h.id == sel.hook_id)?;
+        Some(PayoffBrief {
+            premise: &hook.proposal.detail,
+            cue: &sel.opening.cue,
+            actors: &sel.opening.actors,
+        })
+    }
     fn projected_comedy_beat(&self) -> Option<ComedyBeatBrief<'_>> {
         self.creative
             .selected_comedy_beat
@@ -387,9 +376,8 @@ impl DramaState {
                 buildup: &b.opening.buildup,
                 punch: &b.opening.punch,
                 aftershock: b.opening.aftershock.as_deref(),
-                new_details: &b.opening.new_details,
                 actors: &b.opening.actors,
-                unresolved: &b.opening.unresolved,
+                unresolved: b.opening.unresolved.as_deref(),
             })
     }
     fn raw_writer_brief(&self, turn: usize) -> RawWriterBrief<'_> {
@@ -407,17 +395,7 @@ impl DramaState {
             .proposed_setups_at(turn)
             .map(|h| h.proposal.detail.as_str())
             .collect();
-        let payoff = self
-            .creative
-            .selected_payoff
-            .as_ref()
-            .and_then(|p| self.creative.hooks.iter().find(|h| h.id == p.hook_id))
-            .map(|h| h.proposal.detail.as_str());
-        let payoff_opening = self
-            .creative
-            .selected_payoff
-            .as_ref()
-            .map(|p| PayoffOpeningBrief::from(&p.opening));
+        let payoff = self.projected_payoff();
         let comedy_beat = self.projected_comedy_beat();
         let activity_coupling = self.activity_coupling.as_ref().filter(|a| a.strong_coupling);
         let proposal_rejections = crate::components::planning::proposals::writer_feedback_input(
@@ -432,7 +410,6 @@ impl DramaState {
             replaced_actors,
             optional_setups,
             payoff,
-            payoff_opening,
             comedy_beat,
             activity_coupling,
             proposal_rejections,
@@ -475,17 +452,7 @@ impl DramaState {
                 .proposed_setups_at(turn)
                 .map(|h| h.proposal.detail.as_str())
                 .collect(),
-            payoff: self
-                .creative
-                .selected_payoff
-                .as_ref()
-                .and_then(|p| self.creative.hooks.iter().find(|h| h.id == p.hook_id))
-                .map(|h| h.proposal.detail.as_str()),
-            payoff_opening: self
-                .creative
-                .selected_payoff
-                .as_ref()
-                .map(|p| PayoffOpeningBrief::from(&p.opening)),
+            payoff: self.projected_payoff(),
             comedy_beat: self.projected_comedy_beat(),
             activity_coupling: self.activity_coupling.as_ref().filter(|a| a.strong_coupling),
             proposal_rejections: crate::components::planning::proposals::writer_feedback_input(
@@ -504,8 +471,7 @@ struct RawWriterBrief<'a> {
     suspended_directions: Vec<Vec<&'a str>>,
     replaced_actors: Vec<&'a str>,
     optional_setups: Vec<&'a str>,
-    payoff: Option<&'a str>,
-    payoff_opening: Option<PayoffOpeningBrief<'a>>,
+    payoff: Option<PayoffBrief<'a>>,
     comedy_beat: Option<ComedyBeatBrief<'a>>,
     activity_coupling: Option<&'a ActivityCoupling>,
     proposal_rejections: Vec<crate::components::planning::proposals::WriterFeedbackView<'a>>,
@@ -519,7 +485,6 @@ impl<'a> RawWriterBrief<'a> {
             && self.replaced_actors.is_empty()
             && self.optional_setups.is_empty()
             && self.payoff.is_none()
-            && self.payoff_opening.is_none()
             && self.comedy_beat.is_none()
             && self.activity_coupling.is_none()
             && self.proposal_rejections.is_empty()
@@ -538,7 +503,6 @@ impl<'a> RawWriterBrief<'a> {
             replaced_actors: self.replaced_actors,
             optional_setups: self.optional_setups,
             payoff: self.payoff,
-            payoff_opening: self.payoff_opening,
             comedy_beat: self.comedy_beat,
             activity_coupling: self.activity_coupling,
             proposal_rejections: self.proposal_rejections,
@@ -628,10 +592,9 @@ mod tests {
                 buildup: "escalate buildup".into(),
                 punch: "punch".into(),
                 aftershock: None,
-                new_details: vec![],
                 actors: vec!["a".into(), "b".into()],
                 selection_actors: vec!["a".into(), "b".into()],
-                unresolved: "done".into(),
+                unresolved: None,
                 gag_premise: Some("secret premise".into()),
             },
         });
@@ -660,6 +623,7 @@ mod tests {
         assert!(value["comedy_beat"].get("foil_or_ally").is_none());
         assert!(value["comedy_beat"].get("key_line").is_none());
         assert!(value["comedy_beat"].get("new_details").is_none());
+        assert!(value["comedy_beat"].get("unresolved").is_none());
         assert!(value["comedy_beat"].get("closing_beat").is_none());
         assert!(value["comedy_beat"].get("comic_mechanism").is_none());
         assert!(value["comedy_beat"].get("sample_line").is_none());
@@ -728,10 +692,9 @@ mod tests {
                 buildup: "comedy buildup".into(),
                 punch: "punchline".into(),
                 aftershock: None,
-                new_details: vec![],
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],
-                unresolved: "done".into(),
+                unresolved: None,
                 gag_premise: None,
             }),
         });
@@ -789,8 +752,7 @@ mod tests {
         state.creative.selected_payoff = Some(SelectedPayoff {
             hook_id: "hook-payoff-2".into(),
             opening: Opening {
-                beginning: "PAYOFF_BEGINNING".into(),
-                new_details: vec!["PAYOFF_NEW_DETAIL".into()],
+                cue: "PAYOFF_CUE".into(),
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],
             },
@@ -810,8 +772,7 @@ mod tests {
                     content: ProposalContent::Payoff {
                         hook_id: "dead-hook".into(),
                         opening: Opening {
-                            beginning: "old".into(),
-                            new_details: vec![],
+                            cue: "old".into(),
                             actors: vec!["a".into()],
                             selection_actors: vec!["a".into()],
                         },
@@ -832,8 +793,7 @@ mod tests {
                     content: ProposalContent::Payoff {
                         hook_id: "hook-payoff-2".into(),
                         opening: Opening {
-                            beginning: "old".into(),
-                            new_details: vec![],
+                            cue: "old".into(),
                             actors: vec!["a".into()],
                             selection_actors: vec!["a".into()],
                         },
@@ -853,11 +813,15 @@ mod tests {
         assert!(value["directions_by_actor"][0].get("opening").is_none());
         assert_eq!(value["direction_openings"][0]["buildup"], "comedy buildup");
         assert_eq!(value["direction_openings"][0]["punch"], "punchline");
+        assert!(value["direction_openings"][0].get("unresolved").is_none());
+        assert!(value["direction_openings"][0].get("new_details").is_none());
         assert_eq!(value["suspended_directions"], serde_json::json!([["b"]]));
         assert_eq!(value["optional_setups"], serde_json::json!(["SETUP_DETAIL"]));
-        assert_eq!(value["payoff"], serde_json::json!("PAYOFF_DETAIL"));
-        assert_eq!(value["payoff_opening"]["beginning"], "PAYOFF_BEGINNING");
-        assert!(value["payoff_opening"].get("unresolved").is_none());
+        assert_eq!(
+            value["payoff"],
+            serde_json::json!({"premise": "PAYOFF_DETAIL", "cue": "PAYOFF_CUE", "actors": ["a"]})
+        );
+        assert!(value.get("payoff_opening").is_none());
         assert_eq!(value["proposal_rejections"].as_array().unwrap().len(), 1);
         assert_eq!(value["proposal_rejections"][0]["faulty_premise"], "ACTIVE_HOOK_PREMISE");
         assert!(value.get("activity_coupling").is_none());

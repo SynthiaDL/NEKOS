@@ -1622,10 +1622,9 @@ fn debug_drama_renders_comedy_opening_summary() {
                 buildup: "把点心盒当成机密档案".into(),
                 punch: "巧克力郑重宣告这是绝密文件".into(),
                 aftershock: Some("香草冷面拆穿里面只是草莓蛋糕".into()),
-                new_details: vec![],
                 actors: vec!["巧克力".into(), "香草".into()],
                 selection_actors: vec!["巧克力".into()],
-                unresolved: "香草是否拆穿".into(),
+                unresolved: None,
                 gag_premise: None,
             }),
         });
@@ -1654,6 +1653,10 @@ fn debug_drama_renders_comedy_opening_summary() {
     );
     assert!(
         drama_summary.contains("爆点反响：香草冷面拆穿里面只是草莓蛋糕"),
+        "{drama_summary}"
+    );
+    assert!(
+        !drama_summary.contains("待回应事项："),
         "{drama_summary}"
     );
     let drama_draw =
@@ -3524,10 +3527,9 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
                         buildup: "铺垫".into(),
                         punch: "爆点".into(),
                         aftershock: None,
-                        new_details: vec![],
                         actors: vec!["香草".into()],
                         selection_actors: vec!["香草".into()],
-                        unresolved: "待回应".into(),
+                        unresolved: None,
                         gag_premise: None,
                     },
                 },

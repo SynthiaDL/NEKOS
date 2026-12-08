@@ -360,10 +360,9 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                                 "buildup": "升级开端：巧克力继续把小物当成重要线索",
                                 "punch": "巧克力坚定宣布这次绝对不会看错",
                                 "aftershock": "香草无奈拆台",
-                                "new_details": ["升级细节"],
                                 "actors": input["foreground"],
                                 "selection_actors": [],
-                                "unresolved": "收尾反应",
+                                "unresolved": if mode == "volley" { serde_json::json!("收尾反应") } else { serde_json::Value::Null },
                                 "gag_premise": null
                             }
                         })
@@ -386,7 +385,7 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                 )
                 .expect("candidate_count fits in usize");
                 serde_json::json!({"candidates": if self.empty { vec![] } else if r.name == "drama_payoff" {
-                    (0..count).map(|n| serde_json::json!({"beginning":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),"new_details":[format!("相容细节{n}")],
+                    (0..count).map(|n| serde_json::json!({"cue":format!("切入{n}：巧克力开始寻找一件喜欢的小物"),
                         "actors":input["foreground"],"selection_actors":selected})).collect::<Vec<_>>()
                 } else {
                     let mode = if self.gag_premise.is_some() {
@@ -399,10 +398,9 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                         "buildup":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),
                         "punch":"巧克力郑重宣告这是今天最重要的发现",
                         "aftershock":"香草冷静吐槽她根本没收好东西",
-                        "new_details":[format!("相容细节{n}")],
                         "actors":input["foreground"],
                         "selection_actors":selected,
-                        "unresolved":"尚待展开的行动",
+                        "unresolved": if mode == "volley" { serde_json::json!("尚待展开的行动") } else { serde_json::Value::Null },
                         "gag_premise": self.gag_premise
                     })).collect::<Vec<_>>()
                 }})

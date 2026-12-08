@@ -280,6 +280,10 @@ fn valid_comedy_beat_texts(candidate: &ComedyOpening, player: &str) -> bool {
             .aftershock
             .as_deref()
             .is_none_or(|a| valid_comedy_beat_text(a, player))
+        && candidate
+            .unresolved
+            .as_deref()
+            .is_none_or(|u| valid_comedy_beat_text(u, player))
 }
 
 pub(crate) fn valid_comedy_opening(
@@ -330,10 +334,9 @@ mod tests {
             buildup: buildup.into(),
             punch: "这可是头等大事。".into(),
             aftershock: Some("香草冷静吐槽拆穿".into()),
-            new_details: vec![],
             actors: vec!["巧克力".into(), "香草".into()],
             selection_actors: vec!["巧克力".into()],
-            unresolved: "香草如何回应".into(),
+            unresolved: None,
             gag_premise: None,
         }
     }
@@ -349,8 +352,7 @@ mod tests {
             counterparts: vec![],
         };
         let opening = |index| Opening {
-            beginning: format!("开端 {index}"),
-            new_details: vec![],
+            cue: format!("切入 {index}"),
             actors: vec!["香草".into()],
             selection_actors: vec!["香草".into()],
         };
@@ -453,10 +455,12 @@ mod tests {
         };
         let mut volley_without_premise = sample_opening("a");
         volley_without_premise.mode = ComedyBeatMode::Volley;
+        volley_without_premise.unresolved = Some("香草如何回应".into());
         let mut closing_with_premise = sample_opening("b");
         closing_with_premise.gag_premise = Some("连续梗".into());
         let mut valid_volley = sample_opening("c");
         valid_volley.mode = ComedyBeatMode::Volley;
+        valid_volley.unresolved = Some("香草如何回应".into());
         valid_volley.gag_premise = Some("连续梗".into());
 
         let mixed = ComedyOpenings::new(vec![
@@ -477,6 +481,7 @@ mod tests {
         let mut reactive_volley = sample_opening("r2");
         reactive_volley.selection_actors.clear();
         reactive_volley.mode = ComedyBeatMode::Volley;
+        reactive_volley.unresolved = Some("香草怎么接招".into());
         reactive_volley.gag_premise = Some("续接梗".into());
         let mut reactive_bad_prefix = sample_opening("r3");
         reactive_bad_prefix.selection_actors.clear();

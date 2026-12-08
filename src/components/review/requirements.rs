@@ -448,8 +448,7 @@ mod tests {
                     content: ProposalContent::Payoff {
                         hook_id: "hk-secret".into(),
                         opening: Opening {
-                            beginning: "SECRET_ORIGINAL_OPENING".into(),
-                            new_details: vec![],
+                            cue: "SECRET_ORIGINAL_OPENING".into(),
                             actors: vec!["红豆".into()],
                             selection_actors: vec!["红豆".into()],
                         },
@@ -472,8 +471,7 @@ mod tests {
                     content: ProposalContent::Payoff {
                         hook_id: "dir-secret".into(),
                         opening: Opening {
-                            beginning: "SECRET_FUTURE_ORIGINAL".into(),
-                            new_details: vec![],
+                            cue: "SECRET_FUTURE_ORIGINAL".into(),
                             actors: vec!["红豆".into()],
                             selection_actors: vec!["红豆".into()],
                         },

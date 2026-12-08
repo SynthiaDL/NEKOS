@@ -206,10 +206,9 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
         "buildup":"巧克力邀请香草一起挖沙，越堆越高。",
         "punch":"巧克力宣布要筑起能挡住海浪的猫娘堡垒。",
         "aftershock":"香草递上小桶但冷面吐槽再挖下去涨潮先淹到自己。",
-        "new_details":[],
         "actors":["巧克力","香草"],
         "selection_actors":["巧克力"],
-        "unresolved":"香草是否一起挖沙",
+        "unresolved":null,
         "gag_premise":null
     });
     assert_eq!(

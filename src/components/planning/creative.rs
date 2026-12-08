@@ -1583,10 +1583,9 @@ mod tests {
             buildup: "first".into(),
             punch: "line".into(),
             aftershock: Some("after".into()),
-            new_details: vec![],
             actors: vec!["a".into(), "b".into()],
             selection_actors: vec!["a".into()],
-            unresolved: "continue".into(),
+            unresolved: None,
             gag_premise: None,
         };
         let mut selected = SelectedOpening {
@@ -1786,8 +1785,7 @@ mod tests {
         let count = creative.config.event_designer().payoff.candidate_count;
         let candidates: Vec<_> = (0..count)
             .map(|_| Opening {
-                beginning: "begin".into(),
-                new_details: vec![],
+                cue: "begin".into(),
                 actors: vec!["巧克力".into()],
                 selection_actors: vec!["巧克力".into()],
             })
@@ -1811,9 +1809,9 @@ mod tests {
             .unwrap();
         let foreground = vec!["巧克力".into()];
         let comedy = json!({"mode":"closing","buildup":"buildup",
-            "punch":"line","aftershock":null,"new_details":[],"actors":foreground,
-            "selection_actors":[],"unresolved":"continue","gag_premise":null});
-        let payoff = json!({"beginning":"begin","new_details":[],"actors":foreground,
+            "punch":"line","aftershock":null,"actors":foreground,
+            "selection_actors":[],"unresolved":null,"gag_premise":null});
+        let payoff = json!({"cue":"begin","actors":foreground,
             "selection_actors":[]});
         let plans = [
             (
@@ -2010,8 +2008,7 @@ mod tests {
         );
         let candidates: Vec<_> = (0..first.event_designer().payoff.candidate_count)
             .map(|n| Opening {
-                beginning: format!("candidate-{n}"),
-                new_details: vec![],
+                cue: format!("candidate-{n}"),
                 actors: vec!["巧克力".into()],
                 selection_actors: vec!["巧克力".into()],
             })
@@ -2062,10 +2059,9 @@ mod tests {
             buildup: "buildup".into(),
             punch: "line".into(),
             aftershock: Some("after".into()),
-            new_details: vec![],
             actors: vec!["a".into(), "b".into()],
             selection_actors: vec!["a".into()],
-            unresolved: "next".into(),
+            unresolved: Some("next".into()),
             gag_premise: Some("ongoing bit".into()),
         }]);
         assert!(
@@ -2136,10 +2132,9 @@ mod tests {
                 buildup: "b".into(),
                 punch: "p".into(),
                 aftershock: Some("a".into()),
-                new_details: vec![],
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],
-                unresolved: "u".into(),
+                unresolved: Some("u".into()),
                 gag_premise: None,
             }),
         );

@@ -251,8 +251,7 @@ mod tests {
         state.creative.selected_payoff = Some(events::SelectedPayoff {
             hook_id: "hook-open".into(),
             opening: events::Opening {
-                beginning: "开端".into(),
-                new_details: vec![],
+                cue: "切入".into(),
                 actors: vec!["巧克力".into()],
                 selection_actors: vec!["巧克力".into()],
             },

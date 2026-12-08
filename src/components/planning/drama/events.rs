@@ -510,15 +510,15 @@ pub struct FactReview {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Opening {
-    pub beginning: String,
-    pub new_details: Vec<String>,
+    pub cue: String,
     pub actors: Vec<String>,
     pub selection_actors: Vec<String>,
 }
 impl Opening {
     /// A payoff has no newly drawn facets; selection actors identify its initiators.
     pub(crate) fn validate_payoff(&self, foreground: &[String]) -> bool {
-        !self.beginning.trim().is_empty()
+        !self.cue.trim().is_empty()
+            && !self.cue.contains('*')
             && !self.actors.is_empty()
             && self.actors.iter().all(|a| foreground.contains(a))
             && self
@@ -608,13 +608,13 @@ impl Openings {
                 "return at most the configured candidate count".into(),
             ));
         }
-        let mut beginnings = BTreeSet::new();
+        let mut cues = BTreeSet::new();
         let valid_indices = self
             .candidates
             .iter()
             .enumerate()
             .filter(|(_, p)| {
-                beginnings.insert(p.beginning.trim())
+                cues.insert(p.cue.trim())
                     && p.validate_payoff(&constraints.foreground)
                     && constraints
                         .counterparts
@@ -672,10 +672,9 @@ pub struct ComedyOpening {
     pub buildup: String,
     pub punch: String,
     pub aftershock: Option<String>,
-    pub new_details: Vec<String>,
     pub actors: Vec<String>,
     pub selection_actors: Vec<String>,
-    pub unresolved: String,
+    pub unresolved: Option<String>,
     pub gag_premise: Option<String>,
 }
 
@@ -687,11 +686,17 @@ struct ComedyOpeningWire {
     buildup: String,
     punch: String,
     aftershock: Option<String>,
-    new_details: Vec<String>,
     actors: Vec<String>,
     selection_actors: Vec<String>,
-    unresolved: String,
+    unresolved: Option<String>,
     gag_premise: Option<String>,
+}
+
+fn valid_comedy_unresolved(mode: ComedyBeatMode, unresolved: Option<&str>) -> bool {
+    match mode {
+        ComedyBeatMode::Closing => unresolved.is_none(),
+        ComedyBeatMode::Volley => unresolved.is_some_and(|s| !s.trim().is_empty()),
+    }
 }
 
 impl TryFrom<ComedyOpeningWire> for ComedyOpening {
@@ -700,18 +705,18 @@ impl TryFrom<ComedyOpeningWire> for ComedyOpening {
         if w.buildup.trim().is_empty()
             || w.punch.trim().is_empty()
             || w.aftershock.as_ref().is_some_and(|s| s.trim().is_empty())
-            || w.new_details.iter().any(|d| d.trim().is_empty())
-            || w.unresolved.trim().is_empty()
+            || !valid_comedy_unresolved(w.mode, w.unresolved.as_deref())
             || w.gag_premise.as_ref().is_some_and(|p| p.trim().is_empty())
         {
-            return Err("comedy opening fields must not be blank".into());
+            return Err(
+                "comedy opening fields must not be blank and unresolved must match mode".into(),
+            );
         }
         Ok(Self {
             mode: w.mode,
             buildup: w.buildup,
             punch: w.punch,
             aftershock: w.aftershock,
-            new_details: w.new_details,
             actors: w.actors,
             selection_actors: w.selection_actors,
             unresolved: w.unresolved,
@@ -728,8 +733,7 @@ impl ComedyOpening {
                 .aftershock
                 .as_ref()
                 .is_none_or(|s| !s.trim().is_empty())
-            && self.new_details.iter().all(|d| !d.trim().is_empty())
-            && !self.unresolved.trim().is_empty()
+            && valid_comedy_unresolved(self.mode, self.unresolved.as_deref())
             && self
                 .gag_premise
                 .as_ref()
@@ -2676,10 +2680,18 @@ mod wire_tests {
         let mut wire = serde_json::to_value(CreativeState::default()).unwrap();
         wire["selected_payoff"] = json!("hook");
         assert!(serde_json::from_value::<CreativeState>(wire.clone()).is_err());
-        wire["payoff_opening"] = json!({"beginning":"begin","new_details":[],"actors":["a"],"selection_actors":["a"]});
+        wire["payoff_opening"] = json!({"cue":"begin","actors":["a"],"selection_actors":["a"]});
         let state: CreativeState = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(state.selected_payoff.as_ref().unwrap().hook_id, "hook");
         assert_eq!(serde_json::to_value(state).unwrap(), wire);
+        let mut legacy_beginning = wire.clone();
+        legacy_beginning["payoff_opening"] =
+            json!({"beginning":"begin","actors":["a"],"selection_actors":["a"]});
+        assert!(serde_json::from_value::<CreativeState>(legacy_beginning).is_err());
+        let mut legacy_new_details = wire.clone();
+        legacy_new_details["payoff_opening"] =
+            json!({"cue":"begin","new_details":[],"actors":["a"],"selection_actors":["a"]});
+        assert!(serde_json::from_value::<CreativeState>(legacy_new_details).is_err());
         wire["selected_payoff"] = json!(null);
         assert!(serde_json::from_value::<CreativeState>(wire).is_err());
     }
@@ -3003,10 +3015,9 @@ mod wire_tests {
             buildup: "巧克力把菜单看反了，盯着甜品页一路认真研究".into(),
             punch: "巧克力理直气壮要点一份热冰沙".into(),
             aftershock: Some("香草默默把菜单正过来提醒她别把冰块煮化".into()),
-            new_details: vec!["菜单拿倒了".into()],
             actors: vec!["巧克力".into(), "香草".into()],
             selection_actors: vec![],
-            unresolved: "香草怎么接话".into(),
+            unresolved: None,
             gag_premise: None,
         }
     }
@@ -3039,6 +3050,25 @@ mod wire_tests {
         let mut with_legacy_key_line = beat_wire.clone();
         with_legacy_key_line["opening"]["key_line"] = json!("legacy");
         assert!(serde_json::from_value::<SelectedComedyBeat>(with_legacy_key_line).is_err());
+
+        let mut with_legacy_new_details = beat_wire.clone();
+        with_legacy_new_details["opening"]["new_details"] = json!([]);
+        assert!(serde_json::from_value::<SelectedComedyBeat>(with_legacy_new_details).is_err());
+
+        // Closing mode must omit unresolved; volley mode must require non-blank unresolved.
+        let mut closing_with_unresolved = beat_wire.clone();
+        closing_with_unresolved["opening"]["unresolved"] = json!("不应存在");
+        assert!(serde_json::from_value::<SelectedComedyBeat>(closing_with_unresolved).is_err());
+
+        let mut volley_without_unresolved = beat_wire.clone();
+        volley_without_unresolved["opening"]["mode"] = json!("volley");
+        volley_without_unresolved["opening"]["unresolved"] = json!(null);
+        assert!(serde_json::from_value::<SelectedComedyBeat>(volley_without_unresolved).is_err());
+
+        let mut volley_blank_unresolved = beat_wire.clone();
+        volley_blank_unresolved["opening"]["mode"] = json!("volley");
+        volley_blank_unresolved["opening"]["unresolved"] = json!("   ");
+        assert!(serde_json::from_value::<SelectedComedyBeat>(volley_blank_unresolved).is_err());
 
         // Legacy closing_beat field on current SelectedComedyBeat must fail deserialization.
         let mut with_legacy_closing = beat_wire.clone();
@@ -3080,6 +3110,7 @@ mod wire_tests {
 
         let mut opening = sample_wire_comedy_opening();
         opening.mode = ComedyBeatMode::Volley;
+        opening.unresolved = Some("香草怎么接话".into());
         let mut ps = PlanningState::default();
         let drama = ps.drama.as_mut().unwrap();
         drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
@@ -3188,8 +3219,7 @@ mod wire_tests {
     fn payoff_accepts_tea_care_initiator_without_a_facet_draw_and_checks_participants() {
         let foreground = vec!["红豆".into(), "嘉祥".into()];
         let mut opening = Opening {
-            beginning: "红豆拿起煎茶壶，询问嘉祥要不要续杯。".into(),
-            new_details: vec![],
+            cue: "红豆拿起煎茶壶问嘉祥要不要续杯".into(),
             actors: foreground.clone(),
             selection_actors: vec!["红豆".into()],
         };
@@ -3203,7 +3233,9 @@ mod wire_tests {
         opening.actors = foreground.clone();
         opening.selection_actors.clear();
         assert!(opening.validate_payoff(&foreground));
-        opening.beginning.clear();
+        opening.cue = "*拿起茶壶*问续杯".into();
+        assert!(!opening.validate_payoff(&foreground));
+        opening.cue.clear();
         assert!(!opening.validate_payoff(&foreground));
     }
 

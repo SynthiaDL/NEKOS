@@ -20,10 +20,9 @@
   - `buildup`（**≤28 字承接与加码逻辑**）：谁承接 `current_input` 并如何把荒诞势能推上比 `prior_beats` 更高的新台阶。
   - `punch`（**≤28 字核心荒诞加码／收官意象**）：具象锐利的加码条件或顶格收官翻折，不预写他人身体物理反应或器物变形结果。
   - `aftershock`（`string | null`，**≤24 字二次炸响角度**）：当事人破防反呛、吐槽役震碎／补刀或同伴起哄推高；单发更脆或直接抛球给玩家时填 `null`。
-  - `new_details`：仅列必需的极简物理短语（每条 ≤12 字，无需填 `[]`），不捏造前史。
   - `actors`：非空且去重，全部属于 `foreground`，至少含 1 名来自 `task.actors` 的在场角色，不召来离屏人物。
   - `selection_actors`：**固定为空数组 `[]`**。
-  - `unresolved`：**`"resolve"` 时固定填写 `"本拍收束"`**；**`"escalate"` 时 ≤16 字**抛回给玩家的待接招敞口。
+  - `unresolved`（`string | null`）：**`"resolve"` 时固定为 `null`**；**`"escalate"` 时必填 ≤16 字**抛回给玩家的待接招敞口。
   - `gag_premise`：**固定为 `null`**（沿用既有 `task.premise`）。
 
 ## 硬红线

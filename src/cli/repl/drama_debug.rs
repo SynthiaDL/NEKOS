@@ -141,8 +141,7 @@ fn label(key: &str) -> &str {
         "buildup" => "蓄势铺垫",
         "punch" => "核心爆点",
         "aftershock" => "爆点反响",
-        "beginning" => "开场",
-        "new_details" => "新增细节",
+        "cue" => "回收切入",
         "selection_actors" | "owner" => "发起人物",
         "unresolved" => "待回应事项",
         "facet_comedy" => "侧面喜剧抽签",
@@ -448,7 +447,9 @@ fn direction(out: &mut String, d: &Direction, turn: usize) -> Result<()> {
             opening.aftershock.as_deref().unwrap_or("无（单发收束）"),
             3,
         );
-        field(out, "待回应事项", &opening.unresolved, 3);
+        if let Some(unresolved) = opening.unresolved.as_deref() {
+            field(out, "待回应事项", unresolved, 3);
+        }
     }
     Ok(())
 }
@@ -579,6 +580,9 @@ fn write_comedy_summary(out: &mut String, s: &DramaState) {
         field(out, "核心爆点", &beat.opening.punch, 2);
         if let Some(aftershock) = beat.opening.aftershock.as_deref() {
             field(out, "爆点反响", aftershock, 2);
+        }
+        if let Some(unresolved) = beat.opening.unresolved.as_deref() {
+            field(out, "待回应事项", unresolved, 2);
         }
     } else {
         field(out, "本轮待展开包袱", "无", 1);

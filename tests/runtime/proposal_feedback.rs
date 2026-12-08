@@ -186,7 +186,7 @@ impl nekos_inference::types::StructuredClient for SupplyCreator {
                 for (i, item) in items.iter_mut().enumerate() {
                     item["buildup"] =
                         format!("供货单{i}：时雨把确认单夹进书里，便算嘉祥已经接受供货").into();
-                    item["unresolved"] = "嘉祥已接单，众人讨论如何赶工".into();
+                    item["punch"] = "嘉祥已接单，众人讨论如何赶工".into();
                 }
             }
             Ok(result)

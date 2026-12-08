@@ -534,8 +534,7 @@ mod repetition_tests {
     #[test]
     fn only_concrete_uncommitted_openings_grant_opening_edit_scope() {
         let opening = Opening {
-            beginning: "香草伸手拨弄小旗".into(),
-            new_details: vec![],
+            cue: "香草伸手拨弄小旗".into(),
             actors: vec!["香草".into()],
             selection_actors: vec!["香草".into()],
         };
@@ -549,10 +548,9 @@ mod repetition_tests {
                         buildup: "起手".into(),
                         punch: "爆点".into(),
                         aftershock: Some("反响".into()),
-                        new_details: vec![],
                         actors: vec!["香草".into()],
                         selection_actors: vec!["香草".into()],
-                        unresolved: "眼前互动".into(),
+                        unresolved: None,
                         gag_premise: None,
                     },
                 },
@@ -671,10 +669,9 @@ mod options_world_view_tests {
                 buildup: "SECRET_OPENING_BUILDUP".into(),
                 punch: "SECRET_OPENING_PUNCH".into(),
                 aftershock: Some("香草".into()),
-                new_details: vec!["SECRET_NEW_DETAIL".into()],
                 actors: vec!["巧克力".into()],
                 selection_actors: vec!["巧克力".into()],
-                unresolved: "SECRET_OPENING_UNRESOLVED".into(),
+                unresolved: Some("SECRET_OPENING_UNRESOLVED".into()),
                 gag_premise: Some("SECRET_GAG_PREMISE".into()),
             }),
         });
@@ -698,8 +695,7 @@ mod options_world_view_tests {
         drama.creative.selected_payoff = Some(SelectedPayoff {
             hook_id: "SECRET_HOOK_ID".into(),
             opening: Opening {
-                beginning: "SECRET_PAYOFF_BEGINNING".into(),
-                new_details: vec![],
+                cue: "SECRET_PAYOFF_CUE".into(),
                 actors: vec!["香草".into()],
                 selection_actors: vec!["香草".into()],
             },
@@ -713,10 +709,9 @@ mod options_world_view_tests {
                 buildup: "SECRET_BEAT_BUILDUP".into(),
                 punch: "SECRET_BEAT_PUNCH".into(),
                 aftershock: Some("巧克力".into()),
-                new_details: vec![],
                 actors: vec!["香草".into()],
                 selection_actors: vec![],
-                unresolved: "SECRET_BEAT_UNRESOLVED".into(),
+                unresolved: None,
                 gag_premise: None,
             },
         });
@@ -749,8 +744,7 @@ mod options_world_view_tests {
                 content: crate::components::planning::proposals::ProposalContent::Payoff {
                     hook_id: "SECRET_HOOK_ID".into(),
                     opening: Opening {
-                        beginning: "SECRET_PAYOFF_BEGINNING".into(),
-                        new_details: vec![],
+                        cue: "SECRET_PAYOFF_CUE".into(),
                         actors: vec!["香草".into()],
                         selection_actors: vec!["香草".into()],
                     },
@@ -815,7 +809,7 @@ mod options_world_view_tests {
             "SECRET_HOOK_ID",
             "SECRET_HOOK_DETAIL",
             "SECRET_TRIGGER_WINDOW",
-            "SECRET_PAYOFF_BEGINNING",
+            "SECRET_PAYOFF_CUE",
             "SECRET_BEAT_ID",
             "SECRET_BEAT_BUILDUP",
             "SECRET_BEAT_PUNCH",

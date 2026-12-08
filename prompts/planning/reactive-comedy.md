@@ -19,10 +19,9 @@
 - `buildup`（**≤28 字蓄势逻辑**）：写明谁承接 `current_input` 并如何把荒诞势能推高（递进脑补、拉同伴求证或多人叠高），**不写神态形容或动作编排**。
 - `punch`（**≤28 字核心荒诞爆点意象**）：给出最尖锐、具画面感的荒诞翻折结论或核心意象本身，**不预写他人身体物理反应或器物变形结果**。
 - `aftershock`（`string | null`，**≤24 字二次炸响角度**）：当事人破防自辩、吐槽役直球震碎／补刀或老实同伴当真推高；单发更脆或 `volley` 直接抛球给玩家时填 `null`。不安排无关旁观者圆场或总结。
-- `new_details`：仅列必需的极简物理短语（每条 ≤12 字，无需填 `[]`），不捏造前史。
 - `actors`：非空且去重，全部属于 `foreground`，至少含 1 名非 `{{PLAYER_CHARACTER}}` 在场角色，不召来离屏人物。
 - `selection_actors`：**固定为空数组 `[]`**。
-- `unresolved`：**`closing` 时固定填写 `"本拍收束"`**（不写收尾剧情描写）；**`volley` 时 ≤16 字**抛回给 `{{PLAYER_CHARACTER}}` 的具体待接招敞口。
+- `unresolved`（`string | null`）：**`closing` 时固定为 `null`**；**`volley` 时必填 ≤16 字**抛回给 `{{PLAYER_CHARACTER}}` 的具体待接招敞口。
 - `gag_premise`（`string | null`）：与 `mode` 严格对齐。
 
 ## 硬红线与否决反馈

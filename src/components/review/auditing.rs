@@ -423,8 +423,7 @@ mod tests {
         drama.creative.selected_payoff = Some(SelectedPayoff {
             hook_id: "hk-payoff".into(),
             opening: Opening {
-                beginning: "REJECTED_PAYOFF_OPENING_TEXT".into(),
-                new_details: vec!["REJECTED_PAYOFF_DETAIL".into()],
+                cue: "REJECTED_PAYOFF_OPENING_TEXT".into(),
                 actors: vec!["红豆".into()],
                 selection_actors: vec!["红豆".into()],
             },

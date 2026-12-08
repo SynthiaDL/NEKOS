@@ -310,8 +310,7 @@ mod tests {
         drama.creative.selected_payoff = Some(SelectedPayoff {
             hook_id: "hook".into(),
             opening: Opening {
-                beginning: "rejected opening".into(),
-                new_details: vec![],
+                cue: "rejected opening".into(),
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],
             },
