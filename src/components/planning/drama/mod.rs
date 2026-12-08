@@ -590,7 +590,10 @@ mod tests {
 
     #[test]
     fn only_actual_prose_appearances_reduce_facet_weights() {
-        let (c, a, actors) = intervention_fixture();
+        let (mut c, a, actors) = intervention_fixture();
+        // Make f1 exclusive to "a" and f2 exclusive to "b" while f0 remains shared across all actors.
+        c.facets_mut()[1].characters = vec!["a".into()];
+        c.facets_mut()[2].characters = vec!["b".into()];
         let c = c.check(&actors).unwrap();
         let candidates = a
             .eligibility
@@ -599,16 +602,41 @@ mod tests {
             .collect::<Vec<_>>();
         let mut state = DramaState::default();
         assert_eq!(state.diversity_weights(&c, &candidates)["a"]["f0"], 1000);
+        assert_eq!(state.diversity_weights(&c, &candidates)["b"]["f0"], 1000);
         state.appearances.push(AppearanceBatch {
             turn: 1,
+            facets: vec![
+                Appearance {
+                    actor: "a".into(),
+                    facet_id: "f0".into(),
+                },
+                Appearance {
+                    actor: "c".into(),
+                    facet_id: "f0".into(),
+                },
+                Appearance {
+                    actor: "a".into(),
+                    facet_id: "f1".into(),
+                },
+            ],
+        });
+        // Shared f0 decays across all actors once per turn even when multiple actors express it.
+        assert_eq!(state.diversity_weights(&c, &candidates)["a"]["f0"], 333);
+        assert_eq!(state.diversity_weights(&c, &candidates)["b"]["f0"], 333);
+        // Exclusive facets remain scoped to their own character.
+        assert_eq!(state.diversity_weights(&c, &candidates)["a"]["f1"], 333);
+        assert_eq!(state.diversity_weights(&c, &candidates)["b"]["f2"], 1000);
+
+        state.appearances.push(AppearanceBatch {
+            turn: 2,
             facets: vec![Appearance {
-                actor: "a".into(),
+                actor: "c".into(),
                 facet_id: "f0".into(),
             }],
         });
-        assert_eq!(state.diversity_weights(&c, &candidates)["a"]["f0"], 333);
-        assert_eq!(state.diversity_weights(&c, &candidates)["a"]["f1"], 1000);
-        assert_eq!(state.diversity_weights(&c, &candidates)["b"]["f0"], 1000);
+        // Another turn with a different actor further decays shared f0 for every actor.
+        assert_eq!(state.diversity_weights(&c, &candidates)["a"]["f0"], 200);
+        assert_eq!(state.diversity_weights(&c, &candidates)["b"]["f0"], 200);
     }
 
     pub(super) fn intervention_fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {

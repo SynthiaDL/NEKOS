@@ -1,9 +1,9 @@
 {
-  "base_without_directions": "禁泄内部标签，冲突时以事实与人设优先。",
-  "base_with_directions": "取向非台词稿：取一点动作或短句直入，不逐项凑齐，不硬补“忙了一天/辛苦了/正好有空”类万能由头垫话（体恤劳累、盘点讨赏、借由头贴近或嘴硬遮掩除外）。禁泄内部标签；new=true至少落一项互动，旧项不重演。",
-  "stays_in": "stays_in留在原场合，不锁姿势。",
-  "new_single_beat": "new single_beat本拍收束，不开跨拍待办。",
-  "new_multi_beat": "new multi_beat起跨拍后续，旧开端不重演。",
+  "base_without_directions": "仅作素材线索，用自然正文重写，事实与人设优先。",
+  "base_with_directions": "取向为动机线索，择切入点自然演绎；new=true至少落一项互动，旧项不重演。",
+  "stays_in": "stays_in留原场合。",
+  "new_single_beat": "new single_beat本拍收束。",
+  "new_multi_beat": "new multi_beat起跨拍后续。",
   "old_single_beat": "旧single_beat不再要求。",
-  "suspended_or_replaced": "suspended/replaced不承担要求，不补去向。"
+  "suspended_or_replaced": "suspended/replaced不承担要求。"
 }

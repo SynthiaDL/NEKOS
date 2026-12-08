@@ -121,20 +121,8 @@ pub(crate) fn sample_wish_seed(
     let mut facet_ids = Vec::with_capacity(eligible_facets.len());
     let mut facet_weights = Vec::with_capacity(eligible_facets.len());
     for f in &eligible_facets {
-        let appeared = u64::try_from(
-            state
-                .appearances
-                .iter()
-                .rev()
-                .take(d.appearance_window)
-                .filter(|b| {
-                    b.facets
-                        .iter()
-                        .any(|x| x.actor == owner && x.facet_id == f.id)
-                })
-                .count(),
-        )
-        .unwrap_or(u64::MAX);
+        let shared = f.characters.len() > 1;
+        let appeared = state.recent_facet_appearances(d.appearance_window, f, &owner);
         let wish_used = u64::try_from(
             state
                 .creative
@@ -142,7 +130,7 @@ pub(crate) fn sample_wish_seed(
                 .iter()
                 .rev()
                 .take(wish_cfg.dedup_window)
-                .filter(|w| w.owner == owner && w.facet_id == f.id)
+                .filter(|w| w.facet_id == f.id && (shared || w.owner == owner))
                 .count(),
         )
         .unwrap_or(u64::MAX);
@@ -312,6 +300,58 @@ mod tests {
             closed_reason: None,
         });
         assert!(sample_wish_seed(&checked, &state, "player", "wish-test-seed", 4).is_none());
+    }
+
+    #[test]
+    fn shared_facets_decay_wish_weights_across_owners_while_exclusive_facets_stay_isolated() {
+        let (mut config, _, actors) = intervention_fixture();
+        config.event_designer_mut().wish.enabled = true;
+        // f0: shared across a, b, c; f1: exclusive to c; f2: exclusive to a.
+        config.facets_mut()[1].characters = vec!["c".into()];
+        config.facets_mut()[2].characters = vec!["a".into()];
+        let checked = config.check(&actors).unwrap();
+        let mut state = DramaState::default();
+        // Keep only 'c' eligible as owner by giving 'a' and 'b' Dormant wishes.
+        state.creative.wishes.push(CharacterWish {
+            id: "w-a".into(),
+            owner: "a".into(),
+            facet_id: "f0".into(),
+            preferred_partner: None,
+            wish: "shared wish by a".into(),
+            origin_turn: 1,
+            status: WishStatus::Dormant,
+            surfaced_turn: None,
+            unperformed_attempts: 0,
+            closed_reason: None,
+        });
+        state.creative.wishes.push(CharacterWish {
+            id: "w-b".into(),
+            owner: "b".into(),
+            facet_id: "f2".into(),
+            preferred_partner: None,
+            wish: "other wish by b".into(),
+            origin_turn: 2,
+            status: WishStatus::Dormant,
+            surfaced_turn: None,
+            unperformed_attempts: 0,
+            closed_reason: None,
+        });
+        // Another actor appeared with shared f0 in prose; f1 never appeared.
+        state.appearances.push(super::super::AppearanceBatch {
+            turn: 2,
+            facets: vec![super::super::Appearance {
+                actor: "b".into(),
+                facet_id: "f0".into(),
+            }],
+        });
+
+        let (_, trace) =
+            sample_wish_seed(&checked, &state, "player", "wish-shared-decay", 3).unwrap();
+        assert_eq!(trace.owner, "c");
+        assert_eq!(trace.facets, vec!["f0".to_owned(), "f1".to_owned()]);
+        // For shared f0: appeared=1 (by b, penalty 2) + wish_used=1 (by a, penalty 4) => 1000 / 7 = 142.
+        // For exclusive f1: appeared=0, wish_used=0 => 1000.
+        assert_eq!(trace.facet_weights, vec![142, 1000]);
     }
 }
 

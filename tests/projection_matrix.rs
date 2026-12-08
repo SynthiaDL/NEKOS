@@ -816,9 +816,9 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
 
     // Writer prose contracts stay in Writer's WritingView and are stripped from Review and Repetition.
     for contract_snippet in [
-        "本轮环境提案是外部客观现场素材",
-        "wish非台词稿：",
-        "本轮独立关系角色化是创作取向",
+        "外部现场线索：",
+        "由owner用自然短句顺势起手或邀约",
+        "本轮单向关系取向：",
     ] {
         assert!(writer.contains(contract_snippet), "Writer must keep {contract_snippet}");
         assert!(!review_world.contains(contract_snippet), "Review must strip {contract_snippet}");
@@ -1986,9 +1986,9 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
         "UNSELECTED_DORMANT_WISH_TEXT",
         "STALE_REJECTION_PREMISE",
         "SECRET_REJECTION_SOURCE",
-        "本轮环境提案是外部客观现场素材",
-        "wish非台词稿：",
-        "本轮独立关系角色化是创作取向",
+        "外部现场线索：",
+        "由owner用自然短句顺势起手或邀约",
+        "本轮单向关系取向：",
     ] {
         assert!(
             !rep_input_text.contains(forbidden),

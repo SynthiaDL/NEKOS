@@ -49,6 +49,28 @@ impl DramaState {
         pool
     }
 
+    pub(super) fn recent_facet_appearances(
+        &self,
+        window: usize,
+        facet: &Facet,
+        actor: &str,
+    ) -> u64 {
+        let shared = facet.characters.len() > 1;
+        u64::try_from(
+            self.appearances
+                .iter()
+                .rev()
+                .take(window)
+                .filter(|b| {
+                    b.facets
+                        .iter()
+                        .any(|x| x.facet_id == facet.id && (shared || x.actor == actor))
+                })
+                .count(),
+        )
+        .unwrap_or(u64::MAX)
+    }
+
     pub(super) fn diversity_weights(
         &self,
         config: &DramaConfig<ConfigChecked>,
@@ -63,20 +85,15 @@ impl DramaState {
                     .iter()
                     .filter(|f| f.characters.contains(&e.facts().actor))
                     .map(|f| {
-                        let appeared = self
-                            .appearances
-                            .iter()
-                            .rev()
-                            .take(d.appearance_window)
-                            .filter(|b| {
-                                b.facets
-                                    .iter()
-                                    .any(|x| x.actor == e.facts().actor && x.facet_id == f.id)
-                            })
-                            .count() as u64;
+                        let appeared = self.recent_facet_appearances(
+                            d.appearance_window,
+                            f,
+                            &e.facts().actor,
+                        );
                         (
                             f.id.clone(),
-                            (1000 / (1 + appeared * d.appearance_penalty)).max(1),
+                            (1000 / 1u64.saturating_add(appeared.saturating_mul(d.appearance_penalty)))
+                                .max(1),
                         )
                     })
                     .collect();
