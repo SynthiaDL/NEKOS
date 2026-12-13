@@ -5,6 +5,7 @@ use std::path::Path;
 pub(super) fn run(
     config: StartupConfig,
     config_path: &Path,
+    service: Option<super::repl::mobile::Service>,
 ) -> impl std::future::Future<Output = Result<std::process::ExitCode>> {
     // Keep the startup future, which owns the complete runtime, off its caller's stack.
     let config_dir = config_path.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -25,7 +26,13 @@ pub(super) fn run(
             probe_runtime.probe_cli_versions().await;
         }));
         let scenes_dir = config_dir.join("scenes");
-        Box::pin(super::repl::run(runtime, &player_character, scenes_dir)).await
+        Box::pin(super::repl::run(
+            runtime,
+            &player_character,
+            scenes_dir,
+            service,
+        ))
+        .await
     })
 }
 
@@ -54,7 +61,7 @@ mod tests {
             .unwrap()
             .resolve(std::path::Path::new("runtime.toml"))
             .unwrap();
-        let error = super::run(config, std::path::Path::new("runtime.toml"))
+        let error = super::run(config, std::path::Path::new("runtime.toml"), None)
             .await
             .unwrap_err();
         assert!(

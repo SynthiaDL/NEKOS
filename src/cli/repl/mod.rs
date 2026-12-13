@@ -7,11 +7,12 @@ mod command;
 mod drama_debug;
 mod execute;
 mod files;
+pub(in crate::cli) mod mobile;
 mod result;
 pub(super) mod selector;
 mod terminal;
 
-pub async fn run<
+pub(super) async fn run<
     W: StructuredClient + 'static,
     C: StructuredClient + 'static,
     P: nekos_inference::types::StructuredClient + 'static,
@@ -19,13 +20,33 @@ pub async fn run<
     runtime: std::sync::Arc<Orchestrator<W, C, P>>,
     player_character: &str,
     scenes_dir: std::path::PathBuf,
+    service: Option<mobile::Service>,
 ) -> Result<std::process::ExitCode> {
     let mut workers = FuturesUnordered::new();
-    let terminal = terminal::Terminal::new()?;
+    let terminal = if service.is_none() {
+        Some(terminal::Terminal::new()?)
+    } else {
+        None
+    };
     let mut executor = execute::Executor::new(&runtime, player_character, scenes_dir)
         .await?
-        .with_interactive(terminal.is_interactive());
-    let outcome = run_loop(&runtime, &mut executor, terminal, &mut workers).await;
+        .with_interactive(
+            terminal
+                .as_ref()
+                .is_none_or(terminal::Terminal::is_interactive),
+        );
+    let outcome = match service {
+        Some(server) => Box::pin(server.run(&runtime, &mut executor, &mut workers)).await,
+        None => {
+            run_loop(
+                &runtime,
+                &mut executor,
+                terminal.expect("terminal mode"),
+                &mut workers,
+            )
+            .await
+        }
+    };
     if let Some(session) = executor.foreground.take() {
         session.close().await;
     }
@@ -39,6 +60,53 @@ pub async fn run<
 fn report_worker(result: Result<(), std::sync::Arc<nekos::Error>>) {
     if let Err(error) = result {
         tracing::warn!(%error, "prewarm worker failed");
+    }
+}
+
+async fn prewarm<
+    W: StructuredClient + 'static,
+    C: StructuredClient + 'static,
+    P: StructuredClient + 'static,
+>(
+    runtime: &std::sync::Arc<Orchestrator<W, C, P>>,
+    executor: &mut execute::Executor<'_, W, C, P>,
+    workers: &mut FuturesUnordered<nekos::orchestrator::PrewarmWorker>,
+) {
+    let session = executor.foreground.as_mut().expect("selected session");
+    match runtime.prewarm_world_recognition(session).await {
+        Ok(Some(worker)) => workers.push(worker),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "recognition prewarm unavailable"),
+    }
+    match runtime
+        .prewarm_wish_generation(session, |attempt_id| {
+            tracing::info!(%attempt_id, "wish prewarm ready for adoption");
+        })
+        .await
+    {
+        Ok(Some(worker)) => workers.push(worker),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "wish generation prewarm unavailable"),
+    }
+    match runtime
+        .prewarm_setups(session, |attempt_id| {
+            tracing::info!(%attempt_id, "setup prewarm ready for adoption");
+        })
+        .await
+    {
+        Ok(Some(worker)) => workers.push(worker),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "setup prewarm unavailable"),
+    }
+    match runtime.prewarm_review_bases(session).await {
+        Ok(Some(worker)) => workers.push(worker),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "review base prewarm unavailable"),
+    }
+    match runtime.prewarm_writer_draft(session).await {
+        Ok(Some(worker)) => workers.push(worker),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "writer draft prewarm unavailable"),
     }
 }
 
@@ -68,42 +136,7 @@ async fn run_loop<
         let (returned_terminal, line_result) = if terminal.is_interactive()
             && let Some(session_id) = executor.current_session_id().map(str::to_owned)
         {
-            let session = executor.foreground.as_mut().expect("selected session");
-            match runtime.prewarm_world_recognition(session).await {
-                Ok(Some(worker)) => workers.push(worker),
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "recognition prewarm unavailable"),
-            }
-            match runtime
-                .prewarm_wish_generation(session, |attempt_id| {
-                    tracing::info!(%attempt_id, "wish prewarm ready for adoption");
-                })
-                .await
-            {
-                Ok(Some(worker)) => workers.push(worker),
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "wish generation prewarm unavailable"),
-            }
-            match runtime
-                .prewarm_setups(session, |attempt_id| {
-                    tracing::info!(%attempt_id, "setup prewarm ready for adoption");
-                })
-                .await
-            {
-                Ok(Some(worker)) => workers.push(worker),
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "setup prewarm unavailable"),
-            }
-            match runtime.prewarm_review_bases(session).await {
-                Ok(Some(worker)) => workers.push(worker),
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "review base prewarm unavailable"),
-            }
-            match runtime.prewarm_writer_draft(session).await {
-                Ok(Some(worker)) => workers.push(worker),
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "writer draft prewarm unavailable"),
-            }
+            prewarm(runtime, executor, workers).await;
             tokio::task::spawn_blocking(move || {
                 let res = terminal.read_line(Some(&session_id));
                 (terminal, res)
@@ -129,14 +162,7 @@ async fn run_loop<
                 continue;
             }
         };
-        let is_turn_generating = matches!(
-            command,
-            command::Command::Turn(_)
-                | command::Command::Continue
-                | command::Command::Retry
-                | command::Command::Options(_)
-                | command::Command::Choose { edit: false, .. }
-        );
+        let is_turn_generating = command.generates();
         let prior_owner = executor.foreground().cloned();
         let execution = if is_turn_generating {
             let progress = terminal::Terminal::progress_reporter();
@@ -187,18 +213,57 @@ async fn run_loop<
     Ok(std::process::ExitCode::SUCCESS)
 }
 
+enum TurnInterrupt {
+    Ready(tokio::sync::oneshot::Sender<()>),
+    Cancelling { host_ctrl_c: bool },
+    Unavailable,
+}
+
+impl TurnInterrupt {
+    fn request_cancel(&mut self) -> bool {
+        if !matches!(self, Self::Ready(_)) {
+            return false;
+        }
+        if let Self::Ready(tx) = std::mem::replace(self, Self::Unavailable)
+            && tx.send(()).is_ok()
+        {
+            *self = Self::Cancelling { host_ctrl_c: false };
+            return true;
+        }
+        false
+    }
+
+    fn ctrl_c(&mut self, on_cancelling: impl FnOnce()) -> bool {
+        match self {
+            Self::Cancelling { host_ctrl_c: true } => return true,
+            Self::Cancelling { host_ctrl_c } => {
+                *host_ctrl_c = true;
+                on_cancelling();
+            }
+            Self::Ready(_) => {
+                if self.request_cancel() {
+                    *self = Self::Cancelling { host_ctrl_c: true };
+                    on_cancelling();
+                }
+            }
+            Self::Unavailable => {}
+        }
+        false
+    }
+}
+
 async fn handle_turn_ctrl_c<F, Fut>(
     mut wait_ctrl_c: F,
     cancel_tx: tokio::sync::oneshot::Sender<()>,
-    on_cancelling: impl FnOnce(),
+    mut on_cancelling: impl FnMut(),
 ) -> bool
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = std::io::Result<()>>,
 {
-    if wait_ctrl_c().await.is_ok() && cancel_tx.send(()).is_ok() {
-        on_cancelling();
-        if wait_ctrl_c().await.is_ok() {
+    let mut interrupt = TurnInterrupt::Ready(cancel_tx);
+    while !matches!(interrupt, TurnInterrupt::Unavailable) && wait_ctrl_c().await.is_ok() {
+        if interrupt.ctrl_c(&mut on_cancelling) {
             return true;
         }
     }

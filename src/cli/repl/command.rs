@@ -269,6 +269,36 @@ enum DebugDramaCommand {
 }
 
 impl Command {
+    pub(super) fn generates(&self) -> bool {
+        match self {
+            Self::Turn(_)
+            | Self::Continue
+            | Self::Retry
+            | Self::Options(_)
+            | Self::Choose { edit: false, .. } => true,
+            Self::Quit
+            | Self::Choose { edit: true, .. }
+            | Self::SessionList
+            | Self::SessionNew(_)
+            | Self::SessionLoad(_)
+            | Self::SceneList
+            | Self::Export { .. }
+            | Self::PlayerShow
+            | Self::PlayerSet(_)
+            | Self::Fork { .. }
+            | Self::DebugState
+            | Self::DebugContext
+            | Self::DebugConfig
+            | Self::DebugLanes
+            | Self::DebugOptions { .. }
+            | Self::DebugPlanning(_)
+            | Self::DebugDrama(_)
+            | Self::DebugHistory { .. }
+            | Self::DebugAttempts { .. }
+            | Self::DebugAttempt { .. } => false,
+        }
+    }
+
     pub(super) fn parse(input: &str) -> Result<Self, clap::Error> {
         if let Some(literal) = input.strip_prefix("::") {
             return Ok(Self::Turn(format!(":{literal}")));

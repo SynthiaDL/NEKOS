@@ -10,6 +10,7 @@
 
 - **[快速开始（5 分钟跑通）](docs/user/quickstart.md)**：配置受支持的本地 AI 命令行工具（Antigravity / Codex / Claude Code），开启第一段日常
 - **[日常游玩手册](docs/user/playing.md)**：写台词与动作、`:options` 灵感建议、`:fork` 时光分叉与 `:export` 导出
+- **[Android 手机游玩](docs/user/mobile.md)**：在家庭 Wi-Fi 上扫码配对并安装到桌面
 - **[进阶配置与取舍](docs/user/configuration.md)**：默认基线与槽位分工、提速省额取舍与日常节奏调参
 - **[自定义场景与设定](docs/user/custom-scenes.md)**：编写新场景文件，或替换角色名单、提示词与配置以迁移到其他日常群像题材
 - **[存档维护与排错](docs/user/maintenance.md)**：备份存档、显式升级旧版数据库与常见报错处理

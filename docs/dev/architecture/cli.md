@@ -2,6 +2,8 @@
 
 本文维护命令行入口、REPL 交互契约、标准流隔离、中断语义与交互代码分层（面向玩家的日常命令指南见[游玩手册](../../user/playing.md)）。入口参数位于 [src/cli/args.rs](../../../src/cli/args.rs)，启动装配位于 [src/cli/startup.rs](../../../src/cli/startup.rs)，REPL 实现位于 [src/cli/repl/](../../../src/cli/repl)。
 
+[手机服务](mobile.md)与终端共用命令解析、执行结果、前台独占和预热流程。
+
 ## 启动装配与场景发现
 
 - **启动顺序**：配置解析、跨组件校验与全部已启用客户端的 transport 构造都在打开数据库之前完成（详见[运行时与配置架构](runtime.md#显式配置与装配)）。不自动读取 `.env`。

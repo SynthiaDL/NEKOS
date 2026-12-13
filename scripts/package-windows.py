@@ -32,9 +32,12 @@ def package():
     binaries = Path(metadata["target_directory"]) / TARGET / "release"
     files = subprocess.check_output([
         "git", "ls-files", "-z", "--", "docs/user", "prompts", "scenes/README.md",
-        "scenes/la-soleil-*.toml",
+        "scenes/la-soleil-*.toml", "scripts/mobile-cert.ps1",
     ], cwd=ROOT).decode("utf-8").split("\0")
     assets = [f for f in files if f]
+    for required in ("docs/user/mobile.md", "scripts/mobile-cert.ps1"):
+        if required not in assets:
+            raise ValueError(f"Missing tracked release asset: {required}")
     scenes = [f for f in assets if f.startswith("scenes/") and f.endswith(".toml")]
     if not scenes:
         raise ValueError("No release scenes found")
@@ -105,6 +108,9 @@ def smoke_test(archive, name, scenes):
 
         launcher = extracted / "run.cmd"
         run(launcher, "--help")
+        run(launcher, "serve", "--help")
+        if not (extracted / "scripts/mobile-cert.ps1").is_file():
+            raise RuntimeError("Missing packaged scripts/mobile-cert.ps1")
         run(extracted / "bin/nekos-storage-migrate.exe", "--help")
         for backend, cli in [("antigravity", "agy"), ("codex-app-server", "codex")]:
             output = run(launcher, "backend", "inspect", backend)

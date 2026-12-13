@@ -7,11 +7,19 @@ pub(super) struct Args {
     #[arg(long, env = "NEKOS_CONFIG")]
     pub config: PathBuf,
     #[command(subcommand)]
-    pub command: Option<BackendCommand>,
+    pub command: Option<Entry>,
 }
 
 #[derive(Debug, clap::Subcommand)]
-pub(super) enum BackendCommand {
+pub(super) enum Entry {
+    /// 在局域网 IPv4 地址启动手机 HTTPS 配对服务
+    Serve {
+        #[arg(long)]
+        bind: std::net::SocketAddrV4,
+        /// 存放 server.pem 和 server-key.pem 的证书目录
+        #[arg(long, default_value = ".nekos/mobile")]
+        tls_dir: PathBuf,
+    },
     /// 后端配置与认证管理
     Backend {
         #[command(subcommand)]

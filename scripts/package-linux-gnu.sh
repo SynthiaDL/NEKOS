@@ -115,6 +115,7 @@ done
 
 cp -a "$ROOT_DIR/prompts" "$STAGE_DIR/prompts"
 mkdir -p "$STAGE_DIR/docs"
+install -Dm755 "$ROOT_DIR/scripts/mobile-cert.sh" "$STAGE_DIR/scripts/mobile-cert.sh"
 cp -a "$ROOT_DIR/docs/user" "$STAGE_DIR/docs/user"
 
 install -m 0644 "$ROOT_DIR/scenes/README.md" "$STAGE_DIR/scenes/README.md"
@@ -175,6 +176,11 @@ sed -E \
     export PATH="$SMOKE_BIN:$PATH"
     cd "$SMOKE_DIR/$PKG_NAME"
     ./run.sh --help >/dev/null
+    ./run.sh serve --help >/dev/null
+    [ -x "$SMOKE_DIR/$PKG_NAME/scripts/mobile-cert.sh" ] || {
+        echo "error: missing executable scripts/mobile-cert.sh in package" >&2
+        exit 1
+    }
     inspect_agy="$(./bin/nekos --config "$SMOKE_CFG" backend inspect antigravity)"
     grep -Fq "smoke-stub-agy 0.0.0" <<<"$inspect_agy" || {
         echo "error: antigravity inspect smoke test did not return expected stub version" >&2

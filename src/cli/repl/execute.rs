@@ -208,7 +208,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         Ok(planning_storage::planning_state(self.runtime.storage(), boundary).await?)
     }
 
-    async fn context(&self) -> Result<std::sync::Arc<StoryContext>> {
+    pub(super) async fn context(&self) -> Result<std::sync::Arc<StoryContext>> {
         Ok(self.snapshot(self.session_id()?).await?.story)
     }
 

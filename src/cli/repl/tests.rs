@@ -489,6 +489,7 @@ fn usage_summaries_include_cached_and_write_tokens() {
 }
 
 // These tests execute commands without a terminal. Unexpected model calls fail locally.
+#[derive(Clone, Copy)]
 struct OfflineClient;
 impl nekos_inference::types::StructuredClient for OfflineClient {
     fn model_name(&self) -> &'static str {
@@ -560,6 +561,13 @@ async fn offline_runtime_with_options(
     options_client: Option<Box<dyn nekos_inference::types::StructuredClient>>,
 ) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient, nekos_inference::InferenceClient>
 {
+    fixture_runtime(path, options_client, OfflineClient).await
+}
+async fn fixture_runtime<T: nekos_inference::types::StructuredClient + Clone + 'static>(
+    path: &Path,
+    options_client: Option<Box<dyn nekos_inference::types::StructuredClient>>,
+    client: T,
+) -> nekos::orchestrator::Orchestrator<T, T, nekos_inference::InferenceClient> {
     use std::collections::BTreeMap;
     let storage = nekos_storage::Storage::open(path).await.unwrap();
     let prompts = repl_component_config();
@@ -578,15 +586,15 @@ async fn offline_runtime_with_options(
     options.enabled = options_client.is_some();
     options.option_count = 1;
     let clients = nekos::orchestrator::Clients {
-        draft: OfflineClient,
-        revision: OfflineClient,
+        draft: client.clone(),
+        revision: client.clone(),
         audits: review
             .audits
             .iter()
-            .map(|a| (a.id.clone(), OfflineClient))
+            .map(|a| (a.id.clone(), client.clone()))
             .collect(),
-        verification: OfflineClient,
-        revision_continuity: OfflineClient,
+        verification: client.clone(),
+        revision_continuity: client.clone(),
 
         repetition: None,
         options: options_client,
@@ -2680,6 +2688,27 @@ async fn zero_turn_scene_session_displays_scene_context_until_first_turn_commits
     assert!(forked_text.contains(&format!("\n[场景前情]\n{scene_context}\n")));
 }
 
+#[test]
+fn phone_cancel_arms_force_exit_only_when_delivered() {
+    use super::TurnInterrupt;
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    let mut interrupt = TurnInterrupt::Ready(tx);
+    assert!(interrupt.request_cancel());
+    assert_eq!(rx.try_recv(), Ok(()));
+    assert!(!interrupt.request_cancel());
+    let mut notices = 0usize;
+    assert!(!interrupt.ctrl_c(|| notices += 1));
+    assert_eq!(notices, 1);
+    assert!(interrupt.ctrl_c(|| panic!("second host ctrl_c should force exit directly")));
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    drop(rx);
+    let mut interrupt = TurnInterrupt::Ready(tx);
+    assert!(!interrupt.request_cancel());
+    assert!(!interrupt.ctrl_c(|| panic!("already committing")));
+    assert!(!interrupt.ctrl_c(|| panic!("still committing")));
+}
+
 #[tokio::test]
 async fn ctrl_c_gating_skips_notice_and_exit_after_cancel_receiver_drops() {
     use std::sync::{
@@ -3735,4 +3764,126 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
         expr_fallback.contains("\"task_id\": \"broken\""),
         "{expr_fallback}"
     );
+}
+
+#[derive(Clone, Copy)]
+struct PhoneModel;
+impl nekos_inference::types::StructuredClient for PhoneModel {
+    fn model_name(&self) -> &'static str {
+        "offline"
+    }
+    fn backend_name(&self) -> &'static str {
+        "offline"
+    }
+    fn complete(
+        &self,
+        request: nekos_inference::types::StructuredRequest,
+    ) -> nekos_inference::types::CacheFuture<
+        '_,
+        nekos_inference::types::ModelOutput<serde_json::Value>,
+    > {
+        Box::pin(async move {
+            let props = &request.schema["properties"];
+            let value = if props.get("options").is_some() {
+                serde_json::json!({"options":[{"input":"嘉祥：看看茶具。","note":null}]})
+            } else if props.get("narrative").is_some() {
+                serde_json::json!({"narrative":"香草：欢迎回来。"})
+            } else if props.get("elapsed_minutes").is_some() {
+                serde_json::json!({"review":"通过","requires_revision":false,"elapsed_minutes":1})
+            } else {
+                serde_json::json!({"review":"通过","requires_revision":false})
+            };
+            Ok(nekos_inference::types::ModelOutput {
+                value,
+                usage: Usage::ZERO,
+                metrics: nekos_inference::types::ModelMetrics::default(),
+                input: None,
+                context: (),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn phone_model_continuous_play() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = fixture_runtime(
+        &dir.path().join("db"),
+        Some(Box::new(PhoneModel)),
+        PhoneModel,
+    )
+    .await;
+    let mut executor = super::execute::Executor::new(&runtime, "嘉祥", "scenes".into())
+        .await
+        .unwrap();
+    for input in [
+        ":session new",
+        "早安",
+        ":options",
+        ":choose 1",
+        ":fork 1",
+        ":continue",
+    ] {
+        let result = executor.execute(Command::parse(input).unwrap()).await;
+        let mut err = vec![];
+        super::terminal::render(&result, &mut vec![], &mut err).unwrap();
+        assert!(
+            result.failure.is_none(),
+            "{input} {}",
+            String::from_utf8_lossy(&err)
+        );
+    }
+    assert_eq!(executor.context().await.unwrap().transcript.len(), 2);
+}
+
+#[tokio::test]
+#[ignore = "Local HTTPS browser fixture, started by scripts/test-mobile.mjs"]
+async fn mobile_browser_fixture() {
+    struct PauseTwoOptions(std::sync::atomic::AtomicUsize);
+    impl nekos_inference::types::StructuredClient for PauseTwoOptions {
+        fn model_name(&self) -> &'static str {
+            "offline"
+        }
+        fn backend_name(&self) -> &'static str {
+            "offline"
+        }
+        fn complete(
+            &self,
+            request: nekos_inference::types::StructuredRequest,
+        ) -> nekos_inference::types::CacheFuture<
+            '_,
+            nekos_inference::types::ModelOutput<serde_json::Value>,
+        > {
+            if self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 2 {
+                Box::pin(std::future::pending())
+            } else {
+                PhoneModel.complete(request)
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = fixture_runtime(
+        &dir.path().join("db"),
+        Some(Box::new(PauseTwoOptions(0.into()))),
+        PhoneModel,
+    )
+    .await;
+    let service = super::mobile::Service::bind(
+        "127.0.0.1:18443".parse().unwrap(),
+        Path::new(&std::env::var_os("NEKOS_TEST_TLS").unwrap()),
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        Box::pin(super::run(
+            std::sync::Arc::new(runtime),
+            "嘉祥",
+            "scenes".into(),
+            Some(service),
+        )),
+    )
+    .await
+    .unwrap()
+    .unwrap();
 }

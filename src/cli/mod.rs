@@ -10,9 +10,11 @@ use nekos::{Result, config::RuntimeConfigFile};
 
 pub(crate) async fn run() -> Result<std::process::ExitCode> {
     let args = args::Args::parse();
-    if let Some(command) = args.command {
-        return backend::run(&args.config, command).await;
-    }
+    let serve = match args.command {
+        Some(args::Entry::Backend { action }) => return backend::run(&args.config, action).await,
+        Some(args::Entry::Serve { bind, tls_dir }) => Some((bind, tls_dir)),
+        None => None,
+    };
     let config = RuntimeConfigFile::load(&args.config)
         .with_context(|| format!("加载运行时配置 {} 失败", args.config.display()))?;
     tracing_subscriber::fmt()
@@ -20,7 +22,11 @@ pub(crate) async fn run() -> Result<std::process::ExitCode> {
         .with_writer(std::io::stderr)
         .with_target(false)
         .init();
-    startup::run(config, &args.config).await
+    let service = match serve {
+        Some((bind, tls_dir)) => Some(repl::mobile::Service::bind(bind, &tls_dir).await?),
+        None => None,
+    };
+    startup::run(config, &args.config, service).await
 }
 
 mod error;

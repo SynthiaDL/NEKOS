@@ -16,6 +16,12 @@ name = "nekos-acp-helper"
 path = "src/bin/nekos_acp_helper.rs"
 
 [dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+hyper-util = { version = "0.1", features = ["server", "tokio", "http1", "service"] }
+hyper = { version = "1", features = ["server", "http1"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+qrcode = { version = "0.14", default-features = false }
+tokio-stream = { version = "0.1", features = ["sync"] }
 nekos-contracts = { path = "contracts" }
 nekos-storage = { path = "storage" }
 nekos-inference = { path = "inference" }

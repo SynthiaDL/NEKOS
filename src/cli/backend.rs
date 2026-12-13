@@ -1,11 +1,10 @@
-use super::args::{AuthAction, BackendAction, BackendCommand};
+use super::args::{AuthAction, BackendAction};
 use nekos::{Result, config::RuntimeConfigFile};
 
 use std::{io::IsTerminal, path::Path, process::ExitCode};
 
-pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode> {
+pub(super) async fn run(path: &Path, action: BackendAction) -> Result<ExitCode> {
     let config = RuntimeConfigFile::load_backends(path)?;
-    let BackendCommand::Backend { action } = command;
     let name = match &action {
         BackendAction::Inspect { backend } | BackendAction::Auth { backend, .. } => backend,
     };
@@ -31,9 +30,9 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
                 c.environment(),
             )
         }),
-        _ => anyhow::bail!(
-            "不支持的后端 {name}（支持：antigravity、codex-app-server、claude-code）"
-        ),
+        _ => {
+            anyhow::bail!("不支持的后端 {name}（支持：antigravity、codex-app-server、claude-code）")
+        }
     }
     .ok_or_else(|| anyhow::anyhow!("后端 {name} 未启用"))?;
     if matches!(action, BackendAction::Inspect { .. }) {

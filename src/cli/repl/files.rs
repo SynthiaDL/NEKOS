@@ -40,7 +40,7 @@ pub(super) async fn export_session(
     Ok(transcript.len())
 }
 
-fn export_markdown(session_id: &str, transcript: &[TranscriptTurn]) -> Result<Vec<u8>> {
+pub(super) fn export_markdown(session_id: &str, transcript: &[TranscriptTurn]) -> Result<Vec<u8>> {
     let mut markdown = Vec::new();
     writeln!(markdown, "# NEKOS session {session_id}\n")?;
     writeln!(markdown, "Turns: {}\n", transcript.len())?;
