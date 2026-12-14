@@ -14,32 +14,6 @@ fn invalid(s: &str) -> Error {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct CreativeTaskConfig {
-    pub candidate_count: usize,
-    pub history: HistoryPolicy,
-    pub timeout_seconds: u64,
-    pub instructions: String,
-}
-impl CreativeTaskConfig {
-    pub(crate) fn validate_static(&self, field: &str) -> Result<()> {
-        if self.candidate_count == 0 || self.candidate_count > 20 {
-            return Err(invalid(&format!("{field}.candidate_count must be in 1..=20")));
-        }
-        if self.timeout_seconds == 0 {
-            return Err(invalid(&format!("{field}.timeout_seconds must be >= 1")));
-        }
-        Ok(())
-    }
-    pub(crate) fn validate(&self, field: &str, require_instructions: bool) -> Result<()> {
-        self.validate_static(field)?;
-        if require_instructions && self.instructions.trim().is_empty() {
-            return Err(invalid(&format!("{field}.instructions must not be empty")));
-        }
-        Ok(())
-    }
-}
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct SetupsConfig {
     pub candidate_count: usize,
     pub max_active_hooks: usize,
@@ -81,28 +55,6 @@ fn validate_backoff_schedule(field: &str, schedule: &[usize]) -> Result<()> {
     }
     Ok(())
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ComedyStepConfig {
-    pub history: HistoryPolicy,
-    pub timeout_seconds: u64,
-    pub instructions: String,
-}
-impl ComedyStepConfig {
-    pub(crate) fn validate_static(&self, field: &str) -> Result<()> {
-        if self.timeout_seconds == 0 {
-            return Err(invalid(&format!("{field}.timeout_seconds must be >= 1")));
-        }
-        Ok(())
-    }
-    pub(crate) fn validate(&self, field: &str, require_instructions: bool) -> Result<()> {
-        self.validate_static(field)?;
-        if require_instructions && self.instructions.trim().is_empty() {
-            return Err(invalid(&format!("{field}.instructions must not be empty")));
-        }
-        Ok(())
-    }
-}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FacetComedyConfig {
@@ -124,30 +76,13 @@ impl FacetComedyConfig {
 pub struct ReactiveComedyConfig {
     pub enabled: bool,
     pub probability: f64,
-    pub candidate_count: usize,
-    pub history: HistoryPolicy,
-    pub timeout_seconds: u64,
-    pub instructions: String,
 }
 impl ReactiveComedyConfig {
-    pub(crate) fn validate_static(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if !self.probability.is_finite() || !(0.0..=1.0).contains(&self.probability) {
             return Err(invalid(
                 "reactive_comedy.probability must be finite and in [0, 1]",
             ));
-        }
-        if self.candidate_count == 0 || self.candidate_count > 20 {
-            return Err(invalid("reactive_comedy.candidate_count must be in 1..=20"));
-        }
-        if self.timeout_seconds == 0 {
-            return Err(invalid("reactive_comedy.timeout_seconds must be >= 1"));
-        }
-        Ok(())
-    }
-    pub(crate) fn validate(&self) -> Result<()> {
-        self.validate_static()?;
-        if self.enabled && self.instructions.trim().is_empty() {
-            return Err(invalid("reactive_comedy.instructions must not be empty"));
         }
         Ok(())
     }
@@ -358,13 +293,9 @@ impl WishConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CreativePlanningConfig {
-    pub comedy_review_enabled: bool,
     pub facet_comedy: FacetComedyConfig,
-    pub comedy: CreativeTaskConfig,
     pub setups: SetupsConfig,
     pub payoff: PayoffConfig,
-    pub comedy_review: ComedyStepConfig,
-    pub comedy_revision: ComedyStepConfig,
     pub reactive_comedy: ReactiveComedyConfig,
     pub comedy_escalation: ComedyEscalationConfig,
     pub environment: EnvironmentConfig,
@@ -373,12 +304,9 @@ pub struct CreativePlanningConfig {
 impl CreativePlanningConfig {
     pub(crate) fn validate_static(&self) -> Result<()> {
         self.facet_comedy.validate()?;
-        self.comedy.validate_static("comedy")?;
         self.setups.validate_static()?;
         self.payoff.validate()?;
-        self.comedy_review.validate_static("comedy_review")?;
-        self.comedy_revision.validate_static("comedy_revision")?;
-        self.reactive_comedy.validate_static()?;
+        self.reactive_comedy.validate()?;
         self.comedy_escalation.validate_static()?;
         self.environment.validate_static()?;
         self.wish.validate_static()?;
@@ -386,17 +314,8 @@ impl CreativePlanningConfig {
     }
     pub(crate) fn validate(&self) -> Result<()> {
         self.facet_comedy.validate()?;
-        self.comedy.validate("comedy", self.facet_comedy.enabled)?;
         self.setups.validate_static()?;
         self.payoff.validate()?;
-        let comedy_review_active = self.comedy_review_enabled
-            && (self.facet_comedy.enabled
-                || self.reactive_comedy.enabled
-                || self.comedy_escalation.enabled);
-        self.comedy_review
-            .validate("comedy_review", comedy_review_active)?;
-        self.comedy_revision
-            .validate("comedy_revision", comedy_review_active)?;
         self.reactive_comedy.validate()?;
         self.comedy_escalation.validate()?;
         self.environment.validate()?;
@@ -458,6 +377,15 @@ pub struct RunningGagReview {
     pub evidence: Vec<Citation>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct NewGag {
+    pub premise: String,
+    pub actors: Vec<String>,
+    pub beat_summary: String,
+    pub evidence: Citation,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct FactReview {
@@ -465,7 +393,12 @@ pub struct FactReview {
     pub amendments: Vec<HookAmendment>,
     pub hooks: Vec<HookReview>,
     pub running_gag: Option<RunningGagReview>,
-    pub reactive_performed: Option<bool>,
+    #[serde(deserialize_with = "crate::components::planning::tasks::required_nullable")]
+    #[schemars(
+        required,
+        schema_with = "crate::components::planning::tasks::nullable_schema::<NewGag>"
+    )]
+    pub new_gag: Option<Box<NewGag>>,
     pub environment_performed: Option<bool>,
     pub wish_performed: Option<bool>,
 }
@@ -538,7 +471,7 @@ impl TryFrom<ComedyOpeningWire> for ComedyOpening {
 }
 
 impl ComedyOpening {
-    fn validate_core(&self, foreground: &[String]) -> bool {
+    pub(crate) fn validate_standalone(&self, foreground: &[String], player: &str) -> bool {
         !self.buildup.trim().is_empty()
             && !self.punch.trim().is_empty()
             && self
@@ -553,22 +486,6 @@ impl ComedyOpening {
             && !self.actors.is_empty()
             && self.actors.iter().all(|a| foreground.contains(a))
             && crate::components::has_unique_elements(&self.actors)
-    }
-
-    pub(crate) fn validate(&self, foreground: &[String], required: &[String]) -> bool {
-        self.validate_core(foreground)
-            && self
-                .selection_actors
-                .iter()
-                .all(|a| self.actors.contains(a) && required.contains(a))
-            && required
-                .iter()
-                .all(|a| self.selection_actors.contains(a) && self.actors.contains(a))
-            && crate::components::has_unique_elements(&self.selection_actors)
-    }
-
-    pub(crate) fn validate_standalone(&self, foreground: &[String], player: &str) -> bool {
-        self.validate_core(foreground)
             && self.selection_actors.is_empty()
             && self.actors.iter().any(|a| a != player)
     }
@@ -1105,284 +1022,6 @@ impl WishGenerationOutput<WishGenerationChecked> {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "ComedyOpenings")]
-struct ComedyOpeningsWire {
-    candidates: Vec<ComedyOpening>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ComedyOpeningsChecked {
-    valid_indices: Vec<usize>,
-}
-
-/// Comedy opening candidates; must pass mode, casting, and deduplication checks before selection.
-///
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::{ComedyOpenings, ComedyOpeningsChecked};
-/// let checked: ComedyOpenings<ComedyOpeningsChecked> =
-///     serde_json::from_str(r#"{"candidates":[]}"#).unwrap();
-/// ```
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::ComedyOpenings;
-/// fn read_unchecked(openings: &ComedyOpenings) {
-///     let _ = openings.indices();
-/// }
-/// ```
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::ComedyOpeningsChecked;
-/// let _ = ComedyOpeningsChecked { valid_indices: vec![] };
-/// ```
-#[derive(Debug, Clone)]
-pub struct ComedyOpenings<State = Unchecked> {
-    candidates: Vec<ComedyOpening>,
-    state: State,
-}
-
-impl<'de> Deserialize<'de> for ComedyOpenings<Unchecked> {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        let wire = ComedyOpeningsWire::deserialize(deserializer)?;
-        Ok(Self::new(wire.candidates))
-    }
-}
-
-impl Serialize for ComedyOpenings<Unchecked> {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        ComedyOpeningsWire {
-            candidates: self.candidates.clone(),
-        }
-        .serialize(serializer)
-    }
-}
-
-impl ComedyOpenings {
-    pub fn new(candidates: Vec<ComedyOpening>) -> Self {
-        Self {
-            candidates,
-            state: Unchecked,
-        }
-    }
-
-    pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(ComedyOpeningsWire))?;
-        schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
-        Ok(schema)
-    }
-
-    pub fn check_comedy(
-        self,
-        constraints: &crate::components::planning::designer::OpeningConstraints,
-        max_candidate_count: usize,
-        allow_gag_premise: bool,
-        player: &str,
-    ) -> Result<ComedyOpenings<ComedyOpeningsChecked>> {
-        if self.candidates.len() > max_candidate_count {
-            return Err(Error::InvalidModelOutput(
-                "return at most the configured candidate count".into(),
-            ));
-        }
-        if !allow_gag_premise
-            && self
-                .candidates
-                .iter()
-                .any(|p| p.mode != ComedyBeatMode::Closing || p.gag_premise.is_some())
-        {
-            return Err(Error::InvalidModelOutput(
-                "single_beat direction must use closing mode without a running gag premise".into(),
-            ));
-        }
-        let mut seen = BTreeSet::new();
-        let valid_indices = self
-            .candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| {
-                seen.insert((p.buildup.trim(), p.punch.trim()))
-                    && crate::components::planning::designer::valid_comedy_opening(
-                        p,
-                        constraints,
-                        allow_gag_premise,
-                        player,
-                    )
-            })
-            .map(|(i, _)| i)
-            .collect();
-        Ok(ComedyOpenings {
-            candidates: self.candidates,
-            state: ComedyOpeningsChecked { valid_indices },
-        })
-    }
-
-    pub fn check_reactive(
-        self,
-        foreground: &[String],
-        player: &str,
-        max_candidate_count: usize,
-    ) -> Result<ComedyOpenings<ComedyOpeningsChecked>> {
-        if self.candidates.len() > max_candidate_count {
-            return Err(Error::InvalidModelOutput(
-                "return at most the configured candidate count".into(),
-            ));
-        }
-        let mut seen = BTreeSet::new();
-        let valid_indices = self
-            .candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| {
-                seen.insert((p.buildup.trim(), p.punch.trim()))
-                    && crate::components::planning::designer::valid_reactive_comedy_opening(
-                        p, foreground, player,
-                    )
-            })
-            .map(|(i, _)| i)
-            .collect();
-        Ok(ComedyOpenings {
-            candidates: self.candidates,
-            state: ComedyOpeningsChecked { valid_indices },
-        })
-    }
-
-    pub(crate) fn into_single_candidate(mut self) -> Result<ComedyOpening> {
-        if self.candidates.len() != 1 {
-            return Err(Error::InvalidModelOutput(
-                "opening revision must return exactly one candidate".into(),
-            ));
-        }
-        Ok(self.candidates.remove(0))
-    }
-}
-
-impl ComedyOpenings<ComedyOpeningsChecked> {
-    pub fn indices(&self) -> &[usize] {
-        &self.state.valid_indices
-    }
-
-    pub fn candidates(&self) -> Vec<&ComedyOpening> {
-        self.state
-            .valid_indices
-            .iter()
-            .map(|&index| &self.candidates[index])
-            .collect()
-    }
-
-    pub fn len(&self) -> usize {
-        self.state.valid_indices.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.state.valid_indices.is_empty()
-    }
-
-    pub(crate) fn take_selected(mut self, valid_pos: usize) -> (usize, ComedyOpening) {
-        let original_index = self.state.valid_indices[valid_pos];
-        (original_index, self.candidates.swap_remove(original_index))
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ComedyReviewIssue {
-    pub actor: String,
-    pub issue: String,
-    pub required_change: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "ComedyReview")]
-struct ComedyReviewWire {
-    requires_revision: bool,
-    issues: Vec<ComedyReviewIssue>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ComedyReviewChecked {
-    _private: (),
-}
-
-/// Pre-draft comedy review diagnosis; verdict and substantive issues are validated at the boundary.
-///
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::{ComedyReview, ComedyReviewChecked};
-/// let checked: ComedyReview<ComedyReviewChecked> =
-///     serde_json::from_str(r#"{"requires_revision":false,"issues":[]}"#).unwrap();
-/// ```
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::ComedyReview;
-/// fn read_unchecked(review: &ComedyReview) {
-///     let _ = review.requires_revision();
-/// }
-/// ```
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::ComedyReviewChecked;
-/// let _ = ComedyReviewChecked { _private: () };
-/// ```
-#[derive(Debug, Clone)]
-pub struct ComedyReview<State = Unchecked> {
-    requires_revision: bool,
-    issues: Vec<ComedyReviewIssue>,
-    _state: State,
-}
-
-impl<'de> Deserialize<'de> for ComedyReview<Unchecked> {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        let wire = ComedyReviewWire::deserialize(deserializer)?;
-        Ok(Self::new(wire.requires_revision, wire.issues))
-    }
-}
-
-impl ComedyReview {
-    pub fn new(requires_revision: bool, issues: Vec<ComedyReviewIssue>) -> Self {
-        Self {
-            requires_revision,
-            issues,
-            _state: Unchecked,
-        }
-    }
-
-    pub fn schema() -> Result<serde_json::Value> {
-        Ok(serde_json::to_value(schemars::schema_for!(
-            ComedyReviewWire
-        ))?)
-    }
-
-    pub fn check(self) -> Result<ComedyReview<ComedyReviewChecked>> {
-        if self.requires_revision == self.issues.is_empty() {
-            return Err(invalid("opening review verdict contradicts issues"));
-        }
-        if self.issues.iter().any(|i| {
-            i.actor.trim().is_empty()
-                || i.issue.trim().is_empty()
-                || i.required_change.trim().is_empty()
-        }) {
-            return Err(invalid("opening review needs substantive issues"));
-        }
-        Ok(ComedyReview {
-            requires_revision: self.requires_revision,
-            issues: self.issues,
-            _state: ComedyReviewChecked { _private: () },
-        })
-    }
-}
-
-impl ComedyReview<ComedyReviewChecked> {
-    pub fn requires_revision(&self) -> bool {
-        !self.issues.is_empty()
-    }
-
-    pub fn issues(&self) -> &[ComedyReviewIssue] {
-        &self.issues
-    }
-}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct HookAmendment {
@@ -1573,88 +1212,50 @@ pub struct SelectedPayoff {
     pub hook_id: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum StandaloneComedyKind {
-    Reactive,
-    Escalation { gag_id: String },
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ComedyPermission {
+    Reactive {
+        interaction_targets: Vec<String>,
+    },
+    Facet {
+        actors: Vec<String>,
+        single_beat: bool,
+    },
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "SelectedComedyBeatWire")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum EscalationKind {
+    Escalation,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct SelectedComedyBeat {
     pub id: String,
-    pub kind: StandaloneComedyKind,
+    kind: EscalationKind,
+    pub gag_id: String,
     pub opening: ComedyOpening,
 }
 
 impl SelectedComedyBeat {
+    pub(crate) fn escalation(id: String, gag_id: String, opening: ComedyOpening) -> Self {
+        Self {
+            id,
+            gag_id,
+            opening,
+            kind: EscalationKind::Escalation,
+        }
+    }
     pub fn is_closing(&self) -> bool {
         self.opening.mode == ComedyBeatMode::Closing
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum SelectedComedyBeatWire {
-    Reactive {
-        id: String,
-        opening: ComedyOpening,
-    },
-    Escalation {
-        id: String,
-        gag_id: String,
-        opening: ComedyOpening,
-    },
-}
-
-impl Serialize for SelectedComedyBeat {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        let wire = match &self.kind {
-            StandaloneComedyKind::Reactive => SelectedComedyBeatWire::Reactive {
-                id: self.id.clone(),
-                opening: self.opening.clone(),
-            },
-            StandaloneComedyKind::Escalation { gag_id } => SelectedComedyBeatWire::Escalation {
-                id: self.id.clone(),
-                gag_id: gag_id.clone(),
-                opening: self.opening.clone(),
-            },
-        };
-        wire.serialize(serializer)
-    }
-}
-
-impl TryFrom<SelectedComedyBeatWire> for SelectedComedyBeat {
-    type Error = String;
-    fn try_from(w: SelectedComedyBeatWire) -> std::result::Result<Self, String> {
-        let (id, kind, opening) = match w {
-            SelectedComedyBeatWire::Reactive { id, opening } => {
-                (id, StandaloneComedyKind::Reactive, opening)
-            }
-            SelectedComedyBeatWire::Escalation {
-                id,
-                gag_id,
-                opening,
-            } => {
-                if gag_id.trim().is_empty() {
-                    return Err("selected_comedy_beat escalation requires non-empty gag_id".into());
-                }
-                (id, StandaloneComedyKind::Escalation { gag_id }, opening)
-            }
-        };
-        if id.trim().is_empty() || !opening.selection_actors.is_empty() {
-            return Err("invalid selected_comedy_beat".into());
-        }
-        Ok(Self { id, kind, opening })
     }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RunningGagOrigin {
+    Narrative,
     FacetComedy,
     ReactiveComedy,
 }
@@ -1764,7 +1365,8 @@ pub struct CreativeState {
     pub selected_payoff: Option<SelectedPayoff>,
     pub opening_trace: Option<serde_json::Value>,
     pub selected_comedy_beat: Option<SelectedComedyBeat>,
-    pub pending_reactive_review: bool,
+    pub comedy_permission: Option<ComedyPermission>,
+    pub gag_discovery_blocked: bool,
     pub running_gag: Option<RunningGag>,
     pub ended_running_gags: Vec<RunningGag>,
     pub environment_pressure: f64,
@@ -1787,7 +1389,8 @@ struct CreativeStateWire {
     selected_payoff: Option<String>,
     opening_trace: Option<serde_json::Value>,
     selected_comedy_beat: Option<SelectedComedyBeat>,
-    pending_reactive_review: bool,
+    comedy_permission: Option<ComedyPermission>,
+    gag_discovery_blocked: bool,
     running_gag: Option<RunningGag>,
     ended_running_gags: Vec<RunningGag>,
     environment_pressure: f64,
@@ -1824,10 +1427,30 @@ impl TryFrom<CreativeStateWire> for CreativeState {
     fn try_from(w: CreativeStateWire) -> std::result::Result<Self, String> {
         let selected_payoff = w.selected_payoff.map(|hook_id| SelectedPayoff { hook_id });
         check_selected_payoff(selected_payoff.as_ref(), &w.hooks)?;
+        if let Some(permission) = &w.comedy_permission {
+            let actors = match permission {
+                ComedyPermission::Reactive {
+                    interaction_targets,
+                } => interaction_targets,
+                ComedyPermission::Facet { actors, .. } if actors.is_empty() => {
+                    return Err("facet comedy needs actors".into());
+                }
+                ComedyPermission::Facet { actors, .. } => actors,
+            };
+            if actors.iter().any(|a| a.trim().is_empty())
+                || !crate::components::has_unique_elements(actors)
+                || w.selected_comedy_beat.is_some()
+                || w.selected_environment.is_some()
+                || w.selected_wish.is_some()
+                || selected_payoff.is_some()
+            {
+                return Err("invalid comedy permission or conflicting plot".into());
+            }
+        }
         if let Some(beat) = &w.selected_comedy_beat
             && (beat.id.trim().is_empty()
                 || !beat.opening.selection_actors.is_empty()
-                || matches!(&beat.kind, StandaloneComedyKind::Escalation { gag_id } if gag_id.trim().is_empty()))
+                || beat.gag_id.trim().is_empty())
         {
             return Err("invalid selected_comedy_beat".into());
         }
@@ -1958,7 +1581,8 @@ impl TryFrom<CreativeStateWire> for CreativeState {
             selected_payoff,
             opening_trace: w.opening_trace,
             selected_comedy_beat: w.selected_comedy_beat,
-            pending_reactive_review: w.pending_reactive_review,
+            comedy_permission: w.comedy_permission,
+            gag_discovery_blocked: w.gag_discovery_blocked,
             running_gag: w.running_gag,
             ended_running_gags: w.ended_running_gags,
             environment_pressure: w.environment_pressure,
@@ -2232,19 +1856,55 @@ impl CreativeState {
         }
         Ok(())
     }
+    // This gate is shared by the dynamic request and acceptance of its answer.
+    pub(crate) fn can_discover_gag(&self) -> bool {
+        !self.gag_discovery_blocked
+            && self.running_gag.is_none()
+            && self.selected_comedy_beat.is_none()
+            && !matches!(
+                self.comedy_permission,
+                Some(ComedyPermission::Facet {
+                    single_beat: true,
+                    ..
+                })
+            )
+    }
     fn update_comedy_state(
         &mut self,
         review: &FactReview,
         committed: &[(usize, &str)],
         hard_max_beats: usize,
     ) -> Result<()> {
-        match (self.pending_reactive_review, review.reactive_performed) {
-            (true, Some(_)) | (false, None) => {}
-            _ => {
+        if let Some(new) = &review.new_gag {
+            if !self.can_discover_gag() || review.running_gag.is_some() {
+                return Err(invalid("cannot open another running_gag at this boundary"));
+            }
+            if new.premise.trim().is_empty()
+                || new.beat_summary.trim().is_empty()
+                || new.actors.is_empty()
+                || new.actors.iter().any(|a| a.trim().is_empty())
+                || !crate::components::has_unique_elements(&new.actors)
+                || committed.last().map(|(n, _)| *n) != Some(new.evidence.turn)
+                || new.evidence.turn == 0
+            {
                 return Err(invalid(
-                    "reactive_performed must be present iff a reactive comedy beat is pending review",
+                    "new_gag requires a concrete premise, first beat, unique actors and latest evidence",
                 ));
             }
+            self.running_gag = Some(RunningGag {
+                id: format!("gag-narrative-turn-{}", new.evidence.turn),
+                origin: RunningGagOrigin::Narrative,
+                premise: new.premise.trim().to_owned(),
+                actors: new.actors.clone(),
+                current_beat: 1,
+                prior_beats: vec![new.beat_summary.trim().to_owned()],
+                pending_beat_review: false,
+                pending_resolution: false,
+                status: RunningGagStatus::Active,
+                end_reason: None,
+                source_turn: new.evidence.turn,
+            });
+            return Ok(());
         }
         let pending_gag = self
             .running_gag
@@ -2399,7 +2059,8 @@ impl CreativeState {
     fn clear_turn_selection(&mut self) {
         self.selected_payoff = None;
         self.selected_comedy_beat = None;
-        self.pending_reactive_review = false;
+        self.comedy_permission = None;
+        self.gag_discovery_blocked = false;
         self.selected_environment = None;
         self.selected_wish = None;
     }
@@ -2462,26 +2123,13 @@ impl CreativeState {
     }
 }
 
-impl Serialize for ComedyReview<ComedyReviewChecked> {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("ComedyReviewWire", 2)?;
-        state.serialize_field("requires_revision", &self.requires_revision())?;
-        state.serialize_field("issues", &self.issues)?;
-        state.end()
-    }
-}
-
 impl Serialize for CreativeState {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("CreativeStateWire", 19)?;
+        let mut state = serializer.serialize_struct("CreativeStateWire", 20)?;
         state.serialize_field("proposal_rejections", &self.proposal_rejections)?;
         state.serialize_field("hooks", &self.hooks)?;
         state.serialize_field("last_setup_turn", &self.last_setup_turn)?;
@@ -2491,7 +2139,8 @@ impl Serialize for CreativeState {
         )?;
         state.serialize_field("opening_trace", &self.opening_trace)?;
         state.serialize_field("selected_comedy_beat", &self.selected_comedy_beat)?;
-        state.serialize_field("pending_reactive_review", &self.pending_reactive_review)?;
+        state.serialize_field("comedy_permission", &self.comedy_permission)?;
+        state.serialize_field("gag_discovery_blocked", &self.gag_discovery_blocked)?;
         state.serialize_field("running_gag", &self.running_gag)?;
         state.serialize_field("ended_running_gags", &self.ended_running_gags)?;
         state.serialize_field("environment_pressure", &self.environment_pressure)?;

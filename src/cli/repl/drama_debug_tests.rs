@@ -17,7 +17,7 @@ fn fixture() -> DramaState {
                 "characterization":{"id":"c1", "characterization":"主动展示刚完成的工作"}
             }],
             "evidence":[{"actor":"巧克力", "facet_id":"attention", "realized":true, "turn":24}]
-        }, "opening":null
+        }
     }))
     .unwrap();
     let mut s = DramaState::default();

@@ -34,14 +34,6 @@ impl CreativePreparationId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct OpeningRevisionId(u64);
-impl OpeningRevisionId {
-    pub(super) fn new() -> Self {
-        Self(next_id())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ProposalCatalogId(u64);
 impl ProposalCatalogId {
     pub(super) fn new() -> Self {

@@ -877,28 +877,15 @@ fn time_jump_discards_old_opportunity_but_settles_prose_then_resumes() {
 fn fixture_creative_config() -> crate::components::planning::drama::events::CreativePlanningConfig {
     use crate::components::context::HistoryPolicy;
     use crate::components::planning::drama::events::{
-        ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
-        EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig,
+        ComedyEscalationConfig, CreativePlanningConfig, EnvironmentConfig, FacetComedyConfig,
+        PayoffConfig, ReactiveComedyConfig,
     };
     let history = HistoryPolicy::compact(65000, 8).unwrap();
-    let step = ComedyStepConfig {
-        history,
-        timeout_seconds: 180,
-        instructions: "fixture step instructions".into(),
-    };
-    let task = CreativeTaskConfig {
-        candidate_count: 5,
-        history,
-        timeout_seconds: 180,
-        instructions: "fixture creative instructions".into(),
-    };
     CreativePlanningConfig {
-        comedy_review_enabled: false,
         facet_comedy: FacetComedyConfig {
             enabled: false,
             probability: 0.25,
         },
-        comedy: task,
         setups: crate::components::planning::drama::events::SetupsConfig {
             candidate_count: 5,
             max_active_hooks: 30,
@@ -907,15 +894,9 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
         payoff: PayoffConfig {
             backoff_schedule_turns: vec![3, 6, 12],
         },
-        comedy_review: step.clone(),
-        comedy_revision: step,
         reactive_comedy: ReactiveComedyConfig {
             enabled: false,
             probability: 1.0,
-            candidate_count: 3,
-            history,
-            timeout_seconds: 180,
-            instructions: "reactive fixture".into(),
         },
         comedy_escalation: ComedyEscalationConfig {
             enabled: false,
@@ -1109,7 +1090,7 @@ fn only_background_receives_a_sampled_established_motive() {
             .into_iter()
             .find(|r| r.task == PlanningTask::Events)
             .unwrap();
-        let mut raw = json!({"reviews":[],"facts":{"candidates":[],"amendments":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}});
+        let mut raw = json!({"reviews":[],"facts":{"candidates":[],"amendments":[],"hooks":[],"running_gag":null,"new_gag":null,"environment_performed":null,"wish_performed":null}});
         for t in [1, 2, 4] {
             raw["facts"]["candidates"] =
                 json!([{"detail":"wrong","evidence":{"turn":t},"earliest_time":null}]);
@@ -1151,4 +1132,89 @@ fn only_background_receives_a_sampled_established_motive() {
                 .all(|h| h.status == HookStatus::Established && h.payoff_miss_count == 0)
         );
     }
+}
+
+#[test]
+fn gag_discovery_uses_latest_prose_and_the_corrected_scene_before_gates() {
+    use crate::components::planning::{
+        Settlement,
+        background::OffscreenActorState,
+        drama::events::{RunningGagOrigin, RunningGagStatus},
+    };
+    use serde_json::json;
+    let (planning, drama) = ordinary_config().into_unchecked();
+    let mut drama = drama.unwrap().into_unchecked();
+    drama.event_designer_mut().comedy_escalation.enabled = true;
+    drama.event_designer_mut().facet_comedy.enabled = true;
+    let drama = drama.check(&planning.characters).unwrap();
+    let cfg = CheckedPlanningConfig::new(planning, Some(drama)).unwrap();
+    let mut session = planner(&cfg, "new-comedy");
+    session.state.through_time = Some(session.context.current_time.clone());
+    session.state.observed_through_turn_id = Some("turn-2".into());
+    session.state.background.foreground.retain(|a| a != "香草");
+    session.state.background.actors.insert(
+        "香草".into(),
+        OffscreenActorState::new("厨房", "洗杯子", "2026-10-20T11:55:00Z"),
+    );
+    let req = session
+        .recognition_tasks()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.task == PlanningTask::Events)
+        .unwrap();
+    let input: serde_json::Value = serde_json::from_str(&req.request.input.text()).unwrap();
+    assert_eq!(input["drama"]["state"]["creative"]["gag_discovery_turn"], 3);
+    assert!(!req.request.input.text().contains("未提交"));
+    let foreground = session.foreground_task().unwrap().unwrap();
+    let delta = json!({"entered":[{"actor":"香草","turn":3,"basis":"推门进来"}],
+        "exited":[{"actor":"红豆","turn":3,"basis":"走出房门","location":"走廊","action":"离开"}]});
+    Settlement::new(
+        &session,
+        foreground.task,
+        foreground.request.check_output(delta).unwrap(),
+    )
+    .check(&session)
+    .unwrap()
+    .apply(&mut session)
+    .unwrap();
+    let raw = json!({"reviews":[],"facts":{"candidates":[],"amendments":[],"hooks":[],"running_gag":null,
+        "new_gag":{"actors":["香草"],"premise":"蛋糕能做多大","beat_summary":"香草要一只与图鉴等大的蛋糕","evidence":{"turn":3}},
+        "environment_performed":null,"wish_performed":null}});
+    let check = |raw| {
+        Settlement::new(&session, req.task, req.request.check_output(raw).unwrap()).check(&session)
+    };
+    for (key, value) in [
+        ("actors", json!([])),
+        ("actors", json!(["香草", "香草"])),
+        ("actors", json!(["嘉祥"])),
+        ("actors", json!(["红豆"])),
+        ("actors", json!(["陌生人"])),
+        ("premise", json!(" ")),
+        ("beat_summary", json!(" ")),
+        ("evidence", json!({"turn":2})),
+        ("evidence", json!({"turn":4})),
+    ] {
+        let mut invalid = raw.clone();
+        invalid["facts"]["new_gag"][key] = value;
+        assert!(check(invalid).is_err(), "{key}");
+    }
+    let ok = check(raw).unwrap();
+    assert!(session.turn_tone_task().unwrap().is_some());
+    ok.apply(&mut session).unwrap();
+    assert!(session.turn_tone_task().unwrap().is_none());
+    let gag = session
+        .state
+        .drama
+        .as_ref()
+        .unwrap()
+        .creative
+        .running_gag
+        .as_ref()
+        .unwrap();
+    assert_eq!(gag.status, RunningGagStatus::Active);
+    assert_eq!(gag.origin, RunningGagOrigin::Narrative);
+    assert_eq!(gag.current_beat, 1);
+    assert_eq!(gag.source_turn, 3);
+    assert_eq!(gag.actors, ["香草"]);
+    assert_eq!(gag.prior_beats, ["香草要一只与图鉴等大的蛋糕"]);
 }

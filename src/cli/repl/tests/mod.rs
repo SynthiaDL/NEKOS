@@ -1443,13 +1443,10 @@ fn debug_state_and_config_and_planning_render_details() {
             probability: 0.25,
             eligible_facets: 23,
             total_facets: 41,
-            candidate_count: 3,
-            comedy_review_enabled: false,
         }),
         reactive_comedy: Some(nekos::orchestrator::DebugReactiveComedyConfig {
             enabled: true,
             probability: 1.0,
-            candidate_count: 3,
         }),
         comedy_escalation: Some(nekos::orchestrator::DebugComedyEscalationConfig {
             enabled: true,
@@ -1559,9 +1556,7 @@ fn debug_state_and_config_and_planning_render_details() {
         "{config_str}"
     );
     assert!(
-        config_str.contains(
-            "侧面喜剧: 启用=true, 概率=0.25, 具备喜剧资格侧面=23/41, 候选数=3, 前置审校=false"
-        ),
+        config_str.contains("侧面喜剧: 启用=true, 概率=0.25, 具备喜剧资格侧面=23/41"),
         "{config_str}"
     );
     assert!(
@@ -1606,7 +1601,7 @@ fn debug_state_and_config_and_planning_render_details() {
 }
 
 #[test]
-fn debug_drama_renders_comedy_opening_summary() {
+fn debug_drama_renders_comedy_permission_summary() {
     let mut drama = nekos::components::planning::drama::DramaState::default();
     drama
         .directions
@@ -1620,17 +1615,13 @@ fn debug_drama_renders_comedy_opening_summary() {
                 evidence: vec![],
                 reason: String::new(),
             },
-            opening: Some(nekos::components::planning::drama::events::ComedyOpening {
-                mode: nekos::components::planning::drama::events::ComedyBeatMode::Closing,
-                buildup: "把点心盒当成机密档案".into(),
-                punch: "巧克力郑重宣告这是绝密文件".into(),
-                aftershock: Some("香草冷面拆穿里面只是草莓蛋糕".into()),
-                actors: vec!["巧克力".into(), "香草".into()],
-                selection_actors: vec!["巧克力".into()],
-                unresolved: None,
-                gag_premise: None,
-            }),
         });
+    drama.creative.comedy_permission = Some(
+        nekos::components::planning::drama::events::ComedyPermission::Facet {
+            actors: vec!["巧克力".into()],
+            single_beat: true,
+        },
+    );
     drama.last_trace = Some(serde_json::json!({
         "turn": 1,
         "facet_comedy": {
@@ -1641,27 +1632,11 @@ fn debug_drama_renders_comedy_opening_summary() {
         }
     }));
     let drama_summary = super::drama_debug::format(Some(&drama), 1, None).unwrap();
-    assert!(drama_summary.contains("喜剧包袱核："), "{drama_summary}");
     assert!(
-        drama_summary.contains("模式：收束包袱 (closing)"),
+        drama_summary.contains("正文喜剧许可：人物侧面 · 巧克力 · 当拍收束"),
         "{drama_summary}"
     );
-    assert!(
-        drama_summary.contains("蓄势铺垫：把点心盒当成机密档案"),
-        "{drama_summary}"
-    );
-    assert!(
-        drama_summary.contains("核心爆点：巧克力郑重宣告这是绝密文件"),
-        "{drama_summary}"
-    );
-    assert!(
-        drama_summary.contains("爆点反响：香草冷面拆穿里面只是草莓蛋糕"),
-        "{drama_summary}"
-    );
-    assert!(
-        !drama_summary.contains("待回应事项："),
-        "{drama_summary}"
-    );
+    assert!(!drama_summary.contains("核心爆点："));
     let drama_draw =
         super::drama_debug::format(Some(&drama), 1, Some(&super::command::DramaAction::Draw))
             .unwrap();

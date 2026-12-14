@@ -87,7 +87,6 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
                     evidence: vec![],
                     reason: "archival".into(),
                 },
-                opening: None,
             },
             exit: ExitKind::Completed,
             turn,
@@ -135,7 +134,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
     drama.creative.wish_pressure = 3.5;
     drama.creative.wish_cooldown_remaining = 2;
 
-    // Active live direction (with characterization + pending opening) & paused direction (with non-pending opening), plus weak activity coupling.
+    // Active and paused directions, plus weak activity coupling.
     drama.activity_coupling = Some(ActivityCoupling {
         current_step: "SECRET_WEAK_COUPLING_STEP".into(),
         strong_coupling: false,
@@ -162,16 +161,6 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
             evidence: vec![],
             reason: "drawn".into(),
         },
-        opening: Some(ComedyOpening {
-            mode: ComedyBeatMode::Volley,
-            buildup: "DIR_OPENING_BUILDUP".into(),
-            punch: "DIR_OPENING_PUNCH".into(),
-            aftershock: Some("DIR_OPENING_AFTERSHOCK".into()),
-            actors: vec!["红豆".into()],
-            selection_actors: vec!["红豆".into()],
-            unresolved: Some("DIR_OPENING_UNRESOLVED".into()),
-            gag_premise: Some("SECRET_DIR_GAG_PREMISE".into()),
-        }),
     });
     drama.directions.push(Direction {
         core: DirectionCore {
@@ -192,16 +181,6 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
             evidence: vec![],
             reason: "paused".into(),
         },
-        opening: Some(ComedyOpening {
-            mode: ComedyBeatMode::Closing,
-            buildup: "PAUSED_DIR_OPENING_SECRET".into(),
-            punch: "PAUSED_DIR_PUNCH_SECRET".into(),
-            aftershock: None,
-            actors: vec!["椰子".into()],
-            selection_actors: vec!["椰子".into()],
-            unresolved: None,
-            gag_premise: None,
-        }),
     });
 
     // Open hook (unselected), selected payoff hook, scheduled dormant hook, and closed (recovered) hook.
@@ -302,12 +281,8 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
     ];
 
     // Proposals (comedy beat, environment, wish).
-    drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
-        id: "beat-1".into(),
-        kind: StandaloneComedyKind::Escalation {
-            gag_id: "SECRET_GAG_ID".into(),
-        },
-        opening: ComedyOpening {
+    drama.creative.selected_comedy_beat = Some({
+        let opening = ComedyOpening {
             mode: ComedyBeatMode::Closing,
             buildup: "COMEDY_BEAT_BUILDUP".into(),
             punch: "COMEDY_BEAT_PUNCH".into(),
@@ -316,7 +291,11 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
             selection_actors: vec![],
             unresolved: None,
             gag_premise: Some("SECRET_GAG_PREMISE".into()),
-        },
+        };
+        serde_json::from_value::<SelectedComedyBeat>(serde_json::json!({
+            "id": "beat-1", "kind": "escalation", "gag_id": "SECRET_GAG_ID", "opening": opening
+        }))
+        .unwrap()
     });
     drama.creative.selected_environment = Some(SelectedEnvironmentProposal {
         id: "env-1".into(),
@@ -681,7 +660,6 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
             "SCHEDULED_DORMANT_HOOK_DETAIL",
             "SECRET_ACTIVITY_MATTER",
             "SECRET_SCENE_OCCASION",
-            "PAUSED_DIR_OPENING_SECRET",
             "PAUSED_DIR_PUNCH_SECRET",
             "UNSELECTED_DORMANT_WISH_TEXT",
             "EXPIRED_WISH_TEXT",
@@ -869,24 +847,34 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         // Activities, scenes, dormant wishes, scheduled hooks, and ended running gags: excluded from all downstream model projections.
         ("SECRET_ACTIVITY_MATTER", [false, false, false, false, false]),
         ("SECRET_SCENE_OCCASION", [false, false, false, false, false]),
-        ("UNSELECTED_DORMANT_WISH_TEXT", [false, false, false, false, false]),
-        ("SCHEDULED_DORMANT_HOOK_DETAIL", [false, false, false, false, false]),
-        ("ENDED_RUNNING_GAG_PREMISE", [false, false, false, false, false]),
+        (
+            "UNSELECTED_DORMANT_WISH_TEXT",
+            [false, false, false, false, false],
+        ),
+        (
+            "SCHEDULED_DORMANT_HOOK_DETAIL",
+            [false, false, false, false, false],
+        ),
+        (
+            "ENDED_RUNNING_GAG_PREMISE",
+            [false, false, false, false, false],
+        ),
         // Active running gag context: Repetition only.
-        ("ACTIVE_RUNNING_GAG_PREMISE", [false, false, false, true, false]),
-        ("ACTIVE_GAG_PRIOR_BEAT_1", [false, false, false, true, false]),
-        // Pending direction opening: Writer, Review (via proposal_catalog), Repetition; paused direction opening excluded everywhere.
-        ("DIR_OPENING_BUILDUP", [true, true, false, true, false]),
-        ("DIR_OPENING_PUNCH", [true, true, false, true, false]),
-        ("DIR_OPENING_AFTERSHOCK", [true, true, false, true, false]),
-        ("PAUSED_DIR_OPENING_SECRET", [false, false, false, false, false]),
+        (
+            "ACTIVE_RUNNING_GAG_PREMISE",
+            [false, false, false, true, false],
+        ),
+        (
+            "ACTIVE_GAG_PRIOR_BEAT_1",
+            [false, false, false, true, false],
+        ),
+        ("direction_openings", [false, false, false, false, false]),
         // Unselected open hook excluded everywhere; proposal catalog is Review only.
         ("OPEN_HOOK_DETAIL", [false, false, false, false, false]),
         ("proposal_catalog", [false, true, false, false, false]),
         // Selected fact is visible, archived opening never becomes a new proposal.
         ("SELECTED_PAYOFF_DETAIL", [true, true, false, true, false]),
         ("PAYOFF_OPENING_CUE", [false, false, false, false, false]),
-        ("DIR_OPENING_UNRESOLVED", [true, true, false, true, false]),
         // Direction characterization text is visible; weak coupling stays Review-only; char ID excluded everywhere.
         ("CHAR_INTENT_TEXT", [true, true, false, true, false]),
         ("SECRET_WEAK_COUPLING_STEP", [false, true, false, false, false]),
@@ -1340,12 +1328,12 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
             basis: "REVISION_BASIS_PAYOFF".into(),
         },
         ProposalRejection {
-            proposal_ref: "opening:SECRET_LIVE_DIR_ID:turn-3".into(),
+            proposal_ref: "comedy_escalation:SECRET_GAG_ID:turn-3".into(),
             scope: RejectionScope::FuturePlan {
-                impact: "REVISION_FUTURE_IMPACT_OPENING".into(),
+                impact: "REVISION_FUTURE_IMPACT_ESCALATION".into(),
             },
-            faulty_premise: "REVISION_FAULTY_PREMISE_OPENING".into(),
-            basis: "REVISION_BASIS_OPENING".into(),
+            faulty_premise: "REVISION_FAULTY_PREMISE_ESCALATION".into(),
+            basis: "REVISION_BASIS_ESCALATION".into(),
         },
     ])
     .check(&proposal_catalog, true)
@@ -1406,23 +1394,21 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
         for required in [
             "REVISION_FAULTY_PREMISE_PAYOFF",
             "REVISION_BASIS_PAYOFF",
-            "REVISION_FAULTY_PREMISE_OPENING",
-            "REVISION_BASIS_OPENING",
-            "REVISION_FUTURE_IMPACT_OPENING",
+            "REVISION_FAULTY_PREMISE_ESCALATION",
+            "REVISION_BASIS_ESCALATION",
+            "REVISION_FUTURE_IMPACT_ESCALATION",
         ] {
             assert!(payload.contains(required), "{label} missing `{required}`");
         }
         for forbidden in [
             "proposal_ref",
             "payoff:hk-payoff:turn-3",
-            "opening:SECRET_LIVE_DIR_ID:turn-3",
+            "comedy_escalation:SECRET_GAG_ID:turn-3",
             "SECRET_AUDIT_SOURCE_TAG",
             "\"sources\"",
             "\"original\"",
             "终验检查",
             "PAYOFF_OPENING_CUE",
-            "DIR_OPENING_BUILDUP",
-            "DIR_OPENING_PUNCH",
             "## 本轮计时契约",
         ] {
             assert!(
@@ -1437,7 +1423,10 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     let post_feedback = review_feedback_view(&proposals, all_rejections, Some(&state), turn);
     let post_feedback_json = serde_json::to_value(&post_feedback).unwrap();
     let catalog_items = post_feedback_json["proposal_catalog"].as_array().unwrap();
-    for rejected_ref in ["payoff:hk-payoff:turn-3", "opening:SECRET_LIVE_DIR_ID:turn-3"] {
+    for rejected_ref in [
+        "payoff:hk-payoff:turn-3",
+        "comedy_escalation:SECRET_GAG_ID:turn-3",
+    ] {
         let item = catalog_items
             .iter()
             .find(|p| p["reference"] == rejected_ref)
@@ -1485,14 +1474,12 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     assert!(verification_text.contains("终验检查"));
     assert!(verification_text.contains("\"proposal_ref\""));
     assert!(verification_text.contains("payoff:hk-payoff:turn-3"));
-    assert!(verification_text.contains("opening:SECRET_LIVE_DIR_ID:turn-3"));
+    assert!(verification_text.contains("comedy_escalation:SECRET_GAG_ID:turn-3"));
     assert!(verification_text.contains("REVISION_FAULTY_PREMISE_PAYOFF"));
-    assert!(verification_text.contains("REVISION_FUTURE_IMPACT_OPENING"));
+    assert!(verification_text.contains("REVISION_FUTURE_IMPACT_ESCALATION"));
     assert!(verification_text.contains("\"rejected\":true"));
     for forbidden in [
         "PAYOFF_OPENING_CUE",
-        "DIR_OPENING_BUILDUP",
-        "DIR_OPENING_PUNCH",
         "SECRET_AUDIT_SOURCE_TAG",
         "\"sources\"",
         "\"original\"",
@@ -1534,13 +1521,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     assert!(revision_continuity_text.contains("## 本轮计时契约"));
     assert!(revision_continuity_text.contains("\"rejected\":true"));
     assert!(revision_continuity_text.contains("payoff:hk-payoff:turn-3"));
-    for forbidden in [
-        "PAYOFF_OPENING_CUE",
-        "DIR_OPENING_BUILDUP",
-        "DIR_OPENING_PUNCH",
-        "终验检查",
-        "SECRET_AUDIT_SOURCE_TAG",
-    ] {
+    for forbidden in ["PAYOFF_OPENING_CUE", "终验检查", "SECRET_AUDIT_SOURCE_TAG"] {
         assert!(
             !revision_continuity_text.contains(forbidden),
             "RevisionContinuity unexpectedly leaked `{forbidden}`"
@@ -1755,7 +1736,6 @@ async fn component_request_projections_guard_recognizers_turn_tone_options_expre
     for forbidden in [
         "OFFSCREEN_PRIVATE_ACTION",
         "VISIBLE_DEPARTURE_OBS",
-        "DIR_OPENING_BUILDUP",
         "SELECTED_PAYOFF_DETAIL",
         "COMEDY_BEAT_BUILDUP",
         "ENV_PROPOSAL_COND",
@@ -1828,7 +1808,6 @@ async fn component_request_projections_guard_recognizers_turn_tone_options_expre
         "proposal_rejections",
         "ACTIVE_REJECTION_PREMISE",
         "PAYOFF_OPENING_CUE",
-        "DIR_OPENING_BUILDUP",
         "COMEDY_BEAT_BUILDUP",
         "ENV_PROPOSAL_COND",
         "WISH_PROPOSAL_TEXT",
@@ -1899,7 +1878,6 @@ async fn component_request_projections_guard_recognizers_turn_tone_options_expre
         "CANDIDATE_NARRATIVE",
         "ACTIVE_RUNNING_GAG_PREMISE",
         "ACTIVE_GAG_PRIOR_BEAT_1",
-        "DIR_OPENING_BUILDUP",
         "SELECTED_PAYOFF_DETAIL",
         "COMEDY_BEAT_BUILDUP",
         "ENV_PROPOSAL_COND",
@@ -1920,7 +1898,6 @@ async fn component_request_projections_guard_recognizers_turn_tone_options_expre
         "proposal_catalog",
         "SECRET_GAG_PREMISE",
         "SECRET_DIR_GAG_PREMISE",
-        "PAUSED_DIR_OPENING_SECRET",
         "ENDED_RUNNING_GAG_PREMISE",
         "ENDED_GAG_REASON",
         "\"origin\"",
@@ -1975,5 +1952,39 @@ fn dropping_payoff_keeps_the_concurrent_character_direction_in_writer_and_review
     for text in project(&state) {
         assert!(text.contains("CHAR_INTENT_TEXT"));
         assert!(!text.contains("SELECTED_PAYOFF_DETAIL"));
+    }
+}
+
+#[test]
+fn first_comedy_permission_only_reaches_writer_not_review_or_repetition() {
+    let (mut state, inputs, _, _) = rich_fixture();
+    let cfg = planning_config::checked();
+    let mut drama = DramaState::default();
+    drama.creative.comedy_permission = Some(ComedyPermission::Reactive {
+        interaction_targets: vec!["红豆".into()],
+    });
+    state.drama = Some(drama);
+    let writer = serde_json::to_value(
+        inputs
+            .writing_view(Some(&state), 3, &cfg.writer_contracts())
+            .unwrap(),
+    )
+    .unwrap();
+    let permission = &writer["drama_directions"]["comedy_permission"];
+    assert_eq!(
+        permission,
+        &serde_json::json!({"kind":"reactive","interaction_targets":["红豆"]})
+    );
+    assert!(!writer.to_string().contains("gag_discovery_blocked"));
+    assert!(!writer.to_string().contains("punch"));
+    let proposals = catalog(state.drama.as_ref().unwrap(), 3);
+    assert!(proposals.is_empty());
+    let review = serde_json::to_value(state.review_view(3, &inputs.background().visible)).unwrap();
+    let repetition =
+        serde_json::to_value(PlanReview::repetition_view_for(Some(&state), &proposals, 3).unwrap())
+            .unwrap();
+    for view in [review, repetition] {
+        assert!(!view.to_string().contains("comedy_permission"));
+        assert!(!view.to_string().contains("interaction_targets"));
     }
 }

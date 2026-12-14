@@ -1,29 +1,56 @@
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
-#[test]
-fn retired_payoff_is_not_a_comedy_task() {
-    let wire = json!({"player_character":"嘉祥","foreground":["香草"],"task":{"id":"tea-hook","detail":"桌上的红茶糖"}});
-    assert!(serde_json::from_value::<DesignerInput>(wire).is_err());
+fn fixture() -> Value {
+    serde_json::from_str(include_str!("../../tests/fixtures/drama-comedy-input.json")).unwrap()
 }
 
 #[test]
-fn checked_input_preserves_reference_fields_and_removes_envelope_metadata() {
-    let mut wire: Value =
-        serde_json::from_str(include_str!("../../tests/fixtures/drama-comedy-input.json"))
-            .unwrap();
-    wire["phase"] = json!("opaque metadata");
-    wire["candidate_count"] = json!(99);
-    wire["extra_reference"] = json!({"facts": ["one"]});
-    let input: DesignerInput = serde_json::from_value(wire.clone()).unwrap();
-    let checked = input.check().unwrap();
-    let encoded = serde_json::to_value(&checked).unwrap();
-    assert_eq!(
-        encoded["player_character"],
-        json!(checked.player_character())
-    );
-    wire.as_object_mut().unwrap().remove("phase");
-    wire.as_object_mut().unwrap().remove("candidate_count");
-    assert_eq!(encoded, wire);
-    assert!(!checked.opening_constraints().foreground.is_empty());
+fn escalation_fixture_cannot_inject_a_decision_or_a_retired_task() {
+    for task in [
+        json!({"id":"tea-hook","detail":"桌上的红茶糖"}),
+        json!({"selections":[],"direction_id":"fixture"}),
+        {
+            let mut task = fixture()["task"].clone();
+            task["allowed_decisions"] = json!(["escalate"]);
+            task
+        },
+    ] {
+        let mut wire = fixture();
+        wire["task"] = task;
+        assert!(serde_json::from_value::<EscalationInput>(wire).is_err());
+    }
+}
+
+#[test]
+fn escalation_requires_committed_history_and_an_available_core_npc() {
+    let config = nekos::components::planning::config::file::load_drama_config(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/fixtures/config/planning.toml"),
+    )
+    .unwrap()
+    .unwrap();
+    let settings = &config.event_designer().comedy_escalation;
+    for (field, bad, expected) in [
+        ("/task/actors", json!(["桂"]), "core NPC"),
+        ("/task/actors", json!(["嘉祥"]), "core NPC"),
+        ("/task/actors", json!(["巧克力", "巧克力"]), "core NPC"),
+        ("/task/prior_beats", json!([]), "active gag"),
+        (
+            "/task/prior_beats",
+            json!(vec!["played"; settings.hard_max_beats]),
+            "active gag",
+        ),
+        ("/task/premise", json!(" "), "active gag"),
+        ("/committed_turns", json!([]), "committed turns"),
+        ("/current_time", json!("invalid"), "current_time"),
+    ] {
+        let mut input = fixture();
+        *input.pointer_mut(field).unwrap() = bad;
+        let err = serde_json::from_value::<EscalationInput>(input)
+            .unwrap()
+            .check(settings)
+            .unwrap_err();
+        assert!(err.to_string().contains(expected), "{field}: {err}");
+    }
 }

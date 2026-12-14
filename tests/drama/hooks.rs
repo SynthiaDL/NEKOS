@@ -127,7 +127,7 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
             evidence: vec![citation(1)],
         }],
         running_gag: None,
-        reactive_performed: None,
+        new_gag: None,
         environment_performed: None,
         wish_performed: None,
     };

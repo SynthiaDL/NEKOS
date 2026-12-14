@@ -221,6 +221,8 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         let mut results = Vec::new();
         if let Some(foreground) = planner.foreground_task()? {
             (self.progress)(super::TurnProgress::WorldSettlement);
+            // Both requests run in parallel. Settle entrances/exits first so Events
+            // validates new gag actors against the end of the committed scene.
             let mut early = vec![foreground];
             if let Some(index) = tasks.iter().position(|t| t.task == PlanningTask::Events) {
                 early.push(tasks.remove(index));

@@ -1,6 +1,6 @@
-//! Schedule creative generation and review; domain components own eligibility and selection.
+//! Schedule creative generation; domain components own eligibility and selection.
 use super::{AttemptTrace, PlanningPipeline, Result, WorldPlanningSession};
-use crate::components::planning::creative::{CreativePlanning, decode_comedy_review};
+use crate::components::planning::creative::CreativePlanning;
 use nekos_inference::Error as InferenceError;
 impl<P: nekos_inference::types::StructuredClient> PlanningPipeline<'_, P> {
     async fn execute_creative<T>(
@@ -60,49 +60,8 @@ impl<P: nekos_inference::types::StructuredClient> PlanningPipeline<'_, P> {
             Some(task) => trace.capture(&task.request.name, openings).await,
             None => openings,
         };
-        let mut selection = openings?;
-        if let Some(selected) = selection
-            .as_mut()
-            .and_then(|selection| selection.selected_mut())
-        {
-            self.review_comedy(&creative, selected, trace).await?;
-        }
-        let update = creative.finish(selection)?;
+        let update = creative.finish(openings?)?;
         planner.apply_creative_state(update)?;
-        Ok(())
-    }
-    async fn review_comedy(
-        &self,
-        creative: &CreativePlanning<'_>,
-        selected: &mut crate::components::planning::creative::SelectedOpening,
-        trace: &mut AttemptTrace<'_>,
-    ) -> Result<()> {
-        let Some(task) = selected.review_task(creative)? else {
-            return Ok(());
-        };
-        let mut events = Vec::new();
-        let result = self
-            .execute_creative(
-                &task,
-                creative.timeout_seconds(task.task),
-                &mut events,
-                decode_comedy_review,
-            )
-            .await;
-        super::record_events(self.client(&task), events, trace).await?;
-        if let Some(task) = selected.revision_task(creative, &result?)? {
-            let mut events = Vec::new();
-            let result = self
-                .execute_creative(
-                    &task,
-                    creative.timeout_seconds(task.task),
-                    &mut events,
-                    |value| selected.prepare_revision(value, creative.player()),
-                )
-                .await;
-            super::record_events(self.client(&task), events, trace).await?;
-            selected.accept_revision(result?)?;
-        }
         Ok(())
     }
 }

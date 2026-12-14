@@ -1130,8 +1130,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     probability: ed.facet_comedy.probability,
                     eligible_facets: d.facets().iter().filter(|f| f.comedy_eligible).count(),
                     total_facets: d.facets().len(),
-                    candidate_count: ed.comedy.candidate_count,
-                    comedy_review_enabled: ed.comedy_review_enabled,
                 }
             }),
             reactive_comedy: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
@@ -1139,7 +1137,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 DebugReactiveComedyConfig {
                     enabled: rc.enabled,
                     probability: rc.probability,
-                    candidate_count: rc.candidate_count,
                 }
             }),
             comedy_escalation: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
@@ -1326,15 +1323,12 @@ pub struct DebugFacetComedyConfig {
     pub probability: f64,
     pub eligible_facets: usize,
     pub total_facets: usize,
-    pub candidate_count: usize,
-    pub comedy_review_enabled: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugReactiveComedyConfig {
     pub enabled: bool,
     pub probability: f64,
-    pub candidate_count: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

@@ -133,25 +133,17 @@ fn planning_enabled_for(
     match task {
         PlanningTask::Characterizations => d.characterizations().enabled,
         PlanningTask::Coupling => d.intervention().activity_coupling.enabled,
-        PlanningTask::Comedy => d.event_designer().facet_comedy.enabled,
         PlanningTask::TurnTone => {
             d.event_designer().facet_comedy.enabled
                 || d.event_designer().reactive_comedy.enabled
                 || d.event_designer().environment.enabled
                 || d.event_designer().wish.enabled
         }
-        PlanningTask::ReactiveComedy => d.event_designer().reactive_comedy.enabled,
         PlanningTask::ComedyEscalation => d.event_designer().comedy_escalation.enabled,
         PlanningTask::EnvironmentGate | PlanningTask::EnvironmentDesign => {
             d.event_designer().environment.enabled
         }
         PlanningTask::WishGate | PlanningTask::WishGeneration => d.event_designer().wish.enabled,
-        PlanningTask::ComedyReview | PlanningTask::ComedyRevision => {
-            d.event_designer().comedy_review_enabled
-                && (d.event_designer().facet_comedy.enabled
-                    || d.event_designer().reactive_comedy.enabled
-                    || d.event_designer().comedy_escalation.enabled)
-        }
         _ => true,
     }
 }
@@ -397,18 +389,6 @@ impl PlanningConfig<ConfigChecked> {
                 .drama()
                 .map(|drama| drama.intervention().activity_coupling.history),
             PlanningTask::Foreground => Some(self.data.histories.foreground),
-            PlanningTask::Comedy => self
-                .drama()
-                .map(|drama| drama.event_designer().comedy.history),
-            PlanningTask::ComedyReview => self
-                .drama()
-                .map(|drama| drama.event_designer().comedy_review.history),
-            PlanningTask::ComedyRevision => self
-                .drama()
-                .map(|drama| drama.event_designer().comedy_revision.history),
-            PlanningTask::ReactiveComedy => self
-                .drama()
-                .map(|drama| drama.event_designer().reactive_comedy.history),
             PlanningTask::ComedyEscalation => self
                 .drama()
                 .map(|drama| drama.event_designer().comedy_escalation.history),

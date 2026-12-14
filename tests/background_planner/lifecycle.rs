@@ -79,7 +79,6 @@ fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire(
                 evidence: vec![],
                 reason: String::new(),
             },
-            opening: None,
         });
         state.creative.hooks.push(Hook {
             id: "hook-closed".into(),

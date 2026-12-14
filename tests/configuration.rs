@@ -607,13 +607,10 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
         ("facet_catalog_file", "catalog_file"),
         ("cast_size_weights", "cast_weights"),
         ("strong_coupling_allowed_facets", "verbal_facets"),
-        ("comedy_review", "review"),
-        ("comedy_revision", "revision"),
     ] {
         let mut planning = source.clone();
         let drama = &mut planning["drama_designer"];
         let owner = match key {
-            "comedy_review" | "comedy_revision" => &mut drama["event_designer"],
             "strong_coupling_allowed_facets" => &mut drama["intervention"]["activity_coupling"],
             _ => drama,
         };
@@ -623,13 +620,18 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
         }
         rejects_planning(&planning, legacy);
     }
-    for step in ["comedy_review", "comedy_revision"] {
+    for step in [
+        "comedy",
+        "comedy_review",
+        "comedy_revision",
+        "comedy_review_enabled",
+    ] {
         let mut planning = source.clone();
-        planning["drama_designer"]["event_designer"][step]
+        planning["drama_designer"]["event_designer"]
             .as_table_mut()
             .unwrap()
-            .insert("candidate_count".into(), 1.into());
-        rejects_planning(&planning, "candidate_count");
+            .insert(step.into(), false.into());
+        rejects_planning(&planning, step);
     }
 }
 
@@ -1620,16 +1622,11 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
 fn reactive_comedy_and_comedy_escalation_have_explicit_bindings_and_bounds() {
     let runtime_fixture = RuntimeFixture::new();
     let runtime = common::load_config(&runtime_fixture).unwrap();
-    for task in [
-        PlanningTask::TurnTone,
-        PlanningTask::ReactiveComedy,
-        PlanningTask::ComedyEscalation,
-    ] {
+    for task in [PlanningTask::TurnTone, PlanningTask::ComedyEscalation] {
         assert!(runtime.planning.contains_key(&task));
     }
     let designer = runtime.drama_designer.as_ref().unwrap().event_designer();
     assert!(designer.reactive_comedy.enabled);
-    assert_eq!(designer.reactive_comedy.candidate_count, 1);
     assert!((designer.reactive_comedy.probability - 1.0).abs() < f64::EPSILON);
     assert!(designer.comedy_escalation.enabled);
     assert_eq!(designer.comedy_escalation.soft_beats, 3);
@@ -1681,7 +1678,7 @@ fn reactive_comedy_and_comedy_escalation_have_explicit_bindings_and_bounds() {
         enabled["drama_designer"]["event_designer"][consumer]["enabled"] = true.into();
         rejects_planning(&enabled, "planner.instructions_files.turn_tone");
     }
-    for key in ["turn_tone", "reactive_comedy"] {
+    for key in ["turn_tone", "comedy_escalation"] {
         let mut invalid: toml::Value = toml::from_str(RUNTIME).unwrap();
         rename_field(&mut invalid["planning"], key, "unused_planning_task");
         let error = runtime_fixture

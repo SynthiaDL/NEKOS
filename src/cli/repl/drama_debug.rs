@@ -3,7 +3,7 @@ use nekos::Result;
 use nekos::components::planning::drama::Direction;
 use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::drama::events::{
-    ComedyBeatMode, EnvironmentTier, EnvironmentTriggerKind, Hook, HookStatus, WishStatus,
+    ComedyPermission, EnvironmentTier, EnvironmentTriggerKind, Hook, HookStatus, WishStatus,
     WishSurfaceMode,
 };
 use serde_json::{Value, json};
@@ -137,6 +137,9 @@ fn label(key: &str) -> &str {
         "realized" => "已兑现",
         "created_turn" => "创建轮次",
         "created_at" => "创建时间",
+        "new_gag" => "终稿新发现的连续笑点",
+        "gag_discovery_blocked" => "本轮禁止新笑点立项",
+        "comedy_permission" => "正文喜剧许可",
         "opening" => "喜剧包袱核",
         "mode" => "模式",
         "buildup" => "蓄势铺垫",
@@ -276,6 +279,7 @@ fn translated(value: &str) -> &str {
         "gate_rejected" => "门控静默",
         "turn_tone_blocked" => "回合基调拦截",
         "turn_tone_not_run" => "回合基调未运行",
+        "escalation_disabled" => "连续喜剧已关闭",
         "active_running_gag" => "已有活跃连续笑点",
         "no_non_player_npc" => "前台无非玩家角色",
         "interaction_target_offscreen" => "直接互动对象已离屏",
@@ -449,25 +453,6 @@ fn direction(out: &mut String, d: &Direction, turn: usize) -> Result<()> {
         };
         field(out, "兑现证据", &text, 3);
     }
-    if let Some(opening) = d.pending_opening() {
-        let mode_label = match opening.mode {
-            ComedyBeatMode::Closing => "收束包袱 (closing)",
-            ComedyBeatMode::Volley => "传球加码 (volley)",
-        };
-        field(out, "喜剧包袱核", "", 2);
-        field(out, "模式", mode_label, 3);
-        field(out, "蓄势铺垫", &opening.buildup, 3);
-        field(out, "核心爆点", &opening.punch, 3);
-        field(
-            out,
-            "爆点反响",
-            opening.aftershock.as_deref().unwrap_or("无（单发收束）"),
-            3,
-        );
-        if let Some(unresolved) = opening.unresolved.as_deref() {
-            field(out, "待回应事项", unresolved, 3);
-        }
-    }
     Ok(())
 }
 
@@ -572,23 +557,30 @@ fn summary(s: &DramaState, turn: usize) -> Result<String> {
 
 fn write_comedy_summary(out: &mut String, s: &DramaState) {
     out.push_str("\n反应式吐槽与连续回\n");
+    if let Some(permission) = &s.creative.comedy_permission {
+        let label = match permission {
+            ComedyPermission::Reactive {
+                interaction_targets,
+            } if interaction_targets.is_empty() => "接本轮话头，互动对象不限".into(),
+            ComedyPermission::Reactive {
+                interaction_targets,
+            } => format!("接本轮话头 · {}", interaction_targets.join("、")),
+            ComedyPermission::Facet {
+                actors,
+                single_beat,
+            } => format!(
+                "人物侧面 · {}{}",
+                actors.join("、"),
+                if *single_beat { " · 当拍收束" } else { "" }
+            ),
+        };
+        field(out, "正文喜剧许可", &label, 1);
+    }
     if let Some(beat) = &s.creative.selected_comedy_beat {
-        let kind_label = match &beat.kind {
-            nekos::components::planning::drama::events::StandaloneComedyKind::Reactive => {
-                match beat.opening.mode {
-                    ComedyBeatMode::Closing => "反应式吐槽 · 收束包袱",
-                    ComedyBeatMode::Volley => "反应式吐槽 · 传球加码",
-                }
-            }
-            nekos::components::planning::drama::events::StandaloneComedyKind::Escalation {
-                ..
-            } => {
-                if beat.is_closing() {
-                    "连续回收束拍"
-                } else {
-                    "连续回加码拍"
-                }
-            }
+        let kind_label = if beat.is_closing() {
+            "连续回收束拍"
+        } else {
+            "连续回加码拍"
         };
         field(
             out,

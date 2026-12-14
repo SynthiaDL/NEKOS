@@ -60,10 +60,50 @@ fn v39_migration_keeps_pending_payoff_identity_and_archives_only_rejected_cues()
     expected["version"] = json!(PlanningState::VERSION);
     let creative = &mut expected["drama"]["creative"];
     creative.as_object_mut().unwrap().remove("payoff_opening");
+    creative
+        .as_object_mut()
+        .unwrap()
+        .remove("pending_reactive_review");
+    creative["comedy_permission"] = Value::Null;
+    creative["gag_discovery_blocked"] = json!(false);
     creative["proposal_rejections"][0]["original"]["content"]["source"] = json!("archived");
     assert_eq!(serde_json::to_value(migrated).unwrap(), expected);
     expected["drama"]["creative"]["hooks"][0]["status"] = json!("established");
     assert!(PlanningState::decode(&expected.to_string()).is_err());
+}
+
+#[test]
+fn v40_pending_first_beat_keeps_its_identity_for_review_without_replaying_the_opening() {
+    let mut old = historical_planning::state(40);
+    let creative = &mut old["drama"]["creative"];
+    let gag = json!({
+        "id":"g1", "origin":"reactive_comedy", "premise":"香草想预订蛋糕的尾巴",
+        "actors":["香草"], "current_beat":0, "prior_beats":[],
+        "pending_beat_review":true, "pending_resolution":false, "status":"proposed",
+        "end_reason":null, "source_turn":2
+    });
+    creative["running_gag"] = gag.clone();
+    creative["selected_comedy_beat"] = json!({
+        "id":"first", "kind":"reactive", "opening":{
+            "mode":"volley", "buildup":"香草挑中图鉴上的沧龙", "punch":"尾巴归自己试吃",
+            "aftershock":null, "actors":["香草"], "selection_actors":[],
+            "unresolved":"等嘉祥答复", "gag_premise":"香草想预订蛋糕的尾巴"
+        }
+    });
+    assert!(PlanningState::decode(&old.to_string()).is_err());
+    let migrated = migrate_decode(&old.to_string()).unwrap();
+    let creative = &migrated.drama.as_ref().unwrap().creative;
+    assert!(creative.selected_comedy_beat.is_none());
+    assert!(creative.comedy_permission.is_none());
+    assert_eq!(serde_json::to_value(&creative.running_gag).unwrap(), gag);
+
+    let mut invalid = serde_json::to_value(&migrated).unwrap();
+    invalid["drama"]["creative"]["selected_comedy_beat"] =
+        old["drama"]["creative"]["selected_comedy_beat"].clone();
+    assert!(PlanningState::decode(&invalid.to_string()).is_err());
+
+    old["drama"] = Value::Null;
+    assert!(migrate_decode(&old.to_string()).unwrap().drama.is_none());
 }
 
 fn sample_v20_selection() -> Value {
@@ -345,9 +385,19 @@ fn v22_to_v23_clears_legacy_openings_and_opening_rejections_only() {
     let decoded = migrate_decode(&old.to_string()).unwrap();
     assert_eq!(decoded.version, PlanningState::VERSION);
     let drama = decoded.drama.as_ref().unwrap();
-    assert!(drama.directions[0].opening.is_none());
+    assert!(
+        serde_json::to_value(&drama.directions[0])
+            .unwrap()
+            .get("opening")
+            .is_none()
+    );
     assert_eq!(drama.directions[0].core.id, "live-1");
-    assert!(drama.ended[0].direction.opening.is_none());
+    assert!(
+        serde_json::to_value(&drama.ended[0].direction)
+            .unwrap()
+            .get("opening")
+            .is_none()
+    );
     assert_eq!(drama.ended[0].direction.core.id, "ended-1");
     assert!(drama.creative.last_setup_turn.is_none());
     assert_eq!(drama.creative.proposal_rejections.len(), 1);
@@ -460,17 +510,15 @@ fn v25_to_v26_migrates_dual_mode_comedy_openings_beats_and_rejections() {
     let decoded = migrate_decode(&v25.to_string()).unwrap();
     assert_eq!(decoded.version, PlanningState::VERSION);
     let drama = decoded.drama.as_ref().unwrap();
-    let dir_opening = drama.directions[0].opening.as_ref().unwrap();
-    assert_eq!(dir_opening.mode, ComedyBeatMode::Closing);
-    assert_eq!(dir_opening.buildup, "起手");
-    assert_eq!(dir_opening.punch, "单发收束句");
-    assert_eq!(dir_opening.aftershock.as_deref(), Some("香草吐槽"));
-    let ended_opening = drama.ended[0].direction.opening.as_ref().unwrap();
-    assert_eq!(ended_opening.mode, ComedyBeatMode::Volley);
-    let beat = drama.creative.selected_comedy_beat.as_ref().unwrap();
-    assert_eq!(beat.opening.mode, ComedyBeatMode::Volley);
-    assert!(!beat.is_closing());
-    assert_eq!(beat.opening.punch, "香草：历史前缀台词");
+    let migrated = serde_json::to_value(&decoded).unwrap();
+    assert!(migrated["drama"]["directions"][0].get("opening").is_none());
+    assert!(
+        migrated["drama"]["ended"][0]["direction"]
+            .get("opening")
+            .is_none()
+    );
+    assert!(drama.creative.selected_comedy_beat.is_none());
+    assert!(drama.creative.comedy_permission.is_none());
     match &drama.creative.proposal_rejections[0].original.content {
         ProposalContent::ComedyEscalation { opening, .. } => {
             assert_eq!(opening.mode, ComedyBeatMode::Closing);
@@ -570,7 +618,12 @@ fn v21_pending_allocation_preserves_cast_and_rejects_conflicts_or_empty_allocati
     assert_eq!(drama.directions.len(), 1);
     assert_eq!(drama.directions[0].core.id, "different-id");
     assert_eq!(drama.directions[0].core.selections.len(), 1);
-    assert!(drama.directions[0].opening.is_none());
+    assert!(
+        serde_json::to_value(&drama.directions[0])
+            .unwrap()
+            .get("opening")
+            .is_none()
+    );
     source["drama"]["pending_allocation"]["direction"]["direction"]["selections"] = json!([]);
     assert!(migrate_decode(&source.to_string()).is_err());
 }
@@ -612,12 +665,14 @@ fn v23_to_v24_migrates_creative_state_and_rejects_invalid_v24() {
     assert_eq!(decoded.version, PlanningState::VERSION);
     let drama = decoded.drama.as_ref().unwrap();
     assert!(drama.creative.selected_comedy_beat.is_none());
-    assert!(!drama.creative.pending_reactive_review);
+    assert!(drama.creative.comedy_permission.is_none());
     assert!(drama.creative.running_gag.is_none());
     assert!(drama.creative.ended_running_gags.is_empty());
-    assert_eq!(
-        drama.directions[0].pending_opening().unwrap().gag_premise,
-        None
+    assert!(
+        serde_json::to_value(&drama.directions[0])
+            .unwrap()
+            .get("opening")
+            .is_none()
     );
 
     let mut invalid_v24 = serde_json::to_value(&decoded).unwrap();

@@ -2,7 +2,7 @@
 //! Current business semantics remain owned and validated by the Planning component.
 use serde_json::{Value, json};
 
-pub(super) const CURRENT_VERSION: u32 = 40;
+pub(super) const CURRENT_VERSION: u32 = 41;
 pub(super) const SUPPORTED: std::ops::RangeInclusive<u32> = 16..=CURRENT_VERSION;
 
 fn resolve_committed_turn(
@@ -1814,6 +1814,58 @@ fn migrate_v39_to_v40(mut world: Value) -> anyhow::Result<Value> {
     Ok(world)
 }
 
+fn retire_direction_opening(direction: &mut Value) -> anyhow::Result<()> {
+    let direction = direction
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("invalid historical direction"))?;
+    if let Some(opening) = direction.remove("opening").filter(|v| !v.is_null()) {
+        validate_current_comedy_opening(&opening)?;
+    }
+    Ok(())
+}
+
+fn migrate_v40_to_v41(mut world: Value, committed: bool) -> anyhow::Result<Value> {
+    if let Some(drama) = world.get_mut("drama").filter(|v| !v.is_null()) {
+        if let Some(live) = drama.get_mut("directions").and_then(Value::as_array_mut) {
+            for direction in live {
+                retire_direction_opening(direction)?;
+            }
+        }
+        if let Some(ended) = drama.get_mut("ended").and_then(Value::as_array_mut) {
+            for record in ended {
+                let direction = record
+                    .get_mut("direction")
+                    .ok_or_else(|| anyhow::anyhow!("invalid historical retired direction"))?;
+                retire_direction_opening(direction)?;
+            }
+        }
+        let creative = drama
+            .get_mut("creative")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| anyhow::anyhow!("invalid historical creative state"))?;
+        anyhow::ensure!(
+            creative
+                .remove("pending_reactive_review")
+                .is_some_and(|v| v.is_boolean())
+                && !creative.contains_key("comedy_permission")
+                && !creative.contains_key("gag_discovery_blocked"),
+            "invalid v40 comedy state"
+        );
+        if let Some(beat) = creative.get_mut("selected_comedy_beat")
+            && beat["kind"] == "reactive"
+        {
+            validate_comedy_beat(beat, false)?;
+            *beat = Value::Null;
+        }
+        // Preserve pending gag reviews, including legacy first beats. Only discovery
+        // of a *new* gag from a pre-upgrade submission is suppressed.
+        creative.insert("comedy_permission".into(), Value::Null);
+        creative.insert("gag_discovery_blocked".into(), json!(committed));
+    }
+    world["version"] = json!(41);
+    Ok(world)
+}
+
 fn validate_payoff_cue(opening: &Value, archived: bool) -> anyhow::Result<()> {
     let obj = opening
         .as_object()
@@ -1855,16 +1907,98 @@ fn validate_current_comedy_opening(opening: &Value) -> anyhow::Result<()> {
                 .get("punch")
                 .and_then(Value::as_str)
                 .is_some_and(|s| !s.trim().is_empty())
-            && obj
-                .get("aftershock")
-                .is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| !s.trim().is_empty()))
+            && ["aftershock", "gag_premise"].iter().all(|field| {
+                obj.get(*field)
+                    .is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| !s.trim().is_empty()))
+            })
+            && ["actors", "selection_actors"].iter().all(|field| {
+                opening[*field]
+                    .as_array()
+                    .is_some_and(|a| a.iter().all(Value::is_string))
+            })
             && valid_unresolved
-            && obj.get("new_details").is_none()
-            && obj.get("setup").is_none()
-            && obj.get("foil_or_ally").is_none()
-            && obj.get("key_line").is_none()
-            && obj.get("comic_mechanism").is_none(),
+            && obj.keys().all(|key| matches!(
+                key.as_str(),
+                "mode"
+                    | "buildup"
+                    | "punch"
+                    | "aftershock"
+                    | "actors"
+                    | "selection_actors"
+                    | "unresolved"
+                    | "gag_premise"
+            )),
         "invalid or legacy comedy opening fields"
+    );
+    Ok(())
+}
+
+fn validate_comedy_beat(beat: &Value, escalation: bool) -> anyhow::Result<()> {
+    let valid_id = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    anyhow::ensure!(
+        beat.as_object()
+            .is_some_and(|obj| obj.len() == 3 + usize::from(escalation))
+            && valid_id(&beat["id"])
+            && if escalation {
+                beat["kind"] == "escalation" && valid_id(&beat["gag_id"])
+            } else {
+                beat["kind"] == "reactive" && beat.get("gag_id").is_none()
+            },
+        "invalid selected_comedy_beat"
+    );
+    validate_current_comedy_opening(&beat["opening"])?;
+    anyhow::ensure!(
+        beat["opening"]["selection_actors"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "standalone comedy cannot have selected actors"
+    );
+    Ok(())
+}
+
+fn validate_comedy_state(creative: &Value) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        creative.get("pending_reactive_review").is_none()
+            && creative["gag_discovery_blocked"].is_boolean(),
+        "invalid current comedy state"
+    );
+    if let Some(beat) = creative
+        .get("selected_comedy_beat")
+        .filter(|b| !b.is_null())
+    {
+        validate_comedy_beat(beat, true)?;
+    }
+    let permission = &creative["comedy_permission"];
+    if permission.is_null() {
+        return Ok(());
+    }
+    let actors = match permission["kind"].as_str() {
+        Some("reactive") if permission.as_object().is_some_and(|v| v.len() == 2) => {
+            permission["interaction_targets"].as_array()
+        }
+        Some("facet")
+            if permission.as_object().is_some_and(|v| v.len() == 3)
+                && permission["single_beat"].is_boolean() =>
+        {
+            permission["actors"].as_array().filter(|v| !v.is_empty())
+        }
+        _ => None,
+    }
+    .ok_or_else(|| anyhow::anyhow!("invalid comedy permission"))?;
+    let mut names = std::collections::BTreeSet::new();
+    anyhow::ensure!(
+        actors.iter().all(|a| a
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty() && names.insert(s)))
+            && [
+                "selected_payoff",
+                "selected_comedy_beat",
+                "selected_environment",
+                "selected_wish"
+            ]
+            .iter()
+            .all(|key| creative[*key].is_null()),
+        "invalid comedy permission or conflicting plot"
     );
     Ok(())
 }
@@ -2094,6 +2228,9 @@ pub(super) fn migrate(
     if version <= 39 {
         value = migrate_v39_to_v40(value)?;
     }
+    if version <= 40 {
+        value = migrate_v40_to_v41(value, ctx.turn.is_some())?;
+    }
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -2308,19 +2445,17 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
                 );
             }
         }
-        for direction in drama["directions"].as_array().unwrap() {
-            if let Some(opening) = direction.get("opening").filter(|v| !v.is_null()) {
-                validate_current_comedy_opening(opening)?;
-            }
-        }
-        for retired in drama["ended"].as_array().unwrap() {
-            if let Some(opening) = retired
-                .get("direction")
-                .and_then(|d| d.get("opening"))
-                .filter(|v| !v.is_null())
-            {
-                validate_current_comedy_opening(opening)?;
-            }
+        let live = drama["directions"].as_array().unwrap().iter();
+        let ended = drama["ended"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["direction"]);
+        for direction in live.chain(ended) {
+            anyhow::ensure!(
+                direction.get("opening").is_none(),
+                "retired direction opening"
+            );
         }
         anyhow::ensure!(
             creative.get("payoff_opening").is_none(),
@@ -2342,13 +2477,7 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
                 "selected_payoff must refer to one ready hook"
             );
         }
-        if let Some(opening) = creative
-            .get("selected_comedy_beat")
-            .and_then(|b| b.get("opening"))
-            .filter(|v| !v.is_null())
-        {
-            validate_current_comedy_opening(opening)?;
-        }
+        validate_comedy_state(creative)?;
         if let Some(rejections) = creative
             .get("proposal_rejections")
             .and_then(Value::as_array)

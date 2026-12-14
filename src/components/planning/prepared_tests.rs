@@ -46,7 +46,7 @@ struct Output {
 }
 fn task() -> PlanningRequest {
     PlanningRequest::new(
-        PlanningTask::Comedy,
+        PlanningTask::ComedyEscalation,
         StructuredRequest {
             logical_context: None,
             name: "model_output_replay".into(),

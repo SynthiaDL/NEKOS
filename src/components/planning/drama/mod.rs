@@ -140,16 +140,6 @@ pub struct InterventionAssessment {
 pub struct Direction {
     #[serde(rename = "direction")]
     pub core: DirectionCore,
-    pub opening: Option<crate::components::planning::drama::events::ComedyOpening>,
-}
-impl Direction {
-    pub fn pending_opening(
-        &self,
-    ) -> Option<&crate::components::planning::drama::events::ComedyOpening> {
-        (self.core.status == Status::Pending)
-            .then_some(self.opening.as_ref())
-            .flatten()
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

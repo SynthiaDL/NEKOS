@@ -250,17 +250,6 @@ impl RejectionRecord {
 
 pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
     let mut out = Vec::new();
-    for d in state.directions() {
-        if let Some(opening) = d.pending_opening() {
-            out.push(Proposal {
-                reference: format!("opening:{}:turn-{turn}", d.core.id),
-                content: ProposalContent::Opening {
-                    direction_id: d.core.id.clone(),
-                    opening: opening.clone(),
-                },
-            });
-        }
-    }
     if let Some(payoff) = &state.creative.selected_payoff {
         out.push(Proposal {
             reference: format!("payoff:{}:turn-{turn}", payoff.hook_id),
@@ -271,28 +260,14 @@ pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
         });
     }
     if let Some(beat) = &state.creative.selected_comedy_beat {
-        match &beat.kind {
-            crate::components::planning::drama::events::StandaloneComedyKind::Reactive => {
-                out.push(Proposal {
-                    reference: format!("reactive_comedy:{}:turn-{turn}", beat.id),
-                    content: ProposalContent::ReactiveComedy {
-                        beat_id: beat.id.clone(),
-                        opening: beat.opening.clone(),
-                    },
-                });
-            }
-            crate::components::planning::drama::events::StandaloneComedyKind::Escalation {
-                gag_id,
-            } => {
-                out.push(Proposal {
-                    reference: format!("comedy_escalation:{gag_id}:turn-{turn}"),
-                    content: ProposalContent::ComedyEscalation {
-                        gag_id: gag_id.clone(),
-                        opening: beat.opening.clone(),
-                    },
-                });
-            }
-        }
+        let gag_id = &beat.gag_id;
+        out.push(Proposal {
+            reference: format!("comedy_escalation:{gag_id}:turn-{turn}"),
+            content: ProposalContent::ComedyEscalation {
+                gag_id: gag_id.clone(),
+                opening: beat.opening.clone(),
+            },
+        });
     }
     if let Some(env) = &state.creative.selected_environment {
         out.push(Proposal {
@@ -525,12 +500,7 @@ pub fn scoped_planning_feedback_input<'a>(
     }
     if let Some(b) = &state.creative.selected_comedy_beat {
         live_owners.insert(b.id.as_str());
-        if let crate::components::planning::drama::events::StandaloneComedyKind::Escalation {
-            gag_id,
-        } = &b.kind
-        {
-            live_owners.insert(gag_id.as_str());
-        }
+        live_owners.insert(b.gag_id.as_str());
     }
     if let Some(g) = &state.creative.running_gag
         && g.status == crate::components::planning::drama::events::RunningGagStatus::Active
@@ -612,9 +582,7 @@ impl<'a> ReviewProposalContent<'a> {
         wish_surface_mode: Option<crate::components::planning::drama::events::WishSurfaceMode>,
     ) -> Option<Self> {
         Some(match content {
-            ProposalContent::Opening { opening, .. }
-            | ProposalContent::ReactiveComedy { opening, .. }
-            | ProposalContent::ComedyEscalation { opening, .. } => {
+            ProposalContent::ComedyEscalation { opening, .. } => {
                 Self::ComedyOpening(ReviewComedyOpening {
                     mode: opening.mode,
                     buildup: &opening.buildup,
@@ -625,7 +593,9 @@ impl<'a> ReviewProposalContent<'a> {
                 })
             }
             // The selected hook in the review world already provides its premise and evidence.
-            ProposalContent::Payoff { .. } => return None,
+            ProposalContent::Payoff { .. }
+            | ProposalContent::Opening { .. }
+            | ProposalContent::ReactiveComedy { .. } => return None,
             ProposalContent::Environment { proposal, .. } => {
                 Self::Environment(ReviewEnvironmentProposal {
                     trigger_kind: proposal.trigger_kind,

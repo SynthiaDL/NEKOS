@@ -247,6 +247,8 @@ async fn explicit_v19_migration_preserves_gameplay_and_resets_only_legacy_pressu
     let drama = expected.drama.as_mut().unwrap();
     drama.cooldown_remaining = 2;
     drama.creative.last_setup_turn = Some(1);
+    // A committed legacy turn cannot seed a newly discovered running gag.
+    drama.creative.gag_discovery_blocked = true;
     drama.appearances_through_turn = 42;
     drama
         .appearances
@@ -741,8 +743,9 @@ async fn v37_to_v38_clears_closing_unresolved_strips_new_details_and_renames_pay
         "selection_actors": ["草莓"]
     });
     v37["drama"]["creative"]["selected_comedy_beat"] = json!({
-        "id": "reactive-turn-3",
-        "kind": "reactive",
+        "id": "escalation-turn-3",
+        "kind": "escalation",
+        "gag_id": "gag-1",
         "opening": {
             "mode": "closing",
             "buildup": "蓄势",
@@ -806,9 +809,12 @@ async fn v37_to_v38_clears_closing_unresolved_strips_new_details_and_renames_pay
             .unresolved,
         None
     );
-    assert_eq!(
-        drama.directions[0].opening.as_ref().unwrap().unresolved.as_deref(),
-        Some("香草怎么接招")
+    assert_eq!(drama.directions[0].core.id, "dir-1");
+    assert!(
+        serde_json::to_value(&drama.directions[0])
+            .unwrap()
+            .get("opening")
+            .is_none()
     );
 
     let mut bad_closing = serde_json::to_value(&state).unwrap();

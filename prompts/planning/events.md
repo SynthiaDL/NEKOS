@@ -6,7 +6,7 @@
 - evidence 只输出新增的 actor/facet_id/realized/turn；本轮同一人物/侧面最多一项，没有新增依据时 evidence=[]。程序保留并合并已有证据，不重抄历史，也不为没有新表现逐人输出 realized=false。realized=true 必须依据创建后已提交轮次的实际表现，不能擦掉已成立的表现。按指定 counterpart 和 required 核对实际参与，不把邀请误记为对方已配合。
 - pending 仅表示提案尚未在已提交正文中演出；completed 表示创作提案已经演出，不代表请求已得到回应或对象已参与。提出真实请求或已表现侧面，即使 required 对象尚未参与，也应结束该创作提案的持续强调。真实拒绝、失去适用前提等使未演出提案无法继续时 interrupted；不按经过轮数伪造落实。
 - evidence.turn 仅指创建后正文中实际演出的侧面表现。若人物已提出具体请求、对象未参与，可提供 turn 且 realized=false，精确保留未落实项；没有实际演出时 turn=null。completed 须有至少一条实际演出依据，不要求每项 realized=true。不要把当前未提交输入或纯后台提案作为表现证据。
-- active/waiting/paused 是历史方向状态；新反馈用 pending/completed/interrupted。结束创作提案不撤销已提交正文中的实际活动、请求、明确意愿或承诺。方向归档后不恢复旧 opening 或持续任务。
+- active/waiting/paused 是历史方向状态；新反馈用 pending/completed/interrupted。结束创作提案不撤销已提交正文中的实际活动、请求、明确意愿或承诺。方向归档后不恢复持续任务。
 - multi_beat 的具体实际活动、请求、明确意愿或承诺以已提交正文为准，不为侧面已经表现而编造跨轮活动；一句意愿本身不证明受邀活动已启动。组合不要求每项兑现才结束，未用项如实保留。
 
 ## 伏笔与待核验节拍 facts
@@ -32,8 +32,11 @@ state.creative.hooks 列出全部未归档事项，含尚未到点的定时项�
     - 不为回收旧伏笔重新制造已经结束的前提，也不要求所有伏笔最终回收；失效更新不补造未发生的事件。
 - hooks 和 running_gag 的 evidence 为 {turn} 对象数组，每项指向当前分支已提交 narrative 的相关轮次，不输出证据文本，只输出新增依据，程序保留累计历史，不追溯改写前情、不添加当前未提交输入为证据。不要创造伏笔回收步骤、固定台词或他人反应链。
 
-### 待核验喜剧包袱核、连续回、环境实况与待机愿望（`facts.running_gag`、`facts.reactive_performed`、`facts.environment_performed` 与 `facts.wish_performed`）
+### 已提交笑点、环境实况与待机愿望
 
+- `facts.new_gag` 只在 `state.creative.gag_discovery_turn` 明确给出轮次时检查该轮终稿，缺少此轮次或不合条件时必须返回 null。与待核验的 `facts.running_gag` 不同时成立。
+- 仅在该轮已实际演出具体喜剧前提、仍留有待接的互动、还能顺势发展出不同的新台阶时，记录至多一条，不限笑点从何而来。已答复、被叫停、转向、自然收尾、当拍已抖完的一次性笑点和普通打趣都不立项。后续须有具体抓手，单纯一句问话或愿望不够。不能把人物单方面要求当成已获同意，也不为延长笑点附加新要求。
+- 立项时返回 {premise, actors, beat_summary, evidence}。premise 用一句话概括未完的喜剧前提；actors 只列实际参与且终稿结束时仍在场的核心 NPC，不含主控，须非空且不重复；beat_summary 简述首拍实际演出的内容，不预演后续；evidence 仅为一个 {turn} 对象，必须指向给出的最新核验轮次。只有已提交正文可以证明演出，不能从提案、选角或期待推断。
 - `facts.running_gag`：仅当 `state.creative.pending_running_gag` 非空时必须输出非空核验对象 `{id, performed, beat_summary, closed_in_narrative, evidence}`；当 `pending_running_gag` 缺失或为 `null` 时必须输出 `null`。
   - 严格依据 `event_turns` 中已提交的终稿正文核验：不要把未演出的提案或尚未提交的 `current_input` 当作已演出证据。
   - `id` 必须与 `pending_running_gag.id` 一致。
@@ -41,7 +44,6 @@ state.creative.hooks 列出全部未归档事项，含尚未到点的定时项�
   - `beat_summary`：当 `performed == true` 时必填非空白的一句话，概括终稿实际达成的喜剧台阶供后续加码对齐；当 `performed == false` 时必须为 `null`。
   - `closed_in_narrative`：`performed == true` 且终稿内人物与玩家已明确妥协、收尾、转移阵地或自然结束该段子时为 `true`，否则 `false`（`performed == false` 时必须为 `false`）。
   - `evidence`：`performed == true` 时引用支持判断的 `event_turns` 轮次（`{turn}`），否则为 `[]`。
-- `facts.reactive_performed`：仅当 `state.creative.pending_reactive_beat` 非空时必须输出布尔值（`true` 表示 `event_turns` 终稿实际演出了该单发反应式吐槽，否则 `false`）；当 `pending_reactive_beat` 缺失或为 `null` 时必须输出 `null`。不得将未演出提案或未提交 `current_input` 当作证据。
 - `facts.environment_performed`：仅当 `state.creative.pending_environment_beat` 非空时必须输出布尔值（`true` 表示 `event_turns` 终稿实际写出了该外部环境状况，`false` 表示 Writer 因冲突等原因放弃）；当 `pending_environment_beat` 缺失或为 `null` 时必须输出 `null`。不得将未演出提案或未提交 `current_input` 当作证据。
 - `facts.wish_performed`：仅当 `state.creative.pending_wish_beat` 非空时必须输出布尔值（`true` 表示 `event_turns` 终稿中角色实际提起、预约或展开了该愿望，`false` 表示 Writer 未采用或因冲突放弃）；当 `pending_wish_beat` 缺失或为 `null` 时必须输出 `null`。不得将未演出提案或未提交 `current_input` 当作证据。
 

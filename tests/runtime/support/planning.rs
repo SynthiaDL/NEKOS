@@ -42,13 +42,6 @@ impl EndpointClient {
         input: &serde_json::Value,
     ) -> nekos::components::planning::drama::events::FactReview {
         let mut facts = self.facts.lock().unwrap().clone();
-        if facts.reactive_performed.is_none()
-            && state["creative"]
-                .get("pending_reactive_beat")
-                .is_some_and(|v| !v.is_null())
-        {
-            facts.reactive_performed = Some(true);
-        }
         if facts.environment_performed.is_none()
             && state["creative"]
                 .get("pending_environment_beat")
@@ -223,8 +216,6 @@ pub(crate) fn drama_prompts() -> TurnFixture {
     p.drama_designer = drama;
     p.edit_drama(|drama| {
         drama.intervention_mut().activity_coupling.enabled = false;
-        // Existing fixtures exercise the pre-review pipeline; review regressions opt in below.
-        drama.event_designer_mut().comedy_review_enabled = false;
         drama.event_designer_mut().facet_comedy.enabled = false;
         drama.event_designer_mut().reactive_comedy.enabled = false;
         drama.event_designer_mut().comedy_escalation.enabled = false;
@@ -295,9 +286,7 @@ pub(crate) struct CreativeClient {
     pub(crate) ready: Option<Arc<Barrier>>,
     pub(crate) calls: Arc<Mutex<Vec<serde_json::Value>>>,
     pub(crate) call_names: Arc<Mutex<Vec<String>>>,
-    pub(crate) empty: bool,
     pub(crate) slow: bool,
-    pub(crate) gag_premise: Option<&'static str>,
     pub(crate) escalation_decision:
         Option<nekos::components::planning::designer::EscalationDecision>,
 }
@@ -372,35 +361,7 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                     }
                 }
             } else {
-                let selected: Vec<_> = input["task"]["selections"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|s| s["actor"].clone())
-                    .collect();
-                let count = usize::try_from(
-                    instruction_json_section(&r.instructions, "候选数量上限（candidate_count）")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(3),
-                )
-                .expect("candidate_count fits in usize");
-                serde_json::json!({"candidates": if self.empty { vec![] } else {
-                    let mode = if self.gag_premise.is_some() {
-                        "volley"
-                    } else {
-                        "closing"
-                    };
-                    (0..count).map(|n| serde_json::json!({
-                        "mode": mode,
-                        "buildup":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),
-                        "punch":"巧克力郑重宣告这是今天最重要的发现",
-                        "aftershock":"香草冷静吐槽她根本没收好东西",
-                        "actors":input["foreground"],
-                        "selection_actors":selected,
-                        "unresolved": if mode == "volley" { serde_json::json!("尚待展开的行动") } else { serde_json::Value::Null },
-                        "gag_premise": self.gag_premise
-                    })).collect::<Vec<_>>()
-                }})
+                panic!("unexpected creative task {}", r.name);
             };
             Ok(output(value))
         })

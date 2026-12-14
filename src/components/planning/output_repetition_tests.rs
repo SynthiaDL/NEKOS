@@ -37,10 +37,7 @@ fn only_concrete_uncommitted_openings_grant_opening_edit_scope() {
         view.references(),
         vec!["opening:d1:turn-4", "payoff:h1:turn-4"]
     );
-    assert_eq!(
-        view.pending_opening_references(),
-        vec!["opening:d1:turn-4", "payoff:h1:turn-4"]
-    );
+    assert_eq!(view.pending_opening_references(), vec!["payoff:h1:turn-4"]);
     let payload = serde_json::to_value(&view).unwrap();
     assert_eq!(payload["proposals"][0]["reference"], "opening:d1:turn-4");
     assert!(payload["proposals"][0].get("content").is_none());

@@ -1,4 +1,4 @@
-version = 20
+version = 21
 
 [planner]
 enabled = true
@@ -109,18 +109,9 @@ hours = 300
 appearance_window = 8
 appearance_penalty = 2
 
-[drama_designer.event_designer]
-comedy_review_enabled = false
-
 [drama_designer.event_designer.facet_comedy]
 enabled = true
 probability = 0.25
-
-[drama_designer.event_designer.comedy]
-candidate_count = 3
-history = { compaction_limit = 65000, retain_turns = 8 }
-timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/planning/comedy.md"]
 
 [drama_designer.event_designer.setups]
 candidate_count = 5
@@ -130,23 +121,9 @@ max_scheduled_hooks = 40
 [drama_designer.event_designer.payoff]
 backoff_schedule_turns = [3, 6, 12]
 
-[drama_designer.event_designer.comedy_review]
-history = { compaction_limit = 60000, retain_turns = 8 }
-timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/planning/comedy-review.md"]
-
-[drama_designer.event_designer.comedy_revision]
-history = { compaction_limit = 60000, retain_turns = 8 }
-timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/planning/comedy-revision.md"]
-
 [drama_designer.event_designer.reactive_comedy]
 enabled = true
 probability = 1.0
-candidate_count = 1
-history = { compaction_limit = 65000, retain_turns = 8 }
-timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/planning/reactive-comedy.md"]
 
 [drama_designer.event_designer.comedy_escalation]
 enabled = true

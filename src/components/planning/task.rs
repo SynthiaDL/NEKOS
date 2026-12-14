@@ -13,11 +13,7 @@ pub enum PlanningTask {
     Relationships,
     Coupling,
     Foreground,
-    Comedy,
-    ComedyReview,
-    ComedyRevision,
     TurnTone,
-    ReactiveComedy,
     ComedyEscalation,
     EnvironmentGate,
     EnvironmentDesign,
@@ -40,10 +36,6 @@ impl PlanningTask {
             | Self::EnvironmentGate
             | Self::WishGate => true,
             Self::Coupling
-            | Self::Comedy
-            | Self::ComedyReview
-            | Self::ComedyRevision
-            | Self::ReactiveComedy
             | Self::ComedyEscalation
             | Self::EnvironmentDesign
             | Self::WishGeneration => false,
@@ -53,9 +45,7 @@ impl PlanningTask {
     /// Snapshot isolation semantics owned by the planning task.
     pub fn snapshot_isolation(self) -> nekos_inference::SnapshotIsolation {
         match self {
-            Self::Background | Self::ComedyReview | Self::ComedyRevision => {
-                nekos_inference::SnapshotIsolation::Strict
-            }
+            Self::Background => nekos_inference::SnapshotIsolation::Strict,
             Self::Persona
             | Self::Interaction
             | Self::Events
@@ -63,9 +53,7 @@ impl PlanningTask {
             | Self::Relationships
             | Self::Coupling
             | Self::Foreground
-            | Self::Comedy
             | Self::TurnTone
-            | Self::ReactiveComedy
             | Self::ComedyEscalation
             | Self::EnvironmentGate
             | Self::EnvironmentDesign
@@ -85,11 +73,7 @@ impl PlanningTask {
             Self::Relationships => "relationship_characterizations",
             Self::Coupling => "activity_coupling",
             Self::Foreground => "foreground_recognition",
-            Self::Comedy => "drama_comedy",
-            Self::ComedyReview => "drama_comedy_review",
-            Self::ComedyRevision => "drama_comedy_revision",
             Self::TurnTone => "drama_turn_tone",
-            Self::ReactiveComedy => "drama_reactive_comedy",
             Self::ComedyEscalation => "drama_comedy_escalation",
             Self::EnvironmentGate => "drama_environment_gate",
             Self::EnvironmentDesign => "drama_environment_design",
@@ -109,11 +93,7 @@ impl PlanningTask {
             Self::Relationships => "relationships",
             Self::Coupling => "coupling",
             Self::Foreground => "foreground",
-            Self::Comedy => "comedy",
-            Self::ComedyReview => "comedy_review",
-            Self::ComedyRevision => "comedy_revision",
             Self::TurnTone => "turn_tone",
-            Self::ReactiveComedy => "reactive_comedy",
             Self::ComedyEscalation => "comedy_escalation",
             Self::EnvironmentGate => "environment_gate",
             Self::EnvironmentDesign => "environment_design",

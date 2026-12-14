@@ -889,7 +889,11 @@ fn drama_model_stage_label(stage: &str) -> Option<&'static str> {
         .unwrap_or(stage);
     match base {
         "drama_turn_tone" => Some("[回合基调与互动对象]"),
-        "drama_reactive_comedy" => Some("[反应式吐槽生成]"),
+        // Historical attempt records keep the original first-beat and review stage names.
+        "drama_reactive_comedy" => Some("[旧版反应式吐槽生成]"),
+        "drama_comedy" => Some("[旧版侧面喜剧生成]"),
+        "drama_comedy_review" => Some("[旧版喜剧前审]"),
+        "drama_comedy_revision" => Some("[旧版喜剧返修]"),
         "drama_comedy_escalation" => Some("[连续回加码规划]"),
         "drama_environment_gate" => Some("[外生环境门控]"),
         "drama_environment_design" => Some("[外生环境候选构思]"),
@@ -1460,13 +1464,8 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(fc) = &config.facet_comedy {
         writeln!(
             out,
-            "侧面喜剧: 启用={}, 概率={}, 具备喜剧资格侧面={}/{}, 候选数={}, 前置审校={}",
-            fc.enabled,
-            fc.probability,
-            fc.eligible_facets,
-            fc.total_facets,
-            fc.candidate_count,
-            fc.comedy_review_enabled
+            "侧面喜剧: 启用={}, 概率={}, 具备喜剧资格侧面={}/{}",
+            fc.enabled, fc.probability, fc.eligible_facets, fc.total_facets
         )?;
     }
     if let Some(history) = config.turn_tone_history {
@@ -1475,8 +1474,8 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(rc) = &config.reactive_comedy {
         writeln!(
             out,
-            "反应式吐槽: 启用={}, 概率={}, 候选数={}",
-            rc.enabled, rc.probability, rc.candidate_count
+            "反应式吐槽: 启用={}, 概率={}",
+            rc.enabled, rc.probability
         )?;
     }
     if let Some(ce) = &config.comedy_escalation {

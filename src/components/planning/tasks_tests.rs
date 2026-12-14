@@ -13,7 +13,7 @@ fn interaction_requires_current_fields() {
 }
 
 #[test]
-fn events_schema_is_static_and_requires_nullable_comedy_review_fields() {
+fn events_schema_is_static_and_requires_nullable_gag_discovery_and_review_fields() {
     let schema = EventsResult::schema(3).unwrap();
     let fact_props = &schema["$defs"]["FactReview"]["properties"];
     let fact_required = schema["$defs"]["FactReview"]["required"]
@@ -21,13 +21,13 @@ fn events_schema_is_static_and_requires_nullable_comedy_review_fields() {
         .unwrap();
     for field in [
         "running_gag",
-        "reactive_performed",
+        "new_gag",
         "environment_performed",
         "wish_performed",
     ] {
         assert!(fact_required.contains(&json!(field)));
     }
-    for flag in ["reactive_performed", "environment_performed", "wish_performed"] {
+    for flag in ["environment_performed", "wish_performed"] {
         assert_eq!(fact_props[flag]["type"], json!(["boolean", "null"]));
     }
     assert!(
@@ -38,6 +38,8 @@ fn events_schema_is_static_and_requires_nullable_comedy_review_fields() {
                     && variants.contains(&json!({"type": "null"}))
             })
     );
+    assert!(fact_props.get("reactive_performed").is_none());
+    assert!(schema["$defs"]["NewGag"]["properties"]["evidence"].is_object());
     let gag_def = &schema["$defs"]["RunningGagReview"];
     assert!(gag_def["properties"]["id"].get("enum").is_none());
     let gag_required = gag_def["required"].as_array().unwrap();
@@ -142,8 +144,8 @@ fn bind_sets_per_turn_history_prefix_scope_isolation_and_required_from_entry_id(
     );
 
     let mut review = PlanningRequest::new(
-        PlanningTask::ComedyReview,
-        make_req("drama_comedy_review"),
+        PlanningTask::Background,
+        make_req("background_update"),
         vec![],
         HistoryPolicy::compact(60000, 8).unwrap(),
     );

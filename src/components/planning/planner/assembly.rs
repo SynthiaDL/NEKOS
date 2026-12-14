@@ -614,6 +614,27 @@ impl WorldPlanningSession<'_> {
                 "hook changes must cite newly committed event turns",
             ));
         }
+        if let Some(gag) = &value.facts.new_gag
+            && (self.gag_discovery_turn(state)? != Some(gag.evidence.turn)
+                || gag.actors.iter().any(|actor| {
+                    actor == &self.context.session.player_character
+                        || !self.state.background.foreground.contains(actor)
+                }))
+        {
+            return Err(invalid(
+                "new_gag needs permission, the latest newly committed turn and foreground NPCs",
+            ));
+        }
+        if let Some(review) = &value.facts.running_gag
+            && review
+                .evidence
+                .iter()
+                .any(|c| !event_turns.contains(&c.turn))
+        {
+            return Err(invalid(
+                "running_gag review must cite newly committed event turns",
+            ));
+        }
         let mut creative = creative.reconciled(
             &value.facts,
             &committed,
@@ -626,6 +647,17 @@ impl WorldPlanningSession<'_> {
             event_designer.wish.max_unperformed_attempts,
             &event_designer.payoff.backoff_schedule_turns,
         )?;
+        // Existing snapshots can have a pending beat even after the feature is disabled.
+        // Settle it once, then release the plot slot before the online gates are scheduled.
+        if !event_designer.comedy_escalation.enabled
+            && let Some(mut gag) = creative.running_gag.take()
+        {
+            gag.status = crate::components::planning::drama::events::RunningGagStatus::Dropped;
+            gag.pending_beat_review = false;
+            gag.pending_resolution = false;
+            gag.end_reason = Some("escalation_disabled".into());
+            creative.ended_running_gags.push(gag);
+        }
         let targets = self.setup_targets(state)?;
         if targets.is_empty() && !value.facts.candidates.is_empty() {
             return Err(invalid("no committed setup target for new candidates"));

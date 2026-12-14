@@ -362,7 +362,6 @@ impl DramaState {
                             evidence: vec![],
                             reason: String::new(),
                         },
-                        opening: None,
                     };
                     self.prepare_allocation(direction, &eligibility, config, turn)?
                         .install();
@@ -485,7 +484,6 @@ impl DramaState {
                 evidence: vec![],
                 reason: String::new(),
             },
-            opening: None,
         };
         let allocation = match self.prepare_allocation_from_eligibility(
             direction,

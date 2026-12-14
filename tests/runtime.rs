@@ -4,8 +4,6 @@ mod planning_config;
 
 #[path = "runtime/audits.rs"]
 mod audits;
-#[path = "runtime/comedy_review.rs"]
-mod comedy_review;
 #[path = "runtime/commit.rs"]
 mod commit;
 mod common;

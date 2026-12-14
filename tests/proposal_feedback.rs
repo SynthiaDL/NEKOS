@@ -251,7 +251,7 @@ fn current_saved_state_requires_feedback_while_review_wire_allows_no_rejections(
 }
 
 #[test]
-fn opening_rejection_removes_only_creative_plan_and_preserves_hooks() {
+fn retired_opening_reference_cannot_reject_a_direction() {
     use nekos::components::planning::drama::Direction;
     use nekos::components::planning::drama::DirectionCore;
     use nekos::components::planning::drama::Status;
@@ -263,16 +263,6 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_hooks() {
     ] {
         let mut s = fixture();
         s.directions.push(Direction {
-            opening: Some(nekos::components::planning::drama::events::ComedyOpening {
-                mode: ComedyBeatMode::Closing,
-                buildup: "buildup".into(),
-                punch: "punch".into(),
-                aftershock: Some("aftershock".into()),
-                actors: vec!["a".into()],
-                selection_actors: vec!["a".into()],
-                unresolved: None,
-                gag_premise: None,
-            }),
             core: DirectionCore {
                 id: "recipe-direction".into(),
                 selections: vec![],
@@ -287,15 +277,9 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_hooks() {
         let mut r = rejection(scope.clone());
         r.proposal_ref = "opening:recipe-direction:turn-3".into();
         let mut records = vec![];
-        merge_rejections(&mut records, &catalog(&s, 3), &[r], "audit", 3).unwrap();
-        s.reject_proposals(&records, &[3, 6, 12]);
+        assert!(merge_rejections(&mut records, &catalog(&s, 3), &[r], "audit", 3).is_err());
         assert_eq!(s.creative.hooks, before);
-        assert!(s.directions.iter().all(|d| d.opening.is_none()));
         assert_eq!(s.directions.len(), 1);
-        assert!(s.ended.is_empty());
-        s.reject_proposals(&records, &[3, 6, 12]);
-        assert_eq!(s.directions.len(), 1);
-        assert!(s.ended.is_empty());
     }
 }
 #[test]
@@ -457,23 +441,9 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
             evidence: vec![],
             reason: String::new(),
         },
-        opening: Some(ComedyOpening {
-            mode: ComedyBeatMode::Volley,
-            buildup: "把点心盒当成机密".into(),
-            punch: "这是机密点心！".into(),
-            aftershock: Some("香草冷面拆穿".into()),
-            actors: vec!["红豆".into()],
-            selection_actors: vec!["红豆".into()],
-            unresolved: Some("香草是否接招".into()),
-            gag_premise: Some("SECRET_GAG_PREMISE".into()),
-        }),
     });
-    s.creative.selected_comedy_beat = Some(SelectedComedyBeat {
-        id: "beat-1".into(),
-        kind: StandaloneComedyKind::Escalation {
-            gag_id: "SECRET_GAG_ID".into(),
-        },
-        opening: ComedyOpening {
+    s.creative.selected_comedy_beat = Some({
+        let opening = ComedyOpening {
             mode: ComedyBeatMode::Closing,
             buildup: "加码收尾".into(),
             punch: "直接封箱！".into(),
@@ -482,7 +452,11 @@ fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repeti
             selection_actors: vec![],
             unresolved: None,
             gag_premise: None,
-        },
+        };
+        serde_json::from_value::<SelectedComedyBeat>(serde_json::json!({
+            "id": "beat-1", "kind": "escalation", "gag_id": "SECRET_GAG_ID", "opening": opening
+        }))
+        .unwrap()
     });
     s.creative.selected_environment = Some(SelectedEnvironmentProposal {
         id: "env-1".into(),

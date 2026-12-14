@@ -303,12 +303,6 @@ fn disabled_drama_skips_external_files_and_roster_but_validates_static_ranges() 
             }),
         ),
         (
-            "comedy.candidate_count == 0",
-            Box::new(|v: &mut toml::Value| {
-                v["drama_designer"]["event_designer"]["comedy"]["candidate_count"] = 0.into();
-            }),
-        ),
-        (
             "setups.max_active_hooks == 0",
             Box::new(|v: &mut toml::Value| {
                 v["drama_designer"]["event_designer"]["setups"]["max_active_hooks"] = 0.into();
@@ -322,24 +316,10 @@ fn disabled_drama_skips_external_files_and_roster_but_validates_static_ranges() 
             }),
         ),
         (
-            "comedy_review.timeout_seconds == 0",
+            "reactive_comedy.probability > 1",
             Box::new(|v: &mut toml::Value| {
-                v["drama_designer"]["event_designer"]["comedy_review"]["timeout_seconds"] =
-                    0.into();
-            }),
-        ),
-        (
-            "comedy_revision.timeout_seconds == 0",
-            Box::new(|v: &mut toml::Value| {
-                v["drama_designer"]["event_designer"]["comedy_revision"]["timeout_seconds"] =
-                    0.into();
-            }),
-        ),
-        (
-            "reactive_comedy.candidate_count > 20",
-            Box::new(|v: &mut toml::Value| {
-                v["drama_designer"]["event_designer"]["reactive_comedy"]["candidate_count"] =
-                    21.into();
+                v["drama_designer"]["event_designer"]["reactive_comedy"]["probability"] =
+                    1.2.into();
             }),
         ),
         (

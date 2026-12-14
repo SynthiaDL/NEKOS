@@ -294,15 +294,15 @@ fn opening_edit_authority_uses_typed_pending_proposals_not_reference_spelling() 
     let context = context();
     let proposals = [Proposal {
         reference: "renamed-current-proposal".into(),
-        content: ProposalContent::Opening {
-            direction_id: "d".into(),
+        content: ProposalContent::ComedyEscalation {
+            gag_id: "gag".into(),
             opening: ComedyOpening {
                 mode: ComedyBeatMode::Closing,
                 buildup: "extra comment".into(),
                 punch: "line".into(),
                 aftershock: Some("after".into()),
                 actors: vec!["npc".into()],
-                selection_actors: vec!["npc".into()],
+                selection_actors: vec![],
                 unresolved: None,
                 gag_premise: None,
             },

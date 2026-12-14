@@ -26,7 +26,7 @@ fn background(actors: &[String]) -> Background {
 }
 
 #[test]
-fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable() {
+fn future_rejection_ends_escalation_while_keeping_direction_and_hooks_updatable() {
     use nekos::components::planning::proposals::*;
     let settings = settings();
     let actors = &settings.planner().characters;
@@ -51,16 +51,6 @@ fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable()
             evidence: vec![],
             reason: String::new(),
         },
-        opening: Some(nekos::components::planning::drama::events::ComedyOpening {
-            mode: nekos::components::planning::drama::events::ComedyBeatMode::Closing,
-            buildup: "start".into(),
-            punch: "line".into(),
-            aftershock: Some("after".into()),
-            actors: vec![actor.clone()],
-            selection_actors: vec![actor.clone()],
-            unresolved: None,
-            gag_premise: None,
-        }),
     };
     let mut drama = DramaState::default();
     drama.directions = vec![direction];
@@ -76,6 +66,10 @@ fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable()
         created_turn: 1,
         created_at: NOW.into(),
     });
+    drama.creative.selected_comedy_beat = Some(serde_json::from_value(serde_json::json!({
+        "kind": "escalation", "id":"beat", "gag_id":"gag",
+        "opening":{"mode":"closing","buildup":"start","punch":"line","actors":[actor],"selection_actors":[]}
+    })).unwrap());
     let catalog = ProposalCatalog::new(catalog(&drama, 2));
     let rejected = Rejections::new(vec![ProposalRejection {
         proposal_ref: catalog[0].reference.clone(),
@@ -90,9 +84,10 @@ fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable()
     let mut records = vec![];
     rejected.merge_into(&mut records, "audit", 2);
     drama.reject_proposals(&records, &[3, 6, 12]);
+    assert!(drama.creative.selected_comedy_beat.is_none());
+    assert!(drama.creative.gag_discovery_blocked);
     assert_eq!(drama.creative.hooks.len(), 1);
     assert_eq!(drama.directions.len(), 1);
-    assert!(drama.directions[0].opening.is_none());
     let selection = &drama.directions[0].core.selections[0];
     let reviews = vec![Review {
         direction_id: "direction".into(),
@@ -194,8 +189,6 @@ fn capacity_limits_new_batch() {
                         stays_in: None,
                     }],
                 },
-
-                opening: None,
             });
         }
         let settings =

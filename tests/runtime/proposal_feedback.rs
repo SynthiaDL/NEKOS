@@ -1,6 +1,6 @@
 use super::support::{
-    CreativeClient, EndpointClient, FakeReviewClient, FakeWriter, database, draft, event_prompts,
-    output, warmup_drama,
+    CreativeClient, FakeReviewClient, FakeWriter, database, draft, event_prompts, output,
+    warmup_drama,
 };
 use crate::support::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
@@ -182,12 +182,9 @@ impl nekos_inference::types::StructuredClient for SupplyCreator {
     > {
         Box::pin(async move {
             let mut result = self.0.complete(r).await?;
-            if let Some(items) = result.value["candidates"].as_array_mut() {
-                for (i, item) in items.iter_mut().enumerate() {
-                    item["buildup"] =
-                        format!("供货单{i}：时雨把确认单夹进书里，便算嘉祥已经接受供货").into();
-                    item["punch"] = "嘉祥已接单，众人讨论如何赶工".into();
-                }
+            if let Some(item) = result.value.get_mut("opening") {
+                item["buildup"] = "供货单：时雨把确认单夹进书里，便算嘉祥已经接受供货".into();
+                item["punch"] = "嘉祥已接单，众人讨论如何赶工".into();
             }
             Ok(result)
         })
@@ -213,13 +210,14 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     let captured_inputs = writer.writes.clone();
     let mut prompts = event_prompts();
     prompts.edit_drama(|drama| {
+        drama.event_designer_mut().comedy_escalation.enabled = true;
         for f in drama.facets_mut() {
             f.comedy_eligible = true;
         }
     });
     let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), prompts.clone())
         .unwrap()
-        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .with_fixture_recognition(super::creative::gag_planner(3))
         .with_fixture_creative(Arc::new(creator.clone()));
     let result = runtime
         .run_turn(&session.id, "今天先看看，不一定做。", "reject-supply")
@@ -233,11 +231,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .find(|v| v.get("drama_directions").is_some())
         .unwrap();
-    assert!(
-        revised["drama_directions"]
-            .get("direction_openings")
-            .is_none()
-    );
+    assert!(revised["drama_directions"].get("comedy_beat").is_none());
     assert!(
         revised["drama_directions"]["directions_by_actor"]
             .as_array()
@@ -250,9 +244,11 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     let state = world.drama.as_ref().unwrap();
     assert_eq!(state.creative.proposal_rejections.len(), 1);
     assert!(state.creative.hooks.is_empty());
-    assert!(state.directions.iter().all(|d| d.opening.is_none()));
-    let nekos::components::planning::proposals::ProposalContent::Opening { opening, .. } =
-        &state.creative.proposal_rejections[0].original.content
+    assert!(state.creative.selected_comedy_beat.is_none());
+    assert!(state.creative.gag_discovery_blocked);
+    let nekos::components::planning::proposals::ProposalContent::ComedyEscalation {
+        opening, ..
+    } = &state.creative.proposal_rejections[0].original.content
     else {
         panic!("opening archive")
     };
@@ -270,7 +266,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         event_prompts(),
     )
     .unwrap()
-    .with_fixture_recognition(Arc::new(EndpointClient::default()))
+    .with_fixture_recognition(Arc::new(super::support::EndpointClient::default()))
     .with_fixture_creative(Arc::new(creator));
     let later = next
         .run_turn(&session.id, "继续看看", "after-rejection")
@@ -305,13 +301,14 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
     ]);
     let mut prompts = event_prompts();
     prompts.edit_drama(|drama| {
+        drama.event_designer_mut().comedy_escalation.enabled = true;
         for f in drama.facets_mut() {
             f.comedy_eligible = true;
         }
     });
     let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), prompts.clone())
         .unwrap()
-        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .with_fixture_recognition(super::creative::gag_planner(3))
         .with_fixture_creative(Arc::new(creator.clone()));
     runtime
         .run_turn(&session.id, "今天先看看，不一定做。", "verify-supply")
@@ -329,7 +326,8 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         ["verification"]
     );
     assert!(!state.directions.is_empty());
-    assert!(state.directions.iter().all(|d| d.opening.is_none()));
+    assert!(state.creative.selected_comedy_beat.is_none());
+    assert!(state.creative.gag_discovery_blocked);
     assert_eq!(*corrector.verification_calls.lock().unwrap(), 2);
     assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
 }
@@ -354,13 +352,14 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
         ]);
         let mut prompts = event_prompts();
         prompts.edit_drama(|drama| {
+            drama.event_designer_mut().comedy_escalation.enabled = true;
             for f in drama.facets_mut() {
                 f.comedy_eligible = true;
             }
         });
         let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), prompts.clone())
             .unwrap()
-            .with_fixture_recognition(Arc::new(EndpointClient::default()))
+            .with_fixture_recognition(super::creative::gag_planner(3))
             .with_fixture_creative(Arc::new(creator.clone()));
         assert!(
             runtime
@@ -387,7 +386,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             prompts,
         )
         .unwrap()
-        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .with_fixture_recognition(super::creative::gag_planner(3))
         .with_fixture_creative(Arc::new(creator.clone()));
         retry
             .run_turn(&session.id, "今天先看看，不一定做。", "failed-supply")
@@ -409,14 +408,13 @@ async fn context_rejected_review_repair_preserves_first_billable_reply() {
         reject_repair_context: true,
         ..Default::default()
     };
-    let runtime = fixture_runtime(
-        storage.clone(),
-        FakeWriter::successful(1),
-        corrector,
-        event_prompts(),
-    )
+    let runtime = fixture_runtime(storage.clone(), FakeWriter::successful(1), corrector, {
+        let mut p = event_prompts();
+        p.edit_drama(|drama| drama.event_designer_mut().comedy_escalation.enabled = true);
+        p
+    })
     .unwrap()
-    .with_fixture_recognition(Arc::new(EndpointClient::default()))
+    .with_fixture_recognition(super::creative::gag_planner(3))
     .with_fixture_creative(Arc::new(SupplyCreator::default()));
     let error = runtime
         .run_turn(&session.id, "继续", "repair-ctx")

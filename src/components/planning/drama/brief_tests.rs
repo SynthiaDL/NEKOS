@@ -1,7 +1,7 @@
 use super::*;
 use crate::components::planning::drama::events::{
     ComedyBeatMode, ComedyOpening, RunningGag, RunningGagOrigin, RunningGagStatus,
-    SelectedComedyBeat, StandaloneComedyKind,
+    SelectedComedyBeat,
 };
 
 use crate::planning_test_support::drama_writer_contracts;
@@ -9,12 +9,10 @@ use crate::planning_test_support::drama_writer_contracts;
 #[test]
 fn writer_projection_strips_gag_premise_and_internal_counters() {
     let mut state = DramaState::default();
-    state.creative.selected_comedy_beat = Some(SelectedComedyBeat {
-        id: "beat-1".into(),
-        kind: StandaloneComedyKind::Escalation {
-            gag_id: "gag-1".into(),
-        },
-        opening: ComedyOpening {
+    state.creative.selected_comedy_beat = Some(SelectedComedyBeat::escalation(
+        "beat-1".into(),
+        "gag-1".into(),
+        ComedyOpening {
             mode: ComedyBeatMode::Closing,
             buildup: "escalate buildup".into(),
             punch: "punch".into(),
@@ -24,7 +22,7 @@ fn writer_projection_strips_gag_premise_and_internal_counters() {
             unresolved: None,
             gag_premise: Some("secret premise".into()),
         },
-    });
+    ));
     state.creative.running_gag = Some(RunningGag {
         id: "gag-1".into(),
         origin: RunningGagOrigin::ReactiveComedy,
@@ -111,16 +109,6 @@ fn writer_projection_strips_backend_hook_event_facet_coupling_and_stale_rejectio
             evidence: vec![],
             reason: "drawn".into(),
         },
-        opening: Some(ComedyOpening {
-            mode: ComedyBeatMode::Closing,
-            buildup: "comedy buildup".into(),
-            punch: "punchline".into(),
-            aftershock: None,
-            actors: vec!["a".into()],
-            selection_actors: vec!["a".into()],
-            unresolved: None,
-            gag_premise: None,
-        }),
     });
     state.directions.push(Direction {
         core: DirectionCore {
@@ -141,7 +129,6 @@ fn writer_projection_strips_backend_hook_event_facet_coupling_and_stale_rejectio
             evidence: vec![],
             reason: "paused".into(),
         },
-        opening: None,
     });
     state.creative.hooks.push(Hook {
         id: "hook-payoff-2".into(),
@@ -208,14 +195,20 @@ fn writer_projection_strips_backend_hook_event_facet_coupling_and_stale_rejectio
     let text = value.to_string();
 
     // Expected factual & creative guidance remains visible.
-    assert_eq!(value["directions_by_actor"][0]["facet"]["description"], "FACET_DESC");
-    assert_eq!(value["directions_by_actor"][0]["facet"]["boundary"], "FACET_BOUNDARY");
-    assert_eq!(value["directions_by_actor"][0]["characterization"], "CHAR_TEXT");
+    assert_eq!(
+        value["directions_by_actor"][0]["facet"]["description"],
+        "FACET_DESC"
+    );
+    assert_eq!(
+        value["directions_by_actor"][0]["facet"]["boundary"],
+        "FACET_BOUNDARY"
+    );
+    assert_eq!(
+        value["directions_by_actor"][0]["characterization"],
+        "CHAR_TEXT"
+    );
     assert!(value["directions_by_actor"][0].get("opening").is_none());
-    assert_eq!(value["direction_openings"][0]["buildup"], "comedy buildup");
-    assert_eq!(value["direction_openings"][0]["punch"], "punchline");
-    assert!(value["direction_openings"][0].get("unresolved").is_none());
-    assert!(value["direction_openings"][0].get("new_details").is_none());
+    assert!(value.get("direction_openings").is_none());
     assert_eq!(value["suspended_directions"], serde_json::json!([["b"]]));
     assert!(value.get("optional_setups").is_none());
     assert_eq!(
@@ -315,7 +308,6 @@ fn writer_projection_omits_empty_state_and_assembles_conditional_contract_clause
                 stays_in: stays.map(str::to_owned),
             }],
         },
-        opening: None,
     };
 
     // New single_beat without stays_in or suspended/replaced: only matching clauses appear.

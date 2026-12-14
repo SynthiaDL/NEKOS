@@ -340,7 +340,7 @@ fn events_input_includes_scheduled_hooks_and_keeps_ready_items_until_observed() 
             json!({"activity_turns":[{"turn":1,"scenes":[],"activities":[]}],"pending_requests":[]}),
         )
         .unwrap(),
-        RecognitionResult::decode(PlanningTask::Events, json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[]}}))
+        RecognitionResult::decode(PlanningTask::Events, json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[],"new_gag":null}}))
             .unwrap(),
     ];
     let checked = parts
@@ -388,7 +388,8 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
     };
     let persona = json!({"appearances":[],"eligibility":characters.iter().map(|actor| json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()});
     let interaction = json!({"activity_turns":[],"pending_requests":[]});
-    let events = json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[]}});
+    let events =
+        json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[],"new_gag":null}});
     let parts = vec![
         RecognitionResult::decode(PlanningTask::Persona, persona.clone()).unwrap(),
         RecognitionResult::decode(PlanningTask::Interaction, interaction).unwrap(),
@@ -535,7 +536,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
         serde_json::json!({"activity_turns":[],"pending_requests":[]}),
     )
     .unwrap();
-    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}})).unwrap();
+    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[],"running_gag":null,"new_gag":null,"environment_performed":null,"wish_performed":null}})).unwrap();
     let validated = [&persona, &interaction, &events]
         .into_iter()
         .map(|result| {

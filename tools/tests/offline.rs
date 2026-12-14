@@ -1,6 +1,6 @@
 //! Exercise export and decoding paths with missing provider binaries: these tests cannot call a model.
 use nekos::components::planning::state::PlanningState;
-use nekos_tools::designer::{designer_request, validate_designer_output};
+use nekos_tools::designer::EscalationInput;
 use serde_json::{Value, json};
 use std::{
     io::Write,
@@ -10,8 +10,19 @@ use std::{
 fn fixture_root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/config"))
 }
-fn comedy_input() -> nekos_tools::designer::DesignerInput {
+fn escalation_input() -> Value {
     serde_json::from_str(include_str!("../../tests/fixtures/drama-comedy-input.json")).unwrap()
+}
+
+fn escalation_config() -> nekos::components::planning::drama::events::ComedyEscalationConfig {
+    nekos::components::planning::config::file::load_drama_config(
+        &fixture_root().join("planning.toml"),
+    )
+    .unwrap()
+    .unwrap()
+    .event_designer()
+    .comedy_escalation
+    .clone()
 }
 fn isolate_bindings(value: &mut toml::Value) {
     match value {
@@ -125,11 +136,11 @@ fn command(binary: &str, temp: &Path) -> Command {
     command
 }
 #[test]
-fn designer_export_and_candidate_count_pair_need_no_backend() {
+fn escalation_export_needs_no_backend() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("input.json");
     let out = dir.path().join("request.json");
-    std::fs::write(&input, serde_json::to_vec(&comedy_input()).unwrap()).unwrap();
+    std::fs::write(&input, serde_json::to_vec(&escalation_input()).unwrap()).unwrap();
     let result = command(env!("CARGO_BIN_EXE_drama_probe"), dir.path())
         .arg("--config")
         .arg(fixture_root().join("planning.toml"))
@@ -146,96 +157,61 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
     );
     let artifact: Value = serde_json::from_slice(&std::fs::read(out).unwrap()).unwrap();
     assert_eq!(artifact["called"], false);
-    assert_eq!(artifact["input"]["phase"], "comedy");
-    std::fs::write(
-        dir.path().join("latency-cases.json"),
-        serde_json::to_vec(&json!([{"key":"beach","input":comedy_input()}])).unwrap(),
-    )
-    .unwrap();
-    let result = command(env!("CARGO_BIN_EXE_comedy_latency_probe"), dir.path())
-        .arg(dir.path())
-        .args(["1", "1"])
-        .arg("--export-only")
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let one: Value =
-        serde_json::from_slice(&std::fs::read(dir.path().join("request-beach-n1.json")).unwrap())
-            .unwrap();
-    let five: Value =
-        serde_json::from_slice(&std::fs::read(dir.path().join("request-beach-n5.json")).unwrap())
-            .unwrap();
-    let one_inst = one["instructions"].as_str().unwrap();
-    let five_inst = five["instructions"].as_str().unwrap();
-    assert!(one_inst.ends_with("## 候选数量上限（candidate_count）\n1"));
-    assert!(five_inst.ends_with("## 候选数量上限（candidate_count）\n5"));
+    assert_eq!(artifact["input"]["task"]["next_beat"], 2);
+    assert_eq!(artifact["input"]["task"]["past_soft_horizon"], false);
     assert_eq!(
-        one_inst.strip_suffix("1"),
-        five_inst.strip_suffix("5"),
-        "shared base instructions must stay identical across candidate counts"
+        artifact["input"]["task"]["allowed_decisions"],
+        json!(["escalate", "resolve", "drop"])
     );
-    assert_eq!(one["schema"]["$defs"], five["schema"]["$defs"]);
-    assert_eq!(one["schema"]["properties"]["candidates"]["maxItems"], 1);
-    assert_eq!(five["schema"]["properties"]["candidates"]["maxItems"], 5);
-    assert!(one["input"].get("candidate_count").is_none());
-    assert!(five["input"].get("candidate_count").is_none());
-    assert!(one["input"].get("player_character").is_none());
-    assert!(five["input"].get("player_character").is_none());
+    assert!(artifact["input"].get("player_character").is_none());
+    assert!(artifact["schema"]["properties"]["decision"].is_object());
 }
+
 #[test]
-fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
-    let planning_path =
-        fixture_root().join("planning.toml");
-    let mut config = nekos::components::planning::config::file::load_drama_config(&planning_path)
+fn escalation_rejects_offscreen_actors_and_forbidden_decisions() {
+    let mut config = escalation_config();
+    config.hard_max_beats = 3;
+    config.soft_beats = 2;
+    let checked = serde_json::from_value::<EscalationInput>(escalation_input())
         .unwrap()
+        .check(&config)
+        .unwrap();
+    let request = checked.request().unwrap();
+    let mut output = json!({"decision":"escalate", "opening":{
+        "mode":"volley", "buildup":"巧克力举起小桶拦住浪花", "punch":"要求海浪带小鱼干来换门票",
+        "aftershock":null, "actors":["巧克力"], "selection_actors":[],
+        "unresolved":"等嘉祥决定是否放行", "gag_premise":null
+    }});
+    let decision = checked
+        .check_output(request.check_output(output.clone()).unwrap())
+        .unwrap();
+    assert_eq!(serde_json::to_value(decision).unwrap(), "escalate");
+    let mut limit = escalation_input();
+    limit["task"]["prior_beats"]
+        .as_array_mut()
         .unwrap()
-        .event_designer()
-        .clone();
-    config.comedy.candidate_count = 1;
-    let request = designer_request(&config, &comedy_input().check().unwrap()).unwrap();
-    let mut candidate = json!({
-        "mode":"closing",
-        "buildup":"巧克力邀请香草一起挖沙，越堆越高。",
-        "punch":"巧克力宣布要筑起能挡住海浪的猫娘堡垒。",
-        "aftershock":"香草递上小桶但冷面吐槽再挖下去涨潮先淹到自己。",
-        "actors":["巧克力","香草"],
-        "selection_actors":["巧克力"],
-        "unresolved":null,
-        "gag_premise":null
-    });
-    assert_eq!(
-        validate_designer_output(
-            &comedy_input().check().unwrap(),
-            config.comedy.candidate_count,
-            request
-                .check_output(json!({"candidates":[candidate.clone()]}))
-                .unwrap()
-        )
-        .unwrap()["valid_indices"],
-        json!([0])
-    );
+        .push(json!("巧克力用沙铲在门口画了条线。"));
+    let last = serde_json::from_value::<EscalationInput>(limit)
+        .unwrap()
+        .check(&config)
+        .unwrap();
+    let error = last
+        .check_output(request.check_output(output.clone()).unwrap())
+        .unwrap_err();
+    assert!(error.to_string().contains("not allowed"), "{error}");
+    output["opening"]["actors"] = json!(["巧克力", "不在场的人"]);
     assert!(
-        request
-            .check_output(json!({"candidates":[candidate.clone(),candidate.clone()]}))
+        checked
+            .check_output(request.check_output(output).unwrap())
             .is_err()
     );
-    candidate["actors"] = json!(["巧克力", "不在场的人"]);
-    assert_eq!(
-        validate_designer_output(
-            &comedy_input().check().unwrap(),
-            config.comedy.candidate_count,
-            request
-                .check_output(json!({"candidates":[candidate]}))
-                .unwrap()
-        )
-        .unwrap()["valid_indices"],
-        json!([])
-    );
+    let drop = json!({"decision":"drop", "opening":null});
+    let decision = last
+        .check_output(request.check_output(drop).unwrap())
+        .unwrap();
+    assert_eq!(serde_json::to_value(decision).unwrap(), "drop");
 }
+
 #[test]
 fn persona_export_is_a_persona_contract() {
     let dir = tempfile::tempdir().unwrap();
@@ -403,24 +379,34 @@ fn backend_comparison_requires_its_own_review_config_path() {
 }
 
 #[test]
-fn comedy_count_is_only_in_the_static_request_contract() {
-    let mut config = nekos::components::planning::config::file::load_drama_config(
-        &fixture_root().join("planning.toml"),
-    )
-    .unwrap()
-    .unwrap()
-    .event_designer()
-    .clone();
-    config.comedy.candidate_count = 1;
-    let count = config.comedy.candidate_count;
-    let request = designer_request(&config, &comedy_input().check().unwrap()).unwrap();
-    let payload: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
-    assert!(payload.get("candidate_count").is_none());
-    assert!(payload.get("player_character").is_none());
-    assert!(
-        request
-            .instructions
-            .ends_with(&format!("## 候选数量上限（candidate_count）\n{count}"))
+fn escalation_keeps_allowed_decisions_in_dynamic_input_only() {
+    let mut config = escalation_config();
+    config.soft_beats = 2;
+    config.hard_max_beats = 4;
+    let build = |v| {
+        serde_json::from_value::<EscalationInput>(v)
+            .unwrap()
+            .check(&config)
+            .unwrap()
+            .request()
+            .unwrap()
+    };
+    let nonempty = build(escalation_input());
+    let mut blank = escalation_input();
+    blank["current_input"] = json!("");
+    let empty = build(blank);
+    assert_eq!(nonempty.schema, empty.schema);
+    assert_eq!(nonempty.instructions, empty.instructions);
+    let payload: Value = serde_json::from_str(&empty.input.text()).unwrap();
+    assert_eq!(
+        payload["task"]["allowed_decisions"],
+        json!(["resolve", "drop"])
+    );
+    let payload: Value = serde_json::from_str(&nonempty.input.text()).unwrap();
+    assert_eq!(payload["task"]["past_soft_horizon"], true);
+    assert_eq!(
+        payload["task"]["allowed_decisions"],
+        json!(["escalate", "resolve", "drop"])
     );
 }
 
@@ -447,7 +433,7 @@ fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("input.json");
     let out = dir.path().join("request.json");
-    std::fs::write(&input, serde_json::to_vec(&comedy_input()).unwrap()).unwrap();
+    std::fs::write(&input, serde_json::to_vec(&escalation_input()).unwrap()).unwrap();
     let call_attempt = command(env!("CARGO_BIN_EXE_drama_probe"), dir.path())
         .arg("--config")
         .arg(fixture_root().join("planning.toml"))

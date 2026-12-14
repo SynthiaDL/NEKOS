@@ -6,27 +6,22 @@
     "嘉祥"
   ],
   "player_character": "嘉祥",
-  "current_input": "嘉祥：*坐在遮阳伞下看着大家*",
+  "current_input": "嘉祥：要是海浪来敲门，你们也要收门票吗？",
   "current_time": "2026-10-04T10:00:00Z",
-  "committed_turns": [],
+  "committed_turns": [
+    {
+      "turn": 1,
+      "user": "嘉祥：这座沙堡谁负责看门？",
+      "narrative": "巧克力：巧克力来！从现在开始，进这座沙堡要交一条小鱼干喵！"
+    }
+  ],
   "task": {
-    "direction_id": "fixture",
-    "selections": [
-      {
-        "actor": "巧克力",
-        "facet": {
-          "id": "chocola_1",
-          "description": "好奇并主动尝试新事物，与新事物玩闹"
-        },
-        "realization": {
-          "scale": "multi_beat",
-          "required": true,
-          "relation": "participation",
-          "counterpart": "香草",
-          "player_dependent": false
-        }
-      }
+    "premise": "巧克力守着沙堡，想用小鱼干当门票。",
+    "actors": [
+      "巧克力"
+    ],
+    "prior_beats": [
+      "巧克力宣布进沙堡要交一条小鱼干。"
     ]
-  },
-  "phase": "comedy"
+  }
 }

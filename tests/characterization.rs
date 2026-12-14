@@ -304,8 +304,6 @@ fn old_selection_and_mixed_direction_lifetime() {
             evidence: vec![],
             reason: String::new(),
         },
-
-        opening: None,
     });
     let encoded = serde_json::to_string(&state).unwrap();
     let mut state: DramaState = serde_json::from_str(&encoded).unwrap();
@@ -379,7 +377,7 @@ fn ordinary_allocations_wait_for_post_draw_characterizations() {
             "eligibility": chars.iter().map(|a| json!({
                 "actor": a, "available": true, "exclusions": [], "active_facets": []
             })).collect::<Vec<_>>(),
-            "facts": {"amendments": [], "candidates": [], "hooks": []},
+            "facts": {"amendments": [], "candidates": [], "hooks": [], "new_gag": null},
             "activity_turns": [],
             "pending_requests": []
         }))
@@ -448,8 +446,6 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
             evidence: vec![],
             reason: String::new(),
         },
-
-        opening: None,
     });
     p = WorldPlanningSession::new(
         nekos::components::planning::state::StoredPlanningState::new(world)
@@ -1208,7 +1204,6 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
             evidence: vec![],
             reason: String::new(),
         },
-        opening: None,
     };
     let mut initial_drama = DramaState::default();
     initial_drama.directions.push(live_direction);
@@ -1298,16 +1293,6 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
 
     assert!(planner.has_pending_ordinary_draw());
     assert!(planner.finalize_relationship_characterization().is_err());
-    assert!(
-        planner
-            .state()
-            .drama
-            .as_ref()
-            .unwrap()
-            .clone()
-            .accept_comedy_opening("live-azuki", None)
-            .is_err()
-    );
     let before_resolve = planner.state().drama.as_ref().unwrap();
     assert_eq!(before_resolve.directions.len(), 1);
     assert_eq!(before_resolve.directions[0].core.id, "live-azuki");

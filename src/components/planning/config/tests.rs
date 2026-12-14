@@ -85,7 +85,10 @@ fn checked_settings_validate_logical_windows_and_expose_task_histories() {
     assert!(all.iter().any(|(t, _)| *t == PlanningTask::TurnTone));
     assert!(!all.iter().any(|(t, _)| *t == PlanningTask::Coupling));
     assert!(all.iter().any(|(t, _)| *t == PlanningTask::WishGeneration));
-    assert!(!all.iter().any(|(t, _)| *t == PlanningTask::ComedyReview));
+    assert!(
+        all.iter()
+            .any(|(t, _)| *t == PlanningTask::ComedyEscalation)
+    );
     assert_eq!(
         checked.task_history(PlanningTask::Coupling),
         Some(HistoryPolicy::compact(12000, 8).unwrap())

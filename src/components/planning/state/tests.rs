@@ -30,6 +30,7 @@ fn current_state_roundtrips_and_historical_versions_require_explicit_migration()
         37,
         38,
         39,
+        40,
         PlanningState::VERSION + 1,
     ] {
         value["version"] = serde_json::json!(version);

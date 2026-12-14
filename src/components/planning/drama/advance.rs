@@ -25,7 +25,6 @@ pub(crate) enum CreativeTarget {
     Payoff(String),
     ReactiveComedy {
         interaction_targets: Vec<String>,
-        pending_requests: Vec<super::activity::PendingRequest>,
     },
     ComedyEscalation {
         gag_id: String,
@@ -144,11 +143,16 @@ impl DramaState {
         let plot_open = trace.plot_roll < ctx.writer_policy.plot_probability;
         let character_open = trace.character_roll < ctx.writer_policy.character_probability;
         let allow_event_design = !self.strongly_coupled();
+        // Remember that this turn already addressed a gag, even if it is dropped or vetoed.
+        self.creative.gag_discovery_blocked =
+            !allow_event_design || self.creative.running_gag.is_some();
         if let Some(gag) = self.creative.running_gag.as_ref()
             && gag.status == super::events::RunningGagStatus::Active
         {
             let reason = if !allow_event_design {
                 Some("强活动耦合打断了连续笑点")
+            } else if scene_transition {
+                Some("转场或跳时中断了连续笑点")
             } else if !gag.actors.iter().any(|actor| foreground.contains(actor)) {
                 Some("连续笑点核心角色已全部离开现场")
             } else {
@@ -177,14 +181,7 @@ impl DramaState {
             .flatten();
         let reactive_target = (allow_event_design && plot_open && escalation.is_none())
             .then(|| {
-                self.draw_reactive_comedy(
-                    ctx,
-                    a,
-                    foreground,
-                    turn_tone,
-                    scene_transition,
-                    &mut trace,
-                )
+                self.draw_reactive_comedy(ctx, foreground, turn_tone, scene_transition, &mut trace)
             })
             .flatten();
         let payoff = (allow_event_design
@@ -237,7 +234,7 @@ impl DramaState {
             None
         };
         // A new persona direction can share a turn with a plot beat. The optional
-        // comedy design for its facet still uses the single creative slot.
+        // comedy permission for its facet still uses the single creative slot.
         let mut target = if let Some(gag_id) = escalation {
             Some(CreativeTarget::ComedyEscalation { gag_id })
         } else {
@@ -298,7 +295,6 @@ impl DramaState {
     fn draw_reactive_comedy(
         &self,
         ctx: &DramaAdvanceContext<'_>,
-        assessment: &super::InterventionAssessment,
         foreground: &[String],
         turn_tone: Option<&super::events::TurnToneVerdict>,
         scene_transition: bool,
@@ -353,14 +349,6 @@ impl DramaState {
         });
         triggered.then(|| CreativeTarget::ReactiveComedy {
             interaction_targets: tone.interaction_targets.clone(),
-            pending_requests: assessment
-                .pending_requests
-                .iter()
-                .filter(|request| {
-                    foreground.contains(&request.from) && foreground.contains(&request.to)
-                })
-                .cloned()
-                .collect(),
         })
     }
 

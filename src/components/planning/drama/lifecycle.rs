@@ -152,25 +152,6 @@ impl DramaState {
             }
         }
     }
-
-    pub fn accept_comedy_opening(
-        &mut self,
-        direction_id: &str,
-        opening: Option<crate::components::planning::drama::events::ComedyOpening>,
-    ) -> Result<()> {
-        if self.has_pending_ordinary_draw() {
-            return Err(invalid(
-                "pending ordinary draw must be resolved before accepting comedy opening",
-            ));
-        }
-        let direction = self
-            .directions
-            .iter_mut()
-            .find(|d| d.core.id == direction_id)
-            .ok_or_else(|| invalid("comedy must match an installed direction"))?;
-        direction.opening = opening;
-        Ok(())
-    }
 }
 
 impl DirectionCore {
@@ -315,25 +296,13 @@ impl DramaState {
         records: &[crate::components::planning::proposals::RejectionRecord],
         payoff_backoff_schedule: &[usize],
     ) {
-        use crate::components::planning::drama::events::{RunningGagOrigin, RunningGagStatus};
+        use crate::components::planning::drama::events::RunningGagStatus;
         use crate::components::planning::proposals::ProposalKind;
         for r in records {
             r.clone().merge_into(&mut self.creative.proposal_rejections);
             match r.original.kind() {
-                ProposalKind::Opening => {
-                    for d in &mut self.directions {
-                        if d.core.id == r.original.owner_id() {
-                            d.opening = None;
-                        }
-                    }
-                    if self.creative.running_gag.as_ref().is_some_and(|g| {
-                        g.status == RunningGagStatus::Proposed
-                            && g.origin == RunningGagOrigin::FacetComedy
-                            && g.source_turn == r.turn
-                    }) {
-                        self.creative.running_gag = None;
-                    }
-                }
+                // Retained solely for decoding old rejection records.
+                ProposalKind::Opening | ProposalKind::ReactiveComedy => {}
                 ProposalKind::Payoff => {
                     if self
                         .creative
@@ -352,25 +321,8 @@ impl DramaState {
                         }
                     }
                 }
-                ProposalKind::ReactiveComedy => {
-                    if self
-                        .creative
-                        .selected_comedy_beat
-                        .as_ref()
-                        .is_some_and(|b| b.id == r.original.owner_id())
-                    {
-                        self.creative.selected_comedy_beat = None;
-                        self.creative.pending_reactive_review = false;
-                    }
-                    if self.creative.running_gag.as_ref().is_some_and(|g| {
-                        g.status == RunningGagStatus::Proposed
-                            && g.origin == RunningGagOrigin::ReactiveComedy
-                            && g.source_turn == r.turn
-                    }) {
-                        self.creative.running_gag = None;
-                    }
-                }
                 ProposalKind::ComedyEscalation => {
+                    self.creative.gag_discovery_blocked = true;
                     self.creative.selected_comedy_beat = None;
                     if let Some(gag) = self
                         .creative

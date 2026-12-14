@@ -325,7 +325,6 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
                 nekos::components::planning::drama::realization::Scale::SingleBeat
             );
         }
-        assert!(direction.opening.is_none());
     }
     assert!(inputs.lock().unwrap()[0].contains("\"strong_coupling\":true"));
     let attempt = storage

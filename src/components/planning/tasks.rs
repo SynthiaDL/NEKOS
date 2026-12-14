@@ -118,7 +118,7 @@ impl EventsResult {
         let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
         for field in [
             "running_gag",
-            "reactive_performed",
+            "new_gag",
             "environment_performed",
             "wish_performed",
         ] {

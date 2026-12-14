@@ -287,9 +287,7 @@ impl RepetitionView<'_> {
             .filter(|p| {
                 matches!(
                     p.kind,
-                    super::proposals::ProposalKind::Opening
-                        | super::proposals::ProposalKind::Payoff
-                        | super::proposals::ProposalKind::ReactiveComedy
+                    super::proposals::ProposalKind::Payoff
                         | super::proposals::ProposalKind::ComedyEscalation
                         | super::proposals::ProposalKind::Environment
                         | super::proposals::ProposalKind::Wish

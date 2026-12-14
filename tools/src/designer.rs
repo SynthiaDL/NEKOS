@@ -1,182 +1,183 @@
-//! Isolated designer artifacts and request envelopes; production validation stays in NEKOS.
+//! Isolated escalation replay. The scenario supplies facts, never the allowed decisions.
 use nekos::Result;
 use nekos::components::error::Error as ComponentError;
-use nekos::components::planning::designer::OpeningConstraints;
-use nekos::components::planning::drama::events::ComedyOpenings;
-use nekos::components::planning::drama::events::CreativePlanningConfig;
-use nekos::components::planning::drama::realization::Realization;
+use nekos::components::planning::PlanningTask;
+use nekos::components::planning::designer::{
+    ComedyEscalationOutput, EscalationDecision, allowed_escalation_decisions,
+};
+use nekos::components::planning::drama::events::ComedyEscalationConfig;
 use nekos::components::prompt::render_player_character;
 use nekos_contracts::state::Unchecked;
-use nekos_inference::types::CallOptions;
-use nekos_inference::types::StructuredRequest;
+use nekos_inference::types::{CallOptions, SchemaChecked, SchemaValue, StructuredRequest};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::json;
+use std::collections::BTreeSet;
 
-/// A generic wire envelope; callers retain typed inputs for semantic validation.
-pub fn designer_request(
-    config: &CreativePlanningConfig,
-    payload: &DesignerInput<PhaseChecked>,
-) -> Result<StructuredRequest> {
-    let config = &config.comedy;
-    let mut wire = serde_json::to_value(payload)?;
-    let object = wire
-        .as_object_mut()
-        .expect("designer payload serializes as a JSON object");
-    object.remove("player_character");
-    object.insert("phase".into(), Value::String("comedy".into()));
-    let instructions = format!(
-        "{}\n\n## 候选数量上限（candidate_count）\n{}",
-        render_player_character(&config.instructions, payload.player_character()),
-        config.candidate_count
-    );
-    Ok(StructuredRequest {
-        logical_context: None,
-        name: nekos::components::planning::PlanningTask::Comedy
-            .label()
-            .into(),
-        instructions,
-        input: serde_json::to_string(&wire)?.into(),
-        schema: ComedyOpenings::schema(config.candidate_count)?,
-        options: CallOptions::default(),
-    })
-}
-/// Isolated tool input is decoded once, before requests are rendered. Additional reference
-/// fields are passed through opaquely; they never select a task or acceptance condition.
-/// Only phase-checked inputs expose their validated fields.
+/// Only the checked fixture can produce a model request or interpret its answer.
 ///
 /// ```compile_fail
-/// use nekos_tools::designer::DesignerInput;
-/// let input: DesignerInput = serde_json::from_str("{}").unwrap();
-/// input.player_character();
+/// use nekos_tools::designer::EscalationInput;
+/// let input: EscalationInput = serde_json::from_str("{}").unwrap();
+/// input.request();
 /// ```
 /// ```compile_fail
-/// use nekos_tools::designer::{DesignerInput, PhaseChecked};
-/// let input: DesignerInput<PhaseChecked> = serde_json::from_str("{}").unwrap();
+/// use nekos_tools::designer::{EscalationInput, Checked};
+/// let input: EscalationInput<Checked> = serde_json::from_str("{}").unwrap();
 /// ```
-#[derive(Debug, Clone, Serialize, accessory::Accessors)]
-#[access(get, bounds(State: CheckedDesignerState))]
-pub struct DesignerInput<State = Unchecked> {
-    player_character: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    foreground: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    committed_turns: Option<Vec<DesignerTurn>>,
-    #[access(skip)]
-    task: ComedyTask,
-    #[access(skip)]
-    #[serde(flatten)]
-    reference: std::collections::BTreeMap<String, Value>,
-    #[access(skip)]
-    #[serde(skip)]
+#[derive(Debug)]
+pub struct EscalationInput<State = Unchecked> {
+    scenario: Scenario,
     state: State,
 }
-mod checked_state {
-    pub trait Sealed {}
-    impl Sealed for super::PhaseChecked {}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scenario {
+    player_character: String,
+    foreground: Vec<String>,
+    scene: String,
+    committed_turns: Vec<CommittedTurn>,
+    current_time: String,
+    current_input: String,
+    task: Gag,
 }
-pub trait CheckedDesignerState: checked_state::Sealed {}
-impl CheckedDesignerState for PhaseChecked {}
-#[derive(Debug, Clone)]
-pub struct PhaseChecked {
-    constraints: OpeningConstraints,
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CommittedTurn {
+    turn: usize,
+    user: String,
+    narrative: String,
 }
-impl<'de> Deserialize<'de> for DesignerInput {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Wire {
-            player_character: String,
-            foreground: Option<Vec<String>>,
-            committed_turns: Option<Vec<DesignerTurn>>,
-            #[serde(rename = "phase")]
-            _phase: Option<String>,
-            #[serde(rename = "candidate_count")]
-            _candidate_count: Option<usize>,
-            task: ComedyTask,
-            #[serde(flatten)]
-            reference: std::collections::BTreeMap<String, Value>,
-        }
-        let w = Wire::deserialize(deserializer)?;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Gag {
+    premise: String,
+    actors: Vec<String>,
+    prior_beats: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct Checked {
+    instructions: String,
+    next_beat: usize,
+    past_soft_horizon: bool,
+    allowed_decisions: Vec<EscalationDecision>,
+}
+
+impl<'de> Deserialize<'de> for EscalationInput {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         Ok(Self {
-            player_character: w.player_character,
-            foreground: w.foreground,
-            committed_turns: w.committed_turns,
-            reference: w.reference,
-            task: w.task,
+            scenario: Scenario::deserialize(d)?,
             state: Unchecked,
         })
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DesignerTurn {
-    turn: usize,
-    narrative: String,
-    #[serde(flatten)]
-    reference: std::collections::BTreeMap<String, Value>,
+
+fn distinct_names(names: &[String]) -> bool {
+    let mut seen = BTreeSet::new();
+    names
+        .iter()
+        .all(|name| !name.trim().is_empty() && seen.insert(name))
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ComedyTask {
-    direction_id: String,
-    selections: Vec<OpeningSelection>,
-    #[serde(flatten)]
-    reference: std::collections::BTreeMap<String, Value>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct OpeningSelection {
-    actor: String,
-    realization: Realization,
-    #[serde(flatten)]
-    reference: std::collections::BTreeMap<String, Value>,
-}
-impl DesignerInput {
-    pub fn check(self) -> Result<DesignerInput<PhaseChecked>> {
-        let constraints = self.constraints()?;
-        Ok(DesignerInput {
-            player_character: self.player_character,
-            foreground: self.foreground,
-            committed_turns: self.committed_turns,
-            reference: self.reference,
-            task: self.task,
-            state: PhaseChecked { constraints },
-        })
-    }
-    fn constraints(&self) -> Result<OpeningConstraints> {
-        let mut required = Vec::new();
-        let mut counterparts = Vec::new();
-        for s in &self.task.selections {
-            required.push(s.actor.clone());
-            if let Some(actor) = s.realization.required_counterpart() {
-                counterparts.push(actor.to_owned());
-            }
+
+impl EscalationInput {
+    pub fn check(self, config: &ComedyEscalationConfig) -> Result<EscalationInput<Checked>> {
+        let s = self.scenario;
+        let invalid = |reason: &str| ComponentError::InvalidModelOutput(reason.into());
+        if !config.enabled {
+            return Err(invalid("comedy escalation is disabled").into());
         }
-        Ok(OpeningConstraints {
-            foreground: self.foreground.clone().ok_or_else(|| {
-                ComponentError::InvalidModelOutput("opening requires foreground".into())
-            })?,
-            required,
-            counterparts,
+        if !distinct_names(&s.foreground)
+            || !s.foreground.contains(&s.player_character)
+            || !distinct_names(&s.task.actors)
+            || s.task.actors.contains(&s.player_character)
+            || !s.task.actors.iter().any(|a| s.foreground.contains(a))
+        {
+            return Err(
+                invalid("expected the player and at least one core NPC in foreground").into(),
+            );
+        }
+        if s.task.premise.trim().is_empty()
+            || s.task.prior_beats.is_empty()
+            || s.task.prior_beats.iter().any(|b| b.trim().is_empty())
+            || s.task.prior_beats.len() >= config.hard_max_beats
+        {
+            return Err(
+                invalid("expected an active gag with completed beats below the limit").into(),
+            );
+        }
+        if s.committed_turns.is_empty()
+            || s.committed_turns
+                .iter()
+                .any(|t| t.turn == 0 || t.narrative.trim().is_empty())
+            || s.committed_turns
+                .windows(2)
+                .any(|ts| ts[0].turn >= ts[1].turn)
+        {
+            return Err(invalid("expected committed turns in increasing order").into());
+        }
+        time::OffsetDateTime::parse(
+            &s.current_time,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .map_err(|_| invalid("invalid current_time"))?;
+        let next_beat = s.task.prior_beats.len() + 1;
+        let (allowed_decisions, past_soft_horizon) = allowed_escalation_decisions(
+            next_beat,
+            config.soft_beats,
+            config.hard_max_beats,
+            &s.current_input,
+        );
+        Ok(EscalationInput {
+            state: Checked {
+                instructions: render_player_character(&config.instructions, &s.player_character),
+                next_beat,
+                past_soft_horizon,
+                allowed_decisions,
+            },
+            scenario: s,
         })
     }
 }
-impl DesignerInput<PhaseChecked> {
-    pub fn opening_constraints(&self) -> &OpeningConstraints {
-        &self.state.constraints
+
+impl EscalationInput<Checked> {
+    pub fn request(&self) -> Result<StructuredRequest> {
+        let s = &self.scenario;
+        let input = json!({
+            "scene": s.scene,
+            "committed_turns": s.committed_turns,
+            "foreground": s.foreground,
+            "current_time": s.current_time,
+            "current_input": s.current_input,
+            "task": {
+                "premise": s.task.premise,
+                "actors": s.task.actors,
+                "prior_beats": s.task.prior_beats,
+                "next_beat": self.state.next_beat,
+                "allowed_decisions": self.state.allowed_decisions,
+                "past_soft_horizon": self.state.past_soft_horizon,
+            }
+        });
+        Ok(StructuredRequest {
+            logical_context: None,
+            name: PlanningTask::ComedyEscalation.label().into(),
+            instructions: self.state.instructions.clone(),
+            input: serde_json::to_string(&input)?.into(),
+            schema: ComedyEscalationOutput::schema()?,
+            options: CallOptions::default(),
+        })
     }
-}
-/// Validate an isolated response without applying it to a gameplay world.
-pub fn validate_designer_output(
-    input: &DesignerInput<PhaseChecked>,
-    candidate_count: usize,
-    raw: nekos_inference::types::SchemaValue<nekos_inference::types::SchemaChecked>,
-) -> Result<Value> {
-    let checked = raw.decode::<ComedyOpenings>()?.check_comedy(
-        input.opening_constraints(),
-        candidate_count,
-        true,
-        &input.player_character,
-    )?;
-    Ok(serde_json::json!({"valid_indices": checked.indices()}))
+
+    pub fn check_output(&self, raw: SchemaValue<SchemaChecked>) -> Result<EscalationDecision> {
+        let checked = raw.decode::<ComedyEscalationOutput>()?.check(
+            &self.state.allowed_decisions,
+            &self.scenario.foreground,
+            &self.scenario.player_character,
+        )?;
+        Ok(checked.decision())
+    }
 }
 
 #[cfg(test)]

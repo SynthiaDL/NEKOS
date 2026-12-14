@@ -1,6 +1,6 @@
 //! Model projections exclude sampling pools and legacy progress fields by construction.
+use super::events::ComedyPermission;
 use super::{ActivityCoupling, Direction, DramaState, Evidence, SelectedFacet, Status};
-use crate::components::planning::drama::events::ComedyOpening;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,8 +75,6 @@ pub struct SlimDirectionBrief<'a> {
     selections: Vec<SlimSelectionBrief<'a>>,
     created_turn: usize,
     status: &'a Status,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    opening: Option<&'a ComedyOpening>,
 }
 
 #[derive(Serialize)]
@@ -102,8 +100,6 @@ pub struct DirectionCoreBrief<'a> {
 pub struct DirectionBrief<'a> {
     #[serde(rename = "direction")]
     core: DirectionCoreBrief<'a>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) opening: Option<&'a ComedyOpening>,
 }
 impl Direction {
     pub fn projection(&self) -> DirectionBrief<'_> {
@@ -126,7 +122,6 @@ impl Direction {
                 status: &e.status,
                 evidence: &e.evidence,
             },
-            opening: self.pending_opening(),
         }
     }
 
@@ -150,7 +145,6 @@ impl Direction {
                 .collect(),
             created_turn: e.created_turn,
             status: &e.status,
-            opening: self.pending_opening(),
         }
     }
 }
@@ -178,29 +172,6 @@ pub struct PayoffBrief<'a> {
 }
 
 #[derive(Serialize)]
-pub struct ComedyOpeningBrief<'a> {
-    mode: crate::components::planning::drama::events::ComedyBeatMode,
-    buildup: &'a str,
-    punch: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    aftershock: Option<&'a str>,
-    actors: &'a [String],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    unresolved: Option<&'a str>,
-}
-impl<'a> From<&'a ComedyOpening> for ComedyOpeningBrief<'a> {
-    fn from(o: &'a ComedyOpening) -> Self {
-        Self {
-            mode: o.mode,
-            buildup: &o.buildup,
-            punch: &o.punch,
-            aftershock: o.aftershock.as_deref(),
-            actors: &o.actors,
-            unresolved: o.unresolved.as_deref(),
-        }
-    }
-}
-#[derive(Serialize)]
 pub struct ComedyBeatBrief<'a> {
     kind: &'static str,
     mode: crate::components::planning::drama::events::ComedyBeatMode,
@@ -227,8 +198,8 @@ pub struct ActorDirection<'a> {
 pub struct WriterBrief<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     directions_by_actor: Vec<ActorDirection<'a>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    direction_openings: Vec<ComedyOpeningBrief<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comedy_permission: Option<&'a ComedyPermission>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     suspended_directions: Vec<Vec<&'a str>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -247,7 +218,7 @@ pub struct WriterBrief<'a> {
 impl WriterBrief<'_> {
     pub fn is_empty(&self) -> bool {
         self.directions_by_actor.is_empty()
-            && self.direction_openings.is_empty()
+            && self.comedy_permission.is_none()
             && self.suspended_directions.is_empty()
             && self.replaced_actors.is_empty()
             && self.payoff.is_none()
@@ -262,8 +233,6 @@ impl WriterBrief<'_> {
 pub struct RepetitionBrief<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     directions_by_actor: Vec<ActorDirection<'a>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    direction_openings: Vec<ComedyOpeningBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     payoff: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -277,7 +246,6 @@ pub struct RepetitionBrief<'a> {
 impl RepetitionBrief<'_> {
     pub fn is_empty(&self) -> bool {
         self.directions_by_actor.is_empty()
-            && self.direction_openings.is_empty()
             && self.payoff.is_none()
             && self.comedy_beat.is_none()
             && self.activity_coupling.is_none()
@@ -299,12 +267,7 @@ impl DramaState {
         }
         if let Some(b) = &self.creative.selected_comedy_beat {
             active_owners.insert(b.id.as_str());
-            if let crate::components::planning::drama::events::StandaloneComedyKind::Escalation {
-                gag_id,
-            } = &b.kind
-            {
-                active_owners.insert(gag_id.as_str());
-            }
+            active_owners.insert(b.gag_id.as_str());
         }
         if let Some(env) = &self.creative.selected_environment {
             active_owners.insert(env.id.as_str());
@@ -335,12 +298,6 @@ impl DramaState {
             })
             .collect()
     }
-    fn projected_direction_openings(&self) -> Vec<ComedyOpeningBrief<'_>> {
-        self.directions()
-            .filter(|d| !Self::suspended(d))
-            .filter_map(|d| d.pending_opening().map(ComedyOpeningBrief::from))
-            .collect()
-    }
     fn selected_payoff_hook(&self) -> Option<&super::events::Hook> {
         let sel = self.creative.selected_payoff.as_ref()?;
         self.creative.hooks.iter().find(|h| h.id == sel.hook_id)
@@ -350,14 +307,7 @@ impl DramaState {
             .selected_comedy_beat
             .as_ref()
             .map(|b| ComedyBeatBrief {
-                kind: match b.kind {
-                    crate::components::planning::drama::events::StandaloneComedyKind::Reactive => {
-                        "reactive"
-                    }
-                    crate::components::planning::drama::events::StandaloneComedyKind::Escalation {
-                        ..
-                    } => "escalation",
-                },
+                kind: "escalation",
                 mode: b.opening.mode,
                 buildup: &b.opening.buildup,
                 punch: &b.opening.punch,
@@ -369,7 +319,6 @@ impl DramaState {
     fn raw_writer_brief(&self, turn: usize) -> RawWriterBrief<'_> {
         let active_owners = self.writer_active_owners();
         let directions_by_actor = self.projected_actor_directions(turn);
-        let direction_openings = self.projected_direction_openings();
         let suspended_directions: Vec<Vec<&str>> = self
             .directions()
             .filter(|d| Self::suspended(d))
@@ -398,7 +347,7 @@ impl DramaState {
         );
         RawWriterBrief {
             directions_by_actor,
-            direction_openings,
+            comedy_permission: self.creative.comedy_permission.as_ref(),
             suspended_directions,
             replaced_actors,
             payoff,
@@ -438,7 +387,6 @@ impl DramaState {
         let active_owners = self.writer_active_owners();
         let brief = RepetitionBrief {
             directions_by_actor: self.projected_actor_directions(turn),
-            direction_openings: self.projected_direction_openings(),
             payoff: self.selected_payoff_hook().map(|hook| hook.detail.as_str()),
             comedy_beat: self.projected_comedy_beat(),
             activity_coupling: self
@@ -457,7 +405,7 @@ impl DramaState {
 
 struct RawWriterBrief<'a> {
     directions_by_actor: Vec<ActorDirection<'a>>,
-    direction_openings: Vec<ComedyOpeningBrief<'a>>,
+    comedy_permission: Option<&'a ComedyPermission>,
     suspended_directions: Vec<Vec<&'a str>>,
     replaced_actors: Vec<&'a str>,
     payoff: Option<PayoffBrief<'a>>,
@@ -469,7 +417,7 @@ struct RawWriterBrief<'a> {
 impl<'a> RawWriterBrief<'a> {
     fn is_empty(&self) -> bool {
         self.directions_by_actor.is_empty()
-            && self.direction_openings.is_empty()
+            && self.comedy_permission.is_none()
             && self.suspended_directions.is_empty()
             && self.replaced_actors.is_empty()
             && self.payoff.is_none()
@@ -486,7 +434,7 @@ impl<'a> RawWriterBrief<'a> {
         );
         WriterBrief {
             directions_by_actor: self.directions_by_actor,
-            direction_openings: self.direction_openings,
+            comedy_permission: self.comedy_permission,
             suspended_directions: self.suspended_directions,
             replaced_actors: self.replaced_actors,
             payoff: self.payoff,

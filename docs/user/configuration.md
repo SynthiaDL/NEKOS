@@ -43,8 +43,8 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 | 任务类别 | 包含的槽位 | 核心能力需求 | 选型要点 |
 | --- | --- | --- | --- |
 | **长篇正文与返修** | `draft`、`revision` | 自然文笔、角色声线稳定、日常感、不套话，以及返修时按审校意见精准改写而不毁语感 | **与提示词耦合最深，直接决定全部阅读体验**；优先选用文笔自然、角色感最强的模型。 |
-| **短篇创意与台词构思** | `planning.comedy`、`comedy_revision`、`reactive_comedy`、`comedy_escalation`、`environment_design`、`wish_generation`、`options` | 日常幽默分寸、懂角色性格与关系、想象力具体不套路，且不编造前文没发生的事 | 同样依赖角色感与语感（并非“无所谓文笔的杂项”）。其中喜剧类包袱核（`planning.comedy`、`reactive_comedy`、`comedy_escalation`）最吃喜剧灵气与角色分寸；`comedy_revision` 仅在开启前置喜剧审校时生效。 |
-| **严格规则守门与事实识别** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`、`planning.comedy_review`（默认关闭）；以及 `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships` | 强规则遵循、客观事实核验、长上下文抗漂移与稳定结构化输出 | **审校与状态识别吃的是同一种能力**——既不能放水漏报，也不能脑补乱误报。多路审校并发执行且共用长历史，配在支持共享前缀基线的后端（如 `codex_app_server`）最合适。若本轮采用的识别任务失败，界面会报错并可输入 `:retry` 重试。 |
+| **短篇创意与台词构思** | 连续笑点加码、环境设计、待机愿望、建议选项 | 幽默分寸、人物关系、具体想象力 | 初次说笑交给正文写手。已写出的笑点仍有下文时，才由专门的模型决定加码、收束或放下。 |
+| **严格规则守门与事实识别** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`；以及 `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships` | 强规则遵循、客观事实核验、长上下文抗漂移与稳定结构化输出 | **审校与状态识别吃的是同一种能力**——既不能放水漏报，也不能脑补乱误报。多路审校并发执行且共用长历史，配在支持共享前缀基线的后端（如 `codex_app_server`）最合适。若本轮采用的识别任务失败，界面会报错并可输入 `:retry` 重试。 |
 | **高频轻量门控** | `turn_tone`、`environment_gate`、`wish_gate`、`planning.coupling`（默认关闭） | 快速、克制、稳定的基调与互动对象识别、放行判断 | 不负责写台词也不产出创意，只需按规则稳妥判断本轮基调及“这轮适不适合放行”。 |
 
 ### 如何把多后端收束为“单一 CLI 后端”配置
@@ -70,7 +70,7 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 ### 先看哪些槽位真正在影响等待与消耗
 
 - **空闲期后台预热（通常不增加发送后的等待）**：`persona`、`interaction`、`events`、`relationships`、`wish_generation` 和前台出入核对会在你看字或打字的间隙提前运行。没有预热结果时，提交后可能需等待补做。后台依据人物实际所知安排行动。
-- **按需或条件触发（并非每轮都跑）**：`options` 只有输入 `:options` 才触发；`revision`、`verification`、`revision_continuity` 仅在初稿未通过审校时触发；`planning.comedy_review` / `comedy_revision` / `coupling` 默认关闭；伏笔回收由正文模型自行寻找切入方式，主动发起的人物意愿可以直接抽取，依赖既有事实的意愿仍会核验。每轮独立创作任务（`comedy`、`reactive_comedy`、`comedy_escalation`、`environment_design`）至多触发一项。
+- **按需或条件触发（并非每轮都跑）**：`options` 只有输入 `:options` 才触发；`revision`、`verification`、`revision_continuity` 仅在初稿未通过审校时触发；`coupling` 默认关闭；伏笔回收由正文模型自行寻找切入方式，主动发起的人物意愿可以直接抽取，依赖既有事实的意愿仍会核验。连续喜剧加码和环境设计每轮至多触发一项。
 - **每轮在线必跑的关键路径**：`background`、`turn_tone`、各 `*_gate`（开启且满足触发前提时） → `draft` → 并发 `audits.*` + `repetition`。
 
 ### 优先用“不换模型”的配置杠杆（副作用最小）
@@ -93,14 +93,13 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 - **关闭不需要的单项辅助能力**（各自有显式 `enabled` 开关）：
   - `review.toml` → `[repetition].enabled`：关闭可省一次大窗口调用，但长游玩中角色互动桥段会更容易套路化；
   - `options.toml` → `enabled`：不常用 `:options` 时关闭即可（注意 `:options` 本身是按需触发的，不敲命令就不花钱）；
-  - `planning.toml` → `[drama_designer.event_designer.*]` 下的 `facet_comedy` / `reactive_comedy` / `comedy_escalation` / `environment` / `wish`，以及顶层的 `[relationship_characterizations]`：每一项都可以独立设为 `enabled = false`，关闭后既不准备对应客户端、也不产生该项的模型调用耗时。
-  - `drama_designer.event_designer.comedy_review_enabled`：默认 `false`（关闭前置喜剧审校，统一交由正文后的审校把关），开启会多一次额外模型调用，一般不建议开启。
-- **谨慎调整思考强度（`reasoning_effort`）**：调高思考等级会拉长等待与推理消耗；但反过来，把**审校或状态识别**的思考强度压得过低，往往会因为漏报或误报反而触发更多轮返修，不一定真的省钱或省时。一般建议对审校与识别保持 `medium`，对门控与初稿保持 `low`，再结合实际返修率微调。
+  - 喜剧首拍只提示正文写手，人物侧面和反应式喜剧的概率控制提示机会。即使没有提示，人物仍可自然开玩笑。关闭连续加码后不再专门安排续梗。环境、愿望和独立关系可分别关闭。详见 [planning.toml](../../planning.toml)。
+  - 升级时请同步更新 [runtime.toml](../../runtime.toml)、[planning.toml](../../planning.toml) 和配套提示词，删除旧的首拍设计、喜剧前置审校及返修模型设置。旧存档请按[升级说明](maintenance.md)显式迁移。
 
 ### 如果仍需为部分槽位换更轻快的模型（按体验副作用排序）
 
 1. **优先动高频轻量门控**（`planning.coupling`、`turn_tone`、各 `*_gate`）：它们在每轮关键路径上、又不产正文或创意，换快模型收益最直接、副作用最小。
-2. **其次动聚焦型短篇创意与空闲后台槽位**（如 `wish_generation`、`environment_design`、`options`）：篇幅短、目标单一，可以用响应更快的同系轻量模型做速度/成本平衡（默认配置已按此思路分配，把正文与喜剧包袱核 `planning.comedy`、`reactive_comedy`、`comedy_escalation` 留在主力文笔模型上）。
+2. **其次动聚焦型短篇创意与空闲后台槽位**（如 `wish_generation`、`environment_design`、`options`）：篇幅短、目标单一，可以用响应更快的同系轻量模型做速度/成本平衡（默认配置已按此思路分配，把正文与连续笑点加码留在主力文笔模型上）。
 3. **尽量不要降级两类核心槽位**：**正文写手**（`draft`、`revision`）直接决定呈现质感且与提示词深度耦合；**核心连续性审校与事实识别**（`continuity_provenance`、`interaction_continuity`、`verification`、`background`、`events`）一旦能力不足，轻则时间线与在场错乱，重则频繁误报把整轮拖进返修循环。
 
 ---

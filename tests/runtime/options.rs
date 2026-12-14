@@ -4,7 +4,7 @@ use nekos::components::planning::PlanningTask;
 use nekos::components::planning::background::OffscreenActorState;
 use nekos::components::planning::drama::events::{
     ComedyBeatMode, ComedyOpening, Hook, HookStatus, RunningGag, RunningGagOrigin,
-    RunningGagStatus, SelectedComedyBeat, StandaloneComedyKind,
+    RunningGagStatus, SelectedComedyBeat,
 };
 use nekos::components::planning::drama::{Direction, DirectionCore, Status as DirectionStatus};
 use nekos::components::planning::persistence::{planning_document, planning_state};
@@ -294,7 +294,6 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
             evidence: vec![],
             reason: String::new(),
         },
-        opening: None,
     });
     drama.creative.hooks.push(Hook {
         id: "hook-secret".into(),
@@ -308,10 +307,8 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         created_turn: 0,
         created_at: "2026-09-03T12:00:00+09:00".into(),
     });
-    drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
-        id: "beat-secret".into(),
-        kind: StandaloneComedyKind::Reactive,
-        opening: ComedyOpening {
+    drama.creative.selected_comedy_beat = Some({
+        let opening = ComedyOpening {
             mode: ComedyBeatMode::Volley,
             buildup: "SECRET_REACTIVE_PREMISE".into(),
             punch: "SECRET_SAMPLE_LINE".into(),
@@ -320,7 +317,11 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
             selection_actors: vec![],
             unresolved: Some("香草是否拆穿".into()),
             gag_premise: None,
-        },
+        };
+        serde_json::from_value::<SelectedComedyBeat>(serde_json::json!({
+            "id": "beat-secret", "kind": "escalation", "gag_id": "gag-secret", "opening": opening
+        }))
+        .unwrap()
     });
     drama.creative.running_gag = Some(RunningGag {
         id: "gag-secret".into(),

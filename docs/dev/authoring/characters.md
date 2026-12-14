@@ -2,7 +2,7 @@
 
 > 本文针对仓库内置的 Nekopara 内容包维护人物指南编写原则与原作证据查询流程（引擎本身的自定义场景入门见[自定义场景与设定](../../user/custom-scenes.md)）。
 
-共享人物核心指南（世界事实、称呼与人物行为/关系基线）维护在 [nekopara-shared-sequence-guide.md](../../../prompts/nekopara-shared-sequence-guide.md)，各人物声线与原作示例独立维护在 [nekopara-expression-style-guide.md](../../../prompts/nekopara-expression-style-guide.md)（仅由正文写作、喜剧包袱核、建议选项与声线/表达审校显式挂载）；场景事实由 scene 的 `context` 提供，生产候选目录位于 [drama-facets.json](../../../prompts/drama-facets.json) 与 [drama-characterizations.json](../../../prompts/drama-characterizations.json)。本文维护编写原则与原作证据查询流程，不复制完整 prompt。
+共享人物核心指南（世界事实、称呼与人物行为/关系基线）维护在 [nekopara-shared-sequence-guide.md](../../../prompts/nekopara-shared-sequence-guide.md)，各人物声线与原作示例独立维护在 [nekopara-expression-style-guide.md](../../../prompts/nekopara-expression-style-guide.md)（仅由正文写作、连续喜剧加码、建议选项与声线/表达审校显式挂载）；场景事实由 scene 的 `context` 提供，生产候选目录位于 [drama-facets.json](../../../prompts/drama-facets.json) 与 [drama-characterizations.json](../../../prompts/drama-characterizations.json)。本文维护编写原则与原作证据查询流程，不复制完整 prompt。
 
 ## 语义分层与人物分类
 

@@ -4,7 +4,7 @@ use super::super::{
         Appearance, AppearanceBatch, Direction, DirectionCore, Selection, Status,
         events::{
             ComedyBeatMode, ComedyOpening, Hook, HookStatus, RunningGag, RunningGagOrigin,
-            RunningGagStatus, SelectedComedyBeat, SelectedPayoff, StandaloneComedyKind,
+            RunningGagStatus, SelectedComedyBeat, SelectedPayoff,
         },
         realization::{Realization, Relationship, Scale},
     },
@@ -62,16 +62,6 @@ fn options_world_view_excludes_offscreen_locations_directions_hooks_payoffs_and_
             evidence: vec![],
             reason: "SECRET_DIRECTION_REASON".into(),
         },
-        opening: Some(ComedyOpening {
-            mode: ComedyBeatMode::Volley,
-            buildup: "SECRET_OPENING_BUILDUP".into(),
-            punch: "SECRET_OPENING_PUNCH".into(),
-            aftershock: Some("香草".into()),
-            actors: vec!["巧克力".into()],
-            selection_actors: vec!["巧克力".into()],
-            unresolved: Some("SECRET_OPENING_UNRESOLVED".into()),
-            gag_premise: Some("SECRET_GAG_PREMISE".into()),
-        }),
     });
 
     drama.creative.hooks.push(Hook {
@@ -91,10 +81,10 @@ fn options_world_view_excludes_offscreen_locations_directions_hooks_payoffs_and_
         hook_id: "SECRET_HOOK_ID".into(),
     });
 
-    drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
-        id: "SECRET_BEAT_ID".into(),
-        kind: StandaloneComedyKind::Reactive,
-        opening: ComedyOpening {
+    drama.creative.selected_comedy_beat = Some(SelectedComedyBeat::escalation(
+        "SECRET_BEAT_ID".into(),
+        "gag-secret".into(),
+        ComedyOpening {
             mode: ComedyBeatMode::Closing,
             buildup: "SECRET_BEAT_BUILDUP".into(),
             punch: "SECRET_BEAT_PUNCH".into(),
@@ -104,7 +94,7 @@ fn options_world_view_excludes_offscreen_locations_directions_hooks_payoffs_and_
             unresolved: None,
             gag_premise: None,
         },
-    });
+    ));
 
     drama.creative.running_gag = Some(RunningGag {
         id: "SECRET_GAG_ID".into(),

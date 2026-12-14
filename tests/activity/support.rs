@@ -50,7 +50,6 @@ pub(super) fn fixture(
     let mut config = crate::planning_test_support::drama_config();
     config.characterizations_mut().enabled = false;
     config.characterizations_mut().candidates.clear();
-    config.event_designer_mut().comedy_review_enabled = false;
     config.event_designer_mut().facet_comedy.enabled = false;
     config.event_designer_mut().reactive_comedy.enabled = false;
     config.event_designer_mut().comedy_escalation.enabled = false;

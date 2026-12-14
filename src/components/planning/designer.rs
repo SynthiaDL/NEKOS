@@ -6,32 +6,20 @@ use nekos_contracts::state::Unchecked;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone)]
-pub struct OpeningConstraints {
-    pub foreground: Vec<String>,
-    pub required: Vec<String>,
-    pub counterparts: Vec<String>,
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpeningMode {
-    Comedy,
-    ReactiveComedy,
     ComedyEscalation,
     EnvironmentDesign,
 }
 impl OpeningMode {
     pub fn phase(self) -> &'static str {
         match self {
-            Self::Comedy => "comedy",
-            Self::ReactiveComedy => "reactive_comedy",
             Self::ComedyEscalation => "comedy_escalation",
             Self::EnvironmentDesign => "environment_design",
         }
     }
     pub fn task(self) -> super::task::PlanningTask {
         match self {
-            Self::Comedy => super::task::PlanningTask::Comedy,
-            Self::ReactiveComedy => super::task::PlanningTask::ReactiveComedy,
             Self::ComedyEscalation => super::task::PlanningTask::ComedyEscalation,
             Self::EnvironmentDesign => super::task::PlanningTask::EnvironmentDesign,
         }
@@ -262,14 +250,6 @@ pub(crate) fn valid_comedy_beat_text(text: &str, player: &str) -> bool {
     true
 }
 
-pub(crate) fn valid_comedy_initiation_mode(opening: &ComedyOpening, allow_gag_premise: bool) -> bool {
-    match (opening.mode, opening.gag_premise.as_ref()) {
-        (ComedyBeatMode::Closing, None) => true,
-        (ComedyBeatMode::Volley, Some(premise)) => allow_gag_premise && !premise.trim().is_empty(),
-        _ => false,
-    }
-}
-
 fn valid_comedy_beat_texts(candidate: &ComedyOpening, player: &str) -> bool {
     valid_comedy_beat_text(&candidate.buildup, player)
         && valid_comedy_beat_text(&candidate.punch, player)
@@ -281,31 +261,6 @@ fn valid_comedy_beat_texts(candidate: &ComedyOpening, player: &str) -> bool {
             .unresolved
             .as_deref()
             .is_none_or(|u| valid_comedy_beat_text(u, player))
-}
-
-pub(crate) fn valid_comedy_opening(
-    candidate: &ComedyOpening,
-    constraints: &OpeningConstraints,
-    allow_gag_premise: bool,
-    player: &str,
-) -> bool {
-    candidate.validate(&constraints.foreground, &constraints.required)
-        && valid_comedy_initiation_mode(candidate, allow_gag_premise)
-        && valid_comedy_beat_texts(candidate, player)
-        && constraints
-            .counterparts
-            .iter()
-            .all(|a| candidate.actors.contains(a))
-}
-
-pub(crate) fn valid_reactive_comedy_opening(
-    candidate: &ComedyOpening,
-    foreground: &[String],
-    player: &str,
-) -> bool {
-    candidate.validate_standalone(foreground, player)
-        && valid_comedy_initiation_mode(candidate, true)
-        && valid_comedy_beat_texts(candidate, player)
 }
 
 pub(crate) fn valid_escalation_opening(

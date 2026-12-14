@@ -2,30 +2,6 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn comedy_review_checks_wire_verdict_before_deriving_it_from_issues() {
-    let accepted = json!({"requires_revision":false,"issues":[]});
-    let review = serde_json::from_value::<ComedyReview>(accepted.clone())
-        .unwrap()
-        .check()
-        .unwrap();
-    assert!(!review.requires_revision());
-    assert_eq!(serde_json::to_value(review).unwrap(), accepted);
-    assert!(
-        serde_json::from_value::<ComedyReview>(json!({"requires_revision":true,"issues":[]}))
-            .unwrap()
-            .check()
-            .is_err()
-    );
-    let revised = json!({"requires_revision":true,"issues":[{"actor":"a","issue":"contradiction","required_change":"repair"}]});
-    let review = serde_json::from_value::<ComedyReview>(revised.clone())
-        .unwrap()
-        .check()
-        .unwrap();
-    assert!(review.requires_revision());
-    assert_eq!(serde_json::to_value(review).unwrap(), revised);
-}
-
-#[test]
 fn payoff_wire_requires_a_ready_hook_and_rejects_retired_openings() {
     let mut wire = serde_json::to_value(CreativeState::default()).unwrap();
     wire["selected_payoff"] = json!("hook");
@@ -123,31 +99,17 @@ fn turn_tone_verdict_enforces_strict_tone_category_schema() {
 }
 
 #[test]
-fn reconcile_with_clears_reactive_review_and_discards_unperformed_proposed_gag() {
+fn unadopted_permission_expires_and_unperformed_legacy_proposal_is_discarded() {
     let mut state = CreativeState {
-        pending_reactive_review: true,
-        ..Default::default()
-    };
-    let review = FactReview {
-        reactive_performed: Some(true),
+        comedy_permission: Some(ComedyPermission::Reactive {
+            interaction_targets: vec!["a".into()],
+        }),
         ..Default::default()
     };
     state
-        .reconcile_with(&review, &[], "2026-01-01T00:00:00Z", 1, 5, 2, 8)
+        .reconcile(&FactReview::default(), &[], "2026-01-01T00:00:00Z", 1)
         .unwrap();
-    assert!(!state.pending_reactive_review);
-
-    state
-        .reconcile_with(
-            &FactReview::default(),
-            &[],
-            "2026-01-01T00:01:00Z",
-            2,
-            5,
-            2,
-            8,
-        )
-        .unwrap();
+    assert!(state.comedy_permission.is_none());
 
     state.running_gag = Some(RunningGag {
         id: "gag-1".into(),
@@ -257,10 +219,6 @@ fn reconcile_with_advances_and_resolves_running_gag() {
 fn reconcile_with_enforces_pending_beat_presence_and_gag_id_at_boundary() {
     let mut clean = CreativeState::default();
     for unexpected in [
-        FactReview {
-            reactive_performed: Some(false),
-            ..Default::default()
-        },
         FactReview {
             environment_performed: Some(false),
             ..Default::default()
@@ -396,18 +354,19 @@ fn sample_wire_comedy_opening() -> ComedyOpening {
 }
 
 #[test]
-fn selected_comedy_beat_reactive_wire_and_unknown_field_rejection() {
+fn selected_comedy_beat_escalation_wire_and_unknown_field_rejection() {
     use crate::components::planning::state::PlanningState;
 
     let opening = sample_wire_comedy_opening();
     let beat_wire = json!({
-        "id": "reactive-turn-73",
-        "kind": "reactive",
+        "id": "escalation-turn-73",
+        "kind": "escalation",
+        "gag_id":"gag-1",
         "opening": opening,
     });
     let parsed_beat: SelectedComedyBeat = serde_json::from_value(beat_wire.clone()).unwrap();
-    assert_eq!(parsed_beat.id, "reactive-turn-73");
-    assert_eq!(parsed_beat.kind, StandaloneComedyKind::Reactive);
+    assert_eq!(parsed_beat.id, "escalation-turn-73");
+    assert_eq!(parsed_beat.gag_id, "gag-1");
     assert!(parsed_beat.is_closing());
     assert_eq!(serde_json::to_value(&parsed_beat).unwrap(), beat_wire);
 
@@ -450,13 +409,11 @@ fn selected_comedy_beat_reactive_wire_and_unknown_field_rejection() {
 
     // Invalid reactive beat with gag_id must fail.
     let mut reactive_with_gag_id = beat_wire;
-    reactive_with_gag_id["gag_id"] = json!("gag-1");
+    reactive_with_gag_id["kind"] = json!("reactive");
     assert!(serde_json::from_value::<SelectedComedyBeat>(reactive_with_gag_id).is_err());
 
     let mut ps = PlanningState::default();
     let drama = ps.drama.as_mut().unwrap();
-    drama.creative.selected_comedy_beat = Some(parsed_beat);
-    drama.creative.pending_reactive_review = true;
     drama.creative.running_gag = Some(RunningGag {
         id: "gag-reactive-turn-73".into(),
         origin: RunningGagOrigin::ReactiveComedy,
@@ -488,9 +445,8 @@ fn planning_state_comedy_escalation_running_gags_and_rejections_round_trip() {
     let drama = ps.drama.as_mut().unwrap();
     drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
         id: "escalation-gag-1-turn-74".into(),
-        kind: StandaloneComedyKind::Escalation {
-            gag_id: "gag-1".into(),
-        },
+        kind: EscalationKind::Escalation,
+        gag_id: "gag-1".into(),
         opening: opening.clone(),
     });
     assert!(
@@ -589,26 +545,16 @@ fn planning_state_comedy_escalation_running_gags_and_rejections_round_trip() {
 }
 
 #[test]
-fn reactive_comedy_and_escalation_require_instructions_when_enabled_and_bound_candidates() {
+fn reactive_probability_and_escalation_instructions_are_checked_independently() {
     let history = HistoryPolicy::compact(65_000, 8).unwrap();
     let mut reactive = ReactiveComedyConfig {
         enabled: true,
         probability: 0.5,
-        candidate_count: 1,
-        history,
-        timeout_seconds: 60,
-        instructions: "   ".into(),
     };
-    assert!(reactive.validate().is_err());
+    assert!(reactive.validate().is_ok());
     reactive.enabled = false;
-    assert!(reactive.validate().is_ok());
-    reactive.candidate_count = 21;
+    reactive.probability = 1.1;
     assert!(reactive.validate().is_err());
-    reactive.enabled = true;
-    reactive.candidate_count = 20;
-    reactive.instructions = "non-empty".into();
-    assert!(reactive.validate().is_ok());
-
     let mut escalation = ComedyEscalationConfig {
         enabled: true,
         soft_beats: 3,
@@ -623,4 +569,60 @@ fn reactive_comedy_and_escalation_require_instructions_when_enabled_and_bound_ca
     escalation.enabled = true;
     escalation.instructions = "non-empty".into();
     assert!(escalation.validate().is_ok());
+}
+
+#[test]
+fn new_gag_needs_a_free_slot_and_never_reopens_an_ended_beat() {
+    let first = FactReview {
+        new_gag: Some(Box::new(NewGag {
+            actors: vec!["a".into()],
+            premise: "premise".into(),
+            beat_summary: "beat one".into(),
+            evidence: Citation { turn: 1 },
+        })),
+        ..Default::default()
+    };
+    let at = "2026-01-01T00:00:00Z";
+    let mut state = CreativeState {
+        comedy_permission: Some(ComedyPermission::Facet {
+            actors: vec!["a".into()],
+            single_beat: true,
+        }),
+        ..Default::default()
+    };
+    assert!(state.reconcile(&first, &[(1, at)], at, 2).is_err());
+    state.comedy_permission = None;
+    state.gag_discovery_blocked = true;
+    assert!(state.reconcile(&first, &[(1, at)], at, 2).is_err());
+    state.reconcile(&FactReview::default(), &[], at, 1).unwrap();
+    assert!(state.can_discover_gag());
+    state.reconcile(&first, &[(1, at)], at, 2).unwrap();
+    let gag = state.running_gag.as_mut().unwrap();
+    gag.pending_beat_review = true;
+    gag.pending_resolution = true;
+    let mut invalid = FactReview {
+        running_gag: Some(RunningGagReview {
+            id: gag.id.clone(),
+            performed: true,
+            closed_in_narrative: true,
+            beat_summary: Some("last beat".into()),
+            evidence: vec![Citation { turn: 2 }],
+        }),
+        ..first
+    };
+    invalid.new_gag.as_mut().unwrap().evidence.turn = 2;
+    let original = state.clone();
+    assert!(
+        state
+            .reconcile(&invalid, &[(1, at), (2, at)], at, 3)
+            .is_err()
+    );
+    assert_eq!(state, original);
+    invalid.new_gag = None;
+    state
+        .reconcile(&invalid, &[(1, at), (2, at)], at, 3)
+        .unwrap();
+    assert!(state.running_gag.is_none());
+    assert_eq!(state.ended_running_gags.len(), 1);
+    assert_eq!(state.ended_running_gags[0].current_beat, 2);
 }

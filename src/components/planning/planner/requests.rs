@@ -88,7 +88,7 @@ struct EventCreative<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pending_running_gag: Option<PendingRunningGagView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pending_reactive_beat: Option<bool>,
+    gag_discovery_turn: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pending_environment_beat: Option<PendingEnvironmentView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -471,7 +471,7 @@ impl WorldPlanningSession<'_> {
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?
             .creative;
-        if creative.running_gag.is_some() {
+        if designer.comedy_escalation.enabled && creative.running_gag.is_some() {
             return Ok(None);
         }
         let request =
@@ -500,7 +500,7 @@ impl WorldPlanningSession<'_> {
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?
             .creative;
-        if creative.running_gag.is_some() {
+        if config.event_designer().comedy_escalation.enabled && creative.running_gag.is_some() {
             return Ok(None);
         }
         let request = Self::request_for::<
@@ -531,7 +531,9 @@ impl WorldPlanningSession<'_> {
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?
             .creative;
-        if creative.running_gag.is_some() || creative.wish_cooldown_remaining > 0 {
+        if (config.event_designer().comedy_escalation.enabled && creative.running_gag.is_some())
+            || creative.wish_cooldown_remaining > 0
+        {
             return Ok(None);
         }
         let foreground = &self.state().background.foreground;
@@ -883,6 +885,25 @@ impl WorldPlanningSession<'_> {
             self.histories.foreground,
         )))
     }
+    pub(super) fn gag_discovery_turn(
+        &self,
+        state: &crate::components::planning::drama::DramaState,
+    ) -> Result<Option<usize>> {
+        if !self
+            .drama_config()?
+            .event_designer()
+            .comedy_escalation
+            .enabled
+            || !state.creative.can_discover_gag()
+        {
+            return Ok(None);
+        }
+        Ok(self
+            .unobserved()?
+            .last()
+            .map(|entry| entry.turn.turn_number())
+            .transpose()?)
+    }
     fn event_request(
         &self,
         state: &crate::components::planning::drama::DramaState,
@@ -963,10 +984,7 @@ impl WorldPlanningSession<'_> {
                             prior_beats: &g.prior_beats,
                             pending_resolution: g.pending_resolution,
                         }),
-                        pending_reactive_beat: state
-                            .creative
-                            .pending_reactive_review
-                            .then_some(true),
+                        gag_discovery_turn: self.gag_discovery_turn(state)?,
                         pending_environment_beat: pending_environment,
                         pending_wish_beat: pending_wish,
                     },

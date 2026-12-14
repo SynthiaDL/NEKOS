@@ -1,18 +1,6 @@
 use super::*;
-fn checked_with_schema(schema: Value, value: Value) -> SchemaValue<SchemaChecked> {
-    StructuredRequest {
-        logical_context: None,
-        name: "fixture".into(),
-        instructions: String::new(),
-        input: "".into(),
-        options: CallOptions::default(),
-        schema,
-    }
-    .check_output(value)
-    .unwrap()
-}
-
 use nekos_contracts::persistence::Session;
+use std::collections::BTreeSet;
 
 fn empty_context() -> StoryContext {
     StoryContext {
@@ -143,82 +131,6 @@ fn payoff_is_selected_without_a_model_task_and_keeps_only_the_hook_identity() {
     );
 }
 
-#[test]
-fn selected_opening_rejects_casting_changes_and_accepts_a_prepared_revision() {
-    let original = ComedyOpening {
-        mode: crate::components::planning::drama::events::ComedyBeatMode::Closing,
-        buildup: "first".into(),
-        punch: "line".into(),
-        aftershock: Some("after".into()),
-        actors: vec!["a".into(), "b".into()],
-        selection_actors: vec!["a".into()],
-        unresolved: None,
-        gag_premise: None,
-    };
-    let mut selected = SelectedOpening {
-        origin: CreativePreparationId::new(),
-        revision: OpeningRevisionId::new(),
-        content: SelectedContent::Comedy {
-            allow_gag_premise: true,
-            task: ComedyTask {
-                direction_id: "fixture".into(),
-                selections: vec![],
-            },
-            constraints: super::super::designer::OpeningConstraints {
-                foreground: vec!["a".into(), "b".into()],
-                required: vec!["a".into()],
-                counterparts: vec!["b".into()],
-            },
-            opening: original.clone(),
-        },
-    };
-    let mut invalid = original.clone();
-    invalid.actors.push("c".into());
-    let revision_schema = ComedyOpenings::schema(1).unwrap();
-    assert!(
-        selected
-            .prepare_revision(
-                checked_with_schema(revision_schema.clone(), json!({"candidates":[invalid]})),
-                "player"
-            )
-            .is_err()
-    );
-    assert_eq!(selected.comedy_opening(), Some(&original));
-    let mut revised = original;
-    revised.buildup = "revised".into();
-    let prepared = selected
-        .prepare_revision(
-            checked_with_schema(revision_schema.clone(), json!({"candidates":[revised]})),
-            "player",
-        )
-        .unwrap();
-    let mut other = SelectedOpening {
-        origin: CreativePreparationId::new(),
-        revision: OpeningRevisionId::new(),
-        content: selected.content.clone(),
-    };
-    let foreign = selected
-        .prepare_revision(
-            checked_with_schema(revision_schema.clone(), json!({"candidates":[revised]})),
-            "player",
-        )
-        .unwrap();
-    let before = other.comedy_opening().cloned();
-    assert!(other.accept_revision(foreign).is_err());
-    assert_eq!(other.comedy_opening().cloned(), before);
-    let stale = selected
-        .prepare_revision(
-            checked_with_schema(revision_schema, json!({"candidates":[revised]})),
-            "player",
-        )
-        .unwrap();
-    selected.accept_revision(prepared).unwrap();
-    let after = selected.comedy_opening().cloned();
-    assert!(selected.accept_revision(stale).is_err());
-    assert_eq!(selected.comedy_opening().cloned(), after);
-    assert_eq!(selected.comedy_opening().unwrap().buildup, "revised");
-    assert_eq!(selected.comedy_opening().unwrap().actors, ["a", "b"]);
-}
 fn ready_payoff_hook() -> crate::components::planning::drama::events::Hook {
     use crate::components::planning::drama::events::Citation;
     use crate::components::planning::drama::events::HookStatus;
@@ -358,7 +270,7 @@ fn environment_selection(creative: &CreativePlanning<'_>) -> OpeningSelection {
         .unwrap()
 }
 #[test]
-fn selected_variants_preserve_generation_task_and_review_projection() {
+fn selected_variants_preserve_generation_task_and_foreground() {
     use super::super::designer::EscalationDecision;
     use crate::components::planning::drama::events::{EnvironmentTier, EnvironmentTriggerKind};
     let planner = settled_planner(false);
@@ -370,36 +282,6 @@ fn selected_variants_preserve_generation_task_and_review_projection() {
         "punch":"line","aftershock":null,"actors":foreground,
         "selection_actors":[],"unresolved":null,"gag_premise":null});
     let plans = [
-        (
-            OpeningPlan::Comedy {
-                task: ComedyTask {
-                    direction_id: "direction".into(),
-                    selections: vec![],
-                },
-                constraints: super::super::designer::OpeningConstraints {
-                    foreground: foreground.clone(),
-                    required: vec![],
-                    counterparts: vec![],
-                },
-                comedy: FacetComedyDraws::prepare_eligible(
-                    &creative.config.event_designer().facet_comedy,
-                    "seed",
-                    &[],
-                ),
-                allow_gag_premise: false,
-            },
-            json!({"candidates":[comedy.clone()]}),
-        ),
-        (
-            OpeningPlan::ReactiveComedy {
-                task: ReactiveComedyTask {
-                    interaction_targets: vec![],
-                    pending_requests: vec![],
-                },
-                foreground: foreground.clone(),
-            },
-            json!({"candidates":[comedy.clone()]}),
-        ),
         (
             OpeningPlan::ComedyEscalation {
                 task: ComedyEscalationTask {
@@ -440,31 +322,12 @@ fn selected_variants_preserve_generation_task_and_review_projection() {
         let selection = creative
             .choose(request.request.check_output(raw).unwrap())
             .unwrap();
-        let OpeningOutcome::Selected(selected) = selection.outcome else {
-            panic!("expected selected opening")
-        };
-        assert_eq!(selected.task_payload().unwrap(), expected_task);
-        assert_eq!(selected.foreground(), expected_foreground);
-        if selected.comedy_opening().is_some() {
-            let request = creative.task(CreativeRequest::Review(&selected)).unwrap();
-            assert_eq!(
-                request.request.logical_context.as_ref().unwrap().kind,
-                crate::components::context::ContextKind::Snapshot {
-                    isolation: crate::components::context::SnapshotIsolation::Strict
-                }
-            );
-            let review: Value = serde_json::from_str(&request.request.input.text()).unwrap();
-            assert!(review.get("facet_comedy").is_none());
-            assert!(review.get("scene").is_none());
-            assert!(review.get("committed_turns").is_none());
-            for field in ["task", "foreground"] {
-                assert_eq!(review[field], generation[field], "{field}");
-            }
-            assert_eq!(
-                review["selected_opening"],
-                serde_json::to_value(selected.comedy_opening()).unwrap()
-            );
-        }
+        assert_eq!(generation["task"], expected_task);
+        assert_eq!(generation["foreground"], json!(expected_foreground));
+        assert!(matches!(
+            selection.outcome,
+            OpeningOutcome::Escalation { .. } | OpeningOutcome::Environment { .. }
+        ));
     }
 }
 
@@ -479,9 +342,7 @@ fn selections_cannot_cross_preparations() {
         .unwrap();
     a.opening = Some(environment_plan());
     b.opening = Some(environment_plan());
-    let mut left = environment_selection(&a);
-    let selected = left.selected_mut().unwrap();
-    assert!(selected.review_task(&b).is_err());
+    let left = environment_selection(&a);
     assert!(b.finish(Some(left)).is_err());
     assert!(a.finish(None).is_err());
 }
@@ -579,41 +440,11 @@ fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
 }
 
 #[test]
-fn single_beat_rejects_gag_premise_and_two_tier_escalation_enforces_schema_bounds() {
+fn two_tier_escalation_enforces_schema_bounds() {
     use super::super::designer::{
-        ComedyEscalationOutput, EscalationDecision, OpeningConstraints,
-        allowed_escalation_decisions,
+        ComedyEscalationOutput, EscalationDecision, allowed_escalation_decisions,
     };
-    use super::super::drama::events::{ComedyBeatMode, ComedyOpening, ComedyOpenings};
-
-    let constraints = OpeningConstraints {
-        foreground: vec!["a".into(), "b".into()],
-        required: vec!["a".into()],
-        counterparts: vec!["b".into()],
-    };
-    let with_premise = ComedyOpenings::new(vec![ComedyOpening {
-        mode: ComedyBeatMode::Volley,
-        buildup: "buildup".into(),
-        punch: "line".into(),
-        aftershock: Some("after".into()),
-        actors: vec!["a".into(), "b".into()],
-        selection_actors: vec!["a".into()],
-        unresolved: Some("next".into()),
-        gag_premise: Some("ongoing bit".into()),
-    }]);
-    assert!(
-        with_premise
-            .clone()
-            .check_comedy(&constraints, 3, false, "player")
-            .is_err()
-    );
-    assert_eq!(
-        with_premise
-            .check_comedy(&constraints, 3, true, "player")
-            .unwrap()
-            .indices(),
-        &[0]
-    );
+    use super::super::drama::events::{ComedyBeatMode, ComedyOpening};
 
     // Two-tier beat control (soft_beats = 3, hard_max_beats = 5)
     let (b2, past2) = allowed_escalation_decisions(2, 3, 5, "");

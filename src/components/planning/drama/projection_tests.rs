@@ -27,7 +27,6 @@ fn review_keeps_facts_and_references_without_archival_scheduling_payload() {
             evidence: vec![],
             reason: "archival detail".into(),
         },
-        opening: None,
     };
     let mut state = DramaState::default();
     state.directions.push(direction.clone());

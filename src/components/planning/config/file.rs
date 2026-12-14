@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use strum::VariantArray;
 
-pub const PLANNING_CONFIG_VERSION: u32 = 20;
+pub const PLANNING_CONFIG_VERSION: u32 = 21;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningConfigFile {
@@ -320,31 +320,6 @@ fn checked_drama(
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawCreative {
-    candidate_count: usize,
-    history: HistoryPolicy,
-    timeout_seconds: u64,
-    instructions_files: Vec<PathBuf>,
-}
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawComedyStep {
-    history: HistoryPolicy,
-    timeout_seconds: u64,
-    instructions_files: Vec<PathBuf>,
-}
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawReactiveComedy {
-    enabled: bool,
-    probability: f64,
-    candidate_count: usize,
-    history: HistoryPolicy,
-    timeout_seconds: u64,
-    instructions_files: Vec<PathBuf>,
-}
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawComedyEscalation {
     enabled: bool,
     soft_beats: usize,
@@ -374,14 +349,10 @@ struct RawEnvironment {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawDesigner {
-    comedy_review_enabled: bool,
     facet_comedy: crate::components::planning::drama::events::FacetComedyConfig,
-    comedy: RawCreative,
     setups: crate::components::planning::drama::events::SetupsConfig,
     payoff: crate::components::planning::drama::events::PayoffConfig,
-    comedy_review: RawComedyStep,
-    comedy_revision: RawComedyStep,
-    reactive_comedy: RawReactiveComedy,
+    reactive_comedy: crate::components::planning::drama::events::ReactiveComedyConfig,
     comedy_escalation: RawComedyEscalation,
     environment: RawEnvironment,
     wish: RawWish,
@@ -406,61 +377,6 @@ struct RawWish {
     instructions_files: Vec<PathBuf>,
     writer_contracts_file: PathBuf,
     partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
-}
-fn creative(
-    base: &Path,
-    r: &RawCreative,
-    load_instructions: bool,
-) -> Result<crate::components::planning::drama::events::CreativeTaskConfig> {
-    Ok(
-        crate::components::planning::drama::events::CreativeTaskConfig {
-            candidate_count: r.candidate_count,
-            history: r.history,
-            timeout_seconds: r.timeout_seconds,
-            instructions: if load_instructions {
-                instructions(base, &r.instructions_files)?
-            } else {
-                String::new()
-            },
-        },
-    )
-}
-fn comedy_step(
-    base: &Path,
-    r: &RawComedyStep,
-    load_instructions: bool,
-) -> Result<crate::components::planning::drama::events::ComedyStepConfig> {
-    Ok(
-        crate::components::planning::drama::events::ComedyStepConfig {
-            history: r.history,
-            timeout_seconds: r.timeout_seconds,
-            instructions: if load_instructions {
-                instructions(base, &r.instructions_files)?
-            } else {
-                String::new()
-            },
-        },
-    )
-}
-fn reactive_comedy(
-    base: &Path,
-    r: &RawReactiveComedy,
-    load_files: bool,
-) -> Result<crate::components::planning::drama::events::ReactiveComedyConfig> {
-    Ok(
-        crate::components::planning::drama::events::ReactiveComedyConfig {
-            enabled: r.enabled,
-            probability: r.probability,
-            candidate_count: r.candidate_count,
-            history: r.history,
-            timeout_seconds: r.timeout_seconds,
-            instructions: if load_files && r.enabled {
-                instructions(base, &r.instructions_files)?
-            } else {
-                String::new()
-            },
-        },
-    )
 }
 fn comedy_escalation(
     base: &Path,
@@ -556,19 +472,12 @@ fn designer(
     r: &RawDesigner,
     load_files: bool,
 ) -> Result<crate::components::planning::drama::events::CreativePlanningConfig> {
-    let comedy_review_active = load_files
-        && r.comedy_review_enabled
-        && (r.facet_comedy.enabled || r.reactive_comedy.enabled || r.comedy_escalation.enabled);
     Ok(
         crate::components::planning::drama::events::CreativePlanningConfig {
-            comedy_review_enabled: r.comedy_review_enabled,
             facet_comedy: r.facet_comedy.clone(),
-            comedy: creative(base, &r.comedy, load_files && r.facet_comedy.enabled)?,
             setups: r.setups.clone(),
             payoff: r.payoff.clone(),
-            comedy_review: comedy_step(base, &r.comedy_review, comedy_review_active)?,
-            comedy_revision: comedy_step(base, &r.comedy_revision, comedy_review_active)?,
-            reactive_comedy: reactive_comedy(base, &r.reactive_comedy, load_files)?,
+            reactive_comedy: r.reactive_comedy.clone(),
             comedy_escalation: comedy_escalation(base, &r.comedy_escalation, load_files)?,
             environment: environment(base, &r.environment, load_files)?,
             wish: wish(base, &r.wish, load_files)?,

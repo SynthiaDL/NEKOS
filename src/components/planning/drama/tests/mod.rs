@@ -297,8 +297,6 @@ fn test_direction(config: &DramaConfig, actor: &str, id: &str) -> Direction {
             evidence: vec![],
             reason: "test".into(),
         },
-
-        opening: None,
     }
 }
 
@@ -324,27 +322,21 @@ fn interrupted_review_releases_emphasis_without_closing_its_event() {
 }
 
 #[test]
-fn writer_gets_pending_opening_but_not_consumed_opening_or_duplicate_progress() {
+fn writer_gets_direction_without_implied_comedy_or_duplicate_progress() {
     let (config, _, _) = intervention_fixture();
-    let mut direction = test_direction(&config, "a", "game");
-    direction.opening = Some(crate::components::planning::drama::events::ComedyOpening {
-        mode: crate::components::planning::drama::events::ComedyBeatMode::Closing,
-        buildup: "pick up rope".into(),
-        punch: "this is a tactical rope".into(),
-        aftershock: Some("b points out the obvious".into()),
-        actors: vec!["a".into()],
-        selection_actors: vec!["a".into()],
-        unresolved: None,
-        gag_premise: None,
-    });
+    let direction = test_direction(&config, "a", "game");
     let mut state = DramaState {
         directions: vec![direction],
         ..Default::default()
     };
     let contracts = drama_writer_contracts();
     let pending_brief = serde_json::to_value(state.writer_projection(2, &contracts)).unwrap();
-    assert!(pending_brief["directions_by_actor"][0].get("opening").is_none());
-    assert_eq!(pending_brief["direction_openings"][0]["buildup"], "pick up rope");
+    assert!(
+        pending_brief["directions_by_actor"][0]
+            .get("opening")
+            .is_none()
+    );
+    assert!(pending_brief.get("comedy_permission").is_none());
     state.directions[0].core.status = Status::Active;
     let brief = serde_json::to_value(state.writer_projection(2, &contracts)).unwrap();
     assert!(brief.get("direction_openings").is_none());
@@ -353,8 +345,6 @@ fn writer_gets_pending_opening_but_not_consumed_opening_or_duplicate_progress() 
             .get("established_interaction")
             .is_none()
     );
-    // Projection never mutates stored provenance or the designer's opening.
-    assert!(state.directions[0].opening.is_some());
 }
 
 #[test]
@@ -504,16 +494,6 @@ fn organic_active_facet_does_not_exclude_actor_or_block_departure() {
 fn assign_releases_members_and_their_dependents_without_claiming_completion() {
     let (c, a, actors) = intervention_fixture();
     let checked = c.clone().check(&actors).unwrap();
-    let opening = |actor: &str| super::events::ComedyOpening {
-        mode: super::events::ComedyBeatMode::Closing,
-        buildup: "start".into(),
-        punch: "line".into(),
-        aftershock: Some("after".into()),
-        actors: vec![actor.into()],
-        selection_actors: vec![actor.into()],
-        unresolved: None,
-        gag_premise: None,
-    };
     let mut needs_b = test_direction(&c, "a", "needs-b");
     needs_b.core.selections[0].realization.relationship = realization::Relationship::Required {
         relation: realization::Relation::Interaction,
@@ -536,9 +516,6 @@ fn assign_releases_members_and_their_dependents_without_claiming_completion() {
         )
         .unwrap()
         .install();
-    state
-        .accept_comedy_opening("takes-b", Some(opening("b")))
-        .unwrap();
     let ids: Vec<_> = state
         .directions
         .iter()
@@ -561,9 +538,6 @@ fn assign_releases_members_and_their_dependents_without_claiming_completion() {
         )
         .unwrap()
         .install();
-    state
-        .accept_comedy_opening("takes-c", Some(opening("c")))
-        .unwrap();
     let ids: Vec<_> = state
         .directions
         .iter()
@@ -706,28 +680,15 @@ fn fixture_creative_config()
 -> crate::components::planning::drama::events::CreativePlanningConfig {
     use crate::components::context::HistoryPolicy;
     use crate::components::planning::drama::events::{
-        ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
-        EnvironmentConfig, FacetComedyConfig, PayoffConfig, ReactiveComedyConfig, SetupsConfig,
+        ComedyEscalationConfig, CreativePlanningConfig, EnvironmentConfig, FacetComedyConfig,
+        PayoffConfig, ReactiveComedyConfig, SetupsConfig,
     };
     let history = HistoryPolicy::compact(65000, 8).unwrap();
-    let step = ComedyStepConfig {
-        history,
-        timeout_seconds: 180,
-        instructions: "fixture step instructions".into(),
-    };
-    let task = CreativeTaskConfig {
-        candidate_count: 5,
-        history,
-        timeout_seconds: 180,
-        instructions: "fixture creative instructions".into(),
-    };
     CreativePlanningConfig {
-        comedy_review_enabled: false,
         facet_comedy: FacetComedyConfig {
             enabled: false,
             probability: 0.25,
         },
-        comedy: task,
         setups: SetupsConfig {
             candidate_count: 5,
             max_active_hooks: 30,
@@ -736,15 +697,9 @@ fn fixture_creative_config()
         payoff: PayoffConfig {
             backoff_schedule_turns: vec![3, 6, 12],
         },
-        comedy_review: step.clone(),
-        comedy_revision: step,
         reactive_comedy: ReactiveComedyConfig {
             enabled: false,
             probability: 1.0,
-            candidate_count: 3,
-            history,
-            timeout_seconds: 180,
-            instructions: "reactive fixture".into(),
         },
         comedy_escalation: ComedyEscalationConfig {
             enabled: false,
@@ -1092,20 +1047,6 @@ fn cumulative_reviews_preserve_committed_realization_and_reject_duplicate_eviden
 fn selection_direction_and_hook_predicates_distinguish_roles_and_states() {
     let (config, _, _) = intervention_fixture();
     let mut direction = test_direction(&config, "a", "predicates");
-    direction.opening = Some(events::ComedyOpening {
-        mode: events::ComedyBeatMode::Closing,
-        buildup: "begin".into(),
-        punch: "line".into(),
-        aftershock: Some("after".into()),
-        actors: vec!["a".into()],
-        selection_actors: vec!["a".into()],
-        unresolved: None,
-        gag_premise: None,
-    });
-    assert!(direction.pending_opening().is_some());
-    direction.core.status = Status::Active;
-    assert!(direction.pending_opening().is_none());
-
     let mut selection = direction.core.selections[0].clone();
     selection.realization.relationship = realization::Relationship::Solo;
     assert_eq!(selection.counterpart(), None);
@@ -1630,7 +1571,7 @@ fn reactive_comedy_filters_offscreen_interaction_targets_and_scene_transitions()
     );
 
     // 3. All interaction_targets present in new foreground still triggers on a transition
-    //    and strips offscreen pending_requests.
+    //    and does not forward pending requests to the writer.
     let mut assessment_present = base_assessment.clone();
     riffable.interaction_targets = vec!["b".into()];
     assessment_present.pending_requests = vec![
@@ -1670,12 +1611,8 @@ fn reactive_comedy_filters_offscreen_interaction_targets_and_scene_transitions()
     match decision_present.target {
         Some(advance::CreativeTarget::ReactiveComedy {
             interaction_targets,
-            pending_requests,
         }) => {
             assert_eq!(interaction_targets, vec!["b".to_owned()]);
-            assert_eq!(pending_requests.len(), 1);
-            assert_eq!(pending_requests[0].from, "b");
-            assert_eq!(pending_requests[0].to, "c");
         }
         other => panic!("expected ReactiveComedy target, got {other:?}"),
     }
@@ -2032,10 +1969,9 @@ fn comedy_escalation_preempts_and_drops_on_departure() {
 }
 
 #[test]
-fn reject_proposals_handles_reactive_comedy_and_comedy_escalation() {
+fn rejected_future_escalation_disables_reopening() {
     use crate::components::planning::drama::events::{
         ComedyBeatMode, ComedyOpening, RunningGag, RunningGagOrigin, RunningGagStatus,
-        SelectedComedyBeat, StandaloneComedyKind,
     };
     use crate::components::planning::proposals::{
         Proposal, ProposalContent, ProposalRejection, RejectionRecord, RejectionScope,
@@ -2051,36 +1987,6 @@ fn reject_proposals_handles_reactive_comedy_and_comedy_escalation() {
         unresolved: Some("u".into()),
         gag_premise: None,
     };
-    let mut rej_state = DramaState::default();
-    rej_state.creative.selected_comedy_beat = Some(SelectedComedyBeat {
-        id: "beat-r".into(),
-        kind: StandaloneComedyKind::Reactive,
-        opening: opening.clone(),
-    });
-    rej_state.creative.pending_reactive_review = true;
-    rej_state.reject_proposals(
-        &[RejectionRecord {
-            turn: 1,
-            original: Proposal {
-                reference: "reactive_comedy:beat-r".into(),
-                content: ProposalContent::ReactiveComedy {
-                    beat_id: "beat-r".into(),
-                    opening: opening.clone(),
-                },
-            },
-            sources: vec![],
-            rejection: ProposalRejection {
-                proposal_ref: "reactive_comedy:beat-r".into(),
-                scope: RejectionScope::CurrentProposal,
-                faulty_premise: "wrong tone".into(),
-                basis: "observed".into(),
-            },
-        }],
-        &[3, 6, 12],
-    );
-    assert!(rej_state.creative.selected_comedy_beat.is_none());
-    assert!(!rej_state.creative.pending_reactive_review);
-
     let mut esc_rej_state = DramaState::default();
     esc_rej_state.creative.running_gag = Some(RunningGag {
         id: "gag-1".into(),
@@ -2118,6 +2024,7 @@ fn reject_proposals_handles_reactive_comedy_and_comedy_escalation() {
         &[3, 6, 12],
     );
     assert!(esc_rej_state.creative.running_gag.is_none());
+    assert!(!esc_rej_state.creative.can_discover_gag());
     assert_eq!(esc_rej_state.creative.ended_running_gags.len(), 1);
     assert_eq!(
         esc_rej_state.creative.ended_running_gags[0].status,
@@ -2293,7 +2200,7 @@ fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
                     amendments: vec![],
                     hooks: vec![],
                     running_gag: None,
-                    reactive_performed: None,
+                    new_gag: None,
                     environment_performed: None,
                     wish_performed: Some(false),
                 },
@@ -2327,7 +2234,7 @@ fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
                 amendments: vec![],
                 hooks: vec![],
                 running_gag: None,
-                reactive_performed: None,
+                new_gag: None,
                 environment_performed: None,
                 wish_performed: Some(true),
             },
@@ -2409,7 +2316,7 @@ fn eligibility_wire_rejects_present_and_intervention_assessment_requires_pending
     let missing_pending = serde_json::json!({
         "reviews": [],
         "eligibility": [wire],
-        "facts": {"amendments":[],"candidates":[],"hooks": [], "running_gag": null, "reactive_performed": null, "environment_performed": null, "wish_performed": null},
+        "facts": {"amendments":[],"candidates":[],"hooks": [], "running_gag": null, "new_gag": null, "environment_performed": null, "wish_performed": null},
         "activity_turns": [],
     });
     assert!(serde_json::from_value::<InterventionAssessment>(missing_pending).is_err());
