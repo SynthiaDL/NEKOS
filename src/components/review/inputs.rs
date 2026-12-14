@@ -121,7 +121,7 @@ pub fn render_world_input(
     }
 }
 
-/// Timing contract scoped strictly to continuity audits (`continuity_reality` and `revision_continuity`).
+/// Timing contract scoped strictly to continuity audits (`continuity_provenance` and `revision_continuity`).
 pub fn render_continuity_timing_input(
     timing: Option<&crate::components::planning::output::TimingContract>,
     prompts: &ReviewPrompts,
@@ -381,7 +381,7 @@ mod tests {
         let original = crate::components::review::requirements::RepairRequirements::new(
             vec![
                 crate::components::review::requirements::Finding::from_audit(
-                    "continuity_reality",
+                    "continuity_provenance",
                     crate::components::review::protocol::ReviewResult::new(audit.clone())
                         .check(&crate::components::planning::proposals::ProposalCatalog::new(
                             vec![],

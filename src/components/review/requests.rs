@@ -479,10 +479,10 @@ mod tests {
         .resolve(std::path::Path::new("."))
         .unwrap();
         let targets = review_base_prewarm_targets(&checked, &context(), "req-1").unwrap();
-        // review.toml: 3 review_full audits + verification + revision_continuity (5)
+        // review.toml: 2 review_full audits + verification + revision_continuity (4)
         // + 2 dedicated compact audits (review_self_reference + review_stable_character)
-        // + 1 repetition = 8 (argon_expression is disabled in tracked review.toml).
-        assert_eq!(targets.len(), 8);
+        // + 1 repetition = 7 (argon_expression is disabled in tracked review.toml).
+        assert_eq!(targets.len(), 7);
         assert!(
             !targets
                 .iter()
@@ -493,7 +493,7 @@ mod tests {
             .iter()
             .filter(|t| t.context.prefix_scope == PrefixScope::Shared("review_full".into()))
             .collect();
-        assert_eq!(full_targets.len(), 5);
+        assert_eq!(full_targets.len(), 4);
         for target in &full_targets {
             assert_eq!(
                 target.context.compaction,
@@ -532,7 +532,7 @@ mod tests {
                 .unwrap();
         let enabled_targets =
             review_base_prewarm_targets(&enabled_review, &context(), "req-1").unwrap();
-        assert_eq!(enabled_targets.len(), 9);
+        assert_eq!(enabled_targets.len(), 8);
         let expr = enabled_targets
             .iter()
             .find(|t| t.client == ReviewBaseClientRef::ExpressionTask("argon_expression".into()))

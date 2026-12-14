@@ -448,7 +448,12 @@ mod tests {
             .iter()
             .filter(|a| a.prefix_scope == PrefixScope::Shared("review_full".into()))
             .collect();
-        assert_eq!(shared_audits.len(), 3);
+        assert_eq!(shared_audits.len(), 2);
+        let shared_ids: Vec<_> = shared_audits.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            shared_ids,
+            vec!["continuity_provenance", "interaction_continuity"]
+        );
         for audit in shared_audits {
             assert_eq!(
                 &audit.instructions, expected,

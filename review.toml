@@ -14,19 +14,10 @@ history = "full"
 prefix_scope = "review_full"
 
 [[audits]]
-id = "continuity_reality"
+id = "continuity_provenance"
 task = "continuity"
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/shared-review-base.md"]
-task_instructions_files = ["prompts/review/continuity_reality.md"]
-history = "full"
-world = "review"
-prefix_scope = "review_full"
-
-[[audits]]
-id = "provenance_authority"
-task = "general"
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/shared-review-base.md"]
-task_instructions_files = ["prompts/review/provenance_authority.md"]
+task_instructions_files = ["prompts/review/continuity_provenance.md"]
 history = "full"
 world = "review"
 prefix_scope = "review_full"

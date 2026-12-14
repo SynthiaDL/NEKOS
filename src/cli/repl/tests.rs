@@ -2137,7 +2137,7 @@ fn context_limit_warnings_errors_and_debug_views_render_clearly() {
         ContextLimitError::policy_threshold(
             "codex-app-server",
             "gpt-6.1-sol",
-            Some("audit_continuity_reality".into()),
+            Some("audit_continuity_provenance".into()),
             410_000,
             policy,
             None,

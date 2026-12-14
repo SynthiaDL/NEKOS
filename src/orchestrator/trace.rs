@@ -722,7 +722,7 @@ mod tests {
             .unwrap();
         let output = model_output();
         // Identical values from distinct model calls must each count once.
-        for stage in ["writer_draft", "audit_continuity_reality"] {
+        for stage in ["writer_draft", "audit_continuity_provenance"] {
             trace
                 .record_model_stage(stage, "fixture", "model", &output)
                 .await
@@ -749,7 +749,7 @@ mod tests {
             [
                 "cache_inline",
                 "writer_draft",
-                "audit_continuity_reality",
+                "audit_continuity_provenance",
                 "drama_comedy_replay"
             ]
         );

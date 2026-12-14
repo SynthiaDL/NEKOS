@@ -299,7 +299,7 @@ mod task_contract_tests {
             .await
             .unwrap();
         assert_eq!(continuity.value.elapsed_minutes, Some(3));
-        context.authority.as_mut().unwrap().lane = "audit:continuity_reality".into();
+        context.authority.as_mut().unwrap().lane = "audit:continuity_provenance".into();
         audit_task(&client, AuditTask::Character, "instructions", &context)
             .await
             .unwrap();

@@ -1145,7 +1145,7 @@ async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_
         runtime.register_prewarm_recorder(usage.clone());
     }
 
-    let mut c1 = context("sess-1", "audit:provenance_authority", "att-1")
+    let mut c1 = context("sess-1", "verification", "att-1")
         .with_prefix_scope(PrefixScope::Shared("review_full".into()));
     c1.fixed = vec![ModelContent::user_text("SCENE_PREFIX")];
     c1.history = vec![HistoryEntry::user_text("t1", "TURN_1")];
@@ -1167,7 +1167,7 @@ async fn ephemeral_fork_shares_base_thread_by_instructions_and_schema_and_syncs_
     assert_eq!(backend.syncs.lock().unwrap().len(), 1);
 
     // 2. Different outputSchema (ContinuityAuditWire) gets its own base-2 without colliding with base-1.
-    let mut c3 = context("sess-1", "audit:continuity_reality", "att-1")
+    let mut c3 = context("sess-1", "audit:continuity_provenance", "att-1")
         .with_prefix_scope(PrefixScope::Shared("review_full".into()));
     c3.fixed = vec![ModelContent::user_text("SCENE_PREFIX")];
     c3.history = vec![HistoryEntry::user_text("t1", "TURN_1")];
@@ -1325,7 +1325,7 @@ async fn prewarm_prefix_advances_shared_base_thread_for_zero_sync_forks() {
     rt_prewarm.register_prewarm_recorder(usage.clone());
     rt_audit.register_prewarm_recorder(usage.clone());
 
-    let mut base_ctx = context(&session.id, "audit:provenance_authority", "prewarm-1")
+    let mut base_ctx = context(&session.id, "audit:interaction_continuity", "prewarm-1")
         .with_prefix_scope(PrefixScope::Shared("review_full".into()));
     base_ctx.fixed = vec![ModelContent::user_text("SCENE_PREFIX")];
     base_ctx.history = vec![HistoryEntry::user_text("t1", "TURN_1")];

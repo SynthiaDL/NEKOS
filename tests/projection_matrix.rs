@@ -533,8 +533,8 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     let continuity_timing =
         render_continuity_timing_input(inputs.timing(), &review_cfg.prompts);
 
-    let continuity_id = AuditId::new("continuity_reality").unwrap();
-    let provenance_id = AuditId::new("provenance_authority").unwrap();
+    let continuity_id = AuditId::new("continuity_provenance").unwrap();
+    let provenance_id = AuditId::new("interaction_continuity").unwrap();
     let self_ref_id = AuditId::new("self_reference").unwrap();
     let mut matrix_review = review_cfg.clone().into_unchecked();
     matrix_review.audits = vec![
@@ -1384,7 +1384,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     )
     .unwrap();
     let writer_repair = format!(
-        "{}\n\n## [continuity_reality]\n\n修复错误前提。\n{}",
+        "{}\n\n## [continuity_provenance]\n\n修复错误前提。\n{}",
         review_cfg.prompts.findings_intro,
         writer_rejection_requirements(&new_rejections, &review_cfg.prompts)
     );
@@ -1477,7 +1477,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     let continuity_timing =
         render_continuity_timing_input(inputs.timing(), &review_cfg.prompts);
     let verification_reqs = format!(
-        "{}\n\n## [continuity_reality]\n\n修复错误前提。\n{}",
+        "{}\n\n## [continuity_provenance]\n\n修复错误前提。\n{}",
         review_cfg.prompts.findings_intro,
         verification_rejection_requirements(&new_rejections, &review_cfg.prompts)
     );

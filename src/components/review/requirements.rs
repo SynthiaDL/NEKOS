@@ -481,7 +481,7 @@ mod tests {
         ];
         let requirements = RepairRequirements::new(
             vec![finding(
-                "continuity_reality",
+                "continuity_provenance",
                 RequirementScope::Required,
                 "修复时间线。",
             )],

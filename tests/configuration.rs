@@ -84,7 +84,7 @@ fn audit_ids_are_checked_at_both_configuration_boundaries() {
 
         let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
         let bindings = runtime["audits"].as_table_mut().unwrap();
-        let client = bindings.remove("continuity_reality").unwrap();
+        let client = bindings.remove("continuity_provenance").unwrap();
         bindings.insert(invalid.into(), client);
         let error = runtime_fixture
             .parse(&toml::to_string(&runtime).unwrap())
@@ -2218,7 +2218,14 @@ fn review_shared_prefix_scope_rejects_mismatched_history_policies() {
 
     // Mismatch between two audits sharing `prefix_scope = "review_full"`.
     let mut mismatch_audits: toml::Value = toml::from_str(source).unwrap();
-    mismatch_audits["audits"][1]["history"] = toml::Value::Table(toml::Table::from_iter([
+    let second_shared_audit = mismatch_audits["audits"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter(|audit| audit["prefix_scope"].as_str() == Some("review_full"))
+        .nth(1)
+        .expect("review.toml should have at least two audits sharing review_full");
+    second_shared_audit["history"] = toml::Value::Table(toml::Table::from_iter([
         ("compaction_limit".into(), 45_000.into()),
         ("retain_turns".into(), 5.into()),
     ]));

@@ -661,7 +661,7 @@ async fn codex_strict_snapshot_uses_ephemeral_fork_without_mutating_base_thread(
 
     let mut req = request();
     req.instructions = "Short instructions.".into();
-    let mut c = context("audit:continuity_reality").with_isolation(SnapshotIsolation::Strict);
+    let mut c = context("audit:continuity_provenance").with_isolation(SnapshotIsolation::Strict);
     c.history = vec![HistoryEntry::user_text(
         "turn-1",
         "长对话历史记录。".repeat(200),

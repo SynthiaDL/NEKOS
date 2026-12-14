@@ -79,8 +79,8 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
   - 保持 `2–3`：连续性、人设与去重质量最稳，适合长期连续游玩。
 - **各功能的历史策略 `history` 与前缀共享 `prefix_scope`**（位于 [planning.toml](../../planning.toml)、[writing.toml](../../writing.toml)、[review.toml](../../review.toml) 与 [options.toml](../../options.toml)）：
   - 为了在长游玩中尽量保持缓存前缀稳定，NEKOS 不再使用每轮裁掉最早一轮的滑窗，而是对每个功能显式配置 `history`，支持两种写法：
-    - `history = "full"`：永不压缩，始终保留从开局起的全部已提交历史。能防跨几十轮的长期设定穿帮与在场/时间线漂移，适合初稿、返修、建议选项、背景更新以及 `continuity_reality` / `provenance_authority` 等核心审校。
-    - `history = { compaction_limit = 50000, retain_turns = 8 }`：平时持续只增追加以最大化前缀缓存命中；当单步输入接近/达到 `compaction_limit`（token 数）或长时间空闲导致缓存可能过期时，自动一次性压缩并仅保留最近 `retain_turns` 轮，再继续增量增长。预算或额度敏感时，可将非核心审校或 `[planner.background]` 从 `"full"` 改为带 `compaction_limit` / `retain_turns` 的压缩策略，只保留 `continuity_reality` 和 `provenance_authority` 为 `"full"`。
+    - `history = "full"`：永不压缩，始终保留从开局起的全部已提交历史。能防跨几十轮的长期设定穿帮与在场/时间线漂移，适合初稿、返修、建议选项、背景更新以及 `continuity_provenance` / `interaction_continuity` 等核心审校。
+    - `history = { compaction_limit = 50000, retain_turns = 8 }`：平时持续只增追加以最大化前缀缓存命中；当单步输入接近/达到 `compaction_limit`（token 数）或长时间空闲导致缓存可能过期时，自动一次性压缩并仅保留最近 `retain_turns` 轮，再继续增量增长。预算或额度敏感时，可将非核心审校或 `[planner.background]` 从 `"full"` 改为带 `compaction_limit` / `retain_turns` 的压缩策略，只保留 `continuity_provenance` 和 `interaction_continuity` 为 `"full"`。
   - **前缀共享分组 `prefix_scope`**（[review.toml](../../review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../planning.toml) 的 `[planner.background]`）：填具名分组（如默认的 `"review_full"`、`"review_self_reference"`、`"review_stable_character"`、`"background_full"`）时，支持跨调用共享前缀的后端（`codex_app_server` 与 `antigravity`）会自动合并准备并复用同一份历史前缀（并纳入空闲预热）；填 `"none"` 则保持该任务独立压缩且不参与共享预热。
   - **启动期自动校验规则**：
     - 相同非 `"none"` `prefix_scope` 下的所有任务**必须配置完全一致的 `history` 策略**；若想把原先位于 `"review_full"` 等共享组内的某项审校改为其他历史策略，必须同步将其 `prefix_scope` 改为 `"none"`（或单独的分组名），否则启动时会直接报错拦截；
@@ -98,7 +98,7 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 
 1. **优先动高频轻量门控**（`planning.coupling`、`turn_tone`、各 `*_gate`）：它们在每轮关键路径上、又不产正文或创意，换快模型收益最直接、副作用最小。
 2. **其次动聚焦型短篇创意与空闲后台槽位**（如 `setups`、`wish_generation`、`payoff`、`environment_design`、`options`）：篇幅短、目标单一，可以用响应更快的同系轻量模型做速度/成本平衡（默认配置已按此思路分配，把正文与喜剧包袱核 `planning.comedy`、`reactive_comedy`、`comedy_escalation` 留在主力文笔模型上）。
-3. **尽量不要降级两类核心槽位**：**正文写手**（`draft`、`revision`）直接决定呈现质感且与提示词深度耦合；**核心连续性审校与事实识别**（`continuity_reality`、`provenance_authority`、`verification`、`background`、`events`）一旦能力不足，轻则时间线与在场错乱，重则频繁误报把整轮拖进返修循环。
+3. **尽量不要降级两类核心槽位**：**正文写手**（`draft`、`revision`）直接决定呈现质感且与提示词深度耦合；**核心连续性审校与事实识别**（`continuity_provenance`、`interaction_continuity`、`verification`、`background`、`events`）一旦能力不足，轻则时间线与在场错乱，重则频繁误报把整轮拖进返修循环。
 
 ---
 

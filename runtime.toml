@@ -69,12 +69,7 @@ backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
 
-[audits.continuity_reality]
-backend = "codex-app-server"
-model = "gpt-6.2-sol"
-reasoning_effort = "medium"
-
-[audits.provenance_authority]
+[audits.continuity_provenance]
 backend = "codex-app-server"
 model = "gpt-6.2-sol"
 reasoning_effort = "medium"
