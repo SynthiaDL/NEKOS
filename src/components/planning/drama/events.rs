@@ -62,32 +62,14 @@ impl SetupsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PayoffConfig {
-    pub candidate_count: usize,
-    pub history: HistoryPolicy,
-    pub timeout_seconds: u64,
     pub backoff_schedule_turns: Vec<usize>,
-    pub instructions: String,
 }
 impl PayoffConfig {
-    pub(crate) fn validate_static(&self) -> Result<()> {
-        if self.candidate_count == 0 || self.candidate_count > 20 {
-            return Err(invalid("payoff.candidate_count must be in 1..=20"));
-        }
-        if self.timeout_seconds == 0 {
-            return Err(invalid("payoff.timeout_seconds must be >= 1"));
-        }
+    fn validate(&self) -> Result<()> {
         validate_backoff_schedule(
             "payoff.backoff_schedule_turns",
             &self.backoff_schedule_turns,
-        )?;
-        Ok(())
-    }
-    pub(crate) fn validate(&self) -> Result<()> {
-        self.validate_static()?;
-        if self.instructions.trim().is_empty() {
-            return Err(invalid("payoff.instructions must not be empty"));
-        }
-        Ok(())
+        )
     }
 }
 fn validate_backoff_schedule(field: &str, schedule: &[usize]) -> Result<()> {
@@ -393,7 +375,7 @@ impl CreativePlanningConfig {
         self.facet_comedy.validate()?;
         self.comedy.validate_static("comedy")?;
         self.setups.validate_static()?;
-        self.payoff.validate_static()?;
+        self.payoff.validate()?;
         self.comedy_review.validate_static("comedy_review")?;
         self.comedy_revision.validate_static("comedy_revision")?;
         self.reactive_comedy.validate_static()?;
@@ -487,156 +469,6 @@ pub struct FactReview {
     pub environment_performed: Option<bool>,
     pub wish_performed: Option<bool>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Opening {
-    pub cue: String,
-    pub actors: Vec<String>,
-    pub selection_actors: Vec<String>,
-}
-impl Opening {
-    /// A payoff has no newly drawn facets; selection actors identify its initiators.
-    pub(crate) fn validate_payoff(&self, foreground: &[String]) -> bool {
-        !self.cue.trim().is_empty()
-            && !self.cue.contains('*')
-            && !self.actors.is_empty()
-            && self.actors.iter().all(|a| foreground.contains(a))
-            && self
-                .selection_actors
-                .iter()
-                .all(|a| self.actors.contains(a))
-            && crate::components::has_unique_elements(&self.selection_actors)
-            && crate::components::has_unique_elements(&self.actors)
-    }
-}
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "Openings")]
-struct OpeningsWire {
-    candidates: Vec<Opening>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpeningsChecked {
-    valid_indices: Vec<usize>,
-}
-
-/// Payoff opening candidates; must pass scene and deduplication checks before selection.
-///
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::{Openings, OpeningsChecked};
-/// let checked: Openings<OpeningsChecked> = serde_json::from_str(r#"{"candidates":[]}"#).unwrap();
-/// ```
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::Openings;
-/// fn read_unchecked(openings: &Openings) {
-///     let _ = openings.indices();
-/// }
-/// ```
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::OpeningsChecked;
-/// let _ = OpeningsChecked { valid_indices: vec![] };
-/// ```
-#[derive(Debug, Clone)]
-pub struct Openings<State = Unchecked> {
-    candidates: Vec<Opening>,
-    state: State,
-}
-
-impl<'de> Deserialize<'de> for Openings<Unchecked> {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        let wire = OpeningsWire::deserialize(deserializer)?;
-        Ok(Self::new(wire.candidates))
-    }
-}
-
-impl Serialize for Openings<Unchecked> {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        OpeningsWire {
-            candidates: self.candidates.clone(),
-        }
-        .serialize(serializer)
-    }
-}
-
-impl Openings {
-    pub fn new(candidates: Vec<Opening>) -> Self {
-        Self {
-            candidates,
-            state: Unchecked,
-        }
-    }
-
-    pub fn schema(max_candidate_count: usize) -> Result<serde_json::Value> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(OpeningsWire))?;
-        schema["properties"]["candidates"]["maxItems"] = max_candidate_count.into();
-        Ok(schema)
-    }
-
-    pub fn check_payoff(
-        self,
-        constraints: &crate::components::planning::designer::OpeningConstraints,
-        max_candidate_count: usize,
-    ) -> Result<Openings<OpeningsChecked>> {
-        if self.candidates.len() > max_candidate_count {
-            return Err(Error::InvalidModelOutput(
-                "return at most the configured candidate count".into(),
-            ));
-        }
-        let mut cues = BTreeSet::new();
-        let valid_indices = self
-            .candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| {
-                cues.insert(p.cue.trim())
-                    && p.validate_payoff(&constraints.foreground)
-                    && constraints
-                        .counterparts
-                        .iter()
-                        .all(|a| p.actors.contains(a))
-            })
-            .map(|(i, _)| i)
-            .collect();
-        Ok(Openings {
-            candidates: self.candidates,
-            state: OpeningsChecked { valid_indices },
-        })
-    }
-}
-
-impl Openings<OpeningsChecked> {
-    pub fn indices(&self) -> &[usize] {
-        &self.state.valid_indices
-    }
-
-    pub fn candidates(&self) -> Vec<&Opening> {
-        self.state
-            .valid_indices
-            .iter()
-            .map(|&index| &self.candidates[index])
-            .collect()
-    }
-
-    pub fn len(&self) -> usize {
-        self.state.valid_indices.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.state.valid_indices.is_empty()
-    }
-
-    pub(crate) fn take_selected(mut self, valid_pos: usize) -> (usize, Opening) {
-        let original_index = self.state.valid_indices[valid_pos];
-        (original_index, self.candidates.swap_remove(original_index))
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ComedyBeatMode {
@@ -1739,7 +1571,6 @@ impl Hook {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SelectedPayoff {
     pub hook_id: String,
-    pub opening: Opening,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1954,7 +1785,6 @@ struct CreativeStateWire {
     hooks: Vec<Hook>,
     last_setup_turn: Option<usize>,
     selected_payoff: Option<String>,
-    payoff_opening: Option<Opening>,
     opening_trace: Option<serde_json::Value>,
     selected_comedy_beat: Option<SelectedComedyBeat>,
     pending_reactive_review: bool,
@@ -1971,14 +1801,29 @@ struct CreativeStateWire {
     wish_cooldown_remaining: usize,
     last_wish_generation_turn: Option<usize>,
 }
+pub(crate) fn check_selected_payoff(
+    selected: Option<&SelectedPayoff>,
+    hooks: &[Hook],
+) -> std::result::Result<(), &'static str> {
+    if let Some(sel) = selected {
+        let mut matches = hooks.iter().filter(|h| h.id == sel.hook_id);
+        if sel.hook_id.trim().is_empty()
+            || !matches
+                .next()
+                .is_some_and(|h| h.status == HookStatus::Ready)
+            || matches.next().is_some()
+        {
+            return Err("selected payoff must reference one ready hook");
+        }
+    }
+    Ok(())
+}
+
 impl TryFrom<CreativeStateWire> for CreativeState {
     type Error = String;
     fn try_from(w: CreativeStateWire) -> std::result::Result<Self, String> {
-        let selected_payoff = match (w.selected_payoff, w.payoff_opening) {
-            (None, None) => None,
-            (Some(hook_id), Some(opening)) => Some(SelectedPayoff { hook_id, opening }),
-            _ => return Err("selected payoff requires both hook id and opening".into()),
-        };
+        let selected_payoff = w.selected_payoff.map(|hook_id| SelectedPayoff { hook_id });
+        check_selected_payoff(selected_payoff.as_ref(), &w.hooks)?;
         if let Some(beat) = &w.selected_comedy_beat
             && (beat.id.trim().is_empty()
                 || !beat.opening.selection_actors.is_empty()
@@ -2636,17 +2481,13 @@ impl Serialize for CreativeState {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("CreativeStateWire", 20)?;
+        let mut state = serializer.serialize_struct("CreativeStateWire", 19)?;
         state.serialize_field("proposal_rejections", &self.proposal_rejections)?;
         state.serialize_field("hooks", &self.hooks)?;
         state.serialize_field("last_setup_turn", &self.last_setup_turn)?;
         state.serialize_field(
             "selected_payoff",
             &self.selected_payoff.as_ref().map(|p| &p.hook_id),
-        )?;
-        state.serialize_field(
-            "payoff_opening",
-            &self.selected_payoff.as_ref().map(|p| &p.opening),
         )?;
         state.serialize_field("opening_trace", &self.opening_trace)?;
         state.serialize_field("selected_comedy_beat", &self.selected_comedy_beat)?;

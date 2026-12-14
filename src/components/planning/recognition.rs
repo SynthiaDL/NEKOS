@@ -97,7 +97,10 @@ impl DrawVerdicts {
         offered: &[&crate::components::planning::characterization::Candidate],
     ) -> Result<DrawVerdicts<OfferedVerdictsChecked>> {
         crate::components::planning::characterization::validate_verdict_ids(
-            offered.iter().map(|c| c.id.as_str()),
+            offered
+                .iter()
+                .filter(|c| c.activation == super::characterization::Activation::Evidence)
+                .map(|c| c.id.as_str()),
             &self.value.characterizations,
             "applicable characterization IDs must be unique members of the offered pool",
         )?;
@@ -142,19 +145,7 @@ impl CharacterizationTemplate {
         let selected: Vec<_> = self
             .offered
             .iter()
-            .filter(|c| {
-                c.weight > 0
-                    && pending.iter().any(|slot| {
-                        c.actor == slot.actor
-                            && c.facet_id == slot.facet.id
-                            && slot
-                                .realization
-                                .options
-                                .iter()
-                                .flatten()
-                                .any(|cp| cp.name() == &c.counterpart)
-                    })
-            })
+            .filter(|c| pending.iter().any(|slot| c.matches_slot(slot)))
             .collect();
         if selected.is_empty() {
             return Ok(None);

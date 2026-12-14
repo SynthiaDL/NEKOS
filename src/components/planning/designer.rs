@@ -15,7 +15,6 @@ pub struct OpeningConstraints {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpeningMode {
     Comedy,
-    Payoff,
     ReactiveComedy,
     ComedyEscalation,
     EnvironmentDesign,
@@ -24,7 +23,6 @@ impl OpeningMode {
     pub fn phase(self) -> &'static str {
         match self {
             Self::Comedy => "comedy",
-            Self::Payoff => "payoff",
             Self::ReactiveComedy => "reactive_comedy",
             Self::ComedyEscalation => "comedy_escalation",
             Self::EnvironmentDesign => "environment_design",
@@ -33,7 +31,6 @@ impl OpeningMode {
     pub fn task(self) -> super::task::PlanningTask {
         match self {
             Self::Comedy => super::task::PlanningTask::Comedy,
-            Self::Payoff => super::task::PlanningTask::Payoff,
             Self::ReactiveComedy => super::task::PlanningTask::ReactiveComedy,
             Self::ComedyEscalation => super::task::PlanningTask::ComedyEscalation,
             Self::EnvironmentDesign => super::task::PlanningTask::EnvironmentDesign,

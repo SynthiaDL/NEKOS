@@ -227,6 +227,7 @@ pub(crate) struct PendingOrdinarySlot {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PendingOrdinaryDraw {
+    pub proactive_ids: Vec<String>,
     pub seed: String,
     pub turn: usize,
     pub at: String,

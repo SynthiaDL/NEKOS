@@ -40,7 +40,12 @@ fn migrate_planning_payload(
     ensure!(!value.is_null(), "JSON null is not a tombstone");
     let (migrated, reset) = planning::migrate(value, version, ctx)?;
     let actors = planning::extract_current_actors(&migrated)?;
-    Ok((39, serde_json::to_string(&migrated)?, reset, actors))
+    Ok((
+        planning::CURRENT_VERSION,
+        serde_json::to_string(&migrated)?,
+        reset,
+        actors,
+    ))
 }
 
 fn document_payload<'a>(
@@ -386,7 +391,9 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             let fallback_time = session_times.get(&owner).map(String::as_str);
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
-                    "nekos.planning" if (16..=39).contains(&version) => 39,
+                    "nekos.planning" if planning::SUPPORTED.contains(&version) => {
+                        planning::CURRENT_VERSION
+                    }
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
                     "nekos.response.writer" | "nekos.options" | "nekos.expression-tasks"
                         if version == 1 =>
@@ -655,13 +662,13 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                         }
                     }
                 } else {
-                    if (16..=39).contains(version) {
-                        if *version != 39 {
+                    if planning::SUPPORTED.contains(version) {
+                        if *version != planning::CURRENT_VERSION {
                             plan.documents.push(DocumentChange {
                                 table: "commit_documents",
                                 owner: turn_id.to_owned(),
                                 kind: "nekos.planning".into(),
-                                version: 39,
+                                version: planning::CURRENT_VERSION,
                                 payload: None,
                             });
                             plan.inspection.legacy_records += 1;

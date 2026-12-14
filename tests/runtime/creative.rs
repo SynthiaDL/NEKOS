@@ -260,17 +260,8 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         .run_turn_in(&mut selected, "", "payoff", &|_| {}, None)
         .await
         .unwrap();
-    assert_eq!(creator.calls.lock().unwrap().len(), 1);
-    assert_eq!(creator.call_names.lock().unwrap()[0], "drama_payoff");
-    assert!(creator.calls.lock().unwrap()[0].get("phase").is_none());
-    assert!(
-        creator
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|input| input.get("facet_comedy").is_none())
-    );
+    assert!(creator.calls.lock().unwrap().is_empty());
+    assert!(creator.call_names.lock().unwrap().is_empty());
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -283,15 +274,10 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         Some(&id)
     );
     assert_eq!(
-        state
-            .creative
-            .selected_payoff
-            .as_ref()
-            .unwrap()
-            .opening
-            .selection_actors,
-        vec!["巧克力"]
+        state.creative.opening_trace.as_ref().unwrap()["hook_id"],
+        id
     );
+    assert!(!received_inputs.lock().unwrap()[2].contains("\"cue\""));
     assert_eq!(state.creative.hooks[0].status, HookStatus::Ready); // No uncommitted success.
     assert!(received_inputs.lock().unwrap()[2].contains("\"payoff\":{\"premise\":"));
     assert!(!received_inputs.lock().unwrap()[2].contains("payoff_opening"));
@@ -312,7 +298,7 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         .drama
         .unwrap();
     assert_eq!(state.creative.hooks[0].status, HookStatus::Recovered);
-    assert_eq!(creator.calls.lock().unwrap().len(), 1);
+    assert!(creator.calls.lock().unwrap().is_empty());
     assert_eq!(
         planner
             .call_names

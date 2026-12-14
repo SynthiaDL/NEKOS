@@ -1099,8 +1099,18 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .collect(),
             drama_enabled: self.planner.as_ref().is_some_and(|p| p.drama().is_some()),
             drama_intervention: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
+                use crate::components::planning::characterization::Activation;
                 let iv = d.intervention();
+                let candidates = |activation| {
+                    d.characterizations()
+                        .candidates
+                        .iter()
+                        .filter(|c| c.activation == activation && c.weight > 0)
+                        .count()
+                };
                 DebugDramaInterventionConfig {
+                    proactive_candidates: candidates(Activation::Proactive),
+                    evidence_candidates: candidates(Activation::Evidence),
                     cooldown_turns: iv.cooldown_turns,
                     max_direction_actors: iv.max_direction_actors,
                     sampling_seed: iv.sampling_seed.clone(),
@@ -1152,7 +1162,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             payoff: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
                 let po = &d.event_designer().payoff;
                 DebugPayoffConfig {
-                    candidate_count: po.candidate_count,
                     backoff_schedule_turns: po.backoff_schedule_turns.clone(),
                 }
             }),
@@ -1264,6 +1273,8 @@ impl DebugWritingConfig {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugDramaInterventionConfig {
+    pub proactive_candidates: usize,
+    pub evidence_candidates: usize,
     pub cooldown_turns: usize,
     pub max_direction_actors: usize,
     pub sampling_seed: Option<String>,
@@ -1356,7 +1367,6 @@ pub struct DebugSetupsConfig {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugPayoffConfig {
-    pub candidate_count: usize,
     pub backoff_schedule_turns: Vec<usize>,
 }
 

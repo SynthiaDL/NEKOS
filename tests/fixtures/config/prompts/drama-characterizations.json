@@ -5,6 +5,7 @@
     "facet_id": "vanilla_5",
     "counterpart": "巧克力",
     "characterization": "Fixture fond_amusement",
+    "activation": "evidence",
     "prerequisite": "Fixture condition fond_amusement",
     "weight": 1
   },
@@ -14,6 +15,7 @@
     "facet_id": "azuki_1",
     "counterpart": "椰子",
     "characterization": "Fixture play",
+    "activation": "evidence",
     "prerequisite": "Fixture condition play",
     "weight": 1
   },
@@ -23,6 +25,7 @@
     "facet_id": "chocola_1",
     "counterpart": "香草",
     "characterization": "Fixture share",
+    "activation": "evidence",
     "prerequisite": "Fixture condition share",
     "weight": 1
   }

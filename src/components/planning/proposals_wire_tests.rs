@@ -45,3 +45,27 @@ fn proposal_wire_and_rejection_record_deny_unknown_fields() {
     proposal_wire["legacy"] = json!(1);
     assert!(serde_json::from_value::<Proposal>(proposal_wire).is_err());
 }
+
+#[test]
+fn payoff_origin_is_explicit_and_an_archived_cue_is_never_an_active_instruction() {
+    let mut wire = json!({"reference":"payoff:a:turn-1","kind":"payoff","owner_id":"a","content":{"source":"writer"}});
+    for content in [
+        json!({"source":"writer"}),
+        json!({"source":"archived","cue":"old cue","actors":["a"],"selection_actors":[]}),
+    ] {
+        wire["content"] = content;
+        let proposal: Proposal = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&proposal).unwrap(), wire);
+        let out = serde_json::to_value(active_catalog(&[proposal], &[], None)).unwrap();
+        assert_eq!(out[0]["reference"], "payoff:a:turn-1");
+        assert!(out[0].get("content").is_none());
+    }
+    for invalid in [
+        json!({"source":"writer","cue":"old"}),
+        json!({"source":"archived"}),
+        json!({"cue":"old","actors":[],"selection_actors":[]}),
+    ] {
+        wire["content"] = invalid;
+        assert!(serde_json::from_value::<Proposal>(wire.clone()).is_err());
+    }
+}

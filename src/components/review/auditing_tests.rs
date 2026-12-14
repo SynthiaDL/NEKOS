@@ -3,7 +3,7 @@ use crate::components::{
     context::{StoryContext, TranscriptTurn},
     planning::{
         background::BackgroundUpdate,
-        drama::events::{Citation, Hook, HookStatus, Opening, SelectedPayoff},
+        drama::events::{Citation, Hook, HookStatus, SelectedPayoff},
         output::WorldInputs,
         proposals::{
             ProposalCatalog, ProposalRejection, RejectionScope, Rejections, catalog,
@@ -170,11 +170,6 @@ async fn verification_and_revision_continuity_enforce_timing_and_rejected_catalo
     });
     drama.creative.selected_payoff = Some(SelectedPayoff {
         hook_id: "hk-payoff".into(),
-        opening: Opening {
-            cue: "REJECTED_PAYOFF_OPENING_TEXT".into(),
-            actors: vec!["红豆".into()],
-            selection_actors: vec!["红豆".into()],
-        },
     });
     let world_inputs = WorldInputs::from_background(BackgroundUpdate {
         target_time: "2026-09-03T12:05:00+09:00".into(),
@@ -283,11 +278,11 @@ async fn verification_and_revision_continuity_enforce_timing_and_rejected_catalo
     assert!(verification_text.contains(&config.prompts.rejection_requirements_intro));
     assert!(verification_text.contains("\"rejected\":true"));
     assert!(!verification_text.contains("REJECTED_PAYOFF_OPENING_TEXT"));
-    assert!(!verification_text.contains("REJECTED_PAYOFF_DETAIL"));
+    assert!(!verification_text.contains("PAYOFF_HOOK_DETAIL"));
 
     assert!(continuity_text.contains("## 本轮计时契约"));
     assert!(continuity_text.contains("\"rejected\":true"));
     assert!(!continuity_text.contains("REJECTED_PAYOFF_OPENING_TEXT"));
-    assert!(!continuity_text.contains("REJECTED_PAYOFF_DETAIL"));
+    assert!(!continuity_text.contains("PAYOFF_HOOK_DETAIL"));
     assert!(!continuity_text.contains(&config.prompts.rejection_requirements_intro));
 }

@@ -231,11 +231,6 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
     });
     drama.creative.selected_payoff = Some(SelectedPayoff {
         hook_id: "hk-payoff".into(),
-        opening: Opening {
-            cue: "PAYOFF_OPENING_CUE".into(),
-            actors: vec!["红豆".into()],
-            selection_actors: vec!["红豆".into()],
-        },
     });
     drama.creative.hooks.push(Hook {
         id: "hk-scheduled".into(),
@@ -275,8 +270,8 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
                 reference: "payoff:hk-closed:turn-1".into(),
                 content: ProposalContent::Payoff {
                     hook_id: "hk-closed".into(),
-                    opening: Opening {
-                        cue: "old".into(),
+                    source: nekos::components::planning::proposals::PayoffSource::Archived {
+                        cue: "PAYOFF_OPENING_CUE".into(),
                         actors: vec!["巧克力".into()],
                         selection_actors: vec!["巧克力".into()],
                     },
@@ -296,8 +291,8 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
                 reference: "payoff:hk-payoff:turn-2".into(),
                 content: ProposalContent::Payoff {
                     hook_id: "hk-payoff".into(),
-                    opening: Opening {
-                        cue: "old".into(),
+                    source: nekos::components::planning::proposals::PayoffSource::Archived {
+                        cue: "PAYOFF_OPENING_CUE".into(),
                         actors: vec!["红豆".into()],
                         selection_actors: vec!["红豆".into()],
                     },
@@ -847,6 +842,10 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         "SECRET_PRIOR_BACKGROUND_ACTION"
     );
     assert_eq!(
+        audit_continuity.matches("SELECTED_PAYOFF_DETAIL").count(),
+        1
+    );
+    assert_eq!(
         review_json["drama"]["selected_payoff"]["evidence"],
         serde_json::json!([2])
     );
@@ -884,9 +883,9 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         // Unselected open hook excluded everywhere; proposal catalog is Review only.
         ("OPEN_HOOK_DETAIL", [false, false, false, false, false]),
         ("proposal_catalog", [false, true, false, false, false]),
-        // Selected payoff exposes detail/cue to Writer/Repetition/Review.
+        // Selected fact is visible, archived opening never becomes a new proposal.
         ("SELECTED_PAYOFF_DETAIL", [true, true, false, true, false]),
-        ("PAYOFF_OPENING_CUE", [true, true, false, true, false]),
+        ("PAYOFF_OPENING_CUE", [false, false, false, false, false]),
         ("DIR_OPENING_UNRESOLVED", [true, true, false, true, false]),
         // Direction characterization text is visible; weak coupling stays Review-only; char ID excluded everywhere.
         ("CHAR_INTENT_TEXT", [true, true, false, true, false]),
@@ -1757,7 +1756,7 @@ async fn component_request_projections_guard_recognizers_turn_tone_options_expre
         "OFFSCREEN_PRIVATE_ACTION",
         "VISIBLE_DEPARTURE_OBS",
         "DIR_OPENING_BUILDUP",
-        "PAYOFF_OPENING_CUE",
+        "SELECTED_PAYOFF_DETAIL",
         "COMEDY_BEAT_BUILDUP",
         "ENV_PROPOSAL_COND",
         "WISH_PROPOSAL_TEXT",
@@ -1901,7 +1900,7 @@ async fn component_request_projections_guard_recognizers_turn_tone_options_expre
         "ACTIVE_RUNNING_GAG_PREMISE",
         "ACTIVE_GAG_PRIOR_BEAT_1",
         "DIR_OPENING_BUILDUP",
-        "PAYOFF_OPENING_CUE",
+        "SELECTED_PAYOFF_DETAIL",
         "COMEDY_BEAT_BUILDUP",
         "ENV_PROPOSAL_COND",
         "WISH_PROPOSAL_TEXT",
@@ -1958,7 +1957,7 @@ fn dropping_payoff_keeps_the_concurrent_character_direction_in_writer_and_review
         [w, r]
     };
     for text in project(&state) {
-        assert!(text.contains("CHAR_INTENT_TEXT") && text.contains("PAYOFF_OPENING_CUE"));
+        assert!(text.contains("CHAR_INTENT_TEXT") && text.contains("SELECTED_PAYOFF_DETAIL"));
     }
     let d = state.drama.as_mut().unwrap();
     let proposals = ProposalCatalog::new(catalog(d, 3));
@@ -1975,6 +1974,6 @@ fn dropping_payoff_keeps_the_concurrent_character_direction_in_writer_and_review
     d.reject_proposals(&rows, &[3, 6, 12]);
     for text in project(&state) {
         assert!(text.contains("CHAR_INTENT_TEXT"));
-        assert!(!text.contains("PAYOFF_OPENING_CUE"));
+        assert!(!text.contains("SELECTED_PAYOFF_DETAIL"));
     }
 }

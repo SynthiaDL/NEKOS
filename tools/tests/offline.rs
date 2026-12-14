@@ -1,6 +1,6 @@
 //! Exercise export and decoding paths with missing provider binaries: these tests cannot call a model.
 use nekos::components::planning::state::PlanningState;
-use nekos_tools::designer::{DesignerPhase, designer_request, validate_designer_output};
+use nekos_tools::designer::{designer_request, validate_designer_output};
 use serde_json::{Value, json};
 use std::{
     io::Write,
@@ -133,7 +133,7 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
     let result = command(env!("CARGO_BIN_EXE_drama_probe"), dir.path())
         .arg("--config")
         .arg(fixture_root().join("planning.toml"))
-        .args(["--phase", "comedy", "--input"])
+        .args(["--input"])
         .arg(&input)
         .arg("--output")
         .arg(&out)
@@ -196,11 +196,7 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
         .event_designer()
         .clone();
     config.comedy.candidate_count = 1;
-    let request = designer_request(
-        &config,
-        &comedy_input().check(DesignerPhase::Comedy).unwrap(),
-    )
-    .unwrap();
+    let request = designer_request(&config, &comedy_input().check().unwrap()).unwrap();
     let mut candidate = json!({
         "mode":"closing",
         "buildup":"巧克力邀请香草一起挖沙，越堆越高。",
@@ -213,7 +209,7 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     });
     assert_eq!(
         validate_designer_output(
-            &comedy_input().check(DesignerPhase::Comedy).unwrap(),
+            &comedy_input().check().unwrap(),
             config.comedy.candidate_count,
             request
                 .check_output(json!({"candidates":[candidate.clone()]}))
@@ -230,7 +226,7 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     candidate["actors"] = json!(["巧克力", "不在场的人"]);
     assert_eq!(
         validate_designer_output(
-            &comedy_input().check(DesignerPhase::Comedy).unwrap(),
+            &comedy_input().check().unwrap(),
             config.comedy.candidate_count,
             request
                 .check_output(json!({"candidates":[candidate]}))
@@ -407,7 +403,7 @@ fn backend_comparison_requires_its_own_review_config_path() {
 }
 
 #[test]
-fn comedy_count_does_not_change_payoff_requests() {
+fn comedy_count_is_only_in_the_static_request_contract() {
     let mut config = nekos::components::planning::config::file::load_drama_config(
         &fixture_root().join("planning.toml"),
     )
@@ -416,25 +412,16 @@ fn comedy_count_does_not_change_payoff_requests() {
     .event_designer()
     .clone();
     config.comedy.candidate_count = 1;
-    for (phase, count) in [(DesignerPhase::Comedy, 1), (DesignerPhase::Payoff, 5)] {
-        let mut wire = serde_json::to_value(comedy_input()).unwrap();
-        match phase {
-            DesignerPhase::Comedy => {}
-            DesignerPhase::Payoff => {
-                wire["task"] = json!({"id":"hook","detail":"detail","earliest_time":null,"status":"ready","evidence":[{"turn":1}],"ready_since":1,"payoff_backoff_until_turn":null,"payoff_miss_count":0,"created_turn":1,"created_at":"2026-10-19T10:00:00Z"});
-            }
-        }
-        let input: nekos_tools::designer::DesignerInput = serde_json::from_value(wire).unwrap();
-        let request = designer_request(&config, &input.check(phase).unwrap()).unwrap();
-        let payload: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
-        assert!(payload.get("candidate_count").is_none());
-        assert!(payload.get("player_character").is_none());
-        assert!(
-            request
-                .instructions
-                .ends_with(&format!("## 候选数量上限（candidate_count）\n{count}"))
-        );
-    }
+    let count = config.comedy.candidate_count;
+    let request = designer_request(&config, &comedy_input().check().unwrap()).unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
+    assert!(payload.get("candidate_count").is_none());
+    assert!(payload.get("player_character").is_none());
+    assert!(
+        request
+            .instructions
+            .ends_with(&format!("## 候选数量上限（candidate_count）\n{count}"))
+    );
 }
 
 #[test]
@@ -464,7 +451,7 @@ fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
     let call_attempt = command(env!("CARGO_BIN_EXE_drama_probe"), dir.path())
         .arg("--config")
         .arg(fixture_root().join("planning.toml"))
-        .args(["--phase", "comedy", "--call", "--input"])
+        .args(["--call", "--input"])
         .arg(&input)
         .arg("--output")
         .arg(&out)

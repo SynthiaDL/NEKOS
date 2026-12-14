@@ -20,7 +20,7 @@ use std::{path::PathBuf, time::Instant};
 
 #[derive(Clone, Deserialize)]
 #[serde(bound(deserialize = "nekos_tools::designer::DesignerInput<State>: Deserialize<'de>"))]
-struct Case<State = nekos_tools::designer::DesignerTask> {
+struct Case<State = nekos_contracts::state::Unchecked> {
     key: String,
     input: nekos_tools::designer::DesignerInput<State>,
 }
@@ -43,9 +43,7 @@ async fn main() -> nekos::Result<()> {
         .map(|case| {
             Ok(Case {
                 key: case.key,
-                input: case
-                    .input
-                    .check(nekos_tools::designer::DesignerPhase::Comedy)?,
+                input: case.input.check()?,
             })
         })
         .collect::<nekos::Result<Vec<_>>>()?;
@@ -126,7 +124,7 @@ async fn main() -> nekos::Result<()> {
                     "count":count,"one_first":one_first,"wall_ms":wall_ms,"model":model});
                 match decoded {
                     Ok(result) => {
-                        let constraints = case.input.opening_constraints()?;
+                        let constraints = case.input.opening_constraints();
                         let raw_value = serde_json::to_value(&result.value)?;
                         let count_matches = raw_value["candidates"]
                             .as_array()

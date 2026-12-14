@@ -129,7 +129,7 @@ pub trait PlanningFixture: Sized {
             PlanningTask::VARIANTS
                 .iter()
                 .copied()
-                .filter(|task| matches!(task, Coupling | Comedy | Payoff | ComedyRevision)),
+                .filter(|task| matches!(task, Coupling | Comedy | ComedyRevision)),
             client,
         )
     }

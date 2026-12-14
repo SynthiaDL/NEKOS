@@ -116,7 +116,6 @@ async fn every_enabled_planning_client_is_required_at_custom_assembly() {
         PlanningTask::Background,
         PlanningTask::Persona,
         PlanningTask::Comedy,
-        PlanningTask::Payoff,
     ] {
         assert!(
             complete.planning.contains_key(&task),

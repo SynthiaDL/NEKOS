@@ -214,10 +214,7 @@ fn disabled_drama_skips_external_files_and_roster_but_validates_static_ranges() 
     drama["facet_catalog_file"] = "missing-facets.json".into();
     drama["characterization_catalog_file"] = "missing-char.json".into();
     drama["writer_contracts_file"] = "missing-drama-contracts.json".into();
-    drama["event_designer"]["payoff"]["instructions_files"] =
-        toml::Value::Array(vec!["missing-payoff.md".into()]);
-    drama["event_designer"]["wish"]["writer_contracts_file"] =
-        "missing-wish-contracts.json".into();
+    drama["event_designer"]["wish"]["writer_contracts_file"] = "missing-wish-contracts.json".into();
 
     let checked = parse(&disabled)
         .unwrap()
@@ -414,4 +411,50 @@ fn writer_policy_is_explicit_per_writer_with_independent_probabilities() {
         .resolve_checked(fixture::base())
         .unwrap_err();
     assert!(error.to_string().contains("writer_policies"));
+}
+
+#[test]
+fn payoff_rejects_retired_model_settings_and_candidates_must_declare_activation() {
+    use crate::components::planning::characterization::{Activation, Candidate};
+    for (key, value) in [
+        ("candidate_count", toml::Value::Integer(4)),
+        ("history", "full".into()),
+        ("timeout_seconds", toml::Value::Integer(60)),
+        (
+            "instructions_files",
+            toml::Value::Array(vec!["old.md".into()]),
+        ),
+    ] {
+        let mut v = sample();
+        assert!(
+            v["drama_designer"]["event_designer"]["payoff"]
+                .as_table_mut()
+                .unwrap()
+                .insert(key.into(), value)
+                .is_none()
+        );
+        assert!(parse(&v).err().unwrap().to_string().contains(key));
+    }
+    let settings = fixture::checked();
+    let mut c =
+        serde_json::to_value(&settings.drama().unwrap().characterizations().candidates[0]).unwrap();
+    c.as_object_mut().unwrap().remove("activation").unwrap();
+    assert!(
+        serde_json::from_value::<Candidate>(c.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("activation")
+    );
+    c["activation"] = serde_json::json!("maybe");
+    assert!(
+        serde_json::from_value::<Candidate>(c.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("maybe")
+    );
+    c["activation"] = serde_json::json!("proactive");
+    assert_eq!(
+        serde_json::from_value::<Candidate>(c).unwrap().activation,
+        Activation::Proactive
+    );
 }

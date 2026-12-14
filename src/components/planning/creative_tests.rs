@@ -12,7 +12,6 @@ fn checked_with_schema(schema: Value, value: Value) -> SchemaValue<SchemaChecked
     .unwrap()
 }
 
-use crate::components::planning::drama::events::Citation;
 use nekos_contracts::persistence::Session;
 
 fn empty_context() -> StoryContext {
@@ -129,127 +128,19 @@ fn comedy_draw_is_stable_bounded_and_independent_of_candidate_selection() {
 }
 
 #[test]
-fn payoff_task_uses_canonical_history_policy_and_self_contained_hook_view() {
-    use crate::components::context::{
-        ContextKind, PrefixScope, SnapshotIsolation, TranscriptTurn,
-    };
-    use crate::components::planning::drama::events::{Hook, HookStatus};
-    use nekos_contracts::persistence::ArchivedTurn;
-
-    let settings = crate::planning_test_support::fixture::checked();
-    let config = settings.drama().unwrap();
-    let retain_turns = config
-        .event_designer()
-        .payoff
-        .history
-        .retain_turns()
+fn payoff_is_selected_without_a_model_task_and_keeps_only_the_hook_identity() {
+    let planner = settled_planner(true);
+    let plan = CreativePlanning::new(&planner, "root", "attempt", "request")
+        .unwrap()
         .unwrap();
-    let total_turns = retain_turns + 4;
-    let transcript: Vec<TranscriptTurn> = (1..=total_turns)
-        .map(|n| TranscriptTurn {
-            turn: ArchivedTurn {
-                id: format!("turn-{n}"),
-                session_id: "session".into(),
-                parent_turn_id: (n > 1).then(|| format!("turn-{}", n - 1)),
-                request_id: format!("req-{n}"),
-                turn_sequence: n as u64,
-                user_input: format!("input-{n}"),
-                end_time: "2026-10-01T12:00:00Z".into(),
-            },
-            narrative: format!("narrative-{n}"),
-        })
-        .collect();
-    let context = StoryContext {
-        session: Session {
-            id: "session".into(),
-            player_character: "嘉祥".into(),
-            last_turn_id: Some(format!("turn-{total_turns}")),
-            context_revision: 0,
-            scene_id: None,
-            fork_origin: None,
-        },
-        transcript,
-        current_time: "2026-10-01T12:30:00Z".into(),
-        scene_context: String::new(),
-    };
-    let recent_turn = total_turns - 1;
-    let hook = Hook {
-        id: "old-hook".into(),
-        detail: "early setup detail".into(),
-        earliest_time: Some("2026-10-01T12:15:00Z".into()),
-        status: HookStatus::Ready,
-        evidence: vec![
-            Citation { turn: 1 },
-            Citation { turn: 2 },
-            Citation { turn: 2 },
-            Citation { turn: recent_turn },
-        ],
-        ready_since: Some(3),
-        payoff_backoff_until_turn: None,
-        payoff_miss_count: 0,
-        created_turn: 2,
-        created_at: "2026-10-01T12:02:00Z".into(),
-    };
-    let creative = CreativePlanning {
-        origin: PlanningBoundaryId::new(),
-        preparation: CreativePreparationId::new(),
-        state: DramaState::default(),
-        config,
-        context: &context,
-        seed: "seed".into(),
-        input: "continue".into(),
-        visible_changes: None,
-        through_time: None,
-        turn: total_turns + 1,
-        attempt: "attempt",
-        request_id: "request",
-        opening: Some(OpeningPlan::Payoff {
-            hook,
-            foreground: vec!["巧克力".into()],
-        }),
-    };
-
-    let task = creative.opening_task().unwrap().unwrap();
-    assert!(task.committed_turns.is_empty());
-
-    let payload: Value = serde_json::from_str(&task.request.input.text()).unwrap();
-    assert!(payload.get("scene").is_none());
-    assert!(payload.get("committed_turns").is_none());
-    assert!(payload.get("recent_events").is_none());
-    assert!(payload.get("player_character").is_none());
-    assert!(payload.get("candidate_count").is_none());
-    assert_eq!(payload["task"]["detail"], "early setup detail");
-    assert!(payload["task"].get("trigger_window").is_none());
-    assert_eq!(payload["task"]["earliest_time"], "2026-10-01T12:15:00Z");
+    assert!(plan.opening_task().unwrap().is_none());
+    let updated = plan.finish(None).unwrap().state;
+    assert_eq!(updated.creative.selected_payoff.unwrap().hook_id, "ready");
+    assert_eq!(updated.creative.hooks[0].payoff_miss_count, 0);
     assert_eq!(
-        payload["task"]["evidence"],
-        json!([1, 2, recent_turn])
+        updated.creative.opening_trace.unwrap(),
+        json!({"phase":"payoff","hook_id":"ready"})
     );
-    assert!(
-        task.request
-            .instructions
-            .contains(&format!(
-                "## 候选数量上限（candidate_count）\n{}",
-                config.event_designer().payoff.candidate_count
-            ))
-    );
-    let logical = task.request.logical_context.as_ref().unwrap();
-    assert_eq!(
-        logical.kind,
-        ContextKind::Snapshot {
-            isolation: SnapshotIsolation::Linear
-        }
-    );
-    assert_eq!(logical.prefix_scope, PrefixScope::Private);
-    assert_eq!(
-        logical.compaction,
-        config.event_designer().payoff.history.compaction_policy()
-    );
-    assert_eq!(logical.required_from_entry_id, None);
-    assert_eq!(logical.history.len(), total_turns);
-    let authority = logical.authority.as_ref().unwrap();
-    let expected_ids: Vec<String> = (1..=total_turns).map(|n| format!("turn-{n}")).collect();
-    assert_eq!(authority.committed_turn_ids, expected_ids);
 }
 
 #[test]
@@ -447,29 +338,30 @@ fn creative_updates_reject_other_sessions_stale_boundaries_and_reapplication_ato
             .is_none()
     );
 }
-fn payoff_selection(creative: &CreativePlanning<'_>) -> OpeningSelection {
-    let count = creative.config.event_designer().payoff.candidate_count;
-    let candidates: Vec<_> = (0..count)
-        .map(|_| Opening {
-            cue: "begin".into(),
-            actors: vec!["巧克力".into()],
-            selection_actors: vec!["巧克力".into()],
-        })
-        .collect();
+fn environment_plan() -> OpeningPlan {
+    use super::super::drama::events::{EnvironmentTier, EnvironmentTriggerKind};
+    OpeningPlan::EnvironmentDesign {
+        task: EnvironmentDesignTask {
+            trigger_kind: EnvironmentTriggerKind::MidScene,
+            departure_tier: EnvironmentTier::Everyday,
+            recent_realized_environments: vec![],
+        },
+        foreground: vec!["巧克力".into()],
+    }
+}
+
+fn environment_selection(creative: &CreativePlanning<'_>) -> OpeningSelection {
+    let request = creative.opening_task().unwrap().unwrap();
+    let raw = json!({"candidates":[{"condition":"sunlight","sensory_details":["warm"]},{"condition":"rain","sensory_details":["cold"]}]});
     creative
-        .choose(checked_with_schema(
-            Openings::schema(count).unwrap(),
-            json!({"candidates": candidates}),
-        ))
+        .choose(request.request.check_output(raw).unwrap())
         .unwrap()
 }
 #[test]
 fn selected_variants_preserve_generation_task_and_review_projection() {
     use super::super::designer::EscalationDecision;
-    use crate::components::planning::drama::events::{
-        EnvironmentTier, EnvironmentTriggerKind,
-    };
-    let planner = settled_planner(true);
+    use crate::components::planning::drama::events::{EnvironmentTier, EnvironmentTriggerKind};
+    let planner = settled_planner(false);
     let mut creative = CreativePlanning::new(&planner, "root", "attempt", "request")
         .unwrap()
         .unwrap();
@@ -477,8 +369,6 @@ fn selected_variants_preserve_generation_task_and_review_projection() {
     let comedy = json!({"mode":"closing","buildup":"buildup",
         "punch":"line","aftershock":null,"actors":foreground,
         "selection_actors":[],"unresolved":null,"gag_premise":null});
-    let payoff = json!({"cue":"begin","actors":foreground,
-        "selection_actors":[]});
     let plans = [
         (
             OpeningPlan::Comedy {
@@ -524,13 +414,6 @@ fn selected_variants_preserve_generation_task_and_review_projection() {
                 foreground: foreground.clone(),
             },
             json!({"decision":"resolve","opening":comedy}),
-        ),
-        (
-            OpeningPlan::Payoff {
-                hook: ready_payoff_hook(),
-                foreground: foreground.clone(),
-            },
-            json!({"candidates":vec![payoff; 2]}),
         ),
         (
             OpeningPlan::EnvironmentDesign {
@@ -587,14 +470,16 @@ fn selected_variants_preserve_generation_task_and_review_projection() {
 
 #[test]
 fn selections_cannot_cross_preparations() {
-    let planner = settled_planner(true);
-    let a = CreativePlanning::new(&planner, "root", "attempt", "request")
+    let planner = settled_planner(false);
+    let mut a = CreativePlanning::new(&planner, "root", "attempt", "request")
         .unwrap()
         .unwrap();
-    let b = CreativePlanning::new(&planner, "root", "attempt", "request")
+    let mut b = CreativePlanning::new(&planner, "root", "attempt", "request")
         .unwrap()
         .unwrap();
-    let mut left = payoff_selection(&a);
+    a.opening = Some(environment_plan());
+    b.opening = Some(environment_plan());
+    let mut left = environment_selection(&a);
     let selected = left.selected_mut().unwrap();
     assert!(selected.review_task(&b).is_err());
     assert!(b.finish(Some(left)).is_err());
@@ -606,18 +491,11 @@ fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
     let characters = planning.characters.clone();
     let first = planning.drama().cloned().unwrap();
     let mut second: DramaConfig = first.clone().into_unchecked();
-    second.event_designer_mut().payoff.instructions = "independent replacement prompt".into();
+    second.event_designer_mut().environment.instructions = "independent replacement prompt".into();
     let second = second.check(&characters).unwrap();
     let context = empty_context();
     let mut world = crate::components::planning::state::PlanningState::default();
     world.background.foreground = vec!["巧克力".into()];
-    world
-        .drama
-        .as_mut()
-        .unwrap()
-        .creative
-        .hooks
-        .push(ready_payoff_hook());
     let mut changed = world.clone();
     let state = changed.drama.as_mut().unwrap();
     state.last_trace = Some(json!({"diagnostic_only":"changed"}));
@@ -653,13 +531,15 @@ fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
     .unwrap();
     settle(&mut left);
     settle(&mut right);
-    let a = CreativePlanning::new(&left, "root", "attempt", "request")
+    let mut a = CreativePlanning::new(&left, "root", "attempt", "request")
         .unwrap()
         .unwrap();
-    let b = CreativePlanning::new(&right, "root", "attempt", "request")
+    let mut b = CreativePlanning::new(&right, "root", "attempt", "request")
         .unwrap()
         .unwrap();
     assert_eq!(a.seed, b.seed);
+    a.opening = Some(environment_plan());
+    b.opening = Some(environment_plan());
 
     assert_ne!(
         a.opening_task().unwrap().unwrap().request.instructions,
@@ -674,19 +554,8 @@ fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
             .text()
             .contains("diagnostic_only")
     );
-    let candidates: Vec<_> = (0..first.event_designer().payoff.candidate_count)
-        .map(|n| Opening {
-            cue: format!("candidate-{n}"),
-            actors: vec!["巧克力".into()],
-            selection_actors: vec!["巧克力".into()],
-        })
-        .collect();
-    let raw = json!({"candidates":candidates});
-    let payoff_schema = Openings::schema(first.event_designer().payoff.candidate_count).unwrap();
-    let selected_a = a
-        .choose(checked_with_schema(payoff_schema.clone(), raw.clone()))
-        .unwrap();
-    let selected_b = b.choose(checked_with_schema(payoff_schema, raw)).unwrap();
+    let selected_a = environment_selection(&a);
+    let selected_b = environment_selection(&b);
     left.apply_creative_state(a.finish(Some(selected_a)).unwrap())
         .unwrap();
     right
@@ -698,14 +567,14 @@ fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
             .as_ref()
             .unwrap()
             .creative
-            .selected_payoff,
+            .selected_environment,
         right
             .state()
             .drama
             .as_ref()
             .unwrap()
             .creative
-            .selected_payoff
+            .selected_environment
     );
 }
 

@@ -147,11 +147,9 @@ fn domain_acceptance_requires_both_checks_and_uses_continuity_time() {
     }
 }
 #[test]
-fn repair_isolates_proposal_ref_sources_and_verification_phrasing_while_verification_keeps_them()
-{
-    use crate::components::planning::{
-        drama::events::Opening,
-        proposals::{Proposal, ProposalContent, ProposalRejection, RejectionScope},
+fn repair_isolates_proposal_ref_sources_and_verification_phrasing_while_verification_keeps_them() {
+    use crate::components::planning::proposals::{
+        Proposal, ProposalContent, ProposalRejection, RejectionScope,
     };
     let prompts = review_prompts();
     let rejections = vec![
@@ -168,7 +166,7 @@ fn repair_isolates_proposal_ref_sources_and_verification_phrasing_while_verifica
                 reference: "payoff:hk-secret:turn-3".into(),
                 content: ProposalContent::Payoff {
                     hook_id: "hk-secret".into(),
-                    opening: Opening {
+                    source: crate::components::planning::proposals::PayoffSource::Archived {
                         cue: "SECRET_ORIGINAL_OPENING".into(),
                         actors: vec!["红豆".into()],
                         selection_actors: vec!["红豆".into()],
@@ -191,7 +189,7 @@ fn repair_isolates_proposal_ref_sources_and_verification_phrasing_while_verifica
                 reference: "opening:dir-secret:turn-3".into(),
                 content: ProposalContent::Payoff {
                     hook_id: "dir-secret".into(),
-                    opening: Opening {
+                    source: crate::components::planning::proposals::PayoffSource::Archived {
                         cue: "SECRET_FUTURE_ORIGINAL".into(),
                         actors: vec!["红豆".into()],
                         selection_actors: vec!["红豆".into()],

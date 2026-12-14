@@ -40,15 +40,17 @@ impl<P: nekos_inference::types::StructuredClient> PlanningPipeline<'_, P> {
         let opening_task = creative.opening_task()?;
         let mut opening_events = Vec::new();
         let openings = match &opening_task {
-            Some(task) => self
-                .execute_creative(
+            Some(task) => {
+                (self.progress)(super::super::TurnProgress::DramaCreation);
+                self.execute_creative(
                     task,
                     creative.timeout_seconds(task.task),
                     &mut opening_events,
                     |raw| creative.choose(raw),
                 )
                 .await
-                .map(Some),
+                .map(Some)
+            }
             None => Ok(None),
         };
         if let Some(task) = &opening_task {

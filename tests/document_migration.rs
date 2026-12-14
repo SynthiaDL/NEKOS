@@ -395,7 +395,7 @@ async fn explicit_v24_migration_initializes_current_environment_fields() {
 
 #[tokio::test]
 async fn every_supported_frozen_planning_fixture_migrates_to_runtime_current_format() {
-    for version in 16..=36 {
+    for version in 16..=PlanningState::VERSION {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(format!("planning-v{version}.db"));
         let db = legacy_database(&path);
@@ -690,12 +690,20 @@ async fn v36_to_v37_strips_payoff_opening_unresolved_and_decodes_cleanly_at_runt
     let drama = state.drama.as_ref().unwrap();
     let selected = drama.creative.selected_payoff.as_ref().unwrap();
     assert_eq!(selected.hook_id, "hook-1");
-    assert_eq!(selected.opening.cue, "巧克力顺手捏起糖纸递回糖盒旁");
+    let migrated = serde_json::to_value(&state).unwrap();
+    assert!(
+        migrated["drama"]["creative"]
+            .get("payoff_opening")
+            .is_none()
+    );
+    let archived = &migrated["drama"]["creative"]["proposal_rejections"][0]["original"]["content"];
+    assert_eq!(archived["source"], "archived");
+    assert_eq!(archived["cue"], "被拒开端");
     assert_eq!(drama.creative.proposal_rejections.len(), 1);
 
-    let mut invalid_v38 = serde_json::to_value(&state).unwrap();
-    invalid_v38["drama"]["creative"]["payoff_opening"]["unresolved"] = json!("stale");
-    assert!(PlanningState::decode(&invalid_v38.to_string()).is_err());
+    let mut invalid = migrated;
+    invalid["drama"]["creative"]["payoff_opening"]["unresolved"] = json!("stale");
+    assert!(PlanningState::decode(&invalid.to_string()).is_err());
 }
 
 #[tokio::test]
@@ -785,8 +793,8 @@ async fn v37_to_v38_clears_closing_unresolved_strips_new_details_and_renames_pay
     assert_eq!(state.version, PlanningState::VERSION);
     let drama = state.drama.as_ref().unwrap();
     assert_eq!(
-        drama.creative.selected_payoff.as_ref().unwrap().opening.cue,
-        "草莓借茶单话题问闻茶叶"
+        drama.creative.selected_payoff.as_ref().unwrap().hook_id,
+        "hook-1"
     );
     assert_eq!(
         drama

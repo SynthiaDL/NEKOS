@@ -14,7 +14,6 @@ pub enum PlanningTask {
     Coupling,
     Foreground,
     Comedy,
-    Payoff,
     ComedyReview,
     ComedyRevision,
     TurnTone,
@@ -42,7 +41,6 @@ impl PlanningTask {
             | Self::WishGate => true,
             Self::Coupling
             | Self::Comedy
-            | Self::Payoff
             | Self::ComedyReview
             | Self::ComedyRevision
             | Self::ReactiveComedy
@@ -66,7 +64,6 @@ impl PlanningTask {
             | Self::Coupling
             | Self::Foreground
             | Self::Comedy
-            | Self::Payoff
             | Self::TurnTone
             | Self::ReactiveComedy
             | Self::ComedyEscalation
@@ -89,7 +86,6 @@ impl PlanningTask {
             Self::Coupling => "activity_coupling",
             Self::Foreground => "foreground_recognition",
             Self::Comedy => "drama_comedy",
-            Self::Payoff => "drama_payoff",
             Self::ComedyReview => "drama_comedy_review",
             Self::ComedyRevision => "drama_comedy_revision",
             Self::TurnTone => "drama_turn_tone",
@@ -114,7 +110,6 @@ impl PlanningTask {
             Self::Coupling => "coupling",
             Self::Foreground => "foreground",
             Self::Comedy => "comedy",
-            Self::Payoff => "payoff",
             Self::ComedyReview => "comedy_review",
             Self::ComedyRevision => "comedy_revision",
             Self::TurnTone => "turn_tone",

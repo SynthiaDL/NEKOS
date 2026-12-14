@@ -1423,6 +1423,8 @@ fn debug_state_and_config_and_planning_render_details() {
         }],
         drama_enabled: true,
         drama_intervention: Some(DebugDramaInterventionConfig {
+            proactive_candidates: 3,
+            evidence_candidates: 4,
             cooldown_turns: 2,
             max_direction_actors: 4,
             sampling_seed: Some("eval-seed-42".into()),
@@ -1461,7 +1463,6 @@ fn debug_state_and_config_and_planning_render_details() {
             history: HistoryPolicy::compact(65_000, 8).unwrap(),
         }),
         payoff: Some(nekos::orchestrator::DebugPayoffConfig {
-            candidate_count: 5,
             backoff_schedule_turns: vec![3, 6, 12],
         }),
         turn_tone_history: Some(HistoryPolicy::compact(55_000, 4).unwrap()),
@@ -1536,7 +1537,8 @@ fn debug_state_and_config_and_planning_render_details() {
         "规划逻辑窗口: persona.metric_window=8, relationships.opportunity_window=8, characterizations.metric_window=8",
         "  - background (启用=false, history=full): planning_backend:planning_model",
         "伏笔设定: 候选数=5, 活跃上限=30, 定时休眠上限=40, history=compact(limit=65000, retain=8)",
-        "伏笔回收: 候选数=5, 退避阶梯=[3, 6, 12]",
+        "普通人物动机: 直接准入=3，需核验现场依据=4",
+        "伏笔回收: 写手直接切入，退避阶梯=[3, 6, 12]",
     ] {
         assert!(
             config_str.contains(expected),
@@ -3057,6 +3059,8 @@ fn debug_config_renders_branch_sampling_seed_and_runtime_drama_intervention_with
         planning_tasks: vec![],
         drama_enabled: true,
         drama_intervention: Some(DebugDramaInterventionConfig {
+            proactive_candidates: 3,
+            evidence_candidates: 4,
             cooldown_turns: 0,
             max_direction_actors: 3,
             sampling_seed: None,
@@ -3571,7 +3575,7 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
                 reference: "payoff:h2:turn-7".into(),
                 content: ProposalContent::Payoff {
                     hook_id: "h2".into(),
-                    opening: nekos::components::planning::drama::events::Opening {
+                    source: nekos::components::planning::proposals::PayoffSource::Archived {
                         cue: "查看柜台后的外送单".into(),
                         actors: vec!["香草".into()],
                         selection_actors: vec!["香草".into()],

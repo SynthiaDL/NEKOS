@@ -33,6 +33,39 @@ fn migrate_decode_with_reset(source: &str, reset: bool) -> anyhow::Result<Planni
     Ok(PlanningState::decode(&payload)?.into_state())
 }
 
+#[test]
+fn v39_migration_keeps_pending_payoff_identity_and_archives_only_rejected_cues() {
+    let mut old = historical_planning::state(39);
+    let creative = &mut old["drama"]["creative"];
+    creative["hooks"] = json!([{
+        "id": "h", "detail": "约好合奏", "status": "ready",
+        "evidence": [{"turn": 2}], "earliest_time": null, "ready_since": 3,
+        "payoff_miss_count": 1, "payoff_backoff_until_turn": 6,
+        "created_turn": 2, "created_at": "2026-10-01T11:00:00Z"
+    }]);
+    creative["selected_payoff"] = json!("h");
+    creative["payoff_opening"] = json!({
+        "cue": "枫看见琴", "actors": ["枫"], "selection_actors": ["枫"]
+    });
+    creative["proposal_rejections"] = json!([{
+        "turn": 3, "sources": ["verification"],
+        "rejection": {"proposal_ref": "payoff:h:turn-3", "scope": "current_proposal",
+                      "faulty_premise": "琴还没取出", "basis": "尚在箱内", "future_impact": null},
+        "original": {"reference": "payoff:h:turn-3", "kind": "payoff", "owner_id": "h",
+                     "content": {"cue": "桂已经在弹琴", "actors": ["桂"], "selection_actors": []}}
+    }]);
+    assert!(PlanningState::decode(&old.to_string()).is_err());
+    let migrated = migrate_decode(&old.to_string()).unwrap();
+    let mut expected = old;
+    expected["version"] = json!(PlanningState::VERSION);
+    let creative = &mut expected["drama"]["creative"];
+    creative.as_object_mut().unwrap().remove("payoff_opening");
+    creative["proposal_rejections"][0]["original"]["content"]["source"] = json!("archived");
+    assert_eq!(serde_json::to_value(migrated).unwrap(), expected);
+    expected["drama"]["creative"]["hooks"][0]["status"] = json!("established");
+    assert!(PlanningState::decode(&expected.to_string()).is_err());
+}
+
 fn sample_v20_selection() -> Value {
     json!({
         "actor": "巧克力",

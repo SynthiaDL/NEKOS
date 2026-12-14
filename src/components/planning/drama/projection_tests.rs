@@ -113,11 +113,6 @@ fn review_selected_payoff_flattens_evidence_while_persisted_state_keeps_citation
     });
     state.creative.selected_payoff = Some(events::SelectedPayoff {
         hook_id: "hook-open".into(),
-        opening: events::Opening {
-            cue: "切入".into(),
-            actors: vec!["巧克力".into()],
-            selection_actors: vec!["巧克力".into()],
-        },
     });
     let review = serde_json::to_value(state.review_model_view()).unwrap();
     assert_eq!(review["selected_payoff"]["hook_id"], "hook-open");

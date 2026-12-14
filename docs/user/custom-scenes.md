@@ -57,7 +57,7 @@ context = """
    - **不要只改人物指南**：建议选项提示词（[prompts/nekopara-options.md](../../prompts/nekopara-options.md)）、愿望生成提示词（[prompts/planning/wish-generation.md](../../prompts/planning/wish-generation.md)）以及 `prompts/review/` 中题材或名册专属的审校文件（如 `self_reference.md`、`argon-expression-rules.json`）也带有《NEKOPARA》、猫娘或具体角色设定。整体迁移世界观时，建议在 `prompts/` 内搜索原作品名与原角色名逐一清理替换，避免游玩时串出旧设定。
 3. **角色侧面、特质与关系目录（须与名册同步）**：
    - [prompts/drama-facets.json](../../prompts/drama-facets.json)：普通选角抽取的角色侧面与喜剧资格（同时同步更新 [planning.toml](../../planning.toml) 中的 `strong_coupling_allowed_facets`）；
-   - [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：角色局部特质与关系表达候选；
+   - [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：角色局部特质与关系表达候选。逐条标明动机能否由本人主动发起。例如可以主动提议比赛，接受邀请则必须有人先发出邀请。独立关系仍需要填写现场依据。
    - [prompts/relationship-groups.json](../../prompts/relationship-groups.json)：独立关系动机组。
    - 如果只想先换角色名单试跑，可将 `drama_designer` 与 `relationship_characterizations` 设为 `enabled = false`——已关闭的可选功能会跳过外部目录加载与名册/搭档校验；等准备启用时再补齐对应目录并与名册对齐即可。
 4. **审校项与表达控制规则（按题材与名册同步）**：

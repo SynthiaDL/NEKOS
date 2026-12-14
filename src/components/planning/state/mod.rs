@@ -85,6 +85,13 @@ impl StoredPlanningState {
         if self.state.version != PlanningState::VERSION {
             return Err(Error::IncompatiblePlanningState);
         }
+        if let Some(drama) = &self.state.drama {
+            super::drama::events::check_selected_payoff(
+                drama.creative.selected_payoff.as_ref(),
+                &drama.creative.hooks,
+            )
+            .map_err(|reason| Error::InvalidModelOutput(reason.into()))?;
+        }
         if let Some(t) = &self.state.through_time {
             timestamp(t)?;
         }
@@ -164,7 +171,7 @@ impl Default for PlanningState {
     }
 }
 impl PlanningState {
-    pub const VERSION: u32 = 39;
+    pub const VERSION: u32 = 40;
 
     pub fn decode(raw: &str) -> Result<CheckedPlanningState> {
         StoredPlanningState::decode(raw)

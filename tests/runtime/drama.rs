@@ -403,6 +403,8 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
                         facet_id: facet.id.clone(),
                         counterpart: partner.clone(),
                         characterization: "自然表达当前侧面".into(),
+                        activation:
+                            nekos::components::planning::characterization::Activation::Evidence,
                         prerequisite: "当事人在场".into(),
                         weight: 1,
                     });

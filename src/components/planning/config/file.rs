@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use strum::VariantArray;
 
-pub const PLANNING_CONFIG_VERSION: u32 = 19;
+pub const PLANNING_CONFIG_VERSION: u32 = 20;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningConfigFile {
@@ -373,21 +373,12 @@ struct RawEnvironment {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawPayoff {
-    candidate_count: usize,
-    history: HistoryPolicy,
-    timeout_seconds: u64,
-    backoff_schedule_turns: Vec<usize>,
-    instructions_files: Vec<PathBuf>,
-}
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawDesigner {
     comedy_review_enabled: bool,
     facet_comedy: crate::components::planning::drama::events::FacetComedyConfig,
     comedy: RawCreative,
     setups: crate::components::planning::drama::events::SetupsConfig,
-    payoff: RawPayoff,
+    payoff: crate::components::planning::drama::events::PayoffConfig,
     comedy_review: RawComedyStep,
     comedy_revision: RawComedyStep,
     reactive_comedy: RawReactiveComedy,
@@ -560,23 +551,6 @@ fn wish(
         partner_selection: r.partner_selection.clone(),
     })
 }
-fn payoff(
-    base: &Path,
-    r: &RawPayoff,
-    load_files: bool,
-) -> Result<crate::components::planning::drama::events::PayoffConfig> {
-    Ok(crate::components::planning::drama::events::PayoffConfig {
-        candidate_count: r.candidate_count,
-        history: r.history,
-        timeout_seconds: r.timeout_seconds,
-        backoff_schedule_turns: r.backoff_schedule_turns.clone(),
-        instructions: if load_files {
-            instructions(base, &r.instructions_files)?
-        } else {
-            String::new()
-        },
-    })
-}
 fn designer(
     base: &Path,
     r: &RawDesigner,
@@ -591,7 +565,7 @@ fn designer(
             facet_comedy: r.facet_comedy.clone(),
             comedy: creative(base, &r.comedy, load_files && r.facet_comedy.enabled)?,
             setups: r.setups.clone(),
-            payoff: payoff(base, &r.payoff, load_files)?,
+            payoff: r.payoff.clone(),
             comedy_review: comedy_step(base, &r.comedy_review, comedy_review_active)?,
             comedy_revision: comedy_step(base, &r.comedy_revision, comedy_review_active)?,
             reactive_comedy: reactive_comedy(base, &r.reactive_comedy, load_files)?,

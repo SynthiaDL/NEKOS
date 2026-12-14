@@ -1395,6 +1395,11 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             iv.appearance_window,
             iv.appearance_penalty
         )?;
+        writeln!(
+            out,
+            "普通人物动机: 直接准入={}，需核验现场依据={}",
+            iv.proactive_candidates, iv.evidence_candidates
+        )?;
     }
     if let Some(policy) = &config.counterpart_selection {
         use nekos::components::planning::drama::CounterpartSelectionConfig;
@@ -1504,8 +1509,8 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(po) = &config.payoff {
         writeln!(
             out,
-            "伏笔回收: 候选数={}, 退避阶梯={:?}",
-            po.candidate_count, po.backoff_schedule_turns,
+            "伏笔回收: 写手直接切入，退避阶梯={:?}",
+            po.backoff_schedule_turns,
         )?;
     }
     if let Some(env) = &config.environment {

@@ -62,11 +62,6 @@ fn feedback_updates_views_and_commit_without_modifying_original_plan_or_facts() 
     });
     drama.creative.selected_payoff = Some(SelectedPayoff {
         hook_id: "hook".into(),
-        opening: Opening {
-            cue: "rejected opening".into(),
-            actors: vec!["a".into()],
-            selection_actors: vec!["a".into()],
-        },
     });
     let plan = plan_with_state(NOW, state);
     let original = plan.snapshot.clone();

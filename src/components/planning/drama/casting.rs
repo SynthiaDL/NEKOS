@@ -1,3 +1,4 @@
+use super::super::characterization::{Activation, DrawTrace};
 use std::borrow::Cow;
 
 use super::{
@@ -307,23 +308,25 @@ impl DramaState {
                     return Ok(None);
                 }
                 let characterizations = config.characterizations();
-                let has_candidates = characterizations
-                    .offered(committed_foreground, player)
-                    .into_iter()
-                    .any(|c| {
-                        prepared_slots.iter().any(|slot| {
-                            c.actor == slot.actor
-                                && c.facet_id == slot.facet.id
-                                && slot
-                                    .realization
-                                    .options
-                                    .iter()
-                                    .flatten()
-                                    .any(|cp| cp.name() == &c.counterpart)
-                        })
-                    });
-                if has_candidates {
+                let mut proactive_ids = Vec::new();
+                let mut needs_evidence = false;
+                for candidate in characterizations.in_scene(committed_foreground, player) {
+                    if prepared_slots
+                        .iter()
+                        .any(|slot| candidate.matches_slot(slot))
+                    {
+                        match candidate.activation {
+                            Activation::Proactive => proactive_ids.push(candidate.id.clone()),
+                            Activation::Evidence => needs_evidence = true,
+                        }
+                    }
+                }
+                if !proactive_ids.is_empty() {
+                    trace.proactive_ids = Some(proactive_ids.clone());
+                }
+                if needs_evidence {
                     self.pending_ordinary_draw = Some(super::PendingOrdinaryDraw {
+                        proactive_ids,
                         seed: seed.to_owned(),
                         turn,
                         at: at.into(),
@@ -334,40 +337,20 @@ impl DramaState {
                 } else {
                     let comedy = allow_comedy
                         .then(|| prepare_slot_comedy_draws(config, seed, &prepared_slots));
-                    let selections: Vec<Selection> = prepared_slots
-                        .into_iter()
-                        .map(|slot| {
-                            let realization = if comedy_unlocks_slot(
-                                comedy.as_ref(),
-                                &slot.actor,
-                                &slot.facet.id,
-                                &slot.realization.target,
-                                false,
-                            ) {
-                                super::realization::Realization {
-                                    scale: slot.realization.scale,
-                                    relationship: super::realization::Relationship::Solo,
-                                }
-                            } else {
-                                let (index, _) = pick(
-                                    seed,
-                                    &format!("counterpart-{}", slot.actor),
-                                    &slot.realization.weights,
-                                );
-                                slot.realization.into_realization(index)
-                            };
-                            Selection {
-                                characterization: None,
-                                actor: slot.actor,
-                                facet: slot.facet,
-                                realization,
-                                stays_in: slot.stays_in,
-                            }
-                        })
-                        .collect();
+                    let (selections, draws) = resolve_slots(
+                        config,
+                        &prepared_slots,
+                        comedy.as_ref(),
+                        &proactive_ids,
+                        seed,
+                    );
                     trace.realizations = Some(selections.clone());
                     if characterizations.enabled {
-                        trace.characterizations = Some(Vec::new());
+                        trace.characterizations = Some(if proactive_ids.is_empty() {
+                            Vec::new()
+                        } else {
+                            draws
+                        });
                     }
                     let direction = Direction {
                         core: DirectionCore {
@@ -422,6 +405,50 @@ fn comedy_unlocks_slot(
         && comedy.is_some_and(|c| c.includes_actor_facet(actor, facet_id))
 }
 
+fn resolve_slots(
+    config: &DramaConfig<ConfigChecked>,
+    slots: &[super::PendingOrdinarySlot],
+    comedy: Option<&crate::components::planning::creative::FacetComedyDraws>,
+    verdicts: &[String],
+    seed: &str,
+) -> (Vec<Selection>, Vec<DrawTrace>) {
+    let mut selections = Vec::with_capacity(slots.len());
+    let mut draw_traces = Vec::with_capacity(slots.len());
+    for slot in slots {
+        let (chosen_index, chosen, draw_trace) = config.characterizations().resolve_slot(
+            &slot.actor,
+            &slot.facet.id,
+            &slot.realization.options,
+            &slot.realization.weights,
+            verdicts,
+            seed,
+        );
+        let realization = if comedy_unlocks_slot(
+            comedy,
+            &slot.actor,
+            &slot.facet.id,
+            &slot.realization.target,
+            chosen.is_some(),
+        ) {
+            super::realization::Realization {
+                scale: slot.realization.scale,
+                relationship: super::realization::Relationship::Solo,
+            }
+        } else {
+            slot.realization.clone().into_realization(chosen_index)
+        };
+        draw_traces.push(draw_trace);
+        selections.push(Selection {
+            characterization: chosen,
+            actor: slot.actor.clone(),
+            facet: slot.facet.clone(),
+            realization,
+            stays_in: slot.stays_in.clone(),
+        });
+    }
+    (selections, draw_traces)
+}
+
 impl DramaState {
     pub(crate) fn resolve_pending_ordinary_draw(
         &mut self,
@@ -438,40 +465,15 @@ impl DramaState {
         let comedy = pending
             .allow_comedy
             .then(|| prepare_slot_comedy_draws(config, &pending.seed, &pending.slots));
-        let mut selections = Vec::with_capacity(pending.slots.len());
-        let mut draw_traces = Vec::with_capacity(pending.slots.len());
-        for slot in &pending.slots {
-            let (chosen_index, chosen, draw_trace) = config.characterizations().resolve_slot(
-                &slot.actor,
-                &slot.facet.id,
-                &slot.realization.options,
-                &slot.realization.weights,
-                verdicts,
-                &pending.seed,
-            );
-            let realization = if comedy_unlocks_slot(
-                comedy.as_ref(),
-                &slot.actor,
-                &slot.facet.id,
-                &slot.realization.target,
-                chosen.is_some(),
-            ) {
-                super::realization::Realization {
-                    scale: slot.realization.scale,
-                    relationship: super::realization::Relationship::Solo,
-                }
-            } else {
-                slot.realization.clone().into_realization(chosen_index)
-            };
-            draw_traces.push(draw_trace);
-            selections.push(Selection {
-                characterization: chosen,
-                actor: slot.actor.clone(),
-                facet: slot.facet.clone(),
-                realization,
-                stays_in: slot.stays_in.clone(),
-            });
-        }
+        let mut applicable = pending.proactive_ids.clone();
+        applicable.extend_from_slice(verdicts);
+        let (selections, draw_traces) = resolve_slots(
+            config,
+            &pending.slots,
+            comedy.as_ref(),
+            &applicable,
+            &pending.seed,
+        );
         let direction_id = direction_id(&pending.seed);
         let direction = Direction {
             core: DirectionCore {

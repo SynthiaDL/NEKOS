@@ -14,9 +14,17 @@ pub struct Config {
     pub characterization_preference_probability: f64,
     pub candidates: Vec<Candidate>,
 }
+/// Applies only to the ordinary draw. Relationship opportunities always require evidence.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Activation {
+    Proactive,
+    Evidence,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
+    pub activation: Activation,
     pub id: String,
     pub actor: String,
     pub facet_id: String,
@@ -26,6 +34,17 @@ pub struct Candidate {
     pub weight: u32,
 }
 impl Candidate {
+    pub(crate) fn matches_slot(&self, slot: &super::drama::PendingOrdinarySlot) -> bool {
+        self.actor == slot.actor
+            && self.facet_id == slot.facet.id
+            && slot
+                .realization
+                .options
+                .iter()
+                .flatten()
+                .any(|cp| cp.name() == &self.counterpart)
+    }
+
     pub fn matches_selection(&self, selection: &Selection) -> bool {
         self.actor == selection.actor
             && self.facet_id == selection.facet.id
@@ -93,7 +112,18 @@ impl Config {
         }
         Ok(())
     }
+    /// The recognition model can only adjudicate evidence-dependent candidates.
     pub fn offered<'a>(&'a self, foreground: &[String], player: &str) -> Vec<&'a Candidate> {
+        let mut candidates = self.in_scene(foreground, player);
+        candidates.retain(|c| c.activation == Activation::Evidence);
+        candidates
+    }
+
+    pub(crate) fn in_scene<'a>(
+        &'a self,
+        foreground: &[String],
+        player: &str,
+    ) -> Vec<&'a Candidate> {
         self.candidates
             .iter()
             .filter(|c| {
@@ -111,7 +141,7 @@ impl Config {
     pub fn assign(
         &self,
         selections: &mut [Selection],
-        verdicts: &[String],
+        applicable_ids: &[String],
         seed: &str,
     ) -> Vec<DrawTrace> {
         let mut trace = Vec::new();
@@ -122,7 +152,9 @@ impl Config {
             let mut pool: Vec<_> = self
                 .candidates
                 .iter()
-                .filter(|c| c.weight > 0 && c.matches_selection(s) && verdicts.contains(&c.id))
+                .filter(|c| {
+                    c.weight > 0 && c.matches_selection(s) && applicable_ids.contains(&c.id)
+                })
                 .collect();
             pool.sort_by(|a, b| a.id.cmp(&b.id));
             let (chosen, entry) =
@@ -138,7 +170,7 @@ impl Config {
         facet_id: &str,
         options: &[Option<Counterpart>],
         weights: &[u64],
-        verdicts: &[String],
+        applicable_ids: &[String],
         seed: &str,
     ) -> (usize, Option<Chosen>, DrawTrace) {
         let mut applicable: Vec<&Candidate> = self
@@ -148,7 +180,7 @@ impl Config {
                 c.weight > 0
                     && c.actor == actor
                     && c.facet_id == facet_id
-                    && verdicts.contains(&c.id)
+                    && applicable_ids.contains(&c.id)
                     && options
                         .iter()
                         .flatten()

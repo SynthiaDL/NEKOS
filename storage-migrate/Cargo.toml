@@ -11,7 +11,8 @@ publish = false
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
 nekos-storage-schema = { path = "../storage-schema" }
-serde_json = "1"
+# Rewriting a document must preserve the recorded sampling rolls and pressures.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 time = { version = "0.3", features = ["parsing"] }
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 

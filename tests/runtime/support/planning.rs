@@ -372,25 +372,19 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
                     }
                 }
             } else {
-                let mut selected: Vec<_> = input["task"]["selections"]
+                let selected: Vec<_> = input["task"]["selections"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .map(|s| s["actor"].clone())
                     .collect();
-                if r.name == "drama_payoff" {
-                    selected = vec![serde_json::json!("巧克力")];
-                }
                 let count = usize::try_from(
                     instruction_json_section(&r.instructions, "候选数量上限（candidate_count）")
                         .and_then(|v| v.as_u64())
                         .unwrap_or(3),
                 )
                 .expect("candidate_count fits in usize");
-                serde_json::json!({"candidates": if self.empty { vec![] } else if r.name == "drama_payoff" {
-                    (0..count).map(|n| serde_json::json!({"cue":format!("切入{n}：巧克力开始寻找一件喜欢的小物"),
-                        "actors":input["foreground"],"selection_actors":selected})).collect::<Vec<_>>()
-                } else {
+                serde_json::json!({"candidates": if self.empty { vec![] } else {
                     let mode = if self.gag_premise.is_some() {
                         "volley"
                     } else {

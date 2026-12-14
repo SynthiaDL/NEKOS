@@ -1,16 +1,8 @@
 use super::*;
-use crate::components::planning::{
-    drama::events::Opening,
-    proposals::{Proposal, ProposalContent},
-};
+use crate::components::planning::proposals::{Proposal, ProposalContent};
 
 #[test]
 fn only_concrete_uncommitted_openings_grant_opening_edit_scope() {
-    let opening = Opening {
-        cue: "香草伸手拨弄小旗".into(),
-        actors: vec!["香草".into()],
-        selection_actors: vec!["香草".into()],
-    };
     let proposals = [
         Proposal {
             reference: "opening:d1:turn-4".into(),
@@ -32,7 +24,7 @@ fn only_concrete_uncommitted_openings_grant_opening_edit_scope() {
             reference: "payoff:h1:turn-4".into(),
             content: ProposalContent::Payoff {
                 hook_id: "h1".into(),
-                opening,
+                source: crate::components::planning::proposals::PayoffSource::Writer {},
             },
         },
     ];

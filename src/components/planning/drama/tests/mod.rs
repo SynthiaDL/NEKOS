@@ -734,11 +734,7 @@ fn fixture_creative_config()
             max_scheduled_hooks: 40,
         },
         payoff: PayoffConfig {
-            candidate_count: 5,
-            history,
-            timeout_seconds: 180,
             backoff_schedule_turns: vec![3, 6, 12],
-            instructions: "fixture creative instructions".into(),
         },
         comedy_review: step.clone(),
         comedy_revision: step,
@@ -1292,6 +1288,7 @@ fn pending_ordinary_draw_comedy_unlocks_npc_and_keeps_player() {
         .collect();
     let mut delayed_state = DramaState {
         pending_ordinary_draw: Some(PendingOrdinaryDraw {
+            proactive_ids: Vec::new(),
             seed: "delayed-seed".into(),
             turn: 3,
             at: NOW.into(),

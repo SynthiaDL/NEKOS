@@ -35,6 +35,8 @@ pub(super) struct DramaTrace {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kept_in_scene: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub proactive_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub characterizations: Option<Vec<crate::components::planning::characterization::DrawTrace>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub realizations: Option<Vec<Selection>>,
@@ -160,6 +162,7 @@ impl DramaTrace {
             counterpart_selection: None,
             counterpart_weights: Vec::new(),
             kept_in_scene: None,
+            proactive_ids: None,
             characterizations: None,
             realizations: None,
             turn_tone: None,

@@ -400,9 +400,6 @@ impl PlanningConfig<ConfigChecked> {
             PlanningTask::Comedy => self
                 .drama()
                 .map(|drama| drama.event_designer().comedy.history),
-            PlanningTask::Payoff => self
-                .drama()
-                .map(|drama| drama.event_designer().payoff.history),
             PlanningTask::ComedyReview => self
                 .drama()
                 .map(|drama| drama.event_designer().comedy_review.history),

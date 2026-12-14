@@ -326,12 +326,13 @@ impl WorldPlanningSession<'_> {
         if !self.drama_enabled() || !self.drama_config()?.characterizations().enabled {
             return Ok(None);
         }
+        let candidates = self.characterization_candidates();
+        if candidates.is_empty() {
+            return Ok(None);
+        }
         Ok(Some(CharacterizationTemplate::new(
             self.characterization_snapshot()?,
-            self.characterization_candidates()
-                .into_iter()
-                .cloned()
-                .collect(),
+            candidates.into_iter().cloned().collect(),
         )))
     }
     pub fn check_background(&self, value: Background) -> Result<Background<BackgroundChecked>> {

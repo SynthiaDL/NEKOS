@@ -1,5 +1,5 @@
 # Independent planning scenario for offline tests. Keep role and policy choices explicit.
-version = 19
+version = 20
 
 [planner]
 enabled = true
@@ -132,11 +132,7 @@ max_active_hooks = 30
 max_scheduled_hooks = 40
 
 [drama_designer.event_designer.payoff]
-candidate_count = 5
-history = { compaction_limit = 65000, retain_turns = 8 }
-timeout_seconds = 180
 backoff_schedule_turns = [3, 6, 12]
-instructions_files = ["prompts/planning/payoff.md"]
 
 [drama_designer.event_designer.comedy_review]
 history = { compaction_limit = 60000, retain_turns = 8 }

@@ -173,8 +173,8 @@ impl<'a> From<&'a SelectedFacet> for FacetBrief<'a> {
 #[derive(Serialize)]
 pub struct PayoffBrief<'a> {
     premise: &'a str,
-    cue: &'a str,
-    actors: &'a [String],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    evidence_turns_ago: Vec<usize>,
 }
 
 #[derive(Serialize)]
@@ -265,7 +265,7 @@ pub struct RepetitionBrief<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     direction_openings: Vec<ComedyOpeningBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    payoff: Option<PayoffBrief<'a>>,
+    payoff: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     comedy_beat: Option<ComedyBeatBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -341,14 +341,9 @@ impl DramaState {
             .filter_map(|d| d.pending_opening().map(ComedyOpeningBrief::from))
             .collect()
     }
-    fn projected_payoff(&self) -> Option<PayoffBrief<'_>> {
+    fn selected_payoff_hook(&self) -> Option<&super::events::Hook> {
         let sel = self.creative.selected_payoff.as_ref()?;
-        let hook = self.creative.hooks.iter().find(|h| h.id == sel.hook_id)?;
-        Some(PayoffBrief {
-            premise: &hook.detail,
-            cue: &sel.opening.cue,
-            actors: &sel.opening.actors,
-        })
+        self.creative.hooks.iter().find(|h| h.id == sel.hook_id)
     }
     fn projected_comedy_beat(&self) -> Option<ComedyBeatBrief<'_>> {
         self.creative
@@ -381,9 +376,21 @@ impl DramaState {
             .map(|d| d.core.selections.iter().map(|s| s.actor.as_str()).collect())
             .collect();
         let replaced_actors: Vec<&str> = self.replaced.iter().map(|r| r.actor.as_str()).collect();
-        let payoff = self.projected_payoff();
+        let payoff = self.selected_payoff_hook().map(|hook| PayoffBrief {
+            premise: &hook.detail,
+            // Native Writer history contains conversation pairs without absolute turn labels.
+            evidence_turns_ago: hook
+                .evidence
+                .iter()
+                .filter_map(|c| turn.checked_sub(c.turn))
+                .filter(|distance| *distance > 0)
+                .collect(),
+        });
         let comedy_beat = self.projected_comedy_beat();
-        let activity_coupling = self.activity_coupling.as_ref().filter(|a| a.strong_coupling);
+        let activity_coupling = self
+            .activity_coupling
+            .as_ref()
+            .filter(|a| a.strong_coupling);
         let proposal_rejections = crate::components::planning::proposals::writer_feedback_input(
             &self.creative.proposal_rejections,
             turn,
@@ -432,9 +439,12 @@ impl DramaState {
         let brief = RepetitionBrief {
             directions_by_actor: self.projected_actor_directions(turn),
             direction_openings: self.projected_direction_openings(),
-            payoff: self.projected_payoff(),
+            payoff: self.selected_payoff_hook().map(|hook| hook.detail.as_str()),
             comedy_beat: self.projected_comedy_beat(),
-            activity_coupling: self.activity_coupling.as_ref().filter(|a| a.strong_coupling),
+            activity_coupling: self
+                .activity_coupling
+                .as_ref()
+                .filter(|a| a.strong_coupling),
             proposal_rejections: crate::components::planning::proposals::writer_feedback_input(
                 &self.creative.proposal_rejections,
                 turn,

@@ -103,7 +103,6 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         }
         planner.finalize_relationship_characterization()?;
         if drama_config.is_some() {
-            (self.progress)(super::TurnProgress::DramaCreation);
             self.design_creative(&mut planner, root_session_id, trace)
                 .await?;
         }

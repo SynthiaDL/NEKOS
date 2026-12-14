@@ -140,14 +140,8 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     assert_eq!(s.ready_hook(3).unwrap().id, id);
     let mut recovered = ready;
     recovered.hooks[0].status = HookStatus::Recovered;
-    s.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
-        hook_id: id,
-        opening: nekos::components::planning::drama::events::Opening {
-            cue: "payoff".into(),
-            actors: vec!["a".into()],
-            selection_actors: vec![],
-        },
-    });
+    s.selected_payoff =
+        Some(nekos::components::planning::drama::events::SelectedPayoff { hook_id: id });
     assert!(
         s.reconcile(&recovered, &committed, "2026-10-05T10:00:00Z", 3)
             .is_err()
@@ -373,7 +367,7 @@ fn setup_candidate_limit_error_preserves_state() {
 
 #[test]
 fn declined_invitation_is_settled_from_committed_outcome_without_a_refusal_timer() {
-    use nekos::components::planning::drama::events::{HookAmendment, Opening, SelectedPayoff};
+    use nekos::components::planning::drama::events::{HookAmendment, SelectedPayoff};
 
     let mut state = CreativeState::default();
     let original = "草莓邀请嘉祥今晚去院子里看星星";
@@ -390,14 +384,7 @@ fn declined_invitation_is_settled_from_committed_outcome_without_a_refusal_timer
         created_turn: 1,
         created_at: AT.into(),
     });
-    state.selected_payoff = Some(SelectedPayoff {
-        hook_id: id.into(),
-        opening: Opening {
-            cue: "草莓再问嘉祥".into(),
-            actors: vec!["草莓".into(), "嘉祥".into()],
-            selection_actors: vec!["草莓".into()],
-        },
-    });
+    state.selected_payoff = Some(SelectedPayoff { hook_id: id.into() });
 
     let mut cancelled = state.clone();
     let end = FactReview {
@@ -517,11 +504,6 @@ fn stepped_payoff_backoff_rotates_resets_on_new_evidence_and_never_auto_expires(
     // Writer unperformed bounce: selected_payoff left open at T+1 reconcile steps backoff automatically.
     state.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "h1".into(),
-        opening: nekos::components::planning::drama::events::Opening {
-            cue: "try payoff".into(),
-            actors: vec!["a".into()],
-            selection_actors: vec![],
-        },
     });
     state
         .reconcile(

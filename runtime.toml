@@ -1,4 +1,4 @@
-version = 22
+version = 23
 database = ".nekos/nekos_v4.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -132,11 +132,6 @@ reasoning_effort = "low"
 [planning.comedy]
 backend = "antigravity"
 model = "gemini-4-neon-low"
-reasoning_effort = "low"
-
-[planning.payoff]
-backend = "antigravity"
-model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 
 [planning.comedy_review]

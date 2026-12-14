@@ -70,6 +70,18 @@ pub enum ProposalKind {
     Environment,
     Wish,
 }
+/// Historical denials retain their original creative material only for local inspection.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PayoffSource {
+    Writer {},
+    Archived {
+        cue: String,
+        actors: Vec<String>,
+        selection_actors: Vec<String>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProposalContent {
     Opening {
@@ -78,7 +90,7 @@ pub enum ProposalContent {
     },
     Payoff {
         hook_id: String,
-        opening: crate::components::planning::drama::events::Opening,
+        source: PayoffSource,
     },
     ReactiveComedy {
         beat_id: String,
@@ -157,7 +169,7 @@ struct ProposalWire {
 #[serde(untagged)]
 enum ProposalContentWire {
     ComedyOpening(crate::components::planning::drama::events::ComedyOpening),
-    Opening(crate::components::planning::drama::events::Opening),
+    Payoff(PayoffSource),
     Environment(crate::components::planning::drama::events::SelectedEnvironmentProposal),
     Wish(crate::components::planning::drama::events::CharacterWish),
 }
@@ -171,10 +183,13 @@ impl TryFrom<ProposalWire> for Proposal {
                     opening,
                 }
             }
-            (ProposalKind::Payoff, ProposalContentWire::Opening(opening)) => {
+            (ProposalKind::Payoff, ProposalContentWire::Payoff(source)) => {
+                if matches!(&source, PayoffSource::Archived { cue, .. } if cue.trim().is_empty()) {
+                    return Err("archived payoff must have a cue".into());
+                }
                 ProposalContent::Payoff {
                     hook_id: w.owner_id,
-                    opening,
+                    source,
                 }
             }
             (ProposalKind::ReactiveComedy, ProposalContentWire::ComedyOpening(opening)) => {
@@ -251,7 +266,7 @@ pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
             reference: format!("payoff:{}:turn-{turn}", payoff.hook_id),
             content: ProposalContent::Payoff {
                 hook_id: payoff.hook_id.clone(),
-                opening: payoff.opening.clone(),
+                source: PayoffSource::Writer {},
             },
         });
     }
@@ -566,12 +581,6 @@ struct ReviewComedyOpening<'a> {
 }
 
 #[derive(Serialize)]
-struct ReviewPayoffOpening<'a> {
-    cue: &'a str,
-    actors: &'a [String],
-}
-
-#[derive(Serialize)]
 struct ReviewEnvironmentProposal<'a> {
     trigger_kind: crate::components::planning::drama::events::EnvironmentTriggerKind,
     condition: &'a str,
@@ -593,7 +602,6 @@ struct ReviewWishProposal<'a> {
 #[serde(untagged)]
 enum ReviewProposalContent<'a> {
     ComedyOpening(ReviewComedyOpening<'a>),
-    Payoff(ReviewPayoffOpening<'a>),
     Environment(ReviewEnvironmentProposal<'a>),
     Wish(ReviewWishProposal<'a>),
 }
@@ -602,8 +610,8 @@ impl<'a> ReviewProposalContent<'a> {
     fn from_proposal(
         content: &'a ProposalContent,
         wish_surface_mode: Option<crate::components::planning::drama::events::WishSurfaceMode>,
-    ) -> Self {
-        match content {
+    ) -> Option<Self> {
+        Some(match content {
             ProposalContent::Opening { opening, .. }
             | ProposalContent::ReactiveComedy { opening, .. }
             | ProposalContent::ComedyEscalation { opening, .. } => {
@@ -616,10 +624,8 @@ impl<'a> ReviewProposalContent<'a> {
                     unresolved: opening.unresolved.as_deref(),
                 })
             }
-            ProposalContent::Payoff { opening, .. } => Self::Payoff(ReviewPayoffOpening {
-                cue: &opening.cue,
-                actors: &opening.actors,
-            }),
+            // The selected hook in the review world already provides its premise and evidence.
+            ProposalContent::Payoff { .. } => return None,
             ProposalContent::Environment { proposal, .. } => {
                 Self::Environment(ReviewEnvironmentProposal {
                     trigger_kind: proposal.trigger_kind,
@@ -633,7 +639,7 @@ impl<'a> ReviewProposalContent<'a> {
                 surface_mode: wish_surface_mode,
                 wish: &wish.wish,
             }),
-        }
+        })
     }
 }
 
@@ -663,8 +669,11 @@ pub fn active_catalog<'a>(
                 reference: &p.reference,
                 kind: p.kind(),
                 owner_id: p.owner_id(),
-                content: (!rejected)
-                    .then(|| ReviewProposalContent::from_proposal(&p.content, wish_surface_mode)),
+                content: if rejected {
+                    None
+                } else {
+                    ReviewProposalContent::from_proposal(&p.content, wish_surface_mode)
+                },
                 rejected: rejected.then_some(true),
             }
         })
@@ -763,7 +772,7 @@ impl Serialize for ProposalContent {
             Self::Opening { opening, .. }
             | Self::ReactiveComedy { opening, .. }
             | Self::ComedyEscalation { opening, .. } => opening.serialize(serializer),
-            Self::Payoff { opening, .. } => opening.serialize(serializer),
+            Self::Payoff { source, .. } => source.serialize(serializer),
             Self::Environment { proposal, .. } => proposal.serialize(serializer),
             Self::Wish { wish, .. } => wish.serialize(serializer),
         }

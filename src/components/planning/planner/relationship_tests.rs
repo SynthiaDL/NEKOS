@@ -57,6 +57,7 @@ fn config() -> CheckedPlanningConfig {
             counterpart: counterpart.into(),
             facet_id: "fixture_facet".into(),
             characterization: "共同看图鉴".into(),
+            activation: crate::components::planning::characterization::Activation::Evidence,
             prerequisite: "对方展示感兴趣的东西".into(),
             weight: 1,
         })
@@ -298,6 +299,42 @@ fn checked_results_are_session_bound_and_finalize_is_once_and_required() {
     assert!(missing.prepare_recognitions(bg, vec![]).is_err());
     assert!(missing.finalize_relationship_characterization().is_err());
     assert!(missing.into_plan().is_err());
+}
+
+#[test]
+fn proactive_classification_does_not_waive_relationship_evidence() {
+    let (mut raw, drama) = config().into_unchecked();
+    for c in &mut raw.relationships.candidates {
+        c.activation = crate::components::planning::characterization::Activation::Proactive;
+    }
+    let settings = CheckedPlanningConfig::new(raw, drama).unwrap();
+    let mut session = planner(&settings, "proactive");
+    let tasks = session.recognition_tasks().unwrap();
+    assert!(
+        tasks[0]
+            .request
+            .instructions
+            .contains("对方展示感兴趣的东西")
+    );
+    assert!(!tasks[0].request.instructions.contains("activation"));
+    let mut observation = result(&settings);
+    observation.opportunities[0].evidence.clear();
+    assert!(session.prepare_relationships(observation.clone()).is_err());
+    observation.opportunities.clear();
+    let bg = background(&session);
+    accept_relationships(&mut session, bg, observation);
+    session.finalize_relationship_characterization().unwrap();
+    assert!(session.state.relationships.choice.is_none());
+    assert!(
+        session
+            .state
+            .relationships
+            .trace
+            .as_ref()
+            .unwrap()
+            .groups
+            .is_empty()
+    );
 }
 
 #[test]
@@ -592,6 +629,7 @@ fn install_drawn_selection(
         .unwrap()
         .clone();
     planner.state.drama.as_mut().unwrap().pending_ordinary_draw = Some(PendingOrdinaryDraw {
+        proactive_ids: Vec::new(),
         seed: "ordinary-draw-seed".into(),
         turn: 4,
         at: planner.context.current_time.clone(),
@@ -867,11 +905,7 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             max_scheduled_hooks: 40,
         },
         payoff: PayoffConfig {
-            candidate_count: 5,
-            history,
-            timeout_seconds: 180,
             backoff_schedule_turns: vec![3, 6, 12],
-            instructions: "fixture creative instructions".into(),
         },
         comedy_review: step.clone(),
         comedy_revision: step,

@@ -60,11 +60,6 @@ fn fixture() -> DramaState {
     });
     s.creative.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "approval".into(),
-        opening: Opening {
-            cue: "红豆自己批准过，大家揭穿她嘴硬".into(),
-            actors: vec!["红豆".into()],
-            selection_actors: vec!["红豆".into()],
-        },
     });
     s
 }
@@ -304,7 +299,7 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_hooks() {
     }
 }
 #[test]
-fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
+fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_writer() {
     let mut s = fixture();
     let original = catalog(&s, 3);
     let mut records = vec![];
@@ -319,11 +314,6 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
     s.reject_proposals(&records, &[3, 6, 12]);
     s.creative.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "approval".into(),
-        opening: Opening {
-            cue: "看见自己的试吃记录，红豆想起当年的口味".into(),
-            actors: vec!["红豆".into()],
-            selection_actors: vec!["红豆".into()],
-        },
     });
     let next = catalog(&s, 4);
     assert_ne!(next[0].reference, original[0].reference);
@@ -341,7 +331,9 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
         },
     );
     let (writer, _) = render_inputs(Some(&inputs), Some(&world), &next, &records, 4).unwrap();
-    assert!(writer.contains("看见自己的试吃记录，红豆想起当年的口味"));
+    assert!(writer.contains("配方背面有红豆当年的批准记录"));
+    assert!(writer.contains("\"evidence_turns_ago\":[2]"));
+    assert!(!writer.contains("\"cue\""));
     assert!(writer.contains("批准记录与她的抱怨并不矛盾"));
     assert!(!writer.contains("\"rejected\":true"));
 }

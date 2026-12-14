@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::planning::drama::events::{ComedyOpening, ComedyOpenings, Openings};
+use crate::components::planning::drama::events::{ComedyOpening, ComedyOpenings};
 
 fn sample_opening(buildup: &str) -> ComedyOpening {
     ComedyOpening {
@@ -12,51 +12,6 @@ fn sample_opening(buildup: &str) -> ComedyOpening {
         unresolved: None,
         gag_premise: None,
     }
-}
-
-#[test]
-fn payoff_accepts_zero_to_limit_and_preserves_candidate_filtering() {
-    use crate::components::planning::drama::events::Opening;
-    use nekos_inference::types::SchemaValue;
-
-    let constraints = OpeningConstraints {
-        foreground: vec!["香草".into(), "嘉祥".into()],
-        required: vec![],
-        counterparts: vec![],
-    };
-    let opening = |index| Opening {
-        cue: format!("切入 {index}"),
-        actors: vec!["香草".into()],
-        selection_actors: vec!["香草".into()],
-    };
-    let schema = Openings::schema(5).unwrap();
-    for count in [0, 1, 3, 5] {
-        let result = Openings::new((0..count).map(opening).collect());
-        assert!(
-            SchemaValue::new(serde_json::to_value(&result).unwrap())
-                .check(&schema, "payoff")
-                .is_ok()
-        );
-        assert_eq!(
-            result.check_payoff(&constraints, 5).unwrap().indices(),
-            (0..count).collect::<Vec<_>>()
-        );
-    }
-    let excessive = Openings::new((0..6).map(opening).collect());
-    assert!(
-        SchemaValue::new(serde_json::to_value(&excessive).unwrap())
-            .check(&schema, "payoff")
-            .is_err()
-    );
-    assert!(excessive.check_payoff(&constraints, 5).is_err());
-    let mut offscreen = opening(2);
-    offscreen.actors = vec!["椰子".into()];
-    offscreen.selection_actors = vec!["椰子".into()];
-    let result = Openings::new(vec![opening(0), opening(0), opening(1), offscreen]);
-    assert_eq!(
-        result.check_payoff(&constraints, 5).unwrap().indices(),
-        &[0, 2]
-    );
 }
 
 #[test]

@@ -726,8 +726,12 @@ impl WorldPlanningSession<'_> {
         if !self.drama_enabled() || !self.drama_config()?.characterizations().enabled {
             return Ok(None);
         }
+        let candidates = self.characterization_candidates();
+        if candidates.is_empty() {
+            return Ok(None);
+        }
         self.characterization_snapshot()?
-            .request(&self.characterization_candidates())
+            .request(&candidates)
             .map(Some)
     }
     fn persona_request(

@@ -26,23 +26,27 @@ fn comedy_review_checks_wire_verdict_before_deriving_it_from_issues() {
 }
 
 #[test]
-fn payoff_wire_preserves_pair_and_rejects_partial_selection() {
+fn payoff_wire_requires_a_ready_hook_and_rejects_retired_openings() {
     let mut wire = serde_json::to_value(CreativeState::default()).unwrap();
     wire["selected_payoff"] = json!("hook");
-    assert!(serde_json::from_value::<CreativeState>(wire.clone()).is_err());
-    wire["payoff_opening"] = json!({"cue":"begin","actors":["a"],"selection_actors":["a"]});
+    assert!(
+        serde_json::from_value::<CreativeState>(wire.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("ready hook")
+    );
+    wire["hooks"] = json!([{"id":"hook","detail":"tea","earliest_time":null,"status":"ready","evidence":[{"turn":1}],"ready_since":1,"payoff_backoff_until_turn":null,"payoff_miss_count":0,"created_turn":1,"created_at":"2026-10-19T10:00:00Z"}]);
     let state: CreativeState = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(state.selected_payoff.as_ref().unwrap().hook_id, "hook");
     assert_eq!(serde_json::to_value(state).unwrap(), wire);
-    let mut legacy_beginning = wire.clone();
-    legacy_beginning["payoff_opening"] =
-        json!({"beginning":"begin","actors":["a"],"selection_actors":["a"]});
-    assert!(serde_json::from_value::<CreativeState>(legacy_beginning).is_err());
-    let mut legacy_new_details = wire.clone();
-    legacy_new_details["payoff_opening"] =
-        json!({"cue":"begin","new_details":[],"actors":["a"],"selection_actors":["a"]});
-    assert!(serde_json::from_value::<CreativeState>(legacy_new_details).is_err());
-    wire["selected_payoff"] = json!(null);
+    let mut duplicate = wire.clone();
+    let other = duplicate["hooks"][0].clone();
+    duplicate["hooks"].as_array_mut().unwrap().push(other);
+    assert!(serde_json::from_value::<CreativeState>(duplicate).is_err());
+    let mut wrong = wire.clone();
+    wrong["hooks"][0]["status"] = json!("established");
+    assert!(serde_json::from_value::<CreativeState>(wrong).is_err());
+    wire["payoff_opening"] = json!({"cue":"begin","actors":["a"],"selection_actors":["a"]});
     assert!(serde_json::from_value::<CreativeState>(wire).is_err());
 }
 
@@ -582,30 +586,6 @@ fn planning_state_comedy_escalation_running_gags_and_rejections_round_trip() {
 
     let raw = serde_json::to_string(&ps).unwrap();
     assert_eq!(PlanningState::decode(&raw).unwrap().as_state(), &ps);
-}
-
-#[test]
-fn payoff_accepts_tea_care_initiator_without_a_facet_draw_and_checks_participants() {
-    let foreground = vec!["红豆".into(), "嘉祥".into()];
-    let mut opening = Opening {
-        cue: "红豆拿起煎茶壶问嘉祥要不要续杯".into(),
-        actors: foreground.clone(),
-        selection_actors: vec!["红豆".into()],
-    };
-    assert!(opening.validate_payoff(&foreground));
-    opening.selection_actors.push("红豆".into());
-    assert!(!opening.validate_payoff(&foreground));
-    opening.selection_actors = vec!["时雨".into()];
-    assert!(!opening.validate_payoff(&foreground));
-    opening.actors.push("时雨".into());
-    assert!(!opening.validate_payoff(&foreground));
-    opening.actors = foreground.clone();
-    opening.selection_actors.clear();
-    assert!(opening.validate_payoff(&foreground));
-    opening.cue = "*拿起茶壶*问续杯".into();
-    assert!(!opening.validate_payoff(&foreground));
-    opening.cue.clear();
-    assert!(!opening.validate_payoff(&foreground));
 }
 
 #[test]

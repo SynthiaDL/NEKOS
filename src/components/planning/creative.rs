@@ -14,8 +14,6 @@ use crate::components::planning::drama::events::ComedyOpenings;
 use crate::components::planning::drama::events::ComedyOpeningsChecked;
 use crate::components::planning::drama::events::ComedyReview;
 use crate::components::planning::drama::events::ComedyReviewChecked;
-use crate::components::planning::drama::events::Opening;
-use crate::components::planning::drama::events::Openings;
 use crate::components::prompt::render_player_character;
 use nekos_inference::types::CallOptions;
 use nekos_inference::types::StructuredRequest;
@@ -125,26 +123,6 @@ impl ComedyTask {
     }
 }
 
-#[derive(Serialize)]
-struct PayoffHookView<'a> {
-    detail: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    earliest_time: Option<&'a str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    evidence: Vec<usize>,
-}
-
-impl<'a> PayoffHookView<'a> {
-    fn from_hook(hook: &'a crate::components::planning::drama::events::Hook) -> Self {
-        let evidence: BTreeSet<usize> = hook.evidence.iter().map(|citation| citation.turn).collect();
-        Self {
-            detail: &hook.detail,
-            earliest_time: hook.earliest_time.as_deref(),
-            evidence: evidence.into_iter().collect(),
-        }
-    }
-}
-
 #[derive(Clone, Serialize)]
 pub(crate) struct ReactiveComedyTask {
     pub interaction_targets: Vec<String>,
@@ -210,10 +188,6 @@ pub(crate) enum OpeningPlan {
         comedy: FacetComedyDraws,
         allow_gag_premise: bool,
     },
-    Payoff {
-        hook: crate::components::planning::drama::events::Hook,
-        foreground: Vec<String>,
-    },
     ReactiveComedy {
         task: ReactiveComedyTask,
         foreground: Vec<String>,
@@ -231,8 +205,7 @@ impl OpeningPlan {
     fn comedy(&self) -> Option<&FacetComedyDraws> {
         match self {
             Self::Comedy { comedy, .. } => Some(comedy),
-            Self::Payoff { .. }
-            | Self::ReactiveComedy { .. }
+            Self::ReactiveComedy { .. }
             | Self::ComedyEscalation { .. }
             | Self::EnvironmentDesign { .. } => None,
         }
@@ -240,7 +213,6 @@ impl OpeningPlan {
     fn mode(&self) -> OpeningMode {
         match self {
             Self::Comedy { .. } => OpeningMode::Comedy,
-            Self::Payoff { .. } => OpeningMode::Payoff,
             Self::ReactiveComedy { .. } => OpeningMode::ReactiveComedy,
             Self::ComedyEscalation { .. } => OpeningMode::ComedyEscalation,
             Self::EnvironmentDesign { .. } => OpeningMode::EnvironmentDesign,
@@ -249,8 +221,7 @@ impl OpeningPlan {
     fn foreground(&self) -> &[String] {
         match self {
             Self::Comedy { constraints, .. } => &constraints.foreground,
-            Self::Payoff { foreground, .. }
-            | Self::ReactiveComedy { foreground, .. }
+            Self::ReactiveComedy { foreground, .. }
             | Self::ComedyEscalation { foreground, .. }
             | Self::EnvironmentDesign { foreground, .. } => foreground,
         }
@@ -263,7 +234,6 @@ impl Serialize for OpeningPlan {
     ) -> std::result::Result<S::Ok, S::Error> {
         match self {
             Self::Comedy { task, .. } => task.view().serialize(serializer),
-            Self::Payoff { hook, .. } => PayoffHookView::from_hook(hook).serialize(serializer),
             Self::ReactiveComedy { task, .. } => task.serialize(serializer),
             Self::ComedyEscalation { task, .. } => task.view().serialize(serializer),
             Self::EnvironmentDesign { task, .. } => task.serialize(serializer),
@@ -323,11 +293,6 @@ enum SelectedContent {
         foreground: Vec<String>,
         opening: ComedyOpening,
     },
-    Payoff {
-        hook: crate::components::planning::drama::events::Hook,
-        foreground: Vec<String>,
-        opening: Opening,
-    },
     Escalation {
         task: ComedyEscalationTask,
         foreground: Vec<String>,
@@ -359,7 +324,7 @@ impl SelectedOpening {
             SelectedContent::Comedy { opening, .. }
             | SelectedContent::ReactiveComedy { opening, .. }
             | SelectedContent::Escalation { opening, .. } => Some(opening),
-            SelectedContent::Payoff { .. } | SelectedContent::Environment { .. } => None,
+            SelectedContent::Environment { .. } => None,
         }
     }
 
@@ -368,7 +333,6 @@ impl SelectedOpening {
             SelectedContent::Comedy { constraints, .. } => &constraints.foreground,
             SelectedContent::ReactiveComedy { foreground, .. }
             | SelectedContent::Escalation { foreground, .. }
-            | SelectedContent::Payoff { foreground, .. }
             | SelectedContent::Environment { foreground, .. } => foreground,
         }
     }
@@ -378,9 +342,6 @@ impl SelectedOpening {
             SelectedContent::Comedy { task, .. } => serde_json::to_value(task.view())?,
             SelectedContent::ReactiveComedy { task, .. } => serde_json::to_value(task)?,
             SelectedContent::Escalation { task, .. } => serde_json::to_value(task.view())?,
-            SelectedContent::Payoff { hook, .. } => {
-                serde_json::to_value(PayoffHookView::from_hook(hook))?
-            }
             SelectedContent::Environment { task, .. } => serde_json::to_value(task)?,
         })
     }
@@ -427,18 +388,11 @@ fn prepare_opening_plan(
 ) -> Result<Option<OpeningPlan>> {
     match &decision.target {
         Some(super::drama::CreativeTarget::Payoff(id)) => {
-            let hook = state
-                .creative
-                .hooks
-                .iter()
-                .find(|h| &h.id == id)
-                .ok_or_else(|| {
-                    ComponentError::InvalidModelOutput("decided payoff is missing".into())
-                })?;
-            Ok(Some(OpeningPlan::Payoff {
-                hook: hook.clone(),
-                foreground,
-            }))
+            state.creative.selected_payoff = Some(super::drama::events::SelectedPayoff {
+                hook_id: id.clone(),
+            });
+            state.creative.opening_trace = Some(json!({"phase":"payoff","hook_id":id}));
+            Ok(None)
         }
         Some(super::drama::CreativeTarget::Comedy {
             direction_id,
@@ -634,12 +588,6 @@ impl<'a> CreativePlanning<'a> {
                 timeout_seconds: ed.comedy.timeout_seconds,
                 instructions: &ed.comedy.instructions,
             },
-            PlanningTask::Payoff => CreativeStepSettings {
-                candidate_count: Some(ed.payoff.candidate_count),
-                history: ed.payoff.history,
-                timeout_seconds: ed.payoff.timeout_seconds,
-                instructions: &ed.payoff.instructions,
-            },
             PlanningTask::ComedyReview => CreativeStepSettings {
                 candidate_count: None,
                 history: ed.comedy_review.history,
@@ -691,9 +639,6 @@ impl<'a> CreativePlanning<'a> {
                 crate::components::planning::drama::events::EnvironmentCandidates::schema(
                     self.config.event_designer().environment.candidate_count,
                 )?
-            }
-            PlanningTask::Payoff => {
-                Openings::schema(self.config.event_designer().payoff.candidate_count)?
             }
             _ => unreachable!("creative task"),
         })
@@ -820,46 +765,6 @@ impl<'a> CreativePlanning<'a> {
                         opening,
                     },
                 )
-            }
-            OpeningPlan::Payoff { hook, foreground } => {
-                let constraints = super::designer::OpeningConstraints {
-                    foreground: foreground.clone(),
-                    required: vec![],
-                    counterparts: vec![],
-                };
-                let checked = raw.decode::<Openings>()?.check_payoff(
-                    &constraints,
-                    self.config.event_designer().payoff.candidate_count,
-                )?;
-                if checked.is_empty() {
-                    (
-                        json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate"}),
-                        OpeningOutcome::Empty {
-                            mode,
-                            owner_id: hook.id.clone(),
-                        },
-                    )
-                } else {
-                    let valid = checked.indices().to_vec();
-                    let (index, point) = crate::components::planning::drama::pick(
-                        &self.seed,
-                        phase,
-                        &vec![1; valid.len()],
-                    );
-                    let (selected_index, chosen) = checked.take_selected(index);
-                    (
-                        json!({"phase":phase,"valid_indices":&valid,"point":point,"selected_index":selected_index}),
-                        OpeningOutcome::Selected(Box::new(SelectedOpening {
-                            origin: self.preparation,
-                            revision: OpeningRevisionId::new(),
-                            content: SelectedContent::Payoff {
-                                hook: hook.clone(),
-                                foreground: foreground.clone(),
-                                opening: chosen,
-                            },
-                        })),
-                    )
-                }
             }
             OpeningPlan::ComedyEscalation { task, foreground } => {
                 let checked = raw
@@ -1033,13 +938,6 @@ impl<'a> CreativePlanning<'a> {
                 OpeningOutcome::Selected(selected) => {
                     let selected = *selected;
                     match selected.content {
-                        SelectedContent::Payoff { hook, opening, .. } => {
-                            self.state.creative.selected_payoff =
-                                Some(crate::components::planning::drama::events::SelectedPayoff {
-                                    hook_id: hook.id,
-                                    opening,
-                                });
-                        }
                         SelectedContent::Comedy { task, opening, .. } => {
                             let premise = opening.gag_premise.clone();
                             let actors = opening.actors.clone();
@@ -1143,16 +1041,6 @@ impl<'a> CreativePlanning<'a> {
                     owner_id,
                 } => {
                     self.state.accept_comedy_opening(&owner_id, None)?;
-                }
-                OpeningOutcome::Empty {
-                    mode: OpeningMode::Payoff,
-                    owner_id,
-                } => {
-                    self.state.creative.record_payoff_bounce(
-                        &owner_id,
-                        self.turn,
-                        &self.config.event_designer().payoff.backoff_schedule_turns,
-                    );
                 }
                 OpeningOutcome::Empty {
                     mode: OpeningMode::ReactiveComedy | OpeningMode::EnvironmentDesign,
@@ -1275,7 +1163,7 @@ impl SelectedOpening {
                     player,
                 )
             }
-            SelectedContent::Payoff { .. } | SelectedContent::Environment { .. } => false,
+            SelectedContent::Environment { .. } => false,
         };
         if !valid_structure
             || candidate.mode != original.mode
@@ -1300,7 +1188,7 @@ impl SelectedOpening {
             SelectedContent::Comedy { opening, .. }
             | SelectedContent::ReactiveComedy { opening, .. }
             | SelectedContent::Escalation { opening, .. } => *opening = value.opening,
-            SelectedContent::Payoff { .. } | SelectedContent::Environment { .. } => {
+            SelectedContent::Environment { .. } => {
                 return Err(ComponentError::InvalidModelOutput(
                     "only comedy openings can be revised".into(),
                 )

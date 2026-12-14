@@ -34,7 +34,7 @@ python3 tools/count_rust.py
 | `structured_probe` | 执行冻结的原始结构化请求 | 显式指定后端/模型参数与冻结的指令、输入、schema 文件，按当前 runtime 规则校验并执行无持久化调用，将结果与计量写入输出文件；完整命令行参数见 `--help` 或 [structured_probe.rs](src/bin/structured_probe.rs)。 |
 | `planner_latency_probe` | 识别任务耗时与语义校验探测 | 支持 `--component`（`drama_persona`、`drama_interaction`、`drama_events`、`drama_characterizations`、`relationships`）复用生产请求与语义校验，支持 `--request-file` 回放归档请求与 `--continuous` 追加历史。注：`drama_characterizations` 与 `relationships` 仅运行隔离识别与校验，不执行选角或概率抽取；`relationships` 在普通 Drama 关闭时亦可运行（仍须显式提供 `--backend`/`--model`）。 |
 | `persona_probe` | 离线导出并校验 Persona 任务 | 仅加载 `--config planning.toml`，可选 `--result` 离线校验，不调用模型。 |
-| `drama_probe` | 隔离导出/调用 Comedy、Payoff | `--phase comedy\|payoff` 复用生产 prompt、schema 与 `components::planning::designer` 校验（Payoff `candidate_count` 为上限，接受 `0..=N`）；默认仅导出，加 `--call` 才显式触发模型调用。 |
+| `drama_probe` | 隔离导出或调用侧面喜剧 | 复用生产喜剧提示、结构约束与候选校验。默认只导出，调用模型需显式选择。 |
 | `comedy_latency_probe` | 1 候选 vs 5 候选成对延迟对照 | 交替顺序执行，`--export-only` 仅导出请求（仍需 `NEKOS_CONFIG`）。 |
 | `corrector_backend_probe` | 多后端审校对照实验 | 需同时设置 `NEKOS_CONFIG` 与 `NEKOS_REVIEW_CONFIG`；在 `antigravity` / `codex` / `claude` 上并发运行全上下文审校 lane（可通过 `NEKOS_CLAIM_LEDGER` 启用工具侧 claim ledger 扩展 schema）。 |
 | `corrector_latency_probe` | Claude 全量/滑窗审校三轮延迟探测 | 要求每项审校均配置为 `claude-code`；测量隔离调用的原生会话复用与分 lane 指标（不含 ExpressionTasks 与 workflow 返修决策）。 |
@@ -55,7 +55,7 @@ python3 tools/count_rust.py
 
 - **`writer_draft_probe`**：读取 `fixture-NAME.json`（`session`/`transcript`/`current_time`/`scene_context`/`current_input`/`world`/`background`）与 `writer-history.json`（已提交回合到原生 `ModelContent` 的映射）；支持 `variant-VARIANT` 旁路文件：`.instructions.txt`（覆盖完整指令）、`.world.json`（覆盖规划状态快照）、`.history.json`（覆盖原生历史）、`.append.txt` / `-NAME.append.txt` / `-NAME-RUN.append.txt`（追加对照说明）、`.no-reminder`（关闭回合提醒）、`.per-run`（要求逐 run 附加文件）、`.revise.json`（`{draft_variant, repair}`，返修必须复用前序产物保存的原生 `context`，不做纯文本近似）。
 - **审校探测工具**：`corrector_latency_probe` 读取 `fixture-1.json`..`fixture-3.json`；`stable_character_probe` 读取 `fixture-NAME.json`（必填 `PROBE_AUDIT`、`PROBE_VARIANT`，可选 `PROBE_INSTRUCTIONS` / `PROBE_APPEND` / `PROBE_REPAIR_RULE`）；`corrector_backend_probe` 读取 `fixtures/*.json`（另含 `attempt:{id,linked_turn_id}`，必填 `NEKOS_REVIEW_CONFIG`，可选设 `NEKOS_CLAIM_LEDGER`）。
-- **规划与创意探测工具**：`persona_probe` 夹具为 `{scene, foreground, turns:[{user, narrative}]}`；`drama_probe` 输入在边界解码为 `tools::designer::DesignerInput` 并与 `--phase` 校验一致；`comedy_latency_probe` 读取 `DIR/latency-cases.json`（`[{key, input}]`）。
+- **规划与创意探测工具**：`persona_probe` 夹具为 `{scene, foreground, turns:[{user, narrative}]}`；`drama_probe` 输入在边界解码为 `tools::designer::DesignerInput` 并校验喜剧选角与在场约束；`comedy_latency_probe` 读取 `DIR/latency-cases.json`（`[{key, input}]`）。
 
 ---
 

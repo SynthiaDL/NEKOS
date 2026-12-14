@@ -56,8 +56,8 @@ flowchart TD
     input["玩家输入台词或 :continue\n（前台进程持有 .session-ID.lock）"]
     b1["Batch-1 并发识别与门控（plan_world）\n复用预热或补做后验核对，随后并行执行 Background / Coupling\nTurnTone / EnvironmentGate / WishGate"]
     local["独立人物与剧情调度<br/>选角与关系可和一项剧情同轮出现"]
-    char_rel["按需延迟特质落定与关系抽签\n串行 Characterizations（仅普通选角命中适用特质候选时）\n→ 本地确定性抽签 finalize_relationship_characterization"]
-    b2["Batch-2 按需创作（design_creative）\n至多一项主创作目标（喜剧/Payoff/环境）\n（WishSurface 零延迟直投；喜剧若开启前置审校则串行 ComedyReview/Revision）"]
+    char_rel["按需延迟特质落定与关系抽签\n串行 Characterizations（仅普通选角包含事实依赖型候选时）\n→ 本地确定性抽签 finalize_relationship_characterization"]
+    b2["Batch-2 按需创作（design_creative）\n至多一项主创作目标（喜剧或环境）\n（就绪伏笔和浮现愿望直接交给 Writer；喜剧若开启前置审校则串行 ComedyReview/Revision）"]
     draft["正文初稿（Writing::draft）\n仅接收授权后的 WriterWorldView"]
     rev["并发审校与辅助检查\nAudits（含唯一 continuity）+ Repetition + ExpressionTasks"]
     check{"初稿是否需要返修？"}

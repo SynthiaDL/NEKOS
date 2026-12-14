@@ -634,6 +634,25 @@ fn run_two_phase_round_with_committed(
     {
         assert!(planner.has_pending_ordinary_draw());
         let ids = drawn.ids().to_vec();
+        if let Some(proactive) = settings
+            .drama()
+            .unwrap()
+            .characterizations()
+            .candidates
+            .iter()
+            .find(|c| {
+                c.activation == nekos::components::planning::characterization::Activation::Proactive
+            })
+        {
+            assert!(!drawn.task.request.input.text().contains(&proactive.id));
+            assert!(
+                drawn
+                    .check_output(CharacterizationsResult {
+                        characterizations: vec![proactive.id.clone()]
+                    })
+                    .is_err()
+            );
+        }
         let selected = choose_verdicts(&ids);
         let checked = drawn
             .check_output(CharacterizationsResult {
@@ -725,6 +744,7 @@ fn two_phase_narrowing_offers_all_legal_counterparts_filters_stays_in_and_skips_
             facet_id: "chocola_1".into(),
             counterpart: "香草".into(),
             characterization: "想逗香草".into(),
+            activation: nekos::components::planning::characterization::Activation::Evidence,
             prerequisite: "香草在场".into(),
             weight: 1,
         },
@@ -734,6 +754,7 @@ fn two_phase_narrowing_offers_all_legal_counterparts_filters_stays_in_and_skips_
             facet_id: "chocola_1".into(),
             counterpart: "红豆".into(),
             characterization: "想和红豆斗嘴".into(),
+            activation: nekos::components::planning::characterization::Activation::Evidence,
             prerequisite: "红豆在场".into(),
             weight: 1,
         },
@@ -743,6 +764,7 @@ fn two_phase_narrowing_offers_all_legal_counterparts_filters_stays_in_and_skips_
             facet_id: "chocola_1".into(),
             counterpart: "嘉祥".into(),
             characterization: "想黏着嘉祥".into(),
+            activation: nekos::components::planning::characterization::Activation::Evidence,
             prerequisite: "嘉祥在场".into(),
             weight: 1,
         },
@@ -865,8 +887,7 @@ fn two_phase_narrowing_offers_all_legal_counterparts_filters_stays_in_and_skips_
     assert_eq!(arriving_state.directions.len(), 1);
 }
 
-#[test]
-fn characterization_preference_probability_routes_at_zero_default_and_one() {
+fn single_candidate_setup() -> (Vec<String>, nekos::components::planning::drama::DramaConfig) {
     use nekos::components::planning::characterization::Candidate;
     use nekos::components::planning::drama::realization::{Profile, Relation, Target};
 
@@ -901,10 +922,102 @@ fn characterization_preference_probability_routes_at_zero_default_and_one() {
         facet_id: "chocola_1".into(),
         counterpart: "红豆".into(),
         characterization: "主动找红豆".into(),
+        activation: nekos::components::planning::characterization::Activation::Evidence,
         prerequisite: "红豆在场".into(),
         weight: 1,
     }];
 
+    (chars, drama)
+}
+
+#[test]
+fn proactive_candidates_skip_recognition_and_mix_with_only_checked_evidence() {
+    use nekos::components::planning::characterization::Activation;
+    let (chars, mut drama) = single_candidate_setup();
+    *drama.characterization_preference_probability_mut() = 1.0;
+    drama.characterizations_mut().candidates[0].activation = Activation::Proactive;
+    let local = two_phase_settings(drama.clone(), &chars);
+    let (offered, selected) = run_two_phase_round(
+        &local,
+        DramaState::default(),
+        &chars,
+        0,
+        vec![],
+        "active",
+        |_| panic!("active candidate reached the model"),
+    );
+    assert!(offered.is_none());
+    assert_eq!(selected.directions.len(), 1);
+    assert_eq!(
+        selected.directions[0].core.selections[0]
+            .characterization
+            .as_ref()
+            .unwrap()
+            .id,
+        "choc:azuki"
+    );
+    assert_eq!(
+        selected.last_trace.as_ref().unwrap()["proactive_ids"],
+        json!(["choc:azuki"])
+    );
+    let (_, arriving) = run_two_phase_round_with_committed(
+        &local,
+        DramaState::default(),
+        (&chars[..2], &chars),
+        0,
+        vec![],
+        "active",
+        |_| unreachable!(),
+    );
+    assert!(
+        arriving.directions[0].core.selections[0]
+            .characterization
+            .is_none()
+    );
+    assert!(
+        arriving
+            .last_trace
+            .as_ref()
+            .unwrap()
+            .get("proactive_ids")
+            .is_none()
+    );
+    let mut other = drama.characterizations().candidates[0].clone();
+    other.id = "choc:reply".into();
+    other.activation = Activation::Evidence;
+    other.prerequisite = "收到邀请".into();
+    drama.characterizations_mut().candidates.push(other);
+    let mixed = two_phase_settings(drama, &chars);
+    let (offered, filtered) = run_two_phase_round(
+        &mixed,
+        DramaState::default(),
+        &chars,
+        0,
+        vec![],
+        "active",
+        |_| vec![],
+    );
+    assert_eq!(offered.unwrap(), ["choc:reply"]);
+    assert_eq!(filtered.directions, selected.directions);
+    let (_, both) = run_two_phase_round(
+        &mixed,
+        DramaState::default(),
+        &chars,
+        0,
+        vec![],
+        "active",
+        <[String]>::to_vec,
+    );
+    assert_eq!(
+        both.last_trace.as_ref().unwrap()["characterizations"][0]["candidates"],
+        json!(["choc:azuki", "choc:reply"])
+    );
+    assert_eq!(both.directions.len(), 1);
+}
+
+#[test]
+fn characterization_preference_probability_routes_at_zero_default_and_one() {
+    let (chars, mut drama) = single_candidate_setup();
     // p = 1.0 always picks T_app ("红豆") and attaches characterization.
     *drama.characterization_preference_probability_mut() = 1.0;
     let settings_one = two_phase_settings(drama.clone(), &chars);
@@ -1040,6 +1153,7 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
             facet_id: "chocola_1".into(),
             counterpart: "椰子".into(),
             characterization: "找椰子".into(),
+            activation: nekos::components::planning::characterization::Activation::Evidence,
             prerequisite: "椰子在场".into(),
             weight: 1,
         },
@@ -1049,6 +1163,7 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
             facet_id: "chocola_1".into(),
             counterpart: "香草".into(),
             characterization: "找香草".into(),
+            activation: nekos::components::planning::characterization::Activation::Evidence,
             prerequisite: "香草在场".into(),
             weight: 1,
         },

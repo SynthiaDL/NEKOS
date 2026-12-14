@@ -89,6 +89,7 @@ fn label(key: &str) -> &str {
         "realization" => "表现方式",
         "realizations" => "最终选中表现",
         "characterization" => "具体表现",
+        "proactive_ids" => "直接准入的主动动机",
         "characterizations" => "具体表现抽选",
         "reason" => "原因",
         "skip" => "跳过原因",
@@ -524,6 +525,9 @@ fn summary(s: &DramaState, turn: usize) -> Result<String> {
         &s.creative.active_hook_count(now).to_string(),
         1,
     );
+    if let Some(selection) = &s.creative.selected_payoff {
+        field(&mut out, "已交写手、待核验", &selection.hook_id, 1);
+    }
     let scheduled = s.creative.scheduled_hook_count(now);
     if scheduled > 0 {
         field(&mut out, "定时休眠伏笔数", &scheduled.to_string(), 1);
@@ -1006,6 +1010,7 @@ pub(super) fn draw_attempt_summary(raw: &Value) -> Option<String> {
         "environment",
         "wish",
         "facet_comedy",
+        "proactive_ids",
         "characterizations",
         "counterpart_selection",
         "counterpart_weights",
@@ -1085,6 +1090,7 @@ pub(super) fn draw_attempt_summary(raw: &Value) -> Option<String> {
         "casting",
         "counterpart_selection",
         "counterpart_weights",
+        "proactive_ids",
         "characterizations",
         "facet_comedy",
         "reactive_comedy",

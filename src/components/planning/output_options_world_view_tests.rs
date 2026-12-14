@@ -3,9 +3,8 @@ use super::super::{
     drama::{
         Appearance, AppearanceBatch, Direction, DirectionCore, Selection, Status,
         events::{
-            ComedyBeatMode, ComedyOpening, Hook, HookStatus, Opening, RunningGag,
-            RunningGagOrigin, RunningGagStatus, SelectedComedyBeat, SelectedPayoff,
-            StandaloneComedyKind,
+            ComedyBeatMode, ComedyOpening, Hook, HookStatus, RunningGag, RunningGagOrigin,
+            RunningGagStatus, SelectedComedyBeat, SelectedPayoff, StandaloneComedyKind,
         },
         realization::{Realization, Relationship, Scale},
     },
@@ -90,11 +89,6 @@ fn options_world_view_excludes_offscreen_locations_directions_hooks_payoffs_and_
 
     drama.creative.selected_payoff = Some(SelectedPayoff {
         hook_id: "SECRET_HOOK_ID".into(),
-        opening: Opening {
-            cue: "SECRET_PAYOFF_CUE".into(),
-            actors: vec!["香草".into()],
-            selection_actors: vec!["香草".into()],
-        },
     });
 
     drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
@@ -139,7 +133,7 @@ fn options_world_view_excludes_offscreen_locations_directions_hooks_payoffs_and_
             reference: "SECRET_REJECTION_REF".into(),
             content: crate::components::planning::proposals::ProposalContent::Payoff {
                 hook_id: "SECRET_HOOK_ID".into(),
-                opening: Opening {
+                source: crate::components::planning::proposals::PayoffSource::Archived {
                     cue: "SECRET_PAYOFF_CUE".into(),
                     actors: vec!["香草".into()],
                     selection_actors: vec!["香草".into()],

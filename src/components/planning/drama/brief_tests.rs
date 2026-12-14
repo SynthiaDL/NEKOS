@@ -67,10 +67,7 @@ fn writer_projection_strips_backend_hook_event_facet_coupling_and_stale_rejectio
         characterization::Chosen,
         drama::{
             Direction, DirectionCore, Impact, SelectedFacet, Selection,
-            events::{
-                Citation, Hook, HookStatus, Opening,
-                SelectedPayoff,
-            },
+            events::{Citation, Hook, HookStatus, SelectedPayoff},
             realization::{Realization, Relationship, Scale},
         },
         proposals::{
@@ -160,11 +157,6 @@ fn writer_projection_strips_backend_hook_event_facet_coupling_and_stale_rejectio
     });
     state.creative.selected_payoff = Some(SelectedPayoff {
         hook_id: "hook-payoff-2".into(),
-        opening: Opening {
-            cue: "PAYOFF_CUE".into(),
-            actors: vec!["a".into()],
-            selection_actors: vec!["a".into()],
-        },
     });
     state.creative.proposal_rejections = vec![
         RejectionRecord {
@@ -180,7 +172,7 @@ fn writer_projection_strips_backend_hook_event_facet_coupling_and_stale_rejectio
                 reference: "payoff:dead-hook:turn-1".into(),
                 content: ProposalContent::Payoff {
                     hook_id: "dead-hook".into(),
-                    opening: Opening {
+                    source: crate::components::planning::proposals::PayoffSource::Archived {
                         cue: "old".into(),
                         actors: vec!["a".into()],
                         selection_actors: vec!["a".into()],
@@ -201,7 +193,7 @@ fn writer_projection_strips_backend_hook_event_facet_coupling_and_stale_rejectio
                 reference: "payoff:hook-payoff-2:turn-3".into(),
                 content: ProposalContent::Payoff {
                     hook_id: "hook-payoff-2".into(),
-                    opening: Opening {
+                    source: crate::components::planning::proposals::PayoffSource::Archived {
                         cue: "old".into(),
                         actors: vec!["a".into()],
                         selection_actors: vec!["a".into()],
@@ -228,7 +220,7 @@ fn writer_projection_strips_backend_hook_event_facet_coupling_and_stale_rejectio
     assert!(value.get("optional_setups").is_none());
     assert_eq!(
         value["payoff"],
-        serde_json::json!({"premise": "PAYOFF_DETAIL", "cue": "PAYOFF_CUE", "actors": ["a"]})
+        serde_json::json!({"premise": "PAYOFF_DETAIL", "evidence_turns_ago": [2]})
     );
     assert!(value.get("payoff_opening").is_none());
     assert_eq!(value["proposal_rejections"].as_array().unwrap().len(), 1);
