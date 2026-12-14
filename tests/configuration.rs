@@ -465,7 +465,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
             .is_err()
     );
 
-    for stale in [18, 19, 21] {
+    for stale in [18, 19, 21, 24] {
         let mut obsolete = file.clone();
         obsolete["version"] = stale.into();
         let error = resolve_diagnostic(&obsolete);
@@ -1030,7 +1030,7 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
     assert_eq!(setups.max_scheduled_hooks, 40);
 
     // Missing required per-task tables are rejected.
-    for section in ["background", "persona", "events", "turn_tone"] {
+    for section in ["background", "persona", "events", "turn_assessment"] {
         let mut missing: toml::Value = toml::from_str(source).unwrap();
         remove_field(&mut missing["planner"], section);
         assert!(
@@ -1622,7 +1622,7 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
 fn reactive_comedy_and_comedy_escalation_have_explicit_bindings_and_bounds() {
     let runtime_fixture = RuntimeFixture::new();
     let runtime = common::load_config(&runtime_fixture).unwrap();
-    for task in [PlanningTask::TurnTone, PlanningTask::ComedyEscalation] {
+    for task in [PlanningTask::TurnAssessment, PlanningTask::ComedyEscalation] {
         assert!(runtime.planning.contains_key(&task));
     }
     let designer = runtime.drama_designer.as_ref().unwrap().event_designer();
@@ -1662,23 +1662,23 @@ fn reactive_comedy_and_comedy_escalation_have_explicit_bindings_and_bounds() {
     );
     rejects_planning(&missing, "soft_beats");
 
-    // Every consumer independently requires the turn tone prompt.
-    let mut without_tone = source;
+    // Every consumer independently requires the joint assessment prompt.
+    let mut without_assessment = source;
     remove_field(
-        &mut without_tone["planner"]["instructions_files"],
-        "turn_tone",
+        &mut without_assessment["planner"]["instructions_files"],
+        "turn_assessment",
     );
     let consumers = ["reactive_comedy", "environment", "wish", "facet_comedy"];
     for consumer in consumers {
-        without_tone["drama_designer"]["event_designer"][consumer]["enabled"] = false.into();
+        without_assessment["drama_designer"]["event_designer"][consumer]["enabled"] = false.into();
     }
-    resolve_planning(&without_tone).unwrap();
+    resolve_planning(&without_assessment).unwrap();
     for consumer in consumers {
-        let mut enabled = without_tone.clone();
+        let mut enabled = without_assessment.clone();
         enabled["drama_designer"]["event_designer"][consumer]["enabled"] = true.into();
-        rejects_planning(&enabled, "planner.instructions_files.turn_tone");
+        rejects_planning(&enabled, "planner.instructions_files.turn_assessment");
     }
-    for key in ["turn_tone", "comedy_escalation"] {
+    for key in ["turn_assessment", "comedy_escalation"] {
         let mut invalid: toml::Value = toml::from_str(RUNTIME).unwrap();
         rename_field(&mut invalid["planning"], key, "unused_planning_task");
         let error = runtime_fixture
@@ -1693,13 +1693,13 @@ fn reactive_comedy_and_comedy_escalation_have_explicit_bindings_and_bounds() {
 }
 
 #[test]
-fn environment_validates_its_own_schedule_and_only_requires_gate_when_enabled() {
+fn environment_validates_its_schedule_and_shares_the_assessment() {
     let runtime_fixture = RuntimeFixture::new();
     let runtime = common::load_config(&runtime_fixture).unwrap();
     assert!(
         runtime
             .planning
-            .contains_key(&PlanningTask::EnvironmentGate)
+            .contains_key(&PlanningTask::TurnAssessment)
     );
     assert!(
         runtime
@@ -1748,15 +1748,10 @@ fn environment_validates_its_own_schedule_and_only_requires_gate_when_enabled() 
     );
     rejects_planning(&missing, "cooldown_turns");
 
-    let mut missing_gate = planning;
-    remove_field(
-        &mut missing_gate["planner"]["instructions_files"],
-        "environment_gate",
-    );
-    rejects_planning(&missing_gate, "planner.instructions_files.environment_gate");
-    missing_gate["drama_designer"]["event_designer"]["environment"]["enabled"] = false.into();
-    let disabled = resolve_planning(&missing_gate).unwrap().unwrap();
-    assert!(!disabled.enabled(PlanningTask::EnvironmentGate));
+    let mut no_environment = planning;
+    no_environment["drama_designer"]["event_designer"]["environment"]["enabled"] = false.into();
+    let disabled = resolve_planning(&no_environment).unwrap().unwrap();
+    assert!(disabled.enabled(PlanningTask::TurnAssessment));
     assert!(!disabled.enabled(PlanningTask::EnvironmentDesign));
 }
 

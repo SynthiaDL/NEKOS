@@ -1,14 +1,13 @@
 use super::support::{catalog, eligible};
 use crate::common::RuntimeFixture;
-use crate::planning_test_support::fixture;
+use crate::planning_test_support::{advance_with_assessment, fixture, turn_assessment};
 use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::config::CheckedPlanningConfig;
 use nekos::components::planning::config::file::PlanningConfigFile;
 use nekos::components::planning::drama::events::{
-    CharacterWish, EnvironmentGateVerdict, EnvironmentTriggerKind, FactReview, Hook, HookStatus,
-    RunningGag, RunningGagOrigin, RunningGagStatus, SelectedWish, TurnToneCategory,
-    TurnToneVerdict, WishEvaluation, WishEvaluationVerdict, WishGateVerdict,
-    WishGenerationOutput, WishStatus, WishSurfaceMode,
+    CharacterWish, EnvironmentTriggerKind, FactReview, Hook, HookStatus, RunningGag,
+    RunningGagOrigin, RunningGagStatus, SelectedWish, TurnToneCategory, WishEvaluation,
+    WishEvaluationVerdict, WishGateVerdict, WishGenerationOutput, WishStatus, WishSurfaceMode,
 };
 use nekos::components::planning::drama::{
     CounterpartSelectionConfig, DramaConfig, DramaState, InterventionAssessment,
@@ -84,12 +83,16 @@ fn sample_wish(id: &str, owner: &str, partner: Option<&str>, origin_turn: usize)
 }
 
 #[test]
-fn runtime_binds_both_wish_gate_and_generation() {
+fn runtime_binds_turn_assessment_and_wish_generation() {
     let runtime_fixture = RuntimeFixture::new();
     let runtime = runtime_fixture
         .load(std::path::Path::new(crate::common::RUNTIME_PATH))
         .unwrap();
-    assert!(runtime.planning().contains_key(&PlanningTask::WishGate));
+    assert!(
+        runtime
+            .planning()
+            .contains_key(&PlanningTask::TurnAssessment)
+    );
     assert!(
         runtime
             .planning()
@@ -193,18 +196,11 @@ fn wish_requires_explicit_fields_and_valid_bounds_even_when_disabled() {
 }
 
 #[test]
-fn only_enabled_wish_checks_roster_and_loads_gate_and_generation_resources() {
+fn only_enabled_wish_checks_roster_and_loads_generation_resources() {
     let source: toml::Value = toml::from_str(fixture::SOURCE).unwrap();
     let mut unknown_partner = source.clone();
     unknown_partner["drama_designer"]["event_designer"]["wish"]["partner_selection"]["partner_pairs"]
         [0][1] = "未知人物".into();
-
-    let mut missing_gate = source.clone();
-    missing_gate["planner"]["instructions_files"]
-        .as_table_mut()
-        .unwrap()
-        .remove("wish_gate")
-        .unwrap();
 
     let mut missing_file = source;
     missing_file["drama_designer"]["event_designer"]["wish"]["instructions_files"] =
@@ -212,7 +208,6 @@ fn only_enabled_wish_checks_roster_and_loads_gate_and_generation_resources() {
 
     for (mut edited, reason) in [
         (unknown_partner, "partner_pairs"),
-        (missing_gate, "planner.instructions_files.wish_gate"),
         (missing_file, "missing-wish.md"),
     ] {
         let error = resolve(&edited).unwrap_err();
@@ -220,6 +215,28 @@ fn only_enabled_wish_checks_roster_and_loads_gate_and_generation_resources() {
         edited["drama_designer"]["event_designer"]["wish"]["enabled"] = false.into();
         resolve(&edited).unwrap();
     }
+}
+
+#[test]
+fn wish_alone_requires_the_shared_assessment_prompt() {
+    let mut source: toml::Value = toml::from_str(fixture::SOURCE).unwrap();
+    for name in ["environment", "facet_comedy", "reactive_comedy"] {
+        source["drama_designer"]["event_designer"][name]["enabled"] = false.into();
+    }
+    source["planner"]["instructions_files"]
+        .as_table_mut()
+        .unwrap()
+        .remove("turn_assessment")
+        .unwrap();
+    let error = resolve(&source).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("planner.instructions_files.turn_assessment"),
+        "{error}"
+    );
+    source["drama_designer"]["event_designer"]["wish"]["enabled"] = false.into();
+    resolve(&source).unwrap();
 }
 
 #[test]
@@ -463,7 +480,7 @@ fn pending_wish_reserves_capacity_for_its_return() {
 }
 
 #[test]
-fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
+fn assessment_offers_only_applicable_wishes_and_enforces_foreground_checks() {
     let (planning, drama) = fixture::checked().into_unchecked();
     let mut drama = drama.unwrap().into_unchecked();
     drama.event_designer_mut().environment.enabled = false;
@@ -472,11 +489,17 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
     drama.event_designer_mut().wish.probability_divisor = 12.0;
     let settings = planning_settings_from(planning, drama);
 
-    // 1. Empty pool -> wish_gate_task() is None.
+    let assert_empty_offer = |session: &WorldPlanningSession<'_>| {
+        let task = session.turn_assessment_task().unwrap().unwrap();
+        let input: Value = serde_json::from_str(&task.request.input.text()).unwrap();
+        assert_eq!(input["dormant_wishes"], json!([]));
+        assert_eq!(input["current_input"], "今天天气真不错");
+    };
+    // An empty pool still needs tone and direct targets.
     let empty_session = wish_session(&settings, DramaState::default(), vec!["巧克力".into()], 1, "s");
-    assert!(empty_session.wish_gate_task().unwrap().is_none());
+    assert_empty_offer(&empty_session);
 
-    // 2. Active/pending RunningGag -> wish_gate_task() is None.
+    // An active gag suppresses the entire request.
     let mut gag_state = DramaState::default();
     gag_state
         .creative
@@ -497,93 +520,107 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
     });
     assert!(
         wish_session(&settings, gag_state, vec!["巧克力".into()], 2, "s")
-            .wish_gate_task()
+            .turn_assessment_task()
             .unwrap()
             .is_none()
     );
 
-    // 3. Cooldown > 0 -> wish_gate_task() is None.
+    // Cooldown hides the pool, even when the owner is present.
     let mut cd_state = DramaState::default();
     cd_state
         .creative
         .wishes
         .push(sample_wish("w1", "巧克力", Some("香草"), 1));
     cd_state.creative.wish_cooldown_remaining = 1;
-    assert!(
-        wish_session(&settings, cd_state, vec!["巧克力".into()], 2, "s")
-            .wish_gate_task()
-            .unwrap()
-            .is_none()
-    );
+    let cooling = wish_session(&settings, cd_state, vec!["巧克力".into()], 2, "s");
+    assert_empty_offer(&cooling);
 
-    // 3b. No dormant wish owner in foreground -> wish_gate_task() is None (local skip).
+    // The offer is empty if every dormant owner is absent.
     let mut offscreen_state = DramaState::default();
     offscreen_state
         .creative
         .wishes
         .push(sample_wish("w1", "巧克力", Some("香草"), 1));
-    assert!(
-        wish_session(&settings, offscreen_state.clone(), vec![], 2, "s")
-            .wish_gate_task()
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        wish_session(&settings, offscreen_state, vec!["香草".into()], 2, "s")
-            .wish_gate_task()
-            .unwrap()
-            .is_none()
-    );
+    assert_empty_offer(&wish_session(
+        &settings,
+        offscreen_state.clone(),
+        vec![],
+        2,
+        "s",
+    ));
+    assert_empty_offer(&wish_session(
+        &settings,
+        offscreen_state,
+        vec!["香草".into()],
+        2,
+        "s",
+    ));
 
-    // 4. Eligible pool -> wish_gate_task() is Some and hides facet_id / why_now.
+    // Offer all dormant wishes once an owner is present, including offscreen owners.
     let mut ready_state = DramaState::default();
     ready_state
         .creative
         .wishes
         .push(sample_wish("w1", "巧克力", Some("香草"), 1));
+    ready_state
+        .creative
+        .wishes
+        .push(sample_wish("w2", "红豆", None, 1));
     let mut realized = sample_wish("w-realized", "香草", None, 1);
     realized.status = WishStatus::Realized;
     ready_state.creative.wishes.push(realized);
     let session = wish_session(&settings, ready_state, vec!["巧克力".into()], 2, "s");
-    let gate_req = session.wish_gate_task().unwrap().unwrap();
+    let gate_req = session.turn_assessment_task().unwrap().unwrap();
     let gate_input: Value = serde_json::from_str(&gate_req.request.input.text()).unwrap();
     let dormant = gate_input["dormant_wishes"].as_array().unwrap();
-    assert_eq!(dormant.len(), 1);
+    assert_eq!(dormant.len(), 2);
+    assert_eq!(dormant[1]["id"], "w2");
     assert_eq!(dormant[0]["id"], "w1");
     assert!(dormant[0].get("facet_id").is_none());
     assert!(dormant[0].get("why_now").is_none());
 
-    // 5. check_recognition rejects non-dormant, unknown, or omitted dormant IDs.
-    let bg = session
-        .check_background(Background::new(BackgroundUpdate {
-            target_time: "2026-10-01T12:05:00Z".into(),
-            foreground: settings.drama().unwrap().characters().to_vec(),
-            visible: vec![],
-            updates: vec![],
-            offscreen_exits: vec![],
-        }))
-        .unwrap();
-    for bad_verdict in [
-        WishGateVerdict::new(vec![WishEvaluation {
-            id: "w-realized".into(),
-            verdict: WishEvaluationVerdict::ActNow,
-        }])
-        .unwrap(),
-        WishGateVerdict::new(vec![WishEvaluation {
-            id: "unknown-id".into(),
-            verdict: WishEvaluationVerdict::Expired,
-        }])
-        .unwrap(),
-        WishGateVerdict::new(vec![]).unwrap(),
-    ] {
-        assert!(
-            session
-                .check_recognition(Recognition::new(RecognitionResult::WishGate(bad_verdict)), &bg)
-                .is_err()
+    // Only the exact ordered IDs offered for this boundary may be assessed.
+    let check = |planner: &WorldPlanningSession<'_>, ids: &[&str]| {
+        let bg = planner
+            .check_background(Background::new(BackgroundUpdate {
+                target_time: "2026-10-01T12:05:00Z".into(),
+                foreground: settings.drama().unwrap().characters().to_vec(),
+                visible: vec![],
+                updates: vec![],
+                offscreen_exits: vec![],
+            }))
+            .unwrap();
+        let evaluations = ids
+            .iter()
+            .map(|id| WishEvaluation {
+                id: (*id).to_owned(),
+                verdict: WishEvaluationVerdict::Expired,
+            })
+            .collect();
+        let verdict = turn_assessment(
+            TurnToneCategory::RoutineNeutral,
+            EnvironmentTriggerKind::None,
+            evaluations,
         );
+        planner.check_recognition(
+            Recognition::new(RecognitionResult::TurnAssessment(verdict)),
+            &bg,
+        )
+    };
+    check(&session, &["w1", "w2"]).unwrap();
+    for ids in [
+        &["w1", "w-realized"][..],
+        &["w1", "unknown-id"],
+        &["w2", "w1"],
+        &["w1"],
+        &[],
+    ] {
+        assert!(check(&session, ids).is_err(), "{ids:?}");
     }
+    check(&cooling, &[]).unwrap();
+    assert!(check(&cooling, &["w1"]).is_err());
 
-    // 6. Foreground hard checks:
+    // The draw checks the final foreground independently.
     //    - owner not in foreground -> filtered out
     //    - ActNow with off-screen NPC preferred_partner -> filtered out
     //    - ActNow with player preferred_partner when owner in foreground -> allowed
@@ -608,7 +645,7 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
     st.creative
         .wishes
         .push(sample_wish("w-act-missing-partner", "巧克力", Some("香草"), 1));
-    let (after_filtered, ()) = crate::planning_test_support::advance_with_gates(
+    let after_filtered = advance_with_assessment(
         &st,
         &act_now_missing_partner_assessment,
         crate::planning_test_support::Boundary {
@@ -619,18 +656,14 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
             at: "2026-10-01T12:05:00Z",
             minutes: 5.0,
         },
-        (
-            None,
-            None,
-            Some(
-                WishGateVerdict::new(vec![WishEvaluation {
-                    id: "w-act-missing-partner".into(),
-                    verdict: WishEvaluationVerdict::ActNow,
-                }])
-                .unwrap(),
-            ),
-        ),
-        |_| (),
+        Some(turn_assessment(
+            TurnToneCategory::RoutineNeutral,
+            EnvironmentTriggerKind::None,
+            vec![WishEvaluation {
+                id: "w-act-missing-partner".into(),
+                verdict: WishEvaluationVerdict::ActNow,
+            }],
+        )),
     )
     .unwrap();
     assert!(after_filtered.creative.selected_wish.is_none());
@@ -649,7 +682,7 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
         .creative
         .wishes
         .push(sample_wish("w-expired", "红豆", None, 1));
-    let (after_mention, ()) = crate::planning_test_support::advance_with_gates(
+    let after_mention = advance_with_assessment(
         &st_mention,
         &act_now_missing_partner_assessment,
         crate::planning_test_support::Boundary {
@@ -660,24 +693,20 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
             at: "2026-10-01T12:05:00Z",
             minutes: 5.0,
         },
-        (
-            None,
-            None,
-            Some(
-                WishGateVerdict::new(vec![
-                    WishEvaluation {
-                        id: "w-mention".into(),
-                        verdict: WishEvaluationVerdict::MentionAhead,
-                    },
-                    WishEvaluation {
-                        id: "w-expired".into(),
-                        verdict: WishEvaluationVerdict::Expired,
-                    },
-                ])
-                .unwrap(),
-            ),
-        ),
-        |_| (),
+        Some(turn_assessment(
+            TurnToneCategory::RoutineNeutral,
+            EnvironmentTriggerKind::None,
+            vec![
+                WishEvaluation {
+                    id: "w-mention".into(),
+                    verdict: WishEvaluationVerdict::MentionAhead,
+                },
+                WishEvaluation {
+                    id: "w-expired".into(),
+                    verdict: WishEvaluationVerdict::Expired,
+                },
+            ],
+        )),
     )
     .unwrap();
     assert_eq!(
@@ -704,7 +733,7 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
         .creative
         .wishes
         .push(sample_wish("w-player", "巧克力", Some("嘉祥"), 1));
-    let (after_player, ()) = crate::planning_test_support::advance_with_gates(
+    let after_player = advance_with_assessment(
         &st_player,
         &act_now_missing_partner_assessment,
         crate::planning_test_support::Boundary {
@@ -715,18 +744,14 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
             at: "2026-10-01T12:05:00Z",
             minutes: 5.0,
         },
-        (
-            None,
-            None,
-            Some(
-                WishGateVerdict::new(vec![WishEvaluation {
-                    id: "w-player".into(),
-                    verdict: WishEvaluationVerdict::ActNow,
-                }])
-                .unwrap(),
-            ),
-        ),
-        |_| (),
+        Some(turn_assessment(
+            TurnToneCategory::RoutineNeutral,
+            EnvironmentTriggerKind::None,
+            vec![WishEvaluation {
+                id: "w-player".into(),
+                verdict: WishEvaluationVerdict::ActNow,
+            }],
+        )),
     )
     .unwrap();
     assert_eq!(
@@ -762,13 +787,16 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         pending_requests: vec![],
         eligibility: chars.iter().map(|a| eligible(a, true)).collect(),
     };
-    let wish_gate = Some(
-        WishGateVerdict::new(vec![WishEvaluation {
-            id: "w-prio".into(),
-            verdict: WishEvaluationVerdict::ActNow,
-        }])
-        .unwrap(),
-    );
+    let assess = |tone, trigger| {
+        Some(turn_assessment(
+            tone,
+            trigger,
+            vec![WishEvaluation {
+                id: "w-prio".into(),
+                verdict: WishEvaluationVerdict::ActNow,
+            }],
+        ))
+    };
     let boundary = crate::planning_test_support::Boundary {
         config: &checked,
         player: "嘉祥",
@@ -797,12 +825,14 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         created_turn: 1,
         created_at: "2026-10-01T12:00:00Z".into(),
     });
-    let (after_payoff, ()) = crate::planning_test_support::advance_with_gates(
+    let after_payoff = advance_with_assessment(
         &s_payoff,
         &assessment,
         boundary,
-        (None, None, wish_gate.clone()),
-        |_| (),
+        assess(
+            TurnToneCategory::RoutineNeutral,
+            EnvironmentTriggerKind::None,
+        ),
     )
     .unwrap();
     assert!(after_payoff.creative.selected_wish.is_none());
@@ -813,10 +843,18 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
 
     // 2. ComedyEscalation > WishSurface
     let mut s_esc = DramaState::default();
+    // The active gag suppresses the assessment. An aged wish still produces a skip trace.
+    let escalation_turn = checked.event_designer().wish.max_dormant_turns + 1;
+    s_esc.creative.wishes.push(sample_wish(
+        "w-prio",
+        "巧克力",
+        Some("香草"),
+        escalation_turn - 1,
+    ));
     s_esc
         .creative
         .wishes
-        .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
+        .push(sample_wish("w-old", "红豆", None, 1));
     s_esc.creative.running_gag = Some(RunningGag {
         id: "gag-1".into(),
         origin: RunningGagOrigin::ReactiveComedy,
@@ -830,15 +868,19 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         pending_resolution: false,
         end_reason: None,
     });
-    let (after_esc, ()) = crate::planning_test_support::advance_with_gates(
+    let after_esc = advance_with_assessment(
         &s_esc,
         &assessment,
-        boundary,
-        (None, None, wish_gate.clone()),
-        |_| (),
+        crate::planning_test_support::Boundary {
+            turn: escalation_turn,
+            ..boundary
+        },
+        None,
     )
     .unwrap();
     assert!(after_esc.creative.selected_wish.is_none());
+    assert_eq!(after_esc.creative.wishes[0].status, WishStatus::Dormant);
+    assert_eq!(after_esc.creative.wishes[1].status, WishStatus::Expired);
     assert_eq!(
         after_esc.last_trace.as_ref().unwrap()["wish"]["skip"],
         "comedy_escalation_priority"
@@ -850,18 +892,14 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         .creative
         .wishes
         .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
-    let (after_env, ()) = crate::planning_test_support::advance_with_gates(
+    let after_env = advance_with_assessment(
         &s_env,
         &assessment,
         boundary,
-        (
-            None,
-            Some(EnvironmentGateVerdict {
-                trigger_kind: EnvironmentTriggerKind::Entry,
-            }),
-            wish_gate.clone(),
+        assess(
+            TurnToneCategory::RoutineNeutral,
+            EnvironmentTriggerKind::Entry,
         ),
-        |_| (),
     )
     .unwrap();
     assert!(after_env.creative.selected_wish.is_none());
@@ -878,19 +916,11 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         .creative
         .wishes
         .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
-    let (after_react, ()) = crate::planning_test_support::advance_with_gates(
+    let after_react = advance_with_assessment(
         &s_react,
         &assessment,
         boundary,
-        (
-            Some(TurnToneVerdict {
-                interaction_targets: vec![],
-                tone_category: TurnToneCategory::Riffable,
-            }),
-            None,
-            wish_gate.clone(),
-        ),
-        |_| (),
+        assess(TurnToneCategory::Riffable, EnvironmentTriggerKind::None),
     )
     .unwrap();
     assert!(after_react.creative.selected_wish.is_none());
@@ -900,7 +930,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
     );
     assert_eq!(after_react.last_trace.as_ref().unwrap()["skip"], "cooldown");
 
-    // 4a-bis. TurnTone deterministically blocks Environment & Wish on RomanticIntimacy / SeriousCoordination / LightBanter / Riffable,
+    // 4a-bis. The assessed tone deterministically blocks Environment & Wish on RomanticIntimacy / SeriousCoordination / LightBanter / Riffable,
     // while QuietComfort allows Wish without triggering ReactiveComedy.
     for blocking_tone in [
         TurnToneCategory::RomanticIntimacy,
@@ -913,21 +943,11 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
             .creative
             .wishes
             .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
-        let (after_tone, ()) = crate::planning_test_support::advance_with_gates(
+        let after_tone = advance_with_assessment(
             &s_tone,
             &assessment,
             boundary,
-            (
-                Some(TurnToneVerdict {
-                    interaction_targets: vec![],
-                    tone_category: blocking_tone,
-                }),
-                Some(EnvironmentGateVerdict {
-                    trigger_kind: EnvironmentTriggerKind::Entry,
-                }),
-                wish_gate.clone(),
-            ),
-            |_| (),
+            assess(blocking_tone, EnvironmentTriggerKind::Entry),
         )
         .unwrap();
         assert!(after_tone.creative.selected_environment.is_none());
@@ -947,19 +967,11 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         .creative
         .wishes
         .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
-    let (after_comfort, ()) = crate::planning_test_support::advance_with_gates(
+    let after_comfort = advance_with_assessment(
         &s_comfort,
         &assessment,
         boundary,
-        (
-            Some(TurnToneVerdict {
-                interaction_targets: vec![],
-                tone_category: TurnToneCategory::QuietComfort,
-            }),
-            None,
-            wish_gate.clone(),
-        ),
-        |_| (),
+        assess(TurnToneCategory::QuietComfort, EnvironmentTriggerKind::None),
     )
     .unwrap();
     assert!(after_comfort.creative.selected_wish.is_some());
@@ -976,12 +988,14 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         .creative
         .wishes
         .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
-    let (after_wish, ()) = crate::planning_test_support::advance_with_gates(
+    let after_wish = advance_with_assessment(
         &s_wish,
         &assessment,
         boundary,
-        (None, None, wish_gate.clone()),
-        |_| (),
+        assess(
+            TurnToneCategory::RoutineNeutral,
+            EnvironmentTriggerKind::None,
+        ),
     )
     .unwrap();
     assert_eq!(
@@ -1003,12 +1017,15 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
     s_cd.creative
         .wishes
         .push(sample_wish("w-prio", "巧克力", Some("香草"), 1));
-    let (after_cd, ()) = crate::planning_test_support::advance_with_gates(
+    let after_cd = advance_with_assessment(
         &s_cd,
         &assessment,
         boundary,
-        (None, None, wish_gate),
-        |_| (),
+        Some(turn_assessment(
+            TurnToneCategory::RoutineNeutral,
+            EnvironmentTriggerKind::None,
+            vec![],
+        )),
     )
     .unwrap();
     assert_eq!(after_cd.creative.wish_cooldown_remaining, 1);
@@ -1273,7 +1290,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
         pending_requests: vec![],
         eligibility: chars.iter().map(|a| eligible(a, true)).collect(),
     };
-    let (after_age, ()) = crate::planning_test_support::advance_with_gates(
+    let after_age = advance_with_assessment(
         &aged_state,
         &assessment,
         crate::planning_test_support::Boundary {
@@ -1284,8 +1301,14 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
             at: "2026-10-01T12:20:00Z",
             minutes: 5.0,
         },
-        (None, None, None),
-        |_| (),
+        Some(turn_assessment(
+            TurnToneCategory::RoutineNeutral,
+            EnvironmentTriggerKind::None,
+            vec![WishEvaluation {
+                id: "w-aged".into(),
+                verdict: WishEvaluationVerdict::BusyOrBlocked,
+            }],
+        )),
     )
     .unwrap();
     assert_eq!(after_age.creative.wishes[0].status, WishStatus::Expired);

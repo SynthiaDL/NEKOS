@@ -238,13 +238,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         if let Some(task) = planner.coupling_task()? {
             tasks.push(task);
         }
-        if let Some(task) = planner.turn_tone_task()? {
-            tasks.push(task);
-        }
-        if let Some(task) = planner.environment_gate_task()? {
-            tasks.push(task);
-        }
-        if let Some(task) = planner.wish_gate_task()? {
+        if let Some(task) = planner.turn_assessment_task()? {
             tasks.push(task);
         }
         for task in &mut tasks {

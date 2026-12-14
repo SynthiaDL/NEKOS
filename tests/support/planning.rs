@@ -5,6 +5,10 @@ pub mod fixture;
 use nekos::components::context::{StoryContext, TranscriptTurn};
 use nekos::components::planning::background::{BackgroundAction, BackgroundUpdate};
 use nekos::components::planning::config::{CheckedPlanningConfig, PlanningConfig};
+use nekos::components::planning::drama::events::{
+    EnvironmentGateVerdict, EnvironmentTriggerKind, TurnAssessmentVerdict, TurnToneCategory,
+    TurnToneVerdict, WishEvaluation, WishGateVerdict,
+};
 use nekos::components::planning::drama::{
     AppearanceBatch, ConfigChecked, DramaConfig, DramaState, InterventionAssessment,
 };
@@ -39,36 +43,50 @@ pub fn advance(
     assessment: &InterventionAssessment,
     ctx: Boundary<'_>,
 ) -> nekos::Result<DramaState> {
-    advance_with_turn_tone(state, assessment, ctx, None, |_| ()).map(|(state, ())| state)
+    advance_with_assessment(state, assessment, ctx, None)
 }
 
-/// Supply a turn tone through recognition acceptance and inspect the resulting planning session.
-pub fn advance_with_turn_tone<T>(
-    state: &DramaState,
-    assessment: &InterventionAssessment,
-    ctx: Boundary<'_>,
-    turn_tone: Option<nekos::components::planning::drama::events::TurnToneVerdict>,
-    inspect: impl FnOnce(&WorldPlanningSession<'_>) -> T,
-) -> nekos::Result<(DramaState, T)> {
-    advance_with_gates(state, assessment, ctx, (turn_tone, None, None), inspect)
-}
-
-/// Supply turn tone, environment, and wish gates through recognition acceptance.
 #[allow(dead_code)]
-pub fn advance_with_gates<T>(
+pub fn turn_assessment(
+    tone_category: TurnToneCategory,
+    trigger_kind: EnvironmentTriggerKind,
+    evaluations: Vec<WishEvaluation>,
+) -> TurnAssessmentVerdict {
+    TurnAssessmentVerdict::new(
+        TurnToneVerdict {
+            tone_category,
+            interaction_targets: vec![],
+        },
+        EnvironmentGateVerdict { trigger_kind },
+        WishGateVerdict::new(evaluations).unwrap(),
+    )
+}
+
+/// Pass the entire assessment through the recognition boundary before the draw.
+pub fn advance_with_assessment(
     state: &DramaState,
     assessment: &InterventionAssessment,
     ctx: Boundary<'_>,
-    gates: (
-        Option<nekos::components::planning::drama::events::TurnToneVerdict>,
-        Option<nekos::components::planning::drama::events::EnvironmentGateVerdict>,
-        Option<nekos::components::planning::drama::events::WishGateVerdict>,
-    ),
+    verdict: Option<TurnAssessmentVerdict>,
+) -> nekos::Result<DramaState> {
+    inspect_assessment(state, assessment, ctx, verdict, |_| ()).map(|(state, ())| state)
+}
+
+pub fn inspect_assessment<T>(
+    state: &DramaState,
+    assessment: &InterventionAssessment,
+    ctx: Boundary<'_>,
+    verdict: Option<TurnAssessmentVerdict>,
     inspect: impl FnOnce(&WorldPlanningSession<'_>) -> T,
 ) -> nekos::Result<(DramaState, T)> {
-    let (turn_tone, environment_gate, wish_gate) = gates;
     let settings = settings(ctx)?;
-    let mut planner = session(state, ctx, &settings)?;
+    let foreground: Vec<_> = assessment
+        .eligibility
+        .iter()
+        .filter(|e| e.available || e.present)
+        .map(|e| e.actor.clone())
+        .collect();
+    let mut planner = session(state, ctx, &settings, foreground.clone())?;
     let appearances = planner
         .context()
         .transcript
@@ -79,12 +97,6 @@ pub fn advance_with_gates<T>(
             turn,
             facets: vec![],
         })
-        .collect();
-    let foreground: Vec<_> = assessment
-        .eligibility
-        .iter()
-        .filter(|e| e.available || e.present)
-        .map(|e| e.actor.clone())
         .collect();
     let mut assessment = assessment.clone();
     assessment.activity_turns = planner
@@ -131,14 +143,8 @@ pub fn advance_with_gates<T>(
             facts: assessment.facts,
         }),
     ];
-    if let Some(tone) = turn_tone {
-        raw.push(RecognitionResult::TurnTone(tone));
-    }
-    if let Some(gate) = environment_gate {
-        raw.push(RecognitionResult::EnvironmentGate(gate));
-    }
-    if let Some(gate) = wish_gate {
-        raw.push(RecognitionResult::WishGate(gate));
+    if let Some(verdict) = verdict {
+        raw.push(RecognitionResult::TurnAssessment(verdict));
     }
     if let Some(coupling) = &state.activity_coupling {
         raw.push(RecognitionResult::Coupling(coupling.clone()));
@@ -194,9 +200,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 characterizations: compact(65_000, 8),
                 interaction: compact(55_000, 8),
                 events: compact(70_000, 8),
-                turn_tone: compact(40_000, 4),
-                environment_gate: compact(40_000, 8),
-                wish_gate: compact(45_000, 6),
+                turn_assessment: compact(40_000, 8),
             },
             persona_metric_window: 8,
             relationships_opportunity_window: 8,
@@ -216,9 +220,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 PlanningTask::Interaction,
                 PlanningTask::Events,
                 PlanningTask::Characterizations,
-                PlanningTask::TurnTone,
-                PlanningTask::EnvironmentGate,
-                PlanningTask::WishGate,
+                PlanningTask::TurnAssessment,
             ]
             .into_iter()
             .map(|task| (task, "fixture instructions".into()))
@@ -271,10 +273,11 @@ pub fn story_context(fixture: StoryFixture<'_>) -> StoryContext {
     }
 }
 
-pub fn session<'cfg>(
+fn session<'cfg>(
     state: &DramaState,
     ctx: Boundary<'_>,
     settings: &'cfg CheckedPlanningConfig,
+    foreground: Vec<String>,
 ) -> nekos::Result<WorldPlanningSession<'cfg>> {
     let at = time::OffsetDateTime::parse(ctx.at, &time::format_description::well_known::Rfc3339)?;
     let previous = at - time::Duration::seconds_f64(ctx.minutes * 60.0);
@@ -282,7 +285,11 @@ pub fn session<'cfg>(
     WorldPlanningSession::new(
         nekos::components::planning::state::StoredPlanningState::new(PlanningState {
             drama: Some(state.clone()),
-            through_time: Some(previous.clone()),
+            background: nekos::components::planning::background::BackgroundState {
+                foreground,
+                actors: std::collections::BTreeMap::new(),
+            },
+            through_time: Some(previous),
             ..Default::default()
         })
         .check()?,
@@ -290,7 +297,8 @@ pub fn session<'cfg>(
         story_context(StoryFixture {
             session_id: "fixture",
             player: ctx.player,
-            current_time: &previous,
+            // Elapsed time belongs to the last committed turn. The mock background does not jump.
+            current_time: ctx.at,
             scene_context: "",
             turns: u64::try_from(ctx.turn.saturating_sub(1)).unwrap(),
             set_last_turn_id: true,

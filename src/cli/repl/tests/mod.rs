@@ -1462,7 +1462,7 @@ fn debug_state_and_config_and_planning_render_details() {
         payoff: Some(nekos::orchestrator::DebugPayoffConfig {
             backoff_schedule_turns: vec![3, 6, 12],
         }),
-        turn_tone_history: Some(HistoryPolicy::compact(55_000, 4).unwrap()),
+        turn_assessment_history: Some(HistoryPolicy::compact(55_000, 8).unwrap()),
         environment: Some(nekos::orchestrator::DebugEnvironmentConfig {
             enabled: true,
             entry_probability: 0.5,
@@ -1475,7 +1475,6 @@ fn debug_state_and_config_and_planning_render_details() {
             dedup_window: 8,
             candidate_count: 4,
         }),
-        environment_gate_history: Some(HistoryPolicy::compact(55_000, 8).unwrap()),
         wish: Some(nekos::orchestrator::DebugWishConfig {
             enabled: true,
             target_pool_size: 2,
@@ -1499,7 +1498,6 @@ fn debug_state_and_config_and_planning_render_details() {
                     allow_solo: true,
                 },
         }),
-        wish_gate_history: Some(HistoryPolicy::compact(55_000, 6).unwrap()),
         options: nekos::orchestrator::DebugOptionsConfig {
             enabled: true,
             option_count: 3,
@@ -1552,7 +1550,9 @@ fn debug_state_and_config_and_planning_render_details() {
         "{config_str}"
     );
     assert!(
-        config_str.contains("回合基调与互动对象: 历史=compact(limit=55000, retain=4)"),
+        config_str.contains(
+            "本轮现场判断（基调、互动对象、环境与愿望）: 历史=compact(limit=55000, retain=8)"
+        ),
         "{config_str}"
     );
     assert!(
@@ -1561,13 +1561,13 @@ fn debug_state_and_config_and_planning_render_details() {
     );
     assert!(
         config_str.contains(
-            "环境多样性: 启用=true, 入场概率=0.5, 罕见概率=0.2, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 冷却轮数=2, 去重窗口=8, 候选数=4, 门控历史=compact(limit=55000, retain=8)"
+            "环境多样性: 启用=true, 入场概率=0.5, 罕见概率=0.2, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 冷却轮数=2, 去重窗口=8, 候选数=4"
         ),
         "{config_str}"
     );
     assert!(
         config_str.contains(
-            "人物愿望: 启用=true, 目标池=2, 休眠上限=4, 最大留存=16, 未采纳上限=2, 生成冷却=2, 浮现冷却=2, 去重窗口=8, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 具备愿望资格侧面=18/41, 门控历史=compact(limit=55000, retain=6)"
+            "人物愿望: 启用=true, 目标池=2, 休眠上限=4, 最大留存=16, 未采纳上限=2, 生成冷却=2, 浮现冷却=2, 去重窗口=8, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 具备愿望资格侧面=18/41"
         ),
         "{config_str}"
     );
@@ -1770,11 +1770,14 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
         nekos_contracts::persistence::GenerationStage {
             attempt_id: "att-env-1".into(),
             stage_index: 0,
-            stage: "drama_environment_gate".into(),
+            stage: "drama_turn_assessment".into(),
             backend: "antigravity".into(),
             model: "gemini-4-argon-low".into(),
             input: Some("{}".into()),
-            output: r#"{"trigger_kind":"entry"}"#.into(),
+            output: serde_json::json!({
+                "tone_category":"routine_neutral", "interaction_targets":["甲"],
+                "trigger_kind":"entry", "evaluations":[{"id":"wish-1","verdict":"mention_ahead"}]
+            }).to_string(),
             usage: Usage::ZERO,
             duration_ms: 10,
             request_attempts: 1,
@@ -1826,7 +1829,20 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
     let mut attempt_out = Vec::new();
     super::terminal::render_attempt(&mut attempt_out, &attempt, &stages, false).unwrap();
     let attempt_str = String::from_utf8(attempt_out).unwrap();
-    assert!(attempt_str.contains("[外生环境门控]"), "{attempt_str}");
+    for expected in [
+        "[本轮现场判断]",
+        "语境分类：日常平缓",
+        "直接互动对象：甲",
+        "触发时机：入场定调",
+        "逐条愿望判定",
+        "ID：wish-1",
+        "判定结论：顺势提及",
+    ] {
+        assert!(
+            attempt_str.contains(expected),
+            "missing {expected}: {attempt_str}"
+        );
+    }
     assert!(attempt_str.contains("[外生环境候选构思]"), "{attempt_str}");
     assert!(
         attempt_str.contains(
@@ -2972,7 +2988,7 @@ fn every_local_diagnostic_stage_variant_renders_chinese_header_in_debug_attempt(
     let mut out = Vec::new();
     super::terminal::render_attempt(&mut out, &attempt, &[replay_stage], false).unwrap();
     let rendered = String::from_utf8(out).unwrap();
-    assert!(rendered.contains("[回合基调与互动对象]"), "{rendered}");
+    assert!(rendered.contains("[旧版回合基调与互动对象]"), "{rendered}");
 }
 
 #[test]
@@ -3048,11 +3064,9 @@ fn debug_config_renders_branch_sampling_seed_and_runtime_drama_intervention_with
         comedy_escalation: None,
         setups: None,
         payoff: None,
-        turn_tone_history: None,
+        turn_assessment_history: None,
         environment: None,
-        environment_gate_history: None,
         wish: None,
-        wish_gate_history: None,
         options: DebugOptionsConfig {
             enabled: false,
             option_count: 3,

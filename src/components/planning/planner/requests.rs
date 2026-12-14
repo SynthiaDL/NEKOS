@@ -7,6 +7,7 @@ use crate::components::context::HistoryPolicy;
 use crate::components::planning::characterization::Candidate;
 use crate::components::planning::drama::Facet;
 use crate::components::planning::drama::brief::{DirectionBrief, SlimDirectionBrief};
+use crate::components::planning::drama::events::{TurnAssessmentVerdict, WishStatus};
 use nekos_inference::types::CallOptions;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -194,19 +195,7 @@ struct CouplingInput<'a> {
     current_input: &'a str,
 }
 #[derive(Serialize)]
-struct TurnToneInput<'a> {
-    foreground: &'a [String],
-    current_time: &'a str,
-    current_input: &'a str,
-}
-#[derive(Serialize)]
-struct EnvironmentGateInput<'a> {
-    foreground: &'a [String],
-    current_time: &'a str,
-    current_input: &'a str,
-}
-#[derive(Serialize)]
-struct DormantWishGateView<'a> {
+struct DormantWishView<'a> {
     id: &'a str,
     owner: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -214,11 +203,16 @@ struct DormantWishGateView<'a> {
     wish: &'a str,
 }
 #[derive(Serialize)]
-struct WishGateInput<'a> {
+pub(super) struct TurnAssessmentInput<'a> {
     foreground: &'a [String],
     current_time: &'a str,
     current_input: &'a str,
-    dormant_wishes: Vec<DormantWishGateView<'a>>,
+    dormant_wishes: Vec<DormantWishView<'a>>,
+}
+impl TurnAssessmentInput<'_> {
+    pub(super) fn wish_ids(&self) -> impl Iterator<Item = &str> {
+        self.dormant_wishes.iter().map(|w| w.id)
+    }
 }
 #[derive(Serialize)]
 struct RecentWishView<'a> {
@@ -290,7 +284,7 @@ pub(in crate::components::planning) fn task_uses_characters_in_instructions(
             | PlanningTask::Events
             | PlanningTask::Characterizations
             | PlanningTask::Relationships
-            | PlanningTask::TurnTone
+            | PlanningTask::TurnAssessment
     )
 }
 
@@ -453,16 +447,12 @@ impl WorldPlanningSession<'_> {
         )?;
         Ok(Some(request))
     }
-    pub fn turn_tone_request(&self) -> Result<Option<StructuredRequest>> {
+    pub(super) fn turn_assessment_input(&self) -> Result<Option<TurnAssessmentInput<'_>>> {
         if !self.drama_enabled() {
             return Ok(None);
         }
         let designer = self.drama_config()?.event_designer();
-        if !designer.facet_comedy.enabled
-            && !designer.reactive_comedy.enabled
-            && !designer.environment.enabled
-            && !designer.wish.enabled
-        {
+        if !designer.turn_assessment_enabled() {
             return Ok(None);
         }
         let creative = &self
@@ -474,99 +464,49 @@ impl WorldPlanningSession<'_> {
         if designer.comedy_escalation.enabled && creative.running_gag.is_some() {
             return Ok(None);
         }
-        let request =
-            Self::request_for::<_, crate::components::planning::drama::events::TurnToneVerdict>(
-                PlanningTask::TurnTone,
-                &self.instructions[&PlanningTask::TurnTone],
-                &TurnToneInput {
-                    current_time: &self.context().current_time,
-                    foreground: &self.state().background.foreground,
-                    current_input: self.input(),
-                },
-            )?;
-        Ok(Some(request))
-    }
-    pub fn environment_gate_request(&self) -> Result<Option<StructuredRequest>> {
-        if !self.drama_enabled() {
-            return Ok(None);
-        }
-        let config = self.drama_config()?;
-        if !config.event_designer().environment.enabled {
-            return Ok(None);
-        }
-        let creative = &self
-            .state()
-            .drama
-            .as_ref()
-            .ok_or_else(|| invalid("missing drama state"))?
-            .creative;
-        if config.event_designer().comedy_escalation.enabled && creative.running_gag.is_some() {
-            return Ok(None);
-        }
-        let request = Self::request_for::<
-            _,
-            crate::components::planning::drama::events::EnvironmentGateVerdict,
-        >(
-            PlanningTask::EnvironmentGate,
-            &self.instructions[&PlanningTask::EnvironmentGate],
-            &EnvironmentGateInput {
-                current_time: &self.context().current_time,
-                foreground: &self.state().background.foreground,
-                current_input: self.input(),
-            },
-        )?;
-        Ok(Some(request))
-    }
-    pub fn wish_gate_request(&self) -> Result<Option<StructuredRequest>> {
-        if !self.drama_enabled() {
-            return Ok(None);
-        }
-        let config = self.drama_config()?;
-        if !config.event_designer().wish.enabled {
-            return Ok(None);
-        }
-        let creative = &self
-            .state()
-            .drama
-            .as_ref()
-            .ok_or_else(|| invalid("missing drama state"))?
-            .creative;
-        if (config.event_designer().comedy_escalation.enabled && creative.running_gag.is_some())
-            || creative.wish_cooldown_remaining > 0
-        {
-            return Ok(None);
-        }
         let foreground = &self.state().background.foreground;
-        let dormant_wishes: Vec<_> = creative
-            .wishes
-            .iter()
-            .filter(|w| w.status == crate::components::planning::drama::events::WishStatus::Dormant)
-            .map(|w| DormantWishGateView {
-                id: &w.id,
-                owner: &w.owner,
-                preferred_partner: w.preferred_partner.as_deref(),
-                wish: &w.wish,
-            })
-            .collect();
-        if dormant_wishes.is_empty()
-            || !dormant_wishes
+        // The full dormant pool is assessed when at least one owner is on screen.
+        // An empty offer keeps the schema stable without exposing ineligible wishes.
+        let mut dormant_wishes = Vec::new();
+        if designer.wish.enabled && creative.wish_cooldown_remaining == 0 {
+            dormant_wishes.extend(
+                creative
+                    .wishes
+                    .iter()
+                    .filter(|w| w.status == WishStatus::Dormant)
+                    .map(|w| DormantWishView {
+                        id: &w.id,
+                        owner: &w.owner,
+                        preferred_partner: w.preferred_partner.as_deref(),
+                        wish: &w.wish,
+                    }),
+            );
+            if !dormant_wishes
                 .iter()
                 .any(|w| foreground.iter().any(|actor| actor == w.owner))
-        {
-            return Ok(None);
+            {
+                dormant_wishes.clear();
+            }
         }
-        let request =
-            Self::request_for::<_, crate::components::planning::drama::events::WishGateVerdict>(
-                PlanningTask::WishGate,
-                &self.instructions[&PlanningTask::WishGate],
-                &WishGateInput {
-                    foreground,
-                    current_time: &self.context().current_time,
-                    current_input: self.input(),
-                    dormant_wishes,
-                },
-            )?;
-        Ok(Some(request))
+        Ok(Some(TurnAssessmentInput {
+            foreground,
+            current_time: &self.context().current_time,
+            current_input: self.input(),
+            dormant_wishes,
+        }))
+    }
+
+    pub fn turn_assessment_task(&self) -> Result<Option<PlanningRequest>> {
+        let Some(input) = self.turn_assessment_input()? else {
+            return Ok(None);
+        };
+        let task = PlanningTask::TurnAssessment;
+        Ok(Some(PlanningRequest::new(
+            task,
+            Self::request_for::<_, TurnAssessmentVerdict>(task, &self.instructions[&task], &input)?,
+            vec![],
+            self.histories.turn_assessment,
+        )))
     }
     pub fn wish_generation_plan(&self) -> Result<Option<WishGenerationPlan>> {
         if !self.drama_enabled() {

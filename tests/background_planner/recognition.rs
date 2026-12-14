@@ -518,9 +518,10 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
         vec![characters[0].as_str(), characters[0].as_str()],
     ] {
         let invalid = RecognitionResult::decode(
-            PlanningTask::TurnTone,
+            PlanningTask::TurnAssessment,
             serde_json::json!({
-                "tone_category":"riffable","interaction_targets":targets
+                "tone_category":"riffable","interaction_targets":targets,
+                "trigger_kind":"none","evaluations":[]
             }),
         )
         .unwrap();

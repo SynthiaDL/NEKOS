@@ -27,6 +27,47 @@ fn payoff_wire_requires_a_ready_hook_and_rejects_retired_openings() {
 }
 
 #[test]
+fn turn_assessment_wire_is_flat_closed_and_requires_complete_evaluations() {
+    let schema = schemars::schema_for!(TurnAssessmentVerdict).to_value();
+    let wire = json!({
+        "tone_category": "light_banter",
+        "interaction_targets": ["a"],
+        "trigger_kind": "mid_scene",
+        "evaluations": [{"id": "one", "verdict": "expired"}]
+    });
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(schema["properties"].as_object().unwrap().len(), 4);
+    assert_eq!(schema["required"].as_array().unwrap().len(), 4);
+    let verdict: TurnAssessmentVerdict = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(verdict).unwrap(), wire);
+    for key in wire.as_object().unwrap().keys() {
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s == key)
+        );
+        let mut missing = wire.clone();
+        missing.as_object_mut().unwrap().remove(key);
+        assert!(serde_json::from_value::<TurnAssessmentVerdict>(missing).is_err());
+    }
+    for (key, value) in [
+        ("trigger_kind", json!("unknown")),
+        ("should_trigger", json!(false)),
+        ("evaluations", json!([{"id": " ", "verdict": "act_now"}])),
+        (
+            "evaluations",
+            json!([{"id":"one","verdict":"expired"},{"id":"one","verdict":"mention_ahead"}]),
+        ),
+    ] {
+        let mut bad = wire.clone();
+        bad[key] = value;
+        assert!(serde_json::from_value::<TurnAssessmentVerdict>(bad).is_err());
+    }
+}
+
+#[test]
 fn turn_tone_verdict_enforces_strict_tone_category_schema() {
     let valid_riff = json!({
         "interaction_targets": [], "tone_category": "riffable"

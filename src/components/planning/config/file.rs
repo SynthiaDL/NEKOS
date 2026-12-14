@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use strum::VariantArray;
 
-pub const PLANNING_CONFIG_VERSION: u32 = 21;
+pub const PLANNING_CONFIG_VERSION: u32 = 22;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningConfigFile {
@@ -112,9 +112,7 @@ struct RawPlanner {
     characterizations: RawMetricWindowContext,
     interaction: RawHistoryContext,
     events: RawHistoryContext,
-    turn_tone: RawHistoryContext,
-    environment_gate: RawHistoryContext,
-    wish_gate: RawHistoryContext,
+    turn_assessment: RawHistoryContext,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -252,13 +250,11 @@ fn planner(
                 || (drama_enabled
                     && *task != PlanningTask::Relationships
                     && (*task != PlanningTask::Characterizations || characterizations_enabled)
-                    && (*task != PlanningTask::TurnTone
+                    && (*task != PlanningTask::TurnAssessment
                         || designer.facet_comedy.enabled
                         || designer.reactive_comedy.enabled
                         || designer.environment.enabled
-                        || designer.wish.enabled)
-                    && (*task != PlanningTask::EnvironmentGate || designer.environment.enabled)
-                    && (*task != PlanningTask::WishGate || designer.wish.enabled)))
+                        || designer.wish.enabled)))
     }) {
         let files = raw.instructions_files.get(&task).ok_or_else(|| {
             Error::InvalidConfiguration(format!(
@@ -287,9 +283,7 @@ fn planner(
             characterizations: raw.characterizations.history,
             interaction: raw.interaction.history,
             events: raw.events.history,
-            turn_tone: raw.turn_tone.history,
-            environment_gate: raw.environment_gate.history,
-            wish_gate: raw.wish_gate.history,
+            turn_assessment: raw.turn_assessment.history,
         },
         persona_metric_window: raw.persona.metric_window,
         relationships_opportunity_window: raw.relationships.opportunity_window,

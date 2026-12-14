@@ -1,4 +1,4 @@
-version = 24
+version = 25
 database = ".nekos/nekos_v4.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -129,7 +129,7 @@ backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 
-[planning.turn_tone]
+[planning.turn_assessment]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
@@ -139,22 +139,12 @@ backend = "antigravity"
 model = "gemini-4-neon-low"
 reasoning_effort = "low"
 
-[planning.environment_gate]
-backend = "antigravity"
-model = "gemini-4-hydrogen-low"
-reasoning_effort = "low"
-
 [planning.environment_design]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 
 [planning.wish_generation]
-backend = "antigravity"
-model = "gemini-4-hydrogen-low"
-reasoning_effort = "low"
-
-[planning.wish_gate]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"

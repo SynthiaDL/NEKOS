@@ -57,9 +57,7 @@ pub struct PlannerHistoryConfig {
     pub characterizations: HistoryPolicy,
     pub interaction: HistoryPolicy,
     pub events: HistoryPolicy,
-    pub turn_tone: HistoryPolicy,
-    pub environment_gate: HistoryPolicy,
-    pub wish_gate: HistoryPolicy,
+    pub turn_assessment: HistoryPolicy,
 }
 
 #[derive(Debug, Clone)]
@@ -133,17 +131,10 @@ fn planning_enabled_for(
     match task {
         PlanningTask::Characterizations => d.characterizations().enabled,
         PlanningTask::Coupling => d.intervention().activity_coupling.enabled,
-        PlanningTask::TurnTone => {
-            d.event_designer().facet_comedy.enabled
-                || d.event_designer().reactive_comedy.enabled
-                || d.event_designer().environment.enabled
-                || d.event_designer().wish.enabled
-        }
+        PlanningTask::TurnAssessment => d.event_designer().turn_assessment_enabled(),
         PlanningTask::ComedyEscalation => d.event_designer().comedy_escalation.enabled,
-        PlanningTask::EnvironmentGate | PlanningTask::EnvironmentDesign => {
-            d.event_designer().environment.enabled
-        }
-        PlanningTask::WishGate | PlanningTask::WishGeneration => d.event_designer().wish.enabled,
+        PlanningTask::EnvironmentDesign => d.event_designer().environment.enabled,
+        PlanningTask::WishGeneration => d.event_designer().wish.enabled,
         _ => true,
     }
 }
@@ -382,9 +373,7 @@ impl PlanningConfig<ConfigChecked> {
             PlanningTask::Events => Some(self.data.histories.events),
             PlanningTask::Characterizations => Some(self.data.histories.characterizations),
             PlanningTask::Relationships => Some(self.data.histories.relationships),
-            PlanningTask::TurnTone => Some(self.data.histories.turn_tone),
-            PlanningTask::EnvironmentGate => Some(self.data.histories.environment_gate),
-            PlanningTask::WishGate => Some(self.data.histories.wish_gate),
+            PlanningTask::TurnAssessment => Some(self.data.histories.turn_assessment),
             PlanningTask::Coupling => self
                 .drama()
                 .map(|drama| drama.intervention().activity_coupling.history),

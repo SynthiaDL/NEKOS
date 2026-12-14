@@ -522,7 +522,7 @@ fn stepped_payoff_backoff_rotates_resets_on_new_evidence_and_never_auto_expires(
 #[test]
 fn comedy_and_payoff_schedule_independently_of_ordinary_pressure() {
     use nekos::components::planning::drama::events::{
-        RunningGag, RunningGagOrigin, RunningGagStatus, TurnToneCategory, TurnToneVerdict,
+        EnvironmentTriggerKind, RunningGag, RunningGagOrigin, RunningGagStatus, TurnToneCategory,
     };
 
     let mut c = catalog();
@@ -572,7 +572,7 @@ fn comedy_and_payoff_schedule_independently_of_ordinary_pressure() {
         end_reason: None,
         source_turn: 1,
     });
-    let (after_esc, ()) = crate::planning_test_support::advance_with_turn_tone(
+    let after_esc = crate::planning_test_support::advance(
         &s_esc,
         &assessment,
         crate::planning_test_support::Boundary {
@@ -583,8 +583,6 @@ fn comedy_and_payoff_schedule_independently_of_ordinary_pressure() {
             at: "2026-10-05T10:00:00Z",
             minutes: 0.0,
         },
-        None,
-        |_| (),
     )
     .unwrap();
     assert_eq!(
@@ -597,11 +595,12 @@ fn comedy_and_payoff_schedule_independently_of_ordinary_pressure() {
     let mut s_react = DramaState::default();
     s_react.pressure = 10.0;
     s_react.creative.hooks.push(make_ready_hook());
-    let gate = TurnToneVerdict {
-        interaction_targets: vec![],
-        tone_category: TurnToneCategory::Riffable,
-    };
-    let (after_react, ()) = crate::planning_test_support::advance_with_turn_tone(
+    let gate = crate::planning_test_support::turn_assessment(
+        TurnToneCategory::Riffable,
+        EnvironmentTriggerKind::None,
+        vec![],
+    );
+    let after_react = crate::planning_test_support::advance_with_assessment(
         &s_react,
         &assessment,
         crate::planning_test_support::Boundary {
@@ -613,7 +612,6 @@ fn comedy_and_payoff_schedule_independently_of_ordinary_pressure() {
             minutes: 0.0,
         },
         Some(gate),
-        |_| (),
     )
     .unwrap();
     assert!(

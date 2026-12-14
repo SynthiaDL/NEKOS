@@ -6,6 +6,7 @@ use super::{
     RecognitionResult, Result, WorldPlanningUpdate, invalid,
 };
 use crate::components::context::StoryContext;
+use crate::components::planning::drama::events::TurnAssessmentVerdict;
 use crate::components::planning::drama::{DramaAdvanceContext, DramaState, InterventionAssessment};
 use crate::components::planning::identity::{BackgroundAcceptanceId, PlanningBoundaryId};
 use crate::components::planning::output::WorldInputs;
@@ -38,9 +39,7 @@ pub(super) enum CheckedRecognition {
         through: usize,
     },
     Coupling(crate::components::planning::drama::ActivityCoupling),
-    TurnTone(crate::components::planning::drama::events::TurnToneVerdict),
-    EnvironmentGate(crate::components::planning::drama::events::EnvironmentGateVerdict),
-    WishGate(crate::components::planning::drama::events::WishGateVerdict),
+    TurnAssessment(TurnAssessmentVerdict),
     Persona {
         value: PersonaResult,
         appearances: Vec<crate::components::planning::drama::AppearanceBatch>,
@@ -147,9 +146,7 @@ struct Recognitions {
     interaction: Option<InteractionResult>,
     events: Option<EventsResult>,
     coupling: Option<crate::components::planning::drama::ActivityCoupling>,
-    turn_tone: Option<crate::components::planning::drama::events::TurnToneVerdict>,
-    environment_gate: Option<crate::components::planning::drama::events::EnvironmentGateVerdict>,
-    wish_gate: Option<crate::components::planning::drama::events::WishGateVerdict>,
+    turn_assessment: Option<TurnAssessmentVerdict>,
 }
 impl Recognitions {
     fn output(
@@ -165,9 +162,7 @@ impl Recognitions {
                 || self.interaction.is_some()
                 || self.events.is_some()
                 || self.coupling.is_some()
-                || self.turn_tone.is_some()
-                || self.environment_gate.is_some()
-                || self.wish_gate.is_some()
+                || self.turn_assessment.is_some()
             {
                 return Err(invalid("disabled drama must not return assessments"));
             }
@@ -217,9 +212,7 @@ pub(in crate::components::planning) struct PreparedAdvance<'a> {
             crate::components::planning::drama::ReviewChecked,
         >,
     >,
-    turn_tone: Option<crate::components::planning::drama::events::TurnToneVerdict>,
-    environment_gate: Option<crate::components::planning::drama::events::EnvironmentGateVerdict>,
-    wish_gate: Option<crate::components::planning::drama::events::WishGateVerdict>,
+    turn_assessment: Option<TurnAssessmentVerdict>,
     wish_seed_trace: Option<crate::components::planning::drama::wish::WishSeedTrace>,
     scene_transition: bool,
 }
@@ -233,9 +226,7 @@ type AdvanceParts<'a> = (
             crate::components::planning::drama::ReviewChecked,
         >,
     >,
-    Option<crate::components::planning::drama::events::TurnToneVerdict>,
-    Option<crate::components::planning::drama::events::EnvironmentGateVerdict>,
-    Option<crate::components::planning::drama::events::WishGateVerdict>,
+    Option<TurnAssessmentVerdict>,
     Option<crate::components::planning::drama::wish::WishSeedTrace>,
     bool,
 );
@@ -248,9 +239,7 @@ impl<'a> PreparedAdvance<'a> {
             context,
             snapshot,
             reviews,
-            turn_tone,
-            environment_gate,
-            wish_gate,
+            turn_assessment,
             wish_seed_trace,
             scene_transition,
         } = self;
@@ -260,9 +249,7 @@ impl<'a> PreparedAdvance<'a> {
             context,
             snapshot,
             reviews,
-            turn_tone,
-            environment_gate,
-            wish_gate,
+            turn_assessment,
             wish_seed_trace,
             scene_transition,
         )
@@ -291,36 +278,6 @@ impl WorldPlanningSession<'_> {
             vec![],
             history,
         )))
-    }
-    pub fn turn_tone_task(&self) -> Result<Option<PlanningRequest>> {
-        Ok(self.turn_tone_request()?.map(|request| {
-            PlanningRequest::new(
-                PlanningTask::TurnTone,
-                request,
-                vec![],
-                self.histories.turn_tone,
-            )
-        }))
-    }
-    pub fn environment_gate_task(&self) -> Result<Option<PlanningRequest>> {
-        Ok(self.environment_gate_request()?.map(|request| {
-            PlanningRequest::new(
-                PlanningTask::EnvironmentGate,
-                request,
-                vec![],
-                self.histories.environment_gate,
-            )
-        }))
-    }
-    pub fn wish_gate_task(&self) -> Result<Option<PlanningRequest>> {
-        Ok(self.wish_gate_request()?.map(|request| {
-            PlanningRequest::new(
-                PlanningTask::WishGate,
-                request,
-                vec![],
-                self.histories.wish_gate,
-            )
-        }))
     }
     pub fn characterization_template(&self) -> Result<Option<CharacterizationTemplate>> {
         if !self.drama_enabled() || !self.drama_config()?.characterizations().enabled {
@@ -375,37 +332,29 @@ impl WorldPlanningSession<'_> {
                 value.validate()?;
                 CheckedRecognition::Coupling(value)
             }
-            RecognitionResult::TurnTone(value) => {
+            RecognitionResult::TurnAssessment(value) => {
+                let offered = self
+                    .turn_assessment_input()?
+                    .ok_or_else(|| invalid("unexpected turn assessment"))?;
                 crate::components::planning::drama::validate::validate_interaction_targets(
-                    &value.interaction_targets,
+                    &value.tone.interaction_targets,
                     &self.characters,
                     player,
                 )?;
-                CheckedRecognition::TurnTone(value)
-            }
-            RecognitionResult::EnvironmentGate(value) => CheckedRecognition::EnvironmentGate(value),
-            RecognitionResult::WishGate(value) => {
-                let state = state.ok_or_else(|| invalid("missing drama state"))?;
-                let dormant_ids: BTreeSet<&str> = state
-                    .creative
-                    .wishes
+                // Use the same settled foreground and offer as the request. The concurrent
+                // background result only narrows final eligibility during the draw.
+                if !value
+                    .wish
+                    .evaluations()
                     .iter()
-                    .filter(|w| {
-                        w.status == crate::components::planning::drama::events::WishStatus::Dormant
-                    })
-                    .map(|w| w.id.as_str())
-                    .collect();
-                if value.evaluations().len() != dormant_ids.len()
-                    || value
-                        .evaluations()
-                        .iter()
-                        .any(|item| !dormant_ids.contains(item.id.as_str()))
+                    .map(|item| item.id.as_str())
+                    .eq(offered.wish_ids())
                 {
                     return Err(invalid(
-                        "wish_gate evaluations must cover every dormant wish exactly once",
+                        "turn_assessment evaluations must cover every offered dormant wish exactly once in input order",
                     ));
                 }
-                CheckedRecognition::WishGate(value)
+                CheckedRecognition::TurnAssessment(value)
             }
             RecognitionResult::Persona(value) => {
                 let state = state.ok_or_else(|| invalid("missing drama state"))?;
@@ -760,11 +709,9 @@ impl WorldPlanningSession<'_> {
                     batch.relationships.replace(opportunities).is_some()
                 }
                 CheckedRecognition::Coupling(value) => batch.coupling.replace(value).is_some(),
-                CheckedRecognition::TurnTone(value) => batch.turn_tone.replace(value).is_some(),
-                CheckedRecognition::EnvironmentGate(value) => {
-                    batch.environment_gate.replace(value).is_some()
+                CheckedRecognition::TurnAssessment(value) => {
+                    batch.turn_assessment.replace(value).is_some()
                 }
-                CheckedRecognition::WishGate(value) => batch.wish_gate.replace(value).is_some(),
                 CheckedRecognition::Persona {
                     value,
                     appearances,
@@ -808,9 +755,7 @@ impl WorldPlanningSession<'_> {
         if self.relationships.enabled && relationships.is_none() {
             return Err(invalid("missing relationship recognition"));
         }
-        let turn_tone = batch.turn_tone.take();
-        let environment_gate = batch.environment_gate.take();
-        let wish_gate = batch.wish_gate.take();
+        let turn_assessment = batch.turn_assessment.take();
         let (mut output, coupling) = batch.output(background.value, self.config.is_some())?;
         if let Some(coupling) = coupling {
             next.drama
@@ -872,9 +817,7 @@ impl WorldPlanningSession<'_> {
                 },
                 snapshot: state,
                 reviews,
-                turn_tone,
-                environment_gate,
-                wish_gate,
+                turn_assessment,
                 wish_seed_trace: self.wish_seed_trace.clone(),
                 scene_transition,
             }

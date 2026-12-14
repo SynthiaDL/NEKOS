@@ -1295,7 +1295,7 @@ fn pending_ordinary_draw_comedy_unlocks_npc_and_keeps_player() {
 
 #[test]
 fn reactive_comedy_preserves_gate_skips_and_seeded_draw() {
-    use crate::components::planning::drama::events::{TurnToneCategory, TurnToneVerdict};
+    use crate::components::planning::drama::events::{EnvironmentTriggerKind, TurnToneCategory};
     let mut previous_roll = None;
     for probability in [0.0, 1.0] {
         for gate_verdict in [None, Some(false), Some(true)] {
@@ -1314,16 +1314,19 @@ fn reactive_comedy_preserves_gate_skips_and_seeded_draw() {
                     present: foreground.contains(actor),
                 })
                 .collect();
-            let gate = TurnToneVerdict {
-                interaction_targets: vec![],
-                tone_category: if gate_verdict == Some(true) {
-                    TurnToneCategory::Riffable
-                } else {
-                    TurnToneCategory::RoutineNeutral
-                },
-            };
+            let gate = gate_verdict.map(|riffable| {
+                crate::planning_test_support::turn_assessment(
+                    if riffable {
+                        TurnToneCategory::Riffable
+                    } else {
+                        TurnToneCategory::RoutineNeutral
+                    },
+                    EnvironmentTriggerKind::None,
+                    vec![],
+                )
+            });
             // Keep ordinary casting in cooldown so this fixture isolates reactive selection.
-            let (state, decision) = crate::planning_test_support::advance_with_turn_tone(
+            let (state, decision) = crate::planning_test_support::inspect_assessment(
                 &DramaState {
                     cooldown_remaining: 1,
                     ..Default::default()
@@ -1337,7 +1340,7 @@ fn reactive_comedy_preserves_gate_skips_and_seeded_draw() {
                     at: "2026-09-06T08:00:00+09:00",
                     minutes: 1.0,
                 },
-                gate_verdict.map(|_| gate),
+                gate,
                 |planner| planner.creative_decision().clone(),
             )
             .unwrap();
@@ -1669,9 +1672,7 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
                 characterizations: compact(65_000, 8),
                 interaction: compact(55_000, 8),
                 events: compact(70_000, 8),
-                turn_tone: compact(40_000, 4),
-                environment_gate: compact(40_000, 8),
-                wish_gate: compact(45_000, 6),
+                turn_assessment: compact(40_000, 8),
             },
             persona_metric_window: 8,
             relationships_opportunity_window: 8,
@@ -1691,9 +1692,7 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
                 PlanningTask::Interaction,
                 PlanningTask::Events,
                 PlanningTask::Characterizations,
-                PlanningTask::TurnTone,
-                PlanningTask::EnvironmentGate,
-                PlanningTask::WishGate,
+                PlanningTask::TurnAssessment,
             ]
             .into_iter()
             .map(|task| (task, "fixture instructions".into()))
@@ -1766,10 +1765,16 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
                 reviews: vec![],
                 facts: super::events::FactReview::default(),
             }),
-            RecognitionResult::TurnTone(TurnToneVerdict {
-                interaction_targets,
-                tone_category: TurnToneCategory::Riffable,
-            }),
+            RecognitionResult::TurnAssessment(super::events::TurnAssessmentVerdict::new(
+                TurnToneVerdict {
+                    interaction_targets,
+                    tone_category: TurnToneCategory::Riffable,
+                },
+                super::events::EnvironmentGateVerdict {
+                    trigger_kind: super::events::EnvironmentTriggerKind::None,
+                },
+                super::events::WishGateVerdict::new(vec![]).unwrap(),
+            )),
         ];
         let checked = raw
             .into_iter()
@@ -1869,7 +1874,7 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
 #[test]
 fn comedy_escalation_preempts_and_drops_on_departure() {
     use crate::components::planning::drama::events::{
-        RunningGag, RunningGagOrigin, RunningGagStatus, TurnToneCategory, TurnToneVerdict,
+        RunningGag, RunningGagOrigin, RunningGagStatus,
     };
 
     let (mut cfg, mut assessment, actors) = fixture();
@@ -1887,10 +1892,6 @@ fn comedy_escalation_preempts_and_drops_on_departure() {
             present: foreground.contains(actor),
         })
         .collect();
-    let gate_yes = TurnToneVerdict {
-        interaction_targets: vec![],
-        tone_category: TurnToneCategory::Riffable,
-    };
     // Isolate creative priority from ordinary direction installation.
     let mut esc_state = DramaState {
         cooldown_remaining: 1,
@@ -1910,7 +1911,7 @@ fn comedy_escalation_preempts_and_drops_on_departure() {
         source_turn: 1,
     });
     let dropped_state = esc_state.clone();
-    let (esc_state, esc_decision) = crate::planning_test_support::advance_with_turn_tone(
+    let (esc_state, esc_decision) = crate::planning_test_support::inspect_assessment(
         &esc_state,
         &assessment,
         crate::planning_test_support::Boundary {
@@ -1921,7 +1922,7 @@ fn comedy_escalation_preempts_and_drops_on_departure() {
             at: "2026-09-06T08:05:00+09:00",
             minutes: 1.0,
         },
-        Some(gate_yes),
+        None,
         |planner| planner.creative_decision().clone(),
     )
     .unwrap();
@@ -1943,22 +1944,21 @@ fn comedy_escalation_preempts_and_drops_on_departure() {
         eligibility.available = eligibility.actor == "b";
         eligibility.present = eligibility.actor == "b";
     }
-    let (dropped_state, dropped_decision) =
-        crate::planning_test_support::advance_with_turn_tone(
-            &dropped_state,
-            &assessment,
-            crate::planning_test_support::Boundary {
-                config: &checked,
-                player: "player",
-                seed_material: "drop-seed",
-                turn: 2,
-                at: "2026-09-06T08:05:00+09:00",
-                minutes: 1.0,
-            },
-            None,
-            |planner| planner.creative_decision().clone(),
-        )
-        .unwrap();
+    let (dropped_state, dropped_decision) = crate::planning_test_support::inspect_assessment(
+        &dropped_state,
+        &assessment,
+        crate::planning_test_support::Boundary {
+            config: &checked,
+            player: "player",
+            seed_material: "drop-seed",
+            turn: 2,
+            at: "2026-09-06T08:05:00+09:00",
+            minutes: 1.0,
+        },
+        None,
+        |planner| planner.creative_decision().clone(),
+    )
+    .unwrap();
     assert!(dropped_state.creative.running_gag.is_none());
     assert_eq!(dropped_state.creative.ended_running_gags.len(), 1);
     assert_eq!(

@@ -1,5 +1,5 @@
 # Independent planning scenario for offline tests. Keep role and policy choices explicit.
-version = 21
+version = 22
 
 [planner]
 enabled = true
@@ -21,9 +21,7 @@ interaction = ["prompts/planning/interaction.md"]
 events = ["prompts/planning/events.md"]
 characterizations = ["prompts/planning/characterizations.md"]
 relationships = ["prompts/planning/relationships.md"]
-turn_tone = ["prompts/planning/turn-tone.md"]
-environment_gate = ["prompts/planning/environment-gate.md"]
-wish_gate = ["prompts/planning/wish-gate.md"]
+turn_assessment = ["prompts/planning/turn-assessment.md"]
 
 [planner.foreground]
 history = { compaction_limit = 36000, retain_turns = 4 }
@@ -51,14 +49,8 @@ history = { compaction_limit = 55000, retain_turns = 4 }
 [planner.events]
 history = { compaction_limit = 70000, retain_turns = 4 }
 
-[planner.turn_tone]
-history = { compaction_limit = 40000, retain_turns = 4 }
-
-[planner.environment_gate]
+[planner.turn_assessment]
 history = { compaction_limit = 40000, retain_turns = 8 }
-
-[planner.wish_gate]
-history = { compaction_limit = 45000, retain_turns = 6 }
 
 [drama_designer]
 enabled = true

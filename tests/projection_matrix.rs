@@ -1181,9 +1181,7 @@ fn per_turn_history_entry_projection_matrix_invariants_across_planning_and_revie
     let mut planning_requests = vec![session.background_task().unwrap()];
     planning_requests.extend(session.recognition_tasks().unwrap());
     planning_requests.push(session.coupling_task().unwrap().unwrap());
-    planning_requests.push(session.turn_tone_task().unwrap().unwrap());
-    planning_requests.push(session.environment_gate_task().unwrap().unwrap());
-    planning_requests.push(session.wish_gate_task().unwrap().unwrap());
+    planning_requests.push(session.turn_assessment_task().unwrap().unwrap());
     planning_requests.extend(session.foreground_task().unwrap());
     planning_requests.push(session.wish_generation_plan().unwrap().unwrap().request);
     planning_requests.push(session.characterization_task().unwrap().unwrap());
@@ -1530,7 +1528,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
 }
 
 #[tokio::test]
-async fn component_request_projections_guard_recognizers_turn_tone_options_expression_and_repetition()
+async fn component_request_projections_guard_recognizers_turn_assessment_options_expression_and_repetition()
  {
     use nekos::components::{
         expression_tasks::{
@@ -1604,6 +1602,7 @@ async fn component_request_projections_guard_recognizers_turn_tone_options_expre
     let mut recognition_state = state.clone();
     let drama = recognition_state.drama.as_mut().unwrap();
     drama.creative.running_gag = None;
+    drama.creative.wish_cooldown_remaining = 0;
     let hooks = &mut drama.creative.hooks;
     let mut established = hooks
         .iter()
@@ -1677,16 +1676,30 @@ async fn component_request_projections_guard_recognizers_turn_tone_options_expre
     let bg_req = session.background_task().unwrap();
     assert!(bg_req.request.input.text().contains(UNCOMMITTED_SENTINEL));
 
-    // The tone gate identifies current interaction targets without a hook inventory.
-    let tone = session.turn_tone_task().unwrap().unwrap();
-    let text = tone.request.input.text();
-    assert!(text.contains(UNCOMMITTED_SENTINEL));
+    // The joint assessment sees the current input and only the offered dormant wishes.
+    let assessment = session.turn_assessment_task().unwrap().unwrap();
+    assert_eq!(assessment.task, PlanningTask::TurnAssessment);
+    let text = assessment.request.input.text();
+    let input: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(input["current_input"], UNCOMMITTED_SENTINEL);
+    assert_eq!(input["foreground"], serde_json::json!(["红豆", "椰子"]));
+    assert_eq!(
+        input["dormant_wishes"],
+        serde_json::json!([
+            {"id":"wish-1", "owner":"椰子", "preferred_partner":"红豆", "wish":"WISH_PROPOSAL_TEXT"},
+            {"id":"wish-dormant-unselected", "owner":"红豆", "preferred_partner":"椰子", "wish":"UNSELECTED_DORMANT_WISH_TEXT"}
+        ])
+    );
     assert!(
-        tone.request
+        assessment
+            .request
             .instructions
             .contains("固定 NPC 名单（characters）")
     );
     for marker in [
+        "EXPIRED_WISH_TEXT",
+        "SECRET_WISH_CLOSED_REASON",
+        "wish_pressure",
         "UNRESOLVED_MOTIVE",
         "OPEN_HOOK_DETAIL",
         "SELECTED_PAYOFF_DETAIL",

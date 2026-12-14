@@ -79,7 +79,7 @@ pub trait PlanningFixture: Sized {
                         | Events
                         | Characterizations
                         | Relationships
-                        | TurnTone
+                        | TurnAssessment
                 )
             }),
             client,

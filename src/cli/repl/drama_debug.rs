@@ -981,6 +981,24 @@ fn detail(s: &DramaState, id: &str) -> Result<String> {
 #[path = "drama_debug_tests.rs"]
 mod tests;
 
+pub(super) fn turn_assessment_summary(raw: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(raw).ok()?;
+    let mut out = String::new();
+    let keys = [
+        "tone_category",
+        "interaction_targets",
+        "trigger_kind",
+        "evaluations",
+    ];
+    if value.as_object()?.len() != keys.len() {
+        return None;
+    }
+    for key in keys {
+        tree(&mut out, key, value.get(key)?, 0);
+    }
+    Some(out)
+}
+
 /// High-signal Chinese summary for `:debug attempt` `drama_draw` local diagnostics.
 /// Supports both `Option<DramaState>` snapshots emitted by the planner and direct trace objects.
 /// Returns `None` if the JSON does not match a recognized shape so callers can fall back to JSON.

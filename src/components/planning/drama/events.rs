@@ -302,6 +302,13 @@ pub struct CreativePlanningConfig {
     pub wish: WishConfig,
 }
 impl CreativePlanningConfig {
+    pub(in crate::components::planning) fn turn_assessment_enabled(&self) -> bool {
+        self.facet_comedy.enabled
+            || self.reactive_comedy.enabled
+            || self.environment.enabled
+            || self.wish.enabled
+    }
+
     pub(crate) fn validate_static(&self) -> Result<()> {
         self.facet_comedy.validate()?;
         self.setups.validate_static()?;
@@ -826,10 +833,10 @@ impl WishGateVerdict {
         let mut seen_ids = BTreeSet::new();
         for item in &evaluations {
             if item.id.trim().is_empty() {
-                return Err(invalid("wish_gate evaluations entries require non-empty id"));
+                return Err(invalid("wish evaluations entries require non-empty id"));
             }
             if !seen_ids.insert(item.id.as_str()) {
-                return Err(invalid("wish_gate evaluations must have unique ids"));
+                return Err(invalid("wish evaluations must have unique ids"));
             }
         }
         Ok(Self { evaluations })
@@ -891,6 +898,59 @@ impl Serialize for WishGateVerdict {
             evaluations: self.evaluations.clone(),
         }
         .serialize(serializer)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(try_from = "TurnAssessmentWire")]
+#[schemars(with = "TurnAssessmentWire")]
+pub struct TurnAssessmentVerdict {
+    #[serde(flatten)]
+    pub(in crate::components::planning) tone: TurnToneVerdict,
+    #[serde(flatten)]
+    pub(in crate::components::planning) environment: EnvironmentGateVerdict,
+    #[serde(flatten)]
+    pub(in crate::components::planning) wish: WishGateVerdict,
+}
+
+impl TurnAssessmentVerdict {
+    pub fn new(
+        tone: TurnToneVerdict,
+        environment: EnvironmentGateVerdict,
+        wish: WishGateVerdict,
+    ) -> Self {
+        Self {
+            tone,
+            environment,
+            wish,
+        }
+    }
+}
+
+// A flat, closed schema. Flattening on decode would not reliably reject extra fields.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "TurnAssessmentVerdict")]
+struct TurnAssessmentWire {
+    tone_category: TurnToneCategory,
+    interaction_targets: Vec<String>,
+    trigger_kind: EnvironmentTriggerKind,
+    evaluations: Vec<WishEvaluation>,
+}
+
+impl TryFrom<TurnAssessmentWire> for TurnAssessmentVerdict {
+    type Error = String;
+    fn try_from(w: TurnAssessmentWire) -> std::result::Result<Self, String> {
+        Ok(Self::new(
+            TurnToneVerdict {
+                tone_category: w.tone_category,
+                interaction_targets: w.interaction_targets,
+            },
+            EnvironmentGateVerdict {
+                trigger_kind: w.trigger_kind,
+            },
+            WishGateVerdict::new(w.evaluations).map_err(|e| e.to_string())?,
+        ))
     }
 }
 

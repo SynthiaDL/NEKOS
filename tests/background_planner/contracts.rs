@@ -508,9 +508,7 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
 
     let mut requests = session.recognition_tasks().unwrap();
     requests.push(session.coupling_task().unwrap().unwrap());
-    requests.push(session.turn_tone_task().unwrap().unwrap());
-    requests.push(session.environment_gate_task().unwrap().unwrap());
-    requests.push(session.wish_gate_task().unwrap().unwrap());
+    requests.push(session.turn_assessment_task().unwrap().unwrap());
     requests.push(session.wish_generation_plan().unwrap().unwrap().request);
     let task = requests
         .iter()
@@ -561,7 +559,7 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
             assert!(drama.get("relationship_groups").is_none(), "{label}");
         }
         if task.task == nekos::components::planning::PlanningTask::Coupling
-            || task.task == nekos::components::planning::PlanningTask::TurnTone
+            || task.task == nekos::components::planning::PlanningTask::TurnAssessment
         {
             assert!(
                 task.request

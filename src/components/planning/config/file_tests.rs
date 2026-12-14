@@ -19,8 +19,8 @@ fn planning_file_loads_explicit_policies_and_contracts() {
         Some("background_full")
     );
     assert_eq!(
-        checked.task_history(PlanningTask::WishGate),
-        Some(HistoryPolicy::compact(45000, 6).unwrap())
+        checked.task_history(PlanningTask::TurnAssessment),
+        Some(HistoryPolicy::compact(40000, 8).unwrap())
     );
     assert_eq!(checked.persona_metric_window(), 8);
     assert_eq!(checked.relationships_opportunity_window(), 8);
@@ -40,6 +40,45 @@ fn planning_file_loads_explicit_policies_and_contracts() {
     assert!(contracts.environment.is_some());
     assert!(contracts.wish.is_some());
     assert!(contracts.relationship.is_some());
+}
+
+#[test]
+fn turn_assessment_is_loaded_for_each_consumer_and_skipped_without_one() {
+    let consumers = ["facet_comedy", "reactive_comedy", "environment", "wish"];
+    let mut disabled = sample();
+    for name in consumers {
+        disabled["drama_designer"]["event_designer"][name]["enabled"] = false.into();
+    }
+    let task = PlanningTask::TurnAssessment;
+    for name in consumers {
+        let mut one = disabled.clone();
+        one["drama_designer"]["event_designer"][name]["enabled"] = true.into();
+        let checked = parse(&one)
+            .unwrap()
+            .resolve_checked(fixture::base())
+            .unwrap()
+            .unwrap();
+        assert!(checked.enabled(task), "sole consumer {name}");
+        assert!(checked.planner().instructions.contains_key(&task));
+        assert_eq!(
+            checked.enabled(PlanningTask::EnvironmentDesign),
+            name == "environment"
+        );
+        assert_eq!(
+            checked.enabled(PlanningTask::WishGeneration),
+            name == "wish"
+        );
+    }
+    disabled["planner"]["instructions_files"]["turn_assessment"] =
+        toml::Value::Array(vec!["missing-assessment.md".into()]);
+    let checked = parse(&disabled)
+        .unwrap()
+        .resolve_checked(fixture::base())
+        .unwrap()
+        .unwrap();
+    assert!(!checked.enabled(task));
+    assert!(!checked.planner().instructions.contains_key(&task));
+    assert!(!checked.all_task_histories().iter().any(|(t, _)| *t == task));
 }
 
 #[test]

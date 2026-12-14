@@ -863,8 +863,17 @@ fn print_stage_detail(
                 }
             }
         }
-    } else if let Some(label) = drama_model_stage_label(&stage.stage) {
-        writeln!(out, "{label}")?;
+    } else {
+        let base = drama_model_stage_base(&stage.stage);
+        if base == nekos::components::planning::PlanningTask::TurnAssessment.label() {
+            writeln!(out, "[本轮现场判断]")?;
+            if let Some(summary) = super::drama_debug::turn_assessment_summary(&stage.output) {
+                write!(out, "{summary}")?;
+                return Ok(());
+            }
+        } else if let Some(label) = drama_model_stage_label(base) {
+            writeln!(out, "{label}")?;
+        }
     }
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stage.output) {
         writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
@@ -874,8 +883,8 @@ fn print_stage_detail(
     Ok(())
 }
 
-fn drama_model_stage_label(stage: &str) -> Option<&'static str> {
-    let base = stage
+fn drama_model_stage_base(stage: &str) -> &str {
+    stage
         .strip_suffix("_prewarm_replay")
         .or_else(|| stage.strip_suffix("_replay"))
         .or_else(|| {
@@ -886,18 +895,21 @@ fn drama_model_stage_label(stage: &str) -> Option<&'static str> {
                 })
                 .map(|(prefix, _)| prefix)
         })
-        .unwrap_or(stage);
+        .unwrap_or(stage)
+}
+
+fn drama_model_stage_label(base: &str) -> Option<&'static str> {
     match base {
-        "drama_turn_tone" => Some("[回合基调与互动对象]"),
-        // Historical attempt records keep the original first-beat and review stage names.
+        // Historical attempts retain the original gate, first-beat and review stages.
+        "drama_turn_tone" => Some("[旧版回合基调与互动对象]"),
+        "drama_environment_gate" => Some("[旧版外生环境门控]"),
+        "drama_wish_gate" => Some("[旧版人物愿望门控]"),
         "drama_reactive_comedy" => Some("[旧版反应式吐槽生成]"),
         "drama_comedy" => Some("[旧版侧面喜剧生成]"),
         "drama_comedy_review" => Some("[旧版喜剧前审]"),
         "drama_comedy_revision" => Some("[旧版喜剧返修]"),
         "drama_comedy_escalation" => Some("[连续回加码规划]"),
-        "drama_environment_gate" => Some("[外生环境门控]"),
         "drama_environment_design" => Some("[外生环境候选构思]"),
-        "drama_wish_gate" => Some("[人物愿望门控]"),
         "drama_wish_generation" => Some("[人物愿望构思]"),
         _ => None,
     }
@@ -1468,8 +1480,12 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             fc.enabled, fc.probability, fc.eligible_facets, fc.total_facets
         )?;
     }
-    if let Some(history) = config.turn_tone_history {
-        writeln!(out, "回合基调与互动对象: 历史={}", history.summary())?;
+    if let Some(history) = config.turn_assessment_history {
+        writeln!(
+            out,
+            "本轮现场判断（基调、互动对象、环境与愿望）: 历史={}",
+            history.summary()
+        )?;
     }
     if let Some(rc) = &config.reactive_comedy {
         writeln!(
@@ -1515,7 +1531,7 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(env) = &config.environment {
         writeln!(
             out,
-            "环境多样性: 启用={}, 入场概率={}, 罕见概率={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 冷却轮数={}, 去重窗口={}, 候选数={}, 门控历史={}",
+            "环境多样性: 启用={}, 入场概率={}, 罕见概率={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 冷却轮数={}, 去重窗口={}, 候选数={}",
             env.enabled,
             env.entry_probability,
             env.offbeat_probability,
@@ -1526,16 +1542,12 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             env.cooldown_turns,
             env.dedup_window,
             env.candidate_count,
-            config.environment_gate_history.map_or_else(
-                || "-".into(),
-                nekos::components::context::HistoryPolicy::summary
-            )
         )?;
     }
     if let Some(wish) = &config.wish {
         writeln!(
             out,
-            "人物愿望: 启用={}, 目标池={}, 休眠上限={}, 最大留存={}, 未采纳上限={}, 生成冷却={}, 浮现冷却={}, 去重窗口={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 具备愿望资格侧面={}/{}, 门控历史={}",
+            "人物愿望: 启用={}, 目标池={}, 休眠上限={}, 最大留存={}, 未采纳上限={}, 生成冷却={}, 浮现冷却={}, 去重窗口={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 具备愿望资格侧面={}/{}",
             wish.enabled,
             wish.target_pool_size,
             wish.max_dormant_wishes,
@@ -1550,10 +1562,6 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             wish.probability_divisor,
             wish.eligible_facets,
             wish.total_facets,
-            config.wish_gate_history.map_or_else(
-                || "-".into(),
-                nekos::components::context::HistoryPolicy::summary
-            )
         )?;
         match &wish.partner_selection {
             nekos::components::planning::drama::WishPartnerSelectionConfig::Uniform {

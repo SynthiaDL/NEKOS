@@ -96,9 +96,7 @@ fn config() -> CheckedPlanningConfig {
                 characterizations: compact,
                 interaction: compact,
                 events: compact,
-                turn_tone: compact,
-                environment_gate: compact,
-                wish_gate: compact,
+                turn_assessment: compact,
             },
             persona_metric_window: 1,
             relationships_opportunity_window: 1,
@@ -990,11 +988,20 @@ fn resolving_characterization_keeps_the_already_selected_plot() {
     assert!(!planner.drawn_characterization_selections().is_empty());
 }
 
+fn comedy_config() -> CheckedPlanningConfig {
+    let (planning, drama) = ordinary_config().into_unchecked();
+    let mut drama = drama.unwrap().into_unchecked();
+    drama.event_designer_mut().comedy_escalation.enabled = true;
+    drama.event_designer_mut().facet_comedy.enabled = true;
+    let drama = drama.check(&planning.characters).unwrap();
+    CheckedPlanningConfig::new(planning, Some(drama)).unwrap()
+}
+
 #[test]
 fn foreground_settlement_checks_deltas_before_the_online_gates_and_does_not_repeat_them() {
     use crate::components::planning::{Settlement, background::OffscreenActorState};
     use serde_json::json;
-    let cfg = ordinary_config();
+    let cfg = comedy_config();
     let mut session = planner(&cfg, "foreground");
     session.state.through_time = Some(session.context.current_time.clone());
     session.state.observed_through_turn_id = Some("turn-2".into());
@@ -1034,17 +1041,11 @@ fn foreground_settlement_checks_deltas_before_the_online_gates_and_does_not_repe
     let value: serde_json::Value = serde_json::from_str(&bg.request.input.text()).unwrap();
     assert_eq!(value["background"]["actors"]["红豆"]["location"], "走廊");
     assert!(value["background"]["actors"].get("香草").is_none());
-    for task in [
-        session.turn_tone_task().unwrap(),
-        session.environment_gate_task().unwrap(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let v: serde_json::Value = serde_json::from_str(&task.request.input.text()).unwrap();
-        assert_eq!(v["foreground"], json!(session.state.background.foreground));
-        assert!(!v.to_string().contains("走出房门"));
-    }
+    let task = session.turn_assessment_task().unwrap().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&task.request.input.text()).unwrap();
+    assert_eq!(v["foreground"], json!(session.state.background.foreground));
+    assert!(v["dormant_wishes"].as_array().unwrap().is_empty());
+    assert!(!v.to_string().contains("走出房门"));
 }
 
 #[test]
@@ -1142,12 +1143,7 @@ fn gag_discovery_uses_latest_prose_and_the_corrected_scene_before_gates() {
         drama::events::{RunningGagOrigin, RunningGagStatus},
     };
     use serde_json::json;
-    let (planning, drama) = ordinary_config().into_unchecked();
-    let mut drama = drama.unwrap().into_unchecked();
-    drama.event_designer_mut().comedy_escalation.enabled = true;
-    drama.event_designer_mut().facet_comedy.enabled = true;
-    let drama = drama.check(&planning.characters).unwrap();
-    let cfg = CheckedPlanningConfig::new(planning, Some(drama)).unwrap();
+    let cfg = comedy_config();
     let mut session = planner(&cfg, "new-comedy");
     session.state.through_time = Some(session.context.current_time.clone());
     session.state.observed_through_turn_id = Some("turn-2".into());
@@ -1199,9 +1195,9 @@ fn gag_discovery_uses_latest_prose_and_the_corrected_scene_before_gates() {
         assert!(check(invalid).is_err(), "{key}");
     }
     let ok = check(raw).unwrap();
-    assert!(session.turn_tone_task().unwrap().is_some());
+    assert!(session.turn_assessment_task().unwrap().is_some());
     ok.apply(&mut session).unwrap();
-    assert!(session.turn_tone_task().unwrap().is_none());
+    assert!(session.turn_assessment_task().unwrap().is_none());
     let gag = session
         .state
         .drama

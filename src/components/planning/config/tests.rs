@@ -82,7 +82,7 @@ fn checked_settings_validate_logical_windows_and_expose_task_histories() {
     assert_eq!(checked.characterizations_metric_window(), 8);
     let all = checked.all_task_histories();
     assert!(all.iter().any(|(t, _)| *t == PlanningTask::Background));
-    assert!(all.iter().any(|(t, _)| *t == PlanningTask::TurnTone));
+    assert!(all.iter().any(|(t, _)| *t == PlanningTask::TurnAssessment));
     assert!(!all.iter().any(|(t, _)| *t == PlanningTask::Coupling));
     assert!(all.iter().any(|(t, _)| *t == PlanningTask::WishGeneration));
     assert!(
@@ -94,8 +94,8 @@ fn checked_settings_validate_logical_windows_and_expose_task_histories() {
         Some(HistoryPolicy::compact(12000, 8).unwrap())
     );
     assert_eq!(
-        checked.task_history(PlanningTask::TurnTone),
-        Some(HistoryPolicy::compact(40000, 4).unwrap())
+        checked.task_history(PlanningTask::TurnAssessment),
+        Some(HistoryPolicy::compact(40000, 8).unwrap())
     );
 
     let (planning, drama) = checked.into_unchecked();

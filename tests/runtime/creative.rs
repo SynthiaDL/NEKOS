@@ -57,7 +57,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     let first = runtime.run_turn(&session.id, "", "retry").await.unwrap();
     let second = runtime.run_turn(&session.id, "继续", "next").await.unwrap();
     assert!(creator.calls.lock().unwrap().is_empty());
-    // Two committed turns × 5 Batch-1 tasks (4 recognition + TurnTone for facet_comedy); retry replays turn 1 from cache.
+    // Two committed turns × 5 Batch-1 tasks (4 recognition + TurnAssessment for facet_comedy); retry replays turn 1 from cache.
     assert_eq!(planner.calls.lock().unwrap().len(), 10);
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
@@ -437,7 +437,7 @@ async fn merged_events_amends_sleeping_hook_and_checks_it_even_at_capacity() {
 }
 
 #[tokio::test]
-async fn sampled_motive_and_turn_tone_start_together() {
+async fn sampled_motive_and_turn_assessment_start_together() {
     use nekos::components::planning::{PlanningTask, drama::events::HookCandidate};
     use nekos_inference::types::{CacheFuture, ModelOutput, StructuredClient, StructuredRequest};
     use serde_json::{Value, json};
@@ -460,13 +460,15 @@ async fn sampled_motive_and_turn_tone_start_together() {
             Box::pin(async move {
                 let input: Value = serde_json::from_str(&r.input.text())?;
                 let focused = input["current_input"] == INPUT;
-                if r.name == PlanningTask::TurnTone.label() {
+                if r.name == PlanningTask::TurnAssessment.label() {
                     assert!(input.get("motive").is_none());
+                    assert_eq!(input["dormant_wishes"], json!([]));
                     if focused {
                         self.started.wait().await;
                     }
                     return Ok(super::support::output(json!({
-                        "tone_category": "routine_neutral", "interaction_targets": []
+                        "tone_category": "routine_neutral", "interaction_targets": [],
+                        "trigger_kind": "none", "evaluations": []
                     })));
                 }
                 assert_eq!(r.name, PlanningTask::Background.label());
@@ -504,7 +506,7 @@ async fn sampled_motive_and_turn_tone_start_together() {
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()))
     .fixture_client(
-        [PlanningTask::Background, PlanningTask::TurnTone],
+        [PlanningTask::Background, PlanningTask::TurnAssessment],
         Arc::new(Parallel {
             started: Barrier::new(2),
             background: planner.clone(),
@@ -526,7 +528,7 @@ async fn sampled_motive_and_turn_tone_start_together() {
         runtime.run_turn(&session.id, INPUT, "private"),
     )
     .await
-    .expect("background and turn tone must not wait for one another")
+    .expect("background and turn assessment must not wait for one another")
     .unwrap();
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
@@ -536,6 +538,77 @@ async fn sampled_motive_and_turn_tone_start_together() {
     assert_eq!(drama.creative.hooks.len(), 1);
     assert_eq!(drama.creative.hooks[0].payoff_miss_count, 0);
     assert_eq!(drama.creative.hooks[0].payoff_backoff_until_turn, None);
+}
+
+#[tokio::test]
+async fn joint_assessment_repairs_once_without_replaying_the_background() {
+    use nekos::components::planning::PlanningTask;
+    use serde_json::{Value, json};
+
+    let (_dir, storage) = database().await;
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let mut config = event_prompts();
+    config.edit_drama(|drama| {
+        let designer = drama.event_designer_mut();
+        designer.environment.enabled = true;
+        designer.reactive_comedy.enabled = true;
+        designer.wish.enabled = true;
+        *drama.turn_pressure_mut() = 0.0;
+        *drama.minute_cap_mut() = 0.0;
+    });
+    let planner = Arc::new(EndpointClient {
+        invalid_component: Some(PlanningTask::TurnAssessment.label()),
+        ..Default::default()
+    });
+    let runtime = fixture_runtime(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeReviewClient::passing(1),
+        config,
+    )
+    .unwrap()
+    .with_fixture_recognition(planner.clone());
+    runtime
+        .run_turn(&session.id, "一起吃早餐吧", "assessment-repair")
+        .await
+        .unwrap();
+    let attempts = storage.attempts(&session.id).await.unwrap();
+    assert_eq!(attempts.len(), 1);
+    let stages = storage.stages(&attempts[0].id).await.unwrap();
+    let count = |label: &str| stages.iter().filter(|s| s.stage == label).count();
+    assert_eq!(count("background_update"), 1);
+    assert_eq!(count("drama_turn_assessment_invalid"), 1);
+    assert_eq!(count("drama_turn_assessment_validation_error"), 1);
+    assert_eq!(count("drama_turn_assessment"), 1);
+    let calls = planner.calls.lock().unwrap();
+    let names = planner.call_names.lock().unwrap();
+    let mut inputs: Vec<Value> = names
+        .iter()
+        .zip(calls.iter())
+        .filter(|(name, _)| name.as_str() == PlanningTask::TurnAssessment.label())
+        .map(|(_, raw)| serde_json::from_str(raw).unwrap())
+        .collect();
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[0]["dormant_wishes"], json!([]));
+    assert_eq!(inputs[0]["current_input"], "一起吃早餐吧");
+    let correction = inputs[1]
+        .as_object_mut()
+        .unwrap()
+        .remove("protocol_correction")
+        .unwrap();
+    assert_eq!(
+        correction["rejected_output"]["evaluations"][0]["id"],
+        "not-offered"
+    );
+    assert!(
+        correction["error"]
+            .as_str()
+            .unwrap()
+            .contains("evaluations")
+    );
+    assert_eq!(inputs[0], inputs[1]);
 }
 
 #[tokio::test]
@@ -710,7 +783,6 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
 
 #[tokio::test]
 async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
-    use nekos::components::planning::PlanningTask;
     use nekos::components::planning::drama::events::ComedyPermission;
 
     let (_dir, storage) = database().await;
@@ -739,8 +811,7 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         config.clone(),
     )
     .unwrap()
-    .with_fixture_recognition(planner.clone())
-    .fixture_client([PlanningTask::TurnTone], planner)
+    .with_fixture_recognition(planner)
     .with_fixture_creative(creator.clone());
     runtime
         .run_turn(&session.id, "点一份热冰沙", "reactive-t0")
@@ -780,8 +851,7 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         config_t1,
     )
     .unwrap()
-    .with_fixture_recognition(planner_t1.clone())
-    .fixture_client([PlanningTask::TurnTone], planner_t1)
+    .with_fixture_recognition(planner_t1)
     .with_fixture_creative(creator);
     runtime_t1
         .run_turn(&session.id, "", "reactive-t1")
@@ -998,7 +1068,7 @@ async fn natural_first_beat_prewarm_then_escalation_and_disable_release_the_slot
             .lock()
             .unwrap()
             .iter()
-            .filter(|n| n.as_str() == "drama_turn_tone")
+            .filter(|n| n.as_str() == "drama_turn_assessment")
             .count(),
         1
     );
@@ -1033,7 +1103,7 @@ async fn natural_first_beat_prewarm_then_escalation_and_disable_release_the_slot
             .lock()
             .unwrap()
             .iter()
-            .any(|n| n == "drama_turn_tone")
+            .any(|n| n == "drama_turn_assessment")
     );
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
 }

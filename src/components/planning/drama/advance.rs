@@ -61,9 +61,7 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
             ctx,
             mut snapshot,
             reviews,
-            turn_tone,
-            environment_gate,
-            wish_gate,
+            turn_assessment,
             wish_seed_trace,
             scene_transition,
         ) = self.into_advance_parts();
@@ -77,6 +75,7 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
             .iter()
             .map(|e| super::Candidate::at_boundary(e, foreground.contains(&e.actor)))
             .collect();
+        let turn = turn_assessment.as_ref();
         let decision = snapshot.advance_round_state(
             &ctx,
             assessment,
@@ -84,9 +83,13 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
             &candidates,
             reviews,
             AdvanceGates {
-                turn_tone: turn_tone.as_ref(),
-                environment: environment_gate.as_ref(),
-                wish: wish_gate.as_ref(),
+                turn_tone: turn.map(|t| &t.tone),
+                environment: turn
+                    .filter(|_| ctx.config.event_designer().environment.enabled)
+                    .map(|t| &t.environment),
+                wish: turn
+                    .map(|t| &t.wish)
+                    .filter(|w| !w.evaluations().is_empty()),
                 wish_seed_trace,
                 scene_transition,
             },

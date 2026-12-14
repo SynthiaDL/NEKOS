@@ -364,6 +364,6 @@ async fn relationship_only_scheduling_is_driven_by_committed_opportunities() {
     assert!(
         stages
             .iter()
-            .all(|s| s.stage != PlanningTask::TurnTone.label())
+            .all(|s| s.stage != PlanningTask::TurnAssessment.label())
     );
 }

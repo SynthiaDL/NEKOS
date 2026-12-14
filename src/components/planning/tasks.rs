@@ -177,9 +177,7 @@ pub enum RecognitionResult {
     Events(EventsResult),
     Relationships(RelationshipsResult),
     Coupling(crate::components::planning::drama::ActivityCoupling),
-    TurnTone(crate::components::planning::drama::events::TurnToneVerdict),
-    EnvironmentGate(crate::components::planning::drama::events::EnvironmentGateVerdict),
-    WishGate(crate::components::planning::drama::events::WishGateVerdict),
+    TurnAssessment(crate::components::planning::drama::events::TurnAssessmentVerdict),
 }
 impl RecognitionResult {
     pub fn decode(task: PlanningTask, value: serde_json::Value) -> Result<Self> {
@@ -189,9 +187,7 @@ impl RecognitionResult {
             PlanningTask::Events => Self::Events(serde_json::from_value(value)?),
             PlanningTask::Relationships => Self::Relationships(serde_json::from_value(value)?),
             PlanningTask::Coupling => Self::Coupling(serde_json::from_value(value)?),
-            PlanningTask::TurnTone => Self::TurnTone(serde_json::from_value(value)?),
-            PlanningTask::EnvironmentGate => Self::EnvironmentGate(serde_json::from_value(value)?),
-            PlanningTask::WishGate => Self::WishGate(serde_json::from_value(value)?),
+            PlanningTask::TurnAssessment => Self::TurnAssessment(serde_json::from_value(value)?),
             _ => {
                 return Err(ComponentError::InvalidModelOutput(
                     "task is not a recognition component".into(),

@@ -22,13 +22,13 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Barrier;
 
 #[derive(Clone)]
-struct EnvGateClient {
+struct EnvironmentAssessmentClient {
     trigger_kind: &'static str,
     first_only: bool,
     calls: Arc<Mutex<usize>>,
 }
 
-impl EnvGateClient {
+impl EnvironmentAssessmentClient {
     fn new(trigger_kind: &'static str) -> Self {
         Self {
             trigger_kind,
@@ -45,22 +45,25 @@ impl EnvGateClient {
     }
 }
 
-impl StructuredClient for EnvGateClient {
+impl StructuredClient for EnvironmentAssessmentClient {
     fn cache_identity(&self) -> Option<String> {
-        Some("env-gate-fixture".into())
+        Some("environment-assessment-fixture".into())
     }
     fn model_name(&self) -> &'static str {
-        "env-gate-fixture"
+        "environment-assessment-fixture"
     }
     fn backend_name(&self) -> &'static str {
         "fixture"
     }
     fn complete(
         &self,
-        _request: StructuredRequest,
+        request: StructuredRequest,
     ) -> Pin<Box<dyn Future<Output = nekos_inference::Result<ModelOutput<Value>>> + Send + '_>>
     {
         Box::pin(async move {
+            assert_eq!(request.name, PlanningTask::TurnAssessment.label());
+            let input: Value = serde_json::from_str(&request.input.text())?;
+            assert_eq!(input["dormant_wishes"], json!([]));
             let mut count = self.calls.lock().unwrap();
             *count += 1;
             let kind = if self.first_only && *count > 1 {
@@ -69,7 +72,8 @@ impl StructuredClient for EnvGateClient {
                 self.trigger_kind
             };
             let verdict = json!({
-                "trigger_kind": kind
+                "tone_category": "routine_neutral", "interaction_targets": [],
+                "trigger_kind": kind, "evaluations": []
             });
             Ok(output(verdict))
         })
@@ -204,7 +208,7 @@ async fn environment_entry_triggers_reconciles_and_projects_views_across_sqlite_
         drama.event_designer_mut().environment.dedup_window = 2;
     });
 
-    let gate = Arc::new(EnvGateClient::first_only("entry"));
+    let gate = Arc::new(EnvironmentAssessmentClient::first_only("entry"));
     let designer = Arc::new(EnvDesignClient::new(json!([
         {
             "condition": "街口老牌面包车停在门口卸货，喇叭短促响了两声。",
@@ -222,7 +226,7 @@ async fn environment_entry_triggers_reconciles_and_projects_views_across_sqlite_
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
-    .fixture_client([PlanningTask::EnvironmentGate], gate)
+    .fixture_client([PlanningTask::TurnAssessment], gate)
     .fixture_client([PlanningTask::EnvironmentDesign], designer);
 
     // Turn T: Entry triggers Offbeat environment proposal.
@@ -322,7 +326,7 @@ async fn environment_empty_candidates_and_cache_replay_idempotency() {
     });
 
     // 1. MidScene triggers, Design returns [] -> silent fallback does not reset environment_pressure.
-    let gate = Arc::new(EnvGateClient::new("mid_scene"));
+    let gate = Arc::new(EnvironmentAssessmentClient::new("mid_scene"));
     let empty_designer = Arc::new(EnvDesignClient::new(json!([])));
     let runtime = fixture_runtime(
         storage.clone(),
@@ -332,7 +336,7 @@ async fn environment_empty_candidates_and_cache_replay_idempotency() {
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
-    .fixture_client([PlanningTask::EnvironmentGate], gate.clone())
+    .fixture_client([PlanningTask::TurnAssessment], gate.clone())
     .fixture_client([PlanningTask::EnvironmentDesign], empty_designer.clone());
     runtime
         .run_turn(&session.id, "继续往前走", "env-empty-mid")
@@ -365,7 +369,7 @@ async fn environment_empty_candidates_and_cache_replay_idempotency() {
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
-    .fixture_client([PlanningTask::EnvironmentGate], gate.clone())
+    .fixture_client([PlanningTask::TurnAssessment], gate.clone())
     .fixture_client(
         [PlanningTask::EnvironmentDesign],
         populated_designer.clone(),
@@ -388,7 +392,7 @@ async fn environment_empty_candidates_and_cache_replay_idempotency() {
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
-    .fixture_client([PlanningTask::EnvironmentGate], gate.clone())
+    .fixture_client([PlanningTask::TurnAssessment], gate.clone())
     .fixture_client(
         [PlanningTask::EnvironmentDesign],
         populated_designer.clone(),
@@ -397,7 +401,7 @@ async fn environment_empty_candidates_and_cache_replay_idempotency() {
         .run_turn(&session.id, "在广场边停下", "env-replay-req")
         .await
         .unwrap();
-    // Prepared cache replay skips re-invoking EnvironmentGate and EnvironmentDesign.
+    // Prepared cache replay skips re-invoking TurnAssessment and EnvironmentDesign.
     assert_eq!(*gate.calls.lock().unwrap(), gate_before + 1);
     assert_eq!(*populated_designer.calls.lock().unwrap(), 1);
 }
@@ -418,7 +422,7 @@ async fn environment_proposal_rejection_clears_selected_and_pending_review() {
         drama.event_designer_mut().environment.entry_probability = 1.0;
     });
 
-    let gate = Arc::new(EnvGateClient::first_only("entry"));
+    let gate = Arc::new(EnvironmentAssessmentClient::first_only("entry"));
     let designer = Arc::new(EnvDesignClient::new(json!([
         {
             "condition": "窗外突然落下急雨。",
@@ -436,7 +440,7 @@ async fn environment_proposal_rejection_clears_selected_and_pending_review() {
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
-    .fixture_client([PlanningTask::EnvironmentGate], gate)
+    .fixture_client([PlanningTask::TurnAssessment], gate)
     .fixture_client([PlanningTask::EnvironmentDesign], designer);
 
     runtime
@@ -479,7 +483,7 @@ async fn environment_turn_cancellation_persists_cancelled_attempt_without_commit
         drama.event_designer_mut().environment.entry_probability = 1.0;
     });
 
-    let gate = Arc::new(EnvGateClient::first_only("entry"));
+    let gate = Arc::new(EnvironmentAssessmentClient::first_only("entry"));
     let barrier = Arc::new(Barrier::new(2));
     let mut designer = EnvDesignClient::new(json!([
         {
@@ -497,7 +501,7 @@ async fn environment_turn_cancellation_persists_cancelled_attempt_without_commit
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
-    .fixture_client([PlanningTask::EnvironmentGate], gate)
+    .fixture_client([PlanningTask::TurnAssessment], gate)
     .fixture_client([PlanningTask::EnvironmentDesign], Arc::new(designer));
 
     let (tx, rx) = tokio::sync::oneshot::channel();

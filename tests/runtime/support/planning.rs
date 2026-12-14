@@ -119,14 +119,23 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             if (self.malformed || self.invalid_component == Some(r.name.as_str()))
                 && (self.persistent_invalid || input.get("protocol_correction").is_none())
             {
+                if r.name == "drama_turn_assessment" {
+                    return Ok(output(serde_json::json!({
+                        "tone_category": "routine_neutral",
+                        "interaction_targets": [],
+                        "trigger_kind": "none",
+                        "evaluations": [{"id": "not-offered", "verdict": "expired"}],
+                    })));
+                }
                 return Ok(output(serde_json::json!({"background_pipeline":{}})));
             }
             if r.name == "foreground_recognition" {
                 return Ok(output(serde_json::json!({"entered":[],"exited":[]})));
             }
-            if r.name == "drama_turn_tone" {
+            if r.name == "drama_turn_assessment" {
                 return Ok(output(serde_json::json!({
-                    "tone_category": self.turn_tone.unwrap_or("routine_neutral"), "interaction_targets": self.interaction_targets
+                    "tone_category": self.turn_tone.unwrap_or("routine_neutral"), "interaction_targets": self.interaction_targets,
+                    "trigger_kind": "none", "evaluations": []
                 })));
             }
             if matches!(r.name.as_str(), "drama_persona" | "drama_characterizations") {

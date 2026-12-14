@@ -13,11 +13,9 @@ pub enum PlanningTask {
     Relationships,
     Coupling,
     Foreground,
-    TurnTone,
+    TurnAssessment,
     ComedyEscalation,
-    EnvironmentGate,
     EnvironmentDesign,
-    WishGate,
     WishGeneration,
 }
 
@@ -32,9 +30,7 @@ impl PlanningTask {
             | Self::Events
             | Self::Characterizations
             | Self::Relationships
-            | Self::TurnTone
-            | Self::EnvironmentGate
-            | Self::WishGate => true,
+            | Self::TurnAssessment => true,
             Self::Coupling
             | Self::ComedyEscalation
             | Self::EnvironmentDesign
@@ -53,11 +49,9 @@ impl PlanningTask {
             | Self::Relationships
             | Self::Coupling
             | Self::Foreground
-            | Self::TurnTone
+            | Self::TurnAssessment
             | Self::ComedyEscalation
-            | Self::EnvironmentGate
             | Self::EnvironmentDesign
-            | Self::WishGate
             | Self::WishGeneration => nekos_inference::SnapshotIsolation::Linear,
         }
     }
@@ -73,11 +67,9 @@ impl PlanningTask {
             Self::Relationships => "relationship_characterizations",
             Self::Coupling => "activity_coupling",
             Self::Foreground => "foreground_recognition",
-            Self::TurnTone => "drama_turn_tone",
+            Self::TurnAssessment => "drama_turn_assessment",
             Self::ComedyEscalation => "drama_comedy_escalation",
-            Self::EnvironmentGate => "drama_environment_gate",
             Self::EnvironmentDesign => "drama_environment_design",
-            Self::WishGate => "drama_wish_gate",
             Self::WishGeneration => "drama_wish_generation",
         }
     }
@@ -93,11 +85,9 @@ impl PlanningTask {
             Self::Relationships => "relationships",
             Self::Coupling => "coupling",
             Self::Foreground => "foreground",
-            Self::TurnTone => "turn_tone",
+            Self::TurnAssessment => "turn_assessment",
             Self::ComedyEscalation => "comedy_escalation",
-            Self::EnvironmentGate => "environment_gate",
             Self::EnvironmentDesign => "environment_design",
-            Self::WishGate => "wish_gate",
             Self::WishGeneration => "wish_generation",
         }
     }

@@ -86,12 +86,12 @@ impl StructuredClient for WishGenClient {
 }
 
 #[derive(Clone)]
-struct WishGateClient {
+struct WishAssessmentClient {
     mode: &'static str,
     calls: Arc<Mutex<Vec<Value>>>,
 }
 
-impl WishGateClient {
+impl WishAssessmentClient {
     fn new(mode: &'static str) -> Self {
         Self {
             mode,
@@ -100,12 +100,12 @@ impl WishGateClient {
     }
 }
 
-impl StructuredClient for WishGateClient {
+impl StructuredClient for WishAssessmentClient {
     fn cache_identity(&self) -> Option<String> {
-        Some("wish-gate-fixture".into())
+        Some("wish-assessment-fixture".into())
     }
     fn model_name(&self) -> &'static str {
-        "wish-gate-fixture"
+        "wish-assessment-fixture"
     }
     fn backend_name(&self) -> &'static str {
         "fixture"
@@ -118,10 +118,11 @@ impl StructuredClient for WishGateClient {
         Box::pin(async move {
             let input: Value = serde_json::from_str(&request.input.text())?;
             self.calls.lock().unwrap().push(input.clone());
+            assert_eq!(request.name, PlanningTask::TurnAssessment.label());
             let evaluations: Vec<Value> = input["dormant_wishes"]
                 .as_array()
-                .into_iter()
-                .flatten()
+                .expect("the shared request always includes dormant_wishes")
+                .iter()
                 .map(|w| {
                     json!({
                         "id": w["id"],
@@ -130,7 +131,8 @@ impl StructuredClient for WishGateClient {
                 })
                 .collect();
             let verdict = json!({
-                "evaluations": evaluations
+                "tone_category": "routine_neutral", "interaction_targets": [],
+                "trigger_kind": "none", "evaluations": evaluations
             });
             Ok(output(verdict))
         })
@@ -248,7 +250,7 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
     assert!(before_idle.drama.as_ref().unwrap().creative.wishes.is_empty());
 
     let wish_gen = Arc::new(WishGenClient::immediate("想拉大家在阳台试吃冰镇葡萄果冻"));
-    let wish_gate = Arc::new(WishGateClient::new("act_now"));
+    let assessment = Arc::new(WishAssessmentClient::new("act_now"));
     let writer = FakeWriter::successful(2);
     let recorded_writes = writer.writes.clone();
 
@@ -262,7 +264,7 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
         .fixture_client([PlanningTask::WishGeneration], wish_gen.clone())
-        .fixture_client([PlanningTask::WishGate], wish_gate.clone()),
+        .fixture_client([PlanningTask::TurnAssessment], assessment.clone()),
     );
 
     // Idle prewarm records AttemptKind::Prewarm without mutating DramaState on disk.
@@ -286,7 +288,7 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
         before_idle
     );
 
-    // Turn T: atomically merges prewarmed wish, evaluates WishGate, projects wish_proposal to Writer.
+    // Turn T: atomically merges prewarmed wish, evaluates TurnAssessment, projects wish_proposal to Writer.
     runtime
         .run_turn_in(
             &mut selected,
@@ -354,7 +356,13 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
     assert_eq!(state_t2.creative.wishes[0].status, WishStatus::Realized);
     assert!(state_t2.creative.wish_pressure.abs() < f64::EPSILON);
     assert_eq!(state_t2.creative.wish_cooldown_remaining, 1);
-    assert_eq!(wish_gate.calls.lock().unwrap().len(), 1);
+    let calls = assessment.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[0]["dormant_wishes"][0]["id"],
+        state_t1.creative.wishes[0].id
+    );
+    assert_eq!(calls[1]["dormant_wishes"], json!([]));
 }
 
 #[tokio::test]
@@ -383,7 +391,10 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
         .fixture_client([PlanningTask::WishGeneration], slow_gen.clone())
-        .fixture_client([PlanningTask::WishGate], Arc::new(WishGateClient::new("act_now"))),
+        .fixture_client(
+            [PlanningTask::TurnAssessment],
+            Arc::new(WishAssessmentClient::new("act_now")),
+        ),
     );
 
     let (on_published, published) = publication_signal();
@@ -471,7 +482,10 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
         .fixture_client([PlanningTask::WishGeneration], fast_gen)
-        .fixture_client([PlanningTask::WishGate], Arc::new(WishGateClient::new("act_now"))),
+        .fixture_client(
+            [PlanningTask::TurnAssessment],
+            Arc::new(WishAssessmentClient::new("act_now")),
+        ),
     );
     let (on_published, published) = publication_signal();
     drop(selected);
@@ -557,7 +571,7 @@ async fn wish_runtime_review_rejection_handles_current_proposal_and_future_plan(
         let session = warmup_drama(&storage, &session).await;
 
         let wish_gen = Arc::new(WishGenClient::immediate("想找姐姐一起烤蜂蜜小饼干"));
-        let wish_gate = Arc::new(WishGateClient::new("act_now"));
+        let assessment = Arc::new(WishAssessmentClient::new("act_now"));
         let writer = FakeWriter::new(vec![Ok(draft("初稿")), Ok(draft("返修终稿"))]);
         let recorded_writes = writer.writes.clone();
 
@@ -571,7 +585,7 @@ async fn wish_runtime_review_rejection_handles_current_proposal_and_future_plan(
             .unwrap()
             .with_fixture_recognition(Arc::new(EndpointClient::default()))
             .fixture_client([PlanningTask::WishGeneration], wish_gen)
-            .fixture_client([PlanningTask::WishGate], wish_gate),
+            .fixture_client([PlanningTask::TurnAssessment], assessment),
         );
 
         let (on_published, published) = publication_signal();

@@ -1162,10 +1162,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     backoff_schedule_turns: po.backoff_schedule_turns.clone(),
                 }
             }),
-            turn_tone_history: self
-                .planner
-                .as_ref()
-                .and_then(|p| p.task_history(crate::components::planning::PlanningTask::TurnTone)),
+            turn_assessment_history: self.planner.as_ref().and_then(|p| {
+                let task = crate::components::planning::PlanningTask::TurnAssessment;
+                p.task_history(task).filter(|_| p.enabled(task))
+            }),
             environment: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
                 let env = &d.event_designer().environment;
                 DebugEnvironmentConfig {
@@ -1180,9 +1180,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     dedup_window: env.dedup_window,
                     candidate_count: env.candidate_count,
                 }
-            }),
-            environment_gate_history: self.planner.as_ref().and_then(|p| {
-                p.task_history(crate::components::planning::PlanningTask::EnvironmentGate)
             }),
             wish: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
                 let wish = &d.event_designer().wish;
@@ -1204,10 +1201,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     partner_selection: wish.partner_selection.clone(),
                 }
             }),
-            wish_gate_history: self
-                .planner
-                .as_ref()
-                .and_then(|p| p.task_history(crate::components::planning::PlanningTask::WishGate)),
             options: DebugOptionsConfig {
                 enabled: self.options.enabled,
                 option_count: self.options.option_count,
@@ -1445,11 +1438,9 @@ pub struct DebugConfigInfo {
     pub comedy_escalation: Option<DebugComedyEscalationConfig>,
     pub setups: Option<DebugSetupsConfig>,
     pub payoff: Option<DebugPayoffConfig>,
-    pub turn_tone_history: Option<crate::components::context::HistoryPolicy>,
+    pub turn_assessment_history: Option<crate::components::context::HistoryPolicy>,
     pub environment: Option<DebugEnvironmentConfig>,
-    pub environment_gate_history: Option<crate::components::context::HistoryPolicy>,
     pub wish: Option<DebugWishConfig>,
-    pub wish_gate_history: Option<crate::components::context::HistoryPolicy>,
     pub options: DebugOptionsConfig,
 }
 
