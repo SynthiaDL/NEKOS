@@ -1,7 +1,7 @@
 use super::support::{
     FakeReviewClient, FakeWriter, database, draft, isolated_turn_prompts, output,
 };
-use crate::common::{StartupFixture, TestPlanningClient};
+use crate::support::{TurnFixture, TestPlanningClient};
 use nekos::components::review::types::{VerificationResult, VerificationResultData};
 use nekos::components::sessions::create_session;
 use nekos::orchestrator::{Clients, Orchestrator};
@@ -56,7 +56,7 @@ impl StructuredClient for Audits {
 
 fn assemble(
     storage: Storage,
-    mut config: StartupFixture,
+    mut config: TurnFixture,
     writer: FakeWriter,
     audits: Audits,
     repetition: Option<RepetitionClient>,
@@ -110,7 +110,6 @@ fn repetition(response: Value) -> RepetitionClient {
 
 #[tokio::test]
 async fn disabled_repetition_does_not_call_a_bound_client() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -121,7 +120,7 @@ async fn disabled_repetition_does_not_call_a_bound_client() {
     let requests = client.requests.clone();
     let runtime = assemble(
         storage.clone(),
-        isolated_turn_prompts(&runtime_fixture),
+        isolated_turn_prompts(),
         writer,
         audits(vec![]),
         Some(client),
@@ -146,9 +145,8 @@ async fn disabled_repetition_does_not_call_a_bound_client() {
 
 #[tokio::test]
 async fn enabled_repetition_requires_its_own_client_before_writing() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
-    let mut config = isolated_turn_prompts(&runtime_fixture);
+    let mut config = isolated_turn_prompts();
     config.review.repetition.enabled = true;
     let writer = FakeWriter::successful(1);
     let draft_requests = writer.writes.clone();
@@ -171,18 +169,17 @@ fn repeated_result(fragment: &str) -> Value {
     serde_json::json!({"feedback":[{
         "fragment":fragment,"instruction":"压缩同样的夸奖笑点","actors":["巧克力"],
         "evidence":[{"dimension":"recent","turns":[1]}],
-        "planner_refs":[],"preserve":["玩家明确要求以及尚待回应的请求"],
+        "planner_refs":[],"preserve":["FIXTURE_REPETITION_FINDING"],
         "editable_scope":"rewrite_realization"
     }]})
 }
 
 async fn seed(storage: &Storage, session: &str) {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
-    crate::common::fixture_runtime(
+    crate::support::fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Ok(draft("巧克力：主人又夸我啦！"))]),
         FakeReviewClient::passing(1),
-        isolated_turn_prompts(&runtime_fixture),
+        isolated_turn_prompts(),
     )
     .unwrap()
     .run_turn(session, "先喝一口茶", "seed")
@@ -192,12 +189,11 @@ async fn seed(storage: &Storage, session: &str) {
 
 #[tokio::test]
 async fn no_findings_calls_repetition_once_without_revision_or_verification() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let mut config = isolated_turn_prompts(&runtime_fixture);
+    let mut config = isolated_turn_prompts();
     config.review.repetition.enabled = true;
     let writer = FakeWriter::new(vec![Ok(draft("香草：茶准备好了。"))]);
     let draft_requests = writer.writes.clone();
@@ -247,7 +243,6 @@ async fn no_findings_calls_repetition_once_without_revision_or_verification() {
 
 #[tokio::test]
 async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verification_failure() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -275,7 +270,7 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
         }),
     ]);
     let verifications = audits.verifications.clone();
-    let mut config = isolated_turn_prompts(&runtime_fixture);
+    let mut config = isolated_turn_prompts();
     config.review.repetition.enabled = true;
     let runtime = assemble(storage.clone(), config, writer, audits, Some(client)).unwrap();
     let user_input = "请继续夸巧克力，刚才的请求等我回应。";
@@ -332,7 +327,7 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
     assert_eq!(draft_requests.len(), 3);
     assert!(draft_requests[1].contains("## [repetition]"));
     assert!(draft_requests[1].contains("## 重复修正的局部授权"));
-    assert!(draft_requests[1].contains("玩家明确要求以及尚待回应的请求"));
+    assert!(draft_requests[1].contains("FIXTURE_REPETITION_FINDING"));
     assert!(draft_requests[2].contains("茶仍是红茶，不是咖啡。"));
     let verifications = verifications.lock().unwrap();
     assert_eq!(verifications.len(), 2);
@@ -340,20 +335,19 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
         let (required, authorized) = input.split_once("## 已授权的软调整").unwrap();
         assert!(!required.contains("压缩同样的夸奖笑点"));
         assert!(authorized.contains("压缩同样的夸奖笑点"));
-        assert!(authorized.contains("软约束残留不判失败"));
-        assert!(authorized.contains("玩家控制权"));
+        assert!(authorized.contains("FIXTURE_SOFT_ADJUSTMENTS"));
+        assert!(!required.contains("FIXTURE_SOFT_ADJUSTMENTS"));
         assert!(!input.contains("## 重复修正的局部授权"));
     }
 }
 
 #[tokio::test]
 async fn successful_repetition_diagnostics_survive_an_independent_audit_failure() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let mut config = isolated_turn_prompts(&runtime_fixture);
+    let mut config = isolated_turn_prompts();
     config.review.repetition.enabled = true;
     let client = repetition(clear_result());
     let requests = client.requests.clone();
@@ -391,12 +385,11 @@ async fn successful_repetition_diagnostics_survive_an_independent_audit_failure(
 
 #[tokio::test]
 async fn invalid_enabled_repetition_result_does_not_commit_the_initial_draft() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let mut config = isolated_turn_prompts(&runtime_fixture);
+    let mut config = isolated_turn_prompts();
     config.review.repetition.enabled = true;
     let incomplete = serde_json::json!({});
     let client = repetition(incomplete);

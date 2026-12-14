@@ -1,0 +1,29 @@
+[
+  {
+    "id": "vanilla_chocola:fond_amusement",
+    "actor": "香草",
+    "facet_id": "vanilla_5",
+    "counterpart": "巧克力",
+    "characterization": "Fixture fond_amusement",
+    "prerequisite": "Fixture condition fond_amusement",
+    "weight": 1
+  },
+  {
+    "id": "azuki_coconut:play",
+    "actor": "红豆",
+    "facet_id": "azuki_1",
+    "counterpart": "椰子",
+    "characterization": "Fixture play",
+    "prerequisite": "Fixture condition play",
+    "weight": 1
+  },
+  {
+    "id": "chocola_vanilla:share",
+    "actor": "巧克力",
+    "facet_id": "chocola_1",
+    "counterpart": "香草",
+    "characterization": "Fixture share",
+    "prerequisite": "Fixture condition share",
+    "weight": 1
+  }
+]

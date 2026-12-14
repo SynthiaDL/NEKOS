@@ -125,17 +125,14 @@ pub fn sampling_seed(root: &str, boundary: Option<&str>, input: &str) -> crate::
 mod tests {
     use super::*;
     use crate::components::planning::drama::{
-        Direction, DirectionCore, ExitKind, Facet, RetiredDirection, Selection, Status, events,
+        Direction, DirectionCore, ExitKind, RetiredDirection, Selection, Status, events,
         realization::{Realization, Relationship, Scale},
     };
 
     #[test]
     fn review_keeps_facts_and_references_without_archival_scheduling_payload() {
-        let facets: Vec<Facet> = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/prompts/drama-facets.json"
-        )))
-        .unwrap();
+        let config = crate::planning_test_support::drama_config();
+        let facets = config.facets();
         let direction = Direction {
             core: DirectionCore {
                 id: "referenced".into(),

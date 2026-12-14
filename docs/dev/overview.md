@@ -140,6 +140,7 @@ flowchart TD
 ## 6. 测试与验证体系地图
 
 - **全量回归**：`cargo test --workspace` 与 `cargo clippy --workspace --all-targets`（默认成员仅为主包 `nekos`，完整回归必须带 `--workspace`）。
+- **测试输入**。组件校验和回合编排用[组件测试构造函数](../../src/components/test_config.rs)与[工作流夹具](../../tests/runtime/support/)显式构造输入，沿用正式校验边界。[配置样本及微型资源](../../tests/fixtures/config/)供文件解析、跨组件装配、规划场景和离线工具测试使用。样本中的策略值和短文本由测试场景决定，日常业务调参、改写提示词时无需同步。配置契约变更时同步更新受影响的样本。缺字段、禁用功能等反例按路径修改结构化数据，并核对预期失败原因或启用时的对照结果。发布配置、场景和人物目录的实际验收集中在下方的仓库检查中。
 - **关键契约守卫测试**：
   - [tests/projection_matrix.rs](../../tests/projection_matrix.rs)：单点守卫 Writer（含初稿与否决后返修）/ Review（专项审校、终验、返修连续性）/ Repetition / ExpressionTasks / Options / Planning 识别与门控等全部下游对世界与提案字段的“应见 / 禁见”边界。
   - [tests/repo_hygiene.rs](../../tests/repo_hygiene.rs)：校验跟踪配置与场景文件加载、维护文档相对链接有效性（禁止链接 `worklog/`）、用户文档与发布 README 的发布包自包含白名单、证据库对齐、JSON 候选目录规范 ID 卫生，以及源码静态守卫（禁止对外 `pub fn validate*/valid_*/is_valid*`、禁止 `#[cfg(test)] pub` 放宽可见性、底层三包业务中立性、运行时禁 `sha2` 与未审批新增生产 `Mutex`/`RwLock`、配置模块禁 `Default`/`#[serde(default)]`、以及 `JsonSchema` 类型禁 `///` 文档注释泄漏）。

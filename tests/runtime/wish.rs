@@ -2,7 +2,7 @@ use super::support::{
     EndpointClient, FakeReviewClient, FakeWriter, database, draft, event_prompts, output,
     warmup_drama,
 };
-use crate::common::{PlanningFixture, StartupFixture, fixture_runtime};
+use crate::support::{PlanningFixture, TurnFixture, fixture_runtime};
 use nekos::components::planning::PlanningTask;
 use nekos::components::planning::drama::events::WishStatus;
 use nekos::components::planning::persistence::planning_state;
@@ -220,9 +220,9 @@ impl StructuredClient for WishRejectReviewClient {
     }
 }
 
-fn wish_prompts(runtime_fixture: &crate::common::RuntimeFixture) -> StartupFixture {
-    let mut p = event_prompts(runtime_fixture);
-    crate::typestate::edit_drama(&mut p, |drama| {
+fn wish_prompts() -> TurnFixture {
+    let mut p = event_prompts();
+    p.edit_drama(|drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
         drama.event_designer_mut().wish.enabled = true;
@@ -239,12 +239,11 @@ fn wish_prompts(runtime_fixture: &crate::common::RuntimeFixture) -> StartupFixtu
 
 #[tokio::test]
 async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconciles_t1() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let before_idle = planning_state(&storage, &session.boundary()).await.unwrap();
     assert!(before_idle.drama.as_ref().unwrap().creative.wishes.is_empty());
 
@@ -258,7 +257,7 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
             storage.clone(),
             writer,
             FakeReviewClient::passing(2),
-            wish_prompts(&runtime_fixture),
+            wish_prompts(),
         )
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
@@ -360,12 +359,11 @@ async fn prewarm_wish_generation_merges_on_matching_boundary_surfaces_and_reconc
 
 #[tokio::test]
 async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_and_forks() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
 
     // 1. Unready prewarm never blocks a fast turn, stays alive, and is adopted by the next turn.
     let entered = Arc::new(Barrier::new(2));
@@ -380,7 +378,7 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
             storage.clone(),
             FakeWriter::successful(3),
             FakeReviewClient::passing(3),
-            wish_prompts(&runtime_fixture),
+            wish_prompts(),
         )
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
@@ -468,7 +466,7 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
             storage.clone(),
             FakeWriter::successful(2),
             FakeReviewClient::passing(2),
-            wish_prompts(&runtime_fixture),
+            wish_prompts(),
         )
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
@@ -552,12 +550,11 @@ async fn prewarm_wish_generation_never_blocks_fast_turn_survives_across_turns_an
 #[tokio::test]
 async fn wish_runtime_review_rejection_handles_current_proposal_and_future_plan() {
     for future_plan in [false, true] {
-        let runtime_fixture = crate::common::RuntimeFixture::new();
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
-        let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+        let session = warmup_drama(&storage, &session).await;
 
         let wish_gen = Arc::new(WishGenClient::immediate("想找姐姐一起烤蜂蜜小饼干"));
         let wish_gate = Arc::new(WishGateClient::new("act_now"));
@@ -569,7 +566,7 @@ async fn wish_runtime_review_rejection_handles_current_proposal_and_future_plan(
                 storage.clone(),
                 writer,
                 WishRejectReviewClient::new(future_plan),
-                wish_prompts(&runtime_fixture),
+                wish_prompts(),
             )
             .unwrap()
             .with_fixture_recognition(Arc::new(EndpointClient::default()))

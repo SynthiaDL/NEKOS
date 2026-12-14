@@ -117,20 +117,26 @@ impl OptionsConfig<ConfigChecked> {
 mod tests {
     use super::*;
 
+    use crate::components::test_config::{base, source};
+    use file::OptionsConfigFile;
+
     fn valid_config() -> OptionsConfig {
-        file::OptionsConfigFile::parse(include_str!("../../../../options.toml"))
-            .unwrap()
-            .resolve(std::path::Path::new("."))
-            .unwrap()
-            .into_unchecked()
+        OptionsConfig::new(OptionsConfigData {
+            enabled: true,
+            option_count: 3,
+            history: HistoryPolicy::full(),
+            protocol_repair_attempts: 1,
+            instructions: "fixture {{PLAYER_CHARACTER}} {{OPTION_COUNT}}".into(),
+        })
+    }
+
+    fn parse(value: &toml::Value) -> Result<OptionsConfigFile> {
+        OptionsConfigFile::parse(&toml::to_string(value).unwrap())
     }
 
     #[test]
-    fn tracked_options_toml_loads_and_checks_with_expected_values() {
-        let checked = file::OptionsConfigFile::load(std::path::Path::new("options.toml"))
-            .unwrap()
-            .resolve(std::path::Path::new("."))
-            .unwrap();
+    fn loads_option_limits_and_instructions_relative_to_config() {
+        let checked = OptionsConfigFile::load_checked(&base().join("options.toml")).unwrap();
         assert!(checked.enabled);
         assert_eq!(checked.option_count, 3);
         assert_eq!(checked.history, HistoryPolicy::full());
@@ -141,50 +147,39 @@ mod tests {
 
     #[test]
     fn rejects_unknown_fields_wrong_version_and_missing_fields() {
-        let with_unknown = format!(
-            "{}\nextra_field = true\n",
-            include_str!("../../../../options.toml")
-        );
-        let err = file::OptionsConfigFile::parse(&with_unknown).err().unwrap();
-        assert!(err.to_string().contains("extra_field"));
-
-        let with_legacy_recent_events = format!(
-            "{}\nrecent_events = 8\n",
-            include_str!("../../../../options.toml")
-        );
-        let err = file::OptionsConfigFile::parse(&with_legacy_recent_events)
-            .err()
-            .unwrap();
-        assert!(err.to_string().contains("recent_events"));
-
-        let with_legacy_thinking = format!(
-            "{}\nthinking_enabled = true\n",
-            include_str!("../../../../options.toml")
-        );
-        let err = file::OptionsConfigFile::parse(&with_legacy_thinking)
-            .err()
-            .unwrap();
-        assert!(err.to_string().contains("thinking_enabled"));
-
+        let sample = source("options.toml");
+        for key in [
+            "extra_field",
+            "recent_events",
+            "thinking_enabled",
+            "history_window",
+        ] {
+            let mut value = sample.clone();
+            assert!(
+                value
+                    .as_table_mut()
+                    .unwrap()
+                    .insert(key.into(), true.into())
+                    .is_none()
+            );
+            let err = parse(&value).err().unwrap();
+            assert!(err.to_string().contains(key), "{err}");
+        }
         for stale in [2, 3] {
-            let wrong_version = include_str!("../../../../options.toml")
-                .replace("version = 4", &format!("version = {stale}"));
-            let err = file::OptionsConfigFile::parse(&wrong_version)
-                .err()
-                .unwrap();
+            let mut value = sample.clone();
+            value["version"] = stale.into();
+            let err = parse(&value).err().unwrap();
             assert!(
                 err.to_string()
                     .contains("unsupported options config version")
             );
         }
-
-        let with_legacy_history_window = include_str!("../../../../options.toml")
-            .replace("history = \"full\"", "history_window = \"full\"");
-        assert!(file::OptionsConfigFile::parse(&with_legacy_history_window).is_err());
-
-        let missing_enabled =
-            include_str!("../../../../options.toml").replace("enabled = true\n", "");
-        assert!(file::OptionsConfigFile::parse(&missing_enabled).is_err());
+        for key in ["enabled", "history"] {
+            let mut value = sample.clone();
+            value.as_table_mut().unwrap().remove(key).unwrap();
+            let err = parse(&value).err().unwrap();
+            assert!(err.to_string().contains(key), "{err}");
+        }
     }
 
     #[test]
@@ -216,14 +211,15 @@ mod tests {
                 HistoryPolicy::compact(limit, retain).is_err(),
                 "limit={limit}, retain={retain}"
             );
-            let bad_toml = include_str!("../../../../options.toml").replace(
-                "history = \"full\"",
-                &format!("history = {{ compaction_limit = {limit}, retain_turns = {retain} }}"),
-            );
-            assert!(
-                file::OptionsConfigFile::parse(&bad_toml).is_err(),
-                "limit={limit}, retain={retain}"
-            );
+            let mut invalid = source("options.toml");
+            invalid["history"] = toml::Value::Table(toml::Table::from_iter([
+                (
+                    "compaction_limit".into(),
+                    i64::try_from(limit).unwrap().into(),
+                ),
+                ("retain_turns".into(), i64::try_from(retain).unwrap().into()),
+            ]));
+            assert!(parse(&invalid).is_err(), "limit={limit}, retain={retain}");
         }
 
         let mut compact_history = valid_config();
@@ -237,41 +233,30 @@ mod tests {
         empty_instructions.instructions = " \t\n".into();
         assert!(empty_instructions.check().is_err());
 
-        let empty_files = include_str!("../../../../options.toml").replace(
-            "instructions_files = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/nekopara-expression-style-guide.md\", \"prompts/nekopara-options.md\"]",
-            "instructions_files = []",
-        );
-        assert!(
-            file::OptionsConfigFile::parse(&empty_files)
-                .unwrap()
-                .resolve(std::path::Path::new("."))
-                .is_err()
-        );
+        let mut empty_files = source("options.toml");
+        empty_files["instructions_files"] = toml::Value::Array(vec![]);
+        let err = parse(&empty_files).unwrap().resolve(base()).unwrap_err();
+        assert!(err.to_string().contains("instructions_files"), "{err}");
     }
 
     #[test]
     fn disabled_options_config_skips_instruction_files_but_validates_static_fields() {
-        let disabled = include_str!("../../../../options.toml")
-            .replace("enabled = true", "enabled = false")
-            .replace(
-                "instructions_files = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/nekopara-options.md\"]",
-                "instructions_files = [\"missing-options-prompt.md\"]",
-            );
-        let checked = file::OptionsConfigFile::parse(&disabled)
-            .unwrap()
-            .resolve(std::path::Path::new("."))
-            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut value = source("options.toml");
+        value["instructions_files"] = toml::Value::Array(vec!["missing-options.md".into()]);
+        value["enabled"] = true.into();
+        let err = parse(&value).unwrap().resolve(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("missing-options.md"), "{err}");
+
+        value["enabled"] = false.into();
+        let checked = parse(&value).unwrap().resolve(dir.path()).unwrap();
         assert!(!checked.enabled);
         assert_eq!(checked.option_count, 3);
         assert!(checked.instructions.is_empty());
 
-        let bad_count = disabled.replace("option_count = 3", "option_count = 0");
-        assert!(
-            file::OptionsConfigFile::parse(&bad_count)
-                .unwrap()
-                .resolve(std::path::Path::new("."))
-                .is_err()
-        );
+        value["option_count"] = 0.into();
+        let err = parse(&value).unwrap().resolve(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("options.option_count"), "{err}");
     }
 
     #[test]

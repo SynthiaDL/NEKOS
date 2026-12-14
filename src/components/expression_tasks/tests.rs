@@ -11,9 +11,7 @@ fn task() -> TaskConfig {
         writer_model: "writer".into(),
         history: HistoryPolicy::compact(55_000, 5).unwrap(),
         instructions: "classify".into(),
-        preservation_note: include_str!("../../../prompts/review/expression-preservation-note.md")
-            .trim()
-            .into(),
+        preservation_note: "PRESERVE_EXPRESSION".into(),
         context: ContextConfig {
             scene: false,
             recent_turns: 1,
@@ -489,7 +487,7 @@ fn always_needs_no_history_and_preserves_gate_without_current_hit() {
     assert!(!d.gates[1].requires_revision);
     assert!(
         d.preservation
-            .contains("[arbitrary-task / arbitrary-rule] 香草（返修其他问题时不新增以下表达）：definition")
+            .contains("[arbitrary-task / arbitrary-rule] 香草（PRESERVE_EXPRESSION）：definition")
     );
 }
 #[test]

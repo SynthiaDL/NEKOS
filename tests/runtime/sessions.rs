@@ -1,7 +1,7 @@
 use super::support::{
     FakeReviewClient, FakeWriter, bakery_scene, database, draft, isolated_turn_prompts,
 };
-use crate::common::fixture_runtime;
+use crate::support::fixture_runtime;
 use nekos::components::context::persistence::load_context;
 use nekos::components::scenes::SceneFile;
 use nekos::components::sessions::{create_session, create_session_from_scene};
@@ -71,7 +71,6 @@ async fn scene_supplies_context_and_time_without_synthetic_turn() {
 
 #[tokio::test]
 async fn empty_input_is_revised_when_the_audit_rejects_the_draft() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -98,7 +97,7 @@ async fn empty_input_is_revised_when_the_audit_rejects_the_draft() {
         storage.clone(),
         writer,
         corrector,
-        isolated_turn_prompts(&runtime_fixture),
+        isolated_turn_prompts(),
     )
     .unwrap();
     let turn = runtime

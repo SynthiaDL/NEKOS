@@ -253,7 +253,6 @@ mod tests {
             state::PlanningState,
         },
         review::{
-            config::file::ReviewConfigFile,
             inputs::{
                 proposal_feedback_input, render_continuity_timing_input,
                 render_world_input as render_review_world_input,
@@ -269,13 +268,6 @@ mod tests {
     };
     use nekos_inference::types::{CacheFuture, ModelMetrics, ModelOutput, StructuredRequest};
     use std::sync::{Arc, Mutex};
-
-    fn checked_review() -> CheckedReviewConfig {
-        ReviewConfigFile::parse(include_str!("../../../review.toml"))
-            .unwrap()
-            .resolve(std::path::Path::new("."))
-            .unwrap()
-    }
 
     fn story_context() -> StoryContext {
         StoryContext {
@@ -348,7 +340,7 @@ mod tests {
 
     #[test]
     fn decide_capabilities_renders_repetition_prompts_inside_review() {
-        let mut raw = checked_review().into_unchecked();
+        let mut raw = crate::components::test_config::review();
         raw.repetition.finding_intro = "主控 {{PLAYER_CHARACTER}} 的重复检查说明".into();
         raw.repetition.revision_guidance = "面向 {{PLAYER_CHARACTER}} 的返修授权".into();
         let config = raw.check().unwrap();
@@ -398,7 +390,7 @@ mod tests {
 
     #[tokio::test]
     async fn verification_and_revision_continuity_enforce_timing_and_rejected_catalog_boundaries() {
-        let config = checked_review();
+        let config = crate::components::test_config::review().check().unwrap();
         let story = story_context();
         let mut planning = PlanningState {
             through_time: Some("2026-09-03T12:05:00+09:00".into()),
@@ -529,7 +521,7 @@ mod tests {
 
         assert!(!verification_text.contains("## 本轮计时契约"));
         assert!(verification_text.contains("payoff:hk-payoff:turn-3"));
-        assert!(verification_text.contains("终验检查"));
+        assert!(verification_text.contains(&config.prompts.rejection_requirements_intro));
         assert!(verification_text.contains("\"rejected\":true"));
         assert!(!verification_text.contains("REJECTED_PAYOFF_OPENING_TEXT"));
         assert!(!verification_text.contains("REJECTED_PAYOFF_DETAIL"));
@@ -538,6 +530,6 @@ mod tests {
         assert!(continuity_text.contains("\"rejected\":true"));
         assert!(!continuity_text.contains("REJECTED_PAYOFF_OPENING_TEXT"));
         assert!(!continuity_text.contains("REJECTED_PAYOFF_DETAIL"));
-        assert!(!continuity_text.contains("终验检查"));
+        assert!(!continuity_text.contains(&config.prompts.rejection_requirements_intro));
     }
 }

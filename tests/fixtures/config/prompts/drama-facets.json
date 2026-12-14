@@ -1,0 +1,124 @@
+[
+  {
+    "id": "chocola_1",
+    "characters": ["巧克力"],
+    "description": "Fixture chocola_1",
+    "boundary": "Fixture boundary",
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false,
+    "wish_eligible": true,
+    "profiles": [
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "participation", "target": "scene_participant"},
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "interaction", "target": "scene_participant"},
+      {"scale": "multi_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "participation", "target": "scene_participant"}
+    ]
+  },
+  {
+    "id": "vanilla_preference",
+    "characters": ["香草"],
+    "description": "Fixture vanilla_preference",
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false,
+    "wish_eligible": true,
+    "profiles": [
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "participation", "target": "scene_participant"},
+      {"scale": "multi_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "participation", "target": "scene_participant"}
+    ]
+  },
+  {
+    "id": "vanilla_3",
+    "characters": ["香草"],
+    "description": "Fixture vanilla_3",
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false,
+    "wish_eligible": true,
+    "profiles": [
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": true, "relation": "participation", "target": {"specific": "巧克力"}},
+      {"scale": "multi_beat", "scale_weight": 1, "relation_weight": 1, "required": true, "relation": "participation", "target": {"specific": "巧克力"}}
+    ]
+  },
+  {
+    "id": "azuki_1",
+    "characters": ["红豆"],
+    "description": "Fixture azuki_1",
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true,
+    "wish_eligible": false,
+    "profiles": [
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": true, "relation": "interaction", "target": "scene_participant"},
+      {"scale": "multi_beat", "scale_weight": 1, "relation_weight": 1, "required": true, "relation": "participation", "target": "scene_participant"}
+    ]
+  },
+  {
+    "id": "azuki_2",
+    "characters": ["红豆"],
+    "description": "Fixture azuki_2",
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false,
+    "wish_eligible": true,
+    "profiles": [
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "participation", "target": "scene_participant"},
+      {"scale": "multi_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "participation", "target": "scene_participant"}
+    ]
+  },
+  {
+    "id": "azuki_3",
+    "characters": ["红豆"],
+    "description": "Fixture azuki_3",
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false,
+    "wish_eligible": true,
+    "profiles": [
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": true, "relation": "participation", "target": "player"},
+      {"scale": "multi_beat", "scale_weight": 1, "relation_weight": 1, "required": true, "relation": "participation", "target": "player"}
+    ]
+  },
+  {
+    "id": "maple_4",
+    "characters": ["枫"],
+    "description": "Fixture maple_4",
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false,
+    "wish_eligible": true,
+    "profiles": [
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": true, "relation": "participation", "target": "scene_participant"},
+      {"scale": "multi_beat", "scale_weight": 1, "relation_weight": 1, "required": true, "relation": "participation", "target": "scene_participant"}
+    ]
+  },
+  {
+    "id": "shared_food",
+    "characters": ["巧克力", "香草", "红豆", "椰子", "枫", "桂", "水无月时雨", "草莓"],
+    "description": "Fixture shared_food",
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false,
+    "wish_eligible": true,
+    "profiles": [
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "participation", "target": "scene_participant"},
+      {"scale": "multi_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "participation", "target": "scene_participant"}
+    ]
+  },
+  {
+    "id": "shared_play",
+    "characters": ["巧克力", "香草", "红豆", "椰子", "枫", "桂"],
+    "description": "Fixture shared_play",
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false,
+    "wish_eligible": true,
+    "profiles": [
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "participation", "target": "scene_participant"},
+      {"scale": "multi_beat", "scale_weight": 1, "relation_weight": 1, "required": false, "relation": "participation", "target": "scene_participant"}
+    ]
+  },
+  {
+    "id": "vanilla_5",
+    "characters": ["香草"],
+    "description": "Fixture vanilla_5",
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false,
+    "wish_eligible": false,
+    "profiles": [
+      {"scale": "single_beat", "scale_weight": 1, "relation_weight": 1, "required": true, "relation": "participation", "target": {"specific": "巧克力"}},
+      {"scale": "multi_beat", "scale_weight": 1, "relation_weight": 1, "required": true, "relation": "participation", "target": {"specific": "巧克力"}}
+    ]
+  }
+]

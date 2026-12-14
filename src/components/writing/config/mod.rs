@@ -164,144 +164,135 @@ impl WritingConfig<ConfigChecked> {
 mod tests {
     use super::*;
 
+    use crate::components::test_config::{base, draft, revision, source};
+    use file::WritingConfigFile;
+
+    fn parse(value: &toml::Value) -> Result<WritingConfigFile> {
+        WritingConfigFile::parse(&toml::to_string(value).unwrap())
+    }
+
     #[test]
     fn removed_expression_draw_configuration_is_rejected() {
-        let source = format!(
-            "{}\n[draft.expression_styles]\nenabled = false\nshared_catalog_file = \"missing.json\"\ncharacter_catalog_files = []\n",
-            include_str!("../../../../writing.toml")
+        let mut value = source("writing.toml");
+        let styles = toml::Value::Table(toml::toml! {
+            enabled = false
+            shared_catalog_file = "missing.json"
+            character_catalog_files = []
+        });
+        assert!(
+            value["draft"]
+                .as_table_mut()
+                .unwrap()
+                .insert("expression_styles".into(), styles)
+                .is_none()
         );
-        let error = file::WritingConfigFile::parse(&source).err().unwrap();
-        assert!(error.to_string().contains("expression_styles"));
+        let err = parse(&value).err().unwrap();
+        assert!(err.to_string().contains("expression_styles"), "{err}");
     }
 
     #[test]
     fn changing_checked_instructions_requires_validation_again() {
-        let checked = file::WritingConfigFile::parse(include_str!("../../../../writing.toml"))
-            .unwrap()
-            .draft(std::path::Path::new("."))
-            .unwrap();
-        let mut raw = checked.into_unchecked();
+        let mut raw = draft().into_unchecked();
         raw.instructions = " \t\n".into();
         assert!(raw.check().is_err());
     }
 
     #[test]
-    fn tracked_writing_toml_v6_validates_history_policy_and_rejects_old_or_invalid() {
-        let tracked = include_str!("../../../../writing.toml");
-        let parsed = file::WritingConfigFile::parse(tracked).unwrap();
-        let draft = parsed.draft(std::path::Path::new(".")).unwrap();
-        let revision = parsed.revision(std::path::Path::new(".")).unwrap();
+    fn writer_file_maps_resources_to_the_declared_stage() {
+        let parsed = WritingConfigFile::load(&base().join("writing.toml")).unwrap();
+        let draft = parsed.draft(base()).unwrap();
+        let revision = parsed.revision(base()).unwrap();
         assert_eq!(draft.history, HistoryPolicy::full());
         assert_eq!(revision.history, HistoryPolicy::full());
-        assert_eq!(
-            draft.world_boundary,
-            "仅foreground与visible_changes为事实；先承接玩家，未选人物可参与，不代玩家决定。"
-        );
+        assert_eq!(draft.world_boundary, "fixture writer boundary");
         assert_eq!(revision.world_boundary, draft.world_boundary);
-        assert_eq!(draft.draft_task(), Some("依系统指令生成下一互动拍。"));
+        assert_eq!(
+            draft.draft_task(),
+            Some("测试初稿：依系统指令生成下一互动拍。")
+        );
         assert!(draft.revision_prompts().is_none());
         assert!(revision.draft_task().is_none());
-        let rev_prompts = revision.revision_prompts().unwrap();
+        let prompts = revision.revision_prompts().unwrap();
+        assert_eq!(prompts.section_intro, "测试返修开头");
         assert_eq!(
-            rev_prompts.section_intro,
-            "下面是待修订稿和必须执行的修复说明。执行范围受控的返修："
+            prompts.continuation_intro,
+            "测试继续：针对你上一轮刚输出的待修订稿"
         );
-        assert_eq!(
-            rev_prompts.continuation_intro,
-            "针对你上一轮刚输出的待修订稿，按下方修复说明执行范围受控的返修："
-        );
-        assert!(rev_prompts.rules.starts_with("解决修复说明指出的问题"));
-        assert!(rev_prompts.rules.ends_with("返回连贯自然的完整修订结果。"));
+        assert_eq!(prompts.rules, "测试返修规则");
+    }
 
+    #[test]
+    fn writer_file_rejects_old_versions_removed_fields_and_cross_stage_keys() {
+        let sample = source("writing.toml");
         for stale in [4, 5] {
-            let old_version = tracked.replace("version = 6", &format!("version = {stale}"));
-            let err = file::WritingConfigFile::parse(&old_version).err().unwrap();
+            let mut value = sample.clone();
+            value["version"] = stale.into();
+            let err = parse(&value).err().unwrap();
             assert!(
                 err.to_string()
                     .contains("unsupported writing config version")
             );
         }
 
-        for section in ["[draft]\n", "[revision]\n"] {
-            for removed_key in [
-                "thinking_enabled = true\n",
-                "retain_attempt_thought_signatures = true\n",
+        for (stage, required, forbidden) in [
+            ("draft", "draft_task_file", "revision_prompts_file"),
+            ("revision", "revision_prompts_file", "draft_task_file"),
+        ] {
+            for key in ["history", "world_boundary_file", required] {
+                let mut value = sample.clone();
+                value[stage].as_table_mut().unwrap().remove(key).unwrap();
+                let err = parse(&value).err().unwrap();
+                assert!(err.to_string().contains(key), "{err}");
+            }
+            for (key, field) in [
+                ("thinking_enabled", true.into()),
+                ("retain_attempt_thought_signatures", true.into()),
+                (forbidden, "cross-stage.md".into()),
             ] {
-                let with_removed =
-                    tracked.replacen(section, &format!("{section}{removed_key}"), 1);
-                let err = file::WritingConfigFile::parse(&with_removed).err().unwrap();
-                let key_name = removed_key.split(" =").next().unwrap();
+                let mut value = sample.clone();
                 assert!(
-                    err.to_string().contains(key_name),
-                    "expected rejection for {section}{removed_key}: {err}"
+                    value[stage]
+                        .as_table_mut()
+                        .unwrap()
+                        .insert(key.into(), field)
+                        .is_none()
                 );
+                let err = parse(&value).err().unwrap();
+                assert!(err.to_string().contains(key), "{err}");
             }
         }
+    }
 
-        let missing_history = tracked.replacen("history = \"full\"\n", "", 1);
-        assert!(file::WritingConfigFile::parse(&missing_history).is_err());
-
-        for required_line in [
-            "world_boundary_file = \"prompts/writing/world-boundary.md\"\n",
-            "draft_task_file = \"prompts/writing/draft-task.md\"\n",
-            "revision_prompts_file = \"prompts/writing/revision-prompts.json\"\n",
-        ] {
-            let missing = tracked.replacen(required_line, "", 1);
-            assert!(
-                file::WritingConfigFile::parse(&missing).is_err(),
-                "expected rejection when removing {required_line}"
-            );
-        }
-
-        let cross_stage_draft = tracked.replacen(
-            "[draft]\n",
-            "[draft]\nrevision_prompts_file = \"prompts/writing/revision-prompts.json\"\n",
-            1,
-        );
-        assert!(file::WritingConfigFile::parse(&cross_stage_draft).is_err());
-
-        let cross_stage_revision = tracked.replacen(
-            "[revision]\n",
-            "[revision]\ndraft_task_file = \"prompts/writing/draft-task.md\"\n",
-            1,
-        );
-        assert!(file::WritingConfigFile::parse(&cross_stage_revision).is_err());
-
-        let compact = tracked.replace(
-            "history = \"full\"",
-            "history = { compaction_limit = 60000, retain_turns = 8 }",
-        );
-        let compact_draft = file::WritingConfigFile::parse(&compact)
-            .unwrap()
-            .draft(std::path::Path::new("."))
-            .unwrap();
-        assert_eq!(
-            compact_draft.history,
-            HistoryPolicy::compact(60000, 8).unwrap()
-        );
-
-        for (limit, retain) in [(512, 8), (60000, 0), (60000, 1001)] {
-            assert!(
-                HistoryPolicy::compact(limit, retain).is_err(),
-                "expected rejection for limit={limit}, retain={retain}"
-            );
-            let bad_toml = tracked.replace(
-                "history = \"full\"",
-                &format!("history = {{ compaction_limit = {limit}, retain_turns = {retain} }}"),
-            );
-            assert!(
-                file::WritingConfigFile::parse(&bad_toml).is_err(),
-                "expected TOML rejection for limit={limit}, retain={retain}"
-            );
+    #[test]
+    fn writer_file_validates_history_policy_for_each_stage() {
+        for stage in ["draft", "revision"] {
+            let mut value = source("writing.toml");
+            value[stage]["history"] = toml::Value::Table(toml::toml! {
+                compaction_limit = 60000
+                retain_turns = 8
+            });
+            let parsed = parse(&value).unwrap();
+            let settings = if stage == "draft" {
+                parsed.draft(base()).unwrap()
+            } else {
+                parsed.revision(base()).unwrap()
+            };
+            assert_eq!(settings.history, HistoryPolicy::compact(60000, 8).unwrap());
+            for (limit, retain) in [(512, 8), (60000, 0), (60000, 1001)] {
+                value[stage]["history"]["compaction_limit"] = limit.into();
+                value[stage]["history"]["retain_turns"] = retain.into();
+                assert!(
+                    parse(&value).is_err(),
+                    "{stage} limit={limit}, retain={retain}"
+                );
+            }
         }
     }
 
     #[test]
     fn empty_world_boundary_and_stage_prompts_are_rejected() {
-        let parsed =
-            file::WritingConfigFile::parse(include_str!("../../../../writing.toml")).unwrap();
-        let draft = parsed.draft(std::path::Path::new(".")).unwrap();
-        let revision = parsed.revision(std::path::Path::new(".")).unwrap();
+        let draft = draft();
+        let revision = revision();
 
         let mut empty_boundary = draft.clone().into_unchecked();
         empty_boundary.world_boundary = " \t\n".into();

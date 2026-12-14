@@ -47,12 +47,7 @@ pub(super) fn fixture(
     participants: &[&str],
 ) -> (DramaConfig, InterventionAssessment, DramaState, Vec<String>) {
     let actors = vec!["a".into(), "b".into(), "c".into()];
-    let mut config = nekos::components::planning::config::file::load_drama_config(
-        std::path::Path::new("planning.toml"),
-    )
-    .unwrap()
-    .unwrap()
-    .into_unchecked();
+    let mut config = crate::planning_test_support::drama_config();
     config.characterizations_mut().enabled = false;
     config.characterizations_mut().candidates.clear();
     config.event_designer_mut().comedy_review_enabled = false;

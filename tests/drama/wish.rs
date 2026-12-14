@@ -1,5 +1,6 @@
 use super::support::{catalog, eligible};
 use crate::common::RuntimeFixture;
+use crate::planning_test_support::fixture;
 use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::config::CheckedPlanningConfig;
 use nekos::components::planning::config::file::PlanningConfigFile;
@@ -22,7 +23,6 @@ use nekos::components::planning::{
     Background, PlanningTask, Recognition, RecognitionResult, RepetitionView, WorldPlanningSession,
 };
 use serde_json::{Value, json};
-use std::path::Path;
 
 fn planning_settings_from(
     planning: nekos::components::planning::config::PlanningConfig,
@@ -83,15 +83,10 @@ fn sample_wish(id: &str, owner: &str, partner: Option<&str>, origin_turn: usize)
 }
 
 #[test]
-fn wish_configs_are_explicit_validated_independent_and_version_gated() {
+fn runtime_binds_both_wish_gate_and_generation() {
     let runtime_fixture = RuntimeFixture::new();
-    let runtime_source = include_str!("../../runtime.toml");
-    let planning_source = include_str!("../../planning.toml");
-
     let runtime = runtime_fixture
-        .parse(runtime_source)
-        .unwrap()
-        .resolve(Path::new("runtime.toml"))
+        .load(std::path::Path::new(crate::common::RUNTIME_PATH))
         .unwrap();
     assert!(runtime.planning().contains_key(&PlanningTask::WishGate));
     assert!(
@@ -99,34 +94,22 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
             .planning()
             .contains_key(&PlanningTask::WishGeneration)
     );
+}
 
-    // Obsolete planning version is rejected.
-    let obsolete_planning = planning_source.replacen("version = 17", "version = 16", 1);
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &obsolete_planning,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_err()
-    );
+fn resolve(value: &toml::Value) -> nekos::config::Result<CheckedPlanningConfig> {
+    PlanningConfigFile::parse(&toml::to_string(value).unwrap())?
+        .resolve_checked(fixture::base())
+        .map(|planning| planning.expect("planning fixture is enabled"))
+}
 
-    // Independent partner_selection never inherits intervention.counterpart_selection.
-    let independent_uniform = planning_source.replacen(
-        "[drama_designer.intervention.counterpart_selection]\nmode = \"core_partner_bias\"\npartner_pairs = [[\"巧克力\", \"香草\"], [\"红豆\", \"椰子\"], [\"枫\", \"桂\"]]\ninclude_player = true\ncore_share = 0.25",
-        "[drama_designer.intervention.counterpart_selection]\nmode = \"uniform\"",
-        1,
-    );
-    assert_ne!(independent_uniform, planning_source);
-    let loaded = crate::common::config_with_source(
-        "planning_config",
-        &independent_uniform,
-        Path::new("."),
-        &runtime_fixture,
-    )
-    .unwrap();
-    let drama = loaded.drama_designer.unwrap();
+#[test]
+fn wish_partner_selection_never_inherits_intervention_policy() {
+    let source: toml::Value = toml::from_str(fixture::SOURCE).unwrap();
+    let mut ordinary = source.clone();
+    ordinary["drama_designer"]["intervention"]["counterpart_selection"] =
+        toml::Value::Table(toml::toml! { mode = "uniform" });
+    let planning = resolve(&ordinary).unwrap();
+    let drama = planning.drama().unwrap();
     assert!(matches!(
         drama.intervention().counterpart_selection,
         CounterpartSelectionConfig::Uniform {}
@@ -140,110 +123,120 @@ fn wish_configs_are_explicit_validated_independent_and_version_gated() {
         }
     ));
 
-    // Vice versa: wish.partner_selection = uniform while intervention stays core_partner_bias.
-    let wish_uniform = planning_source.replacen(
-        "[drama_designer.event_designer.wish.partner_selection]\nmode = \"core_partner_bias\"\npartner_pairs = [[\"巧克力\", \"香草\"], [\"红豆\", \"椰子\"], [\"枫\", \"桂\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true",
-        "[drama_designer.event_designer.wish.partner_selection]\nmode = \"uniform\"\ninclude_player = false\nallow_solo = false",
-        1,
-    );
-    assert_ne!(wish_uniform, planning_source);
-    let loaded_wish_uniform = crate::common::config_with_source(
-        "planning_config",
-        &wish_uniform,
-        Path::new("."),
-        &runtime_fixture,
-    )
-    .unwrap();
+    let mut independent = source;
+    independent["drama_designer"]["event_designer"]["wish"]["partner_selection"] =
+        toml::Value::Table(toml::toml! {
+            mode = "uniform"
+            include_player = false
+            allow_solo = false
+        });
+    let planning = resolve(&independent).unwrap();
+    let drama = planning.drama().unwrap();
     assert!(matches!(
-        loaded_wish_uniform
-            .drama_designer
-            .unwrap()
-            .event_designer()
-            .wish
-            .partner_selection,
+        drama.intervention().counterpart_selection,
+        CounterpartSelectionConfig::CorePartnerBias { .. }
+    ));
+    assert!(matches!(
+        drama.event_designer().wish.partner_selection,
         WishPartnerSelectionConfig::Uniform {
             include_player: false,
             allow_solo: false,
         }
     ));
+}
 
-    // Missing fields, unknown fields, and invalid bounds are rejected even when wish.enabled = false.
-    let disabled_wish = planning_source.replace(
-        "[drama_designer.event_designer.wish]\nenabled = true",
-        "[drama_designer.event_designer.wish]\nenabled = false",
-    );
-    for bad in [
-        planning_source.replace("target_pool_size = 3\n", ""),
-        planning_source.replace("max_dormant_wishes = 4\n", ""),
-        planning_source.replace("max_dormant_turns = 20\n", ""),
-        planning_source.replace("max_unperformed_attempts = 2\n", ""),
-        planning_source.replace("generation_cooldown_turns = 2\n", ""),
-        planning_source.replace("surface_cooldown_turns = 2\n", ""),
-        planning_source.replace("dedup_window = 12\n", ""),
-        planning_source.replace("allow_solo = true\n", ""),
-        planning_source.replace("target_pool_size = 3", "target_pool_size = 0"),
-        planning_source.replace("max_dormant_wishes = 4", "max_dormant_wishes = 2"),
-        planning_source.replace("max_dormant_turns = 20", "max_dormant_turns = 0"),
-        planning_source.replace(
-            "max_unperformed_attempts = 2",
-            "max_unperformed_attempts = 0",
-        ),
-        planning_source.replace("dedup_window = 12", "dedup_window = 0"),
-        disabled_wish.replace("target_pool_size = 3", "target_pool_size = 0"),
-        disabled_wish.replace(
-            "[drama_designer.event_designer.wish]\n",
-            "[drama_designer.event_designer.wish]\nextra_key = true\n",
-        ),
-        planning_source.replace(
-            "[\"枫\", \"桂\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true",
-            "[\"枫\", \"未知人物\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true",
-        ),
-    ] {
-        assert!(
-            crate::common::config_with_source(
-                "planning_config",
-                &bad,
-                Path::new("."),
-                &runtime_fixture
-            )
-            .is_err(),
-            "expected config rejection for mutated planning.toml"
-        );
+#[test]
+fn wish_requires_explicit_fields_and_valid_bounds_even_when_disabled() {
+    let mut source: toml::Value = toml::from_str(fixture::SOURCE).unwrap();
+    for enabled in [true, false] {
+        source["drama_designer"]["event_designer"]["wish"]["enabled"] = enabled.into();
+        resolve(&source).unwrap();
+        for field in [
+            "target_pool_size",
+            "max_dormant_wishes",
+            "max_dormant_turns",
+            "max_unperformed_attempts",
+            "generation_cooldown_turns",
+            "surface_cooldown_turns",
+            "dedup_window",
+            "allow_solo",
+        ] {
+            let mut bad = source.clone();
+            let wish = &mut bad["drama_designer"]["event_designer"]["wish"];
+            let section = if field == "allow_solo" {
+                &mut wish["partner_selection"]
+            } else {
+                wish
+            };
+            section.as_table_mut().unwrap().remove(field).unwrap();
+            let error = resolve(&bad).unwrap_err();
+            assert!(error.to_string().contains(field), "{error}");
+        }
+        for (field, value) in [
+            ("target_pool_size", 0),
+            ("max_dormant_wishes", 2),
+            ("max_dormant_turns", 0),
+            ("max_unperformed_attempts", 0),
+            ("dedup_window", 0),
+            ("extra_key", 1),
+        ] {
+            let mut bad = source.clone();
+            bad["drama_designer"]["event_designer"]["wish"]
+                .as_table_mut()
+                .unwrap()
+                .insert(field.into(), value.into());
+            let error = resolve(&bad).unwrap_err();
+            assert!(error.to_string().contains(field), "{error}");
+        }
     }
+}
 
-    // Disabling wish skips roster partner checks and wish prompt/gate loading.
-    let disabled_without_gate_prompt = disabled_wish
-        .replace(
-            "wish_gate = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/planning/wish-gate.md\"]\n",
-            "",
-        )
-        .replace("prompts/planning/wish-generation.md", "missing-wish.md")
-        .replace(
-            "[\"枫\", \"桂\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true",
-            "[\"枫\", \"未知人物\"]]\ninclude_player = true\ncore_share = 0.25\nallow_solo = true",
-        );
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &disabled_without_gate_prompt,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_ok()
-    );
+#[test]
+fn only_enabled_wish_checks_roster_and_loads_gate_and_generation_resources() {
+    let source: toml::Value = toml::from_str(fixture::SOURCE).unwrap();
+    let mut unknown_partner = source.clone();
+    unknown_partner["drama_designer"]["event_designer"]["wish"]["partner_selection"]["partner_pairs"]
+        [0][1] = "未知人物".into();
 
-    // Missing wish_eligible in drama-facets.json is rejected.
-    let mut facet_json: Vec<Value> =
-        serde_json::from_str(include_str!("../../prompts/drama-facets.json")).unwrap();
-    facet_json[0].as_object_mut().unwrap().remove("wish_eligible");
+    let mut missing_gate = source.clone();
+    missing_gate["planner"]["instructions_files"]
+        .as_table_mut()
+        .unwrap()
+        .remove("wish_gate")
+        .unwrap();
+
+    let mut missing_file = source;
+    missing_file["drama_designer"]["event_designer"]["wish"]["instructions_files"] =
+        toml::Value::Array(vec!["missing-wish.md".into()]);
+
+    for (mut edited, reason) in [
+        (unknown_partner, "partner_pairs"),
+        (missing_gate, "planner.instructions_files.wish_gate"),
+        (missing_file, "missing-wish.md"),
+    ] {
+        let error = resolve(&edited).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+        edited["drama_designer"]["event_designer"]["wish"]["enabled"] = false.into();
+        resolve(&edited).unwrap();
+    }
+}
+
+#[test]
+fn facet_requires_explicit_wish_eligibility() {
+    let mut facets: Vec<Value> =
+        serde_json::from_str(include_str!("../fixtures/config/prompts/drama-facets.json")).unwrap();
+    facets[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("wish_eligible")
+        .unwrap();
     let temp = tempfile::tempdir().unwrap();
     let bad_facets = temp.path().join("bad-facets.json");
-    std::fs::write(&bad_facets, serde_json::to_string(&facet_json).unwrap()).unwrap();
-    let with_bad_facets = planning_source.replace(
-        "prompts/drama-facets.json",
-        &bad_facets.display().to_string(),
-    );
-    assert!(PlanningConfigFile::parse(&with_bad_facets).and_then(|f| f.resolve_checked(Path::new("."))).is_err());
+    std::fs::write(&bad_facets, serde_json::to_string(&facets).unwrap()).unwrap();
+    let mut source: toml::Value = toml::from_str(fixture::SOURCE).unwrap();
+    source["drama_designer"]["facet_catalog_file"] = bad_facets.to_str().unwrap().into();
+    let error = resolve(&source).unwrap_err();
+    assert!(error.to_string().contains("wish_eligible"), "{error}");
 }
 
 #[test]
@@ -315,11 +308,8 @@ fn wish_gate_and_generation_wire_contracts_enforce_invariants() {
 
 #[test]
 fn wish_generation_plan_samples_deterministically_and_respects_eligibility_dedup_and_solo() {
-    let runtime_fixture = RuntimeFixture::new();
-    let mut cfg =
-        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let planning = cfg.planner.take().unwrap();
-    let mut drama = cfg.drama_designer.take().unwrap().into_unchecked();
+    let (planning, drama) = fixture::checked().into_unchecked();
+    let mut drama = drama.unwrap().into_unchecked();
     drama.intervention_mut().counterpart_selection = CounterpartSelectionConfig::Uniform {};
     drama.event_designer_mut().wish.target_pool_size = 7;
     drama.event_designer_mut().wish.max_dormant_wishes = 8;
@@ -361,7 +351,7 @@ fn wish_generation_plan_samples_deterministically_and_respects_eligibility_dedup
     assert!(plan_a.seed_trace.partners.contains(&Some("嘉祥".into())));
     assert!(plan_a.seed_trace.partners.contains(&Some("枫".into())));
     assert!(plan_a.seed_trace.partners.contains(&None));
-    // wish_eligible = false facets (e.g. maple_5, cinnamon_3, vanilla_humor) are excluded.
+    // Ineligible facets are excluded.
     let ineligible: std::collections::BTreeSet<&str> = settings
         .drama()
         .unwrap()
@@ -430,12 +420,11 @@ fn wish_generation_plan_samples_deterministically_and_respects_eligibility_dedup
 
 #[test]
 fn pending_wish_reserves_capacity_for_its_return() {
-    let fixture = RuntimeFixture::new();
-    let mut cfg = crate::common::load_config(Path::new("runtime.toml"), &fixture).unwrap();
-    let mut drama = cfg.drama_designer.take().unwrap().into_unchecked();
+    let (planning, drama) = fixture::checked().into_unchecked();
+    let mut drama = drama.unwrap().into_unchecked();
     drama.event_designer_mut().wish.target_pool_size = 1;
     drama.event_designer_mut().wish.max_dormant_wishes = 1;
-    let settings = planning_settings_from(cfg.planner.take().unwrap(), drama);
+    let settings = planning_settings_from(planning, drama);
 
     let mut state = DramaState::default();
     let mut pending = sample_wish("pending", "巧克力", None, 1);
@@ -474,11 +463,8 @@ fn pending_wish_reserves_capacity_for_its_return() {
 
 #[test]
 fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
-    let runtime_fixture = RuntimeFixture::new();
-    let mut cfg =
-        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let planning = cfg.planner.take().unwrap();
-    let mut drama = cfg.drama_designer.take().unwrap().into_unchecked();
+    let (planning, drama) = fixture::checked().into_unchecked();
+    let mut drama = drama.unwrap().into_unchecked();
     drama.event_designer_mut().environment.enabled = false;
     drama.event_designer_mut().reactive_comedy.enabled = false;
     drama.event_designer_mut().wish.turn_pressure = 12.0;
@@ -1063,9 +1049,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
         visible: vec![],
         offscreen_exits: vec![],
     });
-    let wish_contracts: nekos::components::planning::drama::events::WishWriterContracts =
-        serde_json::from_str(include_str!("../../prompts/planning/wish-writer-contracts.json"))
-            .unwrap();
+    let wish_contracts = fixture::checked().writer_contracts().wish.unwrap();
     let writer_contracts = nekos::components::planning::WriterContracts {
         drama: None,
         environment: None,
@@ -1278,11 +1262,10 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
     assert_eq!(unperf_2.wishes[0].unperformed_attempts, 2);
 
     // 4. max_dormant_turns expires aged Dormant wish during advance.
-    let mut cfg =
-        crate::common::load_config(Path::new("runtime.toml"), &RuntimeFixture::new()).unwrap();
-    let mut dcfg = cfg.drama_designer.take().unwrap().into_unchecked();
+    let (planning, drama) = fixture::checked().into_unchecked();
+    let mut dcfg = drama.unwrap().into_unchecked();
     dcfg.event_designer_mut().wish.max_dormant_turns = 5;
-    let chars = cfg.planner.take().unwrap().characters.clone();
+    let chars = planning.characters.clone();
     let checked = dcfg.check(&chars).unwrap();
     let mut aged_state = DramaState::default();
     aged_state

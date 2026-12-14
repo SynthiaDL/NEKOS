@@ -186,7 +186,8 @@ fn current_state_requires_explicit_relationship_fields_instead_of_legacy_default
 
 #[test]
 fn relationship_configuration_has_explicit_independent_fields_even_when_disabled() {
-    let original: toml::Value = toml::from_str(include_str!("../planning.toml")).unwrap();
+    let original: toml::Value =
+        toml::from_str(include_str!("fixtures/config/planning.toml")).unwrap();
     for field in [
         "enabled",
         "base_probability",
@@ -200,8 +201,12 @@ fn relationship_configuration_has_explicit_independent_fields_even_when_disabled
             edited["relationship_characterizations"]
                 .as_table_mut()
                 .unwrap()
-                .remove(field);
-            assert!(PlanningConfigFile::parse(&toml::to_string(&edited).unwrap()).is_err());
+                .remove(field)
+                .unwrap();
+            let error = PlanningConfigFile::parse(&toml::to_string(&edited).unwrap())
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains(field), "{error}");
         }
     }
     let mut independent = original;
@@ -210,7 +215,7 @@ fn relationship_configuration_has_explicit_independent_fields_even_when_disabled
         "does-not-exist-ordinary-catalog.json".into();
     let planning = PlanningConfigFile::parse(&toml::to_string(&independent).unwrap())
         .unwrap()
-        .planner(Path::new("."))
+        .planner(Path::new("tests/fixtures/config"))
         .unwrap()
         .unwrap();
     assert!(planning.relationships.enabled);
@@ -219,24 +224,32 @@ fn relationship_configuration_has_explicit_independent_fields_even_when_disabled
 
 #[test]
 fn group_catalog_rejects_unknown_mismatched_duplicate_members_and_duplicate_groups() {
-    let original: toml::Value = toml::from_str(include_str!("../planning.toml")).unwrap();
-    let configured: Vec<nekos::components::planning::relationship::Group> =
-        serde_json::from_str(include_str!("../prompts/relationship-groups.json")).unwrap();
-    let mut variants = Vec::new();
+    let original: toml::Value =
+        toml::from_str(include_str!("fixtures/config/planning.toml")).unwrap();
+    let configured: Vec<nekos::components::planning::relationship::Group> = serde_json::from_str(
+        include_str!("fixtures/config/prompts/relationship-groups.json"),
+    )
+    .unwrap();
+    PlanningConfigFile::parse(&toml::to_string(&original).unwrap())
+        .unwrap()
+        .planner(Path::new("tests/fixtures/config"))
+        .unwrap()
+        .unwrap();
     let mut unknown = configured.clone();
     unknown[0].candidate_ids[0] = "not-configured".into();
-    variants.push(unknown);
     let mut wrong_actor = configured.clone();
     wrong_actor[0].actor = "红豆".into();
-    variants.push(wrong_actor);
     let mut duplicate_member = configured.clone();
     let repeated = duplicate_member[0].candidate_ids[0].clone();
     duplicate_member[0].candidate_ids.push(repeated);
-    variants.push(duplicate_member);
     let mut duplicate_group = configured;
     duplicate_group.push(duplicate_group[0].clone());
-    variants.push(duplicate_group);
-    for variant in variants {
+    for (variant, reason) in [
+        (unknown, "unknown candidate"),
+        (wrong_actor, "must match"),
+        (duplicate_member, "appears more than once"),
+        (duplicate_group, "duplicate group.id"),
+    ] {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("groups.json");
         std::fs::write(&path, serde_json::to_string(&variant).unwrap()).unwrap();
@@ -244,7 +257,10 @@ fn group_catalog_rejects_unknown_mismatched_duplicate_members_and_duplicate_grou
         edited["relationship_characterizations"]["group_catalog_file"] =
             path.to_str().unwrap().into();
         let file = PlanningConfigFile::parse(&toml::to_string(&edited).unwrap()).unwrap();
-        assert!(file.planner(Path::new(".")).is_err());
+        let error = file
+            .planner(Path::new("tests/fixtures/config"))
+            .unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
     }
 }
 

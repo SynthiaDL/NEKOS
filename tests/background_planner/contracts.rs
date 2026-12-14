@@ -5,10 +5,8 @@ use nekos::config::Error as ConfigError;
 
 #[test]
 fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let p = planner_with_drama(true);
-    let config =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let config = crate::fixture::checked();
     let tasks = p.recognition_tasks().unwrap();
     let persona = tasks
         .iter()
@@ -28,7 +26,7 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
         .next()
         .unwrap();
     let catalog: Vec<serde_json::Value> = serde_json::from_str(catalog_line).unwrap();
-    let facets = config.drama_designer.as_ref().unwrap().facets();
+    let facets = config.drama().unwrap().facets();
     assert_eq!(catalog.len(), facets.len());
     for (entry, facet) in catalog.iter().zip(facets) {
         assert_eq!(entry["id"], facet.id);
@@ -213,33 +211,30 @@ fn background_task_projects_offscreen_timing_and_stint_trajectory() {
 
 #[test]
 fn obsolete_configuration_versions_and_fields_are_rejected() {
-    let source = std::fs::read_to_string("planning.toml").unwrap();
+    use nekos::components::planning::config::file::{PLANNING_CONFIG_VERSION, PlanningConfigFile};
+    let source: toml::Value = toml::from_str(crate::fixture::SOURCE).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for version in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18] {
-        let path = dir.path().join("planning.toml");
-        std::fs::write(
-            &path,
-            source.replacen("version = 17", &format!("version = {version}"), 1),
-        )
-        .unwrap();
+    let path = dir.path().join("planning.toml");
+    for version in (0..PLANNING_CONFIG_VERSION).chain([PLANNING_CONFIG_VERSION + 1]) {
+        let mut obsolete = source.clone();
+        obsolete["version"] = version.into();
+        std::fs::write(&path, toml::to_string(&obsolete).unwrap()).unwrap();
         let error = anyhow::Error::new(
             nekos::components::planning::config::file::load_planning_config(&path).unwrap_err(),
         );
         assert!(matches!(
             error.root_cause().downcast_ref::<ConfigError>(),
-            Some(ConfigError::InvalidConfiguration(_))
+            Some(ConfigError::InvalidConfiguration(message)) if message.contains("unsupported planning config version")
         ));
     }
-    let path = dir.path().join("planning.toml");
-    std::fs::write(
-        &path,
-        source.replace(
-            "probability_divisor = 12.0",
-            "probability_divisor = 12.0\nmax_probability = 0.1",
-        ),
-    )
-    .unwrap();
-    assert!(nekos::components::planning::config::file::PlanningConfigFile::load(&path).is_err());
+    let mut unknown = source;
+    unknown["drama_designer"]
+        .as_table_mut()
+        .unwrap()
+        .insert("max_probability".into(), 0.1.into());
+    std::fs::write(&path, toml::to_string(&unknown).unwrap()).unwrap();
+    let error = PlanningConfigFile::load(&path).err().unwrap();
+    assert!(format!("{error:?}").contains("max_probability"));
 }
 
 #[test]
@@ -311,9 +306,7 @@ fn parallel_schemas_omit_redundant_evidence_text() {
 #[test]
 fn background_only_configuration_never_loads_drama_resources() {
     use nekos::components::planning::{WorldPlanningSession, config::file::PlanningConfigFile};
-    use std::path::Path;
-    let mut source: toml::Value =
-        toml::from_str(&std::fs::read_to_string("planning.toml").unwrap()).unwrap();
+    let mut source: toml::Value = toml::from_str(crate::fixture::SOURCE).unwrap();
     source["drama_designer"]["enabled"] = false.into();
     source["relationship_characterizations"]["enabled"] = false.into();
     source["planner"]["instructions_files"]["persona"] =
@@ -324,7 +317,7 @@ fn background_only_configuration_never_loads_drama_resources() {
     source["drama_designer"]["event_designer"]["comedy"]["instructions_files"] =
         toml::Value::Array(vec!["missing-opening.md".into()]);
     let file = PlanningConfigFile::parse(&toml::to_string(&source).unwrap()).unwrap();
-    let checked_planning = file.resolve(Path::new(".")).unwrap().unwrap();
+    let checked_planning = file.resolve(crate::fixture::base()).unwrap().unwrap();
     assert!(checked_planning.drama().is_none());
     let fixture = planner();
     let session = WorldPlanningSession::new(
@@ -345,11 +338,10 @@ fn background_only_configuration_never_loads_drama_resources() {
 #[test]
 fn enabled_drama_requires_planner_before_reading_its_resources() {
     use nekos::components::planning::config::file::PlanningConfigFile;
-    let source = std::fs::read_to_string("planning.toml")
-        .unwrap()
-        .replace("prompts/drama-facets.json", "missing-drama-catalog.json");
-    let file = PlanningConfigFile::parse(&source).unwrap();
-    let error = file.drama(std::path::Path::new("."), None).unwrap_err();
+    let mut source: toml::Value = toml::from_str(crate::fixture::SOURCE).unwrap();
+    source["drama_designer"]["facet_catalog_file"] = "missing-drama-catalog.json".into();
+    let file = PlanningConfigFile::parse(&toml::to_string(&source).unwrap()).unwrap();
+    let error = file.drama(crate::fixture::base(), None).unwrap_err();
     assert!(matches!(error, ConfigError::InvalidConfiguration(_)));
     assert!(error.to_string().contains("enabled drama requires planner"));
 }
@@ -358,11 +350,9 @@ fn enabled_drama_requires_planner_before_reading_its_resources() {
 fn checked_planning_prompts_render_the_session_player_character() {
     use nekos::components::planning::config::CheckedPlanningConfig;
     use nekos::components::planning::{PlanningTask, WorldPlanningSession};
-    let runtime_fixture = crate::common::RuntimeFixture::new();
 
-    let mut config =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let mut planning = config.planner.take().unwrap();
+    let config = crate::fixture::checked();
+    let (mut planning, _) = config.into_unchecked();
     planning.instructions.insert(
         PlanningTask::Background,
         "Independent background instructions for {{PLAYER_CHARACTER}}".into(),
@@ -397,9 +387,7 @@ fn background_task_binds_configured_history_policy_and_prefix_scope() {
     use nekos_contracts::persistence::ArchivedTurn;
     use nekos_inference::{CompactionPolicy, ContextKind};
 
-    let runtime_fixture = crate::common::RuntimeFixture::new();
-    let config =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let config = crate::fixture::checked();
     let transcript: Vec<_> = (1..=3)
         .map(|turn| TranscriptTurn {
             turn: ArchivedTurn {
@@ -435,13 +423,13 @@ fn background_task_binds_configured_history_policy_and_prefix_scope() {
     assert_eq!(logical.history.len(), 3);
 
     // 2. Compact policy + prefix_scope = Private
-    let mut planning = config.planner.clone().unwrap();
+    let (mut planning, drama) = config.into_unchecked();
     planning.background = BackgroundContextConfig {
         history: HistoryPolicy::compact(20_000, 1).unwrap(),
         prefix_scope: PrefixScope::Private,
         contract: planning.background.contract.clone(),
     };
-    let checked = CheckedPlanningConfig::new(planning, config.drama_designer.clone()).unwrap();
+    let checked = CheckedPlanningConfig::new(planning, drama).unwrap();
     let session = WorldPlanningSession::new(
         nekos::components::planning::state::StoredPlanningState::new(planner.state().clone())
             .check()
@@ -479,14 +467,12 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
     use nekos::components::planning::drama::events::{CharacterWish, WishStatus};
     use nekos::components::planning::state::PlanningState;
 
-    let runtime_fixture = crate::common::RuntimeFixture::new();
-    let config =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let planner = config.planner.unwrap();
-    let mut drama = config.drama_designer.unwrap().into_unchecked();
+    let config = crate::fixture::checked();
+    let (planner, drama) = config.into_unchecked();
+    let mut drama = drama.unwrap().into_unchecked();
     drama.intervention_mut().activity_coupling.enabled = true;
     drama.intervention_mut().activity_coupling.instructions =
-        std::fs::read_to_string("prompts/planning/activity-coupling.md").unwrap();
+        include_str!("../fixtures/config/prompts/planning/activity-coupling.md").into();
     let drama = drama.check(&planner.characters).unwrap();
     let checked = CheckedPlanningConfig::new(planner, Some(drama)).unwrap();
     let mut state = PlanningState::default();

@@ -1,6 +1,6 @@
 use super::clients::{FakeReviewClient, FakeWriter, isolated_turn_prompts, output};
-use crate::common::StartupFixture;
-use crate::common::{PlanningFixture, fixture_runtime};
+use crate::support::TurnFixture;
+use crate::support::{PlanningFixture, fixture_runtime};
 use nekos::components::planning::persistence::planning_state;
 
 use nekos_inference::types::ModelOutput;
@@ -200,12 +200,10 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
 }
 
 /// Background-only workflow configuration with no drama catalogs or policies loaded.
-pub(crate) fn background_prompts(
-    runtime_fixture: &crate::common::RuntimeFixture,
-) -> StartupFixture {
-    let mut p = isolated_turn_prompts(runtime_fixture);
+pub(crate) fn background_prompts() -> TurnFixture {
+    let mut p = isolated_turn_prompts();
     p.planner = nekos::components::planning::config::file::load_planning_config(
-        std::path::Path::new("planning.toml"),
+        &crate::planning_config::base().join("planning.toml"),
     )
     .unwrap()
     .map(|checked| checked.into_unchecked().0);
@@ -213,14 +211,13 @@ pub(crate) fn background_prompts(
     p
 }
 
-pub(crate) fn endpoint_prompts(runtime_fixture: &crate::common::RuntimeFixture) -> StartupFixture {
-    let mut p = isolated_turn_prompts(runtime_fixture);
-    let production =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), runtime_fixture).unwrap();
-    p.planner = production.planner;
-    p.drama_designer = production.drama_designer;
-    p.planner.as_mut().unwrap().relationships.enabled = false;
-    crate::typestate::edit_drama(&mut p, |drama| {
+pub(crate) fn drama_prompts() -> TurnFixture {
+    let mut p = isolated_turn_prompts();
+    let (mut planner, drama) = crate::planning_config::checked().into_unchecked();
+    planner.relationships.enabled = false;
+    p.planner = Some(planner);
+    p.drama_designer = drama;
+    p.edit_drama(|drama| {
         drama.intervention_mut().activity_coupling.enabled = false;
         // Existing fixtures exercise the pre-review pipeline; review regressions opt in below.
         drama.event_designer_mut().comedy_review_enabled = false;
@@ -232,6 +229,13 @@ pub(crate) fn endpoint_prompts(runtime_fixture: &crate::common::RuntimeFixture) 
         *drama.turn_pressure_mut() = 12.0;
         // Most endpoint fixtures do not exercise characterization applicability.
         drama.characterizations_mut().enabled = false;
+    });
+    p
+}
+
+pub(crate) fn endpoint_prompts() -> TurnFixture {
+    let mut p = drama_prompts();
+    p.edit_drama(|drama| {
         // These endpoint-only regressions deliberately avoid the opt-in creative call.
         for f in drama.facets_mut() {
             f.impact = nekos::components::planning::drama::Impact::SingleOrMultiBeat;
@@ -246,12 +250,11 @@ pub(crate) fn endpoint_prompts(runtime_fixture: &crate::common::RuntimeFixture) 
 
 /// Seed committed comparison turns without allocating drama during fixture setup.
 pub(crate) async fn warmup_drama(
-    runtime_fixture: &crate::common::RuntimeFixture,
     storage: &Storage,
     session: &nekos_contracts::persistence::Session,
 ) -> nekos_contracts::persistence::Session {
-    let mut warmup = endpoint_prompts(runtime_fixture);
-    crate::typestate::edit_drama(&mut warmup, |config| {
+    let mut warmup = endpoint_prompts();
+    warmup.edit_drama(|config| {
         *config.turn_pressure_mut() = 0.0;
         *config.minute_cap_mut() = 0.0;
     });
@@ -411,16 +414,12 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
     }
 }
 
-pub(crate) fn event_prompts(runtime_fixture: &crate::common::RuntimeFixture) -> StartupFixture {
-    let mut p = endpoint_prompts(runtime_fixture);
-    let original =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), runtime_fixture).unwrap();
-    crate::typestate::edit_drama(&mut p, |drama| {
+pub(crate) fn event_prompts() -> TurnFixture {
+    let mut p = drama_prompts();
+    p.edit_drama(|drama| {
         drama.event_designer_mut().facet_comedy.enabled = true;
         drama.event_designer_mut().facet_comedy.probability = 1.0;
-        drama
-            .facets_mut()
-            .clone_from(original.drama_designer.unwrap().facets());
+
         for f in drama.facets_mut() {
             f.comedy_eligible = true;
             f.profiles.retain(|p| {

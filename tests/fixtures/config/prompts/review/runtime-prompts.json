@@ -1,0 +1,11 @@
+{
+  "world_header_note": "fixture review world",
+  "continuity_timing_note": "fixture timing",
+  "proposal_feedback_note": "fixture proposal",
+  "verification_followup_intro": "fixture followup",
+  "no_hard_requirements": "fixture no requirements",
+  "findings_intro": "fixture findings",
+  "soft_adjustments_intro": "测试软约束残留不判失败，保留玩家控制权",
+  "writer_rejection_requirements_intro": "fixture writer rejection",
+  "rejection_requirements_intro": "测试终验检查"
+}

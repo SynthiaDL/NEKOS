@@ -780,15 +780,20 @@ pub fn load_drama_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::planning_test_support::fixture;
+
+    fn sample() -> toml::Value {
+        toml::from_str(fixture::SOURCE).unwrap()
+    }
+
+    fn parse(value: &toml::Value) -> Result<PlanningConfigFile> {
+        PlanningConfigFile::parse(&toml::to_string(value).unwrap())
+    }
 
     #[test]
-    fn checked_planning_toml_and_prompts_load_cleanly() {
-        let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml"));
-        let file = PlanningConfigFile::load(path).unwrap();
-        let checked = file
-            .resolve_checked(Path::new(env!("CARGO_MANIFEST_DIR")))
-            .unwrap()
-            .unwrap();
+    fn planning_file_loads_explicit_policies_and_contracts() {
+        let file = PlanningConfigFile::load(&fixture::base().join("planning.toml")).unwrap();
+        let checked = file.resolve_checked(fixture::base()).unwrap().unwrap();
         assert_eq!(checked.background.history, HistoryPolicy::full());
         assert_eq!(
             checked.background_prefix_scope().as_option(),
@@ -809,14 +814,8 @@ mod tests {
         );
         assert!(drama.event_designer().wish.enabled);
         assert!(drama.facets().iter().any(|f| f.wish_eligible));
-        assert_eq!(
-            checked.protocol_correction(),
-            "Repair only this component. Nothing was committed. Preserve valid decisions."
-        );
-        assert_eq!(
-            checked.background.contract,
-            "仅写离屏变化与跳时终态，不为前台建条目，不重演跳时中间经过。"
-        );
+        assert_eq!(checked.protocol_correction(), "FIXTURE_PROTOCOL_CORRECTION");
+        assert_eq!(checked.background.contract, "FIXTURE_BACKGROUND_CONTRACT");
         let contracts = checked.writer_contracts();
         assert!(contracts.drama.is_some());
         assert!(contracts.environment.is_some());
@@ -825,84 +824,46 @@ mod tests {
     }
 
     #[test]
-    fn rejects_v16_and_invalid_logical_window_combinations() {
-        let source = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/planning.toml"
-        ))
-        .unwrap();
-        let v16 = source.replacen("version = 17", "version = 16", 1);
-        assert_ne!(v16, source);
-        assert!(PlanningConfigFile::parse(&v16).is_err());
-
-        let under_retained = source.replacen(
-            "history = { compaction_limit = 55000, retain_turns = 8 }\nmetric_window = 8",
-            "history = { compaction_limit = 55000, retain_turns = 4 }\nmetric_window = 8",
-            1,
+    fn rejects_previous_version_and_under_retained_logical_windows() {
+        let mut obsolete = sample();
+        obsolete["version"] = (PLANNING_CONFIG_VERSION - 1).into();
+        assert!(
+            matches!(parse(&obsolete), Err(Error::InvalidConfiguration(message))
+            if message.contains("unsupported planning config version"))
         );
-        let file = PlanningConfigFile::parse(&under_retained).unwrap();
-        let err = file
-            .resolve_checked(Path::new(env!("CARGO_MANIFEST_DIR")))
+
+        let mut under_retained = sample();
+        under_retained["planner"]["persona"]["history"]["retain_turns"] = 4.into();
+        let err = parse(&under_retained)
+            .unwrap()
+            .resolve_checked(fixture::base())
             .unwrap_err();
         assert!(err.to_string().contains("planner.persona.metric_window"));
     }
 
     #[test]
     fn disabled_optional_features_require_declared_file_keys_but_skip_reading_them() {
-        let source = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/planning.toml"
-        ))
-        .unwrap();
-        // Omitting a declared *_file key fails TOML parsing even when the feature is disabled.
-        let missing_wish_contract = source
-            .replacen(
-                "[drama_designer.event_designer.wish]\nenabled = true",
-                "[drama_designer.event_designer.wish]\nenabled = false",
-                1,
-            )
-            .replacen(
-                "writer_contracts_file = \"prompts/planning/wish-writer-contracts.json\"\n",
-                "",
-                1,
-            );
-        assert!(PlanningConfigFile::parse(&missing_wish_contract).is_err());
+        let base = fixture::base();
+        let mut value = sample();
+        let events = &mut value["drama_designer"]["event_designer"];
+        events["environment"]["enabled"] = false.into();
+        events["wish"]["enabled"] = false.into();
+        let wish = events["wish"].as_table_mut().unwrap();
+        wish.remove("writer_contracts_file").unwrap();
+        let error = parse(&value).err().unwrap();
+        assert!(error.to_string().contains("writer_contracts_file"));
 
-        // When disabled, pointing *_file to nonexistent files succeeds and yields None contracts.
-        let disabled_optionals = source
-            .replacen(
-                "[drama_designer.event_designer.environment]\nenabled = true",
-                "[drama_designer.event_designer.environment]\nenabled = false",
-                1,
-            )
-            .replacen(
-                "writer_contract_file = \"prompts/planning/environment-writer-contract.md\"",
-                "writer_contract_file = \"prompts/planning/does-not-exist-env.md\"",
-                1,
-            )
-            .replacen(
-                "[drama_designer.event_designer.wish]\nenabled = true",
-                "[drama_designer.event_designer.wish]\nenabled = false",
-                1,
-            )
-            .replacen(
-                "writer_contracts_file = \"prompts/planning/wish-writer-contracts.json\"",
-                "writer_contracts_file = \"prompts/planning/does-not-exist-wish.json\"",
-                1,
-            )
-            .replacen(
-                "[relationship_characterizations]\nenabled = true",
-                "[relationship_characterizations]\nenabled = false",
-                1,
-            )
-            .replacen(
-                "writer_contract_file = \"prompts/planning/relationship-writer-contract.md\"",
-                "writer_contract_file = \"prompts/planning/does-not-exist-rel.md\"",
-                1,
-            );
-        let checked = PlanningConfigFile::parse(&disabled_optionals)
+        let events = &mut value["drama_designer"]["event_designer"];
+        events["wish"]
+            .as_table_mut()
             .unwrap()
-            .resolve_checked(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .insert("writer_contracts_file".into(), "missing-wish.json".into());
+        events["environment"]["writer_contract_file"] = "missing-env.md".into();
+        value["relationship_characterizations"]["enabled"] = false.into();
+        value["relationship_characterizations"]["writer_contract_file"] = "missing-rel.md".into();
+        let checked = parse(&value)
+            .unwrap()
+            .resolve_checked(base)
             .unwrap()
             .unwrap();
         let contracts = checked.writer_contracts();
@@ -911,65 +872,34 @@ mod tests {
         assert!(contracts.wish.is_none());
         assert!(contracts.relationship.is_none());
 
-        // Disabling drama skips reading drama writer_contracts_file too.
-        let disabled_drama = source
-            .replacen(
-                "[drama_designer]\nenabled = true",
-                "[drama_designer]\nenabled = false",
-                1,
-            )
-            .replacen(
-                "writer_contracts_file = \"prompts/planning/drama-writer-contracts.json\"",
-                "writer_contracts_file = \"prompts/planning/does-not-exist-drama.json\"",
-                1,
-            );
-        let checked_no_drama = PlanningConfigFile::parse(&disabled_drama)
+        let mut drama = sample();
+        drama["drama_designer"]["writer_contracts_file"] = "missing-drama.json".into();
+        assert!(parse(&drama).unwrap().resolve_checked(base).is_err());
+        drama["drama_designer"]["enabled"] = false.into();
+        let checked = parse(&drama)
             .unwrap()
-            .resolve_checked(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .resolve_checked(base)
             .unwrap()
             .unwrap();
-        assert!(checked_no_drama.writer_contracts().drama.is_none());
+        assert!(checked.writer_contracts().drama.is_none());
     }
 
     #[test]
     fn disabled_planner_skips_external_files_and_roster_but_validates_static_ranges() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let source = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/planning.toml"
-        ))
-        .unwrap();
-        let disabled = source
-            .replacen("[planner]\nenabled = true", "[planner]\nenabled = false", 1)
-            .replacen(
-                "[drama_designer]\nenabled = true",
-                "[drama_designer]\nenabled = false",
-                1,
-            )
-            .replacen(
-                "characters = [\"巧克力\", \"香草\", \"红豆\", \"椰子\", \"枫\", \"桂\", \"水无月时雨\", \"草莓\"]",
-                "characters = [\"\", \"dup\", \"dup\"]",
-                1,
-            )
-            .replacen(
-                "protocol_correction_file = \"prompts/planning/protocol-correction.md\"",
-                "protocol_correction_file = \"prompts/planning/missing-protocol.md\"",
-                1,
-            )
-            .replacen(
-                "contract_file = \"prompts/planning/background-contract.md\"",
-                "contract_file = \"prompts/planning/missing-bg-contract.md\"",
-                1,
-            )
-            .replacen(
-                "\"prompts/planning/background.md\"",
-                "\"prompts/planning/missing-background.md\"",
-                1,
-            )
-            .replacen("drama-facets.json", "missing-facets.json", 1)
-            .replacen("relationship-groups.json", "missing-groups.json", 1);
-
-        let file = PlanningConfigFile::parse(&disabled).unwrap();
+        let base = fixture::base();
+        let mut disabled = sample();
+        let planner = &mut disabled["planner"];
+        planner["enabled"] = false.into();
+        planner["characters"] = toml::Value::Array(vec!["".into(), "dup".into(), "dup".into()]);
+        planner["protocol_correction_file"] = "missing-protocol.md".into();
+        planner["background"]["contract_file"] = "missing-bg-contract.md".into();
+        planner["instructions_files"]["background"] =
+            toml::Value::Array(vec!["missing-background.md".into()]);
+        disabled["drama_designer"]["enabled"] = false.into();
+        disabled["drama_designer"]["facet_catalog_file"] = "missing-facets.json".into();
+        disabled["relationship_characterizations"]["group_catalog_file"] =
+            "missing-groups.json".into();
+        let file = parse(&disabled).unwrap();
         assert!(file.clone().resolve_checked(base).unwrap().is_none());
         assert!(file.planner(base).unwrap().is_none());
 
@@ -1035,9 +965,9 @@ mod tests {
                 }),
             ),
         ] {
-            let mut value: toml::Value = toml::from_str(&disabled).unwrap();
+            let mut value = disabled.clone();
             mutate(&mut value);
-            let parsed = PlanningConfigFile::parse(&toml::to_string(&value).unwrap()).unwrap();
+            let parsed = parse(&value).unwrap();
             assert!(
                 parsed.clone().resolve_checked(base).is_err(),
                 "{label} must fail resolve_checked when planner is disabled"
@@ -1049,55 +979,30 @@ mod tests {
         }
 
         // Invalid background.prefix_scope is rejected during TOML parsing even when planner is disabled.
-        let mut bad_scope: toml::Value = toml::from_str(&disabled).unwrap();
+        let mut bad_scope = disabled.clone();
         bad_scope["planner"]["background"]["prefix_scope"] = "   ".into();
-        assert!(PlanningConfigFile::parse(&toml::to_string(&bad_scope).unwrap()).is_err());
+        assert!(parse(&bad_scope).is_err());
     }
 
     #[test]
     fn disabled_drama_skips_external_files_and_roster_but_validates_static_ranges() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let source = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/planning.toml"
-        ))
-        .unwrap();
-        let disabled = source
-            .replacen(
-                "[drama_designer]\nenabled = true",
-                "[drama_designer]\nenabled = false",
-                1,
-            )
-            .replacen(
-                "[relationship_characterizations]\nenabled = true",
-                "[relationship_characterizations]\nenabled = false",
-                1,
-            )
-            .replacen(
-                "characters = [\"巧克力\", \"香草\", \"红豆\", \"椰子\", \"枫\", \"桂\", \"水无月时雨\", \"草莓\"]",
-                "characters = [\"甲\", \"乙\"]",
-                1,
-            )
-            .replacen("drama-facets.json", "missing-facets.json", 1)
-            .replacen(
-                "characterization_catalog_file = \"prompts/drama-characterizations.json\"",
-                "characterization_catalog_file = \"prompts/missing-char.json\"",
-                1,
-            )
-            .replacen(
-                "drama-writer-contracts.json",
-                "missing-drama-contracts.json",
-                1,
-            )
-            .replacen("prompts/planning/setups.md", "prompts/planning/missing-setups.md", 1)
-            .replacen("prompts/planning/payoff.md", "prompts/planning/missing-payoff.md", 1)
-            .replacen(
-                "wish-writer-contracts.json",
-                "missing-wish-contracts.json",
-                1,
-            );
+        let base = fixture::base();
+        let mut disabled = sample();
+        disabled["relationship_characterizations"]["enabled"] = false.into();
+        disabled["planner"]["characters"] = toml::Value::Array(vec!["甲".into(), "乙".into()]);
+        let drama = &mut disabled["drama_designer"];
+        drama["enabled"] = false.into();
+        drama["facet_catalog_file"] = "missing-facets.json".into();
+        drama["characterization_catalog_file"] = "missing-char.json".into();
+        drama["writer_contracts_file"] = "missing-drama-contracts.json".into();
+        for task in ["setups", "payoff"] {
+            drama["event_designer"][task]["instructions_files"] =
+                toml::Value::Array(vec![format!("missing-{task}.md").into()]);
+        }
+        drama["event_designer"]["wish"]["writer_contracts_file"] =
+            "missing-wish-contracts.json".into();
 
-        let checked = PlanningConfigFile::parse(&disabled)
+        let checked = parse(&disabled)
             .unwrap()
             .resolve_checked(base)
             .unwrap()
@@ -1251,11 +1156,9 @@ mod tests {
                 }),
             ),
         ] {
-            let mut value: toml::Value = toml::from_str(&disabled).unwrap();
+            let mut value = disabled.clone();
             mutate(&mut value);
-            let rendered = toml::to_string(&value).unwrap();
-            let result =
-                PlanningConfigFile::parse(&rendered).and_then(|f| f.resolve_checked(base));
+            let result = parse(&value).and_then(|f| f.resolve_checked(base));
             assert!(
                 result.is_err(),
                 "{label} must fail validation when drama_designer is disabled"
@@ -1263,14 +1166,14 @@ mod tests {
         }
 
         // Invalid activity_time or history policy fails TOML parsing even when disabled.
-        let mut bad_time: toml::Value = toml::from_str(&disabled).unwrap();
+        let mut bad_time = disabled.clone();
         bad_time["drama_designer"]["intervention"]["activity_time"]["approach_floor_permille"] =
             1001.into();
-        assert!(PlanningConfigFile::parse(&toml::to_string(&bad_time).unwrap()).is_err());
+        assert!(parse(&bad_time).is_err());
 
-        let mut bad_history: toml::Value = toml::from_str(&disabled).unwrap();
+        let mut bad_history = disabled.clone();
         bad_history["drama_designer"]["event_designer"]["wish"]["history"]["retain_turns"] =
             0.into();
-        assert!(PlanningConfigFile::parse(&toml::to_string(&bad_history).unwrap()).is_err());
+        assert!(parse(&bad_history).is_err());
     }
 }

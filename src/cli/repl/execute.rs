@@ -917,8 +917,8 @@ mod tests {
     #[tokio::test]
     async fn discovery_preserves_valid_scenes_and_renders_warnings_even_on_later_failure() {
         let directory = tempfile::tempdir().unwrap();
-        let bundled = files::scan_scenes(Path::new("scenes")).await.unwrap();
-        let (source, expected) = &bundled.files[0];
+        let source = Path::new("tests/fixtures/scenes/cafe.toml");
+        let expected = SceneFile::load(source).unwrap();
         std::fs::copy(source, directory.path().join("a-valid.toml")).unwrap();
         let broken = directory.path().join("z-broken.toml");
         std::fs::write(&broken, "invalid = [").unwrap();

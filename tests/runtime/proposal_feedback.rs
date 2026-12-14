@@ -2,7 +2,7 @@ use super::support::{
     CreativeClient, EndpointClient, FakeReviewClient, FakeWriter, database, draft, event_prompts,
     output, warmup_drama,
 };
-use crate::common::{PlanningFixture, fixture_runtime};
+use crate::support::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::review::{
@@ -196,12 +196,11 @@ impl nekos_inference::types::StructuredClient for SupplyCreator {
 
 #[tokio::test]
 async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let creator = SupplyCreator::default();
     let corrector = ProposalCorrector {
         invalid_attempts: 1,
@@ -212,8 +211,8 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         Ok(draft("时雨：这张供货单先给哥哥看看，要不要接由哥哥决定。")),
     ]);
     let captured_inputs = writer.writes.clone();
-    let mut prompts = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut prompts, |drama| {
+    let mut prompts = event_prompts();
+    prompts.edit_drama(|drama| {
         for f in drama.facets_mut() {
             f.comedy_eligible = true;
         }
@@ -268,7 +267,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         storage.clone(),
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        event_prompts(&runtime_fixture),
+        event_prompts(),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
@@ -289,12 +288,11 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
 
 #[tokio::test]
 async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let creator = SupplyCreator::default();
     let corrector = ProposalCorrector {
         reject_in_verification: true,
@@ -305,8 +303,8 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         Ok(draft("时雨：那我们先替哥哥安排赶工。")),
         Ok(draft("时雨：先看看委托内容吧。")),
     ]);
-    let mut prompts = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut prompts, |drama| {
+    let mut prompts = event_prompts();
+    prompts.edit_drama(|drama| {
         for f in drama.facets_mut() {
             f.comedy_eligible = true;
         }
@@ -338,13 +336,12 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
 
 #[tokio::test]
 async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     for protocol_failure in [false, true] {
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
-        let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+        let session = warmup_drama(&storage, &session).await;
         let before = planning_state(&storage, &session.boundary()).await.unwrap();
         let creator = SupplyCreator::default();
         let corrector = ProposalCorrector {
@@ -355,8 +352,8 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             Ok(draft("时雨：哥哥已经接单。")),
             Err(ComponentError::InvalidModelOutput("revision failed".into()).into()),
         ]);
-        let mut prompts = event_prompts(&runtime_fixture);
-        crate::typestate::edit_drama(&mut prompts, |drama| {
+        let mut prompts = event_prompts();
+        prompts.edit_drama(|drama| {
             for f in drama.facets_mut() {
                 f.comedy_eligible = true;
             }
@@ -402,12 +399,11 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
 
 #[tokio::test]
 async fn context_rejected_review_repair_preserves_first_billable_reply() {
-    let fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let corrector = ProposalCorrector {
         invalid_attempts: 1,
         reject_repair_context: true,
@@ -417,7 +413,7 @@ async fn context_rejected_review_repair_preserves_first_billable_reply() {
         storage.clone(),
         FakeWriter::successful(1),
         corrector,
-        event_prompts(&fixture),
+        event_prompts(),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))

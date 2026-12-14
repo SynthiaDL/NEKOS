@@ -1,0 +1,1 @@
+测试 {{PLAYER_CHARACTER}} 恰好 {{OPTION_COUNT}} 条

@@ -1,4 +1,7 @@
 //! Algorithm fixtures enter through the same acceptance boundary as the runtime.
+#[path = "planning_config.rs"]
+pub mod fixture;
+
 use nekos::components::context::{StoryContext, TranscriptTurn};
 use nekos::components::planning::background::{BackgroundAction, BackgroundUpdate};
 use nekos::components::planning::config::{CheckedPlanningConfig, PlanningConfig};
@@ -10,6 +13,16 @@ use nekos::components::planning::{
     PlanningTask, Recognition, RecognitionResult, WorldPlanningSession,
 };
 use nekos_contracts::persistence::{ArchivedTurn, Session};
+
+#[allow(dead_code)]
+pub fn drama_writer_contracts() -> nekos::components::planning::drama::brief::DramaWriterContracts {
+    fixture::checked().writer_contracts().drama.unwrap()
+}
+
+pub fn drama_config() -> DramaConfig {
+    let (_, drama) = fixture::checked().into_unchecked();
+    drama.expect("fixture enables drama").into_unchecked()
+}
 
 #[derive(Clone, Copy)]
 pub struct Boundary<'a> {
@@ -168,13 +181,9 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
             background: nekos::components::planning::config::BackgroundContextConfig {
                 history: HistoryPolicy::full(),
                 prefix_scope: PrefixScope::Private,
-                contract: include_str!("../../prompts/planning/background-contract.md")
-                    .trim()
-                    .into(),
+                contract: "Fixture background contract".into(),
             },
-            protocol_correction: include_str!("../../prompts/planning/protocol-correction.md")
-                .trim()
-                .into(),
+            protocol_correction: "Fixture protocol correction".into(),
             histories: nekos::components::planning::config::PlannerHistoryConfig {
                 persona: compact(55_000, 8),
                 relationships: compact(60_000, 8),

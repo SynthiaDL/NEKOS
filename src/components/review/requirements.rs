@@ -272,14 +272,7 @@ pub(crate) fn merge_findings(
 mod tests {
     use super::*;
     use crate::components::review::auditing::{Assessment, Evidence};
-    fn tracked_prompts() -> ReviewPrompts {
-        super::super::config::file::ReviewConfigFile::parse(include_str!("../../../review.toml"))
-            .unwrap()
-            .resolve(std::path::Path::new("."))
-            .unwrap()
-            .prompts
-            .clone()
-    }
+    use crate::components::test_config::review_prompts;
     fn finding(source: &str, scope: RequirementScope, review: &str) -> Finding {
         Finding {
             source: source.into(),
@@ -292,7 +285,7 @@ mod tests {
     }
     #[test]
     fn scope_survives_renaming_and_names_cannot_grant_soft_exemption() {
-        let prompts = tracked_prompts();
+        let prompts = review_prompts();
         let requirements = RepairRequirements::new(
             vec![
                 finding(
@@ -320,7 +313,7 @@ mod tests {
     }
     #[test]
     fn retry_preserves_original_targets_and_separate_verification_scope() {
-        let prompts = tracked_prompts();
+        let prompts = review_prompts();
         let requirements = RepairRequirements::new(
             vec![
                 finding("hard", RequirementScope::Required, "original fact"),
@@ -353,7 +346,7 @@ mod tests {
     }
     #[test]
     fn domain_acceptance_requires_both_checks_and_uses_continuity_time() {
-        let prompts = tracked_prompts();
+        let prompts = review_prompts();
         for (verified, continuous) in [(true, true), (false, true), (true, false), (false, false)] {
             let candidate = crate::components::writing::TurnDraft::new(99, "candidate".into())
                 .check("player")
@@ -432,7 +425,7 @@ mod tests {
             drama::events::Opening,
             proposals::{Proposal, ProposalContent, ProposalRejection, RejectionScope},
         };
-        let prompts = tracked_prompts();
+        let prompts = review_prompts();
         let rejections = vec![
             RejectionRecord {
                 turn: 3,
@@ -506,7 +499,7 @@ mod tests {
             "\"sources\"",
             "SECRET_ORIGINAL_OPENING",
             "SECRET_FUTURE_ORIGINAL",
-            "终验检查",
+            prompts.rejection_requirements_intro.as_str(),
         ] {
             assert!(
                 !repair.contains(forbidden),
@@ -514,12 +507,7 @@ mod tests {
             );
         }
 
-        let revision_cfg = crate::components::writing::config::file::WritingConfigFile::parse(
-            include_str!("../../../writing.toml"),
-        )
-        .unwrap()
-        .revision(std::path::Path::new("."))
-        .unwrap();
+        let revision_cfg = crate::components::test_config::revision();
         let story = crate::components::context::StoryContext {
             session: nekos_contracts::persistence::Session {
                 id: "sess-rev".into(),
@@ -563,7 +551,7 @@ mod tests {
                 "payoff:hk-secret:turn-3",
                 "opening:dir-secret:turn-3",
                 "SECRET_AUDIT_SOURCE_A",
-                "终验检查",
+                prompts.rejection_requirements_intro.as_str(),
             ] {
                 assert!(
                     !rendered.contains(forbidden),
@@ -574,7 +562,6 @@ mod tests {
 
         let verification = requirements.verification(&prompts);
         assert!(verification.contains(&prompts.rejection_requirements_intro));
-        assert!(verification.contains("终验检查"));
         assert!(verification.contains("\"proposal_ref\""));
         assert!(verification.contains("payoff:hk-secret:turn-3"));
         assert!(verification.contains("opening:dir-secret:turn-3"));

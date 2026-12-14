@@ -134,14 +134,14 @@ mod tests {
     #[tokio::test]
     async fn invalid_files_are_reported_without_hiding_valid_scenes() {
         let directory = tempfile::tempdir().unwrap();
-        let bundled = scan_scenes(Path::new("scenes")).await.unwrap();
-        let (source, expected) = &bundled.files[0];
+        let source = Path::new("tests/fixtures/scenes/cafe.toml");
+        let expected = SceneFile::load(source).unwrap();
         std::fs::copy(source, directory.path().join("a-valid.toml")).unwrap();
         std::fs::write(directory.path().join("z-broken.toml"), "invalid = [").unwrap();
         std::fs::write(directory.path().join("ignored.txt"), "not a scene").unwrap();
         let scan = scan_scenes(directory.path()).await.unwrap();
         assert_eq!(scan.files.len(), 1);
-        assert_eq!(&scan.files[0].1, expected);
+        assert_eq!(scan.files[0].1, expected);
         assert_eq!(scan.warnings.len(), 1);
         assert_eq!(
             scan.warnings[0].path,
@@ -156,16 +156,10 @@ mod tests {
 
     #[test]
     fn failed_directory_entries_are_reported_and_scanning_continues() {
-        let source = std::fs::read_dir("scenes")
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .find(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "toml")
-            })
-            .unwrap();
+        let directory = Path::new("tests/fixtures/scenes");
+        let source = directory.join("cafe.toml");
         let scan = scan_paths(
-            Path::new("scenes"),
+            directory,
             [
                 Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,

@@ -5,7 +5,6 @@ use nekos::components::planning::output::WorldPlanningUpdate;
 
 #[test]
 fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::context::TranscriptTurn;
     use nekos::components::planning::drama::Direction;
     use nekos::components::planning::drama::DirectionCore;
@@ -44,12 +43,10 @@ fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire(
     })
     .collect();
     let mut planner = planner_with_history(true, transcript);
-    let config =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let actors = config.planner.as_ref().unwrap().characters.clone();
+    let config = crate::fixture::checked();
+    let actors = config.characters.clone();
     let facet = config
-        .drama_designer
-        .as_ref()
+        .drama()
         .unwrap()
         .facets()
         .iter()
@@ -172,9 +169,7 @@ fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire(
     assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
     assert_eq!(state.creative.hooks[0].status, HookStatus::Invalidated);
     assert_eq!(state.creative.hooks[1].status, HookStatus::Established);
-    let drama_contracts: nekos::components::planning::drama::brief::DramaWriterContracts =
-        serde_json::from_str(include_str!("../../prompts/planning/drama-writer-contracts.json"))
-            .unwrap();
+    let drama_contracts = config.writer_contracts().drama.unwrap();
     let brief = serde_json::to_value(
         state.writer_projection(planner.context().next_turn_number(), &drama_contracts),
     )

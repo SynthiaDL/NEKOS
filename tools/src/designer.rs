@@ -391,7 +391,7 @@ mod tests {
         .unwrap();
         let checked = input.check(DesignerPhase::Setups).unwrap();
         let planning_path =
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../planning.toml"));
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/config/planning.toml"));
         let config = nekos::components::planning::config::file::load_drama_config(planning_path)
             .unwrap()
             .unwrap();
@@ -458,7 +458,7 @@ mod tests {
         .unwrap();
         let checked = input.check(DesignerPhase::Payoff).unwrap();
         let config = nekos::components::planning::config::file::load_drama_config(
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../planning.toml")),
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/config/planning.toml")),
         )
         .unwrap()
         .unwrap();

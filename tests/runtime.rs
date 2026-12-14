@@ -1,4 +1,7 @@
 //! End-to-end workflow contracts, grouped by behavior.
+#[path = "support/planning_config.rs"]
+mod planning_config;
+
 #[path = "runtime/audits.rs"]
 mod audits;
 #[path = "runtime/comedy_review.rs"]
@@ -40,6 +43,3 @@ mod support;
 mod wish;
 #[path = "runtime/writer_context.rs"]
 mod writer_context;
-
-#[path = "support/typestate.rs"]
-mod typestate;

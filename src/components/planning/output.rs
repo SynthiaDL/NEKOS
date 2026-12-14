@@ -473,14 +473,7 @@ mod tests {
             drama: None,
             environment: None,
             wish: None,
-            relationship: Some(
-                include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/prompts/planning/relationship-writer-contract.md"
-                ))
-                .trim()
-                .to_owned(),
-            ),
+            relationship: Some("Fixture relationship contract".into()),
         };
         for view in [
             serde_json::to_value(inputs.writing_view(Some(&state), 4, &contracts).unwrap())
@@ -588,7 +581,7 @@ mod options_world_view_tests {
     use super::super::{
         background::OffscreenActorState,
         drama::{
-            Appearance, AppearanceBatch, Direction, DirectionCore, Facet, Selection, Status,
+            Appearance, AppearanceBatch, Direction, DirectionCore, Selection, Status,
             events::{
                 ComedyBeatMode, ComedyOpening, Hook, HookStatus, Opening, RunningGag,
                 RunningGagOrigin, RunningGagStatus, SelectedComedyBeat, SelectedPayoff,
@@ -602,11 +595,8 @@ mod options_world_view_tests {
 
     #[test]
     fn options_world_view_excludes_offscreen_locations_directions_hooks_payoffs_and_counters() {
-        let facets: Vec<Facet> = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/prompts/drama-facets.json"
-        )))
-        .unwrap();
+        let config = crate::planning_test_support::drama_config();
+        let facets = config.facets();
 
         let mut state = PlanningState::default();
         state.background.foreground = vec!["巧克力".into(), "香草".into()];

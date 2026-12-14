@@ -1,4 +1,3 @@
-mod common;
 #[path = "support/planning.rs"]
 mod planning_test_support;
 use nekos::components::planning::WorldPlanningSession;
@@ -11,15 +10,9 @@ use nekos::components::planning::drama::Status;
 use nekos::components::planning::drama::realization::Realization;
 use nekos::components::planning::drama::realization::Scale;
 use nekos::components::planning::state::PlanningState;
+use planning_test_support::{drama_config as config, fixture};
 use serde_json::{Value, json};
-fn config() -> nekos::components::planning::drama::DramaConfig {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
-    crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture)
-        .unwrap()
-        .drama_designer
-        .unwrap()
-        .into_unchecked()
-}
+
 fn selection(actor: &str, facet: &str, partner: Option<&str>, scale: Scale) -> Selection {
     Selection {
         stays_in: None,
@@ -53,16 +46,11 @@ fn settings(enabled: bool) -> &'static nekos::components::planning::config::Chec
     static DISABLED: std::sync::OnceLock<
         nekos::components::planning::config::CheckedPlanningConfig,
     > = std::sync::OnceLock::new();
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let owner = if enabled { &ENABLED } else { &DISABLED };
     owner.get_or_init(|| {
-        let mut cfg =
-            crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture)
-                .unwrap();
-        let mut drama: nekos::components::planning::drama::DramaConfig =
-            cfg.drama_designer.take().unwrap().into_unchecked();
+        let (planning, drama) = fixture::checked().into_unchecked();
+        let mut drama = drama.unwrap().into_unchecked();
         drama.characterizations_mut().enabled = enabled;
-        let planning = cfg.planner.take().unwrap();
         nekos::components::planning::config::CheckedPlanningConfig::new(
             planning.clone(),
             Some(drama.check(&planning.characters).unwrap()),
@@ -131,17 +119,11 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
             present: false,
         })
         .collect();
-    let policy = nekos::components::planning::config::file::PlanningConfigFile::load(
-        std::path::Path::new("planning.toml"),
-    )
-    .unwrap()
-    .resolve_checked(std::path::Path::new("."))
-    .unwrap()
-    .unwrap()
-    .drama()
-    .unwrap()
-    .counterpart_selection()
-    .clone();
+    let policy = fixture::checked()
+        .drama()
+        .unwrap()
+        .counterpart_selection()
+        .clone();
     let stream = nekos::components::planning::drama::realization::sample(
         &policy,
         &full_facet,
@@ -340,13 +322,10 @@ fn old_selection_and_mixed_direction_lifetime() {
     assert!(!brief.contains("weight"));
 }
 #[test]
-fn configured_catalog_skips_validation_when_disabled_and_rejects_unknown_facet_or_duplicate_id_when_enabled() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
-    let cfg =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let chars = cfg.planner.unwrap().characters.clone();
-    let mut c: nekos::components::planning::drama::DramaConfig =
-        cfg.drama_designer.unwrap().into_unchecked();
+fn configured_catalog_skips_validation_when_disabled_and_rejects_unknown_facet_or_duplicate_id_when_enabled()
+ {
+    let chars = fixture::checked().characters.clone();
+    let mut c = config();
     assert!(c.clone().check(&chars).is_ok());
     c.characterizations_mut().enabled = false;
     c.characterizations_mut().candidates[0].facet_id = "missing".into();
@@ -688,10 +667,7 @@ fn two_phase_settings(
     mut drama: nekos::components::planning::drama::DramaConfig,
     chars: &[String],
 ) -> nekos::components::planning::config::CheckedPlanningConfig {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
-    let mut base =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let mut planning = base.planner.take().unwrap();
+    let mut planning = fixture::checked().into_unchecked().0;
     planning.characters = chars.to_vec();
     // These reduced-roster fixtures exercise characterizations with equal small-pool weights.
     drama.intervention_mut().counterpart_selection =
@@ -1022,7 +998,6 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
         CharacterizationsResult, EventsResult, InteractionResult, PersonaResult, Recognition,
         RecognitionResult,
     };
-    let runtime_fixture = crate::common::RuntimeFixture::new();
 
     let chars = vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()];
     let mut drama = config();
@@ -1071,9 +1046,7 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
             weight: 1,
         },
     ];
-    let mut base =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let mut rel_cfg = base.planner.take().unwrap();
+    let mut rel_cfg = fixture::checked().into_unchecked().0;
     rel_cfg.characters = chars.clone();
     rel_cfg.relationships.enabled = true;
     rel_cfg.relationships.base_probability = 0.0;

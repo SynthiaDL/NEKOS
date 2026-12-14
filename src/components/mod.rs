@@ -13,6 +13,9 @@ pub mod sessions;
 pub mod turns;
 pub mod writing;
 
+#[cfg(test)]
+mod test_config;
+
 pub(crate) fn has_unique_elements<T: Ord>(values: &[T]) -> bool {
     values
         .iter()

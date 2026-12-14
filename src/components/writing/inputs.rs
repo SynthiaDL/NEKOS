@@ -148,12 +148,8 @@ mod tests {
 
     #[test]
     fn revision_contract_preserves_candidate_and_repair_without_clock_ownership() {
-        let parsed = crate::components::writing::config::file::WritingConfigFile::parse(
-            include_str!("../../../writing.toml"),
-        )
-        .unwrap();
-        let draft_config = parsed.draft(std::path::Path::new(".")).unwrap();
-        let revision_config = parsed.revision(std::path::Path::new(".")).unwrap();
+        let draft_config = crate::components::test_config::draft();
+        let revision_config = crate::components::test_config::revision();
         let prompts = revision_config.revision_prompts().unwrap();
 
         let draft_turn = render_writer_turn_input(
@@ -163,7 +159,7 @@ mod tests {
         );
         assert_eq!(
             draft_turn,
-            "## 当前时间\n\n2026-09-03T12:01:00+09:00\n\n## 本轮用户输入\n\n嘉祥：看看照片。\n\n## 任务\n\n依系统指令生成下一互动拍。"
+            "## 当前时间\n\n2026-09-03T12:01:00+09:00\n\n## 本轮用户输入\n\n嘉祥：看看照片。\n\n## 任务\n\nDRAFT_TASK"
         );
 
         let draft = crate::components::writing::TurnDraft::new(
@@ -179,26 +175,20 @@ mod tests {
             "补足拿回手机的动作，保留合照笑点。",
             prompts,
         );
-        assert_eq!(request.matches("执行范围受控的返修").count(), 1);
-        assert!(request.contains(
-            "下面是待修订稿和必须执行的修复说明。执行范围受控的返修：解决修复说明指出的问题"
-        ));
-        assert!(request.contains("态度与情绪强度、关系指向、笑点"));
-        assert!(request.contains("严禁将当前现场无法感知的离屏信息写进前台旁白或台词"));
-        assert!(request.contains("机械圆场台词"));
+        assert_eq!(request.matches("REVISION_INTRO").count(), 1);
+        assert!(request.contains("REVISION_INTROREVISION_RULES"));
+        assert!(!request.contains("CONTINUATION_INTRO"));
         assert!(request.contains(&format!("<draft>\n{}\n</draft>", draft.narrative)));
         assert!(!request.contains("\"narrative\":"));
         assert!(!request.contains("\\n"));
         assert!(!request.contains("\\\""));
         assert!(request.contains("补足拿回手机的动作，保留合照笑点。"));
         assert!(!request.contains("elapsed_minutes"));
-        assert!(!request.contains("依系统指令生成下一互动拍"));
+        assert!(!request.contains("DRAFT_TASK"));
 
         let mut continuation = String::new();
         append_writer_revision_continuation(&mut continuation, "保留合照笑点。", prompts);
-        assert!(continuation.starts_with(
-            "## 返修模式\n\n针对你上一轮刚输出的待修订稿，按下方修复说明执行范围受控的返修：解决修复说明指出的问题"
-        ));
+        assert!(continuation.starts_with("## 返修模式\n\nCONTINUATION_INTROREVISION_RULES"));
         assert!(continuation.ends_with("\n\n### 修复说明\n\n保留合照笑点。"));
 
         let same_time = render_current_time(

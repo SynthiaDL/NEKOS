@@ -1,4 +1,5 @@
-use crate::common::{StartupFixture, checked_planning, load_config};
+use crate::common::checked_planning;
+use crate::support::TurnFixture;
 use nekos::components::planning::PlanningTask;
 use nekos::components::planning::background::OffscreenActorState;
 use nekos::components::planning::drama::events::{
@@ -93,23 +94,8 @@ impl StructuredClient for UnusedTurnClient {
     }
 }
 
-fn fixture_with_options(
-    runtime_fixture: &crate::common::RuntimeFixture,
-    enabled: bool,
-    option_count: usize,
-    repair_attempts: usize,
-) -> StartupFixture {
-    let mut cfg = load_config(Path::new("runtime.toml"), runtime_fixture).unwrap();
-    cfg.review.expression_tasks = std::mem::take(&mut cfg.review.expression_tasks)
-        .into_iter()
-        .map(|task| {
-            let mut task = task.into_unchecked();
-            task.enabled = false;
-            task.writer_model = "unused-turn".into();
-            task.check().unwrap()
-        })
-        .collect();
-    cfg.review.repetition.enabled = false;
+fn fixture_with_options(enabled: bool, option_count: usize, repair_attempts: usize) -> TurnFixture {
+    let mut cfg = super::support::isolated_turn_prompts();
     cfg.options.enabled = enabled;
     cfg.options.option_count = option_count;
     cfg.options.protocol_repair_attempts = repair_attempts;
@@ -118,11 +104,11 @@ fn fixture_with_options(
 
 fn build_orchestrator(
     storage: Storage,
-    cfg: StartupFixture,
+    cfg: TurnFixture,
     options_client: Option<Box<dyn StructuredClient>>,
-) -> Orchestrator<UnusedTurnClient, UnusedTurnClient, crate::common::TestPlanningClient> {
+) -> Orchestrator<UnusedTurnClient, UnusedTurnClient, crate::support::TestPlanningClient> {
     let planner = checked_planning(cfg.planner, cfg.drama_designer).unwrap();
-    let planning_clients: BTreeMap<PlanningTask, crate::common::TestPlanningClient> = planner
+    let planning_clients: BTreeMap<PlanningTask, crate::support::TestPlanningClient> = planner
         .as_ref()
         .map(|p| {
             use strum::VariantArray;
@@ -133,7 +119,7 @@ fn build_orchestrator(
                 .map(|t| {
                     (
                         t,
-                        crate::common::TestPlanningClient(Arc::new(UnusedTurnClient)),
+                        crate::support::TestPlanningClient(Arc::new(UnusedTurnClient)),
                     )
                 })
                 .collect()
@@ -171,7 +157,6 @@ fn build_orchestrator(
 
 #[tokio::test]
 async fn run_options_rejects_when_disabled() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("disabled.sqlite3"))
         .await
@@ -179,7 +164,7 @@ async fn run_options_rejects_when_disabled() {
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let cfg = fixture_with_options(&runtime_fixture, false, 2, 1);
+    let cfg = fixture_with_options(false, 2, 1);
     let orchestrator = build_orchestrator(storage, cfg, None);
 
     let err = orchestrator
@@ -191,7 +176,6 @@ async fn run_options_rejects_when_disabled() {
 
 #[tokio::test]
 async fn run_options_records_repair_stages_on_success_and_on_exhausted_failure() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("repair.sqlite3"))
         .await
@@ -219,9 +203,7 @@ async fn run_options_records_repair_stages_on_success_and_on_exhausted_failure()
         bad_npc.clone(),
         bad_npc,
     ]);
-    let mut cfg = fixture_with_options(&runtime_fixture, true, 2, 1);
-    cfg.planner = None;
-    cfg.drama_designer = None;
+    let cfg = fixture_with_options(true, 2, 1);
     let orchestrator = build_orchestrator(storage.clone(), cfg, Some(Box::new(client)));
 
     let progress_events = Arc::new(Mutex::new(Vec::new()));
@@ -279,7 +261,6 @@ async fn run_options_records_repair_stages_on_success_and_on_exhausted_failure()
 
 #[tokio::test]
 async fn run_options_projects_epistemic_world_view_without_spoilers() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("epistemic.sqlite3"))
         .await
@@ -302,7 +283,7 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
             "2026-09-03T12:00:00+09:00",
         ),
     );
-    let drama = state.drama.as_mut().expect("drama enabled in runtime.toml");
+    let drama = state.drama.as_mut().expect("initial drama state");
     drama.directions.push(Direction {
         core: DirectionCore {
             id: "dir-secret".into(),
@@ -393,7 +374,10 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
         ]
     })]);
     let recorded_requests = Arc::clone(&client.requests);
-    let cfg = fixture_with_options(&runtime_fixture, true, 2, 0);
+    let mut cfg = super::support::drama_prompts();
+    cfg.options.enabled = true;
+    cfg.options.option_count = 2;
+    cfg.options.protocol_repair_attempts = 0;
     let orchestrator = build_orchestrator(storage, cfg, Some(Box::new(client)));
 
     orchestrator
@@ -403,7 +387,7 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
 
     let reqs = recorded_requests.lock().unwrap();
     assert_eq!(reqs.len(), 1);
-    assert!(reqs[0].instructions.contains("恰好 2 条"));
+    assert!(reqs[0].instructions.contains("count=2"));
     assert!(!reqs[0].instructions.contains("{{OPTION_COUNT}}"));
     let input_str = reqs[0].input.text();
     assert!(!input_str.contains("option_count"), "{input_str}");
@@ -432,39 +416,35 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
 #[test]
 fn disabled_options_allows_unconfigured_client_while_enabled_requires_valid_client() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
-    let mut raw: toml::Value = toml::from_str(include_str!("../../runtime.toml")).unwrap();
+    let mut raw: toml::Value =
+        toml::from_str(include_str!("../fixtures/config/runtime.toml")).unwrap();
     // Point options.backend to disabled claude-code; fails when enabled, succeeds when disabled.
     raw["options"]["backend"] = "claude-code".into();
     let runtime_toml = toml::to_string(&raw).unwrap();
 
-    let disabled_options_toml =
-        include_str!("../../options.toml").replace("enabled = true", "enabled = false");
-    let options_file = tempfile::NamedTempFile::new_in(".").unwrap();
-    std::fs::write(options_file.path(), disabled_options_toml).unwrap();
+    let mut options: toml::Value =
+        toml::from_str(include_str!("../fixtures/config/options.toml")).unwrap();
+    options["enabled"] = false.into();
+    let options_file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(options_file.path(), toml::to_string(&options).unwrap()).unwrap();
 
     // Enabled options with disabled backend must fail check().
     let err = runtime_fixture
         .parse(&runtime_toml)
         .unwrap()
-        .resolve(Path::new("runtime.toml"))
+        .resolve(Path::new(crate::common::RUNTIME_PATH))
         .err()
         .unwrap();
     let msg = format!("{err:?}");
-    assert!(msg.contains("disabled") || msg.contains("claude"), "{msg}");
+    assert!(msg.contains("disabled") && msg.contains("claude"), "{msg}");
 
     // Disabled options with disabled backend must succeed check() and prepare().
-    raw["options_config"] = options_file
-        .path()
-        .file_name()
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .into();
+    raw["options_config"] = options_file.path().to_str().unwrap().into();
     let disabled_runtime_toml = toml::to_string(&raw).unwrap();
     let checked = runtime_fixture
         .parse(&disabled_runtime_toml)
         .unwrap()
-        .resolve(Path::new("runtime.toml"))
+        .resolve(Path::new(crate::common::RUNTIME_PATH))
         .unwrap();
     let ready = checked.prepare().unwrap();
     assert!(ready.bindings().options.is_none());
@@ -472,7 +452,6 @@ fn disabled_options_allows_unconfigured_client_while_enabled_requires_valid_clie
 
 #[tokio::test]
 async fn options_persistence_errors_finalize_attempt_and_allow_retry() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     for trigger in [
         "CREATE TRIGGER fail_options BEFORE INSERT ON derived_documents WHEN NEW.namespace = 'nekos.options' BEGIN SELECT RAISE(ABORT, 'injected options save failure'); END;",
         "CREATE TRIGGER fail_options BEFORE UPDATE ON generation_attempts WHEN NEW.kind = 'options' AND NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'injected options completion failure'); END;",
@@ -490,9 +469,7 @@ async fn options_persistence_errors_finalize_attempt_and_allow_retry() {
             {"input": "嘉祥：先检查烤箱温度。", "note": null},
             {"input": "[整理围裙]", "note": null}
         ]});
-        let mut cfg = fixture_with_options(&runtime_fixture, true, 2, 0);
-        cfg.planner = None;
-        cfg.drama_designer = None;
+        let cfg = fixture_with_options(true, 2, 0);
         let backend = Arc::new(OptionsBackend {
             client: ScriptedOptionsClient::new(vec![valid.clone(), valid]),
             closed: std::sync::atomic::AtomicUsize::new(0),
@@ -659,12 +636,11 @@ impl nekos_inference::Backend for OptionsBackend {
 
 #[tokio::test]
 async fn cancelled_turn_releases_foreground_for_options() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let storage = Storage::open_in_memory().await.unwrap();
     let session = create_session(&storage, "2026-09-04T06:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let cfg = fixture_with_options(&runtime_fixture, true, 1, 0);
+    let cfg = fixture_with_options(true, 1, 0);
     let backend = Arc::new(OptionsBackend {
         client: ScriptedOptionsClient::new(vec![json!({
             "options": [{"input": "嘉祥：先看看茶具吧。", "note": null}]
@@ -705,7 +681,6 @@ async fn cancelled_turn_releases_foreground_for_options() {
 
 #[tokio::test]
 async fn options_context_warning_and_rejection_keep_their_own_stage_and_input() {
-    let fixture = crate::common::RuntimeFixture::new();
     for (error_ratio, accepted) in [(0.9, true), (0.75, false)] {
         let storage = Storage::open_in_memory().await.unwrap();
         let session = create_session(&storage, "2026-09-04T06:00:00+09:00", "嘉祥")
@@ -723,7 +698,7 @@ async fn options_context_warning_and_rejection_keep_their_own_stage_and_input() 
             nekos_inference::ContextLimitPolicy::new(20, 0.7, error_ratio).unwrap();
         let engine = build_orchestrator(
             storage.clone(),
-            fixture_with_options(&fixture, true, 1, 0),
+            fixture_with_options(true, 1, 0),
             Some(Box::new(client.with_policy(policy).unwrap())),
         );
         let outcome = engine

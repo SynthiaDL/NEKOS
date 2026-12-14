@@ -278,13 +278,7 @@ mod tests {
     use nekos_contracts::persistence::Session;
 
     fn checked_with_audits(audits: Vec<AuditConfig>) -> CheckedReviewConfig {
-        let mut raw = crate::components::review::config::file::ReviewConfigFile::parse(
-            include_str!("../../../review.toml"),
-        )
-        .unwrap()
-        .resolve(std::path::Path::new("."))
-        .unwrap()
-        .into_unchecked();
+        let mut raw = crate::components::test_config::review();
         raw.audits = audits;
         raw.check().unwrap()
     }
@@ -472,16 +466,13 @@ mod tests {
 
     #[test]
     fn prewarm_targets_cover_shared_review_scopes_repetition_and_expression_tasks() {
-        let checked = crate::components::review::config::file::ReviewConfigFile::parse(
-            include_str!("../../../review.toml"),
-        )
-        .unwrap()
-        .resolve(std::path::Path::new("."))
-        .unwrap();
+        use crate::components::test_config::{load_review, source};
+
+        let mut value = source("review.toml");
+        value["expression_tasks"][0]["enabled"] = false.into();
+        let checked = load_review(&value).unwrap();
         let targets = review_base_prewarm_targets(&checked, &context(), "req-1").unwrap();
-        // review.toml: 2 review_full audits + verification + revision_continuity (4)
-        // + 2 dedicated compact audits (review_self_reference + review_stable_character)
-        // + 1 repetition = 7 (argon_expression is disabled in tracked review.toml).
+        // Four shared stages, two compact audits and one repetition pass.
         assert_eq!(targets.len(), 7);
         assert!(
             !targets
@@ -507,7 +498,9 @@ mod tests {
             .expect("review_self_reference prewarm target");
         let stable_target = targets
             .iter()
-            .find(|t| t.context.prefix_scope == PrefixScope::Shared("review_stable_character".into()))
+            .find(|t| {
+                t.context.prefix_scope == PrefixScope::Shared("review_stable_character".into())
+            })
             .expect("review_stable_character prewarm target");
         assert_ne!(
             self_ref_target.request.instructions,
@@ -523,13 +516,8 @@ mod tests {
             .expect("repetition prewarm target");
         assert_eq!(rep.context.prefix_scope, PrefixScope::Private);
         assert_eq!(rep.context.required_from_entry_id.as_deref(), Some("t1"));
-        let enabled_review_source =
-            include_str!("../../../review.toml").replace("enabled = false", "enabled = true");
-        let enabled_review =
-            crate::components::review::config::file::ReviewConfigFile::parse(&enabled_review_source)
-                .unwrap()
-                .resolve(std::path::Path::new("."))
-                .unwrap();
+        value["expression_tasks"][0]["enabled"] = true.into();
+        let enabled_review = load_review(&value).unwrap();
         let enabled_targets =
             review_base_prewarm_targets(&enabled_review, &context(), "req-1").unwrap();
         assert_eq!(enabled_targets.len(), 8);

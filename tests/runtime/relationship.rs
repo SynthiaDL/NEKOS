@@ -1,7 +1,7 @@
 use super::support::{
     EndpointClient, FakeReviewClient, FakeWriter, background_prompts, database, draft, output,
 };
-use crate::common::{PlanningFixture, StartupFixture, fixture_runtime};
+use crate::support::{PlanningFixture, TurnFixture, fixture_runtime};
 use nekos::components::planning::{PlanningTask, persistence::planning_state, relationship::Group};
 use nekos::components::sessions::{create_session, fork_before_validating_planning};
 use nekos_inference::types::{ModelOutput, StructuredClient, StructuredRequest};
@@ -102,12 +102,8 @@ impl StructuredClient for RelationshipClient {
     }
 }
 
-fn relationship_prompts(
-    runtime_fixture: &crate::common::RuntimeFixture,
-    base_probability: f64,
-    step: f64,
-) -> StartupFixture {
-    let mut config = background_prompts(runtime_fixture);
+fn relationship_prompts(base_probability: f64, step: f64) -> TurnFixture {
+    let mut config = background_prompts();
     let relationship = &mut config.planner.as_mut().unwrap().relationships;
     relationship.enabled = true;
     relationship.base_probability = base_probability;
@@ -125,7 +121,6 @@ fn relationship_prompts(
 }
 
 async fn seed(storage: &nekos_storage::Storage) -> nekos_contracts::persistence::Session {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let session = create_session(storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
@@ -135,7 +130,7 @@ async fn seed(storage: &nekos_storage::Storage) -> nekos_contracts::persistence:
             "巧克力：这页是草莓蛋糕！\n香草：旁边还有冰淇淋蛋糕。",
         ))]),
         FakeReviewClient::passing(1),
-        background_prompts(&runtime_fixture),
+        background_prompts(),
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()));
@@ -156,12 +151,11 @@ fn writer_world(input: &str) -> Value {
 
 #[tokio::test]
 async fn independent_selection_replays_after_failure_and_never_becomes_a_direction() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = seed(&storage).await;
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let client = RelationshipClient::default();
-    let config = relationship_prompts(&runtime_fixture, 1.0, 0.05);
+    let config = relationship_prompts(1.0, 0.05);
     let failing = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(
@@ -265,7 +259,6 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
 
 #[tokio::test]
 async fn natural_prose_realization_resets_accumulation_without_a_selected_characterization() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = seed(&storage).await;
     let client = RelationshipClient::default();
@@ -277,7 +270,7 @@ async fn natural_prose_realization_resets_accumulation_without_a_selected_charac
         storage.clone(),
         writer.clone(),
         FakeReviewClient::passing(2),
-        relationship_prompts(&runtime_fixture, 0.0, 0.0),
+        relationship_prompts(0.0, 0.0),
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()))
@@ -312,7 +305,6 @@ async fn natural_prose_realization_resets_accumulation_without_a_selected_charac
 
 #[tokio::test]
 async fn competing_commits_do_not_accumulate_the_same_opportunity_twice() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = seed(&storage).await;
     let client = RelationshipClient::default();
@@ -322,7 +314,7 @@ async fn competing_commits_do_not_accumulate_the_same_opportunity_twice() {
             storage.clone(),
             writer,
             FakeReviewClient::passing(1),
-            relationship_prompts(&runtime_fixture, 1.0, 0.05),
+            relationship_prompts(1.0, 0.05),
         )
         .unwrap()
         .with_fixture_background(Arc::new(EndpointClient::default()))
@@ -360,7 +352,6 @@ async fn competing_commits_do_not_accumulate_the_same_opportunity_twice() {
 
 #[tokio::test]
 async fn current_relationship_prohibition_blocks_scheduling_but_still_consumes_actual_prose() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = seed(&storage).await;
     let client = RelationshipClient::default();
@@ -374,7 +365,7 @@ async fn current_relationship_prohibition_blocks_scheduling_but_still_consumes_a
         storage.clone(),
         writer.clone(),
         FakeReviewClient::passing(4),
-        relationship_prompts(&runtime_fixture, 1.0, 0.05),
+        relationship_prompts(1.0, 0.05),
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()))

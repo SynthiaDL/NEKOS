@@ -1,6 +1,6 @@
 use super::support::context_with_turns as context;
 use nekos::components::planning::background::BackgroundUpdate;
-use nekos::components::planning::config::{CheckedPlanningConfig, file::PlanningConfigFile};
+use nekos::components::planning::config::CheckedPlanningConfig;
 use nekos::components::planning::drama::events::*;
 use nekos::components::planning::drama::realization::*;
 use nekos::components::planning::drama::*;
@@ -8,16 +8,10 @@ use nekos::components::planning::state::PlanningState;
 use nekos::components::planning::{
     Background, Recognition, RecognitionResult, WorldPlanningSession,
 };
-use std::path::Path;
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 fn settings() -> CheckedPlanningConfig {
-    let (mut planning, drama) = PlanningConfigFile::load(Path::new("planning.toml"))
-        .unwrap()
-        .resolve(Path::new("."))
-        .unwrap()
-        .unwrap()
-        .into_unchecked();
+    let (mut planning, drama) = crate::fixture::checked().into_unchecked();
     planning.relationships.enabled = false;
     CheckedPlanningConfig::new(planning, drama).unwrap()
 }

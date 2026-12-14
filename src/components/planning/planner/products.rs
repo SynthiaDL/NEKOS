@@ -234,25 +234,7 @@ mod tests {
 
     const NOW: &str = "2026-10-20T12:00:00Z";
 
-    fn drama_writer_contracts() -> crate::components::planning::drama::brief::DramaWriterContracts {
-        static CONTRACTS: std::sync::OnceLock<
-            crate::components::planning::drama::brief::DramaWriterContracts,
-        > = std::sync::OnceLock::new();
-        CONTRACTS
-            .get_or_init(|| {
-                crate::components::planning::config::file::PlanningConfigFile::parse(include_str!(
-                    concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml")
-                ))
-                .unwrap()
-                .resolve(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
-                .unwrap()
-                .unwrap()
-                .writer_contracts()
-                .drama
-                .expect("tracked planning.toml declares drama writer contracts")
-            })
-            .clone()
-    }
+    use crate::planning_test_support::drama_writer_contracts;
 
     fn plan_with_state(at: &str, state: PlanningState) -> PlannedWorld {
         PlannedWorld::new(

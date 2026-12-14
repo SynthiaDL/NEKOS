@@ -2,7 +2,7 @@ use super::support::{
     EndpointClient, FakeReviewClient, FakeWriter, database, draft, event_prompts, output,
     warmup_drama,
 };
-use crate::common::{PlanningFixture, fixture_runtime};
+use crate::support::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::PlanningTask;
 use nekos::components::planning::RepetitionView;
@@ -187,15 +187,14 @@ impl StructuredClient for EnvRejectReviewClient {
 
 #[tokio::test]
 async fn environment_entry_triggers_reconciles_and_projects_views_across_sqlite_turns() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
 
-    let mut config = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut config, |drama| {
+    let mut config = event_prompts();
+    config.edit_drama(|drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
         drama.event_designer_mut().environment.enabled = true;
@@ -306,15 +305,14 @@ async fn environment_entry_triggers_reconciles_and_projects_views_across_sqlite_
 
 #[tokio::test]
 async fn environment_empty_candidates_and_cache_replay_idempotency() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
 
-    let mut config = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut config, |drama| {
+    let mut config = event_prompts();
+    config.edit_drama(|drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
         drama.event_designer_mut().environment.enabled = true;
@@ -406,15 +404,14 @@ async fn environment_empty_candidates_and_cache_replay_idempotency() {
 
 #[tokio::test]
 async fn environment_proposal_rejection_clears_selected_and_pending_review() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
 
-    let mut config = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut config, |drama| {
+    let mut config = event_prompts();
+    config.edit_drama(|drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
         drama.event_designer_mut().environment.enabled = true;
@@ -467,16 +464,15 @@ async fn environment_proposal_rejection_clears_selected_and_pending_review() {
 
 #[tokio::test]
 async fn environment_turn_cancellation_persists_cancelled_attempt_without_committing() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
 
-    let mut config = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut config, |drama| {
+    let mut config = event_prompts();
+    config.edit_drama(|drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
         drama.event_designer_mut().environment.enabled = true;

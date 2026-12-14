@@ -211,7 +211,7 @@ impl Harness {
     async fn executor(
         &self,
     ) -> Executor<'_, ScriptedTurnClient, ScriptedTurnClient, ScriptedTurnClient> {
-        let mut executor = Executor::new(&self.runtime, "嘉祥", PathBuf::from("scenes"))
+        let mut executor = Executor::new(&self.runtime, "嘉祥", PathBuf::from(super::SCENE_FIXTURES))
             .await
             .unwrap()
             .with_interactive(true);
@@ -487,7 +487,7 @@ async fn long_session_hydrates_once_through_options_and_commit() {
     )
     .unwrap();
 
-    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from(super::SCENE_FIXTURES))
         .await
         .unwrap();
     let original = runtime

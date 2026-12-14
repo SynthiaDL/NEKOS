@@ -80,8 +80,8 @@ pub use super::native_history::{committed_user_message, committed_writer_history
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::test_config;
     use crate::components::writing::TurnDraft;
-    use crate::components::writing::config::file::WritingConfigFile;
     use nekos_contracts::persistence::Session;
 
     fn context() -> StoryContext {
@@ -102,16 +102,15 @@ mod tests {
 
     #[test]
     fn request_builders_require_matching_stage_config() {
-        let parsed = WritingConfigFile::parse(include_str!("../../../writing.toml")).unwrap();
-        let draft_cfg = parsed.draft(std::path::Path::new(".")).unwrap();
-        let revision_cfg = parsed.revision(std::path::Path::new(".")).unwrap();
+        let draft_cfg = test_config::draft();
+        let revision_cfg = test_config::revision();
         let candidate = TurnDraft::new(5, "巧克力：欢迎回来！".into())
             .check("嘉祥")
             .unwrap();
 
         let draft_in =
             writer_draft_input(&context(), "嘉祥：早安。", "", None, &draft_cfg).unwrap();
-        assert!(draft_in.contains("依系统指令生成下一互动拍。"));
+        assert!(draft_in.contains("DRAFT_TASK"));
         assert!(writer_draft_input(&context(), "嘉祥：早安。", "", None, &revision_cfg).is_err());
 
         let rev_turn = writer_revision_turn_input(
@@ -124,7 +123,7 @@ mod tests {
             &revision_cfg,
         )
         .unwrap();
-        assert!(rev_turn.contains("下面是待修订稿和必须执行的修复说明。执行范围受控的返修："));
+        assert!(rev_turn.contains("REVISION_INTRO"));
         assert!(
             writer_revision_turn_input(
                 &context(),
@@ -140,9 +139,7 @@ mod tests {
 
         let rev_cont =
             writer_revision_continuation_input("调整语气。", None, &revision_cfg).unwrap();
-        assert!(
-            rev_cont.contains("针对你上一轮刚输出的待修订稿，按下方修复说明执行范围受控的返修：")
-        );
+        assert!(rev_cont.contains("CONTINUATION_INTRO"));
         assert!(writer_revision_continuation_input("调整语气。", None, &draft_cfg).is_err());
     }
 }

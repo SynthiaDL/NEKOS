@@ -7,7 +7,6 @@ use nekos_contracts::persistence::{ArchivedTurn, Session};
 fn isolated_ordinary_settings(
     enabled: bool,
 ) -> &'static nekos::components::planning::config::CheckedPlanningConfig {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     static ENABLED: std::sync::OnceLock<
         nekos::components::planning::config::CheckedPlanningConfig,
     > = std::sync::OnceLock::new();
@@ -16,19 +15,14 @@ fn isolated_ordinary_settings(
     > = std::sync::OnceLock::new();
     let owner = if enabled { &ENABLED } else { &DISABLED };
     owner.get_or_init(|| {
-        let mut p =
-            crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture)
-                .unwrap();
-        p.planner.as_mut().unwrap().relationships.enabled = false;
-        crate::typestate::edit_drama(&mut p, |d| {
-            *d.enabled_mut() = enabled;
-            d.characterizations_mut().enabled = false;
+        let (mut planning, drama) = crate::fixture::checked().into_unchecked();
+        planning.relationships.enabled = false;
+        let drama = enabled.then(|| {
+            let mut drama = drama.unwrap().into_unchecked();
+            drama.characterizations_mut().enabled = false;
+            drama.check(&planning.characters).unwrap()
         });
-        nekos::components::planning::config::CheckedPlanningConfig::new(
-            p.planner.as_ref().unwrap().clone(),
-            enabled.then(|| p.drama_designer.unwrap()),
-        )
-        .unwrap()
+        nekos::components::planning::config::CheckedPlanningConfig::new(planning, drama).unwrap()
     })
 }
 

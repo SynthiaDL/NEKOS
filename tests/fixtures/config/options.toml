@@ -1,0 +1,6 @@
+version = 4
+enabled = true
+option_count = 3
+history = "full"
+protocol_repair_attempts = 1
+instructions_files = ["prompts/nekopara-options.md"]

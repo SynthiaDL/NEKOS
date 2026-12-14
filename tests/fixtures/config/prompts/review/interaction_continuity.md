@@ -1,0 +1,1 @@
+fixture interaction_continuity

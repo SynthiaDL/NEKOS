@@ -1,11 +1,10 @@
 use super::support::{FakeReviewClient, FakeWriter, database, isolated_turn_prompts};
-use crate::common::fixture_runtime;
+use crate::support::fixture_runtime;
 use nekos::components::sessions::create_session;
 use nekos::components::writing::persistence::writer_response;
 
 #[tokio::test]
 async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -16,7 +15,7 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
         storage.clone(),
         writer,
         FakeReviewClient::passing(2),
-        isolated_turn_prompts(&runtime_fixture),
+        isolated_turn_prompts(),
     )
     .unwrap();
 
@@ -52,7 +51,6 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
 
 #[tokio::test]
 async fn committed_signature_is_stripped_from_storage_and_later_history() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -63,7 +61,7 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
         storage.clone(),
         writer,
         FakeReviewClient::passing(2),
-        isolated_turn_prompts(&runtime_fixture),
+        isolated_turn_prompts(),
     )
     .unwrap();
 
@@ -88,7 +86,6 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
 
 #[tokio::test]
 async fn writer_component_context_is_independent_of_explicit_cache_capability() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -100,7 +97,7 @@ async fn writer_component_context_is_independent_of_explicit_cache_capability() 
         storage.clone(),
         writer,
         FakeReviewClient::passing(2),
-        isolated_turn_prompts(&runtime_fixture),
+        isolated_turn_prompts(),
     )
     .unwrap();
 
@@ -234,7 +231,6 @@ async fn draft_waits_for_its_registered_history_preparation() {
             })
         }
     }
-    let fixture = crate::common::RuntimeFixture::new();
     for fail_prewarm in [false, true] {
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -249,7 +245,7 @@ async fn draft_waits_for_its_registered_history_preparation() {
                 storage.clone(),
                 nekos_inference::InferenceClient::new(writer.clone(), storage),
                 FakeReviewClient::passing(1),
-                isolated_turn_prompts(&fixture),
+                isolated_turn_prompts(),
             )
             .unwrap(),
         );

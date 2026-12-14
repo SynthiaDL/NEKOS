@@ -296,7 +296,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
-            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
+            protocol_correction: "Fixture protocol correction",
         };
         let mut task = task();
         let decodes = AtomicUsize::new(0);
@@ -325,7 +325,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
-            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
+            protocol_correction: "Fixture protocol correction",
         };
         let task = task();
         let raw = call.start(&task).await.unwrap();
@@ -356,7 +356,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
-            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
+            protocol_correction: "Fixture protocol correction",
         };
         let task = task();
         let mut first = vec![];
@@ -389,7 +389,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
-            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
+            protocol_correction: "Fixture protocol correction",
         };
         let task = task();
         let raw = call.start(&task).await.unwrap();
@@ -416,7 +416,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
-            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
+            protocol_correction: "Fixture protocol correction",
         };
         let task = task();
         let raw = call.start(&task).await.unwrap();
@@ -480,7 +480,7 @@ mod tests {
         let call = PlanningCallExecutor {
             client: &client,
             storage: &storage,
-            protocol_correction: "Repair only this component. Nothing was committed. Preserve valid decisions.",
+            protocol_correction: "Fixture protocol correction",
         };
         let task = task();
         let mut events = vec![];

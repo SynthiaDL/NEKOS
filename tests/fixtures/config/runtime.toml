@@ -1,0 +1,71 @@
+# Synthetic bindings for offline assembly. RuntimeFixture supplies temporary directories and CLIs.
+version = 20
+database = ".nekos/fixture.sqlite3"
+planning_config = "planning.toml"
+writing_config = "writing.toml"
+review_config = "review.toml"
+options_config = "options.toml"
+player_character = "嘉祥"
+workflow = { max_revision_rounds = 3 }
+logging = { filter = "nekos=warn" }
+
+draft = { backend = "antigravity", model = "fixture-writer", reasoning_effort = "low" }
+revision = { backend = "antigravity", model = "fixture-writer", reasoning_effort = "low" }
+verification = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+revision_continuity = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+repetition = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+options = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+
+[llm_backends.claude_code]
+enabled = false
+
+[llm_backends.antigravity]
+enabled = true
+bin = "agy"
+environment = { profile_dir = "profile-agy", work_dir = "work-agy", allowed_exceptions = [] }
+idle_evict_seconds = 60
+init_timeout_seconds = 20
+turn_timeout_seconds = 90
+context_warn_ratio = 0.90
+context_error_ratio = 0.95
+model_context_windows = { fixture-writer = 512000, fixture-secondary = 512000 }
+
+[llm_backends.codex_app_server]
+enabled = true
+bin = "codex"
+environment = { profile_dir = "profile-codex", work_dir = "work-codex", allowed_exceptions = [] }
+turn_timeout_seconds = 60
+context_warn_ratio = 0.90
+context_error_ratio = 0.95
+model_context_windows = { fixture-analysis = 450000 }
+
+[expression_tasks]
+argon_expression = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+
+[audits]
+continuity_provenance = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+self_reference = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+stable_character = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+interaction_continuity = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+
+[planning]
+background = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+persona = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+interaction = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+events = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+characterizations = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+relationships = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+coupling = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+setups = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+comedy = { backend = "antigravity", model = "fixture-writer", reasoning_effort = "low" }
+payoff = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+comedy_review = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+comedy_revision = { backend = "antigravity", model = "fixture-writer", reasoning_effort = "low" }
+turn_tone = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+reactive_comedy = { backend = "antigravity", model = "fixture-writer", reasoning_effort = "low" }
+comedy_escalation = { backend = "antigravity", model = "fixture-writer", reasoning_effort = "low" }
+environment_gate = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+environment_design = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+wish_generation = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+wish_gate = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+input_constraints = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }

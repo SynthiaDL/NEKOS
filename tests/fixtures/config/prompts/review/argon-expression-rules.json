@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "speakers": ["巧克力", "香草", "红豆", "水无月时雨"],
+  "aliases": {"时雨": "水无月时雨"},
+  "rules": [
+    {
+      "id": "dispatch",
+      "enabled": true,
+      "actors": ["红豆"],
+      "definition": "fixture dispatch",
+      "repair": "fixture repair",
+      "decision": {
+        "mode": "frequency",
+        "personal": {
+          "mode": "enabled",
+          "horizon": 12,
+          "speaking_turn_window": 8,
+          "minimum_samples": 4,
+          "allowed_hits": 1,
+          "probability_step": 0.25
+        },
+        "groups": []
+      }
+    }
+  ]
+}

@@ -15,17 +15,11 @@ fn policy() -> &'static nekos::components::planning::drama::CounterpartSelection
     static POLICY: std::sync::OnceLock<nekos::components::planning::drama::CounterpartSelection> =
         std::sync::OnceLock::new();
     POLICY.get_or_init(|| {
-        nekos::components::planning::config::file::PlanningConfigFile::load(std::path::Path::new(
-            "planning.toml",
-        ))
-        .unwrap()
-        .resolve_checked(std::path::Path::new("."))
-        .unwrap()
-        .unwrap()
-        .drama()
-        .unwrap()
-        .counterpart_selection()
-        .clone()
+        crate::planning_test_support::fixture::checked()
+            .drama()
+            .unwrap()
+            .counterpart_selection()
+            .clone()
     })
 }
 
@@ -145,54 +139,6 @@ fn scene_participant_adds_player_without_changing_profile_draws() {
         legal_profiles(f, "香草", &solo_pool, "嘉祥").len(),
         f.profiles.len()
     );
-}
-
-#[test]
-fn production_targets_preserve_specific_relationships_and_reach_characterizations() {
-    let c = catalog();
-    for (id, target) in [
-        ("maple_3", Target::Player),
-        ("maple_6", Target::Player),
-        ("shigure_3", Target::SceneNpc),
-        ("vanilla_3", Target::Specific("巧克力".into())),
-        ("vanilla_5", Target::Specific("巧克力".into())),
-        ("chocola_5", Target::Specific("香草".into())),
-        ("coconut_5", Target::Specific("红豆".into())),
-        ("cinnamon_4", Target::Specific("枫".into())),
-    ] {
-        let f = c.facets().iter().find(|f| f.id == id).unwrap();
-        assert!(f.profiles.iter().all(|p| p.target == target), "{id}");
-    }
-    let pool: Vec<_> = [
-        "巧克力",
-        "香草",
-        "红豆",
-        "椰子",
-        "枫",
-        "桂",
-        "水无月时雨",
-        "草莓",
-    ]
-    .into_iter()
-    .map(|name| eligible(name, true))
-    .collect();
-    for candidate in &c.characterizations().candidates {
-        let f = c
-            .facets()
-            .iter()
-            .find(|f| f.id == candidate.facet_id)
-            .unwrap();
-        assert!(
-            (0..256).any(|n| {
-                sample(f, &candidate.actor, &pool, "嘉祥", &n.to_string())
-                    .counterpart()
-                    .map(String::as_str)
-                    == Some(candidate.counterpart.as_str())
-            }),
-            "unreachable characterization: {}",
-            candidate.id
-        );
-    }
 }
 
 #[test]

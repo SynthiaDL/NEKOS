@@ -46,7 +46,8 @@ fn configuration_parse_failure_preserves_file_field_and_toml_cause() {
 fn referenced_prompt_file_failure_preserves_both_paths_and_io_cause() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("runtime.toml");
-    let mut config: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let mut config: toml::Value =
+        toml::from_str(include_str!("fixtures/config/runtime.toml")).unwrap();
     for (name, backend) in config["llm_backends"].as_table_mut().unwrap() {
         if let Some(environment) = backend.get_mut("environment") {
             environment["work_dir"] = directory.path().join(name).to_str().unwrap().into();

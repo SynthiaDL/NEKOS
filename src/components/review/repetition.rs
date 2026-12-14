@@ -487,9 +487,7 @@ mod tests {
             actors: vec!["npc".into()],
             history: HistoryPolicy::compact(55_000, 16).unwrap(),
             instructions: "for {{PLAYER_CHARACTER}}".into(),
-            finding_intro: include_str!("../../../prompts/review/repetition-finding-intro.md")
-                .trim()
-                .into(),
+            finding_intro: "REPETITION_FINDING".into(),
             revision_guidance: "## 重复修正的局部授权\n局部授权说明".into(),
             recent_window: 8,
             focus_window: 4,
@@ -497,13 +495,7 @@ mod tests {
         }
     }
     fn checked_config(repetition: RepetitionConfig) -> super::super::config::CheckedReviewConfig {
-        let mut raw = super::super::config::file::ReviewConfigFile::parse(include_str!(
-            "../../../review.toml"
-        ))
-        .unwrap()
-        .resolve(std::path::Path::new("."))
-        .unwrap()
-        .into_unchecked();
+        let mut raw = crate::components::test_config::review();
         raw.repetition = repetition;
         raw.check().unwrap()
     }
@@ -867,14 +859,7 @@ mod tests {
     #[test]
     fn feedback_authorizes_adjustment_without_enforcing_aesthetic_goal_in_verification() {
         let cfg = config();
-        let prompts = super::super::config::file::ReviewConfigFile::parse(include_str!(
-            "../../../review.toml"
-        ))
-        .unwrap()
-        .resolve(std::path::Path::new("."))
-        .unwrap()
-        .prompts
-        .clone();
+        let prompts = crate::components::test_config::review_prompts();
         let assessment = request(&context()).accept(result()).unwrap();
         let finding = assessment.finding(&cfg.finding_intro, "## 重复修正的局部授权\n局部授权细则");
         assert_eq!(
@@ -888,10 +873,10 @@ mod tests {
         let (required, authorized) = verification.split_once("## 已授权的软调整").unwrap();
         assert!(!required.contains("extra comment"));
         assert!(authorized.contains("extra comment"));
-        assert!(authorized.contains("软约束残留不判失败"));
+        assert!(authorized.contains(&prompts.soft_adjustments_intro));
         assert!(!verification.contains("## 重复修正的局部授权"));
         let repair = requirements.repair(&prompts);
-        assert!(repair.contains("若去重必须取消有效方向，保留方向"));
+        assert!(repair.contains(&cfg.finding_intro));
         assert!(repair.contains("## 重复修正的局部授权"));
         assert!(repair.contains("局部授权细则"));
 

@@ -1455,12 +1455,14 @@ mod tests {
         use crate::components::planning::drama::events::{Hook, HookStatus};
         use nekos_contracts::persistence::ArchivedTurn;
 
-        let config = crate::components::planning::config::file::load_drama_config(
-            std::path::Path::new("planning.toml"),
-        )
-        .unwrap()
-        .unwrap();
-        let retain_turns = config.event_designer().payoff.history.retain_turns().unwrap();
+        let settings = crate::planning_test_support::fixture::checked();
+        let config = settings.drama().unwrap();
+        let retain_turns = config
+            .event_designer()
+            .payoff
+            .history
+            .retain_turns()
+            .unwrap();
         let total_turns = retain_turns + 4;
         let transcript: Vec<TranscriptTurn> = (1..=total_turns)
             .map(|n| TranscriptTurn {
@@ -1511,7 +1513,7 @@ mod tests {
             origin: PlanningBoundaryId::new(),
             preparation: CreativePreparationId::new(),
             state: DramaState::default(),
-            config: &config,
+            config,
             context: &context,
             seed: "seed".into(),
             input: "continue".into(),
@@ -1702,13 +1704,7 @@ mod tests {
             .unwrap();
     }
     fn creative_test_settings() -> crate::components::planning::config::CheckedPlanningConfig {
-        let config = crate::components::planning::config::file::PlanningConfigFile::load(
-            std::path::Path::new("planning.toml"),
-        )
-        .unwrap()
-        .resolve_checked(std::path::Path::new("."))
-        .unwrap()
-        .unwrap();
+        let config = crate::planning_test_support::fixture::checked();
         let (mut planning, drama) = config.into_unchecked();
         planning.relationships.enabled = false;
         crate::components::planning::config::CheckedPlanningConfig::new(planning, drama).unwrap()

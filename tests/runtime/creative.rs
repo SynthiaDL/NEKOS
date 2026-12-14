@@ -2,7 +2,7 @@ use super::support::{
     CreativeClient, EndpointClient, FakeReviewClient, FakeWriter, database, draft,
     endpoint_prompts, event_prompts, warmup_drama,
 };
-use crate::common::{PlanningFixture, fixture_runtime};
+use crate::support::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::drama::events::{Citation, HookReview, HookStatus};
 use nekos::components::planning::persistence::planning_state;
@@ -12,17 +12,16 @@ use std::sync::Arc;
 
 #[tokio::test]
 async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let planner = EndpointClient::default();
     let creator = CreativeClient::default();
-    let mut config = event_prompts(&runtime_fixture);
-    // This replay fixture needs a quiet next turn; production cooldown is now zero.
-    crate::typestate::edit_drama(&mut config, |drama| {
+    let mut config = event_prompts();
+    // This replay fixture needs a quiet next turn; set an explicit cooldown.
+    config.edit_drama(|drama| {
         drama.intervention_mut().cooldown_turns = 2;
     });
     let initial = planning_state(&storage, &session.boundary()).await.unwrap();
@@ -89,18 +88,17 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
 
 #[tokio::test]
 async fn no_comedy_candidates_keeps_installed_direction_and_normal_accounting() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let creator = CreativeClient {
         empty: true,
         ..Default::default()
     };
-    let mut config = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut config, |drama| {
+    let mut config = event_prompts();
+    config.edit_drama(|drama| {
         drama.event_designer_mut().facet_comedy.enabled = true;
         drama.event_designer_mut().facet_comedy.probability = 1.0;
     });
@@ -131,15 +129,14 @@ async fn no_comedy_candidates_keeps_installed_direction_and_normal_accounting() 
 
 #[tokio::test]
 async fn creative_timeout_does_not_commit_world_or_consume_draws() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
-    let mut p = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut p, |drama| {
+    let mut p = event_prompts();
+    p.edit_drama(|drama| {
         drama.event_designer_mut().comedy.timeout_seconds = 1;
     });
     let runtime = fixture_runtime(
@@ -167,7 +164,6 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
 
 #[tokio::test]
 async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::drama::events::*;
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -175,11 +171,11 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         .unwrap();
     let planner = EndpointClient::default();
     let creator = CreativeClient::default();
-    let mut p = endpoint_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut p, |drama| {
+    let mut p = endpoint_prompts();
+    p.edit_drama(|drama| {
         *drama.turn_pressure_mut() = 0.0;
     });
-    crate::typestate::edit_drama(&mut p, |drama| {
+    p.edit_drama(|drama| {
         *drama.minute_cap_mut() = 0.0;
     });
     let writer = FakeWriter::new(vec![
@@ -343,16 +339,15 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
 
 #[tokio::test]
 async fn prewarm_setups_respects_boundary_dedup_and_active_hook_cap() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let planner = EndpointClient::default();
     let creator = CreativeClient::default();
-    let mut prompts = endpoint_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut prompts, |config| {
+    let mut prompts = endpoint_prompts();
+    prompts.edit_drama(|config| {
         *config.turn_pressure_mut() = 0.0;
         *config.minute_cap_mut() = 0.0;
         config.event_designer_mut().setups.max_active_hooks = 1;
@@ -495,15 +490,14 @@ async fn interrupted_setup_repair_retains_completed_call_usage() {
             })
         }
     }
-    let fixture = crate::common::RuntimeFixture::new();
     for cancel in [true, false] {
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
-        let session = warmup_drama(&fixture, &storage, &session).await;
-        let mut config = endpoint_prompts(&fixture);
-        crate::typestate::edit_drama(&mut config, |drama| {
+        let session = warmup_drama(&storage, &session).await;
+        let mut config = endpoint_prompts();
+        config.edit_drama(|drama| {
             drama.event_designer_mut().setups.timeout_seconds = if cancel { 60 } else { 1 };
         });
         let client = Arc::new(StalledRepair(tokio::sync::Notify::new()));
@@ -602,16 +596,15 @@ async fn interrupted_setup_repair_retains_completed_call_usage() {
 
 #[tokio::test]
 async fn comedy_policy_change_invalidates_no_hit_preparation() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let creator = CreativeClient::default();
     let planner = EndpointClient::default();
-    let mut config = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut config, |drama| {
+    let mut config = event_prompts();
+    config.edit_drama(|drama| {
         drama.event_designer_mut().facet_comedy.enabled = true;
         drama.event_designer_mut().facet_comedy.probability = 0.0;
     });
@@ -641,7 +634,7 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
         before
     );
     assert!(creator.calls.lock().unwrap().is_empty());
-    crate::typestate::edit_drama(&mut config, |drama| {
+    config.edit_drama(|drama| {
         drama.event_designer_mut().facet_comedy.probability = 1.0;
     });
     let writer = FakeWriter::successful(1);
@@ -684,7 +677,6 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
 
 #[tokio::test]
 async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::PlanningTask;
     use nekos::components::planning::drama::events::StandaloneComedyKind;
 
@@ -692,9 +684,9 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
-    let mut config = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut config, |drama| {
+    let session = warmup_drama(&storage, &session).await;
+    let mut config = event_prompts();
+    config.edit_drama(|drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
         drama.event_designer_mut().facet_comedy.enabled = false;
@@ -740,7 +732,7 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
 
     // Turn T+1: loads Turn T from SQLite, reconciles reactive_performed=Some(true), clears beat.
     let mut config_t1 = config.clone();
-    crate::typestate::edit_drama(&mut config_t1, |drama| {
+    config_t1.edit_drama(|drama| {
         drama.event_designer_mut().reactive_comedy.probability = 0.0;
     });
     let planner_t1 = Arc::new(EndpointClient {
@@ -774,16 +766,15 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
 
 #[tokio::test]
 async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::drama::events::{RunningGagStatus, StandaloneComedyKind};
 
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
-    let mut config = event_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut config, |drama| {
+    let session = warmup_drama(&storage, &session).await;
+    let mut config = event_prompts();
+    config.edit_drama(|drama| {
         drama.event_designer_mut().facet_comedy.enabled = true;
         drama.event_designer_mut().facet_comedy.probability = 1.0;
         drama.event_designer_mut().reactive_comedy.enabled = false;
@@ -866,11 +857,11 @@ fn escalation_runtime(
     planner: Arc<EndpointClient>,
     gag_premise: Option<&'static str>,
     turns: usize,
-    config: crate::common::StartupFixture,
+    config: crate::support::TurnFixture,
 ) -> nekos::orchestrator::Orchestrator<
     FakeWriter,
     FakeReviewClient,
-    crate::common::TestPlanningClient,
+    crate::support::TestPlanningClient,
 > {
     use nekos::components::planning::PlanningTask;
     use nekos::components::planning::designer::EscalationDecision;
@@ -1004,15 +995,14 @@ async fn prewarm_setups_invalidates_backend_session_after_empty_result_and_reuse
         }
     }
 
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient::default();
     let creator = CreativeClient::default();
-    let mut prompts = endpoint_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut prompts, |drama| {
+    let mut prompts = endpoint_prompts();
+    prompts.edit_drama(|drama| {
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
         drama.event_designer_mut().setups.max_active_hooks = 5;

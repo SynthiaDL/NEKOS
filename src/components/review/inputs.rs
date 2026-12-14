@@ -281,12 +281,7 @@ mod tests {
             context_cache_prefix(&context),
             render_transcript_prefix(&context, 1)
         );
-        let draft_config = crate::components::writing::config::file::WritingConfigFile::parse(
-            include_str!("../../../writing.toml"),
-        )
-        .unwrap()
-        .draft(std::path::Path::new("."))
-        .unwrap();
+        let draft_config = crate::components::test_config::draft();
         let tail = render_writer_turn_input(
             &context,
             "嘉祥：午饭吃什么？",
@@ -298,8 +293,8 @@ mod tests {
         assert_eq!(prefix, format!("{base}{anchored}"));
         assert!(prefix.contains("嘉祥：我回来了。"));
         assert!(!tail.contains("嘉祥：我回来了。"));
-        assert!(tail.contains("依系统指令生成下一互动拍"));
-        assert!(!tail.contains("不要重置互动焦点"));
+        assert!(tail.contains("DRAFT_TASK"));
+        assert!(!tail.contains(&draft_config.instructions));
     }
 
     #[test]
@@ -350,20 +345,8 @@ mod tests {
 
     #[test]
     fn repair_contract_is_present_once_in_initial_and_followup_requests() {
-        let prompts = super::super::config::file::ReviewConfigFile::parse(include_str!(
-            "../../../review.toml"
-        ))
-        .unwrap()
-        .resolve(std::path::Path::new("."))
-        .unwrap()
-        .prompts
-        .clone();
-        let revision_config = crate::components::writing::config::file::WritingConfigFile::parse(
-            include_str!("../../../writing.toml"),
-        )
-        .unwrap()
-        .revision(std::path::Path::new("."))
-        .unwrap();
+        let prompts = crate::components::test_config::review_prompts();
+        let revision_config = crate::components::test_config::revision();
         let revision_prompts = revision_config.revision_prompts().unwrap();
         let context = context();
         let draft = TurnDraft::new(1, "时雨：合照很好看！".into())
@@ -404,13 +387,13 @@ mod tests {
                 instructions,
                 revision_prompts,
             );
-            assert_eq!(request.matches("执行范围受控的返修").count(), 1);
-            assert_eq!(request.matches("态度与情绪强度、关系指向、笑点").count(), 1);
+            assert_eq!(request.matches(&revision_prompts.section_intro).count(), 1);
+            assert_eq!(request.matches(&revision_prompts.rules).count(), 1);
             assert!(request.contains(&audit.review));
             assert!(request.contains(&draft.narrative));
         }
         assert!(followup.contains("手机仍在玄关。"));
-        assert!(followup.contains("保持已经解决的原始要求不回退"));
+        assert!(followup.contains(&prompts.verification_followup_intro));
     }
 
     #[test]

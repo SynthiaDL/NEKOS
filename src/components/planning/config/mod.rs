@@ -481,26 +481,13 @@ impl std::ops::Deref for PlanningConfig<ConfigChecked> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn loaded() -> PlanningConfigFileFixture {
-        file::PlanningConfigFile::load(std::path::Path::new("planning.toml"))
-            .unwrap()
-            .resolve(std::path::Path::new("."))
-            .unwrap()
-            .unwrap()
-            .into_unchecked()
-    }
-
-    type PlanningConfigFileFixture = (
-        PlanningConfig,
-        Option<super::super::drama::DramaConfig<super::super::drama::ConfigChecked>>,
-    );
+    use crate::planning_test_support::fixture;
 
     #[test]
     fn checked_settings_require_every_enabled_instruction_at_the_boundary() {
         for task in [PlanningTask::Background, PlanningTask::Persona] {
-            let (mut planning, drama) = loaded();
-            planning.instructions.remove(&task);
+            let (mut planning, drama) = fixture::checked().into_unchecked();
+            planning.instructions.remove(&task).unwrap();
             let error = CheckedPlanningConfig::new(planning, drama).unwrap_err();
             assert!(error.to_string().contains(task.configuration_key()));
         }
@@ -508,14 +495,14 @@ mod tests {
 
     #[test]
     fn checked_settings_reject_a_different_drama_roster() {
-        let (mut planning, drama) = loaded();
+        let (mut planning, drama) = fixture::checked().into_unchecked();
         planning.characters.reverse();
         assert!(CheckedPlanningConfig::new(planning, drama).is_err());
     }
 
     #[test]
     fn disabled_drama_does_not_require_its_instructions() {
-        let (mut planning, _) = loaded();
+        let (mut planning, _) = fixture::checked().into_unchecked();
         planning.relationships.enabled = false;
         planning
             .instructions
@@ -527,8 +514,7 @@ mod tests {
 
     #[test]
     fn background_base_prewarm_target_matches_session_background_instructions() {
-        let (planning, drama) = loaded();
-        let checked = CheckedPlanningConfig::new(planning, drama).unwrap();
+        let checked = fixture::checked();
         let context = StoryContext {
             session: nekos_contracts::persistence::Session {
                 id: "prewarm-session".into(),
@@ -545,7 +531,7 @@ mod tests {
         let (prewarm, logical) = checked
             .background_base_prewarm_target(&context, "req-prewarm")
             .unwrap()
-            .expect("tracked planning.toml sets shared prefix_scope");
+            .expect("planning fixture sets shared prefix_scope");
         let session = super::super::WorldPlanningSession::new(
             super::super::state::CheckedPlanningState::initial(),
             &checked,
@@ -567,8 +553,7 @@ mod tests {
 
     #[test]
     fn checked_settings_validate_logical_windows_and_expose_task_histories() {
-        let (planning, drama) = loaded();
-        let checked = CheckedPlanningConfig::new(planning.clone(), drama.clone()).unwrap();
+        let checked = fixture::checked();
         assert_eq!(
             checked.background_prefix_scope(),
             &PrefixScope::Shared("background_full".into())
@@ -591,6 +576,7 @@ mod tests {
             Some(HistoryPolicy::compact(40000, 4).unwrap())
         );
 
+        let (planning, drama) = checked.into_unchecked();
         let mut bad_window = planning.clone();
         bad_window.persona_metric_window = 0;
         assert!(CheckedPlanningConfig::new(bad_window, drama.clone()).is_err());

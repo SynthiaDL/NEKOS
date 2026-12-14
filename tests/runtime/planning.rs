@@ -2,7 +2,7 @@ use super::support::{
     EndpointClient, FakeReviewClient, FakeWriter, background_prompts, database, endpoint_prompts,
     warmup_drama,
 };
-use crate::common::{PlanningFixture, fixture_runtime};
+use crate::support::{PlanningFixture, fixture_runtime};
 use nekos::components::context::persistence::load_context;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::persistence::planning_state;
@@ -13,7 +13,6 @@ use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn schema_errors_use_the_same_bounded_repair_path() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -26,7 +25,7 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
         storage.clone(),
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        endpoint_prompts(&runtime_fixture),
+        endpoint_prompts(),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
@@ -49,7 +48,6 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
 
 #[tokio::test]
 async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -66,7 +64,7 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
         storage.clone(),
         writer,
         FakeReviewClient::passing(1),
-        endpoint_prompts(&runtime_fixture),
+        endpoint_prompts(),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
@@ -101,7 +99,6 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
 
 #[tokio::test]
 async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -115,7 +112,7 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
         storage.clone(),
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        endpoint_prompts(&runtime_fixture),
+        endpoint_prompts(),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
@@ -144,7 +141,6 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
 
 #[tokio::test]
 async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -158,7 +154,7 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
         storage.clone(),
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        endpoint_prompts(&runtime_fixture),
+        endpoint_prompts(),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
@@ -204,7 +200,6 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
 
 #[tokio::test]
 async fn failed_recognition_keeps_sibling_preparations_without_committing_world() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -221,7 +216,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
         storage.clone(),
         writer,
         FakeReviewClient::passing(1),
-        endpoint_prompts(&runtime_fixture),
+        endpoint_prompts(),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
@@ -247,7 +242,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
         storage.clone(),
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        endpoint_prompts(&runtime_fixture),
+        endpoint_prompts(),
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(retry.clone()));
@@ -263,7 +258,6 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
 
 #[tokio::test]
 async fn preparations_are_not_persisted_without_client_identity() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     struct UncachedEndpoint(EndpointClient);
     impl nekos_inference::types::StructuredClient for UncachedEndpoint {
         fn model_name(&self) -> &'static str {
@@ -297,7 +291,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
         )
         .into())]),
         FakeReviewClient::passing(1),
-        endpoint_prompts(&runtime_fixture),
+        endpoint_prompts(),
     )
     .unwrap()
     .with_fixture_recognition(client.clone());
@@ -306,7 +300,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
         storage,
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        endpoint_prompts(&runtime_fixture),
+        endpoint_prompts(),
     )
     .unwrap()
     .with_fixture_recognition(client.clone());
@@ -323,15 +317,14 @@ async fn preparations_are_not_persisted_without_client_identity() {
 
 #[tokio::test]
 async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&runtime_fixture, &storage, &session).await;
+    let session = warmup_drama(&storage, &session).await;
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
-    let mut config = endpoint_prompts(&runtime_fixture);
-    crate::typestate::edit_drama(&mut config, |drama| {
+    let mut config = endpoint_prompts();
+    config.edit_drama(|drama| {
         drama.characterizations_mut().enabled = true;
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
@@ -470,9 +463,8 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
 
 #[tokio::test]
 async fn checked_drama_configuration_cannot_be_rebound_to_another_roster() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
-    let mut prompts = endpoint_prompts(&runtime_fixture);
+    let mut prompts = endpoint_prompts();
     prompts.planner.as_mut().unwrap().characters.pop();
     let result = fixture_runtime(
         storage,
@@ -492,13 +484,12 @@ async fn checked_drama_configuration_cannot_be_rebound_to_another_roster() {
 
 #[tokio::test]
 async fn background_only_workflow_commits_without_drama_clients() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let background = EndpointClient::default();
-    let prompts = background_prompts(&runtime_fixture);
+    let prompts = background_prompts();
     assert!(prompts.planner.is_some());
     assert!(prompts.drama_designer.is_none());
     let writer = FakeWriter::successful(1);
@@ -604,7 +595,6 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
         Outcome::Cancel,
     ] {
         let adopt = outcome == Outcome::Commit;
-        let fixture = crate::common::RuntimeFixture::new();
         let (directory, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
@@ -620,7 +610,7 @@ async fn partial_prewarm_is_adopted_once_or_discarded_with_its_usage() {
                 storage.clone(),
                 FakeWriter::successful(1),
                 FakeReviewClient::passing(1),
-                endpoint_prompts(&fixture),
+                endpoint_prompts(),
             )
             .unwrap()
             .with_fixture_recognition(Arc::new(nekos_inference::InferenceClient::new(
@@ -852,7 +842,6 @@ async fn recognition_retries_only_a_timeout_already_published_at_submission() {
         Case::OtherError,
         Case::ContextLimit,
     ] {
-        let fixture = crate::common::RuntimeFixture::new();
         let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
@@ -870,7 +859,7 @@ async fn recognition_retries_only_a_timeout_already_published_at_submission() {
                 storage.clone(),
                 FakeWriter::successful(1),
                 FakeReviewClient::passing(1),
-                endpoint_prompts(&fixture),
+                endpoint_prompts(),
             )
             .unwrap()
             .with_fixture_recognition(siblings.clone())
@@ -1004,7 +993,6 @@ async fn adopted_context_rejection_has_one_billable_owner() {
             })
         }
     }
-    let fixture = crate::common::RuntimeFixture::new();
     let storage = nekos_storage::Storage::open_in_memory().await.unwrap();
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -1015,7 +1003,7 @@ async fn adopted_context_rejection_has_one_billable_owner() {
             storage.clone(),
             FakeWriter::successful(1),
             FakeReviewClient::passing(1),
-            endpoint_prompts(&fixture),
+            endpoint_prompts(),
         )
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))

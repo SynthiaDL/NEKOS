@@ -504,16 +504,7 @@ fn ordinary_config() -> CheckedPlanningConfig {
             pair: 1,
             trio: 1,
         },
-        crate::components::planning::config::file::PlanningConfigFile::parse(include_str!(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml")
-        ))
-        .unwrap()
-        .resolve(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
-        .unwrap()
-        .unwrap()
-        .writer_contracts()
-        .drama
-        .expect("tracked planning.toml declares drama writer contracts"),
+        crate::planning_test_support::drama_writer_contracts(),
     );
     let drama = drama.check(&planning.characters).unwrap();
     CheckedPlanningConfig::new(planning, Some(drama)).unwrap()

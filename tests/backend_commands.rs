@@ -20,7 +20,8 @@ fn fixture(control: impl FnOnce(&Path) -> ControlSpec) -> (tempfile::TempDir, st
     let root = tempfile::tempdir().unwrap();
     let spec = control(root.path());
     let fake = FakeCliFixture::in_dir(root.path(), "fake-auth", FakeBackend::Codex, &spec);
-    let mut config: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let mut config: toml::Value =
+        toml::from_str(include_str!("fixtures/config/runtime.toml")).unwrap();
     config["llm_backends"]["antigravity"] = toml::toml! { enabled = false }.into();
     let codex = &mut config["llm_backends"]["codex_app_server"];
     codex["bin"] = fake.binary_string().into();

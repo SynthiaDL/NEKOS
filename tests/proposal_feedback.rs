@@ -1,3 +1,6 @@
+#[path = "support/planning_config.rs"]
+mod planning_config;
+
 use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::drama::events::*;
 use nekos::components::planning::proposals::*;
@@ -11,22 +14,16 @@ fn render_inputs(
     records: &[RejectionRecord],
     turn: usize,
 ) -> nekos::Result<(String, String)> {
-    let planning_cfg = nekos::components::planning::config::file::PlanningConfigFile::load(
-        std::path::Path::new("planning.toml"),
-    )
-    .unwrap()
-    .resolve_checked(std::path::Path::new("."))
-    .unwrap()
-    .unwrap();
+    let planning_cfg = planning_config::checked();
     let writer_contracts = planning_cfg.writer_contracts();
     let writer_cfg = nekos::components::writing::config::file::WritingConfigFile::load(
-        std::path::Path::new("writing.toml"),
+        &planning_config::base().join("writing.toml"),
     )
     .unwrap()
-    .draft(std::path::Path::new("."))
+    .draft(planning_config::base())
     .unwrap();
     let review_cfg = nekos::components::review::config::file::load_review_config(
-        std::path::Path::new("review.toml"),
+        &planning_config::base().join("review.toml"),
     )
     .unwrap();
     let metadata = nekos::components::review::inputs::proposal_feedback_input(
@@ -155,13 +152,7 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
         3,
     )
     .unwrap();
-    let planning_cfg = nekos::components::planning::config::file::PlanningConfigFile::load(
-        std::path::Path::new("planning.toml"),
-    )
-    .unwrap()
-    .resolve_checked(std::path::Path::new("."))
-    .unwrap()
-    .unwrap();
+    let planning_cfg = planning_config::checked();
     let story = nekos::components::context::StoryContext {
         session: nekos_contracts::persistence::Session {
             id: "sess-feedback".into(),

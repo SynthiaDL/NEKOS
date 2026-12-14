@@ -1,0 +1,29 @@
+[
+  {
+    "id": "vanilla_chocola_group",
+    "actor": "香草",
+    "counterpart": "巧克力",
+    "definition": "Fixture group fond_amusement",
+    "candidate_ids": [
+      "vanilla_chocola:fond_amusement"
+    ]
+  },
+  {
+    "id": "azuki_coconut_group",
+    "actor": "红豆",
+    "counterpart": "椰子",
+    "definition": "Fixture group play",
+    "candidate_ids": [
+      "azuki_coconut:play"
+    ]
+  },
+  {
+    "id": "chocola_vanilla_group",
+    "actor": "巧克力",
+    "counterpart": "香草",
+    "definition": "Fixture group share",
+    "candidate_ids": [
+      "chocola_vanilla:share"
+    ]
+  }
+]

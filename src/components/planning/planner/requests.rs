@@ -1180,13 +1180,7 @@ mod snapshot_tests {
 
     #[test]
     fn characterization_snapshot_renders_the_original_committed_inputs() {
-        let config = crate::components::planning::config::file::PlanningConfigFile::load(
-            std::path::Path::new("planning.toml"),
-        )
-        .unwrap()
-        .resolve_checked(std::path::Path::new("."))
-        .unwrap()
-        .unwrap();
+        let config = crate::planning_test_support::fixture::checked();
         let context = StoryContext {
             session: Session {
                 id: "snapshot-session".into(),
@@ -1272,13 +1266,7 @@ mod snapshot_tests {
     #[test]
     fn recognition_requests_flatten_turn_windows_and_hook_evidence() {
         use crate::components::planning::drama::events::{Citation, Hook, HookStatus};
-        let config = crate::components::planning::config::file::PlanningConfigFile::load(
-            std::path::Path::new("planning.toml"),
-        )
-        .unwrap()
-        .resolve_checked(std::path::Path::new("."))
-        .unwrap()
-        .unwrap();
+        let config = crate::planning_test_support::fixture::checked();
         let context = StoryContext {
             session: Session {
                 id: "flatten-session".into(),

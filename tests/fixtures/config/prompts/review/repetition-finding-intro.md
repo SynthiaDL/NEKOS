@@ -1,0 +1,1 @@
+fixture repetition-finding-intro

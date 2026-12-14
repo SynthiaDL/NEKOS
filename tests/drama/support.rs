@@ -1,15 +1,6 @@
-use nekos::components::planning::drama::DramaConfig;
+pub(super) use crate::planning_test_support::drama_config as catalog;
 use nekos::components::planning::drama::Eligibility;
 use nekos::components::planning::drama::events::Citation;
-
-pub(super) fn catalog() -> DramaConfig {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
-    crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture)
-        .unwrap()
-        .drama_designer
-        .unwrap()
-        .into_unchecked()
-}
 
 pub(super) fn eligible(name: &str, available: bool) -> Eligibility {
     Eligibility {

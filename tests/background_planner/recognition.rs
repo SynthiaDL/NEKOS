@@ -171,14 +171,17 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
             kind == PlanningTask::Events
         );
         assert_eq!(
-            request.request.instructions.contains("### 方向反馈"),
+            request.request.instructions.contains("FIXTURE_EVENTS"),
             kind == PlanningTask::Events
         );
         assert_eq!(
-            request.request.instructions.contains("### 逐轮活动"),
+            request.request.instructions.contains("FIXTURE_INTERACTION"),
             kind == PlanningTask::Interaction
         );
-        assert!(!request.request.instructions.contains("### 逐人物侧面重复"));
+        assert_eq!(
+            request.request.instructions.contains("FIXTURE_PERSONA"),
+            kind == PlanningTask::Persona
+        );
         assert!(
             request.request.schema["$defs"]
                 .get("InterventionAssessment")
@@ -264,10 +267,8 @@ fn setup_input_separates_scheduled_hooks_and_player_rejection_applies_backoff() 
     use nekos::components::planning::{PlanningTask, RecognitionResult};
     use serde_json::json;
 
-    let runtime_fixture = crate::common::RuntimeFixture::new();
-    let config =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let characters = config.planner.unwrap().characters.clone();
+    let config = crate::fixture::checked();
+    let characters = config.characters.clone();
 
     let mut planner = super::support::planner_with_history(
         true,
@@ -378,12 +379,10 @@ fn setup_input_separates_scheduled_hooks_and_player_rejection_applies_backoff() 
 
 #[test]
 fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplicate_batches() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::{PlanningTask, RecognitionResult};
     use serde_json::json;
-    let config =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let characters = config.planner.unwrap().characters.clone();
+    let config = crate::fixture::checked();
+    let characters = config.characters.clone();
     let background = BackgroundUpdate {
         target_time: "2026-01-01T00:00:00Z".into(),
         foreground: characters.clone(),
@@ -470,26 +469,23 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
 
 #[test]
 fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::RecognitionResult;
     let fixture = planner_with_drama(true);
-    let mut config =
-        crate::common::load_config(std::path::Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let config = crate::fixture::checked();
     // This test isolates ordinary recognition and its pressure failure path.
-    config.planner.as_mut().unwrap().relationships.enabled = false;
-    let characters = config.planner.as_ref().unwrap().characters.clone();
-    crate::typestate::edit_drama(&mut config, |drama| {
-        drama.characterizations_mut().enabled = false;
-        *drama.enabled_mut() = true;
-        *drama.turn_pressure_mut() = f64::MAX;
-    });
+    let (mut planning, drama) = config.into_unchecked();
+    planning.relationships.enabled = false;
+    let characters = planning.characters.clone();
+    let mut drama = drama.unwrap().into_unchecked();
+    drama.characterizations_mut().enabled = false;
+    *drama.turn_pressure_mut() = f64::MAX;
     let mut world = fixture.state().clone();
     world.drama.as_mut().unwrap().pressure = f64::MAX;
     // Advancing this boundary would overflow casting pressure. Single-result validation
     // must still succeed, so cloning and running the complete transition cannot pass.
     let checked_planning = nekos::components::planning::config::CheckedPlanningConfig::new(
-        config.planner.as_ref().unwrap().clone(),
-        config.drama_designer,
+        planning,
+        Some(drama.check(&characters).unwrap()),
     )
     .unwrap();
     let planner = nekos::components::planning::WorldPlanningSession::new(
@@ -555,21 +551,12 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
 
 #[test]
 fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::RecognitionResult;
     let planner = planner_with_drama(true);
     let other = planner_with_drama(true);
     let background = BackgroundUpdate {
         target_time: "2026-01-01T00:00:00Z".into(),
-        foreground: crate::common::load_config(
-            std::path::Path::new("runtime.toml"),
-            &runtime_fixture,
-        )
-        .unwrap()
-        .planner
-        .unwrap()
-        .characters
-        .clone(),
+        foreground: crate::fixture::checked().characters.clone(),
         updates: vec![],
         visible: vec![],
         offscreen_exits: vec![],
@@ -606,7 +593,6 @@ fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
 
 #[test]
 fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     use nekos::components::planning::{WorldUpdate, output::WorldPlanningUpdate};
     let mut planner = planner_with_drama(false);
     let mut other = planner_with_drama(false);
@@ -614,15 +600,7 @@ fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
         WorldUpdate::new(WorldPlanningUpdate {
             background: BackgroundUpdate {
                 target_time: "2026-01-01T00:00:00Z".into(),
-                foreground: crate::common::load_config(
-                    std::path::Path::new("runtime.toml"),
-                    &runtime_fixture,
-                )
-                .unwrap()
-                .planner
-                .unwrap()
-                .characters
-                .clone(),
+                foreground: crate::fixture::checked().characters.clone(),
                 updates: vec![],
                 visible: vec![],
                 offscreen_exits: vec![],

@@ -7,8 +7,8 @@ use std::{
     path::Path,
     process::{Command, Stdio},
 };
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+fn fixture_root() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/config"))
 }
 fn comedy_input() -> nekos_tools::designer::DesignerInput {
     serde_json::from_str(include_str!("../../tests/fixtures/drama-comedy-input.json")).unwrap()
@@ -35,12 +35,12 @@ fn isolate_bindings(value: &mut toml::Value) {
 fn command(binary: &str, temp: &Path) -> Command {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let mut command = Command::new(binary);
-    command.current_dir(root());
+    command.current_dir(fixture_root());
     let path = temp.join(format!(
         "offline-runtime-{}.toml",
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let mut runtime: toml::Table = toml::from_str(include_str!("../../runtime.toml")).unwrap();
+    let mut runtime: toml::Table = toml::from_str(include_str!("../../tests/fixtures/config/runtime.toml")).unwrap();
     for field in [
         "planning_config",
         "writing_config",
@@ -48,7 +48,7 @@ fn command(binary: &str, temp: &Path) -> Command {
         "options_config",
     ] {
         let source = runtime[field].as_str().unwrap();
-        runtime[field] = root().join(source).to_str().unwrap().into();
+        runtime[field] = fixture_root().join(source).to_str().unwrap().into();
     }
     let mut merged_windows = toml::Table::new();
     for backend in runtime["llm_backends"].as_table().unwrap().values() {
@@ -132,7 +132,7 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
     std::fs::write(&input, serde_json::to_vec(&comedy_input()).unwrap()).unwrap();
     let result = command(env!("CARGO_BIN_EXE_drama_probe"), dir.path())
         .arg("--config")
-        .arg(root().join("planning.toml"))
+        .arg(fixture_root().join("planning.toml"))
         .args(["--phase", "comedy", "--input"])
         .arg(&input)
         .arg("--output")
@@ -189,8 +189,8 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
 #[test]
 fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     let planning_path =
-        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../planning.toml"));
-    let mut config = nekos::components::planning::config::file::load_drama_config(planning_path)
+        fixture_root().join("planning.toml");
+    let mut config = nekos::components::planning::config::file::load_drama_config(&planning_path)
         .unwrap()
         .unwrap()
         .event_designer()
@@ -254,7 +254,7 @@ fn persona_export_is_a_persona_contract() {
     .unwrap();
     let result = command(env!("CARGO_BIN_EXE_persona_probe"), dir.path())
         .arg("--config")
-        .arg(root().join("planning.toml"))
+        .arg(fixture_root().join("planning.toml"))
         .arg("--fixture")
         .arg(input)
         .arg("--output-dir")
@@ -408,7 +408,7 @@ fn backend_comparison_requires_its_own_review_config_path() {
 #[test]
 fn comedy_count_does_not_change_setup_or_payoff_requests() {
     let mut config =
-        nekos::components::planning::config::file::load_drama_config(&root().join("planning.toml"))
+        nekos::components::planning::config::file::load_drama_config(&fixture_root().join("planning.toml"))
             .unwrap()
             .unwrap()
             .event_designer()
@@ -451,7 +451,7 @@ fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
         env!("CARGO_BIN_EXE_stable_character_probe"),
     ] {
         let help = Command::new(binary)
-            .current_dir(root())
+            .current_dir(fixture_root())
             .env_remove("NEKOS_CONFIG")
             .arg("--help")
             .output()
@@ -469,7 +469,7 @@ fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
     std::fs::write(&input, serde_json::to_vec(&comedy_input()).unwrap()).unwrap();
     let call_attempt = command(env!("CARGO_BIN_EXE_drama_probe"), dir.path())
         .arg("--config")
-        .arg(root().join("planning.toml"))
+        .arg(fixture_root().join("planning.toml"))
         .args(["--phase", "comedy", "--call", "--input"])
         .arg(&input)
         .arg("--output")
@@ -504,20 +504,20 @@ fn world_inputs_excludes_proposal_feedback_from_writer_while_preserving_review()
         ..Default::default()
     };
     let planning = nekos::components::planning::config::file::PlanningConfigFile::load(
-        &root().join("planning.toml"),
+        &fixture_root().join("planning.toml"),
     )
     .unwrap()
-    .resolve_checked(root())
+    .resolve_checked(fixture_root())
     .unwrap()
     .unwrap();
     let writing = nekos::components::writing::config::file::WritingConfigFile::load(
-        &root().join("writing.toml"),
+        &fixture_root().join("writing.toml"),
     )
     .unwrap()
-    .draft(root())
+    .draft(fixture_root())
     .unwrap();
     let review = nekos::components::review::config::file::load_review_config(
-        &root().join("review.toml"),
+        &fixture_root().join("review.toml"),
     )
     .unwrap();
     let world_prompts = nekos_tools::WorldInputPrompts {

@@ -484,11 +484,8 @@ pub(crate) fn pick(seed: &str, label: &str, weights: &[u64]) -> (usize, u64) {
 mod tests {
     #[test]
     fn catalog_accepts_optional_boundaries_and_omits_absent_ones() {
-        let facets: Vec<super::Facet> = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/prompts/drama-facets.json"
-        )))
-        .unwrap();
+        let catalog = crate::planning_test_support::drama_config();
+        let facets = catalog.facets();
         let actors = facets
             .iter()
             .flat_map(|f| f.characters.iter().cloned())
@@ -496,7 +493,7 @@ mod tests {
             .into_iter()
             .collect::<Vec<_>>();
         let (mut config, _, _) = fixture();
-        *config.facets_mut() = facets;
+        *config.facets_mut() = facets.clone();
         config.clone().check(&actors).unwrap();
         let absent = config
             .facets()
@@ -763,24 +760,7 @@ mod tests {
         }
     }
 
-    fn drama_writer_contracts() -> brief::DramaWriterContracts {
-        static CONTRACTS: std::sync::OnceLock<brief::DramaWriterContracts> =
-            std::sync::OnceLock::new();
-        CONTRACTS
-            .get_or_init(|| {
-                crate::components::planning::config::file::PlanningConfigFile::parse(include_str!(
-                    concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml")
-                ))
-                .unwrap()
-                .resolve(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
-                .unwrap()
-                .unwrap()
-                .writer_contracts()
-                .drama
-                .expect("tracked planning.toml declares drama writer contracts")
-            })
-            .clone()
-    }
+    use crate::planning_test_support::drama_writer_contracts;
 
     fn test_direction(config: &DramaConfig, actor: &str, id: &str) -> Direction {
         Direction {
@@ -1674,22 +1654,20 @@ mod tests {
 
     #[test]
     fn facet_catalog_declares_comedy_eligibility_and_rejects_missing_field() {
-        let raw = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/prompts/drama-facets.json"
-        ))
-        .unwrap();
-        let facets: Vec<Facet> = serde_json::from_str(&raw).unwrap();
+        let raw = include_str!("../../../../tests/fixtures/config/prompts/drama-facets.json");
+        let facets: Vec<Facet> = serde_json::from_str(raw).unwrap();
         assert!(!facets.is_empty());
         assert!(facets.iter().any(|f| f.comedy_eligible));
         assert!(facets.iter().any(|f| !f.comedy_eligible));
 
-        let mut missing: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let mut missing: serde_json::Value = serde_json::from_str(raw).unwrap();
         missing[0]
             .as_object_mut()
             .unwrap()
-            .remove("comedy_eligible");
-        assert!(serde_json::from_value::<Vec<Facet>>(missing).is_err());
+            .remove("comedy_eligible")
+            .unwrap();
+        let error = serde_json::from_value::<Vec<Facet>>(missing).unwrap_err();
+        assert!(error.to_string().contains("comedy_eligible"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use super::support::{
     FakeReviewClient, FakeWriter, database, draft, isolated_turn_prompts, output,
 };
-use crate::common::TestPlanningClient;
+use crate::support::TestPlanningClient;
 use nekos::{
     components::{
         context::HistoryPolicy,
@@ -89,7 +89,7 @@ fn task(id: &str) -> TaskConfig {
         writer_model: "fake-writer".into(),
         history: HistoryPolicy::compact(45_000, 5).unwrap(),
         instructions: "classification".into(),
-        preservation_note: include_str!("../../prompts/review/expression-preservation-note.md")
+        preservation_note: include_str!("../fixtures/config/prompts/review/expression-preservation-note.md")
             .trim()
             .into(),
         context: ContextConfig {
@@ -114,14 +114,13 @@ fn task(id: &str) -> TaskConfig {
     })
 }
 fn runtime(
-    runtime_fixture: &crate::common::RuntimeFixture,
     storage: nekos_storage::Storage,
     writer: FakeWriter,
     audits: FakeReviewClient,
     classifier: &(impl StructuredClient + Clone + 'static),
     tasks: Vec<TaskConfig>,
 ) -> Orchestrator<FakeWriter, FakeReviewClient, TestPlanningClient> {
-    let mut p = isolated_turn_prompts(runtime_fixture);
+    let mut p = isolated_turn_prompts();
     p.options.enabled = false;
     p.review.expression_tasks = tasks.into_iter().map(|t| t.check().unwrap()).collect();
     let bindings = Clients {
@@ -165,7 +164,6 @@ fn runtime(
 }
 #[tokio::test]
 async fn arbitrary_task_ids_share_protocol_and_repair_without_new_workflow_branches() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -188,7 +186,6 @@ async fn arbitrary_task_ids_share_protocol_and_repair_without_new_workflow_branc
     let classifier = Classifier::default();
     let calls = classifier.calls.clone();
     let engine = runtime(
-        &runtime_fixture,
         storage.clone(),
         writer,
         audits,
@@ -208,7 +205,6 @@ async fn arbitrary_task_ids_share_protocol_and_repair_without_new_workflow_branc
 }
 #[tokio::test]
 async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -235,7 +231,6 @@ async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels(
         }],
     };
     let engine = runtime(
-        &runtime_fixture,
         storage,
         writer,
         FakeReviewClient::passing(3),
@@ -271,7 +266,6 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
     use super::support::{EndpointClient, background_prompts};
     use nekos::components::planning::PlanningTask;
 
-    let runtime_fixture = crate::common::RuntimeFixture::new();
 
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -302,7 +296,7 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
     for entry in audits.audits.lock().unwrap().iter_mut() {
         entry.as_mut().unwrap().elapsed_minutes = Some(0);
     }
-    let mut p = background_prompts(&runtime_fixture);
+    let mut p = background_prompts();
     p.options.enabled = false;
     p.review.expression_tasks = vec![t.check().unwrap()];
     let bindings = Clients {
@@ -372,7 +366,6 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
 
 #[tokio::test]
 async fn expression_failures_keep_all_task_diagnostics_and_audit_error_precedence() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     for audit_fails in [false, true] {
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -388,7 +381,6 @@ async fn expression_failures_keep_all_task_diagnostics_and_audit_error_precedenc
             ..Classifier::default()
         };
         let runtime = runtime(
-            &runtime_fixture,
             storage.clone(),
             FakeWriter::new(vec![Ok(draft("红豆：调度。"))]),
             audits,
@@ -464,7 +456,6 @@ impl StructuredClient for PartialFailureClassifier {
 #[tokio::test]
 async fn expression_partial_failures_preserve_completed_recognitions() {
     use nekos_contracts::persistence::AttemptStatus;
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let narratives = ["红豆：第一轮。", "红豆：第二轮。", "红豆：本轮。"];
     for invalid_labels in [false, true] {
         for target in narratives {
@@ -473,7 +464,6 @@ async fn expression_partial_failures_preserve_completed_recognitions() {
                 .await
                 .unwrap();
             let seed = runtime(
-                &runtime_fixture,
                 storage.clone(),
                 FakeWriter::new(narratives[..2].iter().map(|n| Ok(draft(n))).collect()),
                 FakeReviewClient::passing(2),
@@ -505,7 +495,6 @@ async fn expression_partial_failures_preserve_completed_recognitions() {
                 invalid_labels,
             };
             let engine = runtime(
-                &runtime_fixture,
                 storage.clone(),
                 FakeWriter::new(vec![Ok(draft(narratives[2]))]),
                 FakeReviewClient::passing(1),

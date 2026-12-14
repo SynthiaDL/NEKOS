@@ -538,23 +538,7 @@ mod tests {
         SelectedComedyBeat, StandaloneComedyKind,
     };
 
-    fn drama_writer_contracts() -> DramaWriterContracts {
-        static CONTRACTS: std::sync::OnceLock<DramaWriterContracts> = std::sync::OnceLock::new();
-        CONTRACTS
-            .get_or_init(|| {
-                crate::components::planning::config::file::PlanningConfigFile::parse(include_str!(
-                    concat!(env!("CARGO_MANIFEST_DIR"), "/planning.toml")
-                ))
-                .unwrap()
-                .resolve(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
-                .unwrap()
-                .unwrap()
-                .writer_contracts()
-                .drama
-                .expect("tracked planning.toml declares drama writer contracts")
-            })
-            .clone()
-    }
+    use crate::planning_test_support::drama_writer_contracts;
 
     #[test]
     fn writer_projection_strips_gag_premise_and_internal_counters() {

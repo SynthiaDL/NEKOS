@@ -1,0 +1,1 @@
+fixture self_reference

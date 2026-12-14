@@ -121,14 +121,7 @@ impl ReviewWorldContext {
 mod tests {
     use super::*;
     fn context() -> ReviewWorldContext {
-        let prompts = super::super::config::file::ReviewConfigFile::parse(include_str!(
-            "../../../review.toml"
-        ))
-        .unwrap()
-        .resolve(std::path::Path::new("."))
-        .unwrap()
-        .prompts
-        .clone();
+        let prompts = crate::components::test_config::review_prompts();
         ReviewWorldContext::new(
             None,
             1,

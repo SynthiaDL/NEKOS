@@ -3,7 +3,10 @@ mod common;
 use common::RuntimeFixture;
 use nekos::config::Error as ConfigError;
 use nekos::{
-    components::planning::PlanningTask,
+    components::planning::{
+        PlanningTask,
+        config::{CheckedPlanningConfig, file::PlanningConfigFile},
+    },
     components::review::{AuditId, client::AuditTask, config::file::ReviewConfigFile},
     config::{BackendKind, prepare_client},
 };
@@ -11,12 +14,57 @@ use nekos::{
 use std::path::Path;
 use strum::VariantArray;
 
+const RUNTIME: &str = include_str!("fixtures/config/runtime.toml");
+const REVIEW: &str = include_str!("fixtures/config/review.toml");
+const PLANNING: &str = include_str!("fixtures/config/planning.toml");
+const WRITING: &str = include_str!("fixtures/config/writing.toml");
+const OPTIONS: &str = include_str!("fixtures/config/options.toml");
+
+fn fixture_dir() -> &'static Path {
+    Path::new(common::RUNTIME_PATH).parent().unwrap()
+}
+
+fn remove_field(table: &mut toml::Value, field: &str) -> toml::Value {
+    table
+        .as_table_mut()
+        .unwrap()
+        .remove(field)
+        .unwrap_or_else(|| panic!("fixture missing {field}"))
+}
+
+fn rename_field(table: &mut toml::Value, field: &str, legacy: &str) {
+    let old = remove_field(table, field);
+    assert!(
+        table
+            .as_table_mut()
+            .unwrap()
+            .insert(legacy.into(), old)
+            .is_none()
+    );
+}
+
+fn resolve_planning(
+    document: &toml::Value,
+) -> nekos::config::Result<Option<CheckedPlanningConfig>> {
+    PlanningConfigFile::parse(&toml::to_string(document).unwrap())?.resolve_checked(fixture_dir())
+}
+
+#[track_caller]
+fn rejects_planning(document: &toml::Value, field: &str) {
+    let err = resolve_planning(document).expect_err("invalid planning fixture was accepted");
+    let reason = format!("{:#}", anyhow::Error::new(err));
+    assert!(
+        reason.contains(field),
+        "expected error for {field}, got {reason}"
+    );
+}
+
 fn resolve_diagnostic(file: &toml::Value) -> anyhow::Error {
     let runtime_fixture = RuntimeFixture::new();
     runtime_fixture
         .parse(&toml::to_string(file).unwrap())
         .unwrap()
-        .resolve(Path::new("chosen-runtime.toml"))
+        .resolve(Path::new("tests/fixtures/config/chosen-runtime.toml"))
         .err()
         .unwrap()
         .into()
@@ -38,8 +86,8 @@ fn valid_client_json(kind: BackendKind) -> serde_json::Value {
 fn independent_factory_checks_programmatic_settings_and_disabled_backends() {
     use nekos::config::{BackendSettings, CliSettings, ClientConfig};
     let runtime_fixture = RuntimeFixture::new();
-    let config = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    let backends = config.llm_backends.clone().resolve(Path::new(".")).unwrap();
+    let config = common::load_config(&runtime_fixture).unwrap();
+    let backends = config.llm_backends.clone().resolve(fixture_dir()).unwrap();
     let mut client = config.draft.clone();
     client.model_mut().clear();
     assert!(matches!(
@@ -75,14 +123,14 @@ fn independent_factory_checks_programmatic_settings_and_disabled_backends() {
 fn audit_ids_are_checked_at_both_configuration_boundaries() {
     let runtime_fixture = RuntimeFixture::new();
     for invalid in ["", " \t "] {
-        let mut review: toml::Value = toml::from_str(include_str!("../review.toml")).unwrap();
+        let mut review: toml::Value = toml::from_str(REVIEW).unwrap();
         review["audits"][0]["id"] = invalid.into();
         let error = ReviewConfigFile::parse(&toml::to_string(&review).unwrap())
             .err()
             .unwrap();
         assert!(error.to_string().contains("audit id must not be empty"));
 
-        let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+        let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
         let bindings = runtime["audits"].as_table_mut().unwrap();
         let client = bindings.remove("continuity_provenance").unwrap();
         bindings.insert(invalid.into(), client);
@@ -95,16 +143,14 @@ fn audit_ids_are_checked_at_both_configuration_boundaries() {
 }
 
 #[test]
-fn review_requires_v10_and_explicit_id_fields_while_rejecting_revision_continuity_metadata() {
-    let source = include_str!("../review.toml");
+fn review_requires_current_version_and_explicit_ids_without_revision_continuity_metadata() {
+    let source = REVIEW;
     for stale in [3, 4, 5, 6, 7, 8, 9] {
-        let error = ReviewConfigFile::parse(&source.replacen(
-            "version = 10",
-            &format!("version = {stale}"),
-            1,
-        ))
-        .err()
-        .unwrap();
+        let mut review: toml::Value = toml::from_str(source).unwrap();
+        review["version"] = stale.into();
+        let error = ReviewConfigFile::parse(&toml::to_string(&review).unwrap())
+            .err()
+            .unwrap();
         assert!(error.to_string().contains("only v10 is supported"));
     }
     // v4 split every function into instructions and a separate question file.
@@ -124,9 +170,10 @@ fn review_requires_v10_and_explicit_id_fields_while_rejecting_revision_continuit
             .insert("question_file".into(), "question.md".into());
         assert!(ReviewConfigFile::parse(&toml::to_string(&legacy).unwrap()).is_err());
     }
-    assert!(ReviewConfigFile::parse(&source.replace("id = ", "name = ")).is_err());
     let mut review: toml::Value = toml::from_str(source).unwrap();
-    review["audits"][0].as_table_mut().unwrap().remove("id");
+    rename_field(&mut review["audits"][0], "id", "name");
+    assert!(ReviewConfigFile::parse(&toml::to_string(&review).unwrap()).is_err());
+    remove_field(&mut review["audits"][0], "name");
     assert!(ReviewConfigFile::parse(&toml::to_string(&review).unwrap()).is_err());
 
     for (legacy_key, legacy_val) in [("id", "revision_continuity"), ("task", "continuity")] {
@@ -142,8 +189,7 @@ fn review_requires_v10_and_explicit_id_fields_while_rejecting_revision_continuit
 #[test]
 fn same_task_audits_keep_distinct_bindings_when_ids_and_order_change() {
     let runtime_fixture = RuntimeFixture::new();
-    let mut config =
-        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let mut config = common::load_config(&runtime_fixture).unwrap();
     let general: Vec<_> = config
         .review
         .audits
@@ -187,7 +233,7 @@ fn same_task_audits_keep_distinct_bindings_when_ids_and_order_change() {
 #[test]
 fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
     let runtime_fixture = RuntimeFixture::new();
-    let config = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let config = common::load_config(&runtime_fixture).unwrap();
     let id = config.review.audits[1].id.clone();
     let mut duplicate = config.clone();
     duplicate.review.audits[2].id = id.clone();
@@ -203,7 +249,7 @@ fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
     );
 
     let mut missing = config.clone();
-    missing.audits.remove(&id);
+    missing.audits.remove(&id).unwrap();
     let error = missing
         .into_unchecked()
         .and_then(nekos::config::StartupConfig::check)
@@ -235,7 +281,7 @@ fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
 #[test]
 fn validation_errors_keep_fields_and_typed_causes() {
     let runtime_fixture = RuntimeFixture::new();
-    let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let mut file: toml::Value = toml::from_str(RUNTIME).unwrap();
 
     let mut invalid_schema = file.clone();
     invalid_schema["draft"]
@@ -273,7 +319,7 @@ fn validation_errors_keep_fields_and_typed_causes() {
 
 #[test]
 fn invalid_logging_is_located_at_the_runtime_file_boundary() {
-    let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let mut file: toml::Value = toml::from_str(RUNTIME).unwrap();
     file["logging"]["filter"] = toml::Value::String("nekos=invalid-log-level".into());
     let error = resolve_diagnostic(&file);
     let rendered = format!("{error:#}");
@@ -289,14 +335,11 @@ fn invalid_logging_is_located_at_the_runtime_file_boundary() {
 #[test]
 fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
     let runtime_fixture = RuntimeFixture::new();
-    let file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let file: toml::Value = toml::from_str(RUNTIME).unwrap();
     for &kind in BackendKind::VARIANTS {
         let backend = kind.backends_table_key();
         let mut missing = file.clone();
-        missing["llm_backends"]
-            .as_table_mut()
-            .unwrap()
-            .remove(backend);
+        remove_field(&mut missing["llm_backends"], backend);
         assert!(
             runtime_fixture
                 .parse(&toml::to_string(&missing).unwrap())
@@ -304,10 +347,7 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
             "{backend}"
         );
         let mut implicit = file.clone();
-        implicit["llm_backends"][backend]
-            .as_table_mut()
-            .unwrap()
-            .remove("enabled");
+        remove_field(&mut implicit["llm_backends"][backend], "enabled");
         assert!(
             runtime_fixture
                 .parse(&toml::to_string(&implicit).unwrap())
@@ -358,16 +398,16 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
 #[test]
 fn disabled_backends_fail_when_selected() {
     let runtime_fixture = RuntimeFixture::new();
-    let mut config: crate::common::StartupFixture = runtime_fixture
-        .parse(include_str!("../runtime.toml"))
+    let mut config: common::StartupFixture = runtime_fixture
+        .parse(RUNTIME)
         .unwrap()
-        .resolve(Path::new("runtime.toml"))
+        .resolve(Path::new(common::RUNTIME_PATH))
         .unwrap()
         .into();
     assert!(config.llm_backends.claude_code.is_none());
     config.llm_backends.antigravity = None;
     config.llm_backends.codex_app_server = None;
-    let checked_backends = config.llm_backends.clone().resolve(Path::new(".")).unwrap();
+    let checked_backends = config.llm_backends.clone().resolve(fixture_dir()).unwrap();
     for &backend in BackendKind::VARIANTS {
         let mut json = valid_client_json(backend);
         json["model"] = config.draft.model().clone().into();
@@ -387,11 +427,11 @@ fn disabled_backends_fail_when_selected() {
 #[test]
 fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
     let runtime_fixture = RuntimeFixture::new();
-    let source = include_str!("../runtime.toml");
+    let source = RUNTIME;
     let file: toml::Value = toml::from_str(source).unwrap();
     for section in ["logging", "llm_backends"] {
         let mut missing = file.clone();
-        missing.as_table_mut().unwrap().remove(section);
+        remove_field(&mut missing, section);
         assert!(
             runtime_fixture
                 .parse(&toml::to_string(&missing).unwrap())
@@ -414,7 +454,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
             .is_err()
     );
 
-    let mut old = file;
+    let mut old = file.clone();
     let backends = old.as_table_mut().unwrap().remove("llm_backends").unwrap();
     old.as_table_mut()
         .unwrap()
@@ -426,29 +466,19 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
     );
 
     for stale in [18, 19] {
-        assert!(
-            runtime_fixture
-                .parse(&source.replacen("version = 20", &format!("version = {stale}"), 1))
-                .unwrap()
-                .resolve(Path::new("runtime.toml"))
-                .is_err()
-        );
+        let mut obsolete = file.clone();
+        obsolete["version"] = stale.into();
+        let error = resolve_diagnostic(&obsolete);
+        assert!(format!("{error:#}").contains("unsupported runtime config version"));
     }
     let config = runtime_fixture
         .parse(source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"))
+        .resolve(Path::new(common::RUNTIME_PATH))
         .unwrap();
     assert_eq!(config.logging().filter.to_string(), "nekos=warn");
     assert_eq!(
-        Path::new(
-            config
-                .llm_backends()
-                .codex_app_server()
-                .unwrap()
-                .bin()
-        )
-        .file_name(),
+        Path::new(config.llm_backends().codex_app_server().unwrap().bin()).file_name(),
         Some(std::ffi::OsStr::new("codex"))
     );
 }
@@ -456,26 +486,35 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
 #[test]
 fn complete_configuration_is_required_and_removed_http_backends_are_rejected() {
     let runtime_fixture = RuntimeFixture::new();
-    let source = include_str!("../runtime.toml").replace("\r\n", "\n");
-    let without_model = source.replacen("model = \"gemini-4-neon-low\"\n", "", 1);
-    assert_ne!(without_model, source);
-    assert!(runtime_fixture.parse(&without_model).is_err());
+    let source = RUNTIME;
+    let mut without_model: toml::Value = toml::from_str(source).unwrap();
+    remove_field(&mut without_model["draft"], "model");
     assert!(
         runtime_fixture
-            .parse(&format!("{source}\n[writer]\nmodel='old-role'\n"))
+            .parse(&toml::to_string(&without_model).unwrap())
             .is_err()
     );
-    let c = runtime_fixture
-        .parse(&source)
+    let mut old_role: toml::Value = toml::from_str(source).unwrap();
+    old_role
+        .as_table_mut()
         .unwrap()
-        .resolve(Path::new("runtime.toml"))
+        .insert("writer".into(), toml::toml! { model = "old-role" }.into());
+    let error = runtime_fixture
+        .parse(&toml::to_string(&old_role).unwrap())
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("writer"), "{error}");
+    let c = runtime_fixture
+        .parse(source)
+        .unwrap()
+        .resolve(Path::new(common::RUNTIME_PATH))
         .unwrap();
     assert_eq!(
         c.draft().backend().kind(),
         nekos::config::BackendKind::Antigravity
     );
     for removed in ["gemini", "openai", "openrouter", "deepseek"] {
-        let mut with_removed: toml::Value = toml::from_str(&source).unwrap();
+        let mut with_removed: toml::Value = toml::from_str(source).unwrap();
         let draft = with_removed["draft"].as_table_mut().unwrap();
         draft.insert("backend".into(), toml::Value::String(removed.into()));
         assert!(
@@ -489,27 +528,31 @@ fn complete_configuration_is_required_and_removed_http_backends_are_rejected() {
 #[test]
 fn function_models_are_independent_and_missing_bindings_never_inherit() {
     let runtime_fixture = RuntimeFixture::new();
-    let source = include_str!("../runtime.toml")
-        .replace(
-            "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"gpt-6.2-sol\"",
-            "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"interaction-model\"",
-        )
-        .replace(
-            "\"gpt-6.2-sol\" = 450000",
-            "\"gpt-6.2-sol\" = 450000, \"interaction-model\" = 450000",
-        );
-    let mut c: crate::common::StartupFixture = runtime_fixture
+    let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
+    runtime["planning"]["interaction"]["model"] = "interaction-model".into();
+    runtime["llm_backends"]["codex_app_server"]["model_context_windows"]
+        .as_table_mut()
+        .unwrap()
+        .insert("interaction-model".into(), 450_000.into());
+    let source = toml::to_string(&runtime).unwrap();
+    let mut c: common::StartupFixture = runtime_fixture
         .parse(&source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"))
+        .resolve(Path::new(common::RUNTIME_PATH))
         .unwrap()
         .into();
     assert_eq!(
         c.planning[&PlanningTask::Interaction].model(),
         "interaction-model"
     );
-    assert_eq!(c.planning[&PlanningTask::Persona].model(), "gpt-6.2-sol");
-    assert_eq!(c.planning[&PlanningTask::Events].model(), "gpt-6.2-sol");
+    assert_eq!(
+        c.planning[&PlanningTask::Persona].model(),
+        "fixture-analysis"
+    );
+    assert_eq!(
+        c.planning[&PlanningTask::Events].model(),
+        "fixture-analysis"
+    );
     for &task in PlanningTask::VARIANTS {
         if c.planning_enabled(task) {
             let binding = c.planning.remove(&task).unwrap();
@@ -526,7 +569,6 @@ fn function_models_are_independent_and_missing_bindings_never_inherit() {
 }
 #[test]
 fn function_prompts_are_loaded_without_heading_conventions() {
-    let runtime_fixture = RuntimeFixture::new();
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("persona.md");
     std::fs::write(
@@ -534,110 +576,67 @@ fn function_prompts_are_loaded_without_heading_conventions() {
         "arbitrary headings and entirely independent instructions",
     )
     .unwrap();
-    let base_source = include_str!("../planning.toml").replace("\r\n", "\n");
-    let toml_file_path = toml::Value::String(file.to_str().unwrap().to_owned()).to_string();
-    let source = base_source.replace("\"prompts/planning/persona.md\"", &toml_file_path);
-    assert_ne!(source, base_source);
-    let p = crate::common::config_with_source(
-        "planning_config",
-        &source,
-        Path::new("."),
-        &runtime_fixture,
-    )
-    .unwrap();
-    let map = &p.planner.unwrap().instructions;
+    let mut planning: toml::Value = toml::from_str(PLANNING).unwrap();
+    planning["planner"]["instructions_files"]["persona"] =
+        toml::Value::Array(vec![file.to_str().unwrap().into()]);
+    let checked = resolve_planning(&planning).unwrap().unwrap();
+    let map = &checked.instructions;
     assert!(map[&PlanningTask::Persona].contains("entirely independent"));
     assert!(!map[&PlanningTask::Interaction].contains("entirely independent"));
-    let without_history = source.replacen(
-        "history = { compaction_limit = 65000, retain_turns = 8 }\n",
-        "",
-        1,
-    );
-    assert_ne!(without_history, source);
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &without_history,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_err()
-    );
+    remove_field(&mut planning["planner"]["characterizations"], "history");
+    rejects_planning(&planning, "history");
 }
 #[test]
 fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
-    use nekos::components::planning::config::file::PlanningConfigFile;
-    let runtime_fixture = RuntimeFixture::new();
-    let source = include_str!("../planning.toml").replace("\r\n", "\n");
-    let obsolete_version = source.replacen("version = 17", "version = 16", 1);
-    assert_ne!(obsolete_version, source);
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &obsolete_version,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_err()
+    let source: toml::Value = toml::from_str(PLANNING).unwrap();
+    let mut old = source.clone();
+    old["version"] = 16.into();
+    rejects_planning(&old, "unsupported planning config version");
+    let mut missing = source.clone();
+    remove_field(
+        &mut missing["drama_designer"]["intervention"],
+        "sampling_seed",
     );
-    let without_seed = source.replacen("sampling_seed = \"branch\"\n", "", 1);
-    assert_ne!(without_seed, source);
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &without_seed,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_err()
-    );
-    for blank_seed in ["\"\"", "\" \\t \""] {
-        assert!(
-            crate::common::config_with_source(
-                "planning_config",
-                &source.replacen(
-                    "sampling_seed = \"branch\"",
-                    &format!("sampling_seed = {blank_seed}"),
-                    1,
-                ),
-                Path::new("."),
-                &runtime_fixture
-            )
-            .is_err()
-        );
+    rejects_planning(&missing, "sampling_seed");
+    for blank in ["", " \t "] {
+        let mut planning = source.clone();
+        planning["drama_designer"]["intervention"]["sampling_seed"] = blank.into();
+        rejects_planning(&planning, "sampling_seed");
     }
-    for (current, legacy) in [
-        ("facet_catalog_file =", "catalog_file ="),
-        (
-            "cast_size_weights = { single = 1, pair = 2, trio = 1 }",
-            "cast_weights = [1, 2, 1]",
-        ),
-        ("strong_coupling_allowed_facets =", "verbal_facets ="),
-        (
-            "[drama_designer.event_designer.comedy_review]",
-            "[drama_designer.event_designer.review]",
-        ),
-        (
-            "[drama_designer.event_designer.comedy_revision]",
-            "[drama_designer.event_designer.revision]",
-        ),
+    for (key, legacy) in [
+        ("facet_catalog_file", "catalog_file"),
+        ("cast_size_weights", "cast_weights"),
+        ("strong_coupling_allowed_facets", "verbal_facets"),
+        ("comedy_review", "review"),
+        ("comedy_revision", "revision"),
     ] {
-        assert!(PlanningConfigFile::parse(&source.replacen(current, legacy, 1)).is_err());
+        let mut planning = source.clone();
+        let drama = &mut planning["drama_designer"];
+        let owner = match key {
+            "comedy_review" | "comedy_revision" => &mut drama["event_designer"],
+            "strong_coupling_allowed_facets" => &mut drama["intervention"]["activity_coupling"],
+            _ => drama,
+        };
+        rename_field(owner, key, legacy);
+        if key == "cast_size_weights" {
+            owner[legacy] = toml::Value::Array(vec![1.into(), 2.into(), 1.into()]);
+        }
+        rejects_planning(&planning, legacy);
     }
     for step in ["comedy_review", "comedy_revision"] {
-        let mut with_dead_count: toml::Value = toml::from_str(&source).unwrap();
-        with_dead_count["drama_designer"]["event_designer"][step]
+        let mut planning = source.clone();
+        planning["drama_designer"]["event_designer"][step]
             .as_table_mut()
             .unwrap()
             .insert("candidate_count".into(), 1.into());
-        assert!(PlanningConfigFile::parse(&toml::to_string(&with_dead_count).unwrap()).is_err());
+        rejects_planning(&planning, "candidate_count");
     }
 }
 
 #[test]
 fn disabled_expression_task_does_not_require_its_backend_to_be_enabled() {
     let runtime_fixture = RuntimeFixture::new();
-    let mut data = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let mut data = common::load_config(&runtime_fixture).unwrap();
     *data
         .expression_tasks
         .get_mut("argon_expression")
@@ -668,8 +667,7 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
     let agy_fixture = FakeCliFixture::new(FakeBackend::Antigravity, &ControlSpec::default());
     let codex_fixture = FakeCliFixture::new(FakeBackend::Codex, &ControlSpec::default());
     let runtime_fixture = RuntimeFixture::new();
-    let mut config =
-        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let mut config = common::load_config(&runtime_fixture).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let antigravity = config.llm_backends.antigravity.as_mut().unwrap();
     antigravity.bin = agy_fixture.binary_string();
@@ -752,8 +750,8 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
             ..Default::default()
         },
     );
-    let mut config: crate::common::StartupFixture = runtime_fixture
-        .load(Path::new("runtime.toml"))
+    let mut config: common::StartupFixture = runtime_fixture
+        .load(Path::new(common::RUNTIME_PATH))
         .unwrap()
         .into();
     config.llm_backends.codex_app_server.as_mut().unwrap().bin = codex_fixture.binary_string();
@@ -761,28 +759,25 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
     let store = Storage::open(temp.path().join("test.sqlite"))
         .await
         .unwrap();
-    let checked_backends = config.llm_backends.clone().resolve(Path::new(".")).unwrap();
+    let checked_backends = config.llm_backends.clone().resolve(fixture_dir()).unwrap();
     let prepared = prepare_client(
         config.planning[&PlanningTask::Interaction].clone(),
         &checked_backends,
     )
     .unwrap();
     let binding = config.planning[&PlanningTask::Interaction].clone();
-    let source = include_str!("../runtime.toml")
-        .replace("context_warn_ratio = 0.90", "context_warn_ratio = 0.85");
-    let mut changed: crate::common::StartupFixture = runtime_fixture
+    let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
+    runtime["llm_backends"]["codex_app_server"]["context_warn_ratio"] = 0.85.into();
+    let source = toml::to_string(&runtime).unwrap();
+    let mut changed: common::StartupFixture = runtime_fixture
         .parse(&source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"))
+        .resolve(Path::new(common::RUNTIME_PATH))
         .unwrap()
         .into();
     let codex = changed.llm_backends.codex_app_server.as_mut().unwrap();
     codex.bin = codex_fixture.binary_string();
-    let checked_changed_backends = changed
-        .llm_backends
-        .clone()
-        .resolve(Path::new("."))
-        .unwrap();
+    let checked_changed_backends = changed.llm_backends.clone().resolve(fixture_dir()).unwrap();
     let changed_client = prepare_client(binding, &checked_changed_backends)
         .unwrap()
         .build_structured(&store)
@@ -836,13 +831,13 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
 #[test]
 fn expression_task_configuration_is_independent_of_character_audit_presence() {
     let runtime_fixture = RuntimeFixture::new();
-    let mut p = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    for audit in &mut p.review.audits {
+    let mut config = common::load_config(&runtime_fixture).unwrap();
+    config.enable_expression_task();
+    for audit in &mut config.review.audits {
         if audit.task == nekos::components::review::client::AuditTask::Character {
             audit.task = nekos::components::review::client::AuditTask::General;
         }
     }
-    let mut config = p;
     *config
         .expression_tasks
         .get_mut("argon_expression")
@@ -862,7 +857,7 @@ fn expression_task_configuration_is_independent_of_character_audit_presence() {
     assert_eq!(
         config.audits()[&nekos::components::review::AuditId::new("stable_character").unwrap()]
             .model(),
-        "gpt-6.2-sol"
+        "fixture-analysis"
     );
     assert_eq!(
         config.expression_tasks()["argon_expression"].model(),
@@ -872,36 +867,32 @@ fn expression_task_configuration_is_independent_of_character_audit_presence() {
 
 #[test]
 fn component_files_have_independent_schemas_and_external_sources() {
-    use nekos::components::planning::config::file::PlanningConfigFile;
-    use nekos::components::review::config::file::ReviewConfigFile;
     use nekos::components::writing::config::file::WritingConfigFile;
-    let planning = include_str!("../planning.toml");
-    let writing = include_str!("../writing.toml");
-    let review = include_str!("../review.toml");
+    let planning = PLANNING;
+    let writing = WRITING;
+    let review = REVIEW;
     assert!(PlanningConfigFile::parse(writing).is_err());
     assert!(WritingConfigFile::parse(review).is_err());
     assert!(ReviewConfigFile::parse(planning).is_err());
-    let missing = writing.replace(
-        "prompts/writing/writer.md",
-        "missing-writer-file.md",
-    );
-    assert!(
-        WritingConfigFile::parse(&missing)
-            .unwrap()
-            .draft(Path::new("."))
-            .is_err()
-    );
+    let mut missing: toml::Value = toml::from_str(writing).unwrap();
+    missing["draft"]["instructions_files"] =
+        toml::Value::Array(vec!["missing-writer-file.md".into()]);
+    let error = WritingConfigFile::parse(&toml::to_string(&missing).unwrap())
+        .unwrap()
+        .draft(fixture_dir())
+        .unwrap_err();
+    assert!(format!("{:#}", anyhow::Error::new(error)).contains("missing-writer-file.md"));
     assert!(
         PlanningConfigFile::parse(planning)
             .unwrap()
-            .planner(Path::new("."))
+            .planner(fixture_dir())
             .unwrap()
             .is_some()
     );
     assert!(
         !ReviewConfigFile::parse(review)
             .unwrap()
-            .resolve(Path::new("."))
+            .resolve(fixture_dir())
             .unwrap()
             .audits
             .is_empty()
@@ -912,31 +903,32 @@ fn component_files_have_independent_schemas_and_external_sources() {
 fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime() {
     use nekos::components::writing::config::file::WritingConfigFile;
     let runtime_fixture = RuntimeFixture::new();
-    let writing_source = include_str!("../writing.toml");
+    let writing_source = WRITING;
+    let base: toml::Value = toml::from_str(writing_source).unwrap();
     for stale in [1, 2, 3, 4, 5] {
-        assert!(
-            WritingConfigFile::parse(&writing_source.replacen(
-                "version = 6",
-                &format!("version = {stale}"),
-                1,
-            ))
-            .is_err()
-        );
+        let mut legacy = base.clone();
+        legacy["version"] = stale.into();
+        assert!(WritingConfigFile::parse(&toml::to_string(&legacy).unwrap()).is_err());
     }
-    assert!(WritingConfigFile::parse(&writing_source.replacen("[draft]", "[writer]", 1)).is_err());
-    for section in ["[draft]", "[revision]"] {
-        for legacy_line in [
-            "thinking_enabled = true",
-            "retain_attempt_thought_signatures = true",
-            "revision_thought_signatures = true",
-            "suggested_options_enabled = false",
+    let mut legacy = base.clone();
+    rename_field(&mut legacy, "draft", "writer");
+    assert!(WritingConfigFile::parse(&toml::to_string(&legacy).unwrap()).is_err());
+    for section in ["draft", "revision"] {
+        for (key, value) in [
+            ("thinking_enabled", true),
+            ("retain_attempt_thought_signatures", true),
+            ("revision_thought_signatures", true),
+            ("suggested_options_enabled", false),
         ] {
-            let with_legacy =
-                writing_source.replacen(section, &format!("{section}\n{legacy_line}"), 1);
-            assert!(
-                WritingConfigFile::parse(&with_legacy).is_err(),
-                "expected rejection for {section} {legacy_line}"
-            );
+            let mut legacy = base.clone();
+            legacy[section]
+                .as_table_mut()
+                .unwrap()
+                .insert(key.into(), value.into());
+            let error = WritingConfigFile::parse(&toml::to_string(&legacy).unwrap())
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains(key), "{section}.{key}: {error}");
         }
     }
     for blank in ["", " \t "] {
@@ -945,7 +937,7 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
         assert!(
             WritingConfigFile::parse(&toml::to_string(&bad_reminder).unwrap())
                 .unwrap()
-                .draft(Path::new("."))
+                .draft(fixture_dir())
                 .is_err()
         );
     }
@@ -960,17 +952,17 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
     std::fs::write(directory.path().join("reminder.txt"), "draft reminder").unwrap();
     std::fs::write(
         directory.path().join("world-boundary.md"),
-        include_str!("../prompts/writing/world-boundary.md"),
+        include_str!("fixtures/config/prompts/writing/world-boundary.md"),
     )
     .unwrap();
     std::fs::write(
         directory.path().join("draft-task.md"),
-        include_str!("../prompts/writing/draft-task.md"),
+        include_str!("fixtures/config/prompts/writing/draft-task.md"),
     )
     .unwrap();
     std::fs::write(
         directory.path().join("revision-prompts.json"),
-        include_str!("../prompts/writing/revision-prompts.json"),
+        include_str!("fixtures/config/prompts/writing/revision-prompts.json"),
     )
     .unwrap();
     let mut writing: toml::Value = toml::from_str(writing_source).unwrap();
@@ -984,13 +976,13 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
     writing["revision"]["revision_prompts_file"] = "revision-prompts.json".into();
     let path = directory.path().join("writing.toml");
     std::fs::write(&path, toml::to_string(&writing).unwrap()).unwrap();
-    let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
     runtime["writing_config"] = path.display().to_string().into();
     runtime["workflow"]["max_revision_rounds"] = 5.into();
     let config = runtime_fixture
         .parse(&toml::to_string(&runtime).unwrap())
         .unwrap()
-        .resolve(Path::new("runtime.toml"))
+        .resolve(Path::new(common::RUNTIME_PATH))
         .unwrap();
     assert_eq!(config.writer().instructions, "draft instructions");
     assert_eq!(
@@ -1008,11 +1000,10 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
 #[test]
 fn planning_windows_are_explicit_and_owned_by_planning() {
     use nekos::components::context::{HistoryPolicy, PrefixScope};
-    use nekos::components::planning::config::file::PlanningConfigFile;
-    let source = include_str!("../planning.toml");
+    let source = PLANNING;
     let planning = PlanningConfigFile::parse(source)
         .unwrap()
-        .resolve(Path::new("."))
+        .resolve(fixture_dir())
         .unwrap()
         .unwrap();
     assert_eq!(planning.background.history, HistoryPolicy::full());
@@ -1039,7 +1030,7 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
     // Missing required per-task tables are rejected.
     for section in ["background", "persona", "events", "input_constraints"] {
         let mut missing: toml::Value = toml::from_str(source).unwrap();
-        missing["planner"].as_table_mut().unwrap().remove(section);
+        remove_field(&mut missing["planner"], section);
         assert!(
             PlanningConfigFile::parse(&toml::to_string(&missing).unwrap()).is_err(),
             "missing [planner.{section}] must be rejected"
@@ -1049,43 +1040,38 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
     // Legacy [planner.input_windows] and [drama_designer.input_windows] are rejected.
     for owner in ["planner", "drama_designer"] {
         let mut legacy: toml::Value = toml::from_str(source).unwrap();
-        legacy[owner]
-            .as_table_mut()
-            .unwrap()
-            .insert(
-                "input_windows".into(),
-                toml::Value::Table(toml::Table::from_iter([("events".into(), 0.into())])),
-            );
+        legacy[owner].as_table_mut().unwrap().insert(
+            "input_windows".into(),
+            toml::Value::Table(toml::Table::from_iter([("events".into(), 0.into())])),
+        );
         assert!(
             PlanningConfigFile::parse(&toml::to_string(&legacy).unwrap()).is_err(),
             "legacy [{owner}.input_windows] must be rejected"
         );
     }
 
-    // Invalid setups and payoff scheduling bounds are rejected.
-    for (from, to) in [
-        ("max_active_hooks = 30", "max_active_hooks = 0"),
-        ("max_scheduled_hooks = 40", "max_scheduled_hooks = 0"),
-        ("backoff_schedule_turns = [3, 6, 12]", "backoff_schedule_turns = []"),
-        ("backoff_schedule_turns = [3, 6, 12]", "backoff_schedule_turns = [0, 6]"),
-        ("player_reject_backoff_turns = [6, 12]", "player_reject_backoff_turns = []"),
-        ("player_reject_backoff_turns = [6, 12]", "player_reject_backoff_turns = [6, 0]"),
+    for field in ["max_active_hooks", "max_scheduled_hooks"] {
+        let mut invalid: toml::Value = toml::from_str(source).unwrap();
+        invalid["drama_designer"]["event_designer"]["setups"][field] = 0.into();
+        rejects_planning(&invalid, field);
+    }
+    for (field, invalid_step) in [
+        ("backoff_schedule_turns", vec![0.into(), 6.into()]),
+        ("player_reject_backoff_turns", vec![6.into(), 0.into()]),
     ] {
-        let invalid = source.replacen(from, to, 1);
-        assert_ne!(invalid, source, "{from}");
-        assert!(
-            PlanningConfigFile::parse(&invalid)
-                .and_then(|f| f.resolve_checked(Path::new(".")))
-                .is_err(),
-            "{from} -> {to}"
-        );
+        for schedule in [vec![], invalid_step] {
+            let mut invalid: toml::Value = toml::from_str(source).unwrap();
+            invalid["drama_designer"]["event_designer"]["payoff"][field] =
+                toml::Value::Array(schedule);
+            rejects_planning(&invalid, field);
+        }
     }
 }
 
 #[test]
 fn startup_rejects_invalid_planning_and_drama_relationships() {
     let runtime_fixture = RuntimeFixture::new();
-    let base = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let base = common::load_config(&runtime_fixture).unwrap();
     for (case, expected) in [
         (
             "disabled",
@@ -1129,8 +1115,7 @@ fn expression_controls_require_exact_explicit_writer_bindings_only_when_enabled(
     let runtime_fixture = RuntimeFixture::new();
     // Disabled expression task skips writer_model, roster, and client binding checks.
     {
-        let mut config =
-            crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+        let mut config = common::load_config(&runtime_fixture).unwrap();
         let mut task = config.review.expression_tasks.remove(0).into_unchecked();
         task.writer_model = "different-writer".into();
         task.enabled = false;
@@ -1138,20 +1123,22 @@ fn expression_controls_require_exact_explicit_writer_bindings_only_when_enabled(
             .review
             .expression_tasks
             .insert(0, task.check().unwrap());
-        config.expression_tasks.remove("argon_expression");
+        config.expression_tasks.remove("argon_expression").unwrap();
         assert!(config.into_unchecked().unwrap().check().is_ok());
     }
     // Enabled expression task enforces exact writer_model and explicit client binding.
     {
-        let enabled_review_source =
-            include_str!("../review.toml").replace("enabled = false", "enabled = true");
-        let enabled_review = ReviewConfigFile::parse(&enabled_review_source)
-            .unwrap()
-            .resolve(Path::new("."))
-            .unwrap();
-        let mut config =
-            crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
-        config.review = enabled_review.into_unchecked();
+        let mut config = common::load_config(&runtime_fixture).unwrap();
+        config.enable_expression_task();
+        let mut missing = config.clone();
+        missing.expression_tasks.remove("argon_expression").unwrap();
+        let error = missing.into_unchecked().unwrap().check().err().unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("missing expression_tasks.argon_expression client"),
+            "{error}"
+        );
         let mut task = config.review.expression_tasks.remove(0).into_unchecked();
         task.writer_model = "different-writer".into();
         config
@@ -1165,41 +1152,38 @@ fn expression_controls_require_exact_explicit_writer_bindings_only_when_enabled(
 
 #[test]
 fn expression_ruleset_selection_is_explicit_and_disabled_tasks_skip_external_resources() {
-    let source = include_str!("../review.toml");
-    let disabled = source.replace("enabled = true", "enabled = false");
-    let config = ReviewConfigFile::parse(&disabled)
-        .unwrap()
-        .resolve(Path::new("."))
-        .unwrap();
-    assert!(config.expression_tasks.iter().all(|t| !t.enabled));
-    {
-        let file = "argon-expression-rules.json";
-        let missing_when_disabled = disabled.replace(file, "missing-ruleset.toml");
-        assert!(
-            ReviewConfigFile::parse(&missing_when_disabled)
-                .unwrap()
-                .resolve(Path::new("."))
-                .is_ok()
-        );
-        let enabled = source.replace("enabled = false", "enabled = true");
-        let missing_when_enabled = enabled.replace(file, "missing-ruleset.toml");
-        let error = ReviewConfigFile::parse(&missing_when_enabled)
+    let mut review: toml::Value = toml::from_str(REVIEW).unwrap();
+    review["expression_tasks"][0]["enabled"] = false.into();
+    review["expression_tasks"][0]["ruleset_file"] = "missing-ruleset.json".into();
+    let resolve = |review: &toml::Value| {
+        ReviewConfigFile::parse(&toml::to_string(review).unwrap())
             .unwrap()
-            .resolve(Path::new("."))
-            .unwrap_err();
-        assert!(error.to_string().contains("missing-ruleset.toml"));
-    }
-    let no_binding = source.replacen("writer_model = \"gemini-4-neon-low\"", "", 1);
-    assert!(ReviewConfigFile::parse(&no_binding).is_err());
+            .resolve(fixture_dir())
+    };
+    assert!(!resolve(&review).unwrap().expression_tasks[0].enabled);
+
+    let mut enabled = review.clone();
+    enabled["expression_tasks"][0]["enabled"] = true.into();
+    let error = resolve(&enabled).unwrap_err();
+    assert!(
+        error.to_string().contains("missing-ruleset.json"),
+        "{error}"
+    );
+
+    remove_field(&mut review["expression_tasks"][0], "writer_model");
+    let error = ReviewConfigFile::parse(&toml::to_string(&review).unwrap())
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("writer_model"), "{error}");
 }
 
 #[test]
 fn repetition_configuration_and_binding_are_explicit_and_independent() {
     let runtime_fixture = RuntimeFixture::new();
-    let source = include_str!("../review.toml");
+    let source = REVIEW;
     let config = ReviewConfigFile::parse(source)
         .unwrap()
-        .resolve(Path::new("."))
+        .resolve(fixture_dir())
         .unwrap();
     assert!(config.repetition.enabled);
     assert_eq!(
@@ -1210,10 +1194,9 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
         ),
         (8, 4, 16)
     );
-    assert!(
-        ReviewConfigFile::parse(&source.replacen("replay_window = 16", "episode_window = 16", 1))
-            .is_err()
-    );
+    let mut legacy: toml::Value = toml::from_str(source).unwrap();
+    rename_field(&mut legacy["repetition"], "replay_window", "episode_window");
+    assert!(ReviewConfigFile::parse(&toml::to_string(&legacy).unwrap()).is_err());
     for field in [
         "enabled",
         "actors",
@@ -1226,7 +1209,7 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
     ] {
         let mut edited: toml::Value = toml::from_str(source).unwrap();
         edited["repetition"]["enabled"] = false.into();
-        edited["repetition"].as_table_mut().unwrap().remove(field);
+        remove_field(&mut edited["repetition"], field);
         assert!(
             ReviewConfigFile::parse(&toml::to_string(&edited).unwrap()).is_err(),
             "{field} must stay explicit even when disabled"
@@ -1243,19 +1226,18 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
         assert!(
             ReviewConfigFile::parse(&toml::to_string(&edited).unwrap())
                 .unwrap()
-                .resolve(Path::new("."))
+                .resolve(fixture_dir())
                 .is_err()
         );
     }
-    let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
-    runtime.as_table_mut().unwrap().remove("repetition");
+    let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
+    remove_field(&mut runtime, "repetition");
     assert!(
         runtime_fixture
             .parse(&toml::to_string(&runtime).unwrap())
             .is_err()
     );
-    let mut startup =
-        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let mut startup = common::load_config(&runtime_fixture).unwrap();
     *startup.repetition.model_mut() = "independent-repetition-model".into();
     startup
         .llm_backends
@@ -1276,8 +1258,7 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
 #[test]
 fn disabled_repetition_still_validates_policy_but_does_not_validate_its_client() {
     let runtime_fixture = RuntimeFixture::new();
-    let mut config =
-        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let mut config = common::load_config(&runtime_fixture).unwrap();
     config.review.repetition.enabled = false;
     config.repetition.model_mut().clear();
     let checked = config.clone().into_unchecked().unwrap().check().unwrap();
@@ -1292,192 +1273,90 @@ fn disabled_repetition_still_validates_policy_but_does_not_validate_its_client()
 
 #[test]
 fn retired_planner_metrics_configuration_is_rejected() {
-    use nekos::components::planning::config::file::PlanningConfigFile;
-    let runtime_fixture = RuntimeFixture::new();
-    let planning = include_str!("../planning.toml");
-    for field in [
-        "window = 8",
-        "minimum_samples = 3",
-        "persona_pressure = 2.0",
+    for (field, value) in [
+        ("window", toml::Value::Integer(8)),
+        ("minimum_samples", 3.into()),
+        ("persona_pressure", 2.0.into()),
     ] {
-        let legacy = planning.replace(
-            "[drama_designer.intervention]",
-            &format!("[drama_designer.intervention]\n{field}"),
-        );
-        assert!(PlanningConfigFile::parse(&legacy).is_err(), "{field}");
+        let mut planning: toml::Value = toml::from_str(PLANNING).unwrap();
+        planning["drama_designer"]["intervention"]
+            .as_table_mut()
+            .unwrap()
+            .insert(field.into(), value);
+        rejects_planning(&planning, field);
     }
-    let legacy =
-        include_str!("../runtime.toml").replace("[planning.persona]", "[planning.metrics]");
-    assert!(runtime_fixture.parse(&legacy).is_err());
+    let mut legacy: toml::Value = toml::from_str(RUNTIME).unwrap();
+    rename_field(&mut legacy["planning"], "persona", "metrics");
+    assert!(
+        RuntimeFixture::new()
+            .parse(&toml::to_string(&legacy).unwrap())
+            .is_err()
+    );
     assert!(serde_json::from_value::<PlanningTask>(serde_json::json!("metrics")).is_err());
 }
 
 #[test]
 fn facet_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
-    let runtime_fixture = RuntimeFixture::new();
-    let source = include_str!("../planning.toml");
-    let config = crate::common::config_with_source(
-        "planning_config",
-        source,
-        Path::new("."),
-        &runtime_fixture,
-    )
-    .unwrap();
-    let policy = &config
-        .drama_designer
-        .as_ref()
-        .unwrap()
-        .event_designer()
-        .facet_comedy;
+    let source: toml::Value = toml::from_str(PLANNING).unwrap();
+    let planning = resolve_planning(&source).unwrap().unwrap();
+    let policy = &planning.drama().unwrap().event_designer().facet_comedy;
     assert!(policy.enabled);
     assert!((policy.probability - 0.25).abs() < f64::EPSILON);
     for enabled in [true, false] {
-        let source = source.replace(
-            "[drama_designer.event_designer.facet_comedy]\nenabled = true",
-            &format!("[drama_designer.event_designer.facet_comedy]\nenabled = {enabled}"),
-        );
-        for probability in ["-0.1", "1.1", "nan", "inf", "-inf"] {
-            let bad = source.replace(
-                "probability = 0.25",
-                &format!("probability = {probability}"),
-            );
-            assert!(
-                crate::common::config_with_source(
-                    "planning_config",
-                    &bad,
-                    Path::new("."),
-                    &runtime_fixture
-                )
-                .is_err()
-            );
+        let mut planning = source.clone();
+        planning["drama_designer"]["event_designer"]["facet_comedy"]["enabled"] = enabled.into();
+        for probability in [-0.1, 1.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            planning["drama_designer"]["event_designer"]["facet_comedy"]["probability"] =
+                probability.into();
+            rejects_planning(&planning, "facet_comedy.probability");
         }
-        for probability in ["0.0", "1.0"] {
-            let valid = source.replace(
-                "probability = 0.25",
-                &format!("probability = {probability}"),
-            );
-            assert!(
-                crate::common::config_with_source(
-                    "planning_config",
-                    &valid,
-                    Path::new("."),
-                    &runtime_fixture
-                )
-                .is_ok()
-            );
+        for probability in [0.0, 1.0] {
+            planning["drama_designer"]["event_designer"]["facet_comedy"]["probability"] =
+                probability.into();
+            resolve_planning(&planning).unwrap();
         }
     }
-    for missing in [
-        source.replace(
-            "[drama_designer.event_designer.facet_comedy]\nenabled = true\nprobability = 0.25\n",
-            "",
-        ),
-        source.replace("probability = 0.25\n", ""),
-        source.replace(
-            "[drama_designer.event_designer.facet_comedy]\nenabled = true\n",
-            "[drama_designer.event_designer.facet_comedy]\n",
-        ),
-    ] {
-        assert!(
-            crate::common::config_with_source(
-                "planning_config",
-                &missing,
-                Path::new("."),
-                &runtime_fixture
-            )
-            .is_err()
+    for field in ["probability", "enabled"] {
+        let mut missing = source.clone();
+        remove_field(
+            &mut missing["drama_designer"]["event_designer"]["facet_comedy"],
+            field,
         );
+        rejects_planning(&missing, field);
     }
+    let mut missing = source;
+    remove_field(
+        &mut missing["drama_designer"]["event_designer"],
+        "facet_comedy",
+    );
+    rejects_planning(&missing, "facet_comedy");
 }
 
 #[test]
-fn characterization_preference_probability_and_relationship_defaults_are_explicit_and_validated() {
-    let runtime_fixture = RuntimeFixture::new();
-    let source = include_str!("../planning.toml");
-    let config = crate::common::config_with_source(
-        "planning_config",
-        source,
-        Path::new("."),
-        &runtime_fixture,
-    )
-    .unwrap();
-    let drama = config.drama_designer.as_ref().unwrap();
+fn characterization_preference_and_relationship_probabilities_are_explicit_and_validated() {
+    let source: toml::Value = toml::from_str(PLANNING).unwrap();
+    let config = resolve_planning(&source).unwrap().unwrap();
+    let drama = config.drama().unwrap();
     assert!((drama.characterization_preference_probability() - 0.65).abs() < f64::EPSILON);
-    assert!(
-        (config
-            .planner
-            .as_ref()
-            .unwrap()
-            .relationships
-            .base_probability
-            - 0.0)
-            .abs()
-            < f64::EPSILON
-    );
-    assert!(
-        (config
-            .planner
-            .as_ref()
-            .unwrap()
-            .relationships
-            .missed_probability_step
-            - 0.02)
-            .abs()
-            < f64::EPSILON
-    );
+    assert!(config.relationships.base_probability.abs() < f64::EPSILON);
+    assert!((config.relationships.missed_probability_step - 0.02).abs() < f64::EPSILON);
 
+    let field = "characterization_preference_probability";
     for drama_enabled in [true, false] {
         for char_enabled in [true, false] {
-            let scoped = source
-                .replace(
-                    "[drama_designer]\nenabled = true",
-                    &format!("[drama_designer]\nenabled = {drama_enabled}"),
-                )
-                .replace(
-                    "characterizations_enabled = true",
-                    &format!("characterizations_enabled = {char_enabled}"),
-                );
-            for bad_value in ["-0.1", "1.1", "nan", "inf", "-inf"] {
-                let bad = scoped.replace(
-                    "characterization_preference_probability = 0.65",
-                    &format!("characterization_preference_probability = {bad_value}"),
-                );
-                assert!(
-                    crate::common::config_with_source(
-                        "planning_config",
-                        &bad,
-                        Path::new("."),
-                        &runtime_fixture
-                    )
-                    .is_err(),
-                    "drama_enabled={drama_enabled} char_enabled={char_enabled} val={bad_value}"
-                );
+            let mut scoped = source.clone();
+            scoped["drama_designer"]["enabled"] = drama_enabled.into();
+            scoped["drama_designer"]["characterizations_enabled"] = char_enabled.into();
+            for probability in [-0.1, 1.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                scoped["drama_designer"][field] = probability.into();
+                rejects_planning(&scoped, field);
             }
-            let missing = scoped.replace("characterization_preference_probability = 0.65\n", "");
-            assert!(
-                crate::common::config_with_source(
-                    "planning_config",
-                    &missing,
-                    Path::new("."),
-                    &runtime_fixture
-                )
-                .is_err()
-            );
-            for boundary in ["0.0", "1.0"] {
-                let ok = scoped.replace(
-                    "characterization_preference_probability = 0.65",
-                    &format!("characterization_preference_probability = {boundary}"),
-                );
-                assert!(
-                    crate::common::config_with_source(
-                        "planning_config",
-                        &ok,
-                        Path::new("."),
-                        &runtime_fixture
-                    )
-                    .is_ok()
-                );
+            for probability in [0.0, 1.0] {
+                scoped["drama_designer"][field] = probability.into();
+                resolve_planning(&scoped).unwrap();
             }
+            remove_field(&mut scoped["drama_designer"], field);
+            rejects_planning(&scoped, field);
         }
     }
 }
@@ -1485,8 +1364,7 @@ fn characterization_preference_probability_and_relationship_defaults_are_explici
 #[test]
 fn repetition_actors_must_belong_to_planning_roster_when_planning_is_enabled() {
     let runtime_fixture = RuntimeFixture::new();
-    let mut config =
-        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let mut config = common::load_config(&runtime_fixture).unwrap();
     config.review.repetition.enabled = true;
     config.review.repetition.actors.push("未知路人".into());
     let err = config
@@ -1501,7 +1379,7 @@ fn repetition_actors_must_belong_to_planning_roster_when_planning_is_enabled() {
 }
 
 #[test]
-fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
+fn runtime_client_schema_enforces_exact_per_backend_fields() {
     use nekos::config::ClientConfig;
     let runtime_fixture = RuntimeFixture::new();
 
@@ -1513,7 +1391,7 @@ fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
         let keys: Vec<String> = valid.as_object().unwrap().keys().cloned().collect();
         for key in keys {
             let mut missing = valid.clone();
-            missing.as_object_mut().unwrap().remove(&key);
+            missing.as_object_mut().unwrap().remove(&key).unwrap();
             assert!(
                 serde_json::from_value::<ClientConfig>(missing).is_err(),
                 "{kind:?} must reject missing field {key}"
@@ -1548,7 +1426,7 @@ fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
         }
     }
 
-    let mut legacy_thinking: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let mut legacy_thinking: toml::Value = toml::from_str(RUNTIME).unwrap();
     legacy_thinking["draft"]
         .as_table_mut()
         .unwrap()
@@ -1559,7 +1437,7 @@ fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
             .is_err()
     );
 
-    let mut legacy_v5: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let mut legacy_v5: toml::Value = toml::from_str(RUNTIME).unwrap();
     let draft = legacy_v5["draft"].as_table_mut().unwrap();
     draft.insert("provider".into(), toml::Value::String(String::new()));
     draft.insert("max_output_tokens".into(), toml::Value::Integer(0));
@@ -1573,7 +1451,7 @@ fn runtime_v6_client_schema_enforces_exact_per_backend_fields() {
 #[test]
 fn backend_settings_reject_blank_binaries_and_zero_timeouts() {
     let runtime_fixture = RuntimeFixture::new();
-    let base: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let base: toml::Value = toml::from_str(RUNTIME).unwrap();
 
     for cli in ["claude_code", "antigravity", "codex_app_server"] {
         for blank in ["", " \t "] {
@@ -1603,7 +1481,7 @@ fn backend_settings_reject_blank_binaries_and_zero_timeouts() {
             let failure = runtime_fixture
                 .parse(&toml::to_string(&file).unwrap())
                 .unwrap()
-                .resolve(Path::new("runtime.toml"))
+                .resolve(Path::new(common::RUNTIME_PATH))
                 .err()
                 .expect("blank CLI binary must be rejected");
             let diagnostic = format!("{:#}", anyhow::Error::new(failure));
@@ -1644,7 +1522,7 @@ fn backend_settings_reject_blank_binaries_and_zero_timeouts() {
         let failure = runtime_fixture
             .parse(&toml::to_string(&zero).unwrap())
             .unwrap()
-            .resolve(Path::new("runtime.toml"))
+            .resolve(Path::new(common::RUNTIME_PATH))
             .err()
             .expect("zero CLI timeout must be rejected");
         let diagnostic = format!("{:#}", anyhow::Error::new(failure));
@@ -1653,10 +1531,7 @@ fn backend_settings_reject_blank_binaries_and_zero_timeouts() {
             "{diagnostic}"
         );
         let mut missing = base.clone();
-        missing["llm_backends"][backend]
-            .as_table_mut()
-            .unwrap()
-            .remove(field);
+        remove_field(&mut missing["llm_backends"][backend], field);
         assert!(
             runtime_fixture
                 .parse(&toml::to_string(&missing).unwrap())
@@ -1670,17 +1545,15 @@ fn backend_settings_reject_blank_binaries_and_zero_timeouts() {
 fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
     use nekos::components::expression_tasks::config::RuleSet;
 
-    let review_source = include_str!("../review.toml");
-    assert!(
-        ReviewConfigFile::parse(&review_source.replacen(
-            "include_target_narrative = true",
-            "candidate = true",
-            1,
-        ))
-        .is_err()
+    let mut review: toml::Value = toml::from_str(REVIEW).unwrap();
+    rename_field(
+        &mut review["expression_tasks"][0]["context"],
+        "include_target_narrative",
+        "candidate",
     );
+    assert!(ReviewConfigFile::parse(&toml::to_string(&review).unwrap()).is_err());
 
-    let rules_source = include_str!("../prompts/review/argon-expression-rules.json");
+    let rules_source = include_str!("fixtures/config/prompts/review/argon-expression-rules.json");
     let ruleset: RuleSet = serde_json::from_str(rules_source).unwrap();
     let wrap_ruleset = |ruleset| {
         nekos::components::expression_tasks::config::TaskConfig::new(
@@ -1690,9 +1563,11 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
                 writer_model: "writer".into(),
                 history: nekos::components::context::HistoryPolicy::full(),
                 instructions: "classify".into(),
-                preservation_note: include_str!("../prompts/review/expression-preservation-note.md")
-                    .trim()
-                    .into(),
+                preservation_note: include_str!(
+                    "fixtures/config/prompts/review/expression-preservation-note.md"
+                )
+                .trim()
+                .into(),
                 context: nekos::components::expression_tasks::config::ContextConfig {
                     scene: false,
                     recent_turns: 1,
@@ -1722,71 +1597,42 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
     assert!(wrap_ruleset(parsed_v1).check().is_err());
 
     for (current, legacy) in [
-        ("\"speaking_turn_window\"", "\"window\""),
-        ("\"allowed_hits\"", "\"allowance\""),
-        ("\"probability_step\"", "\"step\""),
+        ("speaking_turn_window", "window"),
+        ("allowed_hits", "allowance"),
+        ("probability_step", "step"),
     ] {
+        let mut rules: serde_json::Value = serde_json::from_str(rules_source).unwrap();
+        let personal = rules["rules"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find_map(|rule| {
+                rule["decision"]
+                    .get_mut("personal")
+                    .filter(|policy| policy.get(current).is_some())
+            })
+            .expect("fixture has a personal frequency policy");
+        let value = personal.as_object_mut().unwrap().remove(current).unwrap();
+        personal[legacy] = value;
         assert!(
-            serde_json::from_str::<RuleSet>(&rules_source.replacen(current, legacy, 1)).is_err(),
+            serde_json::from_value::<RuleSet>(rules).is_err(),
             "legacy field {legacy} must be rejected"
         );
     }
 }
 
 #[test]
-fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_version_gated() {
+fn reactive_comedy_and_comedy_escalation_have_explicit_bindings_and_bounds() {
     let runtime_fixture = RuntimeFixture::new();
-    let runtime_source = include_str!("../runtime.toml");
-    let planning_source = include_str!("../planning.toml");
-
-    // Current versions (runtime v9, planning v7) load cleanly; obsolete versions are rejected.
-    let runtime = runtime_fixture
-        .parse(runtime_source)
-        .unwrap()
-        .resolve(Path::new("runtime.toml"))
-        .unwrap();
-    assert!(
-        runtime
-            .planning()
-            .contains_key(&nekos::components::planning::PlanningTask::TurnTone)
-    );
-    assert!(
-        runtime
-            .planning()
-            .contains_key(&nekos::components::planning::PlanningTask::ReactiveComedy)
-    );
-    assert!(
-        runtime
-            .planning()
-            .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
-    );
-
-    let obsolete_runtime = runtime_source.replacen("version = 20", "version = 19", 1);
-    assert!(
-        runtime_fixture
-            .parse(&obsolete_runtime)
-            .and_then(|file| file.resolve(Path::new("runtime.toml")))
-            .is_err()
-    );
-    let obsolete_planning = planning_source.replacen("version = 17", "version = 16", 1);
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &obsolete_planning,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_err()
-    );
-
-    let planning = crate::common::config_with_source(
-        "planning_config",
-        planning_source,
-        Path::new("."),
-        &runtime_fixture,
-    )
-    .unwrap();
-    let designer = planning.drama_designer.as_ref().unwrap().event_designer();
+    let runtime = common::load_config(&runtime_fixture).unwrap();
+    for task in [
+        PlanningTask::TurnTone,
+        PlanningTask::ReactiveComedy,
+        PlanningTask::ComedyEscalation,
+    ] {
+        assert!(runtime.planning.contains_key(&task));
+    }
+    let designer = runtime.drama_designer.as_ref().unwrap().event_designer();
     assert!(designer.reactive_comedy.enabled);
     assert_eq!(designer.reactive_comedy.candidate_count, 1);
     assert!((designer.reactive_comedy.probability - 1.0).abs() < f64::EPSILON);
@@ -1794,150 +1640,81 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
     assert_eq!(designer.comedy_escalation.soft_beats, 3);
     assert_eq!(designer.comedy_escalation.hard_max_beats, 5);
 
-    // Invalid bounds, missing fields, and unknown fields are rejected even when disabled.
-    for bad in [
-        planning_source.replace("probability = 1.0", "probability = -0.1"),
-        planning_source.replace("probability = 1.0", "probability = 1.1"),
-        planning_source.replace("probability = 1.0", "probability = nan"),
-        planning_source.replace("soft_beats = 3", "soft_beats = 1"),
-        planning_source.replace("hard_max_beats = 5", "hard_max_beats = 2"),
-        planning_source.replace("cooldown_turns = 2\n", ""),
-        planning_source.replace(
-            "[drama_designer.event_designer.comedy_escalation]\n",
-            "[drama_designer.event_designer.comedy_escalation]\nextra_key = true\n",
-        ),
-        planning_source
-            .replace(
-                "[drama_designer.event_designer.reactive_comedy]\nenabled = true",
-                "[drama_designer.event_designer.reactive_comedy]\nenabled = false",
-            )
-            .replace("soft_beats = 3", "soft_beats = 1"),
-    ] {
+    let source: toml::Value = toml::from_str(PLANNING).unwrap();
+    for enabled in [true, false] {
+        for probability in [-0.1, 1.1, f64::NAN] {
+            let mut invalid = source.clone();
+            let reactive = &mut invalid["drama_designer"]["event_designer"]["reactive_comedy"];
+            reactive["enabled"] = enabled.into();
+            reactive["probability"] = probability.into();
+            rejects_planning(&invalid, "reactive_comedy.probability");
+        }
+        for (field, value) in [("soft_beats", 1), ("hard_max_beats", 2)] {
+            let mut invalid = source.clone();
+            let escalation = &mut invalid["drama_designer"]["event_designer"]["comedy_escalation"];
+            escalation["enabled"] = enabled.into();
+            escalation[field] = value.into();
+            rejects_planning(&invalid, field);
+        }
+    }
+    let mut bad = source.clone();
+    bad["drama_designer"]["event_designer"]["comedy_escalation"]
+        .as_table_mut()
+        .unwrap()
+        .insert("extra_key".into(), true.into());
+    rejects_planning(&bad, "extra_key");
+    let mut missing = source.clone();
+    remove_field(
+        &mut missing["drama_designer"]["event_designer"]["comedy_escalation"],
+        "soft_beats",
+    );
+    rejects_planning(&missing, "soft_beats");
+
+    // Every consumer independently requires the turn tone prompt.
+    let mut without_tone = source;
+    remove_field(
+        &mut without_tone["planner"]["instructions_files"],
+        "turn_tone",
+    );
+    let consumers = ["reactive_comedy", "environment", "wish", "facet_comedy"];
+    for consumer in consumers {
+        without_tone["drama_designer"]["event_designer"][consumer]["enabled"] = false.into();
+    }
+    resolve_planning(&without_tone).unwrap();
+    for consumer in consumers {
+        let mut enabled = without_tone.clone();
+        enabled["drama_designer"]["event_designer"][consumer]["enabled"] = true.into();
+        rejects_planning(&enabled, "planner.instructions_files.turn_tone");
+    }
+    for key in ["turn_tone", "reactive_comedy"] {
+        let mut invalid: toml::Value = toml::from_str(RUNTIME).unwrap();
+        rename_field(&mut invalid["planning"], key, "unused_planning_task");
+        let error = runtime_fixture
+            .parse(&toml::to_string(&invalid).unwrap())
+            .err()
+            .unwrap();
         assert!(
-            crate::common::config_with_source(
-                "planning_config",
-                &bad,
-                Path::new("."),
-                &runtime_fixture
-            )
-            .is_err()
+            error.to_string().contains("unused_planning_task"),
+            "{error}"
         );
     }
-
-    // Disabling reactive_comedy alone still requires turn_tone while environment or wish is enabled.
-    let disabled_reactive_without_tone = planning_source
-        .replace(
-            "[drama_designer.event_designer.reactive_comedy]\nenabled = true",
-            "[drama_designer.event_designer.reactive_comedy]\nenabled = false",
-        )
-        .replace(
-            "turn_tone = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/planning/turn-tone.md\"]\n",
-            "",
-        );
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &disabled_reactive_without_tone,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_err()
-    );
-    // Disabling reactive_comedy, environment, and wish still requires turn_tone while facet_comedy is enabled.
-    let disabled_three_tone_consumers = disabled_reactive_without_tone
-        .replace(
-            "[drama_designer.event_designer.environment]\nenabled = true",
-            "[drama_designer.event_designer.environment]\nenabled = false",
-        )
-        .replace(
-            "[drama_designer.event_designer.wish]\nenabled = true",
-            "[drama_designer.event_designer.wish]\nenabled = false",
-        );
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &disabled_three_tone_consumers,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_err()
-    );
-    // Disabling all four turn_tone consumers (facet_comedy, reactive_comedy, environment, wish) skips requiring turn_tone.
-    let disabled_all_tone_consumers = disabled_three_tone_consumers.replace(
-        "[drama_designer.event_designer.facet_comedy]\nenabled = true",
-        "[drama_designer.event_designer.facet_comedy]\nenabled = false",
-    );
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &disabled_all_tone_consumers,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_ok()
-    );
-    let disabled_reactive_runtime = runtime_source
-        .replace("[planning.turn_tone]", "[planning.unused_tt_disabled]")
-        .replace(
-            "[planning.reactive_comedy]",
-            "[planning.unused_rc_disabled]",
-        );
-    assert!(
-        runtime_fixture
-            .parse(&disabled_reactive_runtime)
-            .and_then(|file| file.resolve(Path::new("runtime.toml")))
-            .is_err()
-    );
 }
 
 #[test]
-fn environment_configs_are_explicit_validated_and_version_gated() {
+fn environment_validates_its_own_schedule_and_only_requires_gate_when_enabled() {
     let runtime_fixture = RuntimeFixture::new();
-    let runtime_source = include_str!("../runtime.toml");
-    let planning_source = include_str!("../planning.toml");
-
-    let runtime = runtime_fixture
-        .parse(runtime_source)
-        .unwrap()
-        .resolve(Path::new("runtime.toml"))
-        .unwrap();
+    let runtime = common::load_config(&runtime_fixture).unwrap();
     assert!(
         runtime
-            .planning()
+            .planning
             .contains_key(&PlanningTask::EnvironmentGate)
     );
     assert!(
         runtime
-            .planning()
+            .planning
             .contains_key(&PlanningTask::EnvironmentDesign)
     );
-
-    let obsolete_runtime = runtime_source.replacen("version = 20", "version = 19", 1);
-    assert!(
-        runtime_fixture
-            .parse(&obsolete_runtime)
-            .and_then(|file| file.resolve(Path::new("runtime.toml")))
-            .is_err()
-    );
-    let obsolete_planning = planning_source.replacen("version = 17", "version = 16", 1);
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &obsolete_planning,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_err()
-    );
-
-    let planning = crate::common::config_with_source(
-        "planning_config",
-        planning_source,
-        Path::new("."),
-        &runtime_fixture,
-    )
-    .unwrap();
-    let env = &planning
+    let env = &runtime
         .drama_designer
         .as_ref()
         .unwrap()
@@ -1950,56 +1727,53 @@ fn environment_configs_are_explicit_validated_and_version_gated() {
     assert_eq!(env.dedup_window, 8);
     assert_eq!(env.candidate_count, 4);
 
-    for bad in [
-        planning_source.replace("entry_probability = 0.50", "entry_probability = -0.1"),
-        planning_source.replace("entry_probability = 0.50", "entry_probability = 1.1"),
-        planning_source.replace("offbeat_probability = 0.20", "offbeat_probability = -0.1"),
-        planning_source.replace("offbeat_probability = 0.20", "offbeat_probability = 1.1"),
-        planning_source.replace("minutes_per_pressure = 10.0", "minutes_per_pressure = 0.0"),
-        planning_source.replace("probability_divisor = 16.0", "probability_divisor = 0.0"),
-        planning_source.replace("candidate_count = 4", "candidate_count = 0"),
-        planning_source.replace("dedup_window = 8", "dedup_window = 0"),
-        planning_source.replace(
-            "[drama_designer.event_designer.environment]\n",
-            "[drama_designer.event_designer.environment]\nextra_key = true\n",
-        ),
+    let planning: toml::Value = toml::from_str(PLANNING).unwrap();
+    for (field, value) in [
+        ("entry_probability", toml::Value::Float(-0.1)),
+        ("entry_probability", 1.1.into()),
+        ("offbeat_probability", (-0.1).into()),
+        ("offbeat_probability", 1.1.into()),
+        ("minutes_per_pressure", 0.0.into()),
+        ("probability_divisor", 0.0.into()),
+        ("candidate_count", 0.into()),
+        ("dedup_window", 0.into()),
     ] {
-        assert!(
-            crate::common::config_with_source(
-                "planning_config",
-                &bad,
-                Path::new("."),
-                &runtime_fixture
-            )
-            .is_err()
-        );
+        let mut invalid = planning.clone();
+        invalid["drama_designer"]["event_designer"]["environment"][field] = value;
+        rejects_planning(&invalid, &format!("environment.{field}"));
     }
+    let mut extra = planning.clone();
+    extra["drama_designer"]["event_designer"]["environment"]
+        .as_table_mut()
+        .unwrap()
+        .insert("extra_key".into(), true.into());
+    rejects_planning(&extra, "extra_key");
 
-    // Disabling environment skips requiring planner.instructions_files.environment_gate.
-    let disabled_env_planning = planning_source
-        .replace(
-            "[drama_designer.event_designer.environment]\nenabled = true",
-            "[drama_designer.event_designer.environment]\nenabled = false",
-        )
-        .replace(
-            "environment_gate = [\n  \"prompts/nekopara-shared-sequence-guide.md\",\n  \"prompts/planning/environment-gate.md\",\n]",
-            "",
-        );
-    assert!(
-        crate::common::config_with_source(
-            "planning_config",
-            &disabled_env_planning,
-            Path::new("."),
-            &runtime_fixture
-        )
-        .is_ok()
+    let mut missing = planning.clone();
+    remove_field(
+        &mut missing["drama_designer"]["event_designer"]["environment"],
+        "cooldown_turns",
     );
+    rejects_planning(&missing, "cooldown_turns");
+
+    let mut missing_gate = planning;
+    remove_field(
+        &mut missing_gate["planner"]["instructions_files"],
+        "environment_gate",
+    );
+    rejects_planning(&missing_gate, "planner.instructions_files.environment_gate");
+    missing_gate["drama_designer"]["event_designer"]["environment"]["enabled"] = false.into();
+    let disabled = resolve_planning(&missing_gate).unwrap().unwrap();
+    assert!(!disabled.enabled(PlanningTask::EnvironmentGate));
+    assert!(!disabled.enabled(PlanningTask::EnvironmentDesign));
 }
 
 #[test]
 fn startup_fixture_conversion_preserves_explicit_capability_switches() {
     let runtime_fixture = RuntimeFixture::new();
-    let config = runtime_fixture.load(Path::new("runtime.toml")).unwrap();
+    let config = runtime_fixture
+        .load(Path::new(common::RUNTIME_PATH))
+        .unwrap();
     let relationship_enabled = config.planner().as_ref().unwrap().relationships.enabled;
     let options_enabled = config.options().enabled;
     let fixture = common::StartupFixture::from(config);
@@ -2018,60 +1792,66 @@ fn startup_fixture_conversion_preserves_explicit_capability_switches() {
 
 #[test]
 fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs() {
-    use nekos::components::planning::config::file::PlanningConfigFile;
-    let source = include_str!("../planning.toml");
-    let resolve = |source: &str| {
-        PlanningConfigFile::parse(source).and_then(|file| file.resolve_checked(Path::new(".")))
-    };
-    assert!(resolve(source).is_ok());
+    let source: toml::Value = toml::from_str(PLANNING).unwrap();
+    resolve_planning(&source).unwrap();
     for version in [0, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] {
+        let mut old = source.clone();
+        old["version"] = version.into();
+        rejects_planning(&old, "unsupported planning config version");
+    }
+
+    let selection = "counterpart_selection";
+    for field in ["core_share", "include_player"] {
+        let mut missing = source.clone();
+        remove_field(
+            &mut missing["drama_designer"]["intervention"][selection],
+            field,
+        );
+        rejects_planning(&missing, field);
+    }
+    let mut missing = source.clone();
+    remove_field(&mut missing["drama_designer"]["intervention"], selection);
+    rejects_planning(&missing, selection);
+    for share in [0.5, 1e-16] {
+        let mut invalid = source.clone();
+        invalid["drama_designer"]["intervention"][selection]["core_share"] = share.into();
+        rejects_planning(&invalid, "core_share");
+    }
+    for (index, pair) in [
+        (0, ["巧克力", "未知人物"]),
+        (0, ["巧克力", "巧克力"]),
+        (1, ["香草", "巧克力"]),
+        (1, ["巧克力", "椰子"]),
+    ] {
+        let mut invalid = source.clone();
+        invalid["drama_designer"]["intervention"][selection]["partner_pairs"][index] =
+            toml::Value::Array(pair.into_iter().map(Into::into).collect());
+        rejects_planning(&invalid, "counterpart_selection.partner_pairs");
+        invalid["drama_designer"]["enabled"] = false.into();
         assert!(
-            resolve(&source.replacen("version = 17", &format!("version = {version}"), 1)).is_err()
+            resolve_planning(&invalid)
+                .unwrap()
+                .unwrap()
+                .drama()
+                .is_none()
         );
     }
-    for (from, to) in [
-        ("core_share = 0.25\n", ""),
-        ("include_player = true\n", ""),
-        ("mode = \"core_partner_bias\"", "mode = \"uniform\""),
-        ("core_share = 0.25", "core_share = 0.5"),
-        ("core_share = 0.25", "core_share = 1e-16"),
-        ("[\"巧克力\", \"香草\"]", "[\"巧克力\", \"未知人物\"]"),
-        ("[\"巧克力\", \"香草\"]", "[\"巧克力\", \"巧克力\"]"),
-        ("[\"红豆\", \"椰子\"]", "[\"香草\", \"巧克力\"]"),
-        ("[\"红豆\", \"椰子\"]", "[\"巧克力\", \"椰子\"]"),
-    ] {
-        let modified = source.replacen(from, to, 1);
-        assert_ne!(modified, source);
-        assert!(resolve(&modified).is_err(), "{from} -> {to}");
-    }
-    let disabled = source.replacen(
-        "[drama_designer]\nenabled = true",
-        "[drama_designer]\nenabled = false",
-        1,
-    );
-    assert!(resolve(&disabled).unwrap().unwrap().drama().is_none());
-    // Disabled Drama skips roster-dependent partner_pairs and external catalog checks,
-    // while still validating static numeric ranges (such as core_share).
+
+    let mut disabled = source.clone();
+    disabled["drama_designer"]["enabled"] = false.into();
+    disabled["drama_designer"]["facet_catalog_file"] = "missing-facets.json".into();
+    resolve_planning(&disabled).unwrap();
+    disabled["drama_designer"]["intervention"][selection]["core_share"] = 0.0.into();
+    rejects_planning(&disabled, "core_share");
+
+    let mut uniform = source;
+    uniform["drama_designer"]["intervention"][selection]["mode"] = "uniform".into();
     assert!(
-        resolve(&disabled.replacen("core_share = 0.25", "core_share = 0.0", 1)).is_err(),
-        "disabled drama must still validate static core_share range"
+        resolve_planning(&uniform).is_err(),
+        "uniform mode must reject bias fields"
     );
-    for dormant in [
-        disabled.replacen("[\"巧克力\", \"香草\"]", "[\"巧克力\", \"不存在\"]", 1),
-        disabled.replacen("drama-facets.json", "missing-facets.json", 1),
-    ] {
-        assert!(resolve(&dormant).is_ok(), "{dormant}");
-    }
-    let start = source
-        .find("[drama_designer.intervention.counterpart_selection]")
-        .unwrap();
-    let end = start + source[start + 1..].find("\n[").unwrap() + 1;
-    let uniform = format!(
-        "{}[drama_designer.intervention.counterpart_selection]\nmode = \"uniform\"\n{}",
-        &source[..start],
-        &source[end..]
-    );
-    let resolved = resolve(&uniform).unwrap().unwrap();
+    uniform["drama_designer"]["intervention"][selection] = toml::toml! { mode = "uniform" }.into();
+    let resolved = resolve_planning(&uniform).unwrap().unwrap();
     assert!(matches!(
         resolved
             .drama()
@@ -2080,13 +1860,12 @@ fn counterpart_selection_requires_explicit_versioned_mode_and_valid_roster_pairs
             .counterpart_selection,
         nekos::components::planning::drama::CounterpartSelectionConfig::Uniform {}
     ));
-    assert!(resolve(&format!("{}{}", &source[..start], &source[end..])).is_err());
 }
 
 #[test]
 fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_coverage() {
     let runtime_fixture = RuntimeFixture::new();
-    let base: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let base: toml::Value = toml::from_str(RUNTIME).unwrap();
 
     // 1. Missing required context limit fields on enabled backend fails parsing.
     for key in [
@@ -2095,10 +1874,7 @@ fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_c
         "model_context_windows",
     ] {
         let mut file = base.clone();
-        file["llm_backends"]["antigravity"]
-            .as_table_mut()
-            .unwrap()
-            .remove(key);
+        remove_field(&mut file["llm_backends"]["antigravity"], key);
         assert!(
             runtime_fixture
                 .parse(&toml::to_string(&file).unwrap())
@@ -2120,54 +1896,57 @@ fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_c
         let mut file = base.clone();
         file["llm_backends"]["codex_app_server"]["context_warn_ratio"] = warn.into();
         file["llm_backends"]["codex_app_server"]["context_error_ratio"] = err.into();
-        let parsed = runtime_fixture
-            .parse(&toml::to_string(&file).unwrap())
-            .unwrap();
+        let field = if warn.is_finite() && warn > 0.0 {
+            "context_error_ratio"
+        } else {
+            "context_warn_ratio"
+        };
+        let error = resolve_diagnostic(&file);
+        let detail = format!("{error:#}");
         assert!(
-            parsed.resolve(Path::new("runtime.toml")).is_err(),
-            "ratios warn={warn}, error={err} must be rejected"
+            detail.contains(&format!("llm_backends.codex_app_server.{field}")),
+            "warn={warn}, error={err}: {detail}"
         );
     }
 
     // 3. Invalid model_context_windows (empty, zero, collapsed thresholds, blank key) fail.
     for bad_windows in [
         toml::Table::new(),
-        toml::Table::from_iter([("gpt-6.1-sol".into(), 0.into())]),
-        toml::Table::from_iter([("gpt-6.1-sol".into(), 5.into())]),
+        toml::Table::from_iter([("fixture-analysis".into(), 0.into())]),
+        toml::Table::from_iter([("fixture-analysis".into(), 5.into())]),
         toml::Table::from_iter([
-            ("gpt-6.1-sol".into(), 450_000.into()),
+            ("fixture-analysis".into(), 450_000.into()),
             ("   ".into(), 128_000.into()),
         ]),
     ] {
         let mut file = base.clone();
         file["llm_backends"]["codex_app_server"]["model_context_windows"] =
             toml::Value::Table(bad_windows.clone());
-        let parsed = runtime_fixture
-            .parse(&toml::to_string(&file).unwrap())
-            .unwrap();
+        let error = resolve_diagnostic(&file);
+        let detail = format!("{error:#}");
         assert!(
-            parsed.resolve(Path::new("runtime.toml")).is_err(),
-            "bad model_context_windows {bad_windows:?} must be rejected"
+            detail.contains("llm_backends.codex_app_server.model_context_windows"),
+            "{bad_windows:?}: {detail}"
         );
     }
 
     // 4. Active function using a model not declared in its backend's model_context_windows fails.
     {
         let mut file = base.clone();
-        file["llm_backends"]["antigravity"]["model_context_windows"]
-            .as_table_mut()
-            .unwrap()
-            .remove("gemini-4-neon-low");
+        remove_field(
+            &mut file["llm_backends"]["antigravity"]["model_context_windows"],
+            "fixture-writer",
+        );
         let parsed = runtime_fixture
             .parse(&toml::to_string(&file).unwrap())
             .unwrap();
         let err = parsed
-            .resolve(Path::new("runtime.toml"))
+            .resolve(Path::new(common::RUNTIME_PATH))
             .err()
             .expect("missing active model window must fail");
         let diagnostic = format!("{:#}", anyhow::Error::new(err));
         assert!(
-            diagnostic.contains("gemini-4-neon-low"),
+            diagnostic.contains("fixture-writer"),
             "diagnostic should name missing model: {diagnostic}"
         );
         assert!(
@@ -2214,7 +1993,7 @@ fn runtime_context_limit_policy_requires_valid_ratios_windows_and_active_model_c
 
 #[test]
 fn review_shared_prefix_scope_rejects_mismatched_history_policies() {
-    let source = include_str!("../review.toml");
+    let source = REVIEW;
 
     // Mismatch between two audits sharing `prefix_scope = "review_full"`.
     let mut mismatch_audits: toml::Value = toml::from_str(source).unwrap();
@@ -2231,7 +2010,7 @@ fn review_shared_prefix_scope_rejects_mismatched_history_policies() {
     ]));
     let err = ReviewConfigFile::parse(&toml::to_string(&mismatch_audits).unwrap())
         .unwrap()
-        .resolve(Path::new("."))
+        .resolve(fixture_dir())
         .expect_err("mismatched history policies on shared prefix_scope must be rejected");
     let msg = err.to_string();
     assert!(msg.contains("prefix_scope"), "{msg}");
@@ -2245,40 +2024,46 @@ fn review_shared_prefix_scope_rejects_mismatched_history_policies() {
     ]));
     let err = ReviewConfigFile::parse(&toml::to_string(&mismatch_stage).unwrap())
         .unwrap()
-        .resolve(Path::new("."))
+        .resolve(fixture_dir())
         .expect_err("verification/audit mismatch on shared prefix_scope must be rejected");
-    assert!(err.to_string().contains("mismatched history policies"), "{err}");
+    assert!(
+        err.to_string().contains("mismatched history policies"),
+        "{err}"
+    );
 
     // Unknown / legacy keys are rejected at parse time.
     for (current, legacy) in [
-        ("prefix_scope = \"review_full\"", "legacy_scope = \"review_full\""),
-        ("history = \"full\"", "history_window = \"full\""),
+        ("prefix_scope", "legacy_scope"),
+        ("history", "history_window"),
     ] {
-        assert!(
-            ReviewConfigFile::parse(&source.replacen(current, legacy, 1)).is_err(),
-            "legacy key {legacy} must be rejected"
-        );
+        let mut edited: toml::Value = toml::from_str(source).unwrap();
+        rename_field(&mut edited["verification"], current, legacy);
+        let err = ReviewConfigFile::parse(&toml::to_string(&edited).unwrap())
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains(legacy), "{err}");
     }
 }
 
 #[test]
 fn compact_history_rejects_retain_turns_below_logical_window() {
-    use nekos::components::planning::config::file::PlanningConfigFile;
-
-    let planning_source = include_str!("../planning.toml");
+    let planning_source = PLANNING;
     // 1. planner.persona (metric_window = 8 -> retain_turns = 7 rejected)
     // 2. planner.relationships (opportunity_window = 8 -> retain_turns = 7 rejected)
     // 3. planner.characterizations (metric_window = 8 -> retain_turns = 7 rejected)
     for (section, label) in [
         ("persona", "planner.persona.metric_window"),
         ("relationships", "planner.relationships.opportunity_window"),
-        ("characterizations", "planner.characterizations.metric_window"),
+        (
+            "characterizations",
+            "planner.characterizations.metric_window",
+        ),
     ] {
         let mut edited: toml::Value = toml::from_str(planning_source).unwrap();
         edited["planner"][section]["history"]["retain_turns"] = 7.into();
         let err = PlanningConfigFile::parse(&toml::to_string(&edited).unwrap())
             .unwrap()
-            .resolve_checked(Path::new("."))
+            .resolve_checked(fixture_dir())
             .err()
             .unwrap_or_else(|| panic!("{section} must reject retain_turns < logical window"));
         let msg = err.to_string();
@@ -2286,14 +2071,14 @@ fn compact_history_rejects_retain_turns_below_logical_window() {
         assert!(msg.contains(label), "{section}: {msg}");
     }
 
-    let review_source = include_str!("../review.toml");
+    let review_source = REVIEW;
     // 4. repetition (replay_window = 16 -> retain_turns = 15 rejected)
     {
         let mut edited: toml::Value = toml::from_str(review_source).unwrap();
         edited["repetition"]["history"]["retain_turns"] = 15.into();
         let err = ReviewConfigFile::parse(&toml::to_string(&edited).unwrap())
             .unwrap()
-            .resolve(Path::new("."))
+            .resolve(fixture_dir())
             .expect_err("repetition must reject retain_turns < replay_window");
         let msg = err.to_string();
         assert!(msg.contains("retain_turns"), "{msg}");
@@ -2306,11 +2091,14 @@ fn compact_history_rejects_retain_turns_below_logical_window() {
         edited["expression_tasks"][0]["history"]["retain_turns"] = 4.into();
         let err = ReviewConfigFile::parse(&toml::to_string(&edited).unwrap())
             .unwrap()
-            .resolve(Path::new("."))
+            .resolve(fixture_dir())
             .expect_err("expression_tasks must reject retain_turns < recent_turns");
         let msg = err.to_string();
         assert!(msg.contains("retain_turns"), "{msg}");
-        assert!(msg.contains("expression_tasks.context.recent_turns"), "{msg}");
+        assert!(
+            msg.contains("expression_tasks.context.recent_turns"),
+            "{msg}"
+        );
     }
 }
 
@@ -2319,9 +2107,9 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
     use nekos::components::context::HistoryPolicy;
 
     let runtime_fixture = RuntimeFixture::new();
-    let base = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
-    // codex-app-server gpt-6.2-sol has window=450_000, error_ratio=0.95 => error_tokens = 427_500.
-    // antigravity gemini-4-neon-low has window=512_000, error_ratio=0.95 => error_tokens = 486_400.
+    let base = common::load_config(&runtime_fixture).unwrap();
+    // codex-app-server fixture-analysis has window=450_000, error_ratio=0.95 => error_tokens = 427_500.
+    // antigravity fixture-writer has window=512_000, error_ratio=0.95 => error_tokens = 486_400.
     let codex_error_tokens: u64 = 427_500;
     let agy_error_tokens: u64 = 486_400;
 
@@ -2375,19 +2163,11 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
         assert!(rendered.contains("compaction_limit"), "{rendered}");
 
         // Expression task (argon_expression on codex-app-server)
-        let enabled_review_source =
-            include_str!("../review.toml").replace("enabled = false", "enabled = true");
-        let enabled_review = ReviewConfigFile::parse(&enabled_review_source)
-            .unwrap()
-            .resolve(Path::new("."))
-            .unwrap();
         let mut cfg = base.clone();
-        cfg.review = enabled_review.into_unchecked();
+        cfg.enable_expression_task();
         let mut task = cfg.review.expression_tasks.remove(0).into_unchecked();
         task.history = HistoryPolicy::compact(bad_limit, 5).unwrap();
-        cfg.review
-            .expression_tasks
-            .insert(0, task.check().unwrap());
+        cfg.review.expression_tasks.insert(0, task.check().unwrap());
         let err = cfg
             .into_unchecked()
             .unwrap()
@@ -2395,7 +2175,10 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
             .err()
             .expect("expression_task compaction_limit >= error_tokens must fail");
         let rendered = format!("{:#}", anyhow::Error::new(err));
-        assert!(rendered.contains("expression_tasks.argon_expression"), "{rendered}");
+        assert!(
+            rendered.contains("expression_tasks.argon_expression"),
+            "{rendered}"
+        );
         assert!(rendered.contains("compaction_limit"), "{rendered}");
     }
 
@@ -2423,70 +2206,54 @@ fn startup_rejects_compaction_limit_at_or_above_context_error_threshold() {
 }
 
 #[test]
-fn disabled_optional_features_allow_swapping_roster_and_writer_model_without_editing_dormant_files() {
-    use nekos::components::{
-        options::config::file::OptionsConfigFile,
-        planning::config::file::PlanningConfigFile,
-    };
+fn disabled_optional_features_allow_swapping_roster_and_writer_model_without_editing_dormant_files()
+{
+    use nekos::components::options::config::file::OptionsConfigFile;
 
-    let planning_source = include_str!("../planning.toml")
-        .replacen(
-            "characters = [\"巧克力\", \"香草\", \"红豆\", \"椰子\", \"枫\", \"桂\", \"水无月时雨\", \"草莓\"]",
-            "characters = [\"爱丽丝\", \"鲍勃\"]",
-            1,
-        )
-        .replacen(
-            "[drama_designer]\nenabled = true",
-            "[drama_designer]\nenabled = false",
-            1,
-        )
-        .replacen(
-            "[relationship_characterizations]\nenabled = true",
-            "[relationship_characterizations]\nenabled = false",
-            1,
-        )
-        .replace("drama-facets.json", "missing-facets.json")
-        .replace("relationship-groups.json", "missing-groups.json");
-    let planner = PlanningConfigFile::parse(&planning_source)
-        .unwrap()
-        .resolve_checked(Path::new("."))
-        .unwrap()
-        .unwrap();
+    let mut planning: toml::Value = toml::from_str(PLANNING).unwrap();
+    planning["planner"]["characters"] = toml::Value::Array(vec!["爱丽丝".into(), "鲍勃".into()]);
+    planning["drama_designer"]["enabled"] = false.into();
+    planning["drama_designer"]["facet_catalog_file"] = "missing-facets.json".into();
+    planning["relationship_characterizations"]["enabled"] = false.into();
+    planning["relationship_characterizations"]["group_catalog_file"] = "missing-groups.json".into();
+    let planner = resolve_planning(&planning).unwrap().unwrap();
+    assert_eq!(planner.characters, ["爱丽丝", "鲍勃"]);
     assert!(planner.drama().is_none());
     assert!(!planner.relationships.enabled);
     assert!(planner.relationships.groups.is_empty());
 
-    let review_source = include_str!("../review.toml")
-        .replacen("[repetition]\nenabled = true", "[repetition]\nenabled = false", 1)
-        .replace("prompts/review/repetition.md", "missing-repetition.md")
-        .replace("argon-expression-rules.json", "missing-ruleset.json");
-    let review = ReviewConfigFile::parse(&review_source)
+    let mut review: toml::Value = toml::from_str(REVIEW).unwrap();
+    review["repetition"]["enabled"] = false.into();
+    review["repetition"]["instructions_files"] =
+        toml::Value::Array(vec!["missing-repetition.md".into()]);
+    review["expression_tasks"][0]["enabled"] = false.into();
+    review["expression_tasks"][0]["ruleset_file"] = "missing-ruleset.json".into();
+    let review = ReviewConfigFile::parse(&toml::to_string(&review).unwrap())
         .unwrap()
-        .resolve(Path::new("."))
+        .resolve(fixture_dir())
         .unwrap();
     assert!(!review.repetition.enabled);
     assert!(review.expression_tasks.iter().all(|t| !t.enabled));
 
-    let options_source = include_str!("../options.toml")
-        .replace("enabled = true", "enabled = false")
-        .replace("prompts/nekopara-options.md", "missing-options.md");
-    let options = OptionsConfigFile::parse(&options_source)
+    let mut options: toml::Value = toml::from_str(OPTIONS).unwrap();
+    options["enabled"] = false.into();
+    options["instructions_files"] = toml::Value::Array(vec!["missing-options.md".into()]);
+    let options = OptionsConfigFile::parse(&toml::to_string(&options).unwrap())
         .unwrap()
-        .resolve(Path::new("."))
+        .resolve(fixture_dir())
         .unwrap();
     assert!(!options.enabled);
 
     let runtime_fixture = RuntimeFixture::new();
-    let mut config =
-        crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let mut config = common::load_config(&runtime_fixture).unwrap();
     let (planner_unchecked, drama) = planner.into_unchecked();
     assert!(drama.is_none());
     config.planner = Some(planner_unchecked);
     config.drama_designer = None;
     config.review = review.into_unchecked();
     config.options = options.into_unchecked();
-    *config.draft.model_mut() = "gemini-4-hydrogen-low".into();
-    config.expression_tasks.remove("argon_expression");
+    *config.draft.model_mut() = "fixture-secondary".into();
+    config.expression_tasks.remove("argon_expression").unwrap();
     config
         .into_unchecked()
         .unwrap()
@@ -2499,7 +2266,7 @@ fn backend_settings_reject_cross_backend_work_dir_and_profile_dir_overlap() {
     use nekos_inference::backends::environment::CliEnvironment;
 
     let runtime_fixture = RuntimeFixture::new();
-    let base = crate::common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+    let base = common::load_config(&runtime_fixture).unwrap();
     let root = tempfile::tempdir().unwrap();
 
     // Case 1: antigravity work_dir overlaps codex profile_dir (equal and nested child).
@@ -2508,11 +2275,8 @@ fn backend_settings_reject_cross_backend_work_dir_and_profile_dir_overlap() {
         root.path().join("codex-profile/sub"),
     ] {
         let mut cfg = base.llm_backends.clone();
-        cfg.antigravity.as_mut().unwrap().environment = CliEnvironment::new(
-            root.path().join("agy-profile"),
-            agy_work,
-            vec![],
-        );
+        cfg.antigravity.as_mut().unwrap().environment =
+            CliEnvironment::new(root.path().join("agy-profile"), agy_work, vec![]);
         cfg.codex_app_server.as_mut().unwrap().environment = CliEnvironment::new(
             root.path().join("codex-profile"),
             root.path().join("codex-work"),

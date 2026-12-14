@@ -1,7 +1,7 @@
 use super::support::{
     FakeReviewClient, FakeWriter, database, draft, isolated_turn_prompts, output,
 };
-use crate::common::fixture_runtime;
+use crate::support::fixture_runtime;
 use nekos::components::review::{
     client::{AuditTask, ReviewOutput},
     types::{AuditResult, AuditResultData, VerificationResult, VerificationResultData},
@@ -19,7 +19,6 @@ use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn revision_is_written_once_and_verified_before_commit() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -58,7 +57,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
             },
         ))]))),
     };
-    let config = isolated_turn_prompts(&runtime_fixture);
+    let config = isolated_turn_prompts();
     let runtime = fixture_runtime(storage.clone(), writer, corrector, config).unwrap();
     let turn = runtime
         .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
@@ -74,11 +73,11 @@ async fn revision_is_written_once_and_verified_before_commit() {
                 .iter()
                 .all(|input| !input.contains("## 本轮独立表达签"))
         );
-        assert!(write_inputs[1].contains("针对你上一轮刚输出的待修订稿"));
+        assert!(write_inputs[1].contains("FIXTURE_CONTINUATION"));
         assert!(write_inputs[1].contains("## [audit_0]"));
         assert!(write_inputs[1].contains("需要修复。"));
         assert!(!write_inputs[1].contains("## [audit_1]"));
-        assert!(!write_inputs[1].contains("依系统指令生成下一互动拍"));
+        assert!(!write_inputs[1].contains("FIXTURE_DRAFT_TASK"));
         assert!(!write_inputs[1].contains("## 当前时间"));
         assert!(!write_inputs[1].contains("## 本轮用户输入"));
         assert!(!write_inputs[1].contains("### 待修订稿"));
@@ -108,7 +107,6 @@ async fn revision_is_written_once_and_verified_before_commit() {
 
 #[tokio::test]
 async fn failed_verification_gets_another_targeted_revision() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -167,7 +165,7 @@ async fn failed_verification_gets_another_targeted_revision() {
         storage.clone(),
         writer,
         corrector,
-        isolated_turn_prompts(&runtime_fixture),
+        isolated_turn_prompts(),
     )
     .unwrap();
 
@@ -307,7 +305,6 @@ impl StructuredClient for ParallelRevisionCorrector {
 
 #[tokio::test]
 async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     for (verification, continuity) in [
         (CheckOutcome::Pass, CheckOutcome::Pass),
         (CheckOutcome::Reject, CheckOutcome::Pass),
@@ -328,7 +325,7 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
                 verification,
                 continuity,
             },
-            isolated_turn_prompts(&runtime_fixture),
+            isolated_turn_prompts(),
         )
         .unwrap();
         let result = tokio::time::timeout(
@@ -433,12 +430,11 @@ impl StructuredClient for TypedAuditCorrector {
 
 #[tokio::test]
 async fn changed_audit_ids_and_order_keep_explicit_semantics_through_revision() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let mut config = isolated_turn_prompts(&runtime_fixture);
+    let mut config = isolated_turn_prompts();
     config.review.audits[0].id =
         nekos::components::review::AuditId::new("audit-instance-47").unwrap();
     config.review.audits.swap(0, 3);
@@ -495,7 +491,6 @@ impl StructuredClient for FunctionWriter {
 }
 #[tokio::test]
 async fn function_clients_keep_revision_prompts_signatures_and_final_model_separate() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     for (draft_model, revision_model) in [
         ("draft-model", "revision-model"),
         ("same-model", "same-model"),
@@ -533,7 +528,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
                 review: "通过".into(),
             })));
         let continuity = FakeReviewClient::passing(1);
-        let mut p = isolated_turn_prompts(&runtime_fixture);
+        let mut p = isolated_turn_prompts();
         p.options.enabled = false;
         p.revision_writer.instructions = "revision instructions only".into();
         let clients = nekos::orchestrator::Clients {
@@ -551,7 +546,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
 
             repetition: None,
             options: None,
-            planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
+            planning: std::collections::BTreeMap::<_, crate::support::TestPlanningClient>::new(),
         };
         let runtime = nekos::orchestrator::Orchestrator::new(
             storage.clone(),
@@ -573,9 +568,9 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             vec!["revision instructions only"]
         );
         let rev_input = revision_inputs.lock().unwrap()[0].clone();
-        assert!(!rev_input.contains("依系统指令生成下一互动拍"));
+        assert!(!rev_input.contains("FIXTURE_DRAFT_TASK"));
         if draft_model == revision_model {
-            assert!(rev_input.contains("针对你上一轮刚输出的待修订稿"));
+            assert!(rev_input.contains("FIXTURE_CONTINUATION"));
             assert!(!rev_input.contains("### 待修订稿"));
             assert!(!rev_input.contains("## 当前时间"));
         } else {

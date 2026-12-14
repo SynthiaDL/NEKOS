@@ -1,11 +1,10 @@
 use super::support::{FakeReviewClient, FakeWriter, database, draft, isolated_turn_prompts};
-use crate::common::fixture_runtime;
+use crate::support::fixture_runtime;
 use nekos::components::context::persistence::{load_context, search_history};
 use nekos::components::sessions::create_session;
 
 #[tokio::test]
 async fn fork_excludes_target_turn_and_inherits_boundary() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -14,7 +13,7 @@ async fn fork_excludes_target_turn_and_inherits_boundary() {
         storage.clone(),
         FakeWriter::successful(2),
         FakeReviewClient::passing(2),
-        isolated_turn_prompts(&runtime_fixture),
+        isolated_turn_prompts(),
     )
     .unwrap();
     let first = runtime
@@ -38,7 +37,6 @@ async fn fork_excludes_target_turn_and_inherits_boundary() {
 
 #[tokio::test]
 async fn fork_rebuilds_complete_writer_history_without_component_cache_selection() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -53,7 +51,7 @@ async fn fork_rebuilds_complete_writer_history_without_component_cache_selection
         storage.clone(),
         writer,
         FakeReviewClient::passing(3),
-        isolated_turn_prompts(&runtime_fixture),
+        isolated_turn_prompts(),
     )
     .unwrap();
     let first = runtime
@@ -87,7 +85,6 @@ async fn fork_rebuilds_complete_writer_history_without_component_cache_selection
 
 #[tokio::test]
 async fn history_search_is_confined_to_turn_chain() {
-    let runtime_fixture = crate::common::RuntimeFixture::new();
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -96,7 +93,7 @@ async fn history_search_is_confined_to_turn_chain() {
         storage.clone(),
         FakeWriter::successful(1),
         FakeReviewClient::passing(1),
-        isolated_turn_prompts(&runtime_fixture),
+        isolated_turn_prompts(),
     )
     .unwrap();
     let empty_boundary = session.boundary();

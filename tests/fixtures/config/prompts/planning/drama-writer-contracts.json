@@ -1,0 +1,9 @@
+{
+  "base_without_directions": "FIXTURE_BASE_WITHOUT_DIRECTIONS",
+  "base_with_directions": "FIXTURE_BASE_WITH_DIRECTIONS",
+  "stays_in": "FIXTURE_STAYS_IN",
+  "new_single_beat": "FIXTURE_NEW_SINGLE_BEAT",
+  "new_multi_beat": "FIXTURE_NEW_MULTI_BEAT",
+  "old_single_beat": "FIXTURE_OLD_SINGLE_BEAT",
+  "suspended_or_replaced": "FIXTURE_SUSPENDED_OR_REPLACED"
+}

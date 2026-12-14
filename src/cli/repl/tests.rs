@@ -8,6 +8,9 @@ use nekos::components::sessions;
 use nekos_contracts::Usage;
 use std::{collections::HashSet, path::Path, path::PathBuf};
 
+const SCENE_FIXTURES: &str = "tests/fixtures/scenes";
+const CONFIG_FIXTURES: &str = "tests/fixtures/config";
+
 #[test]
 fn startup_banner_without_session_shows_scene_list_command() {
     let mut out = Vec::new();
@@ -439,8 +442,8 @@ async fn export_handles_empty_session_and_missing_session() {
 }
 
 #[tokio::test]
-async fn bundled_scenes_are_valid_unique_and_discoverable() {
-    let directory = Path::new("scenes");
+async fn scene_discovery_returns_the_checked_files() {
+    let directory = Path::new(SCENE_FIXTURES);
     let scan = scan_scenes(directory).await.unwrap();
     assert!(!scan.files.is_empty());
     assert!(scan.warnings.is_empty());
@@ -520,33 +523,24 @@ struct ReplComponentConfig {
     options: nekos::components::options::CheckedOptionsConfig,
 }
 fn repl_component_config() -> ReplComponentConfig {
-    #[derive(serde::Deserialize)]
-    struct ComponentFiles {
-        workflow: nekos::orchestrator::config::WorkflowConfig,
-        writing_config: PathBuf,
-        review_config: PathBuf,
-        options_config: PathBuf,
-    }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let files: ComponentFiles = toml::from_str(include_str!("../../../runtime.toml")).unwrap();
-    let writing_path = root.join(files.writing_config);
-    let writing_base = writing_path.parent().unwrap();
-    let writing =
-        nekos::components::writing::config::file::WritingConfigFile::load(&writing_path).unwrap();
-    let review_path = root.join(files.review_config);
-    let options_path = root.join(files.options_config);
+    use nekos::{
+        components::{
+            options::config::file::OptionsConfigFile,
+            review::config::file::load_review_config,
+            writing::config::file::WritingConfigFile,
+        },
+        orchestrator::config::{WorkflowConfig, WorkflowConfigData},
+    };
+    let root = Path::new(CONFIG_FIXTURES);
+    let writing = WritingConfigFile::load(&root.join("writing.toml")).unwrap();
     ReplComponentConfig {
-        workflow: files.workflow.check().unwrap(),
-        writer: writing.draft(writing_base).unwrap(),
-        revision_writer: writing.revision(writing_base).unwrap(),
-        review: nekos::components::review::config::file::ReviewConfigFile::load(&review_path)
-            .unwrap()
-            .resolve(review_path.parent().unwrap())
+        workflow: WorkflowConfig::new(WorkflowConfigData { max_revision_rounds: 3 })
+            .check()
             .unwrap(),
-        options: nekos::components::options::config::file::OptionsConfigFile::load_checked(
-            &options_path,
-        )
-        .unwrap(),
+        writer: writing.draft(root).unwrap(),
+        revision_writer: writing.revision(root).unwrap(),
+        review: load_review_config(&root.join("review.toml")).unwrap(),
+        options: OptionsConfigFile::load_checked(&root.join("options.toml")).unwrap(),
     }
 }
 
@@ -622,7 +616,7 @@ async fn executor_changes_selection_only_after_success_and_returns_data() {
     };
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
-    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
         .await
         .unwrap();
     assert_eq!(executor.current_session_id(), None);
@@ -663,7 +657,7 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     use super::{execute::Executor, result::Failure, terminal};
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
-    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
         .await
         .unwrap();
     let missing = executor.execute(Command::Turn(String::new())).await;
@@ -739,7 +733,7 @@ async fn retry_and_choose_guards_work_properly() {
     use super::{execute::Executor, result::Failure};
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
-    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
         .await
         .unwrap();
     assert!(
@@ -774,7 +768,7 @@ async fn debug_config_and_lanes_return_structured_data() {
     use nekos_contracts::backend::{Authority, BackendConversation, ConversationState};
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
-    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
         .await
         .unwrap();
     assert!(
@@ -969,7 +963,7 @@ async fn populate_two_turn_session<
     use super::execute::Executor;
     use tokio_rusqlite::rusqlite::{Connection, params};
 
-    let mut executor = Executor::new(runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = Executor::new(runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
         .await
         .unwrap();
     assert!(
@@ -1013,7 +1007,7 @@ async fn fork_command_execution_covers_head_and_sequence_selectors() {
     let db_path = directory.path().join("game.db");
     let runtime = offline_runtime(&db_path).await;
     let original_id = populate_two_turn_session(&runtime, &db_path).await;
-    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
         .await
         .unwrap();
     assert!(
@@ -1089,7 +1083,7 @@ async fn fork_command_execution_covers_before_and_error_cases() {
     let db_path = directory.path().join("game.db");
     let runtime = offline_runtime(&db_path).await;
     let original_id = populate_two_turn_session(&runtime, &db_path).await;
-    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
         .await
         .unwrap();
     assert!(
@@ -1143,7 +1137,7 @@ async fn turn_cancellation_persists_attempt_and_supports_retry() {
 
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
-    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
         .await
         .unwrap();
     assert!(
@@ -1192,7 +1186,7 @@ async fn debug_attempts_status_filter_validation_and_total_count() {
 
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
-    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
         .await
         .unwrap();
     assert!(
@@ -2399,7 +2393,7 @@ async fn options_warning_reaches_stderr_through_executor_and_renderer() {
     let dir = tempfile::tempdir().unwrap();
     let runtime =
         offline_runtime_with_options(&dir.path().join("db"), Some(Box::new(WarningOptions))).await;
-    let mut executor = super::execute::Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+    let mut executor = super::execute::Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
         .await
         .unwrap();
     assert!(
@@ -3122,17 +3116,17 @@ async fn orchestrator_debug_config_populates_writing_expression_and_drama_interv
     let storage = nekos_storage::Storage::open(&directory.path().join("game.db"))
         .await
         .unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = Path::new(CONFIG_FIXTURES);
     let prompts = repl_component_config();
     let planner =
         nekos::components::planning::config::file::PlanningConfigFile::load(&root.join("planning.toml"))
             .unwrap()
             .resolve_checked(root)
             .unwrap()
-            .expect("tracked planning.toml enables planner");
+            .expect("fixture enables planner");
     let drama = planner
         .drama()
-        .expect("tracked planning.toml enables drama_designer");
+        .expect("fixture enables drama_designer");
     let iv = drama.intervention();
 
     let mut review = prompts.review.clone().into_unchecked();
@@ -3813,7 +3807,7 @@ async fn phone_model_continuous_play() {
         PhoneModel,
     )
     .await;
-    let mut executor = super::execute::Executor::new(&runtime, "嘉祥", "scenes".into())
+    let mut executor = super::execute::Executor::new(&runtime, "嘉祥", SCENE_FIXTURES.into())
         .await
         .unwrap();
     for input in [
@@ -3879,7 +3873,7 @@ async fn mobile_browser_fixture() {
         Box::pin(super::run(
             std::sync::Arc::new(runtime),
             "嘉祥",
-            "scenes".into(),
+            SCENE_FIXTURES.into(),
             Some(service),
         )),
     )

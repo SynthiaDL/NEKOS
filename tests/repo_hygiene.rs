@@ -433,6 +433,67 @@ fn tracked_configs_and_scenes_load_and_validate() {
     }
 }
 
+#[test]
+fn production_targets_preserve_specific_relationships_and_reach_characterizations() {
+    use nekos::components::planning::drama::{
+        Candidate as DramaCandidate, Eligibility,
+        realization::{Target, sample},
+    };
+    let environment = RuntimeFixture::new();
+    let runtime = environment.load(&repo_root().join("runtime.toml")).unwrap();
+    let catalog = runtime.drama_designer().expect("shipped drama catalog");
+    for (id, target) in [
+        ("maple_3", Target::Player),
+        ("maple_6", Target::Player),
+        ("shigure_3", Target::SceneNpc),
+        ("vanilla_3", Target::Specific("巧克力".into())),
+        ("vanilla_5", Target::Specific("巧克力".into())),
+        ("chocola_5", Target::Specific("香草".into())),
+        ("coconut_5", Target::Specific("红豆".into())),
+        ("cinnamon_4", Target::Specific("枫".into())),
+    ] {
+        let f = catalog.facets().iter().find(|f| f.id == id).unwrap();
+        assert!(f.profiles.iter().all(|p| p.target == target), "{id}");
+    }
+    let pool: Vec<_> = catalog
+        .characters()
+        .iter()
+        .map(|actor| {
+            DramaCandidate::from_projection(&Eligibility {
+                actor: actor.clone(),
+                available: true,
+                exclusions: vec![],
+                active_facets: vec![],
+                present: false,
+            })
+        })
+        .collect();
+    for candidate in &catalog.characterizations().candidates {
+        let f = catalog
+            .facets()
+            .iter()
+            .find(|f| f.id == candidate.facet_id)
+            .unwrap();
+        assert!(
+            (0..256).any(|n| {
+                sample(
+                    catalog.counterpart_selection(),
+                    f,
+                    &candidate.actor,
+                    &pool,
+                    runtime.player_character(),
+                    &n.to_string(),
+                )
+                .counterpart()
+                .map(String::as_str)
+                    == Some(candidate.counterpart.as_str())
+            }),
+            "unreachable characterization: {}",
+            candidate.id
+        );
+    }
+}
+
 fn load_evidence_candidate_ids(evidence_path: &Path) -> BTreeSet<String> {
     let evidence: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(evidence_path)

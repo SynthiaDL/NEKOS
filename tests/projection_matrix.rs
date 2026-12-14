@@ -5,6 +5,9 @@
 //! relationship characterization, environment/wish/comedy proposals, and proposal rejections,
 //! then verifies every downstream consumer's exact visibility boundary in one place.
 
+#[path = "support/planning_config.rs"]
+mod planning_config;
+
 use nekos::components::{
     context::{HistoryPolicy, PrefixScope, SnapshotIsolation, StoryContext, TranscriptTurn, TurnContext},
     planning::{
@@ -57,7 +60,7 @@ use std::collections::BTreeMap;
 
 fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft) {
     let facets: Vec<nekos::components::planning::drama::Facet> =
-        serde_json::from_str(include_str!("../prompts/drama-facets.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/config/prompts/drama-facets.json")).unwrap();
     let facet = &facets[0];
 
     let mut drama = DramaState::default();
@@ -489,22 +492,16 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
 fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     let (state, inputs, story, draft) = rich_fixture();
     let turn = 3;
-    let planning_cfg = nekos::components::planning::config::file::PlanningConfigFile::load(
-        std::path::Path::new("planning.toml"),
-    )
-    .unwrap()
-    .resolve_checked(std::path::Path::new("."))
-    .unwrap()
-    .unwrap();
+    let planning_cfg = planning_config::checked();
     let writer_contracts = planning_cfg.writer_contracts();
     let writer_cfg = nekos::components::writing::config::file::WritingConfigFile::load(
-        std::path::Path::new("writing.toml"),
+        &planning_config::base().join("writing.toml"),
     )
     .unwrap()
-    .draft(std::path::Path::new("."))
+    .draft(planning_config::base())
     .unwrap();
     let review_cfg = nekos::components::review::config::file::load_review_config(
-        std::path::Path::new("review.toml"),
+        &planning_config::base().join("review.toml"),
     )
     .unwrap();
     let drama = state.drama.as_ref().unwrap();
@@ -783,9 +780,9 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
 
     // Writer prose contracts stay in Writer's WritingView and are stripped from Review and Repetition.
     for contract_snippet in [
-        "外部现场线索：",
-        "由owner用自然短句顺势起手或邀约",
-        "本轮单向关系取向：",
+        "FIXTURE_ENVIRONMENT_WRITER_CONTRACT",
+        "FIXTURE_ACT_NOW",
+        "FIXTURE_RELATIONSHIP_WRITER_CONTRACT",
     ] {
         assert!(writer.contains(contract_snippet), "Writer must keep {contract_snippet}");
         assert!(!review_world.contains(contract_snippet), "Review must strip {contract_snippet}");
@@ -978,7 +975,7 @@ fn expression_tasks_source_fingerprint_is_compaction_invariant_and_isolates_scen
             writer_model: "gemini-4-neon-low".into(),
             history,
             instructions: "expression rules".into(),
-            preservation_note: include_str!("../prompts/review/expression-preservation-note.md")
+            preservation_note: include_str!("fixtures/config/prompts/review/expression-preservation-note.md")
                 .trim()
                 .into(),
             context: ContextConfig {
@@ -1106,27 +1103,20 @@ fn per_turn_history_entry_projection_matrix_invariants_across_planning_and_revie
             PlanningTask, WorldPlanningSession, config::file::PlanningConfigFile,
         },
         review::{
-            config::file::ReviewConfigFile,
+            config::file::load_review_config,
             repetition::{self, RepetitionInput},
         },
     };
     use nekos_inference::ContextKind;
-    use std::path::Path;
 
-    let planning_source = std::fs::read_to_string("planning.toml").unwrap().replacen(
-        "[drama_designer.intervention.activity_coupling]\nenabled = false",
-        "[drama_designer.intervention.activity_coupling]\nenabled = true",
-        1,
-    );
-    let checked_planning = PlanningConfigFile::parse(&planning_source)
+    let mut planning: toml::Value = toml::from_str(planning_config::SOURCE).unwrap();
+    planning["drama_designer"]["intervention"]["activity_coupling"]["enabled"] = true.into();
+    let checked_planning = PlanningConfigFile::parse(&toml::to_string(&planning).unwrap())
         .unwrap()
-        .resolve_checked(Path::new("."))
+        .resolve_checked(planning_config::base())
         .unwrap()
         .unwrap();
-    let checked_review = ReviewConfigFile::parse(include_str!("../review.toml"))
-        .unwrap()
-        .resolve(Path::new("."))
-        .unwrap();
+    let checked_review = load_review_config(&planning_config::base().join("review.toml")).unwrap();
 
     let story = StoryContext {
         session: Session {
@@ -1328,22 +1318,16 @@ fn per_turn_history_entry_projection_matrix_invariants_across_planning_and_revie
 fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and_timing() {
     let (mut state, inputs, story, draft) = rich_fixture();
     let turn = 3;
-    let planning_cfg = nekos::components::planning::config::file::PlanningConfigFile::load(
-        std::path::Path::new("planning.toml"),
-    )
-    .unwrap()
-    .resolve_checked(std::path::Path::new("."))
-    .unwrap()
-    .unwrap();
+    let planning_cfg = planning_config::checked();
     let writer_contracts = planning_cfg.writer_contracts();
     let revision_cfg = nekos::components::writing::config::file::WritingConfigFile::load(
-        std::path::Path::new("writing.toml"),
+        &planning_config::base().join("writing.toml"),
     )
     .unwrap()
-    .revision(std::path::Path::new("."))
+    .revision(planning_config::base())
     .unwrap();
     let review_cfg = nekos::components::review::config::file::load_review_config(
-        std::path::Path::new("review.toml"),
+        &planning_config::base().join("review.toml"),
     )
     .unwrap();
 
@@ -1584,7 +1568,6 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
     };
     use std::{
         collections::BTreeSet,
-        path::Path,
         sync::{Arc, Mutex},
     };
     const UNCOMMITTED_SENTINEL: &str = "UNCOMMITTED_PLAYER_INPUT_SENTINEL";
@@ -1629,17 +1612,11 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
 
     let (state, inputs, story, draft) = rich_fixture();
     let turn = 3;
-    let planning_cfg = nekos::components::planning::config::file::PlanningConfigFile::load(
-        Path::new("planning.toml"),
-    )
-    .unwrap()
-    .resolve_checked(Path::new("."))
-    .unwrap()
-    .unwrap();
+    let planning_cfg = planning_config::checked();
     let review_cfg =
-        nekos::components::review::config::file::load_review_config(Path::new("review.toml"))
+        nekos::components::review::config::file::load_review_config(&planning_config::base().join("review.toml"))
             .unwrap();
-    let options_cfg = OptionsConfigFile::load_checked(Path::new("options.toml")).unwrap();
+    let options_cfg = OptionsConfigFile::load_checked(&planning_config::base().join("options.toml")).unwrap();
 
     // 1. Posterior recognizers exclude uncommitted current_input; Events excludes time-dormant & closed hooks.
     let session = WorldPlanningSession::new(
@@ -1798,7 +1775,7 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
         writer_model: "gemini-4-neon-low".into(),
         history: HistoryPolicy::full(),
         instructions: "expression rules".into(),
-        preservation_note: include_str!("../prompts/review/expression-preservation-note.md")
+        preservation_note: include_str!("fixtures/config/prompts/review/expression-preservation-note.md")
             .trim()
             .into(),
         context: ContextConfig {
@@ -1949,9 +1926,9 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
         "UNSELECTED_DORMANT_WISH_TEXT",
         "STALE_REJECTION_PREMISE",
         "SECRET_REJECTION_SOURCE",
-        "外部现场线索：",
-        "由owner用自然短句顺势起手或邀约",
-        "本轮单向关系取向：",
+        "FIXTURE_ENVIRONMENT_WRITER_CONTRACT",
+        "FIXTURE_ACT_NOW",
+        "FIXTURE_RELATIONSHIP_WRITER_CONTRACT",
     ] {
         assert!(
             !rep_input_text.contains(forbidden),

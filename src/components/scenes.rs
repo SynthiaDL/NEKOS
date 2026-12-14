@@ -230,24 +230,21 @@ mod tests {
     }
 
     #[test]
-    fn invariant_all_bundled_scenes_have_supported_complete_schema() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenes");
-        let mut paths: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("toml"))
-            .collect();
-        paths.sort();
-        assert_eq!(paths.len(), 17, "expected all 17 bundled scene files");
-        let mut ids = std::collections::BTreeSet::new();
-        for path in paths {
-            let checked = SceneFile::load(&path)
-                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-            assert!(
-                ids.insert(checked.id().to_owned()),
-                "duplicate bundled scene id {}",
-                checked.id()
-            );
-        }
+    fn scene_file_load_checks_time_after_toml_decoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("story.toml");
+        let mut scene = toml::toml! {
+            version = 2
+            id = "room"
+            title = "Room"
+            initial_time = "2026-10-01T12:00:00Z"
+            context = "### 时间：2026-10-01T12:00:00Z"
+        };
+        std::fs::write(&path, toml::to_string(&scene).unwrap()).unwrap();
+        assert_eq!(SceneFile::load(&path).unwrap().id(), "room");
+
+        scene["initial_time"] = "2026-10-01T13:00:00Z".into();
+        std::fs::write(&path, toml::to_string(&scene).unwrap()).unwrap();
+        assert!(SceneFile::load(&path).is_err());
     }
 }

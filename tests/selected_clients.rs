@@ -9,7 +9,8 @@ use std::path::Path;
 #[tokio::test]
 async fn selected_enabled_bindings_preserve_factory_identity_and_effective_options() {
     let runtime_fixture = RuntimeFixture::new();
-    let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    let mut runtime: toml::Value =
+        toml::from_str(include_str!("fixtures/config/runtime.toml")).unwrap();
     let revision = runtime["revision"].as_table_mut().unwrap();
     revision.insert("backend".into(), "claude-code".into());
     revision.insert("model".into(), "sonnet".into());
@@ -29,8 +30,11 @@ environment = { profile_dir = ".nekos/backends/claude-code/profile", work_dir = 
     let config = runtime_fixture
         .parse(&toml::to_string(&runtime).unwrap())
         .unwrap()
-        .resolve(Path::new("runtime.toml"))
+        .resolve(Path::new(common::RUNTIME_PATH))
         .unwrap();
+    let mut fixture = common::StartupFixture::from(config);
+    fixture.enable_expression_task();
+    let config = fixture.into_unchecked().unwrap().check().unwrap();
     let mut bindings = vec![
         (StartupClient::Draft, config.draft()),
         (StartupClient::Revision, config.revision()),
@@ -103,7 +107,7 @@ environment = { profile_dir = ".nekos/backends/claude-code/profile", work_dir = 
 fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present() {
     let runtime_fixture = RuntimeFixture::new();
     for disable_planner in [false, true] {
-        let mut fixture = common::load_config(Path::new("runtime.toml"), &runtime_fixture).unwrap();
+        let mut fixture = common::load_config(&runtime_fixture).unwrap();
         fixture.drama_designer = None;
         fixture.planner.as_mut().unwrap().relationships.enabled = false;
         fixture.review.expression_tasks = std::mem::take(&mut fixture.review.expression_tasks)
@@ -154,7 +158,9 @@ fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present
 #[test]
 fn selecting_an_unknown_audit_reports_the_requested_id() {
     let runtime_fixture = RuntimeFixture::new();
-    let config = runtime_fixture.load(Path::new("runtime.toml")).unwrap();
+    let config = runtime_fixture
+        .load(Path::new(common::RUNTIME_PATH))
+        .unwrap();
     let id = "unknown-selected-audit".parse().unwrap();
     let error = config
         .prepare_selected_client(StartupClient::Audit(id))

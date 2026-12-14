@@ -374,13 +374,7 @@ impl ReviewConfig<ConfigChecked> {
 mod tests {
     use super::*;
 
-    fn config() -> ReviewConfig {
-        file::ReviewConfigFile::parse(include_str!("../../../../review.toml"))
-            .unwrap()
-            .resolve(std::path::Path::new("."))
-            .unwrap()
-            .into_unchecked()
-    }
+    use crate::components::test_config::{base, load_review, review as config, source};
 
     #[test]
     fn continuity_binding_follows_task_when_audits_are_reordered() {
@@ -438,10 +432,10 @@ mod tests {
     }
 
     #[test]
-    fn tracked_review_full_stages_share_identical_base_instructions_and_argon_drops_scene() {
-        let checked = config().check().unwrap();
+    fn file_resolves_shared_and_task_specific_instructions_and_expression_context() {
+        let checked = file::load_review_config(&base().join("review.toml")).unwrap();
         let expected = &checked.verification.instructions;
-        assert!(expected.contains("# Scene Review"));
+        assert!(expected.contains("fixture shared-review-base"));
         assert_eq!(&checked.revision_continuity.instructions, expected);
         let shared_audits: Vec<_> = checked
             .audits
@@ -461,16 +455,20 @@ mod tests {
                 audit.id
             );
             assert_eq!(audit.history, checked.verification.history);
-            assert!(audit.task_instructions.starts_with("## 本次专项检查"));
+            assert_eq!(
+                audit.task_instructions.trim(),
+                format!("fixture {}", audit.id)
+            );
         }
-        assert!(checked.verification.task_instructions.starts_with("## 本次专项检查"));
-        assert!(
-            checked
-                .revision_continuity
-                .task_instructions
-                .starts_with("## 本次专项检查")
+        assert_eq!(
+            checked.verification.task_instructions.trim(),
+            "fixture verification"
         );
-        assert!(!expected.contains("Character Expression and Voice Guide"));
+        assert_eq!(
+            checked.revision_continuity.task_instructions.trim(),
+            "fixture revision-continuity"
+        );
+        assert!(!expected.contains("FIXTURE_EXPRESSION_STYLE"));
         let self_ref = checked
             .audits
             .iter()
@@ -480,7 +478,7 @@ mod tests {
             self_ref.prefix_scope,
             PrefixScope::Shared("review_self_reference".into())
         );
-        assert!(!self_ref.instructions.contains("Character Expression and Voice Guide"));
+        assert!(!self_ref.instructions.contains("FIXTURE_EXPRESSION_STYLE"));
         assert!(!self_ref.task_instructions.trim().is_empty());
         let stable_character = checked
             .audits
@@ -491,9 +489,20 @@ mod tests {
             stable_character.prefix_scope,
             PrefixScope::Shared("review_stable_character".into())
         );
-        assert!(stable_character.instructions.contains("Character Expression and Voice Guide"));
-        assert!(stable_character.instructions.contains("# Scene Review"));
-        assert!(stable_character.task_instructions.starts_with("## 本次专项检查"));
+        assert!(
+            stable_character
+                .instructions
+                .contains("FIXTURE_EXPRESSION_STYLE")
+        );
+        assert!(
+            stable_character
+                .instructions
+                .contains("fixture shared-review-base")
+        );
+        assert_eq!(
+            stable_character.task_instructions.trim(),
+            "fixture stable_character"
+        );
         let argon = checked
             .expression_tasks
             .iter()
@@ -562,10 +571,13 @@ mod tests {
 
     #[test]
     fn review_config_rejects_obsolete_version() {
-        let obsolete =
-            include_str!("../../../../review.toml").replacen("version = 10", "version = 9", 1);
-        let err = file::ReviewConfigFile::parse(&obsolete).err().unwrap().to_string();
-        assert!(err.contains("only v10 is supported"), "{err}");
+        let mut value = source("review.toml");
+        value["version"] = (REVIEW_CONFIG_VERSION - 1).into();
+        let err = file::ReviewConfigFile::parse(&toml::to_string(&value).unwrap())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("unsupported review config version"), "{err}");
     }
 
     #[test]
@@ -593,23 +605,27 @@ mod tests {
 
     #[test]
     fn disabled_repetition_and_expression_tasks_skip_prompt_file_reads() {
-        let disabled = include_str!("../../../../review.toml")
-            .replacen("enabled = true", "enabled = false", 1)
-            .replace(
-                "prompts/review/repetition-finding-intro.md",
-                "prompts/review/does-not-exist-finding-intro.md",
-            )
-            .replace(
-                "prompts/review/expression-preservation-note.md",
-                "prompts/review/does-not-exist-preservation-note.md",
-            );
-        let checked = file::ReviewConfigFile::parse(&disabled)
-            .unwrap()
-            .resolve(std::path::Path::new("."))
-            .unwrap();
+        let mut value = source("review.toml");
+        value["repetition"]["enabled"] = false.into();
+        value["expression_tasks"][0]["enabled"] = false.into();
+        value["repetition"]["finding_intro_file"] = "missing-finding-intro.md".into();
+        value["expression_tasks"][0]["preservation_note_file"] = "missing-preservation.md".into();
+        let checked = load_review(&value).unwrap();
         assert!(!checked.repetition.enabled);
         assert!(checked.repetition.finding_intro.is_empty());
         assert!(!checked.expression_tasks[0].enabled);
         assert!(checked.expression_tasks[0].preservation_note.is_empty());
+
+        value["repetition"]["enabled"] = true.into();
+        let err = load_review(&value).unwrap_err();
+        assert!(
+            err.to_string().contains("missing-finding-intro.md"),
+            "{err}"
+        );
+
+        value["repetition"]["enabled"] = false.into();
+        value["expression_tasks"][0]["enabled"] = true.into();
+        let err = load_review(&value).unwrap_err();
+        assert!(err.to_string().contains("missing-preservation.md"), "{err}");
     }
 }
