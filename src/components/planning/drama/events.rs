@@ -44,9 +44,6 @@ pub struct SetupsConfig {
     pub candidate_count: usize,
     pub max_active_hooks: usize,
     pub max_scheduled_hooks: usize,
-    pub history: HistoryPolicy,
-    pub timeout_seconds: u64,
-    pub instructions: String,
 }
 impl SetupsConfig {
     pub(crate) fn validate_static(&self) -> Result<()> {
@@ -59,16 +56,6 @@ impl SetupsConfig {
         if self.max_scheduled_hooks == 0 || self.max_scheduled_hooks > 200 {
             return Err(invalid("setups.max_scheduled_hooks must be in 1..=200"));
         }
-        if self.timeout_seconds == 0 {
-            return Err(invalid("setups.timeout_seconds must be >= 1"));
-        }
-        Ok(())
-    }
-    pub(crate) fn validate(&self) -> Result<()> {
-        self.validate_static()?;
-        if self.instructions.trim().is_empty() {
-            return Err(invalid("setups.instructions must not be empty"));
-        }
         Ok(())
     }
 }
@@ -79,8 +66,6 @@ pub struct PayoffConfig {
     pub history: HistoryPolicy,
     pub timeout_seconds: u64,
     pub backoff_schedule_turns: Vec<usize>,
-    pub player_reject_backoff_turns: Vec<usize>,
-    pub ordinary_priority_pressure: f64,
     pub instructions: String,
 }
 impl PayoffConfig {
@@ -91,16 +76,10 @@ impl PayoffConfig {
         if self.timeout_seconds == 0 {
             return Err(invalid("payoff.timeout_seconds must be >= 1"));
         }
-        validate_backoff_schedule("payoff.backoff_schedule_turns", &self.backoff_schedule_turns)?;
         validate_backoff_schedule(
-            "payoff.player_reject_backoff_turns",
-            &self.player_reject_backoff_turns,
+            "payoff.backoff_schedule_turns",
+            &self.backoff_schedule_turns,
         )?;
-        if !self.ordinary_priority_pressure.is_finite() || self.ordinary_priority_pressure <= 0.0 {
-            return Err(invalid(
-                "payoff.ordinary_priority_pressure must be finite and > 0",
-            ));
-        }
         Ok(())
     }
     pub(crate) fn validate(&self) -> Result<()> {
@@ -426,7 +405,7 @@ impl CreativePlanningConfig {
     pub(crate) fn validate(&self) -> Result<()> {
         self.facet_comedy.validate()?;
         self.comedy.validate("comedy", self.facet_comedy.enabled)?;
-        self.setups.validate()?;
+        self.setups.validate_static()?;
         self.payoff.validate()?;
         let comedy_review_active = self.comedy_review_enabled
             && (self.facet_comedy.enabled
@@ -500,6 +479,8 @@ pub struct RunningGagReview {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct FactReview {
+    pub candidates: Vec<HookCandidate>,
+    pub amendments: Vec<HookAmendment>,
     pub hooks: Vec<HookReview>,
     pub running_gag: Option<RunningGagReview>,
     pub reactive_performed: Option<bool>,
@@ -811,6 +792,7 @@ impl TurnToneCategory {
 #[serde(deny_unknown_fields)]
 pub struct TurnToneVerdict {
     pub tone_category: TurnToneCategory,
+    pub interaction_targets: Vec<String>,
 }
 
 #[derive(
@@ -1571,9 +1553,20 @@ impl ComedyReview<ComedyReviewChecked> {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct HookAmendment {
+    pub id: String,
+    pub replacement: HookCandidate,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct HookCandidate {
     pub detail: String,
     pub evidence: Citation,
+    #[serde(deserialize_with = "crate::components::planning::tasks::required_nullable")]
+    #[schemars(
+        required,
+        schema_with = "crate::components::planning::tasks::nullable_schema::<String>"
+    )]
     pub earliest_time: Option<String>,
 }
 
@@ -1639,15 +1632,6 @@ impl HookProposals {
             candidates,
             _state: Unchecked,
         }
-    }
-
-    /// Keep the setup wire schema turn-invariant so single-session prefix caches stay reusable;
-    /// `check` enforces `evidence.turn ∈ target_turns` deterministically at the boundary.
-    pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(HookProposalsWire))?;
-        schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
-        schema["$defs"]["Citation"]["properties"]["turn"]["minimum"] = 1.into();
-        Ok(schema)
     }
 
     pub fn check(
@@ -2146,6 +2130,12 @@ impl TryFrom<CreativeStateWire> for CreativeState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HookCapacity {
+    pub active: bool,
+    pub scheduled: bool,
+}
+
 impl CreativeState {
     pub fn active_hook_count(&self, committed_time: Option<&str>) -> usize {
         self.hooks
@@ -2167,9 +2157,48 @@ impl CreativeState {
             .count()
     }
 
-    pub fn has_setup_capacity(&self, config: &SetupsConfig, committed_time: &str) -> bool {
-        self.active_hook_count(Some(committed_time)) < config.max_active_hooks
-            && self.scheduled_hook_count(Some(committed_time)) < config.max_scheduled_hooks
+    pub fn setup_capacity(&self, config: &SetupsConfig, committed_time: &str) -> HookCapacity {
+        HookCapacity {
+            active: self.active_hook_count(Some(committed_time)) < config.max_active_hooks,
+            scheduled: self.scheduled_hook_count(Some(committed_time)) < config.max_scheduled_hooks,
+        }
+    }
+
+    pub(in crate::components::planning) fn add_setup_candidates(
+        &mut self,
+        config: &SetupsConfig,
+        candidates: &[HookCandidate],
+        target: usize,
+        seed: &str,
+        turn: usize,
+        current: &str,
+    ) -> Result<()> {
+        let mut validated = HookProposals::new(candidates.to_vec()).check(
+            &[target],
+            [target],
+            config.candidate_count,
+        )?;
+        let limits = self.setup_capacity(config, current);
+        let existing: BTreeSet<_> = self
+            .hooks
+            .iter()
+            .filter(|h| h.status.is_open())
+            .map(|h| h.detail.trim())
+            .collect();
+        let now = timestamp(current)?;
+        validated.candidates.retain(|c| {
+            let future = c
+                .earliest_time
+                .as_ref()
+                .is_some_and(|t| timestamp(t).is_ok_and(|at| at > now));
+            !existing.contains(c.detail.trim())
+                && if future {
+                    limits.scheduled
+                } else {
+                    limits.active
+                }
+        });
+        self.accept_hooks(&validated, target, seed, turn, current)
     }
 
     pub(crate) fn has_wish_capacity(&self, config: &WishConfig) -> bool {
@@ -2257,6 +2286,36 @@ impl CreativeState {
         if hook_ids.len() != review.hooks.len() {
             return Err(invalid("duplicate hook update"));
         }
+        let mut replaced = BTreeSet::new();
+        for change in &review.amendments {
+            if !replaced.insert(&change.id) || hook_ids.contains(&change.id) {
+                return Err(invalid("each hook may be changed only once per review"));
+            }
+            let h = self
+                .hooks
+                .iter_mut()
+                .find(|h| h.id == change.id && h.status.is_open())
+                .ok_or_else(|| invalid("amendment must reference an open hook"))?;
+            let new = &change.replacement;
+            new.evidence.validate(committed)?;
+            if new.detail.trim().is_empty()
+                || h.evidence.contains(&new.evidence)
+                || new
+                    .earliest_time
+                    .as_deref()
+                    .is_some_and(|t| timestamp(t).is_err())
+            {
+                return Err(invalid(
+                    "hook amendment requires a nonempty premise, valid time and new evidence",
+                ));
+            }
+            h.detail.clone_from(&new.detail);
+            h.earliest_time.clone_from(&new.earliest_time);
+            h.evidence.push(new.evidence.clone());
+            h.status = HookStatus::Established;
+            h.ready_since = None;
+            h.reset_payoff_backoff();
+        }
         let previous_selected_payoff = self.selected_payoff.as_ref().map(|p| p.hook_id.clone());
         for r in &review.hooks {
             let h = self
@@ -2322,6 +2381,7 @@ impl CreativeState {
         if let Some(hook_id) = previous_selected_payoff
             && let Some(hook) = self.hooks.iter_mut().find(|h| h.id == hook_id)
             && hook.status.is_open()
+            && !replaced.contains(&hook.id)
         {
             hook.record_payoff_bounce(turn, payoff_backoff_schedule);
         }
@@ -2514,7 +2574,7 @@ impl CreativeState {
             hook.record_payoff_bounce(turn, schedule);
         }
     }
-    pub fn accept_prewarmed_setup(
+    fn record_setup_scan(
         &mut self,
         scanned_turn: usize,
         scanned_at: &str,
@@ -2525,7 +2585,7 @@ impl CreativeState {
             timestamp(scanned_at)?;
             let id = format!("hook-t{scanned_turn}-{turn}");
             if self.hooks.iter().any(|h| h.id == id) {
-                return Err(invalid("duplicate prewarmed setup hook id"));
+                return Err(invalid("duplicate setup hook id"));
             }
             self.hooks.push(Hook {
                 id,
@@ -2553,7 +2613,7 @@ impl CreativeState {
         at: &str,
     ) -> Result<()> {
         let picked = proposals.sample(seed, scanned_turn);
-        self.accept_prewarmed_setup(scanned_turn, at, picked, turn)
+        self.record_setup_scan(scanned_turn, at, picked, turn)
     }
 }
 

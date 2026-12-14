@@ -43,9 +43,9 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 | 任务类别 | 包含的槽位 | 核心能力需求 | 选型要点 |
 | --- | --- | --- | --- |
 | **长篇正文与返修** | `draft`、`revision` | 自然文笔、角色声线稳定、日常感、不套话，以及返修时按审校意见精准改写而不毁语感 | **与提示词耦合最深，直接决定全部阅读体验**；优先选用文笔自然、角色感最强的模型。 |
-| **短篇创意与台词构思** | `planning.comedy`、`comedy_revision`、`reactive_comedy`、`comedy_escalation`、`environment_design`、`wish_generation`、`setups`、`payoff`、`options` | 日常幽默分寸、懂角色性格与关系、想象力具体不套路，且不编造前文没发生的事 | 同样依赖角色感与语感（并非“无所谓文笔的杂项”）。其中喜剧类包袱核（`planning.comedy`、`reactive_comedy`、`comedy_escalation`）最吃喜剧灵气与角色分寸；`comedy_revision` 仅在开启前置喜剧审校时生效。 |
-| **严格规则守门与事实识别** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`、`planning.comedy_review`（默认关闭）；以及 `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships`、`input_constraints` | 强规则遵循、客观事实核验、长上下文抗漂移与稳定结构化输出 | **审校与状态识别吃的是同一种能力**——既不能放水漏报，也不能脑补乱误报。多路审校并发执行且共用长历史，配在支持共享前缀基线的后端（如 `codex_app_server`）最合适。若本轮采用的识别任务失败，界面会报错并可输入 `:retry` 重试。 |
-| **高频轻量门控** | `turn_tone`、`environment_gate`、`wish_gate`、`planning.coupling`（默认关闭） | 快速、克制、稳定的基调分类与放行/拦截判断 | 不负责写台词也不产出创意，只需按规则稳妥判断本轮基调及“这轮适不适合放行”。 |
+| **短篇创意与台词构思** | `planning.comedy`、`comedy_revision`、`reactive_comedy`、`comedy_escalation`、`environment_design`、`wish_generation`、`payoff`、`options` | 日常幽默分寸、懂角色性格与关系、想象力具体不套路，且不编造前文没发生的事 | 同样依赖角色感与语感（并非“无所谓文笔的杂项”）。其中喜剧类包袱核（`planning.comedy`、`reactive_comedy`、`comedy_escalation`）最吃喜剧灵气与角色分寸；`comedy_revision` 仅在开启前置喜剧审校时生效。 |
+| **严格规则守门与事实识别** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`、`planning.comedy_review`（默认关闭）；以及 `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships` | 强规则遵循、客观事实核验、长上下文抗漂移与稳定结构化输出 | **审校与状态识别吃的是同一种能力**——既不能放水漏报，也不能脑补乱误报。多路审校并发执行且共用长历史，配在支持共享前缀基线的后端（如 `codex_app_server`）最合适。若本轮采用的识别任务失败，界面会报错并可输入 `:retry` 重试。 |
+| **高频轻量门控** | `turn_tone`、`environment_gate`、`wish_gate`、`planning.coupling`（默认关闭） | 快速、克制、稳定的基调与互动对象识别、放行判断 | 不负责写台词也不产出创意，只需按规则稳妥判断本轮基调及“这轮适不适合放行”。 |
 
 ### 如何把多后端收束为“单一 CLI 后端”配置
 
@@ -55,6 +55,9 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 3. 确保该后端的 `model_context_windows` 覆盖了所有启用槽位用到的模型名；若更换了 `[draft].model` 且启用了表达控制任务，请按下方提醒同步处理 [review.toml](../../review.toml) 中的 `[[expression_tasks]]`。
 
 ### 更换写手模型时的联动提醒
+
+开启规划时，请在 [planning.toml](../../planning.toml) 中为初稿模型的完整名称单独声明介入策略。可以分别控制人物选角与关系取向、主动剧情、后台核对旧事项的机会。人物可以在原话题里自然表现，剧情也可同时安排一件新事。关闭主动剧情仍允许进行中的笑点正常收尾。人物和后台核对可以单独调低。配置缺失或数值越界会在启动时报告，不会套用另一位写手的偏好。更新旧配置时请对照新版示例，同时更新运行与规划配置。
+
 
 [review.toml](../../review.toml) 中声明的每一条 `[[expression_tasks]]`（例如默认的 `argon_expression`）都带有 `writer_model` 字段；**启用时（`enabled = true`）**启动校验会强制要求其与 `[draft].model` 严格一致，并校验规则集与对应客户端绑定。如果你换了别的写手模型，只需保持该任务为 `enabled = false`（即可跳过模型、名册与规则集校验），或同步修改 `writer_model` 并按新模型的口癖编写自己的规则集。
 
@@ -66,9 +69,9 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 
 ### 先看哪些槽位真正在影响等待与消耗
 
-- **空闲期后台预热（通常不增加发送后的等待）**：`persona`、`interaction`、`events`、`relationships`、`setups`、`wish_generation` 会在你看字或打字的间隙提前运行。
+- **空闲期后台预热（通常不增加发送后的等待）**：`persona`、`interaction`、`events`、`relationships`、`wish_generation` 和前台出入核对会在你看字或打字的间隙提前运行。没有预热结果时，提交后可能需等待补做。后台依据人物实际所知安排行动。
 - **按需或条件触发（并非每轮都跑）**：`options` 只有输入 `:options` 才触发；`revision`、`verification`、`revision_continuity` 仅在初稿未通过审校时触发；`planning.comedy_review` / `comedy_revision` / `coupling` 默认关闭；每轮主创作目标（`comedy`、`reactive_comedy`、`comedy_escalation`、`payoff`、`environment_design`）至多触发一项。
-- **每轮在线必跑的关键路径**：`background`、`turn_tone`、各 `*_gate`（开启且满足触发前提时）、`input_constraints` → `draft` → 并发 `audits.*` + `repetition`。
+- **每轮在线必跑的关键路径**：`background`、`turn_tone`、各 `*_gate`（开启且满足触发前提时） → `draft` → 并发 `audits.*` + `repetition`。
 
 ### 优先用“不换模型”的配置杠杆（副作用最小）
 
@@ -97,7 +100,7 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 ### 如果仍需为部分槽位换更轻快的模型（按体验副作用排序）
 
 1. **优先动高频轻量门控**（`planning.coupling`、`turn_tone`、各 `*_gate`）：它们在每轮关键路径上、又不产正文或创意，换快模型收益最直接、副作用最小。
-2. **其次动聚焦型短篇创意与空闲后台槽位**（如 `setups`、`wish_generation`、`payoff`、`environment_design`、`options`）：篇幅短、目标单一，可以用响应更快的同系轻量模型做速度/成本平衡（默认配置已按此思路分配，把正文与喜剧包袱核 `planning.comedy`、`reactive_comedy`、`comedy_escalation` 留在主力文笔模型上）。
+2. **其次动聚焦型短篇创意与空闲后台槽位**（如 `wish_generation`、`payoff`、`environment_design`、`options`）：篇幅短、目标单一，可以用响应更快的同系轻量模型做速度/成本平衡（默认配置已按此思路分配，把正文与喜剧包袱核 `planning.comedy`、`reactive_comedy`、`comedy_escalation` 留在主力文笔模型上）。
 3. **尽量不要降级两类核心槽位**：**正文写手**（`draft`、`revision`）直接决定呈现质感且与提示词深度耦合；**核心连续性审校与事实识别**（`continuity_provenance`、`interaction_continuity`、`verification`、`background`、`events`）一旦能力不足，轻则时间线与在场错乱，重则频繁误报把整轮拖进返修循环。
 
 ---
@@ -115,7 +118,7 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
   - `counterpart_selection.mode` 可选等权（`uniform`）或核心搭档偏置（`core_partner_bias`，在场人多时适当提高指定搭档的互动概率，防止固定搭档在人海里永远碰不到一起）。
 - **喜剧、伏笔、环境与角色愿望的戏份**：
   - 喜欢轻松吐槽：调高 `facet_comedy.probability`、`reactive_comedy.probability`，或适当放宽 `comedy_escalation` 的 `soft_beats` / `hard_max_beats`；
-  - 控制长线伏笔池规模与回收节奏：调整 `setups` 的活跃池上限与定时休眠池上限控制伏笔容量（未到 `earliest_time` 的远期伏笔自动进入定时休眠池不挤占活跃池；任一池满时空闲期自动暂停新增伏笔扫描），并通过 `payoff` 的阶梯退避周期控制回收落空后的重试间隔；
+  - 伏笔分为活跃和定时休眠两类。只有明确约好的时间才用于定时，睡前或忙完之后等条件随剧情判断。各池分别限制新增，旧事项即使休眠也可被改口或完成。人物可以想起先前的邀请并主动来问你。拒绝原来的安排后，如果对方另提时间，新提议仍等你答复。
   - 喜欢场景小插曲与奇趣事件：调整 `environment` 的 `entry_probability`、`offbeat_probability` 与 `cooldown_turns`；
   - 喜欢角色自己琢磨长线小企划：调整 `wish` 的 `target_pool_size`、`surface_cooldown_turns` 与 `probability_divisor`。
 - **可复现性（`sampling_seed`）**：

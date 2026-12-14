@@ -2176,12 +2176,12 @@ fn detects_shared_base_cache_lag_and_partial_cache_collapse_without_small_prompt
         6_661,
     );
 
-    // 4. Small prompt normal growth (turn_input_constraints: cached increases 4500 -> 4864 while
+    // 4. Small prompt normal growth (small_snapshot_task: cached increases 4500 -> 4864 while
     //    a large new turn shifts ratio from 90% to 69.5%) -> MUST NOT alert.
     seed(
         "small-1",
         0,
-        "turn_input_constraints",
+        "small_snapshot_task",
         "codex-app-server",
         "explicit_cross_session",
         "key-small",
@@ -2194,7 +2194,7 @@ fn detects_shared_base_cache_lag_and_partial_cache_collapse_without_small_prompt
     seed(
         "small-2",
         0,
-        "turn_input_constraints",
+        "small_snapshot_task",
         "codex-app-server",
         "explicit_cross_session",
         "key-small",

@@ -4,7 +4,7 @@ use super::support::{
 };
 use crate::support::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
-use nekos::components::planning::drama::events::{Citation, HookReview, HookStatus};
+use nekos::components::planning::drama::events::Citation;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::sessions::{create_session, fork_before_validating_planning};
 use nekos_inference::Error as InferenceError;
@@ -185,20 +185,11 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         Ok(draft("香草：看到了，很好看。")),
     ]);
     let received_inputs = writer.writes.clone();
-    let release = Arc::new(tokio::sync::Barrier::new(2));
-    let gated_setup = CreativeClient {
-        ready: Some(release.clone()),
-        ..creator.clone()
-    };
     let runtime = Arc::new(
         fixture_runtime(storage.clone(), writer, FakeReviewClient::passing(4), p)
             .unwrap()
             .with_fixture_recognition(Arc::new(planner.clone()))
-            .with_fixture_creative(Arc::new(creator.clone()))
-            .fixture_client(
-                [nekos::components::planning::PlanningTask::Setups],
-                Arc::new(gated_setup),
-            ),
+            .with_fixture_creative(Arc::new(creator.clone())),
     );
     let mut selected = runtime.open_foreground(&session.id).unwrap();
     runtime
@@ -210,52 +201,40 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
     let before_prewarm = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();
-    let (tx, rx) = tokio::sync::oneshot::channel();
+    planner.facts.lock().unwrap().candidates = vec![HookCandidate {
+        detail: "巧克力收好贝壳挂件".into(),
+        evidence: Citation { turn: 1 },
+        earliest_time: None,
+    }];
     let worker = runtime
-        .prewarm_setups(&mut selected, move |id| {
-            let _ = tx.send(id.to_owned());
-        })
+        .prewarm_world_recognition(&mut selected)
         .await
         .unwrap()
-        .expect("setup prewarm worker should start after turn 1");
-    let waiting = tokio::sync::Notify::new();
-    let progress = |stage| {
-        if matches!(stage, nekos::orchestrator::TurnProgress::SetupAdoption) {
-            waiting.notify_one();
-        }
-    };
-    let turn = runtime.run_turn_in(&mut selected, "", "setup", &progress, None);
-    let release_after_recognition = async {
-        waiting.notified().await;
-        assert_eq!(
-            planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
-                .await
-                .unwrap(),
-            before_prewarm
-        );
-        release.wait().await;
-    };
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        let (result, ()) = tokio::join!(turn, release_after_recognition);
-        result.unwrap();
-    })
-    .await
-    .unwrap();
-    let prewarm_id = rx.await.unwrap();
+        .unwrap();
     worker.await.unwrap();
-    let prewarm_stages = storage.stages(&prewarm_id).await.unwrap();
-    assert!(
-        prewarm_stages
-            .iter()
-            .any(|s| s.stage == "drama_setups" && s.input.is_some())
-    );
-    assert_eq!(creator.calls.lock().unwrap().len(), 1);
-    assert_eq!(creator.call_names.lock().unwrap()[0], "drama_setups");
-    assert!(creator.calls.lock().unwrap()[0].get("phase").is_none());
     assert_eq!(
-        creator.calls.lock().unwrap()[0]["target_turns"],
-        serde_json::json!([1])
+        planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
+            .await
+            .unwrap(),
+        before_prewarm
     );
+    runtime
+        .run_turn_in(&mut selected, "", "setup", &|_| {}, None)
+        .await
+        .unwrap();
+    planner.facts.lock().unwrap().candidates.clear();
+    let attempt = storage
+        .attempts(&session.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.kind == nekos_contracts::persistence::AttemptKind::Prewarm)
+        .unwrap();
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    let events = stages.iter().find(|s| s.stage == "drama_events").unwrap();
+    let input: serde_json::Value = serde_json::from_str(events.input.as_ref().unwrap()).unwrap();
+    assert_eq!(input["drama"]["target_turns"], serde_json::json!([1]));
+    assert!(stages.iter().any(|s| s.stage == "foreground_recognition"));
 
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
@@ -267,7 +246,7 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
     assert_eq!(state.creative.hooks[0].status, HookStatus::Established);
     assert_eq!(state.creative.hooks[0].evidence, vec![Citation { turn: 1 }]);
     assert_eq!(state.creative.last_setup_turn, Some(1));
-    assert_eq!(creator.calls.lock().unwrap().len(), 1);
+    assert_eq!(creator.calls.lock().unwrap().len(), 0);
     assert!(!received_inputs.lock().unwrap()[1].contains("optional_setups"));
 
     let cite = |turn| Citation { turn };
@@ -281,9 +260,9 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         .run_turn_in(&mut selected, "", "payoff", &|_| {}, None)
         .await
         .unwrap();
-    assert_eq!(creator.calls.lock().unwrap().len(), 2);
-    assert_eq!(creator.call_names.lock().unwrap()[1], "drama_payoff");
-    assert!(creator.calls.lock().unwrap()[1].get("phase").is_none());
+    assert_eq!(creator.calls.lock().unwrap().len(), 1);
+    assert_eq!(creator.call_names.lock().unwrap()[0], "drama_payoff");
+    assert!(creator.calls.lock().unwrap()[0].get("phase").is_none());
     assert!(
         creator
             .calls
@@ -320,7 +299,7 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
     planner.facts.lock().unwrap().hooks = vec![HookReview {
         id,
         status: HookStatus::Recovered,
-        evidence: vec![cite(2), cite(3)],
+        evidence: vec![cite(3)],
     }];
     runtime
         .run_turn_in(&mut selected, "", "record", &|_| {}, None)
@@ -333,68 +312,95 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         .drama
         .unwrap();
     assert_eq!(state.creative.hooks[0].status, HookStatus::Recovered);
-    assert_eq!(creator.calls.lock().unwrap().len(), 2);
-    assert_eq!(planner.calls.lock().unwrap().len(), 16);
+    assert_eq!(creator.calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        planner
+            .call_names
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| *s == "drama_events")
+            .count(),
+        4
+    );
 }
 
 #[tokio::test]
-async fn prewarm_setups_respects_boundary_dedup_and_active_hook_cap() {
+async fn merged_events_amends_sleeping_hook_and_checks_it_even_at_capacity() {
+    use nekos::components::planning::drama::events::{HookAmendment, HookCandidate};
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let session = warmup_drama(&storage, &session).await;
     let planner = EndpointClient::default();
-    let creator = CreativeClient::default();
-    let mut prompts = endpoint_prompts();
-    prompts.edit_drama(|config| {
-        *config.turn_pressure_mut() = 0.0;
-        *config.minute_cap_mut() = 0.0;
-        config.event_designer_mut().setups.max_active_hooks = 1;
-        config.event_designer_mut().setups.history =
-            nekos::components::context::HistoryPolicy::compact(20_000, 2).unwrap();
+    let mut cfg = endpoint_prompts();
+    cfg.edit_drama(|c| {
+        *c.turn_pressure_mut() = 0.0;
+        *c.minute_cap_mut() = 0.0;
+        c.event_designer_mut().setups.max_scheduled_hooks = 1;
     });
-    let runtime = Arc::new(
+    let rt = Arc::new(
         fixture_runtime(
             storage.clone(),
-            FakeWriter::successful(2),
-            FakeReviewClient::passing(2),
-            prompts,
+            FakeWriter::successful(4),
+            FakeReviewClient::passing(4),
+            cfg,
         )
         .unwrap()
-        .with_fixture_recognition(Arc::new(planner.clone()))
-        .with_fixture_creative(Arc::new(creator.clone())),
+        .with_fixture_recognition(Arc::new(planner.clone())),
     );
-    let mut selected = runtime.open_foreground(&session.id).unwrap();
-
-    assert_eq!(
-        runtime.debug_config().setups.unwrap().history,
-        nekos::components::context::HistoryPolicy::compact(20_000, 2).unwrap()
-    );
-
-    // First prewarm scans latest committed turn (3); calling again on same boundary is deduped.
-    let worker = runtime
-        .prewarm_setups(&mut selected, |_| {})
+    let mut selected = rt.open_foreground(&session.id).unwrap();
+    rt.run_turn_in(&mut selected, "", "start", &|_| {}, None)
+        .await
+        .unwrap();
+    let candidate = |turn| HookCandidate {
+        detail: "明早一起喝茶".into(),
+        evidence: Citation { turn },
+        earliest_time: Some("2026-09-04T09:00:00+09:00".into()),
+    };
+    planner.facts.lock().unwrap().candidates = vec![candidate(1)];
+    rt.run_turn_in(&mut selected, "", "cold", &|_| {}, None)
+        .await
+        .unwrap();
+    let first = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
-        .expect("first setup prewarm should start");
-    tokio::time::timeout(std::time::Duration::from_secs(5), worker)
+        .into_state()
+        .drama
+        .unwrap()
+        .creative;
+    assert_eq!(
+        first.scheduled_hook_count(Some("2026-09-03T12:03:00+09:00")),
+        1
+    );
+    let id = first.hooks[0].id.clone();
+    {
+        let mut f = planner.facts.lock().unwrap();
+        f.candidates = vec![HookCandidate {
+            detail: "明早做蛋糕".into(),
+            ..candidate(2)
+        }];
+        f.amendments = vec![HookAmendment {
+            id: id.clone(),
+            replacement: HookCandidate {
+                detail: "改到明早喝咖啡".into(),
+                ..candidate(2)
+            },
+        }];
+    }
+    let worker = rt
+        .prewarm_world_recognition(&mut selected)
         .await
         .unwrap()
         .unwrap();
     assert!(
-        runtime
-            .prewarm_setups(&mut selected, |_| {})
+        rt.prewarm_world_recognition(&mut selected)
             .await
             .unwrap()
-            .is_none(),
-        "second prewarm on same boundary must reuse pending result"
+            .is_none()
     );
-    assert_eq!(creator.calls.lock().unwrap().len(), 1);
-
-    // Commit turn 4: adopts the 1 prewarmed hook (reaching max_active_hooks = 1).
-    runtime
-        .run_turn_in(&mut selected, "", "adopt", &|_| {}, None)
+    worker.await.unwrap();
+    rt.run_turn_in(&mut selected, "", "amend", &|_| {}, None)
         .await
         .unwrap();
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
@@ -402,64 +408,146 @@ async fn prewarm_setups_respects_boundary_dedup_and_active_hook_cap() {
         .unwrap()
         .into_state()
         .drama
-        .unwrap();
-    assert_eq!(state.creative.active_hook_count(None), 1);
-    assert_eq!(state.creative.last_setup_turn, Some(3));
-
-    // Pool is full (1 >= max_active_hooks = 1) -> prewarm_setups must skip without calling model.
-    assert!(
-        runtime
-            .prewarm_setups(&mut selected, |_| {})
-            .await
-            .unwrap()
-            .is_none(),
-        "full hook pool must skip setup prewarm"
+        .unwrap()
+        .creative;
+    assert_eq!(state.hooks.len(), 1);
+    assert_eq!(state.hooks[0].id, id);
+    assert_eq!(state.hooks[0].detail, "改到明早喝咖啡");
+    assert_eq!(
+        state.hooks[0].evidence,
+        vec![Citation { turn: 1 }, Citation { turn: 2 }]
     );
-    assert_eq!(creator.calls.lock().unwrap().len(), 1);
+    assert!(
+        planner
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|s| !s.contains("motive"))
+    );
+    {
+        let mut facts = planner.facts.lock().unwrap();
+        facts.candidates.clear();
+        facts.amendments[0].replacement = HookCandidate {
+            detail: "有空时喝咖啡".into(),
+            evidence: Citation { turn: 3 },
+            earliest_time: None,
+        };
+    }
+    rt.run_turn_in(&mut selected, "", "release", &|_| {}, None)
+        .await
+        .unwrap();
+    let trace = planner.calls.lock().unwrap();
+    let bg: serde_json::Value = trace
+        .iter()
+        .rev()
+        .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+        .find(|v| v.get("background").is_some())
+        .unwrap();
+    assert_eq!(bg["motive"]["detail"], "有空时喝咖啡");
+    assert!(bg["motive"].get("id").is_none());
+}
 
-    // Next turn invalidates the active hook via Events review (active_hook_count returns to 0) -> prewarm resumes for turn 5.
-    planner.facts.lock().unwrap().hooks = vec![HookReview {
-        id: state.creative.hooks[0].id.clone(),
-        status: HookStatus::Invalidated,
-        evidence: vec![Citation { turn: 4 }],
+#[tokio::test]
+async fn sampled_motive_and_turn_tone_start_together() {
+    use nekos::components::planning::{PlanningTask, drama::events::HookCandidate};
+    use nekos_inference::types::{CacheFuture, ModelOutput, StructuredClient, StructuredRequest};
+    use serde_json::{Value, json};
+    use tokio::sync::Barrier;
+
+    const INPUT: &str = "[嘉祥心想，今晚不去看星星了。]";
+    const MOTIVE: &str = "草莓邀请嘉祥有空一起看星星";
+    struct Parallel {
+        started: Barrier,
+        background: EndpointClient,
+    }
+    impl StructuredClient for Parallel {
+        fn model_name(&self) -> &'static str {
+            "parallel-motive"
+        }
+        fn backend_name(&self) -> &'static str {
+            "fixture"
+        }
+        fn complete(&self, r: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
+            Box::pin(async move {
+                let input: Value = serde_json::from_str(&r.input.text())?;
+                let focused = input["current_input"] == INPUT;
+                if r.name == PlanningTask::TurnTone.label() {
+                    assert!(input.get("motive").is_none());
+                    if focused {
+                        self.started.wait().await;
+                    }
+                    return Ok(super::support::output(json!({
+                        "tone_category": "routine_neutral", "interaction_targets": []
+                    })));
+                }
+                assert_eq!(r.name, PlanningTask::Background.label());
+                if focused {
+                    assert_eq!(input["motive"]["detail"], MOTIVE);
+                    self.started.wait().await;
+                } else {
+                    assert!(input.get("motive").is_none());
+                }
+                self.background.complete(r).await
+            })
+        }
+    }
+    let (_dir, storage) = database().await;
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let planner = EndpointClient::default();
+    let mut cfg = endpoint_prompts();
+    cfg.edit_drama(|c| {
+        c.event_designer_mut().reactive_comedy.enabled = true;
+        *c.turn_pressure_mut() = 0.0;
+        *c.minute_cap_mut() = 0.0;
+    });
+    let runtime = fixture_runtime(
+        storage.clone(),
+        FakeWriter::new(vec![
+            Ok(draft("草莓：大哥哥，晚上有空一起看星星吗？")),
+            Ok(draft("草莓：那我先回房间啦。")),
+            Ok(draft("[嘉祥在客厅翻了页书。]")),
+        ]),
+        FakeReviewClient::passing(3),
+        cfg,
+    )
+    .unwrap()
+    .with_fixture_recognition(Arc::new(planner.clone()))
+    .fixture_client(
+        [PlanningTask::Background, PlanningTask::TurnTone],
+        Arc::new(Parallel {
+            started: Barrier::new(2),
+            background: planner.clone(),
+        }),
+    );
+    runtime.run_turn(&session.id, "", "start").await.unwrap();
+    planner.facts.lock().unwrap().candidates = vec![HookCandidate {
+        detail: MOTIVE.into(),
+        evidence: Citation { turn: 1 },
+        earliest_time: None,
     }];
     runtime
-        .run_turn_in(&mut selected, "", "expire", &|_| {}, None)
+        .run_turn(&session.id, "", "establish")
         .await
         .unwrap();
-    let (published, prewarm_id) = tokio::sync::oneshot::channel();
-    let worker2 = runtime
-        .prewarm_setups(&mut selected, move |id| {
-            let _ = published.send(id.to_owned());
-        })
+    planner.facts.lock().unwrap().candidates.clear();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        runtime.run_turn(&session.id, INPUT, "private"),
+    )
+    .await
+    .expect("background and turn tone must not wait for one another")
+    .unwrap();
+    let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
-        .expect("prewarm should resume once pool drops below cap");
-    tokio::time::timeout(std::time::Duration::from_secs(5), worker2)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(creator.calls.lock().unwrap().len(), 2);
-    assert_eq!(
-        creator.calls.lock().unwrap()[1]["target_turns"],
-        serde_json::json!([5])
-    );
-    runtime
-        .set_foreground_player(&mut selected, "新主控")
-        .await
-        .unwrap();
-    let obsolete_id = prewarm_id.await.unwrap();
-    let obsolete = storage
-        .attempts(&session.id)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|attempt| attempt.id == obsolete_id)
-        .unwrap();
-    assert_eq!(
-        obsolete.status,
-        nekos_contracts::persistence::AttemptStatus::Cancelled
-    );
+        .into_state();
+    let drama = state.drama.unwrap();
+    assert_eq!(drama.creative.hooks.len(), 1);
+    assert_eq!(drama.creative.hooks[0].payoff_miss_count, 0);
+    assert_eq!(drama.creative.hooks[0].payoff_backoff_until_turn, None);
 }
 
 #[tokio::test]
@@ -490,108 +578,66 @@ async fn interrupted_setup_repair_retains_completed_call_usage() {
             })
         }
     }
-    for cancel in [true, false] {
-        let (_dir, storage) = database().await;
-        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
-            .await
-            .unwrap();
-        let session = warmup_drama(&storage, &session).await;
-        let mut config = endpoint_prompts();
-        config.edit_drama(|drama| {
-            drama.event_designer_mut().setups.timeout_seconds = if cancel { 60 } else { 1 };
-        });
-        let client = Arc::new(StalledRepair(tokio::sync::Notify::new()));
-        let runtime = Arc::new(
-            fixture_runtime(
-                storage.clone(),
-                FakeWriter::successful(0),
-                FakeReviewClient::passing(0),
-                config,
-            )
-            .unwrap()
-            .with_fixture_recognition(Arc::new(EndpointClient::default()))
-            .fixture_client([PlanningTask::Setups], client.clone()),
-        );
-        let mut selected = runtime.open_foreground(&session.id).unwrap();
-        let worker = runtime
-            .prewarm_setups(&mut selected, |_| panic!("unexpected setup"))
-            .await
-            .unwrap()
-            .unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(5), client.0.notified())
-            .await
-            .unwrap();
-        let waiting = tokio::sync::Notify::new();
-        let progress = |stage| {
-            if matches!(stage, nekos::orchestrator::TurnProgress::SetupAdoption) {
-                waiting.notify_one();
-            }
-        };
-        let (send, recv) = tokio::sync::oneshot::channel();
-        let turn = runtime.run_turn_in(&mut selected, "", "interrupt-setup", &progress, Some(recv));
-        let error = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            let interrupt = async {
-                waiting.notified().await;
-                if cancel {
-                    send.send(()).unwrap();
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            };
-            tokio::pin!(turn);
-            tokio::select! {
-                result = &mut turn => result,
-                () = interrupt => turn.await,
-            }
-        })
+    let (_dir, storage) = database().await;
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let session = warmup_drama(&storage, &session).await;
+    let client = Arc::new(StalledRepair(tokio::sync::Notify::new()));
+    let runtime = Arc::new(
+        fixture_runtime(
+            storage.clone(),
+            FakeWriter::successful(0),
+            FakeReviewClient::passing(0),
+            endpoint_prompts(),
+        )
+        .unwrap()
+        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .fixture_client([PlanningTask::Events], client.clone()),
+    );
+    let mut selected = runtime.open_foreground(&session.id).unwrap();
+    let worker = runtime
+        .prewarm_world_recognition(&mut selected)
         .await
         .unwrap()
-        .err()
-        .expect("interrupted setup must fail the turn");
-        if cancel {
-            assert!(
-                error
-                    .downcast_ref::<nekos::orchestrator::TurnCancelled>()
-                    .is_some()
-            );
-        } else {
-            assert!(format!("{error:#}").contains("exceeded"), "{error:#}");
-        }
-        assert_eq!(
-            storage.boundary(&session.id).await.unwrap(),
-            session.boundary()
-        );
-        tokio::time::timeout(std::time::Duration::from_secs(5), worker)
-            .await
-            .unwrap()
-            .unwrap();
-        let attempt = storage
-            .attempts(&session.id)
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|a| a.kind == AttemptKind::Prewarm)
-            .unwrap();
-        if cancel {
-            assert_eq!(attempt.status, AttemptStatus::Cancelled);
-        } else {
-            assert!(
-                matches!(attempt.status, AttemptStatus::Failed { ref error } if error.contains("exceeded"))
-            );
-        }
-        let stages = storage.stages(&attempt.id).await.unwrap();
-        assert!(
-            stages
-                .iter()
-                .any(|s| s.stage == "drama_setups_invalid" && s.input.is_some())
-        );
-        assert!(
-            stages
-                .iter()
-                .any(|s| s.stage == "drama_setups_validation_error")
-        );
-        assert_eq!(stages.iter().map(|s| s.usage.total_tokens).sum::<u64>(), 15);
-    }
+        .unwrap();
+    worker.await.unwrap();
+    let (send, recv) = tokio::sync::oneshot::channel();
+    let error = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let turn = runtime.run_turn_in(&mut selected, "", "interrupt-events", &|_| {}, Some(recv));
+        let cancel = async {
+            client.0.notified().await;
+            send.send(()).unwrap();
+        };
+        tokio::join!(turn, cancel).0
+    })
+    .await
+    .unwrap()
+    .err()
+    .unwrap();
+    assert!(
+        error
+            .downcast_ref::<nekos::orchestrator::TurnCancelled>()
+            .is_some()
+    );
+    assert_eq!(
+        storage.boundary(&session.id).await.unwrap(),
+        session.boundary()
+    );
+    let attempt = storage
+        .attempts(&session.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.kind == AttemptKind::Prewarm)
+        .unwrap();
+    assert_eq!(attempt.status, AttemptStatus::Cancelled);
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    assert!(
+        stages
+            .iter()
+            .any(|s| s.stage == "drama_events" && s.input.is_some() && s.usage.total_tokens == 15)
+    );
 }
 
 #[tokio::test]
@@ -695,6 +741,7 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
     });
     let planner = Arc::new(EndpointClient {
         turn_tone: Some("riffable"),
+        interaction_targets: vec!["巧克力".into()],
         ..Default::default()
     });
     let creator = Arc::new(CreativeClient::default());
@@ -721,6 +768,14 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         .into_state()
         .drama
         .unwrap();
+    assert_eq!(
+        creator.calls.lock().unwrap()[0]["task"]["interaction_targets"],
+        serde_json::json!(["巧克力"])
+    );
+    assert_eq!(
+        state_t0.last_trace.as_ref().unwrap()["turn_tone"]["interaction_targets"],
+        serde_json::json!(["巧克力"])
+    );
     let beat = state_t0
         .creative
         .selected_comedy_beat
@@ -881,255 +936,4 @@ fn escalation_runtime(
     .with_fixture_recognition(planner)
     .with_fixture_creative(creator.clone())
     .fixture_client([PlanningTask::ComedyEscalation], creator)
-}
-
-#[tokio::test]
-async fn prewarm_setups_invalidates_backend_session_after_empty_result_and_reuses_after_non_empty() {
-    use nekos_contracts::Usage;
-    use nekos_inference::{
-        Backend, BackendFuture, BackendResponse, CacheStrategy, ConversationState,
-        InferenceClient, LogicalContext, SessionEvents, SessionPolicy, SessionSyncInput,
-        SingleSessionTransport,
-        types::{ContextLimitPolicy, Invocation, ModelMetrics, ModelOutput, OptionsChecked},
-    };
-    use std::collections::VecDeque;
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct SetupSessionBackend {
-        responses: Mutex<VecDeque<serde_json::Value>>,
-        incoming_handles: Mutex<Vec<Option<String>>>,
-        closed_handles: Mutex<Vec<String>>,
-        next_handle: AtomicUsize,
-    }
-
-    impl SingleSessionTransport for SetupSessionBackend {
-        fn generate_session<'a>(
-            &'a self,
-            _request: &'a Invocation<OptionsChecked>,
-            _context: &'a LogicalContext,
-            handle: Option<&'a str>,
-            _sync: SessionSyncInput<'a>,
-            events: &'a mut dyn SessionEvents,
-        ) -> BackendFuture<'a, BackendResponse> {
-            Box::pin(async move {
-                self.incoming_handles
-                    .lock()
-                    .unwrap()
-                    .push(handle.map(ToOwned::to_owned));
-                let active_handle = if let Some(existing) = handle {
-                    existing.to_owned()
-                } else {
-                    let id = format!(
-                        "setup-handle-{}",
-                        self.next_handle.fetch_add(1, Ordering::SeqCst) + 1
-                    );
-                    events.initialized(&id).await?;
-                    id
-                };
-                let value = self
-                    .responses
-                    .lock()
-                    .unwrap()
-                    .pop_front()
-                    .expect("queued setup response");
-                Ok(BackendResponse {
-                    physical_input_tokens: Some(1_000),
-                    output: ModelOutput {
-                        value,
-                        usage: Usage {
-                            input_tokens: 1_000,
-                            cached_input_tokens: if handle.is_some() { 900 } else { 0 },
-                            cache_write_input_tokens: 0,
-                            output_tokens: 100,
-                            visible_output_tokens: 20,
-                            reasoning_tokens: 80,
-                            total_tokens: 1_100,
-                        },
-                        metrics: ModelMetrics {
-                            session_reused: Some(handle.is_some()),
-                            ..ModelMetrics::default()
-                        },
-                        input: None,
-                        context: (),
-                    },
-                    response: None,
-                    handle: Some(active_handle),
-                })
-            })
-        }
-
-        fn prewarm_session<'a>(
-            &'a self,
-            _request: &'a Invocation<OptionsChecked>,
-            _context: &'a LogicalContext,
-            _sync: SessionSyncInput<'a>,
-            _events: &'a mut dyn SessionEvents,
-        ) -> BackendFuture<'a, BackendResponse> {
-            Box::pin(async { unreachable!("setups does not prewarm session separately") })
-        }
-    }
-
-    impl Backend for SetupSessionBackend {
-        fn cache_strategy(&self) -> CacheStrategy<'_> {
-            CacheStrategy::SingleSessionOnly(self)
-        }
-        fn name(&self) -> &'static str {
-            "antigravity"
-        }
-        fn model(&self) -> &'static str {
-            "gemini-4-hydrogen-low"
-        }
-        fn identity(&self) -> String {
-            "setup-session-fake".into()
-        }
-        fn policy(&self) -> SessionPolicy {
-            SessionPolicy::new(ContextLimitPolicy::new(256_000, 0.85, 0.95).unwrap())
-        }
-        fn close<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()> {
-            let owned = handle.to_owned();
-            Box::pin(async move {
-                self.closed_handles.lock().unwrap().push(owned);
-                Ok(())
-            })
-        }
-    }
-
-    let (_dir, storage) = database().await;
-    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
-        .await
-        .unwrap();
-    let planner = EndpointClient::default();
-    let creator = CreativeClient::default();
-    let mut prompts = endpoint_prompts();
-    prompts.edit_drama(|drama| {
-        *drama.turn_pressure_mut() = 0.0;
-        *drama.minute_cap_mut() = 0.0;
-        drama.event_designer_mut().setups.max_active_hooks = 5;
-        drama.event_designer_mut().setups.history =
-            nekos::components::context::HistoryPolicy::compact(65_000, 8).unwrap();
-    });
-
-    let hook_payload = |detail: &str, turn: usize| {
-        serde_json::json!({
-            "candidates": [{
-                "detail": detail,
-                "evidence": { "turn": turn },
-                "earliest_time": null,
-            }]
-        })
-    };
-    let setup_backend = Arc::new(SetupSessionBackend {
-        responses: Mutex::new(VecDeque::from([
-            hook_payload("桌边留着一枚亮晶晶的贝壳", 1),
-            serde_json::json!({ "candidates": [] }),
-            hook_payload("茶壶盖上挂着一圈水汽", 3),
-        ])),
-        incoming_handles: Mutex::new(Vec::new()),
-        closed_handles: Mutex::new(Vec::new()),
-        next_handle: AtomicUsize::new(0),
-    });
-    let setup_client = Arc::new(InferenceClient::new(setup_backend.clone(), storage.clone()));
-
-    let runtime = Arc::new(
-        fixture_runtime(
-            storage.clone(),
-            FakeWriter::successful(4),
-            FakeReviewClient::passing(4),
-            prompts,
-        )
-        .unwrap()
-        .with_fixture_recognition(Arc::new(planner.clone()))
-        .with_fixture_creative(Arc::new(creator.clone()))
-        .fixture_client(
-            [nekos::components::planning::PlanningTask::Setups],
-            setup_client,
-        ),
-    );
-    let mut selected = runtime.open_foreground(&session.id).unwrap();
-
-    // Turn 1 commits; prewarm 1 returns a non-empty hook -> Turn 2 commits and keeps conversation Clean.
-    runtime
-        .run_turn_in(&mut selected, "", "t1", &|_| {}, None)
-        .await
-        .unwrap();
-    let w1 = runtime
-        .prewarm_setups(&mut selected, |_| {})
-        .await
-        .unwrap()
-        .expect("setup prewarm 1");
-    runtime
-        .run_turn_in(&mut selected, "", "t2", &|_| {}, None)
-        .await
-        .unwrap();
-    w1.await.unwrap();
-
-    let convs_after_t2 = storage
-        .backend_conversations_for_session(&session.id)
-        .await
-        .unwrap();
-    let setup_conv = convs_after_t2
-        .iter()
-        .find(|c| c.authority.lane == "drama_setups")
-        .expect("drama_setups conversation row");
-    assert_eq!(setup_conv.state, ConversationState::Clean);
-    assert_eq!(setup_conv.handle.as_deref(), Some("setup-handle-1"));
-    assert!(setup_backend.closed_handles.lock().unwrap().is_empty());
-
-    // Prewarm 2 reuses setup-handle-1 and returns empty `candidates: []` -> Turn 3 commit invalidates it.
-    let w2 = runtime
-        .prewarm_setups(&mut selected, |_| {})
-        .await
-        .unwrap()
-        .expect("setup prewarm 2");
-    runtime
-        .run_turn_in(&mut selected, "", "t3", &|_| {}, None)
-        .await
-        .unwrap();
-    w2.await.unwrap();
-
-    let convs_after_t3 = storage
-        .backend_conversations_for_session(&session.id)
-        .await
-        .unwrap();
-    let setup_conv = convs_after_t3
-        .iter()
-        .find(|c| c.authority.lane == "drama_setups")
-        .expect("drama_setups conversation row after empty");
-    assert_eq!(
-        setup_conv.state,
-        ConversationState::Stale,
-        "empty setup result must invalidate the physical conversation"
-    );
-    assert_eq!(
-        setup_backend.closed_handles.lock().unwrap().as_slice(),
-        &["setup-handle-1"]
-    );
-
-    // Prewarm 3 must cold-rebuild a fresh handle (`setup-handle-2`) instead of reusing the empty-polluted one.
-    let w3 = runtime
-        .prewarm_setups(&mut selected, |_| {})
-        .await
-        .unwrap()
-        .expect("setup prewarm 3");
-    runtime
-        .run_turn_in(&mut selected, "", "t4", &|_| {}, None)
-        .await
-        .unwrap();
-    w3.await.unwrap();
-
-    let convs_after_t4 = storage
-        .backend_conversations_for_session(&session.id)
-        .await
-        .unwrap();
-    let setup_conv = convs_after_t4
-        .iter()
-        .find(|c| c.authority.lane == "drama_setups")
-        .expect("drama_setups conversation row after recovery");
-    assert_eq!(setup_conv.state, ConversationState::Clean);
-    assert_eq!(setup_conv.handle.as_deref(), Some("setup-handle-2"));
-    assert_eq!(
-        setup_backend.incoming_handles.lock().unwrap().as_slice(),
-        &[None, Some("setup-handle-1".into()), None]
-    );
 }

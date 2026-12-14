@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use strum::VariantArray;
 
-pub const PLANNING_CONFIG_VERSION: u32 = 17;
+pub const PLANNING_CONFIG_VERSION: u32 = 19;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningConfigFile {
@@ -100,11 +100,13 @@ struct RawHistoryContext {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawPlanner {
+    writer_policies: super::WriterPolicies,
     enabled: bool,
     characters: Vec<String>,
     protocol_correction_file: PathBuf,
     instructions_files: BTreeMap<PlanningTask, Vec<PathBuf>>,
     background: RawBackgroundContext,
+    foreground: RawHistoryContext,
     persona: RawMetricWindowContext,
     relationships: RawOpportunityWindowContext,
     characterizations: RawMetricWindowContext,
@@ -113,7 +115,6 @@ struct RawPlanner {
     turn_tone: RawHistoryContext,
     environment_gate: RawHistoryContext,
     wish_gate: RawHistoryContext,
-    input_constraints: RawHistoryContext,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -226,6 +227,7 @@ fn planner(
     raw_relationships: RawRelationships,
 ) -> Result<Option<PlanningConfig>> {
     if !raw.enabled {
+        super::check_policies(&raw.writer_policies)?;
         super::validate_background_prefix_scope(&raw.background.prefix_scope)?;
         super::validate_logical_windows(
             (raw.persona.metric_window, raw.persona.history),
@@ -245,13 +247,10 @@ fn planner(
     let mut loaded = BTreeMap::new();
     for task in PlanningTask::VARIANTS.iter().copied().filter(|task| {
         task.uses_planner_instructions()
-            && (*task == PlanningTask::Background
+            && (matches!(task, PlanningTask::Background | PlanningTask::Foreground)
                 || (*task == PlanningTask::Relationships && relationships.enabled)
-                || (*task == PlanningTask::InputConstraints
-                    && (relationships.enabled || drama_enabled))
                 || (drama_enabled
                     && *task != PlanningTask::Relationships
-                    && *task != PlanningTask::InputConstraints
                     && (*task != PlanningTask::Characterizations || characterizations_enabled)
                     && (*task != PlanningTask::TurnTone
                         || designer.facet_comedy.enabled
@@ -269,13 +268,10 @@ fn planner(
         })?;
         loaded.insert(task, instructions(base, files)?);
     }
-    let protocol_correction = read(base, &raw.protocol_correction_file)?
-        .trim()
-        .to_owned();
-    let background_contract = read(base, &raw.background.contract_file)?
-        .trim()
-        .to_owned();
+    let protocol_correction = read(base, &raw.protocol_correction_file)?.trim().to_owned();
+    let background_contract = read(base, &raw.background.contract_file)?.trim().to_owned();
     let config = PlanningConfig::from_data(super::PlanningConfigData {
+        writer_policies: raw.writer_policies,
         instructions: loaded,
         characters: raw.characters,
         protocol_correction,
@@ -285,6 +281,7 @@ fn planner(
             contract: background_contract,
         },
         histories: super::PlannerHistoryConfig {
+            foreground: raw.foreground.history,
             persona: raw.persona.history,
             relationships: raw.relationships.history,
             characterizations: raw.characterizations.history,
@@ -293,7 +290,6 @@ fn planner(
             turn_tone: raw.turn_tone.history,
             environment_gate: raw.environment_gate.history,
             wish_gate: raw.wish_gate.history,
-            input_constraints: raw.input_constraints.history,
         },
         persona_metric_window: raw.persona.metric_window,
         relationships_opportunity_window: raw.relationships.opportunity_window,
@@ -377,23 +373,11 @@ struct RawEnvironment {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawSetups {
-    candidate_count: usize,
-    max_active_hooks: usize,
-    max_scheduled_hooks: usize,
-    history: HistoryPolicy,
-    timeout_seconds: u64,
-    instructions_files: Vec<PathBuf>,
-}
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawPayoff {
     candidate_count: usize,
     history: HistoryPolicy,
     timeout_seconds: u64,
     backoff_schedule_turns: Vec<usize>,
-    player_reject_backoff_turns: Vec<usize>,
-    ordinary_priority_pressure: f64,
     instructions_files: Vec<PathBuf>,
 }
 #[derive(Clone, Deserialize)]
@@ -402,7 +386,7 @@ struct RawDesigner {
     comedy_review_enabled: bool,
     facet_comedy: crate::components::planning::drama::events::FacetComedyConfig,
     comedy: RawCreative,
-    setups: RawSetups,
+    setups: crate::components::planning::drama::events::SetupsConfig,
     payoff: RawPayoff,
     comedy_review: RawComedyStep,
     comedy_revision: RawComedyStep,
@@ -576,24 +560,6 @@ fn wish(
         partner_selection: r.partner_selection.clone(),
     })
 }
-fn setups(
-    base: &Path,
-    r: &RawSetups,
-    load_files: bool,
-) -> Result<crate::components::planning::drama::events::SetupsConfig> {
-    Ok(crate::components::planning::drama::events::SetupsConfig {
-        candidate_count: r.candidate_count,
-        max_active_hooks: r.max_active_hooks,
-        max_scheduled_hooks: r.max_scheduled_hooks,
-        history: r.history,
-        timeout_seconds: r.timeout_seconds,
-        instructions: if load_files {
-            instructions(base, &r.instructions_files)?
-        } else {
-            String::new()
-        },
-    })
-}
 fn payoff(
     base: &Path,
     r: &RawPayoff,
@@ -604,8 +570,6 @@ fn payoff(
         history: r.history,
         timeout_seconds: r.timeout_seconds,
         backoff_schedule_turns: r.backoff_schedule_turns.clone(),
-        player_reject_backoff_turns: r.player_reject_backoff_turns.clone(),
-        ordinary_priority_pressure: r.ordinary_priority_pressure,
         instructions: if load_files {
             instructions(base, &r.instructions_files)?
         } else {
@@ -626,7 +590,7 @@ fn designer(
             comedy_review_enabled: r.comedy_review_enabled,
             facet_comedy: r.facet_comedy.clone(),
             comedy: creative(base, &r.comedy, load_files && r.facet_comedy.enabled)?,
-            setups: setups(base, &r.setups, load_files)?,
+            setups: r.setups.clone(),
             payoff: payoff(base, &r.payoff, load_files)?,
             comedy_review: comedy_step(base, &r.comedy_review, comedy_review_active)?,
             comedy_revision: comedy_step(base, &r.comedy_revision, comedy_review_active)?,

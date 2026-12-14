@@ -1,11 +1,16 @@
-version = 17
+version = 19
 
 [planner]
 enabled = true
 characters = ["巧克力", "香草", "红豆", "椰子", "枫", "桂", "水无月时雨", "草莓"]
 protocol_correction_file = "prompts/planning/protocol-correction.md"
 
+[planner.writer_policies]
+"gemini-4-neon-low" = { character_probability = 1.0, plot_probability = 1.0, motive_probability = 1.0 }
+"gpt-6.3-astra" = { character_probability = 1.0, plot_probability = 1.0, motive_probability = 1.0 }
+
 [planner.instructions_files]
+foreground = ["prompts/planning/foreground.md"]
 background = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/background.md"]
 persona = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/persona.md"]
 interaction = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/interaction.md"]
@@ -15,7 +20,9 @@ relationships = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/
 turn_tone = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/turn-tone.md"]
 environment_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/environment-gate.md"]
 wish_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/wish-gate.md"]
-input_constraints = ["prompts/planning/input-constraints.md"]
+
+[planner.foreground]
+history = { compaction_limit = 36000, retain_turns = 4 }
 
 [planner.background]
 history = "full"
@@ -48,9 +55,6 @@ history = { compaction_limit = 40000, retain_turns = 8 }
 
 [planner.wish_gate]
 history = { compaction_limit = 45000, retain_turns = 6 }
-
-[planner.input_constraints]
-history = { compaction_limit = 22000, retain_turns = 4 }
 
 [drama_designer]
 enabled = true
@@ -122,17 +126,12 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/neko
 candidate_count = 5
 max_active_hooks = 30
 max_scheduled_hooks = 40
-history = { compaction_limit = 65000, retain_turns = 8 }
-timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/setups.md"]
 
 [drama_designer.event_designer.payoff]
 candidate_count = 5
 history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
 backoff_schedule_turns = [3, 6, 12]
-player_reject_backoff_turns = [6, 12]
-ordinary_priority_pressure = 6.0
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/payoff.md"]
 
 [drama_designer.event_designer.comedy_review]

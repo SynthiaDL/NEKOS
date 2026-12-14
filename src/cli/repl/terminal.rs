@@ -881,12 +881,14 @@ fn drama_model_stage_label(stage: &str) -> Option<&'static str> {
         .or_else(|| {
             stage
                 .rsplit_once("_invalid_")
-                .filter(|(_, suffix)| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+                .filter(|(_, suffix)| {
+                    !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+                })
                 .map(|(prefix, _)| prefix)
         })
         .unwrap_or(stage);
     match base {
-        "drama_turn_tone" => Some("[回合基调分类]"),
+        "drama_turn_tone" => Some("[回合基调与互动对象]"),
         "drama_reactive_comedy" => Some("[反应式吐槽生成]"),
         "drama_comedy_escalation" => Some("[连续回加码规划]"),
         "drama_environment_gate" => Some("[外生环境门控]"),
@@ -1463,7 +1465,7 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
         )?;
     }
     if let Some(history) = config.turn_tone_history {
-        writeln!(out, "回合基调: 历史={}", history.summary())?;
+        writeln!(out, "回合基调与互动对象: 历史={}", history.summary())?;
     }
     if let Some(rc) = &config.reactive_comedy {
         writeln!(
@@ -1479,6 +1481,16 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             ce.enabled, ce.soft_beats, ce.hard_max_beats
         )?;
     }
+    if let Some(policy) = &config.writer_policy {
+        writeln!(
+            out,
+            "初稿介入策略（{}） 人物={:.3}，剧情={:.3}，后台动机检查={:.3}",
+            config.writer_binding.model,
+            policy.character_probability,
+            policy.plot_probability,
+            policy.motive_probability
+        )?;
+    }
     if let Some(setups) = &config.setups {
         writeln!(
             out,
@@ -1492,11 +1504,8 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(po) = &config.payoff {
         writeln!(
             out,
-            "伏笔回收: 候选数={}, 退避阶梯={:?}, 玩家拒退避={:?}, 高压普通优先阈值={}",
-            po.candidate_count,
-            po.backoff_schedule_turns,
-            po.player_reject_backoff_turns,
-            po.ordinary_priority_pressure
+            "伏笔回收: 候选数={}, 退避阶梯={:?}",
+            po.candidate_count, po.backoff_schedule_turns,
         )?;
     }
     if let Some(env) = &config.environment {

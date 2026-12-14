@@ -253,6 +253,7 @@ fn persona_export_is_a_persona_contract() {
     )
     .unwrap();
     let result = command(env!("CARGO_BIN_EXE_persona_probe"), dir.path())
+        .args(["--writer-model", "fixture-writer"])
         .arg("--config")
         .arg(fixture_root().join("planning.toml"))
         .arg("--fixture")
@@ -406,26 +407,19 @@ fn backend_comparison_requires_its_own_review_config_path() {
 }
 
 #[test]
-fn comedy_count_does_not_change_setup_or_payoff_requests() {
-    let mut config =
-        nekos::components::planning::config::file::load_drama_config(&fixture_root().join("planning.toml"))
-            .unwrap()
-            .unwrap()
-            .event_designer()
-            .clone();
+fn comedy_count_does_not_change_payoff_requests() {
+    let mut config = nekos::components::planning::config::file::load_drama_config(
+        &fixture_root().join("planning.toml"),
+    )
+    .unwrap()
+    .unwrap()
+    .event_designer()
+    .clone();
     config.comedy.candidate_count = 1;
-    for (phase, count) in [
-        (DesignerPhase::Comedy, 1),
-        (DesignerPhase::Setups, 5),
-        (DesignerPhase::Payoff, 5),
-    ] {
+    for (phase, count) in [(DesignerPhase::Comedy, 1), (DesignerPhase::Payoff, 5)] {
         let mut wire = serde_json::to_value(comedy_input()).unwrap();
         match phase {
             DesignerPhase::Comedy => {}
-            DesignerPhase::Setups => {
-                wire["task"] = json!([1]);
-                wire["committed_turns"] = json!([{"turn": 1, "narrative": "叙事"}]);
-            }
             DesignerPhase::Payoff => {
                 wire["task"] = json!({"id":"hook","detail":"detail","earliest_time":null,"status":"ready","evidence":[{"turn":1}],"ready_since":1,"payoff_backoff_until_turn":null,"payoff_miss_count":0,"created_turn":1,"created_at":"2026-10-19T10:00:00Z"});
             }

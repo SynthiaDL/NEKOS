@@ -49,7 +49,7 @@ fn payoff_wire_preserves_pair_and_rejects_partial_selection() {
 #[test]
 fn turn_tone_verdict_enforces_strict_tone_category_schema() {
     let valid_riff = json!({
-        "tone_category": "riffable"
+        "interaction_targets": [], "tone_category": "riffable"
     });
     let verdict: TurnToneVerdict = serde_json::from_value(valid_riff).unwrap();
     assert_eq!(verdict.tone_category, TurnToneCategory::Riffable);
@@ -59,45 +59,56 @@ fn turn_tone_verdict_enforces_strict_tone_category_schema() {
     assert!(verdict.tone_category.blocks_wish());
 
     let valid_banter: TurnToneVerdict =
-        serde_json::from_value(json!({"tone_category": "light_banter"})).unwrap();
+        serde_json::from_value(json!({"interaction_targets": [], "tone_category": "light_banter"}))
+            .unwrap();
     assert_eq!(valid_banter.tone_category, TurnToneCategory::LightBanter);
     assert!(!valid_banter.tone_category.allows_reactive_comedy());
     assert!(valid_banter.tone_category.allows_facet_comedy());
     assert!(valid_banter.tone_category.blocks_environment());
     assert!(valid_banter.tone_category.blocks_wish());
 
-    let valid_comfort: TurnToneVerdict =
-        serde_json::from_value(json!({"tone_category": "quiet_comfort"})).unwrap();
+    let valid_comfort: TurnToneVerdict = serde_json::from_value(
+        json!({"interaction_targets": [], "tone_category": "quiet_comfort"}),
+    )
+    .unwrap();
     assert!(!valid_comfort.tone_category.allows_reactive_comedy());
     assert!(!valid_comfort.tone_category.allows_facet_comedy());
     assert!(!valid_comfort.tone_category.blocks_environment());
     assert!(!valid_comfort.tone_category.blocks_wish());
 
-    let valid_intimacy: TurnToneVerdict =
-        serde_json::from_value(json!({"tone_category": "romantic_intimacy"})).unwrap();
+    let valid_intimacy: TurnToneVerdict = serde_json::from_value(
+        json!({"interaction_targets": [], "tone_category": "romantic_intimacy"}),
+    )
+    .unwrap();
     assert!(!valid_intimacy.tone_category.allows_reactive_comedy());
     assert!(!valid_intimacy.tone_category.allows_facet_comedy());
     assert!(valid_intimacy.tone_category.blocks_environment());
     assert!(valid_intimacy.tone_category.blocks_wish());
 
-    let valid_serious: TurnToneVerdict =
-        serde_json::from_value(json!({"tone_category": "serious_coordination"})).unwrap();
+    let valid_serious: TurnToneVerdict = serde_json::from_value(
+        json!({"interaction_targets": [], "tone_category": "serious_coordination"}),
+    )
+    .unwrap();
     assert!(!valid_serious.tone_category.allows_reactive_comedy());
     assert!(!valid_serious.tone_category.allows_facet_comedy());
     assert!(valid_serious.tone_category.blocks_environment());
     assert!(valid_serious.tone_category.blocks_wish());
 
-    let valid_routine: TurnToneVerdict =
-        serde_json::from_value(json!({"tone_category": "routine_neutral"})).unwrap();
+    let valid_routine: TurnToneVerdict = serde_json::from_value(
+        json!({"interaction_targets": [], "tone_category": "routine_neutral"}),
+    )
+    .unwrap();
     assert!(!valid_routine.tone_category.allows_reactive_comedy());
     assert!(valid_routine.tone_category.allows_facet_comedy());
     assert!(!valid_routine.tone_category.blocks_environment());
     assert!(!valid_routine.tone_category.blocks_wish());
 
     for invalid in [
-        json!({"should_trigger": true, "tone_category": "riffable"}),
-        json!({"tone_category": "unknown_tone"}),
-        json!({"tone_category": "routine_neutral", "extra": 1}),
+        json!({"tone_category":"riffable"}),
+        json!({"tone_category":"riffable","interaction_targets":null}),
+        json!({"should_trigger": true, "interaction_targets": [], "tone_category": "riffable"}),
+        json!({"interaction_targets": [], "tone_category": "unknown_tone"}),
+        json!({"interaction_targets": [], "tone_category": "routine_neutral", "extra": 1}),
         json!({}),
     ] {
         assert!(
@@ -349,7 +360,7 @@ fn accepted_setup_hooks_start_established_and_setup_schema_binds_target_turns() 
     );
 
     // Setup schema stays turn-invariant for cache reuse; semantic sampling rejects older turns.
-    let schema = HookProposals::schema(5).unwrap();
+    let schema = crate::components::planning::EventsResult::schema(5).unwrap();
     assert!(
         schema["$defs"]["Citation"]["properties"]["turn"]
             .get("enum")

@@ -6,6 +6,11 @@ use super::{
 
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct DramaTrace {
+    pub writer_policy: crate::components::planning::config::WriterPolicy,
+    pub character_roll: f64,
+    pub plot_roll: f64,
+    pub checked_motive: Option<String>,
+    pub plot: Option<super::advance::Plot>,
     pub turn: usize,
     pub assessment: InterventionAssessment,
     pub activity_coupling: Option<ActivityCoupling>,
@@ -136,6 +141,11 @@ impl DramaTrace {
         Self {
             turn,
             assessment: a.clone(),
+            plot: None,
+            writer_policy: ctx.writer_policy,
+            character_roll: super::roll_f64(ctx.seed, "writer-character"),
+            plot_roll: super::roll_f64(ctx.seed, "writer-plot"),
+            checked_motive: ctx.checked_motive.map(str::to_owned),
             activity_coupling: state.activity_coupling.clone(),
             pressure_before: state.pressure,
             cooldown_before: state.cooldown_remaining,

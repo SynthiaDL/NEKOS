@@ -81,6 +81,7 @@ pub(super) fn planner_with_history(
         story_context(None, transcript),
         String::new(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap()
 }
@@ -100,6 +101,7 @@ pub(super) fn edit_initial_state(
         planner.context().clone(),
         String::new(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap();
 }

@@ -28,6 +28,10 @@ fn mcp_stdio_handles_initialize_list_call_and_notifications() {
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-03-26");
     assert_eq!(responses[1]["id"], 2);
     assert_eq!(responses[1]["result"]["tools"][0]["name"], "emit_result");
+    assert_eq!(
+        responses[1]["result"]["tools"][0]["_meta"]["antigravity/alwaysLoad"],
+        true
+    );
     assert_eq!(responses[1]["result"]["tools"][0]["inputSchema"], schema);
     assert_eq!(responses[2]["id"], 3);
     assert_eq!(responses[2]["result"]["isError"], false);

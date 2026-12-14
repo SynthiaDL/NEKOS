@@ -119,6 +119,8 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     s.accept_hooks(&checked, 1, "seed", 2, AT).unwrap();
     let id = s.hooks[0].id.clone();
     let ready = FactReview {
+        candidates: vec![],
+        amendments: vec![],
         hooks: vec![HookReview {
             id: id.clone(),
             status: HookStatus::Ready,
@@ -157,7 +159,7 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
 }
 
 #[test]
-fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_it() {
+fn ready_payoff_and_ordinary_cooldown_are_independent() {
     let mut c = catalog();
     *c.turn_pressure_mut() = 12.0;
     let characters: Vec<_> = c
@@ -167,13 +169,11 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
-    let mut assessment = InterventionAssessment {
+    let assessment = InterventionAssessment {
         reviews: vec![],
         facts: FactReview::default(),
         activity_turns: vec![],
-        required_actors: vec![],
         pending_requests: vec![],
-        block_new_reason: None,
         eligibility: characters.iter().map(|a| eligible(a, true)).collect(),
     };
     let mut state = DramaState::default();
@@ -208,34 +208,8 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     }
     .unwrap();
     assert!(state.directions.is_empty());
-    assert_eq!(
-        state.last_trace.as_ref().unwrap()["skip"],
-        "ready payoff takes priority"
-    );
-    state.cooldown_remaining = 0;
-    assessment.block_new_reason = Some("玩家明确拒绝新介入".into());
-    {
-        crate::planning_test_support::advance(
-            &state,
-            &assessment,
-            crate::planning_test_support::Boundary {
-                config: &(c).clone().check(&characters).unwrap(),
-                player: "嘉祥",
-                seed_material: "seed",
-                turn: 3,
-                at: "2026-10-05T10:00:00Z",
-                minutes: 5.0,
-            },
-        )
-        .map(|next| state = next)
-    }
-    .unwrap();
+    assert_eq!(state.last_trace.as_ref().unwrap()["skip"], "cooldown");
     assert_eq!(state.creative.ready_hook(3).unwrap().id, "ready");
-    assert!(state.directions.is_empty());
-    assert_eq!(
-        state.last_trace.as_ref().unwrap()["skip"],
-        "explicit player rejection/prohibition"
-    );
 }
 
 #[test]
@@ -296,9 +270,6 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
             candidate_count: 5,
             max_active_hooks,
             max_scheduled_hooks,
-            history: nekos::components::context::HistoryPolicy::compact(65_000, 8).unwrap(),
-            timeout_seconds: 60,
-            instructions: "setup".into(),
         }
     };
     let empty = HookProposals::new(vec![])
@@ -307,7 +278,7 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
     state.accept_hooks(&empty, 2, "seed", 3, AT).unwrap();
     assert!(state.hooks.is_empty());
     assert_eq!(state.last_setup_turn, Some(2));
-    assert!(state.has_setup_capacity(&make_cfg(1, 1), AT));
+    assert!(state.setup_capacity(&make_cfg(1, 1), AT).scheduled);
 
     // This established hook has earliest_time = 2026-10-05T10:00:00Z (> AT = 2026-10-04T10:00:00Z),
     // so at AT it is clock-dormant (counted against max_scheduled_hooks, not max_active_hooks).
@@ -318,21 +289,24 @@ fn setup_target_turn_bound_and_pool_capacity_are_enforced_without_mutation() {
     assert!(state.hooks[0].is_time_dormant(AT));
     assert_eq!(state.active_hook_count(Some(AT)), 0);
     assert_eq!(state.scheduled_hook_count(Some(AT)), 1);
-    assert!(state.has_setup_capacity(&make_cfg(1, 2), AT));
-    assert!(!state.has_setup_capacity(&make_cfg(1, 1), AT));
+    assert!(state.setup_capacity(&make_cfg(1, 2), AT).scheduled);
+    assert!(!state.setup_capacity(&make_cfg(1, 1), AT).scheduled);
 
     // Once committed time reaches earliest_time, it wakes into the active pool automatically.
     let woken_at = "2026-10-05T10:00:00Z";
     assert!(!state.hooks[0].is_time_dormant(woken_at));
     assert_eq!(state.active_hook_count(Some(woken_at)), 1);
     assert_eq!(state.scheduled_hook_count(Some(woken_at)), 0);
-    assert!(!state.has_setup_capacity(&make_cfg(1, 2), woken_at));
-    assert!(state.has_setup_capacity(&make_cfg(2, 2), woken_at));
+    assert!(!state.setup_capacity(&make_cfg(1, 2), woken_at).active);
+    assert!(state.setup_capacity(&make_cfg(2, 2), woken_at).active);
 }
 
 #[test]
 fn setup_schema_is_turn_invariant_and_sample_rejects_backward_mining() {
-    let schema = HookProposals::schema(1).unwrap();
+    let mut schema = nekos::components::planning::EventsResult::schema(1).unwrap();
+    // Extract the candidate list from the actual combined Events wire schema.
+    schema["properties"] = serde_json::json!({"candidates":schema["$defs"]["FactReview"]["properties"]["candidates"].clone()});
+    schema["required"] = serde_json::json!(["candidates"]);
     assert!(
         schema["$defs"]["Citation"]["properties"]["turn"]
             .get("enum")
@@ -395,6 +369,85 @@ fn setup_candidate_limit_error_preserves_state() {
     assert!(message.contains("candidate limit exceeded"));
     assert!(message.contains("maximum=1"));
     assert_eq!(state, before);
+}
+
+#[test]
+fn declined_invitation_is_settled_from_committed_outcome_without_a_refusal_timer() {
+    use nekos::components::planning::drama::events::{HookAmendment, Opening, SelectedPayoff};
+
+    let mut state = CreativeState::default();
+    let original = "草莓邀请嘉祥今晚去院子里看星星";
+    let id = "invitation";
+    state.hooks.push(Hook {
+        id: id.into(),
+        detail: original.into(),
+        earliest_time: None,
+        status: HookStatus::Ready,
+        evidence: vec![citation(1)],
+        ready_since: Some(2),
+        payoff_miss_count: 0,
+        payoff_backoff_until_turn: None,
+        created_turn: 1,
+        created_at: AT.into(),
+    });
+    state.selected_payoff = Some(SelectedPayoff {
+        hook_id: id.into(),
+        opening: Opening {
+            cue: "草莓再问嘉祥".into(),
+            actors: vec!["草莓".into(), "嘉祥".into()],
+            selection_actors: vec!["草莓".into()],
+        },
+    });
+
+    let mut cancelled = state.clone();
+    let end = FactReview {
+        hooks: vec![HookReview {
+            id: id.into(),
+            status: HookStatus::Invalidated,
+            evidence: vec![citation(2)],
+        }],
+        ..Default::default()
+    };
+    cancelled
+        .reconcile(
+            &end,
+            &[(1, original), (2, "嘉祥：今晚不去了。草莓：那就算了。")],
+            AT,
+            3,
+        )
+        .unwrap();
+    assert_eq!(cancelled.hooks[0].status, HookStatus::Invalidated);
+    assert_eq!(cancelled.hooks[0].payoff_miss_count, 0);
+    assert!(cancelled.hooks[0].payoff_backoff_until_turn.is_none());
+
+    let pending = "草莓改邀嘉祥明晚看星星，待答复";
+    let change = FactReview {
+        amendments: vec![HookAmendment {
+            id: id.into(),
+            replacement: HookCandidate {
+                detail: pending.into(),
+                earliest_time: None,
+                evidence: citation(2),
+            },
+        }],
+        ..Default::default()
+    };
+    let committed = [(1, original), (2, "嘉祥：今晚不去了。草莓：那明晚行不行？")];
+    let before = state.clone();
+    assert!(state.reconcile(&change, &committed[..1], AT, 2).is_err());
+    assert_eq!(state, before);
+    state.reconcile(&change, &committed, AT, 3).unwrap();
+    assert_eq!(state.hooks.len(), 1);
+    let amended = &state.hooks[0];
+    assert_eq!(amended.id, id);
+    assert_eq!(amended.detail, pending);
+    assert_eq!(amended.evidence, vec![citation(1), citation(2)]);
+    assert_eq!(amended.status, HookStatus::Established);
+    assert!(amended.ready_since.is_none());
+    assert_eq!(amended.payoff_miss_count, 0);
+    assert!(amended.payoff_backoff_until_turn.is_none());
+    assert!(state.selected_payoff.is_none());
+    assert!(state.ready_hook(3).is_none());
 }
 
 #[test]
@@ -485,7 +538,7 @@ fn stepped_payoff_backoff_rotates_resets_on_new_evidence_and_never_auto_expires(
 }
 
 #[test]
-fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
+fn comedy_and_payoff_schedule_independently_of_ordinary_pressure() {
     use nekos::components::planning::drama::events::{
         RunningGag, RunningGagOrigin, RunningGagStatus, TurnToneCategory, TurnToneVerdict,
     };
@@ -504,9 +557,7 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
         reviews: vec![],
         facts: FactReview::default(),
         activity_turns: vec![],
-        required_actors: vec![],
         pending_requests: vec![],
-        block_new_reason: None,
         eligibility: characters.iter().map(|a| eligible(a, true)).collect(),
     };
 
@@ -560,11 +611,12 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
     );
     assert!(after_esc.creative.ended_running_gags.is_empty());
 
-    // 2. ReactiveComedy > high-pressure draw_ordinary > Payoff.
+    // 2. Reactive comedy can run alongside an ordinary draw.
     let mut s_react = DramaState::default();
     s_react.pressure = 10.0;
     s_react.creative.hooks.push(make_ready_hook());
     let gate = TurnToneVerdict {
+        interaction_targets: vec![],
         tone_category: TurnToneCategory::Riffable,
     };
     let (after_react, ()) = crate::planning_test_support::advance_with_turn_tone(
@@ -582,13 +634,13 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
         |_| (),
     )
     .unwrap();
-    assert_eq!(
-        after_react.last_trace.as_ref().unwrap()["skip"],
-        "reactive comedy takes priority"
+    assert!(
+        after_react.last_trace.as_ref().unwrap()["reactive_comedy"]["triggered"]
+            .as_bool()
+            .unwrap()
     );
-    assert!(after_react.directions.is_empty());
+    assert!(!after_react.directions.is_empty());
 
-    // 3. Low pressure: Payoff takes priority, but pressure still accumulates.
     let mut s_low = DramaState::default();
     s_low.pressure = 1.0;
     s_low.creative.hooks.push(make_ready_hook());
@@ -605,13 +657,16 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
         },
     )
     .unwrap();
-    assert_eq!(
-        after_low.last_trace.as_ref().unwrap()["skip"],
-        "ready payoff takes priority"
+    assert!(
+        (after_low.last_trace.as_ref().unwrap()["increment"]
+            .as_f64()
+            .unwrap()
+            - 2.0)
+            .abs()
+            < 1e-9
     );
-    assert!((after_low.pressure - 3.0).abs() < 1e-9);
+    assert_eq!(after_low.last_trace.as_ref().unwrap()["plot"], "payoff");
 
-    // 4. High pressure (>= ordinary_priority_pressure): draw_ordinary preempts Payoff.
     let mut s_high = DramaState::default();
     s_high.pressure = 12.0;
     s_high.creative.hooks.push(make_ready_hook());
@@ -629,6 +684,7 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
     )
     .unwrap();
     assert!(!after_high.directions.is_empty());
+    assert_eq!(after_high.last_trace.as_ref().unwrap()["plot"], "payoff");
     assert!(after_high.last_trace.as_ref().unwrap()["skip"].is_null());
 
     // 5. Solo player foreground (no non-player NPC): Payoff must be skipped instead of firing a doomed call.
@@ -636,9 +692,7 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
         reviews: vec![],
         facts: FactReview::default(),
         activity_turns: vec![],
-        required_actors: vec![],
         pending_requests: vec![],
-        block_new_reason: None,
         eligibility: characters.iter().map(|a| eligible(a, false)).collect(),
     };
     let mut s_solo = DramaState::default();
@@ -657,9 +711,6 @@ fn comedy_escalation_and_reactive_and_high_pressure_ordinary_preempt_payoff() {
         },
     )
     .unwrap();
-    assert_ne!(
-        after_solo.last_trace.as_ref().unwrap()["skip"],
-        "ready payoff takes priority"
-    );
+    assert_ne!(after_solo.last_trace.as_ref().unwrap()["plot"], "payoff");
     assert_eq!(after_solo.creative.hooks[0].payoff_backoff_until_turn, None);
 }

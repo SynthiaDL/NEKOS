@@ -1,18 +1,8 @@
-use super::{EventsResult, InputConstraintsResult, InteractionResult};
+use super::{EventsResult, InteractionResult};
 use serde_json::json;
 
 #[test]
-fn required_nullable_fields_reject_omission_and_accept_explicit_null() {
-    let missing = json!({
-        "required_actors": [],
-        "rejected_hook_ids": []
-    });
-    assert!(serde_json::from_value::<InputConstraintsResult>(missing.clone()).is_err());
-    let mut with_nulls = missing;
-    with_nulls["events_block_new_reason"] = serde_json::Value::Null;
-    with_nulls["relationships_block_new_reason"] = serde_json::Value::Null;
-    assert!(serde_json::from_value::<InputConstraintsResult>(with_nulls).is_ok());
-
+fn interaction_requires_current_fields() {
     let interaction = json!({
         "activity_turns": [], "pending_requests": []
     });
@@ -24,7 +14,7 @@ fn required_nullable_fields_reject_omission_and_accept_explicit_null() {
 
 #[test]
 fn events_schema_is_static_and_requires_nullable_comedy_review_fields() {
-    let schema = EventsResult::schema().unwrap();
+    let schema = EventsResult::schema(3).unwrap();
     let fact_props = &schema["$defs"]["FactReview"]["properties"];
     let fact_required = schema["$defs"]["FactReview"]["required"]
         .as_array()

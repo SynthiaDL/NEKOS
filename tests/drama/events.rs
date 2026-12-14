@@ -11,15 +11,18 @@ fn accepted_setup_hooks_start_established_and_survive_omitted_review() {
     let committed = vec![(1, "ball shell"), (2, "quiet tea")];
     let mut state = CreativeState::default();
     state
-        .accept_prewarmed_setup(
-            1,
-            "2026-10-14T10:00:00Z",
-            Some(HookCandidate {
+        .accept_hooks(
+            &HookProposals::new(vec![HookCandidate {
                 detail: "existing shell".into(),
                 evidence: citation(1),
                 earliest_time: None,
-            }),
+            }])
+            .check(&[1], [1], 1)
+            .unwrap(),
+            1,
+            "test-seed",
             2,
+            "2026-10-14T10:00:00Z",
         )
         .unwrap();
     assert_eq!(state.hooks[0].status, HookStatus::Established);
@@ -38,30 +41,36 @@ fn hook_created_at_roundtrips_and_invalid_timestamp_is_rejected() {
     let mut state = CreativeState::default();
     assert!(
         state
-            .accept_prewarmed_setup(
-                1,
-                "not-a-timestamp",
-                Some(HookCandidate {
+            .accept_hooks(
+                &HookProposals::new(vec![HookCandidate {
                     detail: "shell".into(),
                     evidence: citation(1),
                     earliest_time: None,
-                }),
+                }])
+                .check(&[1], [1], 1)
+                .unwrap(),
+                1,
+                "test-seed",
                 2,
+                "not-a-timestamp"
             )
             .is_err()
     );
     assert!(state.hooks.is_empty());
 
     state
-        .accept_prewarmed_setup(
-            1,
-            "2026-10-14T10:00:00Z",
-            Some(HookCandidate {
+        .accept_hooks(
+            &HookProposals::new(vec![HookCandidate {
                 detail: "shell".into(),
                 evidence: citation(1),
                 earliest_time: None,
-            }),
+            }])
+            .check(&[1], [1], 1)
+            .unwrap(),
+            1,
+            "test-seed",
             2,
+            "2026-10-14T10:00:00Z",
         )
         .unwrap();
     let mut world = nekos::components::planning::state::PlanningState::default();
@@ -80,15 +89,18 @@ fn invalidated_and_recovered_hooks_cannot_be_reopened() {
     let committed = vec![(1, "wake me at noon"), (2, "already 13:00 and she woke up")];
     let mut state = CreativeState::default();
     state
-        .accept_prewarmed_setup(
-            1,
-            "2026-10-14T11:30:00Z",
-            Some(HookCandidate {
+        .accept_hooks(
+            &HookProposals::new(vec![HookCandidate {
                 detail: "noon nap reminder".into(),
                 evidence: citation(1),
                 earliest_time: None,
-            }),
+            }])
+            .check(&[1], [1], 1)
+            .unwrap(),
+            1,
+            "test-seed",
             2,
+            "2026-10-14T11:30:00Z",
         )
         .unwrap();
     let id = state.hooks[0].id.clone();

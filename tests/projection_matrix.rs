@@ -451,7 +451,7 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
         }],
         offscreen_exits: vec![OffscreenExit {
             actor: "香草".into(),
-            reason: OffscreenExitReason::LeftInPriorTurn,
+            reason: OffscreenExitReason::PlayerLeft,
             basis: "SECRET_OFFSCREEN_EXIT_BASIS".into(),
         }],
     })
@@ -1187,17 +1187,17 @@ fn per_turn_history_entry_projection_matrix_invariants_across_planning_and_revie
         story.clone(),
         "嘉祥：继续。".into(),
         "matrix-seed".into(),
+        "fixture-writer",
     )
     .unwrap();
 
     let mut planning_requests = vec![session.background_task().unwrap()];
     planning_requests.extend(session.recognition_tasks().unwrap());
-    planning_requests.push(session.input_constraints_task().unwrap().unwrap());
     planning_requests.push(session.coupling_task().unwrap().unwrap());
     planning_requests.push(session.turn_tone_task().unwrap().unwrap());
     planning_requests.push(session.environment_gate_task().unwrap().unwrap());
     planning_requests.push(session.wish_gate_task().unwrap().unwrap());
-    planning_requests.push(session.setup_generation_plan().unwrap().unwrap().request);
+    planning_requests.extend(session.foreground_task().unwrap());
     planning_requests.push(session.wish_generation_plan().unwrap().unwrap().request);
     planning_requests.push(session.characterization_task().unwrap().unwrap());
 
@@ -1550,8 +1550,8 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
 }
 
 #[tokio::test]
-async fn component_request_projections_guard_recognizers_input_constraints_options_expression_and_repetition()
-{
+async fn component_request_projections_guard_recognizers_turn_tone_options_expression_and_repetition()
+ {
     use nekos::components::{
         expression_tasks::{
             config::{
@@ -1613,20 +1613,38 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
     let (state, inputs, story, draft) = rich_fixture();
     let turn = 3;
     let planning_cfg = planning_config::checked();
-    let review_cfg =
-        nekos::components::review::config::file::load_review_config(&planning_config::base().join("review.toml"))
-            .unwrap();
-    let options_cfg = OptionsConfigFile::load_checked(&planning_config::base().join("options.toml")).unwrap();
+    let review_cfg = nekos::components::review::config::file::load_review_config(
+        &planning_config::base().join("review.toml"),
+    )
+    .unwrap();
+    let options_cfg =
+        OptionsConfigFile::load_checked(&planning_config::base().join("options.toml")).unwrap();
 
-    // 1. Posterior recognizers exclude uncommitted current_input; Events excludes time-dormant & closed hooks.
+    // A pending background motive can be due without being ready for payoff.
+    let mut recognition_state = state.clone();
+    let drama = recognition_state.drama.as_mut().unwrap();
+    drama.creative.running_gag = None;
+    let hooks = &mut drama.creative.hooks;
+    let mut established = hooks
+        .iter()
+        .find(|h| h.id == "hk-scheduled")
+        .unwrap()
+        .clone();
+    established.id = "hk-established".into();
+    established.detail = "UNRESOLVED_MOTIVE".into();
+    established.earliest_time = None;
+    hooks.push(established);
+
+    // 1. Posterior recognizers exclude uncommitted current_input; Events rechecks time-dormant hooks and excludes closed hooks.
     let session = WorldPlanningSession::new(
-        nekos::components::planning::state::StoredPlanningState::new(state.clone())
+        nekos::components::planning::state::StoredPlanningState::new(recognition_state)
             .check()
             .unwrap(),
         &planning_cfg,
         story.clone(),
         UNCOMMITTED_SENTINEL.into(),
         "matrix-seed".into(),
+        "fixture-writer",
     )
     .unwrap();
     let mut posterior = session.recognition_tasks().unwrap();
@@ -1668,7 +1686,8 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
             req.task.label()
         );
         if req.task == PlanningTask::Events {
-            assert!(!text.contains("SCHEDULED_DORMANT_HOOK_DETAIL"));
+            assert!(text.contains("SCHEDULED_DORMANT_HOOK_DETAIL"));
+            assert!(text.contains("UNRESOLVED_MOTIVE"));
             assert!(!text.contains("CLOSED_HOOK_DETAIL"));
             assert!(text.contains("OPEN_HOOK_DETAIL"));
             assert!(text.contains("SELECTED_PAYOFF_DETAIL"));
@@ -1678,48 +1697,37 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
     let bg_req = session.background_task().unwrap();
     assert!(bg_req.request.input.text().contains(UNCOMMITTED_SENTINEL));
 
-    // 2. InputConstraints filters pending_hooks to Ready hooks only (excluding Proposed, time-dormant Established, and Recovered).
-    let ic_req = session
-        .input_constraints_task()
-        .unwrap()
-        .expect("input_constraints task");
-    let ic_json: serde_json::Value = serde_json::from_str(&ic_req.request.input.text()).unwrap();
-    assert_eq!(ic_json["current_input"], UNCOMMITTED_SENTINEL);
-    let pending_hooks = ic_json["pending_hooks"].as_array().unwrap();
-    let pending_ids: BTreeSet<&str> = pending_hooks
-        .iter()
-        .map(|h| h["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(pending_ids, BTreeSet::from(["hk-open", "hk-payoff"]));
-    for hook in pending_hooks {
-        let obj = hook.as_object().unwrap();
-        assert_eq!(obj.len(), 2, "PendingHookView should expose only id/detail");
-        assert!(obj.contains_key("id") && obj.contains_key("detail"));
+    // The tone gate identifies current interaction targets without a hook inventory.
+    let tone = session.turn_tone_task().unwrap().unwrap();
+    let text = tone.request.input.text();
+    assert!(text.contains(UNCOMMITTED_SENTINEL));
+    assert!(
+        tone.request
+            .instructions
+            .contains("固定 NPC 名单（characters）")
+    );
+    for marker in [
+        "UNRESOLVED_MOTIVE",
+        "OPEN_HOOK_DETAIL",
+        "SELECTED_PAYOFF_DETAIL",
+        "OFFSCREEN_PRIVATE_ACTION",
+        "SCHEDULED_DORMANT_HOOK_DETAIL",
+    ] {
+        assert!(!text.contains(marker), "{marker}");
     }
 
-    // 3. Setups routes time-dormant hook (earliest_time) into scheduled_hooks and not active_hooks.
-    let setups_plan = session
-        .setup_generation_plan()
-        .unwrap()
-        .expect("setup generation plan");
-    let setups_json: serde_json::Value =
-        serde_json::from_str(&setups_plan.request.request.input.text()).unwrap();
-    let active_details: BTreeSet<&str> = setups_json["active_hooks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|h| h["detail"].as_str().unwrap())
-        .collect();
-    let scheduled_hooks = setups_json["scheduled_hooks"].as_array().unwrap();
-    assert!(!active_details.contains("SCHEDULED_DORMANT_HOOK_DETAIL"));
-    assert!(!active_details.contains("CLOSED_HOOK_DETAIL"));
-    assert!(active_details.contains("OPEN_HOOK_DETAIL"));
-    assert_eq!(scheduled_hooks.len(), 1);
-    assert_eq!(scheduled_hooks[0]["detail"], "SCHEDULED_DORMANT_HOOK_DETAIL");
-    assert_eq!(
-        scheduled_hooks[0]["earliest_time"],
-        "2026-09-03T18:00:00+09:00"
-    );
+    // Foreground reconciliation only sees the previous roster and committed history.
+    if let Some(task) = session.foreground_task().unwrap() {
+        let text = task.request.input.text();
+        for marker in [
+            UNCOMMITTED_SENTINEL,
+            "SCHEDULED_DORMANT_HOOK_DETAIL",
+            "OFFSCREEN_PRIVATE_ACTION",
+            "OPEN_HOOK_DETAIL",
+        ] {
+            assert!(!text.contains(marker), "{marker}");
+        }
+    }
 
     // 4. Options request path only exposes foreground via OptionsWorldView.
     let options_requests = Arc::new(Mutex::new(Vec::new()));
@@ -1934,5 +1942,39 @@ async fn component_request_projections_guard_recognizers_input_constraints_optio
             !rep_input_text.contains(forbidden),
             "Repetition::prepare leaked `{forbidden}`"
         );
+    }
+}
+
+#[test]
+fn dropping_payoff_keeps_the_concurrent_character_direction_in_writer_and_review() {
+    let (mut state, inputs, _, _) = rich_fixture();
+    let cfg = planning_config::checked().writer_contracts();
+    let project = |s: &PlanningState| {
+        let w = serde_json::to_string(&inputs.writing_view(Some(s), 3, &cfg).unwrap()).unwrap();
+        let mut r = serde_json::to_string(&s.review_view(3, &inputs.background().visible)).unwrap();
+        let drama = s.drama.as_ref().unwrap();
+        let proposals = catalog(drama, 3);
+        r.push_str(&serde_json::to_string(&proposals).unwrap());
+        [w, r]
+    };
+    for text in project(&state) {
+        assert!(text.contains("CHAR_INTENT_TEXT") && text.contains("PAYOFF_OPENING_CUE"));
+    }
+    let d = state.drama.as_mut().unwrap();
+    let proposals = ProposalCatalog::new(catalog(d, 3));
+    let checked = Rejections::new(vec![ProposalRejection {
+        proposal_ref: "payoff:hk-payoff:turn-3".into(),
+        scope: RejectionScope::CurrentProposal,
+        faulty_premise: "stale plan".into(),
+        basis: "replaced".into(),
+    }])
+    .check(&proposals, true)
+    .unwrap();
+    let mut rows = vec![];
+    checked.merge_into(&mut rows, "audit", 3);
+    d.reject_proposals(&rows, &[3, 6, 12]);
+    for text in project(&state) {
+        assert!(text.contains("CHAR_INTENT_TEXT"));
+        assert!(!text.contains("PAYOFF_OPENING_CUE"));
     }
 }

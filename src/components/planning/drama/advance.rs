@@ -6,6 +6,16 @@ pub(crate) struct RoundDecision {
     pub allow_event_design: bool,
     pub target: Option<CreativeTarget>,
 }
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Plot {
+    FacetComedy,
+    Payoff,
+    ReactiveComedy,
+    ComedyEscalation,
+    Environment,
+    WishSurface,
+}
 #[derive(Debug, Clone)]
 pub(crate) enum CreativeTarget {
     Comedy {
@@ -14,7 +24,7 @@ pub(crate) enum CreativeTarget {
     },
     Payoff(String),
     ReactiveComedy {
-        required_actors: Vec<String>,
+        interaction_targets: Vec<String>,
         pending_requests: Vec<super::activity::PendingRequest>,
     },
     ComedyEscalation {
@@ -32,6 +42,8 @@ pub(crate) enum CreativeTarget {
 
 #[derive(Clone, Copy)]
 pub struct DramaAdvanceContext<'a> {
+    pub writer_policy: crate::components::planning::config::WriterPolicy,
+    pub checked_motive: Option<&'a str>,
     pub config: &'a super::DramaConfig<super::ConfigChecked>,
     pub committed_foreground: &'a [String],
     pub player: &'a str,
@@ -129,14 +141,14 @@ impl DramaState {
         self.replaced.clear();
         let leave = self.draw_departure_permissions(ctx, a, candidates);
         trace.draw_departure_permissions = leave.clone();
+        let plot_open = trace.plot_roll < ctx.writer_policy.plot_probability;
+        let character_open = trace.character_roll < ctx.writer_policy.character_probability;
         let allow_event_design = !self.strongly_coupled();
         if let Some(gag) = self.creative.running_gag.as_ref()
             && gag.status == super::events::RunningGagStatus::Active
         {
             let reason = if !allow_event_design {
                 Some("强活动耦合打断了连续笑点")
-            } else if a.block_new_reason.is_some() {
-                Some("玩家本轮明确拒绝或禁止新创作安排")
             } else if !gag.actors.iter().any(|actor| foreground.contains(actor)) {
                 Some("连续笑点核心角色已全部离开现场")
             } else {
@@ -151,55 +163,45 @@ impl DramaState {
                 self.creative.ended_running_gags.push(gag);
             }
         }
-        let escalation = (allow_event_design
-            && config.event_designer().comedy_escalation.enabled
-            && a.block_new_reason.is_none())
-        .then(|| {
-            self.creative
-                .running_gag
-                .as_ref()
-                .filter(|g| {
-                    g.status == super::events::RunningGagStatus::Active && !g.pending_beat_review
-                })
-                .map(|g| g.id.clone())
-        })
-        .flatten();
-        let reactive_target = (allow_event_design
-            && escalation.is_none()
-            && a.block_new_reason.is_none())
-        .then(|| {
-            self.draw_reactive_comedy(
-                ctx,
-                a,
-                foreground,
-                turn_tone,
-                scene_transition,
-                &mut trace,
-            )
-        })
-        .flatten();
+        let escalation = (allow_event_design && config.event_designer().comedy_escalation.enabled)
+            .then(|| {
+                self.creative
+                    .running_gag
+                    .as_ref()
+                    .filter(|g| {
+                        g.status == super::events::RunningGagStatus::Active
+                            && !g.pending_beat_review
+                    })
+                    .map(|g| g.id.clone())
+            })
+            .flatten();
+        let reactive_target = (allow_event_design && plot_open && escalation.is_none())
+            .then(|| {
+                self.draw_reactive_comedy(
+                    ctx,
+                    a,
+                    foreground,
+                    turn_tone,
+                    scene_transition,
+                    &mut trace,
+                )
+            })
+            .flatten();
         let payoff = (allow_event_design
+            && plot_open
             && escalation.is_none()
             && reactive_target.is_none()
-            && a.block_new_reason.is_none()
             && foreground.iter().any(|actor| actor != ctx.player))
         .then(|| self.creative.ready_hook(turn).map(|h| h.id.clone()))
         .flatten();
         let increment = *config.turn_pressure()
             + minutes.min(*config.minute_cap()) / *config.minutes_per_pressure();
-        let can_draw_ordinary = self.cooldown_remaining == 0
-            && a.block_new_reason.is_none()
-            && self.allocation_budget(config).remaining() > 0;
-        let high_pressure_ordinary = payoff.is_some()
-            && can_draw_ordinary
-            && self.pressure + increment
-                >= config.event_designer().payoff.ordinary_priority_pressure;
         let mut environment_target = None;
         if allow_event_design
+            && plot_open
             && escalation.is_none()
             && reactive_target.is_none()
             && payoff.is_none()
-            && a.block_new_reason.is_none()
             && config.event_designer().environment.enabled
         {
             environment_target =
@@ -212,14 +214,12 @@ impl DramaState {
                 Some("comedy_escalation_priority")
             } else if reactive_target.is_some() {
                 Some("reactive_comedy_priority")
-            } else if high_pressure_ordinary {
-                Some("high_pressure_ordinary_priority")
+            } else if !plot_open {
+                Some("writer_plot_policy")
             } else if payoff.is_some() {
                 Some("ready_payoff_priority")
             } else if environment_target.is_some() {
                 Some("environment_priority")
-            } else if a.block_new_reason.is_some() {
-                Some("explicit_player_block")
             } else if turn_tone.is_some_and(|t| t.tone_category.blocks_wish()) {
                 Some("turn_tone_blocked")
             } else {
@@ -236,87 +236,55 @@ impl DramaState {
         } else {
             None
         };
+        // A new persona direction can share a turn with a plot beat. The optional
+        // comedy design for its facet still uses the single creative slot.
+        let mut target = if let Some(gag_id) = escalation {
+            Some(CreativeTarget::ComedyEscalation { gag_id })
+        } else {
+            reactive_target
+                .or_else(|| payoff.map(CreativeTarget::Payoff))
+                .or(environment_target)
+                .or(wish_target)
+        };
         let allow_facet_comedy = allow_event_design
-            && escalation.is_none()
+            && plot_open
+            && target.is_none()
             && turn_tone.is_none_or(|t| t.tone_category.allows_facet_comedy());
-        let mut fast_comedy = None;
-        let mut high_pressure_installed = false;
-        if reactive_target.is_some() {
-            trace.skip = Some("reactive comedy takes priority".into());
-        } else if high_pressure_ordinary {
-            fast_comedy = self.draw_ordinary(
-                ctx,
-                candidates,
-                &leave,
-                &mut trace,
-                increment,
-                allow_facet_comedy,
-            )?;
-            high_pressure_installed = self.has_pending_ordinary_draw()
-                || self.directions.iter().any(|d| d.core.created_turn == turn);
-        } else if payoff.is_some() {
-            if can_draw_ordinary {
-                self.pressure += increment;
-                if !self.pressure.is_finite() {
-                    return Err(invalid("pressure overflow"));
-                }
-                trace.increment = increment;
-            }
-            trace.skip = Some("ready payoff takes priority".into());
-        } else if environment_target.is_some() {
-            trace.skip = Some("environment intervention takes priority".into());
-        } else if wish_target.is_some() {
-            trace.skip = Some("character wish takes priority".into());
-        } else if self.cooldown_remaining > 0 {
+        if self.cooldown_remaining > 0 {
             self.cooldown_remaining -= 1;
             trace.skip = Some("cooldown".into());
-        } else if a.block_new_reason.is_some() {
-            trace.skip = Some("explicit player rejection/prohibition".into());
+        } else if !character_open {
+            trace.skip = Some("writer_character_policy".into());
         } else if self.allocation_budget(config).remaining() == 0 {
             trace.skip = Some("direction capacity full".into());
-        } else {
-            fast_comedy = self.draw_ordinary(
-                ctx,
-                candidates,
-                &leave,
-                &mut trace,
-                increment,
-                allow_facet_comedy,
-            )?;
-        }
-        let target = if !allow_event_design {
-            None
-        } else if let Some(gag_id) = escalation {
-            Some(CreativeTarget::ComedyEscalation { gag_id })
-        } else if let Some(reactive) = reactive_target {
-            Some(reactive)
-        } else if high_pressure_installed {
-            if let Some(facet_comedy) = fast_comedy
-                && let Some(direction) = self.directions.iter().find(|d| d.core.created_turn == turn)
-            {
-                Some(CreativeTarget::Comedy {
-                    direction_id: direction.core.id.clone(),
-                    facet_comedy,
-                })
-            } else {
-                None
-            }
-        } else if let Some(hook_id) = payoff {
-            Some(CreativeTarget::Payoff(hook_id))
-        } else if let Some(environment) = environment_target {
-            Some(environment)
-        } else if let Some(wish) = wish_target {
-            Some(wish)
-        } else if let Some(facet_comedy) = fast_comedy
-            && let Some(direction) = self.directions.iter().find(|d| d.core.created_turn == turn)
+        } else if let Some(facet_comedy) = self.draw_ordinary(
+            ctx,
+            candidates,
+            &leave,
+            &mut trace,
+            increment,
+            allow_facet_comedy,
+        )? && let Some(direction) =
+            self.directions.iter().find(|d| d.core.created_turn == turn)
         {
-            Some(CreativeTarget::Comedy {
+            target = Some(CreativeTarget::Comedy {
                 direction_id: direction.core.id.clone(),
                 facet_comedy,
+            });
+        }
+        trace.plot = target.as_ref().and_then(|t| {
+            Some(match t {
+                CreativeTarget::Comedy { facet_comedy, .. } if !facet_comedy.requested => {
+                    return None;
+                }
+                CreativeTarget::Comedy { .. } => Plot::FacetComedy,
+                CreativeTarget::Payoff(_) => Plot::Payoff,
+                CreativeTarget::ReactiveComedy { .. } => Plot::ReactiveComedy,
+                CreativeTarget::ComedyEscalation { .. } => Plot::ComedyEscalation,
+                CreativeTarget::Environment { .. } => Plot::Environment,
+                CreativeTarget::WishSurface { .. } => Plot::WishSurface,
             })
-        } else {
-            None
-        };
+        });
         trace.pressure_after = self.pressure;
         trace.cooldown_after = self.cooldown_remaining;
         self.decided_at = Some(at.into());
@@ -342,23 +310,20 @@ impl DramaState {
         }
         let skip = if self.creative.running_gag.is_some() {
             Some("active_running_gag")
-        } else if assessment.block_new_reason.is_some() {
-            Some("explicit_player_block")
         } else if !foreground.iter().any(|actor| actor != ctx.player) {
             Some("no_non_player_npc")
         } else {
             match turn_tone {
                 None => Some("turn_tone_not_run"),
                 Some(t) if !t.tone_category.allows_reactive_comedy() => Some("turn_tone_blocked"),
-                Some(_)
-                    if assessment
-                        .required_actors
+                Some(t)
+                    if t.interaction_targets
                         .iter()
                         .any(|actor| !foreground.contains(actor)) =>
                 {
-                    Some("required_actor_offscreen")
+                    Some("interaction_target_offscreen")
                 }
-                Some(_) if assessment.required_actors.is_empty() && scene_transition => {
+                Some(t) if t.interaction_targets.is_empty() && scene_transition => {
                     Some("scene_transition")
                 }
                 Some(_) => None,
@@ -387,7 +352,7 @@ impl DramaState {
             skip: (!triggered).then(|| "probability_roll".into()),
         });
         triggered.then(|| CreativeTarget::ReactiveComedy {
-            required_actors: assessment.required_actors.clone(),
+            interaction_targets: tone.interaction_targets.clone(),
             pending_requests: assessment
                 .pending_requests
                 .iter()

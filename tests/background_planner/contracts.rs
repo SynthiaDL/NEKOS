@@ -150,8 +150,8 @@ fn public_background_boundary_rejects_silent_exit_and_accepts_split_exits() {
     let mut via_offscreen = base_exit();
     via_offscreen.offscreen_exits.push(OffscreenExit {
         actor: exiting.clone(),
-        reason: OffscreenExitReason::LeftInPriorTurn,
-        basis: "上一轮已提交正文写明她推门离开".into(),
+        reason: OffscreenExitReason::PlayerLeft,
+        basis: "主控离开原来的位置，她留在店内".into(),
     });
     p.check_background(Background::new(via_offscreen)).unwrap();
 }
@@ -244,7 +244,7 @@ fn parallel_schemas_omit_redundant_evidence_text() {
     assert!(background.schema["properties"].get("drama").is_none());
     for task in planner.recognition_tasks().unwrap() {
         if task.task == nekos::components::planning::PlanningTask::Events {
-            let output = serde_json::json!({"reviews":[],"facts":{"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}});
+            let output = serde_json::json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}});
             jsonschema::validate(&task.request.schema, &output).unwrap();
         }
         let properties = task.request.schema["properties"].as_object().unwrap();
@@ -328,6 +328,7 @@ fn background_only_configuration_never_loads_drama_resources() {
         fixture.context().clone(),
         "continue".into(),
         "root".into(),
+        "fixture-writer",
     )
     .unwrap();
     assert!(session.background_task().is_ok());
@@ -367,6 +368,7 @@ fn checked_planning_prompts_render_the_session_player_character() {
         fixture.context().clone(),
         "continue".into(),
         "root".into(),
+        "fixture-writer",
     )
     .unwrap();
     let expected_characters = serde_json::to_string(&settings.planner().characters).unwrap();
@@ -438,6 +440,7 @@ fn background_task_binds_configured_history_policy_and_prefix_scope() {
         planner.context().clone(),
         "continue".into(),
         "root".into(),
+        "fixture-writer",
     )
     .unwrap();
     let mut recent = session.background_task().unwrap();
@@ -499,24 +502,31 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
         context,
         "继续聊天".into(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap();
 
     let mut requests = session.recognition_tasks().unwrap();
-    requests.push(session.input_constraints_task().unwrap().unwrap());
     requests.push(session.coupling_task().unwrap().unwrap());
     requests.push(session.turn_tone_task().unwrap().unwrap());
     requests.push(session.environment_gate_task().unwrap().unwrap());
     requests.push(session.wish_gate_task().unwrap().unwrap());
     requests.push(session.wish_generation_plan().unwrap().unwrap().request);
-    let setups = session.setup_generation_plan().unwrap().unwrap();
-    assert!(
-        setups.request.request.instructions.contains(&format!(
-            "## 候选数量上限（candidate_count）\n{}",
-            checked.drama().unwrap().event_designer().setups.candidate_count
-        ))
+    let task = requests
+        .iter()
+        .find(|t| t.task == nekos::components::planning::PlanningTask::Events)
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&task.request.input.text()).unwrap();
+    assert_eq!(
+        json["drama"]["candidate_count"],
+        checked
+            .drama()
+            .unwrap()
+            .event_designer()
+            .setups
+            .candidate_count
     );
-    requests.push(setups.request);
+    assert!(json["drama"]["target_turns"].is_array());
     let mut char_req = session.characterization_task().unwrap().unwrap();
     char_req.bind(session.context(), "att", "req").unwrap();
     let char_logical = char_req.request.logical_context.as_ref().unwrap();
@@ -551,7 +561,7 @@ fn static_catalogs_and_constants_live_in_instructions_and_only_scene_is_fixed() 
             assert!(drama.get("relationship_groups").is_none(), "{label}");
         }
         if task.task == nekos::components::planning::PlanningTask::Coupling
-            || task.task == nekos::components::planning::PlanningTask::InputConstraints
+            || task.task == nekos::components::planning::PlanningTask::TurnTone
         {
             assert!(
                 task.request

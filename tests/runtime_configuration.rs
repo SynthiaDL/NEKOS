@@ -209,7 +209,7 @@ async fn background_only_custom_assembly_requires_only_its_own_planning_client()
     let bindings = clients(&config);
     assert_eq!(
         bindings.planning.keys().copied().collect::<Vec<_>>(),
-        vec![PlanningTask::Background]
+        vec![PlanningTask::Background, PlanningTask::Foreground]
     );
     assert!(assemble(storage, config, bindings).is_ok());
 }

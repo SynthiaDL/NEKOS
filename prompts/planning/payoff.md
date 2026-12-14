@@ -1,6 +1,6 @@
 # 伏笔回收切入（payoff）
 
-依据完整人设、已提交历史、`current_time`、`foreground` 与 `current_input`，判断 `task` 提供的待回收伏笔（`detail` 及可选 `earliest_time`、`evidence` 轮次）眼下能否由在场人物自然提起、察觉或推进；无自然切入直接返回 `{"candidates": []}`。
+依据完整人设、已提交历史、`current_time`、`foreground` 与 `current_input`，判断 `task` 提供的待回收伏笔（`detail` 及可选 `earliest_time`、`evidence` 轮次）眼下能否由在场人物自然提起、察觉或推进；尊重主控已给的答复，不重复索要已被拒绝的安排，不把对方另提的时间或条件说成已获同意；无自然切入直接返回 `{"candidates": []}`。
 
 返回 `candidates`（`0` 至下方 `candidate_count` 上限），只返回请求 JSON Schema 规定的结构，不使用工具，不添加评分。不召来离屏人物，不新增玩家言行或承诺，不预设互动对象反应，不默认追求危机或高意外。
 

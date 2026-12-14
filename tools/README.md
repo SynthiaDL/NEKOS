@@ -34,7 +34,7 @@ python3 tools/count_rust.py
 | `structured_probe` | 执行冻结的原始结构化请求 | 显式指定后端/模型参数与冻结的指令、输入、schema 文件，按当前 runtime 规则校验并执行无持久化调用，将结果与计量写入输出文件；完整命令行参数见 `--help` 或 [structured_probe.rs](src/bin/structured_probe.rs)。 |
 | `planner_latency_probe` | 识别任务耗时与语义校验探测 | 支持 `--component`（`drama_persona`、`drama_interaction`、`drama_events`、`drama_characterizations`、`relationships`）复用生产请求与语义校验，支持 `--request-file` 回放归档请求与 `--continuous` 追加历史。注：`drama_characterizations` 与 `relationships` 仅运行隔离识别与校验，不执行选角或概率抽取；`relationships` 在普通 Drama 关闭时亦可运行（仍须显式提供 `--backend`/`--model`）。 |
 | `persona_probe` | 离线导出并校验 Persona 任务 | 仅加载 `--config planning.toml`，可选 `--result` 离线校验，不调用模型。 |
-| `drama_probe` | 隔离导出/调用 Comedy、Setups、Payoff | `--phase comedy\|setups\|payoff` 复用生产 prompt、schema 与 `components::planning::designer` 校验（Payoff `candidate_count` 为上限，接受 `0..=N`）；默认仅导出，加 `--call` 才显式触发模型调用。 |
+| `drama_probe` | 隔离导出/调用 Comedy、Payoff | `--phase comedy\|payoff` 复用生产 prompt、schema 与 `components::planning::designer` 校验（Payoff `candidate_count` 为上限，接受 `0..=N`）；默认仅导出，加 `--call` 才显式触发模型调用。 |
 | `comedy_latency_probe` | 1 候选 vs 5 候选成对延迟对照 | 交替顺序执行，`--export-only` 仅导出请求（仍需 `NEKOS_CONFIG`）。 |
 | `corrector_backend_probe` | 多后端审校对照实验 | 需同时设置 `NEKOS_CONFIG` 与 `NEKOS_REVIEW_CONFIG`；在 `antigravity` / `codex` / `claude` 上并发运行全上下文审校 lane（可通过 `NEKOS_CLAIM_LEDGER` 启用工具侧 claim ledger 扩展 schema）。 |
 | `corrector_latency_probe` | Claude 全量/滑窗审校三轮延迟探测 | 要求每项审校均配置为 `claude-code`；测量隔离调用的原生会话复用与分 lane 指标（不含 ExpressionTasks 与 workflow 返修决策）。 |
@@ -43,7 +43,7 @@ python3 tools/count_rust.py
 | `expression_task_probe` | 冻结上下文上重放单条 ExpressionTask | 复用生产请求与校验；`context.world=review` 时需提供 `--world` 文件；会发起真实模型调用。 |
 | `brief_dump` | 从 JSONL 快照输出规划简报 | 直接从 stdin 读取 `{key,turn,world}` 输出 `{key,directions:[{actor,facet,new}]}`（无 `--help` 参数），不兼容快照带行号报错。 |
 
-审计 Codex 共享基线与各后端缓存策略/压缩状态时，可用 `db_audit --db <数据库> --session <会话 ID> --backend codex-app-server`（报告展示 `cache_strategy` / `prefix_cache_key` / `compacted` 与达到后端空闲缓存 TTL 的预期未命中计数）。同一基线非压缩原因再次冷建会报告 `ephemeral_base_cold_rebuild`；共享基线派生调用持续滞后或停滞于最新基线同步会按连续区间汇总为 `shared_base_cache_lag`；热复用非压缩会话发生大前缀部分坍塌或命中率腰斩会报告 `cache_ratio_drop`；未达后端空闲 TTL 的零缓存复用未命中会附带空闲间隔报告 `cache_miss_on_reuse`；错误诊断阶段（`*_error` / `*:error`）不误报零用量或缺失 CLI 版本。命中率与同阶段的上一次复用比较，空闲时间按同一前缀在本次调用开始前最近完成的有效调用计算（共享基线的滞后与同步回落按上一次 `ephemeral_base_sync` 计算空闲 TTL）；冷启动提示词膨胀与版本基线漂移优先按单步 `physical_input_tokens` 衡量；连续冷启抖动排除按设计冷建的 `history_prewarm`、空返回 `drama_setups` 触发的主动会话重置、未完成尝试与跨空闲 TTL 的间隔。使用 `--since` 时也会回查窗口前的活动与基线同步，以覆盖跨窗口并发调用。旧记录缺少 `prefix_cache_key` 时，报告会列出无法归属的同步数量。
+审计 Codex 共享基线与各后端缓存策略/压缩状态时，可用 `db_audit --db <数据库> --session <会话 ID> --backend codex-app-server`（报告展示 `cache_strategy` / `prefix_cache_key` / `compacted` 与达到后端空闲缓存 TTL 的预期未命中计数）。同一基线非压缩原因再次冷建会报告 `ephemeral_base_cold_rebuild`；共享基线派生调用持续滞后或停滞于最新基线同步会按连续区间汇总为 `shared_base_cache_lag`；热复用非压缩会话发生大前缀部分坍塌或命中率腰斩会报告 `cache_ratio_drop`；未达后端空闲 TTL 的零缓存复用未命中会附带空闲间隔报告 `cache_miss_on_reuse`；错误诊断阶段（`*_error` / `*:error`）不误报零用量或缺失 CLI 版本。命中率与同阶段的上一次复用比较，空闲时间按同一前缀在本次调用开始前最近完成的有效调用计算（共享基线的滞后与同步回落按上一次 `ephemeral_base_sync` 计算空闲 TTL）；冷启动提示词膨胀与版本基线漂移优先按单步 `physical_input_tokens` 衡量；连续冷启抖动排除按设计冷建的 `history_prewarm`、历史存档中空返回 `drama_setups` 触发的主动会话重置、未完成尝试与跨空闲 TTL 的间隔。使用 `--since` 时也会回查窗口前的活动与基线同步，以覆盖跨窗口并发调用。旧记录缺少 `prefix_cache_key` 时，报告会列出无法归属的同步数量。
 
 > 命令行参数以各 `clap` 工具的 `--help` 及 [tools/src/bin/](src/bin) 源码为准（`brief_dump` 无 `--help`）。
 

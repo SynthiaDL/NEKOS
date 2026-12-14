@@ -1,12 +1,12 @@
 # 反应式强喜剧包袱核（reactive_comedy）
 
-结合 `task.required_actors`、`task.pending_requests`、完整人设、已提交对话记录、`visible_changes`、`current_input` 与 `foreground`，在存在即时强喜剧支点的回合设计尖锐、贴合日常群像感的强喜剧包袱核（`phase = "reactive_comedy"`）。只返回请求 JSON Schema 规定的结构（`0` 至下方 `candidate_count` 上限），不使用工具，不添加评分。
+结合 `task.interaction_targets`、`task.pending_requests`、完整人设、已提交对话记录、`visible_changes`、`current_input` 与 `foreground`，在存在即时强喜剧支点的回合设计尖锐、贴合日常群像感的强喜剧包袱核（`phase = "reactive_comedy"`）。只返回请求 JSON Schema 规定的结构（`0` 至下方 `candidate_count` 上限），不使用工具，不添加评分。
 
 ## 准入与锐度
 
 - **大胆出手**：`current_input` 抛出夸张脑洞/极端后果、拍板触及角色执念的禁令限制、出现鲜明字面歧义，或玩家明确追问/较真角色刚立下的荒唐要求与歪理时，淘汰平庸第一反应，比对 2–3 个角度选出最离谱却严丝合缝贴合角色本性的方案。警惕套用记账/盖章/津贴/新家规万能公式。
 - **主动留空 `[]`**：只是普通日常互损、平实辩解或会打断温存/正事时，返回 `{"candidates": []}` 把轻喜剧还给正文。
-- **尊重接球人**：优先以 `task.required_actors` 或 `task.pending_requests` 涉及角色及其当前搭档为核心，不无故让无关旁人抢话。
+- **尊重接球人**：优先以 `task.interaction_targets` 或 `task.pending_requests` 涉及角色及其当前搭档为核心，不无故让无关旁人抢话。
 
 ## 模式判断（`mode`: `"closing"` | `"volley"`）
 

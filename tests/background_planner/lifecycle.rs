@@ -140,7 +140,6 @@ fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire(
                     present: false,
                 })
                 .collect(),
-            block_new_reason: Some("本轮不新增活动".into()),
             pending_requests: vec![],
             activity_turns: vec![
                 nekos::components::planning::drama::activity::Turn {
@@ -154,7 +153,6 @@ fn committed_interruption_retires_direction_and_unplanted_proposed_hooks_expire(
                     activities: vec![],
                 },
             ],
-            required_actors: vec![],
             facts: FactReview::default(),
         }),
     };

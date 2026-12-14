@@ -14,7 +14,6 @@ use tokio::sync::Barrier;
 
 const GROUP: &str = "vanilla_chocola_fond";
 const CANDIDATE: &str = "vanilla_chocola:fond_amusement";
-const BLOCKED_INPUT: &str = "本轮不要额外安排关系角色化，自然承接已有互动";
 
 #[derive(Clone)]
 struct RelationshipClient {
@@ -45,12 +44,6 @@ impl StructuredClient for RelationshipClient {
     ) -> nekos_inference::BackendFuture<'_, ModelOutput<Value>> {
         Box::pin(async move {
             let input: Value = serde_json::from_str(&request.input.text())?;
-            if request.name == PlanningTask::InputConstraints.label() {
-                return Ok(output(
-                    json!({"required_actors":[], "rejected_hook_ids":[], "events_block_new_reason":null,
-                    "relationships_block_new_reason": (input["current_input"] == BLOCKED_INPUT).then_some("本轮明确禁止额外关系角色化")}),
-                ));
-            }
             assert_eq!(request.name, PlanningTask::Relationships.label());
             assert!(input.get("current_input").is_none());
             self.calls.lock().unwrap().push(input.clone());
@@ -166,10 +159,7 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()))
-    .fixture_client(
-        [PlanningTask::Relationships, PlanningTask::InputConstraints],
-        Arc::new(client.clone()),
-    );
+    .fixture_client([PlanningTask::Relationships], Arc::new(client.clone()));
     assert!(
         failing
             .run_turn(&session.id, "继续看图鉴", "relationship-fail")
@@ -194,10 +184,7 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()))
-    .fixture_client(
-        [PlanningTask::Relationships, PlanningTask::InputConstraints],
-        Arc::new(client.clone()),
-    );
+    .fixture_client([PlanningTask::Relationships], Arc::new(client.clone()));
     runtime
         .run_turn(&session.id, "继续看图鉴", "relationship-retry")
         .await
@@ -274,10 +261,7 @@ async fn natural_prose_realization_resets_accumulation_without_a_selected_charac
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()))
-    .fixture_client(
-        [PlanningTask::Relationships, PlanningTask::InputConstraints],
-        Arc::new(client.clone()),
-    );
+    .fixture_client([PlanningTask::Relationships], Arc::new(client.clone()));
     runtime
         .run_turn(&session.id, "继续看图鉴", "relationship-natural")
         .await
@@ -318,10 +302,7 @@ async fn competing_commits_do_not_accumulate_the_same_opportunity_twice() {
         )
         .unwrap()
         .with_fixture_background(Arc::new(EndpointClient::default()))
-        .fixture_client(
-            [PlanningTask::Relationships, PlanningTask::InputConstraints],
-            Arc::new(client.clone()),
-        )
+        .fixture_client([PlanningTask::Relationships], Arc::new(client.clone()))
     };
     let left = make(FakeWriter::concurrent(ready.clone()));
     let right = make(FakeWriter::successful(1));
@@ -351,81 +332,38 @@ async fn competing_commits_do_not_accumulate_the_same_opportunity_twice() {
 }
 
 #[tokio::test]
-async fn current_relationship_prohibition_blocks_scheduling_but_still_consumes_actual_prose() {
+async fn relationship_only_scheduling_is_driven_by_committed_opportunities() {
     let (_dir, storage) = database().await;
     let session = seed(&storage).await;
     let client = RelationshipClient::default();
-    let writer = FakeWriter::new(vec![
-        Ok(draft("巧克力：这页的草莓蛋糕好漂亮。")),
-        Ok(draft("香草：我最喜欢巧克力这样开心的样子。")),
-        Ok(draft("巧克力：我再翻一页。")),
-        Ok(draft("香草：这里还有别的蛋糕。")),
-    ]);
+    let writer = FakeWriter::new(vec![Ok(draft("香草：我最喜欢巧克力这样开心的样子。"))]);
     let runtime = fixture_runtime(
         storage.clone(),
         writer.clone(),
-        FakeReviewClient::passing(4),
+        FakeReviewClient::passing(1),
         relationship_prompts(1.0, 0.05),
     )
     .unwrap()
     .with_fixture_background(Arc::new(EndpointClient::default()))
-    .fixture_client(
-        [PlanningTask::Relationships, PlanningTask::InputConstraints],
-        Arc::new(client),
+    .fixture_client([PlanningTask::Relationships], Arc::new(client.clone()));
+    runtime
+        .run_turn(&session.id, "嘉祥：你俩别闹了。", "relationship-only")
+        .await
+        .unwrap();
+    assert_eq!(client.calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        writer_world(&writer.writes.lock().unwrap()[0])["relationship_characterization"]["actor"],
+        "香草"
     );
-    runtime
-        .run_turn(
-            &session.id,
-            "希望香草说最喜欢巧克力，但这句话还没有发生",
-            "relationship-before-prohibition",
-        )
-        .await
+    let attempts = storage.attempts(&session.id).await.unwrap();
+    let current = attempts
+        .iter()
+        .find(|a| a.request_id == "relationship-only")
         .unwrap();
-    let current = storage.get_session(&session.id).await.unwrap();
-    let selected = planning_state(&storage, &current.boundary()).await.unwrap();
-    assert_eq!(selected.relationships.groups[GROUP].missed_opportunities, 1);
-    assert!(selected.relationships.choice.is_some());
-
-    runtime
-        .run_turn(&session.id, BLOCKED_INPUT, "relationship-prohibited")
-        .await
-        .unwrap();
-    let current = storage.get_session(&session.id).await.unwrap();
-    let blocked = planning_state(&storage, &current.boundary()).await.unwrap();
-    assert_eq!(blocked.relationships.groups[GROUP].missed_opportunities, 1);
-    assert!(blocked.relationships.choice.is_none());
-
-    runtime
-        .run_turn(
-            &session.id,
-            BLOCKED_INPUT,
-            "relationship-prohibited-observe",
-        )
-        .await
-        .unwrap();
-    let current = storage.get_session(&session.id).await.unwrap();
-    let observed = planning_state(&storage, &current.boundary()).await.unwrap();
-    assert_eq!(observed.relationships.groups[GROUP].missed_opportunities, 0);
-    assert_eq!(observed.relationships.groups[GROUP].evidence_through, 3);
-    assert!(observed.relationships.choice.is_none());
-
-    runtime
-        .run_turn(&session.id, "继续看图鉴", "relationship-allowed-again")
-        .await
-        .unwrap();
-    let current = storage.get_session(&session.id).await.unwrap();
-    let resumed = planning_state(&storage, &current.boundary()).await.unwrap();
-    assert_eq!(resumed.relationships.groups[GROUP].missed_opportunities, 1);
-    assert_eq!(resumed.relationships.choice.as_ref().unwrap().turn, 5);
-    let captured_inputs = writer.writes.lock().unwrap();
-    assert!(captured_inputs[1..3].iter().all(|input| {
-        writer_world(input)
-            .get("relationship_characterization")
-            .is_none()
-    }));
+    let stages = storage.stages(&current.id).await.unwrap();
     assert!(
-        writer_world(&captured_inputs[3])
-            .get("relationship_characterization")
-            .is_some()
+        stages
+            .iter()
+            .all(|s| s.stage != PlanningTask::TurnTone.label())
     );
 }

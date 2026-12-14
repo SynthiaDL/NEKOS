@@ -32,10 +32,10 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 | 理解 CLI 交互契约、标准流边界、中断安全与四层代码分层 | [CLI 契约与交互架构](dev/architecture/cli.md) |
 | 理解事务、分支边界、幂等提交与显式迁移契约 | [持久化与分支边界](dev/architecture/persistence.md)、[迁移工具](../storage-migrate/README.md) |
 | 理解模型后端协议、隔离边界、`CacheStrategy`、Compaction 状态机与 `PrefixGroup` | [模型后端](dev/architecture/backends.md) |
-| 理解识别、选角、人物特质、独立关系与七级创作调度 | [规划、选角与创作](dev/behavior/planning.md) |
+| 理解识别、选角、人物特质、独立关系与人物、剧情分路调度 | [规划、选角与创作](dev/behavior/planning.md) |
 | 理解正文生成、审校返修、重复修正、表达控制与建议选项 | [写作、审校与辅助生成](dev/behavior/writing-and-review.md) |
 | 维护内置 Nekopara 人物指南、原作证据库与专项回归评测 | [人物指南与来源](dev/authoring/characters.md)、[实验与评估](dev/authoring/evaluation.md) |
-| 查看已采纳架构决策的背景、否决方案与规则例外 | [后端隔离决策](dev/decisions/backend-isolation-proposal.md)、[待机人物愿望决策](dev/decisions/character-wish-proposal.md)、[CLI 通道资源所有权决策](dev/decisions/cli-lane-resource-ownership.md)、[预热会话所有权决策](dev/decisions/prewarm-session-ownership.md) |
+| 查看已采纳架构决策的背景、否决方案与规则例外 | [后端隔离决策](dev/decisions/backend-isolation-proposal.md)、[现场与调度决策](dev/decisions/planning-settlement-and-scheduling.md)、[待机人物愿望决策](dev/decisions/character-wish-proposal.md)、[CLI 通道资源所有权决策](dev/decisions/cli-lane-resource-ownership.md)、[预热会话所有权决策](dev/decisions/prewarm-session-ownership.md) |
 
 ---
 

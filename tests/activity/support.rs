@@ -95,10 +95,8 @@ pub(super) fn fixture(
     };
     let assessment = InterventionAssessment {
         reviews: vec![],
-        block_new_reason: None,
         facts: nekos::components::planning::drama::events::FactReview::default(),
         activity_turns: vec![],
-        required_actors: vec![],
         pending_requests: vec![],
         eligibility: actors
             .iter()

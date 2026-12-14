@@ -1,19 +1,24 @@
 //! Typed recognition assembly and semantic checks over a disposable world preview.
 use super::products::PlannedWorld;
-use super::session::{RelationshipInputReady, RelationshipPending, WorldPlanningSession};
+use super::session::{RelationshipPending, WorldPlanningSession};
 use super::{
-    EventsResult, InputConstraintsResult, InteractionResult, PersonaResult, PlanningRequest,
-    PlanningTask, RecognitionResult, Result, WorldPlanningUpdate, invalid,
+    EventsResult, InteractionResult, PersonaResult, PlanningRequest, PlanningTask,
+    RecognitionResult, Result, WorldPlanningUpdate, invalid,
 };
 use crate::components::context::StoryContext;
 use crate::components::planning::drama::{DramaAdvanceContext, DramaState, InterventionAssessment};
 use crate::components::planning::identity::{BackgroundAcceptanceId, PlanningBoundaryId};
 use crate::components::planning::output::WorldInputs;
 use crate::components::planning::recognition::CharacterizationTemplate;
+use crate::components::planning::relationship::Opportunity;
 use crate::components::planning::state::PlanningState;
 use crate::components::turns::time::timestamp;
 use nekos_contracts::state::Unchecked;
 use std::collections::BTreeSet;
+
+mod settlement;
+pub(super) use settlement::ForegroundDelta;
+pub(crate) use settlement::Settlement;
 
 pub struct Recognition<State = RecognitionPending> {
     state: State,
@@ -23,12 +28,12 @@ pub struct RecognitionPending {
 }
 pub struct RecognitionChecked {
     origin: PlanningBoundaryId,
-    background: BackgroundAcceptanceId,
+    background: Option<BackgroundAcceptanceId>,
     prepared: CheckedRecognition,
 }
 pub(super) enum CheckedRecognition {
     Relationships {
-        input: RelationshipInputReady,
+        opportunities: Vec<Opportunity>,
         observations: Vec<crate::components::planning::relationship::Observation>,
         through: usize,
     },
@@ -54,7 +59,6 @@ pub(super) enum CheckedRecognition {
             >,
         >,
     },
-    InputConstraints(InputConstraintsResult),
 }
 impl Recognition {
     pub fn new(result: RecognitionResult) -> Self {
@@ -110,7 +114,7 @@ pub struct UpdateReady {
     origin: PlanningBoundaryId,
     world: PlanningState,
     output: WorldPlanningUpdate,
-    relationships: Option<RelationshipInputReady>,
+    relationships: Option<Vec<Opportunity>>,
     decision: super::super::drama::RoundDecision,
 }
 impl WorldUpdate<UpdateReady> {
@@ -125,17 +129,20 @@ impl WorldUpdate<UpdateReady> {
         planner.decision = self.state.decision;
         planner.boundary = PlanningBoundaryId::new();
         planner.relationship_finalized = false;
-        planner.relationship_pending = self.state.relationships.map(|input| RelationshipPending {
-            origin: planner.boundary,
-            input,
-        });
+        planner.relationship_pending =
+            self.state
+                .relationships
+                .map(|opportunities| RelationshipPending {
+                    origin: planner.boundary,
+                    opportunities,
+                });
         Ok(())
     }
 }
 
 #[derive(Default)]
 struct Recognitions {
-    relationships: Option<RelationshipInputReady>,
+    relationships: Option<Vec<Opportunity>>,
     persona: Option<PersonaResult>,
     interaction: Option<InteractionResult>,
     events: Option<EventsResult>,
@@ -143,7 +150,6 @@ struct Recognitions {
     turn_tone: Option<crate::components::planning::drama::events::TurnToneVerdict>,
     environment_gate: Option<crate::components::planning::drama::events::EnvironmentGateVerdict>,
     wish_gate: Option<crate::components::planning::drama::events::WishGateVerdict>,
-    input_constraints: Option<InputConstraintsResult>,
 }
 impl Recognitions {
     fn output(
@@ -183,9 +189,6 @@ impl Recognitions {
         let events = self
             .events
             .ok_or_else(|| invalid("missing events result"))?;
-        let constraints = self
-            .input_constraints
-            .ok_or_else(|| invalid("missing input constraints result"))?;
         Ok((
             WorldPlanningUpdate {
                 background,
@@ -193,11 +196,9 @@ impl Recognitions {
                 drama: Some(InterventionAssessment {
                     eligibility: persona.eligibility,
                     activity_turns: interaction.activity_turns,
-                    required_actors: constraints.required_actors,
                     pending_requests: interaction.pending_requests,
                     reviews: events.reviews,
                     facts: events.facts,
-                    block_new_reason: constraints.events_block_new_reason,
                 }),
             },
             self.coupling,
@@ -373,7 +374,14 @@ impl WorldPlanningSession<'_> {
                 value.validate()?;
                 CheckedRecognition::Coupling(value)
             }
-            RecognitionResult::TurnTone(value) => CheckedRecognition::TurnTone(value),
+            RecognitionResult::TurnTone(value) => {
+                crate::components::planning::drama::validate::validate_interaction_targets(
+                    &value.interaction_targets,
+                    &self.characters,
+                    player,
+                )?;
+                CheckedRecognition::TurnTone(value)
+            }
             RecognitionResult::EnvironmentGate(value) => CheckedRecognition::EnvironmentGate(value),
             RecognitionResult::WishGate(value) => {
                 let state = state.ok_or_else(|| invalid("missing drama state"))?;
@@ -442,52 +450,12 @@ impl WorldPlanningSession<'_> {
                 }
                 CheckedRecognition::Interaction { value, activities }
             }
-            RecognitionResult::Events(value) => self.prepare_events(value, &background.value)?,
-            RecognitionResult::InputConstraints(value) => {
-                crate::components::planning::drama::validate::validate_required_actors(
-                    &value.required_actors,
-                    &self.characters,
-                    player,
-                )?;
-                if value
-                    .events_block_new_reason
-                    .as_ref()
-                    .is_some_and(|r| r.trim().is_empty())
-                {
-                    return Err(invalid("empty block reason"));
-                }
-                if value
-                    .relationships_block_new_reason
-                    .as_ref()
-                    .is_some_and(|r| r.trim().is_empty())
-                {
-                    return Err(invalid("relationship prohibition reason must not be empty"));
-                }
-                if let Some(state) = state {
-                    let mut seen_hooks = BTreeSet::new();
-                    for id in &value.rejected_hook_ids {
-                        if !seen_hooks.insert(id)
-                            || !state.creative.hooks.iter().any(|h| {
-                                &h.id == id
-                                    && h.status
-                                        == crate::components::planning::drama::events::HookStatus::Ready
-                            })
-                        {
-                            return Err(invalid(
-                                "rejected hook id must uniquely reference a ready hook",
-                            ));
-                        }
-                    }
-                } else if !value.rejected_hook_ids.is_empty() {
-                    return Err(invalid("rejected hooks require drama state"));
-                }
-                CheckedRecognition::InputConstraints(value)
-            }
+            RecognitionResult::Events(value) => self.prepare_events(value)?,
         };
         Ok(Recognition {
             state: RecognitionChecked {
                 origin: self.boundary,
-                background: background.state.identity,
+                background: Some(background.state.identity),
                 prepared,
             },
         })
@@ -608,19 +576,12 @@ impl WorldPlanningSession<'_> {
             .copied()
             .unwrap_or(self.state.relationships.through);
         Ok(CheckedRecognition::Relationships {
-            input: RelationshipInputReady {
-                opportunities,
-                block_new_reason: None,
-            },
+            opportunities,
             observations,
             through,
         })
     }
-    fn prepare_events(
-        &self,
-        value: EventsResult,
-        background: &crate::components::planning::background::BackgroundUpdate,
-    ) -> Result<CheckedRecognition> {
+    pub(super) fn prepare_events(&self, value: EventsResult) -> Result<CheckedRecognition> {
         let state = self
             .state
             .drama
@@ -631,10 +592,31 @@ impl WorldPlanningSession<'_> {
 
         let creative = state.creative.clone();
         let event_designer = self.drama_config()?.event_designer();
-        let creative = creative.reconciled(
+        let event_turns = self
+            .unobserved()?
+            .iter()
+            .map(|t| t.turn.turn_number())
+            .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+        if value
+            .facts
+            .amendments
+            .iter()
+            .any(|a| !event_turns.contains(&a.replacement.evidence.turn))
+            || value
+                .facts
+                .hooks
+                .iter()
+                .flat_map(|h| &h.evidence)
+                .any(|c| !event_turns.contains(&c.turn))
+        {
+            return Err(invalid(
+                "hook changes must cite newly committed event turns",
+            ));
+        }
+        let mut creative = creative.reconciled(
             &value.facts,
             &committed,
-            &background.target_time,
+            &self.context.current_time,
             turn,
             event_designer.comedy_escalation.hard_max_beats,
             event_designer.environment.cooldown_turns,
@@ -643,6 +625,30 @@ impl WorldPlanningSession<'_> {
             event_designer.wish.max_unperformed_attempts,
             &event_designer.payoff.backoff_schedule_turns,
         )?;
+        let targets = self.setup_targets(state)?;
+        if targets.is_empty() && !value.facts.candidates.is_empty() {
+            return Err(invalid("no committed setup target for new candidates"));
+        }
+        if let Some(&target) = targets.first() {
+            let cfg = &event_designer.setups;
+            let seed = crate::components::planning::drama::projection::sampling_seed(
+                self.drama_config()?
+                    .intervention()
+                    .sampling_seed
+                    .as_deref()
+                    .unwrap_or(&self.seed_material),
+                self.context.session.last_turn_id.as_deref(),
+                &format!("setup-turn-{target}"),
+            )?;
+            creative.add_setup_candidates(
+                cfg,
+                &value.facts.candidates,
+                target,
+                &seed,
+                turn,
+                &self.context.current_time,
+            )?;
+        }
         if value.reviews.len() != state.directions().count()
             || state.directions().any(|d| {
                 value
@@ -701,7 +707,10 @@ impl WorldPlanningSession<'_> {
         let mut reviews = Vec::new();
         for result in values {
             if result.state.origin != self.boundary
-                || result.state.background != background.state.identity
+                || result
+                    .state
+                    .background
+                    .is_some_and(|id| id != background.state.identity)
             {
                 return Err(invalid(
                     "recognition belongs to a different planning boundary or background",
@@ -709,18 +718,16 @@ impl WorldPlanningSession<'_> {
             }
             let duplicate = match result.state.prepared {
                 CheckedRecognition::Relationships {
-                    input,
+                    opportunities,
                     observations,
                     through,
                 } => {
                     next.relationships
                         .observe(self.relationships, &observations, through)?;
-                    batch.relationships.replace(input).is_some()
+                    batch.relationships.replace(opportunities).is_some()
                 }
                 CheckedRecognition::Coupling(value) => batch.coupling.replace(value).is_some(),
-                CheckedRecognition::TurnTone(value) => {
-                    batch.turn_tone.replace(value).is_some()
-                }
+                CheckedRecognition::TurnTone(value) => batch.turn_tone.replace(value).is_some(),
                 CheckedRecognition::EnvironmentGate(value) => {
                     batch.environment_gate.replace(value).is_some()
                 }
@@ -759,46 +766,14 @@ impl WorldPlanningSession<'_> {
                     reviews = changes;
                     batch.events.replace(value).is_some()
                 }
-                CheckedRecognition::InputConstraints(value) => {
-                    batch.input_constraints.replace(value).is_some()
-                }
             };
             if duplicate {
                 return Err(invalid("duplicate recognition component"));
             }
         }
-        let mut relationships = batch.relationships.take();
+        let relationships = batch.relationships.take();
         if self.relationships.enabled && relationships.is_none() {
             return Err(invalid("missing relationship recognition"));
-        }
-        if let Some(rel) = relationships.as_mut() {
-            let constraints = batch
-                .input_constraints
-                .as_ref()
-                .ok_or_else(|| invalid("missing input constraints result"))?;
-            rel.block_new_reason
-                .clone_from(&constraints.relationships_block_new_reason);
-        }
-        if let (Some(drama), Some(constraints)) =
-            (next.drama.as_mut(), batch.input_constraints.as_ref())
-            && !constraints.rejected_hook_ids.is_empty()
-        {
-            let turn = self.context.next_turn_number();
-            let player_reject_schedule = &self
-                .drama_config()?
-                .event_designer()
-                .payoff
-                .player_reject_backoff_turns;
-            for hook in &mut drama.creative.hooks {
-                if constraints.rejected_hook_ids.contains(&hook.id)
-                    && hook.status == crate::components::planning::drama::events::HookStatus::Ready
-                {
-                    hook.status =
-                        crate::components::planning::drama::events::HookStatus::Established;
-                    hook.ready_since = None;
-                    hook.record_payoff_bounce(turn, player_reject_schedule);
-                }
-            }
         }
         let turn_tone = batch.turn_tone.take();
         let environment_gate = batch.environment_gate.take();
@@ -812,19 +787,13 @@ impl WorldPlanningSession<'_> {
         }
         let mut decision = super::super::drama::RoundDecision::default();
         if let Some(c) = self.config {
-            let v = c.intervention();
             let a = output
                 .drama
                 .as_mut()
                 .ok_or_else(|| invalid("missing independent drama assessment"))?;
             // Recognition ran concurrently against committed facts. Final endpoint
             // membership is enforced locally, never inferred from the other call.
-            let seed = crate::components::planning::drama::projection::sampling_seed(
-                v.sampling_seed.as_deref().unwrap_or(&self.seed_material),
-                self.context.session.last_turn_id.as_deref(),
-                &self.input,
-            )?;
-
+            let seed = self.selection_seed()?;
             let mut state = next
                 .drama
                 .take()
@@ -858,6 +827,8 @@ impl WorldPlanningSession<'_> {
                 assessment: a,
                 foreground: &output.background.foreground,
                 context: crate::components::planning::drama::DramaAdvanceContext {
+                    writer_policy: self.policy,
+                    checked_motive: self.checked_motive.as_deref(),
                     config: c,
                     committed_foreground: &next.background.foreground,
                     player: &self.context.session.player_character,
@@ -914,14 +885,6 @@ impl WorldPlanningSession<'_> {
                 facts: a.facts,
                 reviews: a.reviews,
             }));
-            values.push(RecognitionResult::InputConstraints(
-                InputConstraintsResult {
-                    required_actors: a.required_actors,
-                    events_block_new_reason: a.block_new_reason,
-                    relationships_block_new_reason: None,
-                    rejected_hook_ids: Vec::new(),
-                },
-            ));
         } else if !value.appearances.is_empty() {
             return Err(invalid("appearances require drama assessment"));
         }

@@ -8,12 +8,7 @@ use crate::components::turns::time::timestamp;
 
 pub(super) struct RelationshipPending {
     pub(super) origin: PlanningBoundaryId,
-    pub(super) input: RelationshipInputReady,
-}
-
-pub(super) struct RelationshipInputReady {
     pub(super) opportunities: Vec<crate::components::planning::relationship::Opportunity>,
-    pub(super) block_new_reason: Option<String>,
 }
 
 fn ordinary_relationship_group_is_assigned(
@@ -31,6 +26,8 @@ fn ordinary_relationship_group_is_assigned(
 }
 
 pub struct WorldPlanningSession<'cfg> {
+    pub(super) checked_motive: Option<String>,
+    pub(super) policy: crate::components::planning::config::WriterPolicy,
     pub(super) state: PlanningState,
     pub(super) boundary: PlanningBoundaryId,
     pub(super) characters: Vec<String>,
@@ -65,6 +62,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         context: impl Into<std::sync::Arc<StoryContext>>,
         input: String,
         seed_material: String,
+        draft_model: &str,
     ) -> Result<Self> {
         let context = context.into();
         let planning = settings.planner();
@@ -86,6 +84,8 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             .clone()
             .unwrap_or_else(|| context.current_time.clone());
         Ok(Self {
+            checked_motive: None,
+            policy: settings.writer_policy(draft_model)?,
             state,
             boundary: PlanningBoundaryId::new(),
             characters: planning.characters.clone(),
@@ -163,42 +163,6 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         Ok(())
     }
 
-    pub(crate) fn merge_prewarmed_setup(
-        &mut self,
-        ready: super::requests::ReadySetup,
-    ) -> Result<()> {
-        if !self.drama_enabled() {
-            return Ok(());
-        }
-        let config = self.drama_config()?;
-        let setups_cfg = &config.event_designer().setups;
-        let turn = self.context.next_turn_number();
-        let drama = self
-            .state
-            .drama
-            .as_mut()
-            .ok_or_else(|| invalid("missing drama state"))?;
-        if drama
-            .creative
-            .last_setup_turn
-            .is_some_and(|last| ready.scanned_turn <= last)
-        {
-            return Ok(());
-        }
-        if ready.hook.is_some()
-            && !drama
-                .creative
-                .has_setup_capacity(setups_cfg, &ready.scanned_at)
-        {
-            drama.creative.last_setup_turn = Some(ready.scanned_turn);
-            return Ok(());
-        }
-        drama
-            .creative
-            .accept_prewarmed_setup(ready.scanned_turn, &ready.scanned_at, ready.hook, turn)?;
-        Ok(())
-    }
-
     pub(in crate::components::planning) fn drama_config(
         &self,
     ) -> Result<
@@ -226,6 +190,16 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             .iter()
             .map(|t| t.turn.turn_sequence)
             .collect()
+    }
+
+    pub(super) fn selection_seed(&self) -> Result<String> {
+        crate::components::planning::drama::projection::sampling_seed(
+            self.config
+                .and_then(|c| c.intervention().sampling_seed.as_deref())
+                .unwrap_or(&self.seed_material),
+            self.context.session.last_turn_id.as_deref(),
+            &self.input,
+        )
     }
 
     pub(super) fn drama_enabled(&self) -> bool {
@@ -320,7 +294,10 @@ impl<'cfg> WorldPlanningSession<'cfg> {
                 "relationship recognition belongs to an obsolete planning boundary",
             ));
         }
-        let prohibited = pending.input.block_new_reason.is_some();
+        let character_seed = self.selection_seed()?;
+        let character_allowed =
+            crate::components::planning::drama::roll_f64(&character_seed, "writer-character")
+                < self.policy.character_probability;
         let jumped = self
             .output
             .as_ref()
@@ -329,11 +306,10 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             .advances_time_from(&self.context.current_time)?;
         let ordinary = self.drawn_characterization_selections();
         let opportunities: Vec<_> = pending
-            .input
             .opportunities
             .iter()
             .filter(|opportunity| {
-                if prohibited || jumped {
+                if !character_allowed || jumped {
                     return false;
                 }
                 self.relationships.groups.iter().any(|group| {

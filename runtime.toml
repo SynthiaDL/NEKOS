@@ -1,4 +1,4 @@
-version = 20
+version = 22
 database = ".nekos/nekos_v4.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -124,7 +124,7 @@ backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 
-[planning.setups]
+[planning.foreground]
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
@@ -183,11 +183,6 @@ reasoning_effort = "low"
 backend = "antigravity"
 model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
-
-[planning.input_constraints]
-backend = "codex-app-server"
-model = "gpt-6.2-sol"
-reasoning_effort = "medium"
 
 [repetition]
 backend = "codex-app-server"

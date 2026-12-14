@@ -85,6 +85,7 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession<'static
         }),
         "椰子突然夸红豆".into(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap()
 }
@@ -372,7 +373,17 @@ fn ordinary_allocations_wait_for_post_draw_characterizations() {
         trio: 0,
     };
     let chars = vec!["红豆".into(), "椰子".into()];
-    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"hooks":[]},"activity_turns":[],"required_actors":[],"pending_requests":[]})).unwrap();
+    let assessment: nekos::components::planning::drama::InterventionAssessment =
+        serde_json::from_value(json!({
+            "reviews": [],
+            "eligibility": chars.iter().map(|a| json!({
+                "actor": a, "available": true, "exclusions": [], "active_facets": []
+            })).collect::<Vec<_>>(),
+            "facts": {"amendments": [], "candidates": [], "hooks": []},
+            "activity_turns": [],
+            "pending_requests": []
+        }))
+        .unwrap();
     let mut ordinary = DramaState::default();
     {
         crate::planning_test_support::advance(
@@ -448,6 +459,7 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
         p.context().clone(),
         String::new(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap();
     let request = p.characterization_task().unwrap().unwrap();
@@ -543,6 +555,7 @@ fn two_phase_session<'cfg>(
         }),
         String::new(),
         seed_material.into(),
+        "fixture-writer",
     )
     .unwrap()
 }
@@ -600,13 +613,7 @@ fn run_two_phase_round_with_committed(
         }),
         RecognitionResult::Events(EventsResult {
             reviews: vec![],
-            facts: serde_json::from_value(json!({"hooks":[]})).unwrap(),
-        }),
-        RecognitionResult::InputConstraints(nekos::components::planning::InputConstraintsResult {
-            required_actors: vec![],
-            events_block_new_reason: None,
-            relationships_block_new_reason: None,
-            rejected_hook_ids: vec![],
+            facts: nekos::components::planning::drama::events::FactReview::default(),
         }),
     ]
     .into_iter()
@@ -1156,17 +1163,11 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
                 "evidence": []
             }]))
             .unwrap(),
-            facts: serde_json::from_value(json!({"hooks":[]})).unwrap(),
+            facts: nekos::components::planning::drama::events::FactReview::default(),
         }),
         RecognitionResult::Relationships(nekos::components::planning::RelationshipsResult {
             opportunities: vec![],
             realizations: vec![],
-        }),
-        RecognitionResult::InputConstraints(nekos::components::planning::InputConstraintsResult {
-            required_actors: vec![],
-            events_block_new_reason: None,
-            relationships_block_new_reason: None,
-            rejected_hook_ids: vec![],
         }),
     ]
     .into_iter()

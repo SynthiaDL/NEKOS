@@ -1307,6 +1307,10 @@ fn nekos_acp_helper_binary_executes_mcp_and_post_invocation() {
             .collect();
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[1]["result"]["tools"][0]["name"], "emit_result");
+        assert_eq!(
+            lines[1]["result"]["tools"][0]["_meta"]["antigravity/alwaysLoad"],
+            true
+        );
         assert_eq!(lines[1]["result"]["tools"][0]["inputSchema"], schema);
         assert_eq!(lines[2]["result"]["isError"], false);
     }

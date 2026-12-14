@@ -15,6 +15,7 @@ mod creative;
 use super::prewarm::SubmittedRecognitions;
 
 pub(super) struct PlanningPipeline<'a, P> {
+    pub(super) draft_model: &'a str,
     pub(super) storage: &'a Storage,
     pub(super) state: Option<&'a CheckedPlanningState>,
     pub(super) config: Option<&'a crate::components::planning::config::CheckedPlanningConfig>,
@@ -54,7 +55,6 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         trace: &mut AttemptTrace<'_>,
         prewarmed: SubmittedRecognitions,
         prewarmed_wish: Option<crate::components::planning::drama::wish::ReadyWish>,
-        prewarmed_setup: Option<super::prewarm::SetupReceiver>,
     ) -> Result<(std::sync::Arc<StoryContext>, Option<PlannedWorld>)> {
         let Some(planning_config) = self.config else {
             return Ok((context, None));
@@ -69,6 +69,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             context,
             input.into(),
             seed_material,
+            self.draft_model,
         )?;
         if let Some(ready) = prewarmed_wish {
             planner.merge_prewarmed_wish(ready.wish, Some(ready.seed_trace))?;
@@ -80,19 +81,10 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             background,
             results,
             deferred,
-        } = self
-            .recognize_world(&planner, planner.context(), trace, prewarmed)
-            .await?;
+        } = self.recognize_world(&mut planner, trace, prewarmed).await?;
         planner
             .prepare_recognitions(background, results)?
             .apply(&mut planner)?;
-        if let Some(result) = prewarmed_setup {
-            (self.progress)(super::TurnProgress::SetupAdoption);
-            let setup = result.await.map_err(|_| {
-                anyhow::anyhow!("setup prewarm stopped before delivering its result")
-            })??;
-            planner.merge_prewarmed_setup(setup)?;
-        }
         if let Some(mut drawn) = deferred
             .map(|template| template.narrow(&planner))
             .transpose()?
@@ -135,18 +127,112 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             .into_plan()
             .map(|(context, plan)| (context, Some(plan)))
     }
+    async fn start_tasks<'t>(
+        &self,
+        tasks: &'t [PlanningRequest],
+        retry_stages: &mut [Option<&'t String>],
+        prewarmed: &mut SubmittedRecognitions,
+    ) -> Vec<Result<crate::components::planning::prepared::PreparedOutput>> {
+        let submitted_at = prewarmed.submitted_at;
+        futures::future::join_all(tasks.iter().zip(retry_stages.iter_mut()).map(
+            |(task, retry_stage)| {
+                let cached = prewarmed
+                    .outputs
+                    .remove(&task.task)
+                    .filter(|entry| entry.input == task.request.input.text());
+                async move {
+                    if let Some(entry) = cached {
+                        if let Some(output) = entry.adopt(submitted_at).await? {
+                            return Ok(output);
+                        }
+                        *retry_stage = Some(&task.request.name);
+                    }
+                    self.call(task).start(task).await
+                }
+            },
+        ))
+        .await
+    }
+    async fn record_retries(
+        trace: &mut AttemptTrace<'_>,
+        retry_stages: Vec<Option<&String>>,
+    ) -> Result<()> {
+        for name in retry_stages.into_iter().flatten() {
+            trace
+                .record_local_stage(
+                    super::trace::LocalDiagnosticStage::RecognitionPrewarmTimeoutRetry,
+                    "workflow",
+                    serde_json::json!({"stage": name}).to_string(),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+    async fn settle(
+        &self,
+        planner: &mut WorldPlanningSession<'_>,
+        mut tasks: Vec<PlanningRequest>,
+        trace: &mut AttemptTrace<'_>,
+        prewarmed: &mut SubmittedRecognitions,
+        results: &mut Vec<
+            crate::components::planning::Recognition<
+                crate::components::planning::RecognitionChecked,
+            >,
+        >,
+    ) -> Result<()> {
+        use crate::components::planning::Settlement;
+        for task in &mut tasks {
+            task.bind(planner.context(), trace.attempt_id(), trace.request_id())?;
+        }
+        let mut retries = vec![None; tasks.len()];
+        let raw = self.start_tasks(&tasks, &mut retries, prewarmed).await;
+        Self::record_retries(trace, retries).await?;
+        let mut first = None;
+        for (task, raw) in tasks.iter().zip(raw) {
+            let mut events = Vec::new();
+            let result = match raw {
+                Ok(output) => {
+                    self.call(task)
+                        .finish(task, output, &mut events, |raw| {
+                            Settlement::new(planner, task.task, raw).check(planner)
+                        })
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+            record_events(self.client(task), events, trace).await?;
+            match trace.capture(&task.request.name, result).await {
+                Ok(value) => results.extend(value.apply(planner)?),
+                Err(error) => {
+                    first.get_or_insert(error);
+                }
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
     async fn recognize_world(
         &self,
-        planner: &WorldPlanningSession<'_>,
-        context: &StoryContext,
+        planner: &mut WorldPlanningSession<'_>,
         trace: &mut AttemptTrace<'_>,
         mut prewarmed: SubmittedRecognitions,
     ) -> Result<RecognizedWorld> {
         let attempt_id = trace.attempt_id().to_owned();
         let request_id = trace.request_id().to_owned();
+        let mut tasks = planner.recognition_tasks()?;
+        let mut results = Vec::new();
+        if let Some(foreground) = planner.foreground_task()? {
+            (self.progress)(super::TurnProgress::WorldSettlement);
+            let mut early = vec![foreground];
+            if let Some(index) = tasks.iter().position(|t| t.task == PlanningTask::Events) {
+                early.push(tasks.remove(index));
+            }
+            self.settle(planner, early, trace, &mut prewarmed, &mut results)
+                .await?;
+        }
+        (self.progress)(super::TurnProgress::WorldUpdate);
+        let context = planner.context();
         let mut background_task = planner.background_task()?;
         background_task.bind(context, &attempt_id, &request_id)?;
-        let mut tasks = planner.recognition_tasks()?;
         let deferred = planner.characterization_template()?;
         if let Some(task) = planner.coupling_task()? {
             tasks.push(task);
@@ -158,9 +244,6 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             tasks.push(task);
         }
         if let Some(task) = planner.wish_gate_task()? {
-            tasks.push(task);
-        }
-        if let Some(task) = planner.input_constraints_task()? {
             tasks.push(task);
         }
         for task in &mut tasks {
@@ -187,33 +270,9 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             result
         };
         let mut retry_stages = vec![None; tasks.len()];
-        let recognition = futures::future::join_all(tasks.iter().zip(&mut retry_stages).map(
-            |(task, retry_stage)| {
-                let cached = prewarmed
-                    .outputs
-                    .remove(&task.task)
-                    .filter(|entry| entry.input == task.request.input.text());
-                async move {
-                    if let Some(entry) = cached {
-                        if let Some(output) = entry.adopt(prewarmed.submitted_at).await? {
-                            return Ok(output);
-                        }
-                        *retry_stage = Some(&task.request.name);
-                    }
-                    self.call(task).start(task).await
-                }
-            },
-        ));
+        let recognition = self.start_tasks(&tasks, &mut retry_stages, &mut prewarmed);
         let (background, raw) = tokio::join!(background, recognition);
-        for name in retry_stages.into_iter().flatten() {
-            trace
-                .record_local_stage(
-                    super::trace::LocalDiagnosticStage::RecognitionPrewarmTimeoutRetry,
-                    "workflow",
-                    serde_json::json!({"stage": name}).to_string(),
-                )
-                .await?;
-        }
+        Self::record_retries(trace, retry_stages).await?;
         let background = match background {
             Ok(value) => value,
             Err(error) => {
@@ -234,7 +293,6 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
                 return Err(error);
             }
         };
-        let mut results = Vec::new();
         let mut first_error = None;
         for (task, raw) in tasks.into_iter().zip(raw) {
             let mut events = Vec::new();

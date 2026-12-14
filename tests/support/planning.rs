@@ -130,12 +130,6 @@ pub fn advance_with_gates<T>(
             reviews: assessment.reviews,
             facts: assessment.facts,
         }),
-        RecognitionResult::InputConstraints(nekos::components::planning::InputConstraintsResult {
-            required_actors: assessment.required_actors,
-            events_block_new_reason: assessment.block_new_reason,
-            relationships_block_new_reason: None,
-            rejected_hook_ids: vec![],
-        }),
     ];
     if let Some(tone) = turn_tone {
         raw.push(RecognitionResult::TurnTone(tone));
@@ -177,6 +171,15 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
     let compact = |limit, retain| HistoryPolicy::compact(limit, retain).unwrap();
     Ok(CheckedPlanningConfig::new(
         PlanningConfig::from_data(nekos::components::planning::config::PlanningConfigData {
+            writer_policies: [(
+                "fixture-writer".into(),
+                nekos::components::planning::config::WriterPolicy {
+                    character_probability: 1.0,
+                    plot_probability: 1.0,
+                    motive_probability: 1.0,
+                },
+            )]
+            .into(),
             characters,
             background: nekos::components::planning::config::BackgroundContextConfig {
                 history: HistoryPolicy::full(),
@@ -185,6 +188,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
             },
             protocol_correction: "Fixture protocol correction".into(),
             histories: nekos::components::planning::config::PlannerHistoryConfig {
+                foreground: HistoryPolicy::full(),
                 persona: compact(55_000, 8),
                 relationships: compact(60_000, 8),
                 characterizations: compact(65_000, 8),
@@ -193,7 +197,6 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 turn_tone: compact(40_000, 4),
                 environment_gate: compact(40_000, 8),
                 wish_gate: compact(45_000, 6),
-                input_constraints: compact(22_000, 4),
             },
             persona_metric_window: 8,
             relationships_opportunity_window: 8,
@@ -208,6 +211,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
             },
             instructions: [
                 PlanningTask::Background,
+                PlanningTask::Foreground,
                 PlanningTask::Persona,
                 PlanningTask::Interaction,
                 PlanningTask::Events,
@@ -215,7 +219,6 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 PlanningTask::TurnTone,
                 PlanningTask::EnvironmentGate,
                 PlanningTask::WishGate,
-                PlanningTask::InputConstraints,
             ]
             .into_iter()
             .map(|task| (task, "fixture instructions".into()))
@@ -297,5 +300,6 @@ pub fn session<'cfg>(
         }),
         String::new(),
         ctx.seed_material.into(),
+        "fixture-writer",
     )
 }

@@ -232,14 +232,14 @@ fn wish_summary_and_detail_render_in_chinese() {
 #[test]
 fn reactive_comedy_foreground_filter_skips_render_in_chinese() {
     for (skip, expected) in [
-        ("required_actor_offscreen", "必须回应对象已离屏"),
+        ("interaction_target_offscreen", "直接互动对象已离屏"),
         ("scene_transition", "本轮发生转场或跳时"),
     ] {
         let mut s = DramaState::default();
         s.last_trace = Some(serde_json::json!({
             "turn": 338,
             "reactive_comedy": {
-                "turn_tone": { "tone_category": "riffable" },
+                "turn_tone": { "tone_category": "riffable", "interaction_targets": [] },
                 "probability": 1.0,
                 "triggered": false,
                 "skip": skip

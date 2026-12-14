@@ -40,6 +40,7 @@ fn characterization_snapshot_renders_the_original_committed_inputs() {
         context.clone(),
         "uncommitted input".into(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap();
     let candidates = planner
@@ -153,6 +154,7 @@ fn recognition_requests_flatten_turn_windows_and_hook_evidence() {
         context.clone(),
         "uncommitted input".into(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap();
     let persisted = serde_json::to_value(planner.state()).unwrap();

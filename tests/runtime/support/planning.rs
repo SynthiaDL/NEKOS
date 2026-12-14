@@ -31,6 +31,7 @@ pub(crate) struct EndpointClient {
     pub(crate) invalid_component: Option<&'static str>,
     pub(crate) persistent_invalid: bool,
     pub(crate) turn_tone: Option<&'static str>,
+    pub(crate) interaction_targets: Vec<String>,
     pub(crate) facts: Arc<Mutex<nekos::components::planning::drama::events::FactReview>>,
 }
 
@@ -127,9 +128,12 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             {
                 return Ok(output(serde_json::json!({"background_pipeline":{}})));
             }
+            if r.name == "foreground_recognition" {
+                return Ok(output(serde_json::json!({"entered":[],"exited":[]})));
+            }
             if r.name == "drama_turn_tone" {
                 return Ok(output(serde_json::json!({
-                    "tone_category": self.turn_tone.unwrap_or("routine_neutral")
+                    "tone_category": self.turn_tone.unwrap_or("routine_neutral"), "interaction_targets": self.interaction_targets
                 })));
             }
             if matches!(r.name.as_str(), "drama_persona" | "drama_characterizations") {
@@ -180,7 +184,7 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             let assessment = serde_json::json!({"reviews":reviews,
                 "characterizations":input["drama"]["characterization_candidates"].as_array().into_iter().flatten().map(|c|c["id"].clone()).collect::<Vec<_>>(),
                 "eligibility":chars.iter().map(|a|serde_json::json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-                "block_new_reason":null,"facts":facts,"required_actors":[],"pending_requests":[],"activity_turns":input["drama"]["activity_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t,"scenes":[],"activities":[]})).collect::<Vec<_>>()});
+                "facts":facts,"pending_requests":[],"activity_turns":input["drama"]["activity_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t,"scenes":[],"activities":[]})).collect::<Vec<_>>()});
             let mut fields = assessment.as_object().unwrap().clone();
             fields.insert(
                 "appearances".into(),
@@ -328,12 +332,7 @@ impl nekos_inference::types::StructuredClient for CreativeClient {
             if self.slow {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
-            let value = if r.name == "drama_setups" {
-                let target_turn = input["target_turns"][0].as_u64().unwrap_or(1);
-                serde_json::json!({"candidates": if self.empty { vec![] } else { vec![serde_json::json!({
-                    "detail":"巧克力收好贝壳挂件", "evidence":{"turn": target_turn}, "earliest_time":null
-                })] }})
-            } else if r.name == "drama_comedy_escalation" {
+            let value = if r.name == "drama_comedy_escalation" {
                 let decision = self
                     .escalation_decision
                     .unwrap_or(nekos::components::planning::designer::EscalationDecision::Resolve);

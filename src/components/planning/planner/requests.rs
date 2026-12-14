@@ -1,7 +1,7 @@
 //! Each function selects typed business inputs before rendering a transport request.
 use super::{
-    EventsResult, InputConstraintsResult, InteractionResult, PersonaResult, PlanningRequest,
-    PlanningTask, Result, StructuredRequest, WorldPlanningSession, invalid,
+    EventsResult, InteractionResult, PersonaResult, PlanningRequest, PlanningTask, Result,
+    StructuredRequest, WorldPlanningSession, invalid,
 };
 use crate::components::context::HistoryPolicy;
 use crate::components::planning::characterization::Candidate;
@@ -29,6 +29,8 @@ struct BackgroundInput<'a> {
     contract: &'a str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     directions: Vec<SlimDirectionBrief<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    motive: Option<MotiveView<'a>>,
     committed_time: &'a str,
     current_input: &'a str,
     background: crate::components::planning::background::BackgroundPlanningView<'a>,
@@ -39,6 +41,12 @@ struct BackgroundInput<'a> {
 struct RecognitionState<'a, C> {
     directions: Vec<DirectionBrief<'a>>,
     creative: C,
+}
+#[derive(Serialize)]
+struct MotiveView<'a> {
+    detail: &'a str,
+    created_at: &'a str,
+    evidence: Vec<usize>,
 }
 #[derive(Serialize)]
 struct EventHookView<'a> {
@@ -130,6 +138,10 @@ struct InteractionInput<'a> {
 #[derive(Serialize)]
 struct EventInput<'a> {
     event_turns: Vec<u64>,
+    target_turns: Vec<usize>,
+    candidate_count: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    proposal_rejections: Vec<crate::components::planning::proposals::ReviewFeedbackView<'a>>,
     state: RecognitionState<'a, EventCreative<'a>>,
 }
 #[derive(Serialize)]
@@ -235,68 +247,6 @@ struct WishGenerationInput<'a> {
     recent_wishes: Vec<RecentWishView<'a>>,
     target: WishSeedTargetView<'a>,
 }
-#[derive(Serialize)]
-struct SetupHookSummary<'a> {
-    detail: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    earliest_time: Option<&'a str>,
-}
-#[derive(Serialize)]
-struct SetupGenerationInput<'a> {
-    current_time: &'a str,
-    foreground: &'a [String],
-    target_turns: &'a [usize],
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    active_hooks: Vec<SetupHookSummary<'a>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    scheduled_hooks: Vec<SetupHookSummary<'a>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    proposal_rejections: Vec<crate::components::planning::proposals::ReviewFeedbackView<'a>>,
-}
-#[derive(Debug, Clone)]
-pub struct ReadySetup {
-    pub scanned_turn: usize,
-    pub scanned_at: String,
-    pub hook: Option<crate::components::planning::drama::events::HookCandidate>,
-}
-impl ReadySetup {
-    /// True when setup scanning found no usable hook candidate for `scanned_turn`.
-    pub fn is_empty(&self) -> bool {
-        self.hook.is_none()
-    }
-}
-pub struct SetupGenerationPlan {
-    pub request: PlanningRequest,
-    target_turns: Vec<usize>,
-    scanned_turn: usize,
-    scanned_at: String,
-    candidate_count: usize,
-    seed: String,
-    pub timeout_seconds: u64,
-}
-impl SetupGenerationPlan {
-    pub fn accept_checked(
-        &self,
-        checked: nekos_inference::types::SchemaValue<nekos_inference::types::SchemaChecked>,
-    ) -> Result<ReadySetup> {
-        let proposals = checked
-            .decode::<crate::components::planning::drama::events::HookProposals>()?
-            .check(
-                &self.target_turns,
-                self.target_turns.iter().copied(),
-                self.candidate_count,
-            )?;
-        let hook = proposals.sample(&self.seed, self.scanned_turn);
-        Ok(ReadySetup {
-            scanned_turn: self.scanned_turn,
-            scanned_at: self.scanned_at.clone(),
-            hook,
-        })
-    }
-    pub fn accept(&self, raw: serde_json::Value) -> Result<ReadySetup> {
-        self.accept_checked(self.request.request.check_output(raw)?)
-    }
-}
 pub struct WishGenerationPlan {
     pub request: PlanningRequest,
     pub target: crate::components::planning::drama::wish::WishSeedTarget,
@@ -334,12 +284,13 @@ pub(in crate::components::planning) fn task_uses_characters_in_instructions(
     matches!(
         task,
         PlanningTask::Background
+            | PlanningTask::Foreground
             | PlanningTask::Persona
             | PlanningTask::Interaction
             | PlanningTask::Events
             | PlanningTask::Characterizations
             | PlanningTask::Relationships
-            | PlanningTask::InputConstraints
+            | PlanningTask::TurnTone
     )
 }
 
@@ -376,19 +327,6 @@ fn append_static_json_section<T: Serialize + ?Sized>(
     Ok(())
 }
 
-#[derive(Serialize)]
-struct PendingHookView<'a> {
-    id: &'a str,
-    detail: &'a str,
-}
-#[derive(Serialize)]
-struct InputConstraintsInput<'a> {
-    foreground: &'a [String],
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pending_hooks: Vec<PendingHookView<'a>>,
-    committed_time: &'a str,
-    current_input: &'a str,
-}
 /// The committed evidence and world projections needed after the draw, captured by value.
 pub(crate) struct CharacterizationSnapshot {
     instructions: String,
@@ -469,8 +407,18 @@ impl WorldPlanningSession<'_> {
         let directions = state
             .map(|s| s.directions.iter().map(|d| d.slim_projection()).collect())
             .unwrap_or_default();
+        let motive = self
+            .checked_motive
+            .as_ref()
+            .and_then(|id| state?.creative.hooks.iter().find(|h| &h.id == id))
+            .map(|h| MotiveView {
+                detail: &h.detail,
+                created_at: &h.created_at,
+                evidence: h.evidence.iter().map(|c| c.turn).collect(),
+            });
         let input = BackgroundInput {
             directions,
+            motive,
             committed_time: &self.context().current_time,
             current_input: self.input(),
             previously_settled_at: self.state().through_time.as_deref(),
@@ -719,142 +667,6 @@ impl WorldPlanningSession<'_> {
             wish_id,
         }))
     }
-    pub fn setup_generation_plan(&self) -> Result<Option<SetupGenerationPlan>> {
-        if !self.drama_enabled() {
-            return Ok(None);
-        }
-        let config = self.drama_config()?;
-        let setups_cfg = &config.event_designer().setups;
-        let drama = self
-            .state()
-            .drama
-            .as_ref()
-            .ok_or_else(|| invalid("missing drama state"))?;
-        let Some(latest) = self.context().transcript.last() else {
-            return Ok(None);
-        };
-        if !drama
-            .creative
-            .has_setup_capacity(setups_cfg, &latest.turn.end_time)
-        {
-            return Ok(None);
-        }
-        let scanned_turn = latest.turn.turn_number()?;
-        if drama
-            .creative
-            .last_setup_turn
-            .is_some_and(|last| scanned_turn <= last)
-        {
-            return Ok(None);
-        }
-        let target_turns = vec![scanned_turn];
-        let required_turns = vec![latest.turn.turn_sequence];
-        let mut active_hooks = Vec::new();
-        let mut scheduled_hooks = Vec::new();
-        for h in drama.creative.hooks.iter().filter(|h| h.status.is_open()) {
-            let summary = SetupHookSummary {
-                detail: &h.detail,
-                earliest_time: h.earliest_time.as_deref(),
-            };
-            if h.is_time_dormant(&latest.turn.end_time) {
-                scheduled_hooks.push(summary);
-            } else {
-                active_hooks.push(summary);
-            }
-        }
-        let mut instructions = crate::components::prompt::render_player_character(
-            &setups_cfg.instructions,
-            &self.context().session.player_character,
-        );
-        append_candidate_count(&mut instructions, setups_cfg.candidate_count);
-        let schema = crate::components::planning::drama::events::HookProposals::schema(
-            setups_cfg.candidate_count,
-        )?;
-        let structured = Self::request_with_schema(
-            PlanningTask::Setups,
-            &instructions,
-            &SetupGenerationInput {
-                current_time: &latest.turn.end_time,
-                foreground: &self.state().background.foreground,
-                target_turns: &target_turns,
-                active_hooks,
-                scheduled_hooks,
-                proposal_rejections:
-                    crate::components::planning::proposals::scoped_planning_feedback_input(
-                        &drama.creative.proposal_rejections,
-                        drama,
-                        scanned_turn,
-                    ),
-            },
-            schema,
-        )?;
-        let root = config
-            .intervention()
-            .sampling_seed
-            .as_deref()
-            .unwrap_or(&self.seed_material);
-        let seed = crate::components::planning::drama::projection::sampling_seed(
-            root,
-            self.context().session.last_turn_id.as_deref(),
-            &format!("setup-prewarm-v1:turn-{scanned_turn}"),
-        )?;
-        Ok(Some(SetupGenerationPlan {
-            request: PlanningRequest::new(
-                PlanningTask::Setups,
-                structured,
-                required_turns,
-                setups_cfg.history,
-            ),
-            target_turns,
-            scanned_turn,
-            scanned_at: latest.turn.end_time.clone(),
-            candidate_count: setups_cfg.candidate_count,
-            seed,
-            timeout_seconds: setups_cfg.timeout_seconds,
-        }))
-    }
-    pub fn input_constraints_task(&self) -> Result<Option<PlanningRequest>> {
-        if !self.drama_enabled() && !self.relationships.enabled {
-            return Ok(None);
-        }
-        let pending_hooks = if self.drama_enabled() {
-            self.state()
-                .drama
-                .as_ref()
-                .map(|d| {
-                    d.creative
-                        .hooks
-                        .iter()
-                        .filter(|h| {
-                            h.status == crate::components::planning::drama::events::HookStatus::Ready
-                        })
-                        .map(|h| PendingHookView {
-                            id: &h.id,
-                            detail: &h.detail,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let request = Self::request_for::<_, InputConstraintsResult>(
-            PlanningTask::InputConstraints,
-            &self.instructions[&PlanningTask::InputConstraints],
-            &InputConstraintsInput {
-                committed_time: &self.context().current_time,
-                foreground: &self.state().background.foreground,
-                current_input: self.input(),
-                pending_hooks,
-            },
-        )?;
-        Ok(Some(PlanningRequest::new(
-            PlanningTask::InputConstraints,
-            request,
-            vec![],
-            self.histories.input_constraints,
-        )))
-    }
     fn recognition_request<D: Serialize, O: schemars::JsonSchema>(
         &self,
         task: PlanningTask,
@@ -1003,15 +815,11 @@ impl WorldPlanningSession<'_> {
             rules,
         )
     }
-    fn event_request(
-        &self,
-        state: &crate::components::planning::drama::DramaState,
-        rules: &str,
-    ) -> Result<PlanningRequest> {
-        let event_start = match &self.state().observed_through_turn_id {
+    pub(super) fn unobserved(&self) -> Result<&[crate::components::context::TranscriptTurn]> {
+        let transcript = &self.context().transcript;
+        let start = match &self.state().observed_through_turn_id {
             Some(id) => {
-                self.context()
-                    .transcript
+                transcript
                     .iter()
                     .rposition(|t| &t.turn.id == id)
                     .ok_or_else(|| invalid("event observation boundary outside committed branch"))?
@@ -1019,17 +827,74 @@ impl WorldPlanningSession<'_> {
             }
             None => 0,
         };
-        let event_turns: Vec<_> = self.context().transcript[event_start..]
+        Ok(&transcript[start..])
+    }
+    pub(super) fn setup_targets(
+        &self,
+        state: &crate::components::planning::drama::DramaState,
+    ) -> Result<Vec<usize>> {
+        let Some(latest) = self.unobserved()?.last() else {
+            return Ok(Vec::new());
+        };
+        let n = latest.turn.turn_number()?;
+        Ok(
+            if state.creative.last_setup_turn.is_some_and(|last| n <= last) {
+                vec![]
+            } else {
+                vec![n]
+            },
+        )
+    }
+    pub fn foreground_task(&self) -> Result<Option<PlanningRequest>> {
+        #[derive(Serialize)]
+        struct Preview<'a> {
+            committed_time: &'a str,
+            foreground: &'a [String],
+            offscreen: Vec<&'a String>,
+            turns: &'a [u64],
+        }
+        let turns: Vec<_> = self
+            .unobserved()?
+            .iter()
+            .map(|t| t.turn.turn_sequence)
+            .collect();
+        if turns.is_empty() || self.state.through_time.is_none() {
+            return Ok(None);
+        }
+        let task = PlanningTask::Foreground;
+        let request = Self::request_for::<_, super::assembly::ForegroundDelta>(
+            task,
+            &self.instructions[&task],
+            &Preview {
+                committed_time: &self.context.current_time,
+                foreground: &self.state.background.foreground,
+                offscreen: self.state.background.actors.keys().collect(),
+                turns: &turns,
+            },
+        )?;
+        Ok(Some(PlanningRequest::new(
+            task,
+            request,
+            turns,
+            self.histories.foreground,
+        )))
+    }
+    fn event_request(
+        &self,
+        state: &crate::components::planning::drama::DramaState,
+        rules: &str,
+    ) -> Result<PlanningRequest> {
+        let event_turns: Vec<_> = self
+            .unobserved()?
             .iter()
             .map(|t| t.turn.turn_sequence)
             .collect();
         let turns: BTreeSet<_> = event_turns.iter().copied().collect();
-        let committed_time = self.context().current_time.as_str();
         let hooks = state
             .creative
             .hooks
             .iter()
-            .filter(|h| h.status.is_open() && !h.is_time_dormant(committed_time))
+            .filter(|h| h.status.is_open())
             .map(|h| {
                 let blocked = state.creative.hook_plan_blocked(&h.id);
                 EventHookView {
@@ -1069,10 +934,19 @@ impl WorldPlanningSession<'_> {
                 trigger_kind: env.trigger_kind,
                 condition: &env.condition,
             });
-        let schema = EventsResult::schema()?;
+        let schema =
+            EventsResult::schema(self.drama_config()?.event_designer().setups.candidate_count)?;
         self.recognition_request_with_schema(
             PlanningTask::Events,
             EventInput {
+                target_turns: self.setup_targets(state)?,
+                candidate_count: self.drama_config()?.event_designer().setups.candidate_count,
+                proposal_rejections:
+                    crate::components::planning::proposals::scoped_planning_feedback_input(
+                        &state.creative.proposal_rejections,
+                        state,
+                        self.context.next_turn_number().saturating_sub(1),
+                    ),
                 event_turns,
                 state: RecognitionState {
                     directions: state.directions.iter().map(|d| d.projection()).collect(),

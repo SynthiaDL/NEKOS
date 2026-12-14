@@ -132,19 +132,17 @@ pub(crate) fn validate_persona(
     Ok(())
 }
 
-pub(crate) fn validate_required_actors(
+pub(crate) fn validate_interaction_targets(
     entries: &[String],
     characters: &[String],
     player: &str,
-) -> Result<BTreeSet<String>> {
-    let mut required = BTreeSet::new();
-    for actor in entries {
-        if actor == player
-            || !characters.contains(actor)
-            || !required.insert(actor.clone())
-        {
-            return Err(invalid("required actors need unique NPCs"));
-        }
+) -> Result<()> {
+    if !crate::components::has_unique_elements(entries)
+        || entries
+            .iter()
+            .any(|actor| actor == player || !characters.contains(actor))
+    {
+        return Err(invalid("interaction targets must be unique NPCs"));
     }
-    Ok(required)
+    Ok(())
 }

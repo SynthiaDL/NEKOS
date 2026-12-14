@@ -163,12 +163,21 @@ fn label(key: &str) -> &str {
         "reactive_comedy" => "反应式吐槽抽选",
         "gate" => "门控结果",
         "tone_category" => "语境分类",
+        "interaction_targets" => "直接互动对象",
         "triggered" => "命中触发",
         "matter" => "事项",
         "changes" => "已发生变化",
         "source_direction" => "来源方向",
         "player_dependency" => "玩家依赖",
         "detail" => "细节",
+        "character_roll" => "人物投放随机值",
+        "plot_roll" => "剧情投放随机值",
+        "writer_policy" => "初稿介入策略",
+        "character_probability" => "人物许可概率",
+        "plot_probability" => "剧情许可概率",
+        "motive_probability" => "后台动机检查概率",
+        "checked_motive" => "本轮后台定向核对",
+        "plot" => "剧情选择",
         "earliest_time" => "最早时间",
         "ready_since" => "可回收起始轮",
         "payoff_backoff_until_turn" => "回收退避截止轮",
@@ -224,6 +233,15 @@ fn label(key: &str) -> &str {
 
 fn translated(value: &str) -> &str {
     match value {
+        "writer_character_policy" => "未抽中人物投放",
+        "writer_plot_policy" => "未抽中剧情投放",
+        "facet_comedy" => "侧面喜剧",
+        "payoff" => "伏笔回收",
+        "reactive_comedy" => "反应式吐槽",
+        "comedy_escalation" => "连续笑点",
+        "environment" => "环境变化",
+        "wish_surface" => "愿望浮现",
+
         "pending" => "待展开",
         "active" => "进行中",
         "paused" => "暂停",
@@ -247,7 +265,6 @@ fn translated(value: &str) -> &str {
         "reactive comedy takes priority" | "reactive_comedy_priority" => "反应式吐槽优先",
         "high_pressure_ordinary_priority" => "高压普通抽签优先",
         "comedy_escalation_priority" => "连续回加码优先",
-        "explicit player rejection/prohibition" | "explicit_player_block" => "玩家明确拒绝或禁止",
         "direction capacity full" => "方向容量已满",
         "no cast actor has a legal counterpart in her scene" => "所选人物在所在场景均无合法对象",
         "entry" => "入场定调",
@@ -260,7 +277,7 @@ fn translated(value: &str) -> &str {
         "turn_tone_not_run" => "回合基调未运行",
         "active_running_gag" => "已有活跃连续笑点",
         "no_non_player_npc" => "前台无非玩家角色",
-        "required_actor_offscreen" => "必须回应对象已离屏",
+        "interaction_target_offscreen" => "直接互动对象已离屏",
         "scene_transition" => "本轮发生转场或跳时",
         "riffable" => "可吐槽接梗",
         "light_banter" => "日常轻松拌嘴",
@@ -308,6 +325,7 @@ fn scalar<'a>(value: &'a Value, key: &str) -> std::borrow::Cow<'a, str> {
             if matches!(
                 key,
                 "status"
+                    | "plot"
                     | "exit"
                     | "skip"
                     | "reason"
@@ -861,6 +879,17 @@ fn draw(s: &DramaState, turn: usize, full: bool) -> String {
     };
     field(&mut out, "结果", &draw_result_label(trace), 1);
     for key in [
+        "writer_policy",
+        "character_roll",
+        "plot_roll",
+        "checked_motive",
+        "plot",
+    ] {
+        if let Some(value) = trace.get(key).filter(|v| !v.is_null()) {
+            tree(&mut out, key, value, 1);
+        }
+    }
+    for key in [
         "pressure_before",
         "pressure_after",
         "cooldown_before",
@@ -1022,6 +1051,17 @@ pub(super) fn draw_attempt_summary(raw: &Value) -> Option<String> {
         || trace.get("probability").is_some()
     {
         field(&mut out, "结果", &draw_result_label(trace), 0);
+    }
+    for key in [
+        "writer_policy",
+        "character_roll",
+        "plot_roll",
+        "checked_motive",
+        "plot",
+    ] {
+        if let Some(value) = trace.get(key).filter(|v| !v.is_null()) {
+            tree(&mut out, key, value, 1);
+        }
     }
     for key in [
         "skip",

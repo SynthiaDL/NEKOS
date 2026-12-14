@@ -144,6 +144,8 @@ fn handle_mcp_message(message: &Value, schema: &Value) -> Option<Value> {
                 "tools": [
                     {
                         "name": TOOL_NAME,
+                        // Keep the direct tool name even when ACP defaults to call_mcp_tool.
+                        "_meta": { "antigravity/alwaysLoad": true },
                         "description": "Emit the final structured JSON result matching the required schema.",
                         "inputSchema": schema,
                     }

@@ -30,7 +30,7 @@ pub(crate) struct FacetComedyDraws {
     enabled: bool,
     probability: f64,
     facets: Vec<FacetComedyDraw>,
-    requested: bool,
+    pub(super) requested: bool,
 }
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub(crate) struct FacetComedyDraw {
@@ -147,7 +147,7 @@ impl<'a> PayoffHookView<'a> {
 
 #[derive(Clone, Serialize)]
 pub(crate) struct ReactiveComedyTask {
-    pub required_actors: Vec<String>,
+    pub interaction_targets: Vec<String>,
     pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
 #[derive(Clone)]
@@ -485,13 +485,13 @@ fn prepare_opening_plan(
             }))
         }
         Some(super::drama::CreativeTarget::ReactiveComedy {
-            required_actors,
+            interaction_targets,
             pending_requests,
         }) => {
             state.creative.opening_trace = Some(json!({"phase":"reactive_comedy"}));
             Ok(Some(OpeningPlan::ReactiveComedy {
                 task: ReactiveComedyTask {
-                    required_actors: required_actors.clone(),
+                    interaction_targets: interaction_targets.clone(),
                     pending_requests: pending_requests.clone(),
                 },
                 foreground,
@@ -795,17 +795,14 @@ impl<'a> CreativePlanning<'a> {
                     *allow_gag_premise,
                     &self.context.session.player_character,
                 )?;
-                self.pick_comedy_outcome(
-                    mode,
-                    &task.direction_id,
-                    checked,
-                    |opening| SelectedContent::Comedy {
+                self.pick_comedy_outcome(mode, &task.direction_id, checked, |opening| {
+                    SelectedContent::Comedy {
                         task: task.clone(),
                         constraints: constraints.clone(),
                         allow_gag_premise: *allow_gag_premise,
                         opening,
-                    },
-                )
+                    }
+                })
             }
             OpeningPlan::ReactiveComedy { task, foreground } => {
                 let checked = raw.decode::<ComedyOpenings>()?.check_reactive(

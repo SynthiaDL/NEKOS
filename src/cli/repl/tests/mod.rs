@@ -1402,6 +1402,7 @@ fn debug_state_and_config_and_planning_render_details() {
             },
         ],
         planner_enabled: true,
+        writer_policy: None,
         background_context: Some(nekos::orchestrator::DebugBackgroundContextConfig {
             history: HistoryPolicy::full(),
             prefix_scope: "background_full".into(),
@@ -1462,8 +1463,6 @@ fn debug_state_and_config_and_planning_render_details() {
         payoff: Some(nekos::orchestrator::DebugPayoffConfig {
             candidate_count: 5,
             backoff_schedule_turns: vec![3, 6, 12],
-            player_reject_backoff_turns: vec![6, 12],
-            ordinary_priority_pressure: 6.0,
         }),
         turn_tone_history: Some(HistoryPolicy::compact(55_000, 4).unwrap()),
         environment: Some(nekos::orchestrator::DebugEnvironmentConfig {
@@ -1537,7 +1536,7 @@ fn debug_state_and_config_and_planning_render_details() {
         "规划逻辑窗口: persona.metric_window=8, relationships.opportunity_window=8, characterizations.metric_window=8",
         "  - background (启用=false, history=full): planning_backend:planning_model",
         "伏笔设定: 候选数=5, 活跃上限=30, 定时休眠上限=40, history=compact(limit=65000, retain=8)",
-        "伏笔回收: 候选数=5, 退避阶梯=[3, 6, 12], 玩家拒退避=[6, 12], 高压普通优先阈值=6",
+        "伏笔回收: 候选数=5, 退避阶梯=[3, 6, 12]",
     ] {
         assert!(
             config_str.contains(expected),
@@ -1554,7 +1553,7 @@ fn debug_state_and_config_and_planning_render_details() {
         "{config_str}"
     );
     assert!(
-        config_str.contains("回合基调: 历史=compact(limit=55000, retain=4)"),
+        config_str.contains("回合基调与互动对象: 历史=compact(limit=55000, retain=4)"),
         "{config_str}"
     );
     assert!(
@@ -2790,9 +2789,7 @@ async fn ctrl_c_gating_skips_notice_and_exit_after_cancel_receiver_drops() {
     let notices = Arc::new(AtomicUsize::new(0));
     let notices_clone = Arc::clone(&notices);
     let should_exit = super::handle_turn_ctrl_c(
-        || {
-            std::future::ready(Err(std::io::Error::other("signal handler unavailable")))
-        },
+        || std::future::ready(Err(std::io::Error::other("signal handler unavailable"))),
         cancel_tx,
         move || {
             notices_clone.fetch_add(1, Ordering::SeqCst);
@@ -2998,7 +2995,7 @@ fn every_local_diagnostic_stage_variant_renders_chinese_header_in_debug_attempt(
     let mut out = Vec::new();
     super::terminal::render_attempt(&mut out, &attempt, &[replay_stage], false).unwrap();
     let rendered = String::from_utf8(out).unwrap();
-    assert!(rendered.contains("[回合基调分类]"), "{rendered}");
+    assert!(rendered.contains("[回合基调与互动对象]"), "{rendered}");
 }
 
 #[test]
@@ -3054,6 +3051,7 @@ fn debug_config_renders_branch_sampling_seed_and_runtime_drama_intervention_with
         repetition_binding: None,
         expression_tasks: vec![],
         planner_enabled: true,
+        writer_policy: None,
         background_context: None,
         planning_windows: None,
         planning_tasks: vec![],
@@ -3248,12 +3246,12 @@ async fn orchestrator_debug_config_populates_writing_expression_and_drama_interv
 #[test]
 fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_json() {
     use nekos::components::expression_tasks::policy::{Decision, Gate};
+    use nekos::components::planning::RejectionRecord;
     use nekos::components::planning::drama::events::{ComedyBeatMode, ComedyOpening};
     use nekos::components::planning::proposals::{
         Proposal, ProposalContent, ProposalRejection, RejectionScope,
     };
     use nekos::components::planning::relationship::{GroupTrace, Trace as RelationshipTrace};
-    use nekos::components::planning::RejectionRecord;
     use nekos_contracts::persistence::{
         AttemptKind, AttemptStatus, GenerationAttempt, GenerationAttemptData, GenerationStage,
     };
@@ -3327,7 +3325,7 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
             }]
         },
         "reactive_comedy": {
-            "turn_tone": { "tone_category": "riffable" },
+            "turn_tone": { "tone_category": "riffable", "interaction_targets": [] },
             "probability": 0.6,
             "roll": 0.2,
             "triggered": true

@@ -4,7 +4,6 @@ use crate::Error;
 use crate::Result;
 use crate::components::error::Error as ComponentError;
 use crate::components::planning::tasks::EventsResult;
-use crate::components::planning::tasks::InputConstraintsResult;
 use crate::components::planning::tasks::InteractionResult;
 use crate::components::planning::tasks::PersonaResult;
 use crate::components::planning::tasks::PlanningRequest;
@@ -14,12 +13,12 @@ use nekos_inference::types::StructuredRequest;
 mod assembly;
 mod products;
 mod session;
+pub(crate) use assembly::Settlement;
 pub use assembly::{
     Background, BackgroundChecked, Recognition, RecognitionChecked, RecognitionPending,
     UpdatePending, UpdateReady, WorldUpdate,
 };
 pub use products::{PlanReview, PlannedWorld, PlanningCommit};
-pub use requests::{ReadySetup, SetupGenerationPlan};
 pub use session::WorldPlanningSession;
 pub(crate) mod requests;
 

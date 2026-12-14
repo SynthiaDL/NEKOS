@@ -258,8 +258,8 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    // Background, three recognition tasks, and the Gemini gate start together.
-    let barrier = Arc::new(Barrier::new(5));
+    // Background, persona, interaction, and the coupling gate start after Events.
+    let barrier = Arc::new(Barrier::new(4));
     let planner = EndpointClient {
         ready: Some(barrier.clone()),
         ..Default::default()
@@ -295,7 +295,11 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()))
-    .with_fixture_creative(Arc::new(client));
+    .with_fixture_creative(Arc::new(client))
+    .fixture_client(
+        [nekos::components::planning::PlanningTask::Events],
+        Arc::new(EndpointClient::default()),
+    );
     let _first = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         runtime.run_turn(&session.id, "共同操作", "strong"),
@@ -303,7 +307,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     .await
     .unwrap()
     .unwrap();
-    assert!(creator.calls.lock().unwrap().is_empty()); // Includes deferred setups, not only opening.
+    assert!(creator.calls.lock().unwrap().is_empty());
     let current = storage.get_session(&session.id).await.unwrap();
     let state = planning_state(&storage, &current.boundary())
         .await
@@ -337,10 +341,11 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
             .iter()
             .any(|s| s.stage == "activity_coupling" && s.model == "gemini-coupling-fixture")
     );
-    assert!(!stages.iter().any(|s| matches!(
-        s.stage.as_str(),
-        "drama_comedy" | "drama_setups" | "drama_payoff"
-    )));
+    assert!(
+        !stages
+            .iter()
+            .any(|s| matches!(s.stage.as_str(), "drama_comedy" | "drama_payoff"))
+    );
     strong.store(false, Ordering::SeqCst);
     // Facts were already recognized on the first beat.
     *planner.facts.lock().unwrap() =

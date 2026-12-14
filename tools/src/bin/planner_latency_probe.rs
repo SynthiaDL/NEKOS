@@ -99,6 +99,7 @@ async fn main() -> nekos::Result<()> {
             context,
             fixture.current_input.clone(),
             "latency-replay".into(),
+            runtime.draft().model(),
         )
     };
     let mut planner = build_planner(context.clone())?;

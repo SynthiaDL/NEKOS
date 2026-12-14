@@ -97,16 +97,14 @@ fn departure_requires_visible_or_offscreen_exit_and_validates_exit_entries() {
     assert!(next_visible.foreground.is_empty());
     assert_eq!(next_visible.actors["a"].location, "厨房");
 
-    // Non-visible exit via `offscreen_exits` succeeds for both PlayerLeft and LeftInPriorTurn.
-    for reason in [
-        OffscreenExitReason::PlayerLeft,
-        OffscreenExitReason::LeftInPriorTurn,
-    ] {
+    // A non-visible departure now requires the player to move.
+    {
+        let reason = OffscreenExitReason::PlayerLeft;
         let mut via_offscreen = base_exit();
         via_offscreen.offscreen_exits.push(OffscreenExit {
             actor: "a".into(),
             reason,
-            basis: "上一轮正文已写她离开，或玩家离开原房间".into(),
+            basis: "玩家离开原房间".into(),
         });
         let next = state.apply(&via_offscreen, &cast(), "player", NOW).unwrap();
         assert!(next.foreground.is_empty());
@@ -117,7 +115,7 @@ fn departure_requires_visible_or_offscreen_exit_and_validates_exit_entries() {
     let mut overlap = via_visible.clone();
     overlap.offscreen_exits.push(OffscreenExit {
         actor: "a".into(),
-        reason: OffscreenExitReason::LeftInPriorTurn,
+        reason: OffscreenExitReason::PlayerLeft,
         basis: "重复登记".into(),
     });
     assert!(state.apply(&overlap, &cast(), "player", NOW).is_err());
@@ -136,7 +134,7 @@ fn departure_requires_visible_or_offscreen_exit_and_validates_exit_entries() {
     not_prev_fg.updates.clear();
     not_prev_fg.offscreen_exits.push(OffscreenExit {
         actor: "b".into(),
-        reason: OffscreenExitReason::LeftInPriorTurn,
+        reason: OffscreenExitReason::PlayerLeft,
         basis: "b 本就不在前台".into(),
     });
     assert!(state.apply(&not_prev_fg, &cast(), "player", NOW).is_err());

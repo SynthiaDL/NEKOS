@@ -64,36 +64,46 @@ fn config() -> CheckedPlanningConfig {
         writer_contract: "fixture relationship writer contract".into(),
     };
     let compact = crate::components::context::HistoryPolicy::compact(65000, 8).unwrap();
-    let config = PlanningConfig::from_data(crate::components::planning::config::PlanningConfigData {
-        characters: vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()],
-        protocol_correction: "fixture protocol correction".into(),
-        background: crate::components::planning::config::BackgroundContextConfig {
-            history: crate::components::context::HistoryPolicy::full(),
-            prefix_scope: crate::components::context::PrefixScope::Private,
-            contract: "fixture background contract".into(),
-        },
-        instructions: PlanningTask::VARIANTS
-            .iter()
-            .copied()
-            .filter(|task| task.uses_planner_instructions())
-            .map(|task| (task, format!("fixture {}", task.configuration_key())))
-            .collect(),
-        histories: crate::components::planning::config::PlannerHistoryConfig {
-            persona: compact,
-            relationships: compact,
-            characterizations: compact,
-            interaction: compact,
-            events: compact,
-            turn_tone: compact,
-            environment_gate: compact,
-            wish_gate: compact,
-            input_constraints: compact,
-        },
-        persona_metric_window: 1,
-        relationships_opportunity_window: 1,
-        characterizations_metric_window: 1,
-        relationships,
-    });
+    let config =
+        PlanningConfig::from_data(crate::components::planning::config::PlanningConfigData {
+            writer_policies: [(
+                "fixture-writer".into(),
+                crate::components::planning::config::WriterPolicy {
+                    character_probability: 1.0,
+                    plot_probability: 1.0,
+                    motive_probability: 1.0,
+                },
+            )]
+            .into(),
+            characters: vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()],
+            protocol_correction: "fixture protocol correction".into(),
+            background: crate::components::planning::config::BackgroundContextConfig {
+                history: crate::components::context::HistoryPolicy::full(),
+                prefix_scope: crate::components::context::PrefixScope::Private,
+                contract: "fixture background contract".into(),
+            },
+            instructions: PlanningTask::VARIANTS
+                .iter()
+                .copied()
+                .filter(|task| task.uses_planner_instructions())
+                .map(|task| (task, format!("fixture {}", task.configuration_key())))
+                .collect(),
+            histories: crate::components::planning::config::PlannerHistoryConfig {
+                foreground: compact,
+                persona: compact,
+                relationships: compact,
+                characterizations: compact,
+                interaction: compact,
+                events: compact,
+                turn_tone: compact,
+                environment_gate: compact,
+                wish_gate: compact,
+            },
+            persona_metric_window: 1,
+            relationships_opportunity_window: 1,
+            characterizations_metric_window: 1,
+            relationships,
+        });
     CheckedPlanningConfig::new(config, None).unwrap()
 }
 
@@ -134,27 +144,9 @@ fn planner<'a>(config: &'a CheckedPlanningConfig, session: &str) -> WorldPlannin
         },
         "未提交的全新邀请不能作证据".into(),
         "relationship-test-root".into(),
+        "fixture-writer",
     )
     .unwrap()
-}
-
-fn checked_constraints(
-    planner: &WorldPlanningSession,
-    bg: &Background<BackgroundChecked>,
-) -> Recognition<crate::components::planning::RecognitionChecked> {
-    planner
-        .check_recognition(
-            Recognition::new(RecognitionResult::InputConstraints(
-                crate::components::planning::InputConstraintsResult {
-                    required_actors: vec![],
-                    rejected_hook_ids: vec![],
-                    events_block_new_reason: None,
-                    relationships_block_new_reason: None,
-                },
-            )),
-            bg,
-        )
-        .unwrap()
 }
 
 fn result(config: &CheckedPlanningConfig) -> RelationshipsResult {
@@ -263,21 +255,6 @@ fn rejects_wrong_group_candidate_stale_stimulus_and_incomplete_realizations() {
 }
 
 #[test]
-fn prohibition_field_is_required_on_schema_and_direct_decode_boundaries() {
-    let config = config();
-    let planner = planner(&config, "required-prohibition");
-    let task = planner.input_constraints_task().unwrap().unwrap();
-    let missing = serde_json::json!({"required_actors":[],"rejected_hook_ids":[]});
-    assert!(task.request.check_output(missing.clone()).is_err());
-    assert!(RecognitionResult::decode(PlanningTask::InputConstraints, missing.clone()).is_err());
-    let mut explicit = missing;
-    explicit["events_block_new_reason"] = serde_json::Value::Null;
-    explicit["relationships_block_new_reason"] = serde_json::Value::Null;
-    assert!(task.request.check_output(explicit.clone()).is_ok());
-    assert!(RecognitionResult::decode(PlanningTask::InputConstraints, explicit).is_ok());
-}
-
-#[test]
 fn checked_results_are_session_bound_and_finalize_is_once_and_required() {
     let config = config();
     let mut first = planner(&config, "first");
@@ -291,10 +268,9 @@ fn checked_results_are_session_bound_and_finalize_is_once_and_required() {
         .unwrap();
     let second_original = second.state.clone();
     let second_bg = background(&second);
-    let constraints = checked_constraints(&second, &second_bg);
     assert!(
         second
-            .prepare_recognitions(second_bg, vec![checked, constraints])
+            .prepare_recognitions(second_bg, vec![checked])
             .is_err()
     );
     assert_eq!(second.state, second_original);
@@ -304,25 +280,8 @@ fn checked_results_are_session_bound_and_finalize_is_once_and_required() {
             &first_background,
         )
         .unwrap();
-    let error = first
-        .prepare_recognitions(first_background, vec![checked])
-        .err()
-        .expect("relationships-only planning requires an explicit constraints result");
-    assert!(
-        error
-            .to_string()
-            .contains("missing input constraints result")
-    );
-    let first_background = background(&first);
-    let checked = first
-        .check_recognition(
-            Recognition::new(RecognitionResult::Relationships(result(&config))),
-            &first_background,
-        )
-        .unwrap();
-    let constraints = checked_constraints(&first, &first_background);
     first
-        .prepare_recognitions(first_background, vec![checked, constraints])
+        .prepare_recognitions(first_background, vec![checked])
         .unwrap()
         .apply(&mut first)
         .unwrap();
@@ -370,14 +329,14 @@ fn empty_or_newly_offscreen_opportunity_does_not_accumulate() {
                     location: "卧室".into(),
                     action: "回房休息，已不在当前现场".into(),
                 });
-            update.offscreen_exits.push(
-                crate::components::planning::background::OffscreenExit {
+            update
+                .offscreen_exits
+                .push(crate::components::planning::background::OffscreenExit {
                     actor: group.actor.clone(),
                     reason:
-                        crate::components::planning::background::OffscreenExitReason::LeftInPriorTurn,
-                    basis: "回房休息，已不在当前现场".into(),
-                },
-            );
+                        crate::components::planning::background::OffscreenExitReason::PlayerLeft,
+                    basis: "玩家已离开她所在的房间".into(),
+                });
         }
         let background = planner.check_background(Background::new(update)).unwrap();
         let mut value = result(&config);
@@ -393,9 +352,8 @@ fn empty_or_newly_offscreen_opportunity_does_not_accumulate() {
                 &background,
             )
             .unwrap();
-        let constraints = checked_constraints(&planner, &background);
         planner
-            .prepare_recognitions(background, vec![checked, constraints])
+            .prepare_recognitions(background, vec![checked])
             .unwrap()
             .apply(&mut planner)
             .unwrap();
@@ -596,12 +554,6 @@ fn accept_with_ordinary_drama(
         RecognitionResult::Persona(persona),
         RecognitionResult::Interaction(interaction),
         RecognitionResult::Events(events),
-        RecognitionResult::InputConstraints(crate::components::planning::InputConstraintsResult {
-            required_actors: vec![],
-            events_block_new_reason: None,
-            relationships_block_new_reason: None,
-            rejected_hook_ids: vec![],
-        }),
     ]
     .into_iter()
     .map(|value| {
@@ -802,9 +754,8 @@ fn accept_relationships(
             &background,
         )
         .unwrap();
-    let constraints = checked_constraints(planner, &background);
     planner
-        .prepare_recognitions(background, vec![checked, constraints])
+        .prepare_recognitions(background, vec![checked])
         .unwrap()
         .apply(planner)
         .unwrap();
@@ -866,6 +817,7 @@ fn time_jump_discards_old_opportunity_but_settles_prose_then_resumes() {
         context,
         "继续翻看图鉴".into(),
         "relationship-test-root".into(),
+        "fixture-writer",
     )
     .unwrap();
     let mut value = result(&config);
@@ -913,17 +865,12 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             candidate_count: 5,
             max_active_hooks: 30,
             max_scheduled_hooks: 40,
-            history,
-            timeout_seconds: 180,
-            instructions: "fixture setups instructions".into(),
         },
         payoff: PayoffConfig {
             candidate_count: 5,
             history,
             timeout_seconds: 180,
             backoff_schedule_turns: vec![3, 6, 12],
-            player_reject_backoff_turns: vec![6, 12],
-            ordinary_priority_pressure: 6.0,
             instructions: "fixture creative instructions".into(),
         },
         comedy_review: step.clone(),
@@ -982,5 +929,192 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
                 allow_solo: true,
             },
         },
+    }
+}
+
+#[test]
+fn writer_character_policy_controls_independent_relationships_without_losing_observations() {
+    let config = config();
+    let mut planner = planner(&config, "no-character-intervention");
+    planner.policy.character_probability = 0.0;
+    let bg = background(&planner);
+    accept_relationships(&mut planner, bg, result(&config));
+    planner.finalize_relationship_characterization().unwrap();
+    assert!(planner.state.relationships.choice.is_none());
+    assert_eq!(planner.state.relationships.through, 3);
+    assert_eq!(
+        planner.state.relationships.groups[PRIMARY_GROUP].missed_opportunities,
+        0
+    );
+}
+
+#[test]
+fn resolving_characterization_keeps_the_already_selected_plot() {
+    use crate::components::planning::drama::CreativeTarget;
+    let config = ordinary_config();
+    let mut planner = planner(&config, "deferred-plot");
+    accept_with_ordinary_drama(&mut planner, result(&config));
+    let candidate = install_drawn_selection(&mut planner, &config);
+    planner.decision.target = Some(CreativeTarget::Payoff("prior-choice".into()));
+    let task = planner
+        .characterization_template()
+        .unwrap()
+        .unwrap()
+        .narrow(&planner)
+        .unwrap()
+        .unwrap();
+    let checked = task
+        .check_output(crate::components::planning::CharacterizationsResult {
+            characterizations: vec![candidate],
+        })
+        .unwrap();
+    planner.apply_draw_characterizations(checked).unwrap();
+    assert!(
+        matches!(&planner.creative_decision().target,Some(CreativeTarget::Payoff(id)) if id=="prior-choice")
+    );
+    assert!(!planner.drawn_characterization_selections().is_empty());
+}
+
+#[test]
+fn foreground_settlement_checks_deltas_before_the_online_gates_and_does_not_repeat_them() {
+    use crate::components::planning::{Settlement, background::OffscreenActorState};
+    use serde_json::json;
+    let cfg = ordinary_config();
+    let mut session = planner(&cfg, "foreground");
+    session.state.through_time = Some(session.context.current_time.clone());
+    session.state.observed_through_turn_id = Some("turn-2".into());
+    session.state.background.foreground.retain(|a| a != "香草");
+    session.state.background.actors.insert(
+        "香草".into(),
+        OffscreenActorState::new("厨房", "洗杯子", "2026-10-20T11:55:00Z"),
+    );
+    let req = session.foreground_task().unwrap().unwrap();
+    assert_eq!(req.committed_turns, [3]);
+    let input = req.request.input.text();
+    assert!(!input.contains("洗杯子") && !input.contains("未提交"));
+    let delta = json!({
+        "entered":[{"actor":"香草","turn":3,"basis":"推门进来"}],
+        "exited":[{"actor":"红豆","turn":3,"basis":"已经走出房门","location":"走廊","action":"走出房门"}]
+    });
+    let check = |raw| {
+        Settlement::new(&session, req.task, req.request.check_output(raw).unwrap()).check(&session)
+    };
+    for (field, value) in [
+        ("actor", json!("香草")),
+        ("basis", json!(" ")),
+        ("turn", json!(2)),
+        ("turn", json!(4)),
+    ] {
+        let mut bad = delta.clone();
+        bad["exited"][0][field] = value;
+        assert!(check(bad).is_err());
+    }
+    let ok = check(delta).unwrap();
+    assert!(ok.apply(&mut session).unwrap().is_none());
+    assert_eq!(
+        session.state.background.actors["红豆"].offscreen_since,
+        session.context.current_time
+    );
+    let bg = session.background_task().unwrap();
+    let value: serde_json::Value = serde_json::from_str(&bg.request.input.text()).unwrap();
+    assert_eq!(value["background"]["actors"]["红豆"]["location"], "走廊");
+    assert!(value["background"]["actors"].get("香草").is_none());
+    for task in [
+        session.turn_tone_task().unwrap(),
+        session.environment_gate_task().unwrap(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let v: serde_json::Value = serde_json::from_str(&task.request.input.text()).unwrap();
+        assert_eq!(v["foreground"], json!(session.state.background.foreground));
+        assert!(!v.to_string().contains("走出房门"));
+    }
+}
+
+#[test]
+fn only_background_receives_a_sampled_established_motive() {
+    use crate::components::planning::{
+        Settlement,
+        drama::events::{Citation, Hook, HookStatus},
+    };
+    use serde_json::json;
+    let cfg = ordinary_config();
+    for (motive_probability, input, expected) in [
+        (0.0, "继续", false),
+        (1.0, "[嘉祥心想，今晚不看星星了。]", true),
+        (1.0, "嘉祥：今晚我不去看星星了。", true),
+        (1.0, "[直到晚饭结束，客厅里都没有人来。]", true),
+    ] {
+        let mut session = planner(&cfg, "old-motive");
+        session.input = input.into();
+        session.policy.motive_probability = motive_probability;
+        session.state.observed_through_turn_id = Some("turn-2".into());
+        session
+            .state
+            .drama
+            .as_mut()
+            .unwrap()
+            .creative
+            .hooks
+            .push(Hook {
+                id: "star".into(),
+                detail: "今晚有空再看星星".into(),
+                status: HookStatus::Established,
+                created_at: session.context.current_time.clone(),
+                created_turn: 2,
+                evidence: vec![Citation { turn: 1 }],
+                earliest_time: None,
+                ready_since: None,
+                payoff_miss_count: 0,
+                payoff_backoff_until_turn: None,
+            });
+        let req = session
+            .recognition_tasks()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.task == PlanningTask::Events)
+            .unwrap();
+        let mut raw = json!({"reviews":[],"facts":{"candidates":[],"amendments":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}});
+        for t in [1, 2, 4] {
+            raw["facts"]["candidates"] =
+                json!([{"detail":"wrong","evidence":{"turn":t},"earliest_time":null}]);
+            let check = Settlement::new(
+                &session,
+                req.task,
+                req.request.check_output(raw.clone()).unwrap(),
+            )
+            .check(&session);
+            assert!(check.is_err());
+        }
+        raw["facts"]["candidates"] =
+            json!([{"detail":"new","evidence":{"turn":3},"earliest_time":null}]);
+        Settlement::new(&session, req.task, req.request.check_output(raw).unwrap())
+            .check(&session)
+            .unwrap()
+            .apply(&mut session)
+            .unwrap();
+        let bg = session.background_task().unwrap();
+        let text = bg.request.input.text();
+        // Both the committed motive and the current input reach the world update.
+        // The input alone cannot settle what an offscreen actor knows.
+        let payload: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(payload["current_input"], input);
+        assert_eq!(payload.get("motive").is_some(), expected);
+        if expected {
+            assert_eq!(payload["motive"]["detail"], "今晚有空再看星星");
+        }
+        assert!(!text.contains("new") && !text.contains("payoff_miss_count"));
+        assert!(
+            session
+                .state
+                .drama
+                .as_ref()
+                .unwrap()
+                .creative
+                .hooks
+                .iter()
+                .all(|h| h.status == HookStatus::Established && h.payoff_miss_count == 0)
+        );
     }
 }

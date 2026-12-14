@@ -130,10 +130,8 @@ pub struct AppearanceBatch {
 pub struct InterventionAssessment {
     pub reviews: Vec<Review>,
     pub eligibility: Vec<Eligibility>,
-    pub block_new_reason: Option<String>,
     pub facts: crate::components::planning::drama::events::FactReview,
     pub activity_turns: Vec<crate::components::planning::drama::activity::Turn>,
-    pub required_actors: Vec<String>,
     pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
 

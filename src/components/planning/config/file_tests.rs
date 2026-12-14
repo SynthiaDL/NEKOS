@@ -214,10 +214,8 @@ fn disabled_drama_skips_external_files_and_roster_but_validates_static_ranges() 
     drama["facet_catalog_file"] = "missing-facets.json".into();
     drama["characterization_catalog_file"] = "missing-char.json".into();
     drama["writer_contracts_file"] = "missing-drama-contracts.json".into();
-    for task in ["setups", "payoff"] {
-        drama["event_designer"][task]["instructions_files"] =
-            toml::Value::Array(vec![format!("missing-{task}.md").into()]);
-    }
+    drama["event_designer"]["payoff"]["instructions_files"] =
+        toml::Value::Array(vec!["missing-payoff.md".into()]);
     drama["event_designer"]["wish"]["writer_contracts_file"] =
         "missing-wish-contracts.json".into();
 
@@ -391,7 +389,29 @@ fn disabled_drama_skips_external_files_and_roster_but_validates_static_ranges() 
     assert!(parse(&bad_time).is_err());
 
     let mut bad_history = disabled.clone();
-    bad_history["drama_designer"]["event_designer"]["wish"]["history"]["retain_turns"] =
-        0.into();
+    bad_history["drama_designer"]["event_designer"]["wish"]["history"]["retain_turns"] = 0.into();
     assert!(parse(&bad_history).is_err());
+}
+
+#[test]
+fn writer_policy_is_explicit_per_writer_with_independent_probabilities() {
+    let mut value = sample();
+    let profiles = value["planner"]["writer_policies"].as_table_mut().unwrap();
+    let profile = profiles.get_mut("fixture-writer").unwrap();
+    profile["plot_probability"] = 0.0.into();
+    let resolved = parse(&value)
+        .unwrap()
+        .resolve_checked(fixture::base())
+        .unwrap()
+        .unwrap();
+    let policy = resolved.writer_policy("fixture-writer").unwrap();
+    assert!(policy.plot_probability.abs() < f64::EPSILON);
+    assert!((policy.character_probability - 1.0).abs() < f64::EPSILON);
+    assert!(resolved.writer_policy("unconfigured-writer").is_err());
+    value["planner"]["writer_policies"]["fixture-writer"]["motive_probability"] = 1.1.into();
+    let error = parse(&value)
+        .unwrap()
+        .resolve_checked(fixture::base())
+        .unwrap_err();
+    assert!(error.to_string().contains("writer_policies"));
 }

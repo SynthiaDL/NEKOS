@@ -316,10 +316,16 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
         )]),
         repetition: None,
         options: None,
-        planning: BTreeMap::from([(
-            PlanningTask::Background,
-            TestPlanningClient(Arc::new(EndpointClient::default())),
-        )]),
+        planning: BTreeMap::from([
+            (
+                PlanningTask::Foreground,
+                TestPlanningClient(Arc::new(EndpointClient::default())),
+            ),
+            (
+                PlanningTask::Background,
+                TestPlanningClient(Arc::new(EndpointClient::default())),
+            ),
+        ]),
     };
     let engine = Orchestrator::new(
         storage.clone(),

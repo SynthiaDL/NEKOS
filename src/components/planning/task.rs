@@ -12,7 +12,7 @@ pub enum PlanningTask {
     Characterizations,
     Relationships,
     Coupling,
-    Setups,
+    Foreground,
     Comedy,
     Payoff,
     ComedyReview,
@@ -24,7 +24,6 @@ pub enum PlanningTask {
     EnvironmentDesign,
     WishGate,
     WishGeneration,
-    InputConstraints,
 }
 
 impl PlanningTask {
@@ -32,6 +31,7 @@ impl PlanningTask {
     pub fn uses_planner_instructions(self) -> bool {
         match self {
             Self::Background
+            | Self::Foreground
             | Self::Persona
             | Self::Interaction
             | Self::Events
@@ -39,10 +39,8 @@ impl PlanningTask {
             | Self::Relationships
             | Self::TurnTone
             | Self::EnvironmentGate
-            | Self::WishGate
-            | Self::InputConstraints => true,
+            | Self::WishGate => true,
             Self::Coupling
-            | Self::Setups
             | Self::Comedy
             | Self::Payoff
             | Self::ComedyReview
@@ -66,7 +64,7 @@ impl PlanningTask {
             | Self::Characterizations
             | Self::Relationships
             | Self::Coupling
-            | Self::Setups
+            | Self::Foreground
             | Self::Comedy
             | Self::Payoff
             | Self::TurnTone
@@ -75,8 +73,7 @@ impl PlanningTask {
             | Self::EnvironmentGate
             | Self::EnvironmentDesign
             | Self::WishGate
-            | Self::WishGeneration
-            | Self::InputConstraints => nekos_inference::SnapshotIsolation::Linear,
+            | Self::WishGeneration => nekos_inference::SnapshotIsolation::Linear,
         }
     }
 
@@ -90,7 +87,7 @@ impl PlanningTask {
             Self::Characterizations => "drama_characterizations",
             Self::Relationships => "relationship_characterizations",
             Self::Coupling => "activity_coupling",
-            Self::Setups => "drama_setups",
+            Self::Foreground => "foreground_recognition",
             Self::Comedy => "drama_comedy",
             Self::Payoff => "drama_payoff",
             Self::ComedyReview => "drama_comedy_review",
@@ -102,7 +99,6 @@ impl PlanningTask {
             Self::EnvironmentDesign => "drama_environment_design",
             Self::WishGate => "drama_wish_gate",
             Self::WishGeneration => "drama_wish_generation",
-            Self::InputConstraints => "turn_input_constraints",
         }
     }
 
@@ -116,7 +112,7 @@ impl PlanningTask {
             Self::Characterizations => "characterizations",
             Self::Relationships => "relationships",
             Self::Coupling => "coupling",
-            Self::Setups => "setups",
+            Self::Foreground => "foreground",
             Self::Comedy => "comedy",
             Self::Payoff => "payoff",
             Self::ComedyReview => "comedy_review",
@@ -128,7 +124,6 @@ impl PlanningTask {
             Self::EnvironmentDesign => "environment_design",
             Self::WishGate => "wish_gate",
             Self::WishGeneration => "wish_generation",
-            Self::InputConstraints => "input_constraints",
         }
     }
 }

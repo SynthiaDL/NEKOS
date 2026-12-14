@@ -1,12 +1,20 @@
 # Independent planning scenario for offline tests. Keep role and policy choices explicit.
-version = 17
+version = 19
 
 [planner]
 enabled = true
 characters = ["巧克力", "香草", "红豆", "椰子", "枫", "桂", "水无月时雨", "草莓"]
 protocol_correction_file = "prompts/planning/protocol-correction.md"
 
+[planner.writer_policies]
+"offline" = { character_probability = 1.0, plot_probability = 1.0, motive_probability = 1.0 }
+"unused-turn" = { character_probability = 1.0, plot_probability = 1.0, motive_probability = 1.0 }
+"fixture-secondary" = { character_probability = 1.0, plot_probability = 1.0, motive_probability = 1.0 }
+"fake-writer" = { character_probability = 1.0, plot_probability = 1.0, motive_probability = 1.0 }
+"fixture-writer" = { character_probability = 1.0, plot_probability = 1.0, motive_probability = 1.0 }
+
 [planner.instructions_files]
+foreground = ["prompts/planning/foreground.md"]
 background = ["prompts/planning/background.md"]
 persona = ["prompts/planning/persona.md"]
 interaction = ["prompts/planning/interaction.md"]
@@ -16,7 +24,9 @@ relationships = ["prompts/planning/relationships.md"]
 turn_tone = ["prompts/planning/turn-tone.md"]
 environment_gate = ["prompts/planning/environment-gate.md"]
 wish_gate = ["prompts/planning/wish-gate.md"]
-input_constraints = ["prompts/planning/input-constraints.md"]
+
+[planner.foreground]
+history = { compaction_limit = 36000, retain_turns = 4 }
 
 [planner.background]
 history = "full"
@@ -49,9 +59,6 @@ history = { compaction_limit = 40000, retain_turns = 8 }
 
 [planner.wish_gate]
 history = { compaction_limit = 45000, retain_turns = 6 }
-
-[planner.input_constraints]
-history = { compaction_limit = 22000, retain_turns = 4 }
 
 [drama_designer]
 enabled = true
@@ -123,17 +130,12 @@ instructions_files = ["prompts/planning/comedy.md"]
 candidate_count = 5
 max_active_hooks = 30
 max_scheduled_hooks = 40
-history = { compaction_limit = 65000, retain_turns = 8 }
-timeout_seconds = 180
-instructions_files = ["prompts/planning/setups.md"]
 
 [drama_designer.event_designer.payoff]
 candidate_count = 5
 history = { compaction_limit = 65000, retain_turns = 8 }
 timeout_seconds = 180
 backoff_schedule_turns = [3, 6, 12]
-player_reject_backoff_turns = [6, 12]
-ordinary_priority_pressure = 6.0
 instructions_files = ["prompts/planning/payoff.md"]
 
 [drama_designer.event_designer.comedy_review]

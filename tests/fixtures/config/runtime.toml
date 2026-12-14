@@ -1,5 +1,5 @@
 # Synthetic bindings for offline assembly. RuntimeFixture supplies temporary directories and CLIs.
-version = 20
+version = 22
 database = ".nekos/fixture.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -56,7 +56,7 @@ events = { backend = "codex-app-server", model = "fixture-analysis", reasoning_e
 characterizations = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
 relationships = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
 coupling = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
-setups = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+foreground = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
 comedy = { backend = "antigravity", model = "fixture-writer", reasoning_effort = "low" }
 payoff = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
 comedy_review = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
@@ -68,4 +68,3 @@ environment_gate = { backend = "antigravity", model = "fixture-secondary", reaso
 environment_design = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
 wish_generation = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
 wish_gate = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
-input_constraints = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }

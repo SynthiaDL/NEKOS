@@ -361,10 +361,8 @@ fn settle(planner: &mut WorldPlanningSession) {
             })
             .collect(),
         reviews: vec![],
-        block_new_reason: None,
         facts: crate::components::planning::drama::events::FactReview::default(),
         activity_turns: vec![],
-        required_actors: vec![],
         pending_requests: vec![],
     };
     let value = WorldPlanningUpdate {
@@ -413,6 +411,7 @@ fn settled_planner(payoff: bool) -> WorldPlanningSession<'static> {
         empty_context(),
         "continue".into(),
         "root".into(),
+        "fixture-writer",
     )
     .unwrap();
     settle(&mut planner);
@@ -504,7 +503,7 @@ fn selected_variants_preserve_generation_task_and_review_projection() {
         (
             OpeningPlan::ReactiveComedy {
                 task: ReactiveComedyTask {
-                    required_actors: vec![],
+                    interaction_targets: vec![],
                     pending_requests: vec![],
                 },
                 foreground: foreground.clone(),
@@ -631,6 +630,7 @@ fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
         context.clone(),
         "continue".into(),
         "root".into(),
+        "fixture-writer",
     )
     .unwrap();
     let second_planning = crate::components::planning::config::CheckedPlanningConfig::new(
@@ -648,6 +648,7 @@ fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
         context.clone(),
         "continue".into(),
         "root".into(),
+        "fixture-writer",
     )
     .unwrap();
     settle(&mut left);

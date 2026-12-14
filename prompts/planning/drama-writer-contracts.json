@@ -1,6 +1,6 @@
 {
   "base_without_directions": "仅作素材线索，用自然正文重写，事实与人设优先。",
-  "base_with_directions": "取向为动机线索，择切入点自然演绎；new=true至少落一项互动，旧项不重演。",
+  "base_with_directions": "先回应玩家。在场人物的新取向可融入同一互动。与额外剧情冲突时无需同时演出，不硬转场，不为提案召来离屏人物，旧项不重演。",
   "stays_in": "stays_in留原场合。",
   "new_single_beat": "new single_beat本拍收束。",
   "new_multi_beat": "new multi_beat起跨拍后续。",

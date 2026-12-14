@@ -200,7 +200,6 @@ pub struct Perceptible {
 #[serde(rename_all = "snake_case")]
 pub enum OffscreenExitReason {
     PlayerLeft,
-    LeftInPriorTurn,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -217,7 +216,7 @@ pub struct BackgroundUpdate {
     // Normal turn: changed background actors only. Jump: all endpoint background actors.
     pub updates: Vec<BackgroundAction>,
     pub visible: Vec<Perceptible>,
-    // Non-jump exits from previous foreground caused by player movement or prior-turn departure.
+    // Non-jump exits caused by the player moving away this turn.
     pub offscreen_exits: Vec<OffscreenExit>,
 }
 impl BackgroundUpdate {
@@ -331,7 +330,7 @@ impl BackgroundState {
             .collect();
         if !missing_visible.is_empty() {
             return Err(invalid(format!(
-                "actor(s) {missing_visible:?} moved from offscreen background.actors into foreground and require a matching entry in visible with observation and perception_basis (citing the entrance, prior committed narrative, or current input basis)"
+                "actor(s) {missing_visible:?} moved from offscreen background.actors into foreground and require a matching entry in visible with observation and perception_basis (citing the entrance or current input basis)"
             )));
         }
         let prev_foreground: BTreeSet<&str> = self.foreground.iter().map(String::as_str).collect();
@@ -363,7 +362,7 @@ impl BackgroundState {
                 .collect();
             if !missing_exit.is_empty() {
                 return Err(invalid(format!(
-                    "actor(s) {missing_exit:?} moved from foreground into background.actors without an exit record: keep them in foreground if they have not visibly left yet, add a matching entry in visible for a perceptible current-turn departure, or add a matching entry in offscreen_exits with reason player_left or left_in_prior_turn and basis"
+                    "actor(s) {missing_exit:?} moved from foreground into background.actors without an exit record: keep them in foreground if they have not visibly left yet, add a matching entry in visible for a perceptible current-turn departure, or add a matching entry in offscreen_exits with reason player_left and basis"
                 )));
             }
         }

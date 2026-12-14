@@ -465,7 +465,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
             .is_err()
     );
 
-    for stale in [18, 19] {
+    for stale in [18, 19, 21] {
         let mut obsolete = file.clone();
         obsolete["version"] = stale.into();
         let error = resolve_diagnostic(&obsolete);
@@ -698,7 +698,7 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
         client.model_mut().clear();
     }
     for (task, client) in &mut config.planning {
-        if *task != PlanningTask::Background {
+        if !matches!(task, PlanningTask::Background | PlanningTask::Foreground) {
             client.model_mut().clear();
         }
     }
@@ -718,7 +718,7 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
             .is_empty()
     );
     for (task, client) in ready.planning() {
-        if *task != PlanningTask::Background {
+        if !matches!(task, PlanningTask::Background | PlanningTask::Foreground) {
             assert!(client.model().is_empty());
         }
     }
@@ -726,7 +726,7 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
     assert!(clients.expression_tasks.is_empty());
     assert_eq!(
         clients.planning.keys().copied().collect::<Vec<_>>(),
-        vec![PlanningTask::Background]
+        vec![PlanningTask::Background, PlanningTask::Foreground]
     );
 }
 
@@ -1028,7 +1028,7 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
     assert_eq!(setups.max_scheduled_hooks, 40);
 
     // Missing required per-task tables are rejected.
-    for section in ["background", "persona", "events", "input_constraints"] {
+    for section in ["background", "persona", "events", "turn_tone"] {
         let mut missing: toml::Value = toml::from_str(source).unwrap();
         remove_field(&mut missing["planner"], section);
         assert!(
@@ -1055,16 +1055,11 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
         invalid["drama_designer"]["event_designer"]["setups"][field] = 0.into();
         rejects_planning(&invalid, field);
     }
-    for (field, invalid_step) in [
-        ("backoff_schedule_turns", vec![0.into(), 6.into()]),
-        ("player_reject_backoff_turns", vec![6.into(), 0.into()]),
-    ] {
-        for schedule in [vec![], invalid_step] {
-            let mut invalid: toml::Value = toml::from_str(source).unwrap();
-            invalid["drama_designer"]["event_designer"]["payoff"][field] =
-                toml::Value::Array(schedule);
-            rejects_planning(&invalid, field);
-        }
+    for schedule in [vec![], vec![0.into(), 6.into()]] {
+        let mut invalid: toml::Value = toml::from_str(source).unwrap();
+        invalid["drama_designer"]["event_designer"]["payoff"]["backoff_schedule_turns"] =
+            toml::Value::Array(schedule);
+        rejects_planning(&invalid, "backoff_schedule_turns");
     }
 }
 

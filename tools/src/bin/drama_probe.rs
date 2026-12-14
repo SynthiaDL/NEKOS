@@ -14,7 +14,6 @@ enum Backend {
 #[derive(Clone, Copy, ValueEnum)]
 enum Phase {
     Comedy,
-    Setups,
     Payoff,
 }
 #[derive(Parser)]
@@ -44,7 +43,6 @@ async fn main() -> Result<()> {
         .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?;
     let phase = match args.phase {
         Phase::Comedy => nekos_tools::designer::DesignerPhase::Comedy,
-        Phase::Setups => nekos_tools::designer::DesignerPhase::Setups,
         Phase::Payoff => nekos_tools::designer::DesignerPhase::Payoff,
     };
     let input: nekos_tools::designer::DesignerInput =
@@ -59,9 +57,6 @@ async fn main() -> Result<()> {
         let task = match phase {
             nekos_tools::designer::DesignerPhase::Comedy => {
                 nekos::components::planning::PlanningTask::Comedy
-            }
-            nekos_tools::designer::DesignerPhase::Setups => {
-                nekos::components::planning::PlanningTask::Setups
             }
             nekos_tools::designer::DesignerPhase::Payoff => {
                 nekos::components::planning::PlanningTask::Payoff

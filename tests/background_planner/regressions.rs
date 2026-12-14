@@ -115,6 +115,7 @@ fn future_rejection_clears_opening_while_keeping_direction_and_hooks_updatable()
         context(2),
         String::new(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap();
     let bg = planner.check_background(background(actors)).unwrap();
@@ -208,6 +209,7 @@ fn capacity_limits_new_batch() {
             context(usize::from(existing)),
             String::new(),
             "seed".into(),
+            "fixture-writer",
         )
         .unwrap();
         let bg = planner.check_background(background(&actors)).unwrap();
@@ -256,14 +258,6 @@ fn capacity_limits_new_batch() {
                 },
                 facts: FactReview::default(),
             }),
-            RecognitionResult::InputConstraints(
-                nekos::components::planning::InputConstraintsResult {
-                    required_actors: vec![],
-                    events_block_new_reason: None,
-                    relationships_block_new_reason: None,
-                    rejected_hook_ids: vec![],
-                },
-            ),
         ];
         let values = raw
             .into_iter()

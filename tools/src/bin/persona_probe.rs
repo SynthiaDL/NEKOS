@@ -19,6 +19,8 @@ struct Args {
     #[arg(long)]
     fixture: PathBuf,
     #[arg(long)]
+    writer_model: String,
+    #[arg(long)]
     output_dir: PathBuf,
     #[arg(long)]
     config: PathBuf,
@@ -55,7 +57,7 @@ fn main() -> Result<()> {
             ConfigError::InvalidConfiguration("drama configuration required".into()).into(),
         );
     }
-    let (p, bg) = prepare(fixture, &planner)?;
+    let (p, bg) = prepare(fixture, &planner, &args.writer_model)?;
     let request = p
         .recognition_tasks()?
         .into_iter()
@@ -99,11 +101,12 @@ fn main() -> Result<()> {
 }
 use serde_json::Value;
 
-fn prepare(
+fn prepare<'a>(
     fixture: Fixture,
-    planner: &CheckedPlanningConfig,
+    planner: &'a CheckedPlanningConfig,
+    writer_model: &str,
 ) -> Result<(
-    WorldPlanningSession<'_>,
+    WorldPlanningSession<'a>,
     nekos::components::planning::background::BackgroundUpdate,
 )> {
     let chars = &planner.characters;
@@ -164,6 +167,7 @@ fn prepare(
         },
         "（继续旁观，没有插话。）".into(),
         "probe".into(),
+        writer_model,
     )?;
     Ok((p, bg))
 }

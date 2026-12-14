@@ -24,7 +24,7 @@ fn disabled_drama_does_not_require_its_instructions() {
     planning.relationships.enabled = false;
     planning
         .instructions
-        .retain(|task, _| *task == PlanningTask::Background);
+        .retain(|task, _| matches!(task, PlanningTask::Background | PlanningTask::Foreground));
     let checked = CheckedPlanningConfig::new(planning, None).unwrap();
     assert!(checked.enabled(PlanningTask::Background));
     assert!(!checked.enabled(PlanningTask::Persona));
@@ -56,6 +56,7 @@ fn background_base_prewarm_target_matches_session_background_instructions() {
         context,
         "continue".into(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap();
     let mut task = session.background_task().unwrap();

@@ -134,7 +134,9 @@ fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present
             StartupClient::Options,
         ];
         for (task, client) in &mut fixture.planning {
-            if disable_planner || *task != PlanningTask::Background {
+            if disable_planner
+                || !matches!(task, PlanningTask::Background | PlanningTask::Foreground)
+            {
                 client.model_mut().clear();
                 disabled.push(StartupClient::Planning(*task));
             }

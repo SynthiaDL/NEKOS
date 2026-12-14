@@ -85,7 +85,6 @@ pub trait PlanningFixture: Sized {
             }),
             client,
         )
-        .fixture_client([InputConstraints], std::sync::Arc::new(UnconstrainedInput))
     }
     fn with_fixture_background(
         self,
@@ -127,9 +126,10 @@ pub trait PlanningFixture: Sized {
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
         self.fixture_client(
-            PlanningTask::VARIANTS.iter().copied().filter(|task| {
-                matches!(task, Coupling | Setups | Comedy | Payoff | ComedyRevision)
-            }),
+            PlanningTask::VARIANTS
+                .iter()
+                .copied()
+                .filter(|task| matches!(task, Coupling | Comedy | Payoff | ComedyRevision)),
             client,
         )
     }
@@ -149,31 +149,6 @@ impl<W: nekos_inference::types::StructuredClient, C: nekos_inference::types::Str
     }
 }
 
-struct UnconstrainedInput;
-impl nekos_inference::types::StructuredClient for UnconstrainedInput {
-    fn model_name(&self) -> &'static str {
-        "unconstrained-input-fixture"
-    }
-    fn backend_name(&self) -> &'static str {
-        "fixture"
-    }
-    fn complete(
-        &self,
-        request: nekos_inference::types::StructuredRequest,
-    ) -> nekos_inference::BackendFuture<'_, nekos_inference::types::ModelOutput<serde_json::Value>>
-    {
-        Box::pin(async move {
-            assert_eq!(request.name, PlanningTask::InputConstraints.label());
-            Ok(nekos_inference::types::ModelOutput {
-                value: serde_json::json!({"required_actors":[], "rejected_hook_ids":[], "events_block_new_reason":null, "relationships_block_new_reason":null}),
-                usage: nekos_contracts::Usage::ZERO,
-                metrics: nekos_inference::types::ModelMetrics::default(),
-                input: None,
-                context: (),
-            })
-        })
-    }
-}
 struct UnusedPlanningClient;
 impl nekos_inference::types::StructuredClient for UnusedPlanningClient {
     fn model_name(&self) -> &'static str {
@@ -188,6 +163,11 @@ impl nekos_inference::types::StructuredClient for UnusedPlanningClient {
     ) -> nekos_inference::BackendFuture<'_, nekos_inference::types::ModelOutput<serde_json::Value>>
     {
         Box::pin(async move {
+            if request.name == PlanningTask::Foreground.label() {
+                return Ok(super::clients::output(
+                    serde_json::json!({"entered":[],"exited":[]}),
+                ));
+            }
             panic!(
                 "planning fixture must explicitly bind invoked task {}",
                 request.name

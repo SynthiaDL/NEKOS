@@ -499,6 +499,9 @@ impl DramaState {
         };
         allocation.install();
         if let Some(trace) = self.last_trace.as_mut() {
+            if comedy.as_ref().is_some_and(|draws| draws.requested) {
+                trace["plot"] = serde_json::to_value(super::advance::Plot::FacetComedy)?;
+            }
             trace["characterizations"] = serde_json::to_value(&draw_traces)?;
             trace["realizations"] = serde_json::to_value(&selections)?;
             trace["pressure_after"] = serde_json::json!(self.pressure);

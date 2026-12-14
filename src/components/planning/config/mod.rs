@@ -1,15 +1,46 @@
 //! Runtime settings owned by planning capabilities.
 pub mod file;
-pub use file::PLANNING_CONFIG_VERSION;
 use super::PlanningTask;
 use crate::components::context::{
     HistoryPolicy, PrefixScope, SnapshotIsolation, StoryContext, TurnContext,
 };
+pub use file::PLANNING_CONFIG_VERSION;
 use nekos_contracts::state::Unchecked;
 use nekos_inference::LogicalContext;
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
 use std::collections::BTreeMap;
 pub type PlanningInstructions = BTreeMap<PlanningTask, String>;
+
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WriterPolicy {
+    pub character_probability: f64,
+    pub plot_probability: f64,
+    pub motive_probability: f64,
+}
+pub type WriterPolicies = BTreeMap<String, WriterPolicy>;
+
+pub(super) fn check_policies(policies: &WriterPolicies) -> crate::config::Result<()> {
+    if policies.is_empty()
+        || policies.iter().any(|(model, p)| {
+            model.is_empty()
+                || model.trim() != model
+                || [
+                    p.character_probability,
+                    p.plot_probability,
+                    p.motive_probability,
+                ]
+                .iter()
+                .any(|value| !(0.0..=1.0).contains(value))
+        })
+    {
+        return Err(crate::config::Error::InvalidConfiguration(
+            "planner.writer_policies requires model names with explicit probabilities in 0..=1"
+                .into(),
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackgroundContextConfig {
@@ -20,6 +51,7 @@ pub struct BackgroundContextConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannerHistoryConfig {
+    pub foreground: HistoryPolicy,
     pub persona: HistoryPolicy,
     pub relationships: HistoryPolicy,
     pub characterizations: HistoryPolicy,
@@ -28,11 +60,11 @@ pub struct PlannerHistoryConfig {
     pub turn_tone: HistoryPolicy,
     pub environment_gate: HistoryPolicy,
     pub wish_gate: HistoryPolicy,
-    pub input_constraints: HistoryPolicy,
 }
 
 #[derive(Debug, Clone)]
 pub struct PlanningConfigData {
+    pub writer_policies: WriterPolicies,
     pub instructions: PlanningInstructions,
     pub characters: Vec<String>,
     pub protocol_correction: String,
@@ -89,14 +121,11 @@ fn planning_enabled_for(
     let Some(planner) = planner else {
         return false;
     };
-    if task == PlanningTask::Background {
+    if matches!(task, PlanningTask::Background | PlanningTask::Foreground) {
         return true;
     }
     if task == PlanningTask::Relationships {
         return planner.relationships.enabled;
-    }
-    if task == PlanningTask::InputConstraints {
-        return planner.relationships.enabled || drama.is_some_and(|d| *d.enabled());
     }
     let Some(d) = drama.filter(|d| *d.enabled()) else {
         return false;
@@ -185,6 +214,7 @@ impl PlanningConfig {
     }
 
     fn validate(&self) -> crate::config::Result<()> {
+        check_policies(&self.data.writer_policies)?;
         if !crate::components::has_unique_trimmed_names(&self.data.characters) {
             return Err(crate::config::Error::InvalidConfiguration(
                 "planner.characters requires unique nonempty names".into(),
@@ -328,6 +358,14 @@ impl PlanningConfig<ConfigChecked> {
         (PlanningConfig::from_data(self.data), self.state.drama)
     }
 
+    pub fn writer_policy(&self, model: &str) -> crate::config::Result<WriterPolicy> {
+        self.writer_policies.get(model).copied().ok_or_else(|| {
+            crate::config::Error::InvalidConfiguration(format!(
+                "planner.writer_policies missing draft model {model:?}"
+            ))
+        })
+    }
+
     pub fn planner(&self) -> &PlanningConfigData {
         &self.data
     }
@@ -355,13 +393,16 @@ impl PlanningConfig<ConfigChecked> {
             PlanningTask::TurnTone => Some(self.data.histories.turn_tone),
             PlanningTask::EnvironmentGate => Some(self.data.histories.environment_gate),
             PlanningTask::WishGate => Some(self.data.histories.wish_gate),
-            PlanningTask::InputConstraints => Some(self.data.histories.input_constraints),
             PlanningTask::Coupling => self
                 .drama()
                 .map(|drama| drama.intervention().activity_coupling.history),
-            PlanningTask::Setups => self.drama().map(|drama| drama.event_designer().setups.history),
-            PlanningTask::Comedy => self.drama().map(|drama| drama.event_designer().comedy.history),
-            PlanningTask::Payoff => self.drama().map(|drama| drama.event_designer().payoff.history),
+            PlanningTask::Foreground => Some(self.data.histories.foreground),
+            PlanningTask::Comedy => self
+                .drama()
+                .map(|drama| drama.event_designer().comedy.history),
+            PlanningTask::Payoff => self
+                .drama()
+                .map(|drama| drama.event_designer().payoff.history),
             PlanningTask::ComedyReview => self
                 .drama()
                 .map(|drama| drama.event_designer().comedy_review.history),

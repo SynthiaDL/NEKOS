@@ -46,7 +46,8 @@ use crate::components::planning::PlannedWorld;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnProgress {
     WorldRecognition,
-    SetupAdoption,
+    WorldSettlement,
+    WorldUpdate,
     CastingAndCharacterization,
     DramaCreation,
     OptionsGeneration,
@@ -59,8 +60,9 @@ pub enum TurnProgress {
 impl TurnProgress {
     pub fn description(&self) -> String {
         match self {
+            Self::WorldSettlement => "正在核对已提交的现场变化和伏笔…".into(),
+            Self::WorldUpdate => "正在推进后台行动与本轮现场…".into(),
             Self::WorldRecognition => "正在识别世界状态...".to_owned(),
-            Self::SetupAdoption => "正在等待本轮伏笔扫描结果...".to_owned(),
             Self::CastingAndCharacterization => "正在进行选角与角色化...".to_owned(),
             Self::DramaCreation => "正在规划戏剧场景...".to_owned(),
             Self::OptionsGeneration => "正在生成建议选项...".to_owned(),
@@ -320,8 +322,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             let (prewarmed, lifecycle) = prewarm.map(|entry| (entry.outputs, Some(entry.lifecycle))).unwrap_or_default();
             let (ready_wish, wish_lifecycle) = session.take_wish(&context, &root_session_id)
                 .map(|(wish, lifecycle)| (Some(wish), lifecycle)).unwrap_or_default();
-            let (setup, setup_lifecycle) = session.take_setup(&boundary)
-                .map(|entry| (entry.result, entry.lifecycle)).unzip();
             let model_future = Box::pin(self.generate_turn_models(
                 &snapshot,
                 input,
@@ -329,7 +329,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 &root_session_id,
                 prewarm::SubmittedRecognitions { submitted_at, outputs: prewarmed },
                 ready_wish,
-                setup,
                 writer_worker,
                 &session.lanes,
                 &session.groups,
@@ -373,9 +372,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                         .await;
                     if let Some(lifecycle) = lifecycle { lifecycle.finish(None).await; }
                     if let Some(lifecycle) = wish_lifecycle {
-                        lifecycle.finish(None).await;
-                    }
-                    if let Some(lifecycle) = setup_lifecycle {
                         lifecycle.finish(None).await;
                     }
                     if let Err(record_error) = self.storage.cancel_attempt(&attempt_id).await {
@@ -443,16 +439,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     .await;
             }
             if let Some(lifecycle) = wish_lifecycle {
-                lifecycle
-                    .finish(
-                        result
-                            .as_ref()
-                            .ok()
-                            .and_then(|outcome| outcome.committed_turn_id.as_deref()),
-                    )
-                    .await;
-            }
-            if let Some(lifecycle) = setup_lifecycle {
                 lifecycle
                     .finish(
                         result
@@ -723,7 +709,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         root_session_id: &str,
         prewarmed: prewarm::SubmittedRecognitions,
         prewarmed_wish: Option<crate::components::planning::drama::wish::ReadyWish>,
-        prewarmed_setup: Option<prewarm::SetupReceiver>,
         writer_worker: Option<PrewarmWorker>,
         lanes: &nekos_inference::SessionLanes,
         groups: &prewarm::ReviewGroups,
@@ -739,6 +724,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             .map(|(&task, c)| (task, bind(c)))
             .collect();
         let planning = PlanningPipeline {
+            draft_model: self.clients.draft.model_name(),
             state: snapshot.planning.as_deref(),
             storage: &self.storage,
             config: self.planner.as_ref(),
@@ -753,7 +739,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             trace,
             prewarmed,
             prewarmed_wish,
-            prewarmed_setup,
         ))
         .await?;
         progress(TurnProgress::DraftGeneration);
@@ -1040,14 +1025,12 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                             crate::components::review::config::AuditWorldMode::Review,
                             |a| a.world,
                         ),
-                        history: cfg.map_or(
-                            crate::components::context::HistoryPolicy::full(),
-                            |a| a.history,
-                        ),
-                        prefix_scope: cfg.map_or_else(
-                            || "none".into(),
-                            |a| a.prefix_scope.as_str().to_owned(),
-                        ),
+                        history: cfg
+                            .map_or(crate::components::context::HistoryPolicy::full(), |a| {
+                                a.history
+                            }),
+                        prefix_scope: cfg
+                            .map_or_else(|| "none".into(), |a| a.prefix_scope.as_str().to_owned()),
                         binding: DebugModelBinding::from_client(client),
                     }
                 })
@@ -1085,6 +1068,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 })
                 .collect(),
             planner_enabled: self.planner.is_some(),
+            writer_policy: self
+                .planner
+                .as_ref()
+                .map(|p| p.writer_policies[self.clients.draft.model_name()]),
             background_context: self.planner.as_ref().map(|p| DebugBackgroundContextConfig {
                 history: p.background.history,
                 prefix_scope: p.background_prefix_scope().as_str().to_owned(),
@@ -1159,7 +1146,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     candidate_count: setups.candidate_count,
                     max_active_hooks: setups.max_active_hooks,
                     max_scheduled_hooks: setups.max_scheduled_hooks,
-                    history: p.task_history(crate::components::planning::PlanningTask::Setups)?,
+                    history: p.task_history(crate::components::planning::PlanningTask::Events)?,
                 })
             }),
             payoff: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
@@ -1167,13 +1154,12 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 DebugPayoffConfig {
                     candidate_count: po.candidate_count,
                     backoff_schedule_turns: po.backoff_schedule_turns.clone(),
-                    player_reject_backoff_turns: po.player_reject_backoff_turns.clone(),
-                    ordinary_priority_pressure: po.ordinary_priority_pressure,
                 }
             }),
-            turn_tone_history: self.planner.as_ref().and_then(|p| {
-                p.task_history(crate::components::planning::PlanningTask::TurnTone)
-            }),
+            turn_tone_history: self
+                .planner
+                .as_ref()
+                .and_then(|p| p.task_history(crate::components::planning::PlanningTask::TurnTone)),
             environment: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
                 let env = &d.event_designer().environment;
                 DebugEnvironmentConfig {
@@ -1212,9 +1198,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     partner_selection: wish.partner_selection.clone(),
                 }
             }),
-            wish_gate_history: self.planner.as_ref().and_then(|p| {
-                p.task_history(crate::components::planning::PlanningTask::WishGate)
-            }),
+            wish_gate_history: self
+                .planner
+                .as_ref()
+                .and_then(|p| p.task_history(crate::components::planning::PlanningTask::WishGate)),
             options: DebugOptionsConfig {
                 enabled: self.options.enabled,
                 option_count: self.options.option_count,
@@ -1371,8 +1358,6 @@ pub struct DebugSetupsConfig {
 pub struct DebugPayoffConfig {
     pub candidate_count: usize,
     pub backoff_schedule_turns: Vec<usize>,
-    pub player_reject_backoff_turns: Vec<usize>,
-    pub ordinary_priority_pressure: f64,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1443,6 +1428,7 @@ pub struct DebugConfigInfo {
     pub repetition_binding: Option<DebugModelBinding>,
     pub expression_tasks: Vec<DebugExpressionTaskBinding>,
     pub planner_enabled: bool,
+    pub writer_policy: Option<crate::components::planning::config::WriterPolicy>,
     pub background_context: Option<DebugBackgroundContextConfig>,
     pub planning_windows: Option<DebugPlanningWindowsConfig>,
     pub planning_tasks: Vec<DebugTaskBinding>,

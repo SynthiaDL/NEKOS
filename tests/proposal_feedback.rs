@@ -174,6 +174,7 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
         story,
         String::new(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap();
     let events_req = session

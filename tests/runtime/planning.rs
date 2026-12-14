@@ -329,8 +329,8 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
     });
-    // Background + interaction + events + appearance task.
-    let barrier = Arc::new(Barrier::new(4));
+    // Background + interaction + persona after Events has settled.
+    let barrier = Arc::new(Barrier::new(3));
     let planner = EndpointClient {
         model: Some("split-planning"),
         ready: Some(barrier.clone()),
@@ -338,7 +338,6 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
     };
     let assessment = EndpointClient {
         model: Some("split-events"),
-        ready: Some(barrier.clone()),
         ..Default::default()
     };
     let persona = EndpointClient {

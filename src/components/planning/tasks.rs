@@ -114,7 +114,7 @@ impl EventsResult {
     /// Keep the events wire schema turn-invariant so single-session prefix caches stay reusable;
     /// `CreativeState::reconcile_with` enforces pending-beat presence and `running_gag.id`
     /// deterministically at the boundary.
-    pub fn schema() -> Result<serde_json::Value> {
+    pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
         let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
         for field in [
             "running_gag",
@@ -124,6 +124,9 @@ impl EventsResult {
         ] {
             ensure_required(&mut schema["$defs"]["FactReview"], field);
         }
+        schema["$defs"]["FactReview"]["properties"]["candidates"]["maxItems"] =
+            candidate_count.into();
+        schema["$defs"]["Citation"]["properties"]["turn"]["minimum"] = 1.into();
         ensure_required(&mut schema["$defs"]["RunningGagReview"], "beat_summary");
         Ok(schema)
     }
@@ -167,18 +170,6 @@ pub struct RelationshipsResult {
     pub opportunities: Vec<RelationshipOpportunity>,
     pub realizations: Vec<RelationshipRealization>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct InputConstraintsResult {
-    pub required_actors: Vec<String>,
-    #[serde(deserialize_with = "required_nullable")]
-    #[schemars(required, schema_with = "nullable_schema::<String>")]
-    pub events_block_new_reason: Option<String>,
-    #[serde(deserialize_with = "required_nullable")]
-    #[schemars(required, schema_with = "nullable_schema::<String>")]
-    pub relationships_block_new_reason: Option<String>,
-    pub rejected_hook_ids: Vec<String>,
-}
 #[derive(Debug, Clone)]
 pub enum RecognitionResult {
     Persona(PersonaResult),
@@ -189,7 +180,6 @@ pub enum RecognitionResult {
     TurnTone(crate::components::planning::drama::events::TurnToneVerdict),
     EnvironmentGate(crate::components::planning::drama::events::EnvironmentGateVerdict),
     WishGate(crate::components::planning::drama::events::WishGateVerdict),
-    InputConstraints(InputConstraintsResult),
 }
 impl RecognitionResult {
     pub fn decode(task: PlanningTask, value: serde_json::Value) -> Result<Self> {
@@ -202,9 +192,6 @@ impl RecognitionResult {
             PlanningTask::TurnTone => Self::TurnTone(serde_json::from_value(value)?),
             PlanningTask::EnvironmentGate => Self::EnvironmentGate(serde_json::from_value(value)?),
             PlanningTask::WishGate => Self::WishGate(serde_json::from_value(value)?),
-            PlanningTask::InputConstraints => {
-                Self::InputConstraints(serde_json::from_value(value)?)
-            }
             _ => {
                 return Err(ComponentError::InvalidModelOutput(
                     "task is not a recognition component".into(),
@@ -216,13 +203,15 @@ impl RecognitionResult {
 }
 
 // Presence is mandatory on the model wire, while a missing value is explicit null.
-fn nullable_schema<T: schemars::JsonSchema>(
+pub(super) fn nullable_schema<T: schemars::JsonSchema>(
     generator: &mut schemars::SchemaGenerator,
 ) -> schemars::Schema {
     <Option<T> as schemars::JsonSchema>::json_schema(generator)
 }
 
-fn required_nullable<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+pub(super) fn required_nullable<'de, D, T>(
+    deserializer: D,
+) -> std::result::Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,

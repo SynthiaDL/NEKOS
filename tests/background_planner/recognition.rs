@@ -244,8 +244,12 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
         .iter()
         .map(|entry| entry["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, vec!["established", "ready"]);
-    assert!(hooks.iter().all(|h| h["created_at"] == "2026-01-01T00:00:00Z"));
+    assert_eq!(ids, vec!["established", "ready", "dormant-future"]);
+    assert!(
+        hooks
+            .iter()
+            .all(|h| h["created_at"] == "2026-01-01T00:00:00Z")
+    );
     assert!(hooks.iter().all(|h| h.get("trigger_window").is_none()));
     assert_eq!(*planner.state(), before);
     assert_eq!(
@@ -262,7 +266,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
 }
 
 #[test]
-fn setup_input_separates_scheduled_hooks_and_player_rejection_applies_backoff() {
+fn events_input_includes_scheduled_hooks_and_keeps_ready_items_until_observed() {
     use nekos::components::planning::drama::events::{Citation, Hook, HookStatus};
     use nekos::components::planning::{PlanningTask, RecognitionResult};
     use serde_json::json;
@@ -302,28 +306,21 @@ fn setup_input_separates_scheduled_hooks_and_player_rejection_applies_backoff() 
         });
     });
 
-    // 1. Setups request splits active_hooks vs scheduled_hooks without trigger_window.
-    let setup_plan = planner.setup_generation_plan().unwrap().unwrap();
-    let setup_input: serde_json::Value =
-        serde_json::from_str(&setup_plan.request.request.input.text()).unwrap();
-    let active_ids: Vec<_> = setup_input["active_hooks"]
-        .as_array()
+    // Early fact checks include sleeping items, but never their internal retry state.
+    let task = planner
+        .recognition_tasks()
         .unwrap()
-        .iter()
-        .map(|h| h["detail"].as_str().unwrap())
-        .collect();
-    let scheduled_ids: Vec<_> = setup_input["scheduled_hooks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|h| h["detail"].as_str().unwrap())
-        .collect();
-    assert_eq!(active_ids, vec!["柜台后的配方纸条"]);
-    assert_eq!(scheduled_ids, vec!["晚上打烊后再一起试奶油"]);
-    assert!(setup_input["active_hooks"][0].get("trigger_window").is_none());
-    assert!(setup_input["scheduled_hooks"][0].get("trigger_window").is_none());
+        .into_iter()
+        .find(|t| t.task == PlanningTask::Events)
+        .unwrap();
+    let text = task.request.input.text();
+    for detail in ["柜台后的配方纸条", "晚上打烊后再一起试奶油"] {
+        assert!(text.contains(detail));
+    }
+    assert!(!text.contains("payoff_miss_count"));
+    assert!(!text.contains("trigger_window"));
 
-    // 2. Player rejection via InputConstraints downgrades Ready -> Established and steps player backoff.
+    // No committed update means no change to the invitation, even on a new turn.
     let background = BackgroundUpdate {
         target_time: "2026-01-01T00:05:00Z".into(),
         foreground: characters.clone(),
@@ -343,17 +340,16 @@ fn setup_input_separates_scheduled_hooks_and_player_rejection_applies_backoff() 
             json!({"activity_turns":[{"turn":1,"scenes":[],"activities":[]}],"pending_requests":[]}),
         )
         .unwrap(),
-        RecognitionResult::decode(PlanningTask::Events, json!({"reviews":[],"facts":{"hooks":[]}}))
+        RecognitionResult::decode(PlanningTask::Events, json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[]}}))
             .unwrap(),
-        RecognitionResult::decode(
-            PlanningTask::InputConstraints,
-            json!({"required_actors":[],"events_block_new_reason":"skip","relationships_block_new_reason":null,"rejected_hook_ids":["hook-ready"]}),
-        )
-        .unwrap(),
     ];
     let checked = parts
         .into_iter()
-        .map(|r| planner.check_recognition(Recognition::new(r), &checked_bg).unwrap())
+        .map(|r| {
+            planner
+                .check_recognition(Recognition::new(r), &checked_bg)
+                .unwrap()
+        })
         .collect();
     planner
         .prepare_recognitions(checked_bg, checked)
@@ -371,10 +367,10 @@ fn setup_input_separates_scheduled_hooks_and_player_rejection_applies_backoff() 
         .iter()
         .find(|h| h.id == "hook-ready")
         .unwrap();
-    assert_eq!(hook.status, HookStatus::Established);
-    assert_eq!(hook.ready_since, None);
-    assert_eq!(hook.payoff_miss_count, 1);
-    assert_eq!(hook.payoff_backoff_until_turn, Some(8));
+    assert_eq!(hook.status, HookStatus::Ready);
+    assert_eq!(hook.ready_since, Some(1));
+    assert_eq!(hook.payoff_miss_count, 0);
+    assert_eq!(hook.payoff_backoff_until_turn, None);
 }
 
 #[test]
@@ -392,22 +388,19 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
     };
     let persona = json!({"appearances":[],"eligibility":characters.iter().map(|actor| json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()});
     let interaction = json!({"activity_turns":[],"pending_requests":[]});
-    let events = json!({"reviews":[],"facts":{"hooks":[]}});
-    let input_constraints = json!({"required_actors":[],"events_block_new_reason":"no new direction","relationships_block_new_reason":null,"rejected_hook_ids":[]});
+    let events = json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[]}});
     let parts = vec![
         RecognitionResult::decode(PlanningTask::Persona, persona.clone()).unwrap(),
         RecognitionResult::decode(PlanningTask::Interaction, interaction).unwrap(),
         RecognitionResult::decode(PlanningTask::Events, events.clone()).unwrap(),
-        RecognitionResult::decode(PlanningTask::InputConstraints, input_constraints.clone())
-            .unwrap(),
     ];
     let mut expected = planner_with_drama(true);
     crate::typestate::accept_world(
         &mut expected,
         serde_json::from_value(json!({"background":background,"appearances":[],"drama":{
             "eligibility":persona["eligibility"],
-            "activity_turns":[],"required_actors":[],"pending_requests":[],
-            "reviews":[],"facts":events["facts"],"block_new_reason":input_constraints["events_block_new_reason"]
+            "activity_turns":[],"pending_requests":[],
+            "reviews":[],"facts":events["facts"]
         }}))
         .unwrap(),
     )
@@ -496,6 +489,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
         fixture.context().clone(),
         String::new(),
         "seed".into(),
+        "fixture-writer",
     )
     .unwrap();
     let background = BackgroundUpdate {
@@ -517,23 +511,32 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
         .unwrap();
     assert_eq!(planner.state(), &before);
     assert!(planner.state().drama.as_ref().unwrap().last_trace.is_none());
-    let invalid = RecognitionResult::decode(PlanningTask::InputConstraints, serde_json::json!({
-        "required_actors":["嘉祥"],"events_block_new_reason":null,"relationships_block_new_reason":null,"rejected_hook_ids":[]
-    })).unwrap();
-    assert!(
-        planner
-            .check_recognition(Recognition::new(invalid), &background)
-            .is_err()
-    );
-    assert_eq!(planner.state(), &before);
+    for targets in [
+        vec!["嘉祥"],
+        vec!["unknown"],
+        vec![characters[0].as_str(), characters[0].as_str()],
+    ] {
+        let invalid = RecognitionResult::decode(
+            PlanningTask::TurnTone,
+            serde_json::json!({
+                "tone_category":"riffable","interaction_targets":targets
+            }),
+        )
+        .unwrap();
+        assert!(
+            planner
+                .check_recognition(Recognition::new(invalid), &background)
+                .is_err()
+        );
+        assert_eq!(planner.state(), &before);
+    }
     let interaction = RecognitionResult::decode(
         PlanningTask::Interaction,
         serde_json::json!({"activity_turns":[],"pending_requests":[]}),
     )
     .unwrap();
-    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}})).unwrap();
-    let constraints = RecognitionResult::decode(PlanningTask::InputConstraints, serde_json::json!({"required_actors":[],"events_block_new_reason":null,"relationships_block_new_reason":null,"rejected_hook_ids":[]})).unwrap();
-    let validated = [&persona, &interaction, &events, &constraints]
+    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[],"running_gag":null,"reactive_performed":null,"environment_performed":null,"wish_performed":null}})).unwrap();
+    let validated = [&persona, &interaction, &events]
         .into_iter()
         .map(|result| {
             planner

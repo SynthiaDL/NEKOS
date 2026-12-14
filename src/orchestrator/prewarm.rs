@@ -3,9 +3,7 @@ use super::{Orchestrator, trace::AttemptTrace};
 use crate::Result;
 use crate::components::planning::drama::wish::ReadyWish;
 use crate::components::planning::prepared::{OutputOrigin, PlanningCallExecutor, PreparedOutput};
-use crate::components::planning::{
-    PlanningRequest, PlanningTask, ReadySetup, WorldPlanningSession,
-};
+use crate::components::planning::{PlanningRequest, PlanningTask, WorldPlanningSession};
 use crate::components::review::requests::{ReviewBaseClientRef, review_base_prewarm_targets};
 use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use nekos_contracts::persistence::Boundary;
@@ -166,7 +164,6 @@ pub struct ForegroundSession {
     group_tasks: tokio_util::task::TaskTracker,
     recognition: Option<PrewarmedRecognitions>,
     wishes: Option<PrewarmedWish>,
-    setups: Option<PrewarmedSetup>,
     review: Option<NativePrewarm>,
     writer: Option<NativePrewarm>,
 }
@@ -183,7 +180,6 @@ impl ForegroundSession {
             group_tasks: tokio_util::task::TaskTracker::new(),
             recognition: None,
             wishes: None,
-            setups: None,
             review: None,
             writer: None,
         })
@@ -204,7 +200,6 @@ impl ForegroundSession {
     fn discard_prewarm(&mut self) {
         self.recognition.take();
         self.wishes.take();
-        self.setups.take();
         self.groups.clear();
         self.background_group = None;
         self.group_boundary = None;
@@ -299,11 +294,6 @@ impl ForegroundSession {
         }
         self.wishes.take();
         None
-    }
-    pub(super) fn take_setup(&mut self, boundary: &Boundary) -> Option<PrewarmedSetup> {
-        self.setups
-            .take()
-            .filter(|entry| entry.boundary == *boundary)
     }
 }
 pub(super) struct PrewarmedRecognitions {
@@ -413,14 +403,6 @@ impl PrewarmedWish {
     }
 }
 
-pub(super) type SetupReceiver = oneshot::Receiver<Result<ReadySetup>>;
-
-pub(super) struct PrewarmedSetup {
-    boundary: Boundary,
-    pub(super) result: SetupReceiver,
-    pub(super) lifecycle: PrewarmLifecycle,
-}
-
 pub(super) struct SubmittedRecognitions {
     pub(super) submitted_at: std::time::Instant,
     pub(super) outputs: PrewarmOutputs,
@@ -447,7 +429,6 @@ struct PrewarmAttempt {
     id: String,
     storage: nekos_storage::Storage,
     cleanup: nekos_inference::SessionReuseCleanupGuard,
-    invalidate_lanes: Vec<&'static str>,
 }
 
 impl PrewarmAttempt {
@@ -471,18 +452,7 @@ impl PrewarmAttempt {
         Ok(())
     }
     async fn settle(self, conclusion: PrewarmConclusion, failure: Option<String>) -> Result<()> {
-        if self.invalidate_lanes.is_empty() {
-            self.cleanup.finish(conclusion.completion()).await;
-        } else {
-            let outcomes: Vec<_> = self
-                .invalidate_lanes
-                .iter()
-                .map(|lane| nekos_inference::HistoryLaneOutcome::Invalidate { lane })
-                .collect();
-            self.cleanup
-                .finish_with_history(conclusion.completion(), &outcomes)
-                .await;
-        }
+        self.cleanup.finish(conclusion.completion()).await;
         if let Some(error) = failure {
             self.storage.fail_attempt(&self.id, &error).await?;
         } else if matches!(conclusion, PrewarmConclusion::Discarded) {
@@ -714,8 +684,10 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             context,
             String::new(),
             seed,
+            self.clients.draft.model_name(),
         )?;
-        let tasks = planner.recognition_tasks()?;
+        let mut tasks = planner.recognition_tasks()?;
+        tasks.extend(planner.foreground_task()?);
         if tasks.is_empty() {
             return Ok(None);
         }
@@ -765,7 +737,6 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 id,
                 storage,
                 cleanup,
-                invalidate_lanes: Vec::new(),
             };
             attempt
                 .deliver(failure, cancelled, delivery, cleanup_tasks)
@@ -1035,6 +1006,7 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
             context,
             String::new(),
             seed,
+            self.clients.draft.model_name(),
         )?;
         let Some(mut plan) = planner.wish_generation_plan()? else {
             return Ok(None);
@@ -1157,7 +1129,6 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 id,
                 storage,
                 cleanup,
-                invalidate_lanes: Vec::new(),
             };
             attempt
                 .deliver(failure, cancelled, delivery, cleanup_tasks)
@@ -1173,161 +1144,6 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
                 worker: worker.clone(),
             },
         ));
-        Ok(Some(worker))
-    }
-
-    /// Scan the latest committed turn for optional setup hooks in idle prewarm while hook pool has capacity.
-    pub async fn prewarm_setups(
-        self: &Arc<Self>,
-        session: &mut ForegroundSession,
-        on_published: impl FnOnce(&str) + Send + 'static,
-    ) -> Result<Option<PrewarmWorker>> {
-        let owner = session.checked_owner(&self.storage)?;
-        let session_id = owner.session_id();
-        let Some(config) = &self.planner else {
-            return Ok(None);
-        };
-        if config.drama().is_none() || !self.clients.planning.contains_key(&PlanningTask::Setups) {
-            return Ok(None);
-        }
-        let snapshot = self.foreground_snapshot(session).await?;
-        let context = snapshot.story.clone();
-        let boundary = context.session.boundary();
-        if context.require_player().is_err() || context.transcript.is_empty() {
-            return Ok(None);
-        }
-        if session
-            .setups
-            .as_ref()
-            .is_some_and(|entry| entry.boundary == boundary)
-        {
-            return Ok(None);
-        }
-        session.setups.take();
-        let root = self.storage.root_session_id(session_id).await?;
-        let seed = context.session.branch_sampling_key(&root);
-        let planner = WorldPlanningSession::new(
-            snapshot
-                .planning
-                .as_deref()
-                .expect("enabled planner has loaded state")
-                .clone(),
-            config,
-            context,
-            String::new(),
-            seed,
-        )?;
-        let Some(mut plan) = planner.setup_generation_plan()? else {
-            return Ok(None);
-        };
-        let id = uuid::Uuid::now_v7().to_string();
-        plan.request.bind(planner.context(), &id, &id)?;
-        let (delivery, receipt) = oneshot::channel();
-        let cleanup_tasks = session.tasks.clone();
-        if self.storage.boundary(session_id).await? != boundary {
-            return Ok(None);
-        }
-        let (mut publish, ready) = oneshot::channel();
-        let runtime = self.clone();
-        let lanes = session.lanes.clone();
-        let attempt_boundary = boundary.clone();
-        let work = async move {
-            runtime
-                .storage
-                .start_attempt(CheckedGenerationAttempt::running(
-                    id.clone(),
-                    attempt_boundary.session_id,
-                    id.clone(),
-                    attempt_boundary.head,
-                    AttemptKind::Prewarm,
-                ))
-                .await?;
-            let client = &runtime.clients.planning[&PlanningTask::Setups];
-            let cleanup = nekos_inference::SessionReuseCleanupGuard::new(
-                client.runtime().into_iter().cloned().collect(),
-                id.clone(),
-                &lanes,
-            );
-            let mut trace = AttemptTrace::new(&runtime.storage, &id, &id);
-            let storage = runtime.storage.clone();
-            let bound = super::clients::BoundClient::new(client, &lanes);
-            let call = PlanningCallExecutor {
-                client: &bound,
-                storage: &runtime.storage,
-                protocol_correction: runtime
-                    .planner
-                    .as_ref()
-                    .expect("setup prewarm requires checked planning config")
-                    .protocol_correction(),
-            };
-            let mut events = Vec::new();
-            let outcome = tokio::select! {
-                biased;
-                () = publish.closed() => None,
-                result = tokio::time::timeout(
-                    std::time::Duration::from_secs(plan.timeout_seconds),
-                    call.execute(&plan.request, &mut events, |raw| plan.accept_checked(raw)),
-                ) => Some(match result {
-                    Ok(result) => result,
-                    Err(_) => Err(nekos_inference::Error::RequestTimeout(format!(
-                        "{} exceeded {}s", plan.request.request.name, plan.timeout_seconds
-                    )).into()),
-                }),
-            };
-            let cancelled = outcome.is_none();
-            let recorded = super::planning::record_events(client, events, &mut trace).await;
-            let result = trace
-                .capture(
-                    &plan.request.request.name,
-                    recorded.and_then(|()| outcome.transpose()),
-                )
-                .await;
-            let (failure, invalidate_lanes) = match result {
-                Ok(Some(setup)) => {
-                    let invalidate_lanes = if setup.is_empty() {
-                        tracing::debug!(
-                            attempt_id = %id,
-                            scanned_turn = setup.scanned_turn,
-                            lane = PlanningTask::Setups.label(),
-                            "invalidating setup conversation after empty proposal result"
-                        );
-                        vec![PlanningTask::Setups.label()]
-                    } else {
-                        Vec::new()
-                    };
-                    if publish.send(Ok(setup)).is_ok() {
-                        on_published(&id);
-                    }
-                    (None, invalidate_lanes)
-                }
-                Ok(None) => (None, Vec::new()),
-                Err(err) => {
-                    let failure = format!("{err:#}");
-                    let _ = publish.send(Err(err));
-                    (Some(failure), Vec::new())
-                }
-            };
-            drop(runtime);
-            let attempt = PrewarmAttempt {
-                id,
-                storage,
-                cleanup,
-                invalidate_lanes,
-            };
-            attempt
-                .deliver(failure, cancelled, delivery, cleanup_tasks)
-                .await
-        };
-        let worker = spawn_worker(session, work);
-        session.setups = Some(PrewarmedSetup {
-            boundary,
-            result: ready,
-            lifecycle: PrewarmLifecycle {
-                receipt,
-                tasks: session.tasks.clone(),
-                worker: worker.clone(),
-            },
-        });
         Ok(Some(worker))
     }
 }

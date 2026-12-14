@@ -63,6 +63,7 @@ fn wish_session<'a>(
         }),
         "今天天气真不错".into(),
         seed.into(),
+        "fixture-writer",
     )
     .unwrap()
 }
@@ -593,9 +594,7 @@ fn wish_gate_skip_conditions_recognition_validation_and_foreground_checks() {
         reviews: vec![],
         facts: FactReview::default(),
         activity_turns: vec![],
-        required_actors: vec![],
         pending_requests: vec![],
-        block_new_reason: None,
         eligibility: all_chars.iter().map(|a| eligible(a, true)).collect(),
     };
     let mut act_now_missing_partner_assessment = base_assessment.clone();
@@ -760,9 +759,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         reviews: vec![],
         facts: FactReview::default(),
         activity_turns: vec![],
-        required_actors: vec![],
         pending_requests: vec![],
-        block_new_reason: None,
         eligibility: chars.iter().map(|a| eligible(a, true)).collect(),
     };
     let wish_gate = Some(
@@ -781,7 +778,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         minutes: 5.0,
     };
 
-    // 1. Payoff > WishSurface (when ordinary draw is not in high-pressure preemption)
+    // 1. Payoff > WishSurface
     let mut s_payoff = DramaState::default();
     s_payoff.cooldown_remaining = 1;
     s_payoff
@@ -887,6 +884,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         boundary,
         (
             Some(TurnToneVerdict {
+                interaction_targets: vec![],
                 tone_category: TurnToneCategory::Riffable,
             }),
             None,
@@ -900,10 +898,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         after_react.last_trace.as_ref().unwrap()["wish"]["skip"],
         "reactive_comedy_priority"
     );
-    assert_eq!(
-        after_react.last_trace.as_ref().unwrap()["skip"],
-        "reactive comedy takes priority"
-    );
+    assert_eq!(after_react.last_trace.as_ref().unwrap()["skip"], "cooldown");
 
     // 4a-bis. TurnTone deterministically blocks Environment & Wish on RomanticIntimacy / SeriousCoordination / LightBanter / Riffable,
     // while QuietComfort allows Wish without triggering ReactiveComedy.
@@ -924,6 +919,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
             boundary,
             (
                 Some(TurnToneVerdict {
+                    interaction_targets: vec![],
                     tone_category: blocking_tone,
                 }),
                 Some(EnvironmentGateVerdict {
@@ -957,6 +953,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         boundary,
         (
             Some(TurnToneVerdict {
+                interaction_targets: vec![],
                 tone_category: TurnToneCategory::QuietComfort,
             }),
             None,
@@ -971,7 +968,7 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
         "turn_tone_blocked"
     );
 
-    // 4b. WishSurface > Ordinary Direction (skips draw_ordinary, preserves ordinary pressure/cooldown)
+    // 4b. WishSurface does not freeze the ordinary draw cooldown
     let mut s_wish = DramaState::default();
     s_wish.pressure = 3.5;
     s_wish.cooldown_remaining = 1;
@@ -996,11 +993,8 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
     );
     assert!(after_wish.directions.is_empty());
     assert!((after_wish.pressure - 3.5).abs() < f64::EPSILON);
-    assert_eq!(after_wish.cooldown_remaining, 1);
-    assert_eq!(
-        after_wish.last_trace.as_ref().unwrap()["skip"],
-        "character wish takes priority"
-    );
+    assert_eq!(after_wish.cooldown_remaining, 0);
+    assert_eq!(after_wish.last_trace.as_ref().unwrap()["skip"], "cooldown");
 
     // 5. Cooldown decrements without adding pressure; failed probability roll adds pressure.
     let mut s_cd = DramaState::default();
@@ -1276,9 +1270,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
         reviews: vec![],
         facts: FactReview::default(),
         activity_turns: vec![],
-        required_actors: vec![],
         pending_requests: vec![],
-        block_new_reason: None,
         eligibility: chars.iter().map(|a| eligible(a, true)).collect(),
     };
     let (after_age, ()) = crate::planning_test_support::advance_with_gates(

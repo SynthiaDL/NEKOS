@@ -52,6 +52,7 @@ pub(crate) fn check_component_bindings<'a>(
         ));
     }
     if let Some(planner) = planner {
+        planner.writer_policy(draft_model)?;
         let roster: std::collections::BTreeSet<&str> =
             planner.characters.iter().map(String::as_str).collect();
         if review.repetition.enabled {

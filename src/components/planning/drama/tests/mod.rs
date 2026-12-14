@@ -161,11 +161,9 @@ pub(super) fn intervention_fixture() -> (DramaConfig, InterventionAssessment, Ve
         InterventionAssessment {
             facts: crate::components::planning::drama::events::FactReview::default(),
             activity_turns: vec![],
-            required_actors: vec![],
             pending_requests: vec![],
             reviews: vec![],
             eligibility: a.eligibility,
-            block_new_reason: None,
         },
         actors,
     )
@@ -210,9 +208,9 @@ fn strongly_coupled_draws_use_subset_single_beats_and_allow_empty_pool() {
     );
     assert!(weak.values().flatten().any(|f| f.id != "f0"));
     assert!(weak.values().flatten().any(|f| {
-        f.profiles.iter().any(|p| {
-            p.scale == crate::components::planning::drama::realization::Scale::MultiBeat
-        })
+        f.profiles
+            .iter()
+            .any(|p| p.scale == crate::components::planning::drama::realization::Scale::MultiBeat)
     }));
     config
         .intervention_mut()
@@ -315,7 +313,7 @@ fn interrupted_review_releases_emphasis_without_closing_its_event() {
     };
     review_intervention(&state, &mut assessment);
     assessment.reviews[0].status = ReviewStatus::Interrupted;
-    assessment.block_new_reason = Some("test: no new allocation".into());
+    state.cooldown_remaining = 1;
     advance_intervention(&mut state, &config, &assessment, &actors, 2, 0.0).unwrap();
     assert!(state.directions.is_empty());
     assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
@@ -427,7 +425,7 @@ fn ordinary_cast_uses_equal_actor_weights() {
 }
 
 #[test]
-fn pressure_uses_only_base_and_capped_time_and_skips_blocked_turns() {
+fn pressure_uses_only_base_and_capped_time_and_skips_cooldown() {
     let (config, mut assessment, actors) = intervention_fixture();
     for actor in &mut assessment.eligibility {
         actor.available = false;
@@ -435,10 +433,9 @@ fn pressure_uses_only_base_and_capped_time_and_skips_blocked_turns() {
     let mut state = DramaState::default();
     advance_intervention(&mut state, &config, &assessment, &actors, 4, 45.0).unwrap();
     assert_eq!(state.pressure, 7.0);
-    assessment.block_new_reason = Some("player prohibition".into());
+    state.cooldown_remaining = 1;
     advance_intervention(&mut state, &config, &assessment, &actors, 5, 45.0).unwrap();
     assert_eq!(state.pressure, 7.0);
-    assessment.block_new_reason = None;
     advance_intervention(&mut state, &config, &assessment, &actors, 6, 5.0).unwrap();
     assert_eq!(state.pressure, 9.0);
     let trace = state.last_trace.unwrap();
@@ -622,7 +619,7 @@ fn direction_capacity_blocks_allocation_and_local_members_do_not_extend_protecti
         directions: vec![mixed],
         ..Default::default()
     };
-    a.block_new_reason = Some("no new allocation".into());
+    state.cooldown_remaining = 1;
     review_intervention(&state, &mut a);
     advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
 }
@@ -643,7 +640,7 @@ fn performed_multi_beat_is_archived_without_closing_waiting_event() {
     a.reviews[0].status = ReviewStatus::Completed;
     a.reviews[0].evidence[0].realized = true;
     a.reviews[0].evidence[0].turn = Some(1);
-    a.block_new_reason = Some("no new direction".into());
+    state.cooldown_remaining = 1;
     advance_intervention(&mut state, &c, &a, &actors, 100, 10000.0).unwrap();
     assert!(state.directions.is_empty());
     assert_eq!(state.ended.last().unwrap().exit, ExitKind::Completed);
@@ -680,9 +677,7 @@ fn hard_impact_rejects_local_profiles_and_cannot_be_bypassed_by_sampling() {
     );
     c.facets_mut()[0].profiles = test_profiles()
         .into_iter()
-        .filter(|p| {
-            p.scale == crate::components::planning::drama::realization::Scale::MultiBeat
-        })
+        .filter(|p| p.scale == crate::components::planning::drama::realization::Scale::MultiBeat)
         .collect();
     c.clone().check(&actors).unwrap();
     for seed in 0..100 {
@@ -737,17 +732,12 @@ fn fixture_creative_config()
             candidate_count: 5,
             max_active_hooks: 30,
             max_scheduled_hooks: 40,
-            history,
-            timeout_seconds: 180,
-            instructions: "fixture setups instructions".into(),
         },
         payoff: PayoffConfig {
             candidate_count: 5,
             history,
             timeout_seconds: 180,
             backoff_schedule_turns: vec![3, 6, 12],
-            player_reject_backoff_turns: vec![6, 12],
-            ordinary_priority_pressure: 6.0,
             instructions: "fixture creative instructions".into(),
         },
         comedy_review: step.clone(),
@@ -900,7 +890,6 @@ fn fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
     let assessment = InterventionAssessment {
         facts: crate::components::planning::drama::events::FactReview::default(),
         activity_turns: vec![],
-        required_actors: vec![],
         pending_requests: vec![],
         reviews: vec![],
         eligibility: actors
@@ -913,7 +902,6 @@ fn fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
                 present: false,
             })
             .collect(),
-        block_new_reason: None,
     };
     (config, assessment, actors)
 }
@@ -1235,6 +1223,12 @@ fn pre_install_comedy_unlocks_general_counterparts_without_evicting_bystanders()
         .map(|e| Candidate::at_boundary(e, true))
         .collect();
     let ctx = DramaAdvanceContext {
+        writer_policy: crate::components::planning::config::WriterPolicy {
+            character_probability: 1.0,
+            plot_probability: 1.0,
+            motive_probability: 1.0,
+        },
+        checked_motive: None,
         config: &checked,
         committed_foreground: &actors,
         player: "player",
@@ -1383,6 +1377,7 @@ fn reactive_comedy_preserves_gate_skips_and_seeded_draw() {
                 })
                 .collect();
             let gate = TurnToneVerdict {
+                interaction_targets: vec![],
                 tone_category: if gate_verdict == Some(true) {
                     TurnToneCategory::Riffable
                 } else {
@@ -1458,6 +1453,12 @@ fn facet_comedy_respects_turn_tone_and_light_banter_blocks_reactive_comedy() {
         .map(|e| Candidate::at_boundary(e, foreground.contains(&e.actor)))
         .collect();
     let ctx = DramaAdvanceContext {
+        writer_policy: crate::components::planning::config::WriterPolicy {
+            character_probability: 1.0,
+            plot_probability: 1.0,
+            motive_probability: 1.0,
+        },
+        checked_motive: None,
         config: &checked,
         committed_foreground: &foreground,
         player: "player",
@@ -1474,6 +1475,7 @@ fn facet_comedy_respects_turn_tone_and_light_banter_blocks_reactive_comedy() {
     ] {
         let mut state = DramaState::default();
         let verdict = TurnToneVerdict {
+            interaction_targets: vec![],
             tone_category: blocked_tone,
         };
         let decision = state
@@ -1505,6 +1507,7 @@ fn facet_comedy_respects_turn_tone_and_light_banter_blocks_reactive_comedy() {
     for allowed_tone in [TurnToneCategory::LightBanter, TurnToneCategory::RoutineNeutral] {
         let mut state = DramaState::default();
         let verdict = TurnToneVerdict {
+            interaction_targets: vec![],
             tone_category: allowed_tone,
         };
         let decision = state
@@ -1535,7 +1538,7 @@ fn facet_comedy_respects_turn_tone_and_light_banter_blocks_reactive_comedy() {
 }
 
 #[test]
-fn reactive_comedy_filters_offscreen_required_actors_and_scene_transitions() {
+fn reactive_comedy_filters_offscreen_interaction_targets_and_scene_transitions() {
     use crate::components::planning::drama::activity::PendingRequest;
     use crate::components::planning::drama::events::{TurnToneCategory, TurnToneVerdict};
 
@@ -1544,7 +1547,8 @@ fn reactive_comedy_filters_offscreen_required_actors_and_scene_transitions() {
     cfg.event_designer_mut().reactive_comedy.enabled = true;
     cfg.event_designer_mut().reactive_comedy.probability = 1.0;
     let checked = cfg.check(&actors).unwrap();
-    let riffable = TurnToneVerdict {
+    let mut riffable = TurnToneVerdict {
+        interaction_targets: vec![],
         tone_category: TurnToneCategory::Riffable,
     };
     let committed_foreground = vec!["a".to_owned(), "b".to_owned()];
@@ -1555,6 +1559,12 @@ fn reactive_comedy_filters_offscreen_required_actors_and_scene_transitions() {
         .map(|e| Candidate::at_boundary(e, new_foreground.contains(&e.actor)))
         .collect();
     let ctx = DramaAdvanceContext {
+        writer_policy: crate::components::planning::config::WriterPolicy {
+            character_probability: 1.0,
+            plot_probability: 1.0,
+            motive_probability: 1.0,
+        },
+        checked_motive: None,
         config: &checked,
         committed_foreground: &committed_foreground,
         player: "player",
@@ -1564,9 +1574,8 @@ fn reactive_comedy_filters_offscreen_required_actors_and_scene_transitions() {
         minutes: 1.0,
     };
 
-    // 1. Any required_actor outside the settled foreground skips reactive comedy (T338 case).
-    let mut assessment_left = base_assessment.clone();
-    assessment_left.required_actors = vec!["a".into(), "b".into()];
+    // 1. Any interaction target outside the settled foreground skips reactive comedy (T338 case).
+    riffable.interaction_targets = vec!["a".into(), "b".into()];
     let mut state_left = DramaState {
         cooldown_remaining: 1,
         ..Default::default()
@@ -1574,7 +1583,7 @@ fn reactive_comedy_filters_offscreen_required_actors_and_scene_transitions() {
     let decision_left = state_left
         .advance_round_state(
             &ctx,
-            &assessment_left,
+            &base_assessment,
             &new_foreground,
             &candidates,
             vec![],
@@ -1591,11 +1600,12 @@ fn reactive_comedy_filters_offscreen_required_actors_and_scene_transitions() {
     let trace_left = state_left.last_trace.as_ref().unwrap();
     assert_eq!(
         trace_left["reactive_comedy"]["skip"],
-        "required_actor_offscreen"
+        "interaction_target_offscreen"
     );
     assert!(trace_left["reactive_comedy"].get("roll").is_none());
 
-    // 2. Empty required_actors on a scene transition skips stale prior-scene riffable.
+    // 2. Empty interaction_targets on a scene transition skips stale prior-scene riffable.
+    riffable.interaction_targets.clear();
     let mut state_transition = DramaState {
         cooldown_remaining: 1,
         ..Default::default()
@@ -1622,10 +1632,10 @@ fn reactive_comedy_filters_offscreen_required_actors_and_scene_transitions() {
         "scene_transition"
     );
 
-    // 3. All required_actors present in new foreground still triggers on a transition
+    // 3. All interaction_targets present in new foreground still triggers on a transition
     //    and strips offscreen pending_requests.
     let mut assessment_present = base_assessment.clone();
-    assessment_present.required_actors = vec!["b".into()];
+    riffable.interaction_targets = vec!["b".into()];
     assessment_present.pending_requests = vec![
         PendingRequest {
             from: "a".into(),
@@ -1662,10 +1672,10 @@ fn reactive_comedy_filters_offscreen_required_actors_and_scene_transitions() {
         .unwrap();
     match decision_present.target {
         Some(advance::CreativeTarget::ReactiveComedy {
-            required_actors,
+            interaction_targets,
             pending_requests,
         }) => {
-            assert_eq!(required_actors, vec!["b".to_owned()]);
+            assert_eq!(interaction_targets, vec!["b".to_owned()]);
             assert_eq!(pending_requests.len(), 1);
             assert_eq!(pending_requests[0].from, "b");
             assert_eq!(pending_requests[0].to, "c");
@@ -1676,9 +1686,9 @@ fn reactive_comedy_filters_offscreen_required_actors_and_scene_transitions() {
 
 #[test]
 fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_session() {
+    use crate::components::context::{HistoryPolicy, PrefixScope};
     use crate::components::planning::background::{
-        BackgroundAction, BackgroundState, BackgroundUpdate, OffscreenActorState,
-        OffscreenExit,
+        BackgroundAction, BackgroundState, BackgroundUpdate, OffscreenActorState, OffscreenExit,
         OffscreenExitReason, Perceptible,
     };
     use crate::components::planning::config::{
@@ -1688,10 +1698,9 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
     use crate::components::planning::drama::events::{TurnToneCategory, TurnToneVerdict};
     use crate::components::planning::state::PlanningState;
     use crate::components::planning::{
-        Background, EventsResult, InputConstraintsResult, InteractionResult, PersonaResult,
-        PlanningTask, Recognition, RecognitionResult, WorldPlanningSession,
+        Background, EventsResult, InteractionResult, PersonaResult, PlanningTask, Recognition,
+        RecognitionResult, WorldPlanningSession,
     };
-    use crate::components::context::{HistoryPolicy, PrefixScope};
     use std::collections::BTreeMap;
 
     const T1: &str = "2026-09-06T22:08:00+09:00";
@@ -1703,6 +1712,15 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
     let compact = |limit, retain| HistoryPolicy::compact(limit, retain).unwrap();
     let settings = CheckedPlanningConfig::new(
         PlanningConfig::from_data(PlanningConfigData {
+            writer_policies: [(
+                "fixture-writer".into(),
+                crate::components::planning::config::WriterPolicy {
+                    character_probability: 1.0,
+                    plot_probability: 1.0,
+                    motive_probability: 1.0,
+                },
+            )]
+            .into(),
             characters: actors.clone(),
             background: BackgroundContextConfig {
                 history: HistoryPolicy::full(),
@@ -1711,6 +1729,7 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
             },
             protocol_correction: "corr".into(),
             histories: PlannerHistoryConfig {
+                foreground: HistoryPolicy::full(),
                 persona: compact(55_000, 8),
                 relationships: compact(60_000, 8),
                 characterizations: compact(65_000, 8),
@@ -1719,7 +1738,6 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
                 turn_tone: compact(40_000, 4),
                 environment_gate: compact(40_000, 8),
                 wish_gate: compact(45_000, 6),
-                input_constraints: compact(22_000, 4),
             },
             persona_metric_window: 8,
             relationships_opportunity_window: 8,
@@ -1734,6 +1752,7 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
             },
             instructions: [
                 PlanningTask::Background,
+                PlanningTask::Foreground,
                 PlanningTask::Persona,
                 PlanningTask::Interaction,
                 PlanningTask::Events,
@@ -1741,7 +1760,6 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
                 PlanningTask::TurnTone,
                 PlanningTask::EnvironmentGate,
                 PlanningTask::WishGate,
-                PlanningTask::InputConstraints,
             ]
             .into_iter()
             .map(|task| (task, "fixture instructions".into()))
@@ -1776,7 +1794,7 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
         }
     };
 
-    let run_case = |update: BackgroundUpdate, required_actors: Vec<String>| {
+    let run_case = |update: BackgroundUpdate, interaction_targets: Vec<String>| {
         let mut planner = WorldPlanningSession::new(
             crate::components::planning::state::StoredPlanningState::new(make_state())
                 .check()
@@ -1797,6 +1815,7 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
             ),
             "turn input".into(),
             "transition-seed".into(),
+            "fixture-writer",
         )
         .unwrap();
         let bg = planner.check_background(Background::new(update)).unwrap();
@@ -1813,13 +1832,8 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
                 reviews: vec![],
                 facts: super::events::FactReview::default(),
             }),
-            RecognitionResult::InputConstraints(InputConstraintsResult {
-                required_actors,
-                events_block_new_reason: None,
-                relationships_block_new_reason: None,
-                rejected_hook_ids: vec![],
-            }),
             RecognitionResult::TurnTone(TurnToneVerdict {
+                interaction_targets,
                 tone_category: TurnToneCategory::Riffable,
             }),
         ];
@@ -1859,15 +1873,15 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
         }],
     };
 
-    // Case A: PlayerLeft with required_actors = [a, b] -> skipped by required_actor_offscreen.
+    // Case A: PlayerLeft with interaction_targets = [a, b] -> skipped by interaction_target_offscreen.
     let (state_a, dec_a) = run_case(player_left_update.clone(), vec!["a".into(), "b".into()]);
     assert!(dec_a.target.is_none());
     assert_eq!(
         state_a.last_trace.as_ref().unwrap()["reactive_comedy"]["skip"],
-        "required_actor_offscreen"
+        "interaction_target_offscreen"
     );
 
-    // Case B: PlayerLeft with empty required_actors -> skipped by scene_transition.
+    // Case B: PlayerLeft with empty interaction_targets -> skipped by scene_transition.
     let (state_b, dec_b) = run_case(player_left_update.clone(), vec![]);
     assert!(dec_b.target.is_none());
     assert_eq!(
@@ -1875,19 +1889,19 @@ fn reactive_comedy_reconciles_background_player_left_and_time_jump_through_sessi
         "scene_transition"
     );
 
-    // Case C: PlayerLeft with required_actors = [b] (present in new foreground) -> triggers.
+    // Case C: PlayerLeft with interaction_targets = [b] (present in new foreground) -> triggers.
     let (state_c, dec_c) = run_case(player_left_update, vec!["b".into()]);
     assert!(matches!(
         dec_c.target,
-        Some(advance::CreativeTarget::ReactiveComedy { ref required_actors, .. })
-            if required_actors == &vec!["b".to_owned()]
+        Some(advance::CreativeTarget::ReactiveComedy { ref interaction_targets, .. })
+            if interaction_targets == &vec!["b".to_owned()]
     ));
     assert_eq!(
         state_c.last_trace.as_ref().unwrap()["reactive_comedy"]["triggered"],
         true
     );
 
-    // Case D: Time jump out of an existing scene with empty required_actors -> scene_transition.
+    // Case D: Time jump out of an existing scene with empty interaction_targets -> scene_transition.
     let time_jump_update = BackgroundUpdate {
         target_time: T2.into(),
         foreground: vec!["c".into()],
@@ -1940,6 +1954,7 @@ fn comedy_escalation_preempts_and_drops_on_departure() {
         })
         .collect();
     let gate_yes = TurnToneVerdict {
+        interaction_targets: vec![],
         tone_category: TurnToneCategory::Riffable,
     };
     // Isolate creative priority from ordinary direction installation.
@@ -2187,6 +2202,12 @@ fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
     ])
     .unwrap();
     let ctx = DramaAdvanceContext {
+        writer_policy: crate::components::planning::config::WriterPolicy {
+            character_probability: 1.0,
+            plot_probability: 1.0,
+            motive_probability: 1.0,
+        },
+        checked_motive: None,
         config: &checked,
         committed_foreground: &foreground,
         player: "player",
@@ -2218,21 +2239,12 @@ fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
             surface_mode: WishSurfaceMode::ActNow
         }) if wish_id == "w_player"
     ));
-    // Ordinary pressure & cooldown untouched when WishSurface wins!
+    // Ordinary cooldown still ticks when a wish is selected.
     assert_eq!(state.pressure, 3.5);
-    assert_eq!(state.cooldown_remaining, 1);
-    assert_eq!(
-        state.creative.wishes[0].status,
-        WishStatus::Dormant
-    );
-    assert_eq!(
-        state.creative.wishes[1].status,
-        WishStatus::Surfaced
-    );
-    assert_eq!(
-        state.creative.wishes[2].status,
-        WishStatus::Expired
-    );
+    assert_eq!(state.cooldown_remaining, 0);
+    assert_eq!(state.creative.wishes[0].status, WishStatus::Dormant);
+    assert_eq!(state.creative.wishes[1].status, WishStatus::Surfaced);
+    assert_eq!(state.creative.wishes[2].status, WishStatus::Expired);
     assert_eq!(
         state
             .creative
@@ -2280,6 +2292,8 @@ fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
             .creative
             .reconciled(
                 &FactReview {
+                    candidates: vec![],
+                    amendments: vec![],
                     hooks: vec![],
                     running_gag: None,
                     reactive_performed: None,
@@ -2312,6 +2326,8 @@ fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
         .creative
         .reconciled(
             &FactReview {
+                candidates: vec![],
+                amendments: vec![],
                 hooks: vec![],
                 running_gag: None,
                 reactive_performed: None,
@@ -2396,10 +2412,110 @@ fn eligibility_wire_rejects_present_and_intervention_assessment_requires_pending
     let missing_pending = serde_json::json!({
         "reviews": [],
         "eligibility": [wire],
-        "block_new_reason": null,
-        "facts": {"hooks": [], "running_gag": null, "reactive_performed": null, "environment_performed": null, "wish_performed": null},
+        "facts": {"amendments":[],"candidates":[],"hooks": [], "running_gag": null, "reactive_performed": null, "environment_performed": null, "wish_performed": null},
         "activity_turns": [],
-        "required_actors": []
     });
     assert!(serde_json::from_value::<InterventionAssessment>(missing_pending).is_err());
+}
+
+#[test]
+fn independent_policies_allow_both_either_or_neither_and_preserve_gag_lifecycle() {
+    use super::events::{
+        RunningGag, RunningGagOrigin, RunningGagStatus, TurnToneCategory, TurnToneVerdict,
+    };
+    use crate::components::planning::config::WriterPolicy;
+    let (mut cfg, assessment, actors) = fixture();
+    cfg.event_designer_mut().reactive_comedy.enabled = true;
+    cfg.event_designer_mut().reactive_comedy.probability = 1.0;
+    cfg.event_designer_mut().comedy_escalation.enabled = true;
+    cfg.event_designer_mut().facet_comedy.enabled = true;
+    cfg.event_designer_mut().facet_comedy.probability = 1.0;
+    *cfg.turn_pressure_mut() = 20.0;
+    let checked = cfg.check(&actors).unwrap();
+    let tone = TurnToneVerdict {
+        interaction_targets: vec![],
+        tone_category: TurnToneCategory::Riffable,
+    };
+    let candidates: Vec<_> = assessment
+        .eligibility
+        .iter()
+        .map(|e| Candidate::at_boundary(e, true))
+        .collect();
+    let run =
+        |mut state: DramaState, assessment: &InterventionAssessment, people: bool, plot: bool| {
+            let ctx = DramaAdvanceContext {
+                writer_policy: WriterPolicy {
+                    character_probability: f64::from(u8::from(people)),
+                    plot_probability: f64::from(u8::from(plot)),
+                    motive_probability: 0.0,
+                },
+                checked_motive: None,
+                config: &checked,
+                committed_foreground: &actors,
+                player: "player",
+                seed: "independent-policy",
+                turn: 2,
+                at: "2026-09-06T08:05:00Z",
+                minutes: 1.0,
+            };
+            let result = state
+                .advance_round_state(
+                    &ctx,
+                    assessment,
+                    &actors,
+                    &candidates,
+                    vec![],
+                    advance::AdvanceGates {
+                        turn_tone: Some(&tone),
+                        environment: None,
+                        wish: None,
+                        wish_seed_trace: None,
+                        scene_transition: false,
+                    },
+                )
+                .unwrap();
+            (state, result.target)
+        };
+    for people in [true, false] {
+        for plot in [true, false] {
+            let (state, target) = run(DramaState::default(), &assessment, people, plot);
+            assert_eq!(!state.directions.is_empty(), people);
+            assert_eq!(
+                matches!(target, Some(CreativeTarget::ReactiveComedy { .. })),
+                plot
+            );
+            if !plot {
+                assert!(target.is_none());
+            }
+            if !people {
+                assert_eq!(state.pressure, 0.0);
+            }
+        }
+    }
+    let mut prior = DramaState::default();
+    prior.creative.running_gag = Some(RunningGag {
+        id: "ongoing".into(),
+        origin: RunningGagOrigin::ReactiveComedy,
+        premise: "mixup".into(),
+        actors: vec!["a".into()],
+        current_beat: 1,
+        prior_beats: vec!["one".into()],
+        pending_beat_review: false,
+        pending_resolution: false,
+        status: RunningGagStatus::Active,
+        end_reason: None,
+        source_turn: 1,
+    });
+    let (_, target) = run(prior.clone(), &assessment, false, false);
+    assert!(matches!(
+        target,
+        Some(CreativeTarget::ComedyEscalation { .. })
+    ));
+    prior.creative.running_gag.as_mut().unwrap().actors = vec!["offstage".into()];
+    let (blocked, _) = run(prior, &assessment, false, true);
+    assert!(blocked.directions.is_empty() && blocked.creative.running_gag.is_none());
+    assert_eq!(
+        blocked.creative.ended_running_gags[0].status,
+        RunningGagStatus::Dropped
+    );
 }

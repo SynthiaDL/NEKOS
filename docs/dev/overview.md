@@ -52,10 +52,10 @@ flowchart BT
 
 ```mermaid
 flowchart TD
-    idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水 + 伏笔扫描（Setups）\n按需预热共享显式前缀（PrefixGroup：Codex / Antigravity 基线）+ 初稿历史基线/会话"]
+    idle["交互式 REPL 空闲期（可选后台预热）\nAttemptKind::Prewarm：后验识别（Persona/Interaction/Events/Relationships）+ 待机愿望蓄水 + 前台出入核对\n按需预热共享显式前缀（PrefixGroup：Codex / Antigravity 基线）+ 初稿历史基线/会话"]
     input["玩家输入台词或 :continue\n（前台进程持有 .session-ID.lock）"]
-    b1["Batch-1 并发识别与门控（plan_world）\n复用预热或并发执行后验识别 + 并发执行 Background / Coupling\nTurnTone / EnvironmentGate / WishGate / InputConstraints"]
-    local["本地确定性推进与七级互斥调度\n验证结果 → 推进活动许可与伏笔状态 → 等待并合入同边界的预热伏笔 → 按唯一优先级调度\nComedyEscalation > ReactiveComedy > 高压普通抽签\n> Payoff > Environment > WishSurface > 普通抽签"]
+    b1["Batch-1 并发识别与门控（plan_world）\n复用预热或补做后验核对，随后并行执行 Background / Coupling\nTurnTone / EnvironmentGate / WishGate"]
+    local["独立人物与剧情调度<br/>选角与关系可和一项剧情同轮出现"]
     char_rel["按需延迟特质落定与关系抽签\n串行 Characterizations（仅普通选角命中适用特质候选时）\n→ 本地确定性抽签 finalize_relationship_characterization"]
     b2["Batch-2 按需创作（design_creative）\n至多一项主创作目标（喜剧/Payoff/环境）\n（WishSurface 零延迟直投；喜剧若开启前置审校则串行 ComedyReview/Revision）"]
     draft["正文初稿（Writing::draft）\n仅接收授权后的 WriterWorldView"]
@@ -96,7 +96,7 @@ flowchart TD
 | `CacheStrategy` / `PrefixGroup` | `inference/` 统一缓存策略（`ExplicitCrossSession` 的 Codex / Antigravity `IncrementalFork` 与 `SingleSessionOnly` 的 Claude Code）、三信号 Compaction 状态机与泛化单写多读前缀组（取代旧 `ForkGroup`），统一管理共享基线预热与并发扇出。 |
 | `Native Response` / `Thought Signature` | 模型原生回复对象与思考签名，仅同后端同模型链复用（`thought_signatures` 仅在同一 attempt 返修内保留，提交时剥离）；跨模型/跨后端返修只传可见文本，提交时归属终稿产出模型。 |
 | `Direction` | 给 Writer 的待演出提案，演出或退出后转入历史记账；所有事实识别直接以已提交正文为准，不再维护独立事件账本。 |
-| `Hook`（`Setups` / `Payoff`） | 提交后空闲预热扫描最新已提交正文产生的伏笔（带 `created_at`、未来定时休眠池与活跃池上限），由 `Events` 维护生命周期并在后续回合由 `Payoff` 回收（四路落空统一阶梯退避且不自动删枪）。 |
+| 伏笔 | 后验核验同时提取新前提和修订旧前提。休眠只限制主动回收，未就绪的事项可成为后台行动动机。 |
 | `Character Wish` | 待机人物愿望：空闲期低频蓄水生成具象小企划，线上由 `WishGate` 门控并零额外延迟直投 Writer，落地后汇入正文与后续伏笔闭环。 |
 | `Facet` / `Characterization` / `RelationshipGroup` | `Facet` 是普通选角抽中的角色侧面；`Characterization` 是选角后的 `actor-local` 表现层；`RelationshipGroup` 是不占方向容量的独立关系机会累计与单轮取向。 |
 | `RunningGag` | 独立于 `Direction` 生命周期的跨轮连续笑点，由 `ComedyEscalation` 阶梯推进至软/硬上限后收束。 |
@@ -110,7 +110,7 @@ flowchart TD
 | 目录 | 核心职责 | 深入文档 |
 | --- | --- | --- |
 | [src/orchestrator/](../../src/orchestrator) | 整轮编排（`planning.rs`、`turn_narrative.rs`、`prewarm.rs`、`assembly.rs`、`trace.rs`） | [运行时与配置架构](architecture/runtime.md) |
-| [src/components/planning/](../../src/components/planning) | 识别、门控、活动许可、选角、特质、关系取向、七级创作调度与世界投影 | [规划、选角与创作](behavior/planning.md) |
+| [src/components/planning/](../../src/components/planning) | 识别、门控、活动许可、选角、特质、关系取向、人物与剧情分路调度与世界投影 | [规划、选角与创作](behavior/planning.md) |
 | [src/components/writing/](../../src/components/writing) | 初稿/返修请求构造、原生历史选择与草稿校验 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/review/](../../src/components/review) | 独立审校项、终验、返修连续性、重复修正与提案否决合并 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/expression_tasks/](../../src/components/expression_tasks) | 模型专属表达识别、发言回合频次统计与来源绑定缓存 | [写作、审校与辅助生成](behavior/writing-and-review.md) |

@@ -182,7 +182,7 @@ pub struct Observation {
     pub turns: Vec<usize>,
 }
 
-/// The aggregate has already filtered foreground, prohibitions and ordinary assignment conflicts.
+/// The aggregate filters these opportunities by presence, character policy and ordinary assignments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opportunity {
     pub group_id: String,

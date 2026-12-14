@@ -49,7 +49,7 @@ pub struct PlanningStateChecked {
 /// use nekos::components::planning::state::{PlanningState, StoredPlanningState};
 /// fn open<'cfg>(settings: &'cfg CheckedPlanningConfig, context: StoryContext) {
 ///     let unchecked = StoredPlanningState::new(PlanningState::default());
-///     let _ = WorldPlanningSession::new(unchecked, settings, context, String::new(), String::new());
+///     let _ = WorldPlanningSession::new(unchecked, settings, context, String::new(), String::new(), "fixture-writer", );
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq)]

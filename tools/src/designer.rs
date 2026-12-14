@@ -4,8 +4,6 @@ use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::designer::OpeningConstraints;
 use nekos::components::planning::drama::events::ComedyOpenings;
 use nekos::components::planning::drama::events::CreativePlanningConfig;
-use nekos::components::planning::drama::events::CreativeState;
-use nekos::components::planning::drama::events::HookProposals;
 use nekos::components::planning::drama::events::Openings;
 use nekos::components::planning::drama::realization::Realization;
 use nekos::components::prompt::render_player_character;
@@ -18,7 +16,6 @@ use serde_json::Value;
 #[serde(rename_all = "snake_case")]
 pub enum DesignerPhase {
     Comedy,
-    Setups,
     Payoff,
 }
 pub struct DesignerTaskSettings<'a> {
@@ -35,11 +32,6 @@ impl DesignerPhase {
                 timeout_seconds: config.comedy.timeout_seconds,
                 instructions: &config.comedy.instructions,
             },
-            Self::Setups => DesignerTaskSettings {
-                candidate_count: config.setups.candidate_count,
-                timeout_seconds: config.setups.timeout_seconds,
-                instructions: &config.setups.instructions,
-            },
             Self::Payoff => DesignerTaskSettings {
                 candidate_count: config.payoff.candidate_count,
                 timeout_seconds: config.payoff.timeout_seconds,
@@ -50,7 +42,6 @@ impl DesignerPhase {
     pub fn label(self) -> &'static str {
         match self {
             Self::Comedy => "comedy",
-            Self::Setups => "setups",
             Self::Payoff => "payoff",
         }
     }
@@ -79,7 +70,6 @@ pub fn designer_request(
         instructions,
         input: serde_json::to_string(&wire)?.into(),
         schema: match &payload.state {
-            PhaseChecked::Setups { .. } => HookProposals::schema(config.candidate_count)?,
             PhaseChecked::Comedy { .. } => ComedyOpenings::schema(config.candidate_count)?,
             PhaseChecked::Payoff { .. } => Openings::schema(config.candidate_count)?,
         },
@@ -126,9 +116,6 @@ pub enum PhaseChecked {
         hook: Box<nekos::components::planning::drama::events::Hook>,
         constraints: OpeningConstraints,
     },
-    Setups {
-        target_turns: Vec<usize>,
-    },
 }
 pub trait DesignerPayload {
     fn task_value(&self) -> Result<Value>;
@@ -143,7 +130,6 @@ impl DesignerPayload for PhaseChecked {
         Ok(match self {
             Self::Comedy { task, .. } => serde_json::to_value(task)?,
             Self::Payoff { hook, .. } => serde_json::to_value(hook)?,
-            Self::Setups { target_turns } => serde_json::to_value(target_turns)?,
         })
     }
 }
@@ -212,7 +198,6 @@ pub struct DesignerTurn {
 pub enum DesignerTask {
     Comedy(ComedyTask),
     Payoff(Box<nekos::components::planning::drama::events::Hook>),
-    Setups(Vec<usize>),
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ComedyTask {
@@ -230,44 +215,20 @@ struct OpeningSelection {
 }
 impl DesignerInput {
     pub fn check(self, phase: DesignerPhase) -> Result<DesignerInput<PhaseChecked>> {
-        if (matches!(phase, DesignerPhase::Setups) && self.committed_turns.is_none())
-            || (!matches!(phase, DesignerPhase::Setups) && self.foreground.is_none())
-        {
-            return Err(ComponentError::InvalidModelOutput(
-                "designer task is missing its required history or foreground".into(),
-            )
-            .into());
-        }
         if !matches!(
             (phase, &self.state),
             (DesignerPhase::Comedy, DesignerTask::Comedy(_))
                 | (DesignerPhase::Payoff, DesignerTask::Payoff(_))
-                | (DesignerPhase::Setups, DesignerTask::Setups(_))
         ) {
             return Err(ComponentError::InvalidModelOutput(
                 "designer phase does not match typed task".into(),
             )
             .into());
         }
-        let constraints = if matches!(phase, DesignerPhase::Setups) {
-            None
-        } else {
-            Some(self.constraints()?)
-        };
+        let constraints = self.constraints()?;
         let state = match self.state {
-            DesignerTask::Comedy(task) => PhaseChecked::Comedy {
-                task,
-                constraints: constraints.ok_or_else(|| {
-                    ComponentError::InvalidModelOutput("missing opening constraints".into())
-                })?,
-            },
-            DesignerTask::Payoff(hook) => PhaseChecked::Payoff {
-                hook,
-                constraints: constraints.ok_or_else(|| {
-                    ComponentError::InvalidModelOutput("missing payoff constraints".into())
-                })?,
-            },
-            DesignerTask::Setups(target_turns) => PhaseChecked::Setups { target_turns },
+            DesignerTask::Comedy(task) => PhaseChecked::Comedy { task, constraints },
+            DesignerTask::Payoff(hook) => PhaseChecked::Payoff { hook, constraints },
         };
         Ok(DesignerInput {
             player_character: self.player_character,
@@ -302,7 +263,6 @@ impl DesignerInput<PhaseChecked> {
         match self.state {
             PhaseChecked::Comedy { .. } => DesignerPhase::Comedy,
             PhaseChecked::Payoff { .. } => DesignerPhase::Payoff,
-            PhaseChecked::Setups { .. } => DesignerPhase::Setups,
         }
     }
     pub fn opening_constraints(&self) -> Result<&OpeningConstraints> {
@@ -310,10 +270,6 @@ impl DesignerInput<PhaseChecked> {
             PhaseChecked::Comedy { constraints, .. } | PhaseChecked::Payoff { constraints, .. } => {
                 Ok(constraints)
             }
-            PhaseChecked::Setups { .. } => Err(ComponentError::InvalidModelOutput(
-                "setups have no opening constraints".into(),
-            )
-            .into()),
         }
     }
 }
@@ -338,37 +294,6 @@ pub fn validate_designer_output(
                 .decode::<Openings>()?
                 .check_payoff(constraints, candidate_count)?;
             Ok(serde_json::json!({"valid_indices": checked.indices()}))
-        }
-        PhaseChecked::Setups { target_turns } => {
-            let committed = input
-                .committed_turns
-                .as_ref()
-                .ok_or_else(|| ComponentError::InvalidModelOutput("missing setup history".into()))?
-                .iter()
-                .map(|t| (t.turn, t.narrative.as_str()))
-                .collect::<Vec<_>>();
-            let turn = committed.iter().map(|(turn, _)| *turn).max().unwrap_or(0) + 1;
-            let scanned_turn = target_turns.iter().copied().max().unwrap_or(turn);
-            let at = input
-                .reference
-                .get("committed_time")
-                .and_then(|v| v.as_str())
-                .filter(|s| nekos::components::turns::time::timestamp(s).is_ok())
-                .unwrap_or("1970-01-01T00:00:00Z");
-            let proposals = raw.decode::<HookProposals>()?.check(
-                target_turns,
-                committed.iter().map(|(turn, _)| *turn),
-                candidate_count,
-            )?;
-            let mut state = CreativeState::default();
-            state.accept_hooks(
-                &proposals,
-                scanned_turn,
-                &serde_json::to_string(input)?,
-                turn,
-                at,
-            )?;
-            Ok(serde_json::json!({"setup_contract":true,"hooks":state.hooks}))
         }
     }
 }
