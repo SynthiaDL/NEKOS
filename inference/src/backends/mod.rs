@@ -19,12 +19,4 @@ pub(super) fn elapsed_ms(started_at: Instant) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::elapsed_ms;
-    use std::time::Instant;
-
-    #[test]
-    fn elapsed_ms_measures_instants() {
-        let _ = elapsed_ms(Instant::now());
-    }
-}
+mod tests;

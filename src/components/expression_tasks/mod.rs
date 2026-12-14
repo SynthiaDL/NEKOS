@@ -465,35 +465,6 @@ fn build_request(
     })
 }
 
-#[cfg(test)]
-fn request(
-    task: &TaskConfig<TaskChecked>,
-    scope: &TurnContext<'_>,
-    narrative: &str,
-    world: &str,
-    expected: BTreeMap<String, BTreeSet<String>>,
-    target: RequestTarget,
-) -> Result<Request> {
-    let speech = policy::speech(
-        &task.ruleset,
-        narrative,
-        &scope.context.session.player_character,
-    );
-    let source = compute_source_fingerprint(task, scope, narrative, world, &speech, &target);
-    build_request(
-        task,
-        scope,
-        RequestInputs {
-            narrative,
-            world,
-            speech,
-            expected,
-            target,
-            source,
-            instructions: None,
-        },
-    )
-}
 fn applicable(
     task: &TaskConfig<TaskChecked>,
     speech: &BTreeMap<String, String>,

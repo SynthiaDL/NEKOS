@@ -14,6 +14,7 @@ pub mod turns;
 pub mod writing;
 
 #[cfg(test)]
+#[path = "tests/config.rs"]
 mod test_config;
 
 pub(crate) fn has_unique_elements<T: Ord>(values: &[T]) -> bool {
@@ -33,21 +34,4 @@ pub(crate) fn has_unique_trimmed_names(values: &[String]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{has_unique_elements, has_unique_trimmed_names};
-
-    #[test]
-    fn unique_and_trimmed_name_helpers_reject_empty_whitespace_and_duplicates() {
-        assert!(has_unique_elements::<i32>(&[]));
-        assert!(has_unique_elements(&[1, 2, 3]));
-        assert!(!has_unique_elements(&[1, 2, 1]));
-
-        assert!(!has_unique_trimmed_names(&[]));
-        assert!(has_unique_trimmed_names(&["a".into(), "b".into()]));
-        assert!(!has_unique_trimmed_names(&[String::new()]));
-        assert!(!has_unique_trimmed_names(&["   ".into()]));
-        assert!(!has_unique_trimmed_names(&[" a".into()]));
-        assert!(!has_unique_trimmed_names(&["a ".into()]));
-        assert!(!has_unique_trimmed_names(&["a".into(), "a".into()]));
-    }
-}
+mod tests;
