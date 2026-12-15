@@ -354,9 +354,11 @@ fn wish_generation_plan_samples_deterministically_and_respects_eligibility_dedup
     }
     let mut realized_chocola = sample_wish("realized-choc", "巧克力", Some("香草"), 1);
     realized_chocola.status = WishStatus::Realized;
+    realized_chocola.surfaced_turn = Some(realized_chocola.origin_turn);
     state.creative.wishes.push(realized_chocola);
     let mut expired_fraise = sample_wish("expired-fraise", "草莓", None, 1);
     expired_fraise.status = WishStatus::Expired;
+    expired_fraise.closed_reason = Some("已过期".into());
     state.creative.wishes.push(expired_fraise);
 
     let session_a = wish_session(&settings, state.clone(), vec!["巧克力".into()], 2, "seed-1");
@@ -398,6 +400,7 @@ fn wish_generation_plan_samples_deterministically_and_respects_eligibility_dedup
         let mut w = sample_wish(&format!("old-{i}"), "巧克力", None, i + 1);
         w.facet_id = plan_a.target.facet.id.clone();
         w.status = WishStatus::Realized;
+        w.surfaced_turn = Some(w.origin_turn);
         heavy_state.creative.wishes.push(w);
     }
     let heavy_session = wish_session(&settings, heavy_state, vec!["巧克力".into()], 4, "seed-1");
@@ -568,6 +571,7 @@ fn assessment_offers_only_applicable_wishes_and_enforces_foreground_checks() {
         .push(sample_wish("w2", "红豆", None, 1));
     let mut realized = sample_wish("w-realized", "香草", None, 1);
     realized.status = WishStatus::Realized;
+    realized.surfaced_turn = Some(realized.origin_turn);
     ready_state.creative.wishes.push(realized);
     let session = wish_session(&settings, ready_state, vec!["巧克力".into()], 2, "s");
     let gate_req = session.turn_assessment_task().unwrap().unwrap();

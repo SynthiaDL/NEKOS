@@ -5,11 +5,37 @@ use super::{
 };
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum MotiveDraw {
+    ProbabilityMiss {
+        roll: f64,
+    },
+    NoCandidates {
+        roll: f64,
+    },
+    Selected {
+        roll: f64,
+        candidate_count: usize,
+        pick_roll: u64,
+        hook_id: String,
+    },
+}
+
+impl MotiveDraw {
+    pub(in crate::components::planning) fn hook_id(&self) -> Option<&str> {
+        match self {
+            Self::Selected { hook_id, .. } => Some(hook_id),
+            Self::ProbabilityMiss { .. } | Self::NoCandidates { .. } => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub(super) struct DramaTrace {
     pub writer_policy: crate::components::planning::config::WriterPolicy,
     pub character_roll: f64,
     pub plot_roll: f64,
-    pub checked_motive: Option<String>,
+    pub motive_draw: Option<MotiveDraw>,
     pub plot: Option<super::advance::Plot>,
     pub turn: usize,
     pub assessment: InterventionAssessment,
@@ -147,7 +173,7 @@ impl DramaTrace {
             writer_policy: ctx.writer_policy,
             character_roll: super::roll_f64(ctx.seed, "writer-character"),
             plot_roll: super::roll_f64(ctx.seed, "writer-plot"),
-            checked_motive: ctx.checked_motive.map(str::to_owned),
+            motive_draw: ctx.motive_draw.cloned(),
             activity_coupling: state.activity_coupling.clone(),
             pressure_before: state.pressure,
             cooldown_before: state.cooldown_remaining,

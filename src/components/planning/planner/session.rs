@@ -3,6 +3,7 @@ use super::{Result, WorldPlanningUpdate, invalid};
 use crate::components::context::StoryContext;
 use crate::components::error::Error as ComponentError;
 use crate::components::planning::identity::PlanningBoundaryId;
+use crate::components::planning::relationship::{CharacterGate, DrawDiagnostic};
 use crate::components::planning::state::{CheckedPlanningState, PlanningState};
 use crate::components::turns::time::timestamp;
 
@@ -26,7 +27,7 @@ fn ordinary_relationship_group_is_assigned(
 }
 
 pub struct WorldPlanningSession<'cfg> {
-    pub(super) checked_motive: Option<String>,
+    pub(super) motive_draw: Option<super::super::drama::MotiveDraw>,
     pub(super) policy: crate::components::planning::config::WriterPolicy,
     pub(super) state: PlanningState,
     pub(super) boundary: PlanningBoundaryId,
@@ -48,7 +49,7 @@ pub struct WorldPlanningSession<'cfg> {
     pub(super) relationships: &'cfg crate::components::planning::relationship::Config,
     pub(super) writer_contracts: crate::components::planning::output::WriterContracts,
     pub(super) relationship_pending: Option<RelationshipPending>,
-    pub(super) relationship_finalized: bool,
+    pub(super) relationship_gate: Option<CharacterGate>,
     pub(super) decision: super::super::drama::RoundDecision,
     pub(super) drama_start_time: String,
     pub(super) wish_seed_trace: Option<crate::components::planning::drama::wish::WishSeedTrace>,
@@ -84,7 +85,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             .clone()
             .unwrap_or_else(|| context.current_time.clone());
         Ok(Self {
-            checked_motive: None,
+            motive_draw: None,
             policy: settings.writer_policy(draft_model)?,
             state,
             boundary: PlanningBoundaryId::new(),
@@ -120,7 +121,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             relationships: settings.relationships(),
             writer_contracts: settings.writer_contracts(),
             relationship_pending: None,
-            relationship_finalized: false,
+            relationship_gate: None,
             decision: super::super::drama::RoundDecision::default(),
             drama_start_time,
             wish_seed_trace: None,
@@ -212,20 +213,13 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     }
 
     /// A current-turn policy trace for workflow diagnostics; it never drives scheduling.
-    pub fn relationship_diagnostic(&self) -> Result<Option<serde_json::Value>> {
-        if !self.relationships.enabled
-            || !self.relationship_finalized
-            || self.state.relationships.last_advanced_turn != self.context.next_turn_number()
-        {
-            return Ok(None);
-        }
-        self.state
-            .relationships
-            .trace
-            .as_ref()
-            .map(serde_json::to_value)
-            .transpose()
-            .map_err(Into::into)
+    pub fn relationship_diagnostic(&self) -> Option<DrawDiagnostic> {
+        let gate = self.relationship_gate?;
+        let trace = self.state.relationships.trace.as_ref()?;
+        (trace.turn == self.context.next_turn_number()).then(|| DrawDiagnostic {
+            gate: Some(gate),
+            trace: trace.clone(),
+        })
     }
 
     pub fn context(&self) -> &StoryContext {
@@ -295,9 +289,9 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             ));
         }
         let character_seed = self.selection_seed()?;
-        let character_allowed =
-            crate::components::planning::drama::roll_f64(&character_seed, "writer-character")
-                < self.policy.character_probability;
+        let roll =
+            crate::components::planning::drama::roll_f64(&character_seed, "writer-character");
+        let character_allowed = roll < self.policy.character_probability;
         let jumped = self
             .output
             .as_ref()
@@ -338,8 +332,14 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             &seed,
         )?;
         self.state.relationships = next;
+        self.relationship_gate = Some(CharacterGate {
+            probability: self.policy.character_probability,
+            roll,
+            allowed: character_allowed,
+            time_jump: jumped,
+            recognized_groups: pending.opportunities.len(),
+        });
         self.relationship_pending = None;
-        self.relationship_finalized = true;
         self.boundary = PlanningBoundaryId::new();
         Ok(())
     }
@@ -350,7 +350,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             crate::components::planning::recognition::DrawChecked,
         >,
     ) -> Result<()> {
-        if self.relationships.enabled && self.relationship_finalized {
+        if self.relationship_gate.is_some() {
             return Err(invalid(
                 "ordinary characterization must precede relationship finalization",
             ));

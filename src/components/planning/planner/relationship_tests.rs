@@ -951,6 +951,12 @@ fn writer_character_policy_controls_independent_relationships_without_losing_obs
     let bg = background(&planner);
     accept_relationships(&mut planner, bg, result(&config));
     planner.finalize_relationship_characterization().unwrap();
+    let diagnostic = planner.relationship_diagnostic().unwrap();
+    let gate = diagnostic.gate.unwrap();
+    assert_eq!(gate.recognized_groups, 1);
+    assert!(!gate.allowed && !gate.time_jump);
+    assert!(gate.roll >= gate.probability);
+    assert!(diagnostic.trace.groups.is_empty());
     assert!(planner.state.relationships.choice.is_none());
     assert_eq!(planner.state.relationships.through, 3);
     assert_eq!(
@@ -1115,9 +1121,18 @@ fn only_background_receives_a_sampled_established_motive() {
         let payload: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(payload["current_input"], input);
         assert_eq!(payload.get("motive").is_some(), expected);
+        let draw = serde_json::to_value(&session.motive_draw).unwrap();
+        assert!(draw["roll"].is_number());
         if expected {
             assert_eq!(payload["motive"]["detail"], "今晚有空再看星星");
+            assert_eq!(draw["outcome"], "selected");
+            assert_eq!(draw["hook_id"], "star");
+            assert_eq!(draw["candidate_count"], 1);
+            assert_eq!(draw["pick_roll"], 0);
+        } else {
+            assert_eq!(draw["outcome"], "probability_miss");
         }
+        assert!(!text.contains("motive_draw") && !text.contains("pick_roll"));
         assert!(!text.contains("new") && !text.contains("payoff_miss_count"));
         assert!(
             session

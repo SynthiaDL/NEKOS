@@ -393,9 +393,10 @@ impl WorldPlanningSession<'_> {
             .map(|s| s.directions.iter().map(|d| d.slim_projection()).collect())
             .unwrap_or_default();
         let motive = self
-            .checked_motive
+            .motive_draw
             .as_ref()
-            .and_then(|id| state?.creative.hooks.iter().find(|h| &h.id == id))
+            .and_then(|draw| draw.hook_id())
+            .and_then(|id| state?.creative.hooks.iter().find(|h| h.id == id))
             .map(|h| MotiveView {
                 detail: &h.detail,
                 created_at: &h.created_at,
@@ -982,6 +983,25 @@ impl WorldPlanningSession<'_> {
     }
     /// Each schema and history selection belongs to its own function contract.
     pub fn recognition_tasks(&self) -> Result<Vec<PlanningRequest>> {
+        let mut requests = self.scene_recognition_tasks()?;
+        requests.extend(self.events_task()?);
+        Ok(requests)
+    }
+
+    pub(crate) fn events_task(&self) -> Result<Option<PlanningRequest>> {
+        if !self.drama_enabled() {
+            return Ok(None);
+        }
+        let state = self
+            .state()
+            .drama
+            .as_ref()
+            .ok_or_else(|| invalid("missing drama state"))?;
+        self.event_request(state, &self.instructions[&PlanningTask::Events])
+            .map(Some)
+    }
+
+    pub(crate) fn scene_recognition_tasks(&self) -> Result<Vec<PlanningRequest>> {
         let mut requests = Vec::new();
         if self.relationships.enabled {
             requests.push(self.relationships_request()?);
@@ -998,7 +1018,6 @@ impl WorldPlanningSession<'_> {
         requests.extend([
             self.persona_request(state, rules(PlanningTask::Persona))?,
             self.interaction_request(state, rules(PlanningTask::Interaction))?,
-            self.event_request(state, rules(PlanningTask::Events))?,
         ]);
         Ok(requests)
     }

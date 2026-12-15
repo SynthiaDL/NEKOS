@@ -78,19 +78,23 @@ impl StoredPlanningState {
         }
         let state: PlanningState =
             serde_json::from_value(value).map_err(Error::InvalidStoredPlanningState)?;
-        Self::new(state).check()
+        // CreativeState's wire conversion has already checked its fields.
+        Self::new(state).check_world()
     }
 
     pub fn check(self) -> Result<CheckedPlanningState> {
+        if let Some(drama) = &self.state.drama {
+            drama
+                .creative
+                .check_fields()
+                .map_err(Error::InvalidModelOutput)?;
+        }
+        self.check_world()
+    }
+
+    fn check_world(self) -> Result<CheckedPlanningState> {
         if self.state.version != PlanningState::VERSION {
             return Err(Error::IncompatiblePlanningState);
-        }
-        if let Some(drama) = &self.state.drama {
-            super::drama::events::check_selected_payoff(
-                drama.creative.selected_payoff.as_ref(),
-                &drama.creative.hooks,
-            )
-            .map_err(|reason| Error::InvalidModelOutput(reason.into()))?;
         }
         if let Some(t) = &self.state.through_time {
             timestamp(t)?;

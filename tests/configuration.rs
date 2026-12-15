@@ -627,11 +627,14 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
         "comedy_review_enabled",
     ] {
         let mut planning = source.clone();
-        planning["drama_designer"]["event_designer"]
-            .as_table_mut()
-            .unwrap()
-            .insert(step.into(), false.into());
-        rejects_planning(&planning, step);
+        assert!(
+            planning["drama_designer"]["event_designer"]
+                .as_table_mut()
+                .unwrap()
+                .insert(step.into(), false.into())
+                .is_none()
+        );
+        rejects_planning(&planning, &format!("unknown field `{step}`"));
     }
 }
 
@@ -1746,11 +1749,14 @@ fn environment_validates_its_schedule_and_shares_the_assessment() {
         rejects_planning(&invalid, &format!("environment.{field}"));
     }
     let mut extra = planning.clone();
-    extra["drama_designer"]["event_designer"]["environment"]
-        .as_table_mut()
-        .unwrap()
-        .insert("extra_key".into(), true.into());
-    rejects_planning(&extra, "extra_key");
+    assert!(
+        extra["drama_designer"]["event_designer"]["environment"]
+            .as_table_mut()
+            .unwrap()
+            .insert("extra_key".into(), true.into())
+            .is_none()
+    );
+    rejects_planning(&extra, "unknown field `extra_key`");
 
     let mut missing = planning.clone();
     remove_field(
@@ -1766,11 +1772,14 @@ fn environment_validates_its_schedule_and_shares_the_assessment() {
         "candidate_count",
     ] {
         let mut bad = planning.clone();
-        bad["drama_designer"]["event_designer"]["environment"]
-            .as_table_mut()
-            .unwrap()
-            .insert(retired.into(), 1.into());
-        rejects_planning(&bad, retired);
+        assert!(
+            bad["drama_designer"]["event_designer"]["environment"]
+                .as_table_mut()
+                .unwrap()
+                .insert(retired.into(), 1.into())
+                .is_none()
+        );
+        rejects_planning(&bad, &format!("unknown field `{retired}`"));
     }
     let mut with_old_model: toml::Value = toml::from_str(RUNTIME).unwrap();
     rename_field(

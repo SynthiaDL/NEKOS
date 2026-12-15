@@ -5,7 +5,9 @@ use crate::components::context::StoryContext;
 use crate::components::planning::PlanningRequest;
 use crate::components::planning::PlanningTask;
 use crate::components::planning::WorldPlanningSession;
-use crate::components::planning::prepared::{CallEvent, OutputOrigin, PlanningCallExecutor};
+use crate::components::planning::prepared::{
+    CallEvent, OutputOrigin, PlanningCallExecutor, PreparedOutput,
+};
 use crate::components::planning::recognition::Recognizing;
 use crate::components::planning::state::CheckedPlanningState;
 use nekos_inference::types::StructuredClient;
@@ -105,7 +107,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         {
             planner.apply_creative_state(update)?;
         }
-        if let Some(diagnostic) = planner.relationship_diagnostic()? {
+        if let Some(diagnostic) = planner.relationship_diagnostic() {
             trace
                 .record_local_stage(
                     super::trace::LocalDiagnosticStage::RelationshipDraw,
@@ -130,7 +132,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         tasks: &'t [PlanningRequest],
         retry_stages: &mut [Option<&'t String>],
         prewarmed: &mut SubmittedRecognitions,
-    ) -> Vec<Result<crate::components::planning::prepared::PreparedOutput>> {
+    ) -> Vec<Result<PreparedOutput>> {
         let submitted_at = prewarmed.submitted_at;
         futures::future::join_all(tasks.iter().zip(retry_stages.iter_mut()).map(
             |(task, retry_stage)| {
@@ -166,6 +168,27 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         }
         Ok(())
     }
+    async fn record_unapplied(
+        &self,
+        task: &PlanningRequest,
+        raw: Result<PreparedOutput>,
+        trace: &mut AttemptTrace<'_>,
+    ) -> Result<()> {
+        if let Ok(raw) = trace.capture(&task.request.name, raw).await {
+            record_events(
+                self.client(task),
+                vec![CallEvent::Output {
+                    label: format!("{}_unapplied", task.request.name),
+                    origin: raw.origin,
+                    output: raw.output,
+                }],
+                trace,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     async fn settle(
         &self,
         planner: &mut WorldPlanningSession<'_>,
@@ -179,14 +202,23 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         >,
     ) -> Result<()> {
         use crate::components::planning::Settlement;
-        for task in &mut tasks {
-            task.bind(planner.context(), trace.attempt_id(), trace.request_id())?;
-        }
+        PlanningRequest::bind_recognitions(
+            &mut tasks,
+            planner.context(),
+            trace.attempt_id(),
+            trace.request_id(),
+            &self.clients[&PlanningTask::Foreground],
+        )?;
         let mut retries = vec![None; tasks.len()];
         let raw = self.start_tasks(&tasks, &mut retries, prewarmed).await;
         Self::record_retries(trace, retries).await?;
         let mut first = None;
         for (task, raw) in tasks.iter().zip(raw) {
+            if first.is_some() {
+                // Events cannot be checked or cached against an unsettled scene.
+                self.record_unapplied(task, raw, trace).await?;
+                continue;
+            }
             let mut events = Vec::new();
             let result = match raw {
                 Ok(output) => {
@@ -199,8 +231,9 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
                 Err(e) => Err(e),
             };
             record_events(self.client(task), events, trace).await?;
+            let result = result.and_then(|value| value.apply(planner));
             match trace.capture(&task.request.name, result).await {
-                Ok(value) => results.extend(value.apply(planner)?),
+                Ok(value) => results.extend(value),
                 Err(error) => {
                     first.get_or_insert(error);
                 }
@@ -216,19 +249,19 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
     ) -> Result<RecognizedWorld> {
         let attempt_id = trace.attempt_id().to_owned();
         let request_id = trace.request_id().to_owned();
-        let mut tasks = planner.recognition_tasks()?;
         let mut results = Vec::new();
-        if let Some(foreground) = planner.foreground_task()? {
+        let mut tasks = if let Some(foreground) = planner.foreground_task()? {
             (self.progress)(super::TurnProgress::WorldSettlement);
             // Both requests run in parallel. Settle entrances/exits first so Events
             // validates new gag actors against the end of the committed scene.
             let mut early = vec![foreground];
-            if let Some(index) = tasks.iter().position(|t| t.task == PlanningTask::Events) {
-                early.push(tasks.remove(index));
-            }
+            early.extend(planner.events_task()?);
             self.settle(planner, early, trace, &mut prewarmed, &mut results)
                 .await?;
-        }
+            planner.scene_recognition_tasks()?
+        } else {
+            planner.recognition_tasks()?
+        };
         (self.progress)(super::TurnProgress::WorldUpdate);
         let context = planner.context();
         let mut background_task = planner.background_task()?;
@@ -271,18 +304,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             Ok(value) => value,
             Err(error) => {
                 for (task, raw) in tasks.iter().zip(raw) {
-                    if let Ok(raw) = trace.capture(&task.request.name, raw).await {
-                        record_events(
-                            self.client(task),
-                            vec![CallEvent::Output {
-                                label: format!("{}_unapplied", task.request.name),
-                                origin: raw.origin,
-                                output: raw.output,
-                            }],
-                            trace,
-                        )
-                        .await?;
-                    }
+                    self.record_unapplied(task, raw, trace).await?;
                 }
                 return Err(error);
             }

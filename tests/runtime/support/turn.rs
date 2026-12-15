@@ -134,6 +134,9 @@ impl<W: nekos_inference::types::StructuredClient, C: nekos_inference::types::Str
 
 struct UnusedPlanningClient;
 impl nekos_inference::types::StructuredClient for UnusedPlanningClient {
+    fn cache_identity(&self) -> Option<String> {
+        Some("fixture-unchanged-foreground".into())
+    }
     fn model_name(&self) -> &'static str {
         "unused-test-planning"
     }

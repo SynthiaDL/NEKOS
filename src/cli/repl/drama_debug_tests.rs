@@ -265,3 +265,24 @@ fn continuation_summary_explains_the_local_writer_decision() {
         assert!(summary.contains(phrase), "{summary}");
     }
 }
+
+#[test]
+fn motive_draw_explains_skips_in_attempt_and_committed_views() {
+    for (outcome, expected) in [
+        ("probability_miss", "概率骰点未命中"),
+        ("no_candidates", "没有符合条件的伏笔"),
+    ] {
+        let mut s = DramaState::default();
+        let trace = json!({"turn": 3,"motive_draw": {"outcome": outcome, "roll": 0.125}});
+        s.last_trace = Some(trace.clone());
+        for summary in [
+            draw_attempt_summary(&trace).unwrap(),
+            format(Some(&s), 3, Some(&DramaAction::Draw)).unwrap(),
+        ] {
+            assert!(
+                summary.contains(expected) && summary.contains("0.125"),
+                "{summary}"
+            );
+        }
+    }
+}

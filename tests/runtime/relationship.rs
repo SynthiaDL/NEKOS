@@ -218,8 +218,15 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
         .unwrap();
     assert_eq!(diagnostic.backend, "local");
     assert_eq!(diagnostic.model, "relationship_opportunity_rng");
-    let diagnostic: Value = serde_json::from_str(&diagnostic.output).unwrap();
-    assert_eq!(diagnostic["chosen_candidate"], CANDIDATE);
+    let diagnostic: nekos::components::planning::relationship::DrawDiagnostic =
+        serde_json::from_str(&diagnostic.output).unwrap();
+    assert_eq!(
+        diagnostic.trace.chosen_candidate.as_deref(),
+        Some(CANDIDATE)
+    );
+    let gate = diagnostic.gate.unwrap();
+    assert!(gate.allowed);
+    assert_eq!(gate.recognized_groups, 1);
 
     client.offer.store(false, Ordering::SeqCst);
     let quiet = runtime

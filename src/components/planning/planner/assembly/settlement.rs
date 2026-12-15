@@ -151,7 +151,7 @@ impl Settlement<Settled> {
                     .as_mut()
                     .ok_or_else(|| invalid("missing drama state"))?;
                 state.creative.clone_from(creative);
-                session.checked_motive = session.sample_motive()?;
+                session.motive_draw = Some(session.sample_motive()?);
                 Ok(Some(Recognition {
                     state: RecognitionChecked {
                         origin: self.origin,
@@ -164,7 +164,7 @@ impl Settlement<Settled> {
     }
 }
 impl WorldPlanningSession<'_> {
-    fn sample_motive(&self) -> Result<Option<String>> {
+    fn sample_motive(&self) -> Result<drama::MotiveDraw> {
         let creative = &self
             .state
             .drama
@@ -172,8 +172,9 @@ impl WorldPlanningSession<'_> {
             .ok_or_else(|| invalid("missing drama state"))?
             .creative;
         let seed = self.selection_seed()?;
-        if drama::roll_f64(&seed, "background-motive") >= self.policy.motive_probability {
-            return Ok(None);
+        let roll = drama::roll_f64(&seed, "background-motive");
+        if roll >= self.policy.motive_probability {
+            return Ok(drama::MotiveDraw::ProbabilityMiss { roll });
         }
         let turn = self.context.next_turn_number();
         let eligible = creative
@@ -189,9 +190,15 @@ impl WorldPlanningSession<'_> {
             })
             .collect::<Vec<_>>();
         if eligible.is_empty() {
-            return Ok(None);
+            return Ok(drama::MotiveDraw::NoCandidates { roll });
         }
-        let (i, _) = drama::pick(&seed, "background-motive-choice", &vec![1; eligible.len()]);
-        Ok(Some(eligible[i].id.clone()))
+        let (i, pick_roll) =
+            drama::pick(&seed, "background-motive-choice", &vec![1; eligible.len()]);
+        Ok(drama::MotiveDraw::Selected {
+            roll,
+            pick_roll,
+            candidate_count: eligible.len(),
+            hook_id: eligible[i].id.clone(),
+        })
     }
 }

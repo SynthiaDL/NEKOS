@@ -694,8 +694,14 @@ impl<W: StructuredClient + 'static, R: StructuredClient + 'static, P: Structured
         let id = uuid::Uuid::now_v7().to_string();
         let mut outputs = std::collections::BTreeMap::new();
         let mut jobs = Vec::new();
-        for mut task in tasks {
-            task.bind(planner.context(), &id, &id)?;
+        PlanningRequest::bind_recognitions(
+            &mut tasks,
+            planner.context(),
+            &id,
+            &id,
+            &self.clients.planning[&PlanningTask::Foreground],
+        )?;
+        for task in tasks {
             let (sender, result) = oneshot::channel();
             outputs.insert(
                 task.task,

@@ -10,6 +10,12 @@ use serde::{Deserialize, Serialize};
 pub use crate::components::planning::task::PlanningTask;
 
 #[derive(Debug, Clone)]
+enum PreparationScope {
+    Independent,
+    AfterForeground(Option<String>),
+}
+
+#[derive(Debug, Clone)]
 pub struct PlanningRequest {
     pub task: PlanningTask,
     pub request: StructuredRequest,
@@ -17,6 +23,7 @@ pub struct PlanningRequest {
     pub committed_turns: Vec<u64>,
     history: HistoryPolicy,
     prefix_scope: PrefixScope,
+    preparation: PreparationScope,
 }
 impl PlanningRequest {
     pub fn new(
@@ -31,6 +38,7 @@ impl PlanningRequest {
             committed_turns,
             history,
             prefix_scope: PrefixScope::Private,
+            preparation: PreparationScope::Independent,
         }
     }
 
@@ -50,6 +58,41 @@ impl PlanningRequest {
 
     pub fn isolation(&self) -> SnapshotIsolation {
         self.task.snapshot_isolation()
+    }
+
+    // A foreground preparation has a single immutable winner. Events may run in
+    // parallel, but its acceptance depends on that winner, including on replay.
+    pub(crate) fn bind_recognitions(
+        tasks: &mut [Self],
+        context: &StoryContext,
+        attempt: &str,
+        request_id: &str,
+        foreground_client: &impl nekos_inference::types::StructuredClient,
+    ) -> Result<()> {
+        for task in &mut *tasks {
+            task.bind(context, attempt, request_id)?;
+        }
+        if let Some(scene) = tasks.iter().find(|t| t.task == PlanningTask::Foreground)
+            && let Some(index) = tasks.iter().position(|t| t.task == PlanningTask::Events)
+        {
+            let key = scene.request.preparation_key(foreground_client)?;
+            tasks[index].preparation = PreparationScope::AfterForeground(key);
+        }
+        Ok(())
+    }
+
+    pub(super) fn preparation_key(
+        &self,
+        client: &(impl nekos_inference::types::StructuredClient + ?Sized),
+    ) -> Result<Option<String>> {
+        let Some(key) = self.request.preparation_key(client)? else {
+            return Ok(None);
+        };
+        Ok(match &self.preparation {
+            PreparationScope::Independent => Some(key),
+            PreparationScope::AfterForeground(Some(scene)) => Some(format!("events:{scene}:{key}")),
+            PreparationScope::AfterForeground(None) => None,
+        })
     }
 
     pub fn bind(&mut self, context: &StoryContext, attempt: &str, request_id: &str) -> Result<()> {

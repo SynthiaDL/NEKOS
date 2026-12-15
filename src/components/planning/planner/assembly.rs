@@ -127,7 +127,7 @@ impl WorldUpdate<UpdateReady> {
         planner.output = Some(self.state.output);
         planner.decision = self.state.decision;
         planner.boundary = PlanningBoundaryId::new();
-        planner.relationship_finalized = false;
+        planner.relationship_gate = None;
         planner.relationship_pending =
             self.state
                 .relationships
@@ -629,9 +629,15 @@ impl WorldPlanningSession<'_> {
                 self.context.session.last_turn_id.as_deref(),
                 &format!("setup-turn-{target}"),
             )?;
+            // An amendment or closure cannot free its old premise for a new ID in this batch.
+            let candidates = crate::components::planning::drama::events::HookProposals::new(
+                value.facts.candidates.clone(),
+            )
+            .check(&[target], [target], cfg.candidate_count)?
+            .excluding_open_hooks(state.creative.hooks.iter().chain(&creative.hooks));
             creative.add_setup_candidates(
                 cfg,
-                &value.facts.candidates,
+                candidates,
                 target,
                 &seed,
                 turn,
@@ -813,7 +819,7 @@ impl WorldPlanningSession<'_> {
                 foreground: &output.background.foreground,
                 context: crate::components::planning::drama::DramaAdvanceContext {
                     writer_policy: self.policy,
-                    checked_motive: self.checked_motive.as_deref(),
+                    motive_draw: self.motive_draw.as_ref(),
                     config: c,
                     committed_foreground: &next.background.foreground,
                     player: &self.context.session.player_character,
@@ -889,7 +895,7 @@ impl WorldPlanningSession<'_> {
             ));
         }
         if self.relationships.enabled
-            && (!self.relationship_finalized
+            && (self.relationship_gate.is_none()
                 || self.state.relationships.last_advanced_turn != self.context.next_turn_number())
         {
             return Err(invalid(

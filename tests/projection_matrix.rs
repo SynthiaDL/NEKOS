@@ -1717,6 +1717,8 @@ async fn component_request_projections_guard_recognizers_turn_assessment_options
     let mut recognition_state = state.clone();
     let drama = recognition_state.drama.as_mut().unwrap();
     drama.creative.running_gag = None;
+    // Both offers are dormant at this boundary, with no pending performance.
+    drama.creative.selected_wish = None;
     drama.creative.wish_cooldown_remaining = 0;
     let hooks = &mut drama.creative.hooks;
     let mut established = hooks
@@ -1779,6 +1781,19 @@ async fn component_request_projections_guard_recognizers_turn_assessment_options
             "{} instructions leaked uncommitted player input",
             req.task.label()
         );
+        assert_eq!(
+            json["foreground"],
+            serde_json::json!(["红豆", "椰子"]),
+            "{:?}",
+            req.task
+        );
+        for internal in ["motive_draw", "character_roll", "recognized_groups"] {
+            assert!(
+                !text.contains(internal),
+                "{:?} exposed {internal}",
+                req.task
+            );
+        }
         if req.task == PlanningTask::Events {
             assert!(text.contains("SCHEDULED_DORMANT_HOOK_DETAIL"));
             assert!(text.contains("UNRESOLVED_MOTIVE"));

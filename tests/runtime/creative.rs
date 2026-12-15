@@ -364,7 +364,11 @@ async fn merged_events_amends_sleeping_hook_and_checks_it_even_at_capacity() {
     );
     {
         let mut facts = planner.facts.lock().unwrap();
-        facts.candidates.clear();
+        // Moving the item out of the scheduled pool leaves capacity for a duplicate.
+        facts.candidates = vec![HookCandidate {
+            detail: "改到明早喝咖啡".into(),
+            ..candidate(3)
+        }];
         facts.amendments[0].replacement = HookCandidate {
             detail: "有空时喝咖啡".into(),
             evidence: Citation { turn: 3 },
@@ -374,6 +378,13 @@ async fn merged_events_amends_sleeping_hook_and_checks_it_even_at_capacity() {
     rt.run_turn_in(&mut selected, "", "release", &|_| {}, None)
         .await
         .unwrap();
+    let after = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
+        .await
+        .unwrap();
+    let hooks = &after.drama.as_ref().unwrap().creative.hooks;
+    assert_eq!(hooks.len(), 1);
+    assert_eq!(hooks[0].id, id);
+    assert_eq!(hooks[0].detail, "有空时喝咖啡");
     let trace = planner.calls.lock().unwrap();
     let bg: serde_json::Value = trace
         .iter()
@@ -1054,7 +1065,8 @@ async fn transition_or_drop_ends_a_discovered_gag_and_prevents_same_turn_redisco
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
-        let mut config = endpoint_prompts();
+        // A guaranteed facet draw must not bypass tone protection when the gag is dropped.
+        let mut config = event_prompts();
         config.edit_drama(|drama| drama.event_designer_mut().comedy_escalation.enabled = true);
         let endpoint = gag_planner(3);
         let runtime = fixture_runtime(
@@ -1072,6 +1084,16 @@ async fn transition_or_drop_ends_a_discovered_gag_and_prevents_same_turn_redisco
         let creative = &before.drama.as_ref().unwrap().creative;
         assert!(creative.gag_discovery_blocked);
         if input == "跳时" {
+            assert!(!before.drama.as_ref().unwrap().directions.is_empty());
+            assert!(creative.comedy_permission.is_none());
+            assert!(
+                !endpoint
+                    .call_names
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|n| n == "drama_turn_assessment")
+            );
             assert!(creative.running_gag.is_none());
             assert_eq!(
                 creative.ended_running_gags[0].status,

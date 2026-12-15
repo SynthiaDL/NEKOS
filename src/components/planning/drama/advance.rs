@@ -42,7 +42,7 @@ pub(crate) enum CreativeTarget {
 #[derive(Clone, Copy)]
 pub struct DramaAdvanceContext<'a> {
     pub writer_policy: crate::components::planning::config::WriterPolicy,
-    pub checked_motive: Option<&'a str>,
+    pub motive_draw: Option<&'a super::MotiveDraw>,
     pub config: &'a super::DramaConfig<super::ConfigChecked>,
     pub committed_foreground: &'a [String],
     pub player: &'a str,
@@ -249,7 +249,7 @@ impl DramaState {
         let allow_facet_comedy = allow_event_design
             && plot_open
             && target.is_none()
-            && turn_tone.is_none_or(|t| t.tone_category.allows_facet_comedy());
+            && turn_tone.is_some_and(|t| t.tone_category.allows_facet_comedy());
         if self.cooldown_remaining > 0 {
             self.cooldown_remaining -= 1;
             trace.skip = Some("cooldown".into());

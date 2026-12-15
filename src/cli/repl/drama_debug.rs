@@ -180,7 +180,10 @@ fn label(key: &str) -> &str {
         "character_probability" => "人物许可概率",
         "plot_probability" => "剧情许可概率",
         "motive_probability" => "后台动机检查概率",
-        "checked_motive" => "本轮后台定向核对",
+        "checked_motive" | "motive_draw" => "本轮后台定向核对",
+        "candidate_count" => "候选数量",
+        "hook_id" => "伏笔 ID",
+        "outcome" => "抽签结果",
         "plot" => "剧情选择",
         "earliest_time" => "最早时间",
         "ready_since" => "可回收起始轮",
@@ -315,7 +318,9 @@ fn translated(value: &str) -> &str {
         "strong_activity_coupling" => "活动强耦合",
         "filtered_out_by_foreground" => "终态在场校验过滤",
         "gate_not_run" => "门控未运行",
-        "probability_roll" => "概率骰点未命中",
+        "probability_roll" | "probability_miss" => "概率骰点未命中",
+        "no_candidates" => "没有符合条件的伏笔",
+        "selected" => "已选中",
         "closed_in_narrative" => "正文自然收束",
         "resolved" => "已收束",
         "hard_max_beats" => "达到上限拍数",
@@ -334,6 +339,7 @@ fn scalar<'a>(value: &'a Value, key: &str) -> std::borrow::Cow<'a, str> {
             if matches!(
                 key,
                 "status"
+                    | "outcome"
                     | "plot"
                     | "exit"
                     | "skip"
@@ -904,6 +910,7 @@ fn draw(s: &DramaState, turn: usize, full: bool) -> String {
         "character_roll",
         "plot_roll",
         "checked_motive",
+        "motive_draw",
         "plot",
     ] {
         if let Some(value) = trace.get(key).filter(|v| !v.is_null()) {
@@ -932,6 +939,12 @@ fn draw(s: &DramaState, turn: usize, full: bool) -> String {
                 if !matches!(
                     key.as_str(),
                     "turn"
+                        | "writer_policy"
+                        | "character_roll"
+                        | "plot_roll"
+                        | "checked_motive"
+                        | "motive_draw"
+                        | "plot"
                         | "pressure_before"
                         | "pressure_after"
                         | "cooldown_before"
@@ -1103,6 +1116,7 @@ pub(super) fn draw_attempt_summary(raw: &Value) -> Option<String> {
         "character_roll",
         "plot_roll",
         "checked_motive",
+        "motive_draw",
         "plot",
     ] {
         if let Some(value) = trace.get(key).filter(|v| !v.is_null()) {

@@ -222,6 +222,24 @@ pub struct Trace {
     pub chosen_candidate: Option<String>,
 }
 
+// Attempt-only metadata. Historical attempts only contain the flattened draw.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DrawDiagnostic {
+    pub gate: Option<CharacterGate>,
+    #[serde(flatten)]
+    pub trace: Trace,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CharacterGate {
+    pub probability: f64,
+    pub roll: f64,
+    pub allowed: bool,
+    pub time_jump: bool,
+    pub recognized_groups: usize,
+}
+
 impl State {
     /// Consume newly checked prose using the static configuration proof owned by `CheckedPlanningConfig`.
     /// Selecting a direction never calls this reset.

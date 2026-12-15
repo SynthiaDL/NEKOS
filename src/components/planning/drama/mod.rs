@@ -251,6 +251,7 @@ pub mod validate;
 pub(crate) mod wish;
 pub use advance::DramaAdvanceContext;
 use trace::DramaTrace;
+pub use trace::MotiveDraw;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

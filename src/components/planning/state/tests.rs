@@ -93,3 +93,57 @@ fn current_state_roundtrips_and_historical_versions_require_explicit_migration()
     assert_eq!(rechecked, checked);
     assert_eq!(rechecked.into_state(), state);
 }
+
+#[test]
+fn creative_selections_have_the_same_constraints_in_memory_and_on_disk() {
+    use crate::components::planning::drama::events::{
+        ComedyPermission, EnvironmentTier, EnvironmentTriggerKind, PendingEnvironmentReview,
+    };
+    use crate::components::planning::persistence::planning_document;
+
+    let reject = |state: &PlanningState, reason: &str| {
+        let raw = serde_json::to_string(state).unwrap();
+        for error in [
+            StoredPlanningState::new(state.clone()).check().unwrap_err(),
+            PlanningState::decode(&raw).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+    };
+    let mut state = PlanningState::default();
+    state.drama.as_mut().unwrap().creative.comedy_permission = Some(ComedyPermission::Facet {
+        actors: vec![],
+        single_beat: true,
+    });
+    reject(&state, "facet comedy needs actors");
+
+    let creative = &mut state.drama.as_mut().unwrap().creative;
+    creative.comedy_permission = Some(ComedyPermission::Facet {
+        actors: vec!["巧克力".into()],
+        single_beat: true,
+    });
+    creative.pending_environment_review = Some(PendingEnvironmentReview {
+        id: "env".into(),
+        turn: 1,
+        trigger_kind: EnvironmentTriggerKind::Entry,
+        departure_tier: EnvironmentTier::Everyday,
+    });
+    reject(&state, "conflicting plot");
+    state.drama.as_mut().unwrap().creative.comedy_permission = None;
+    let checked = StoredPlanningState::new(state.clone()).check().unwrap();
+    let (_, _, payload) = planning_document(&checked).unwrap().into_parts();
+    assert_eq!(
+        PlanningState::decode(&payload.unwrap().to_string()).unwrap(),
+        checked
+    );
+    state
+        .drama
+        .as_mut()
+        .unwrap()
+        .creative
+        .pending_environment_review
+        .as_mut()
+        .unwrap()
+        .turn = 0;
+    reject(&state, "invalid pending_environment_review");
+}

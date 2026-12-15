@@ -35,6 +35,8 @@ mod revision;
 mod routing;
 #[path = "runtime/sessions.rs"]
 mod sessions;
+#[path = "runtime/settlement.rs"]
+mod settlement;
 #[path = "runtime/support/mod.rs"]
 mod support;
 #[path = "runtime/wish.rs"]

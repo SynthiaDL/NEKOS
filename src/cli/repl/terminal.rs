@@ -969,11 +969,24 @@ fn extract_verification_stage(value: &serde_json::Value) -> Option<(bool, &str)>
 }
 
 fn render_relationship_draw_summary(out: &mut impl Write, raw: &str) -> Result<bool> {
-    let Ok(trace) = serde_json::from_str::<nekos::components::planning::relationship::Trace>(raw)
-    else {
+    use nekos::components::planning::relationship::DrawDiagnostic;
+    let Ok(DrawDiagnostic { gate, trace }) = serde_json::from_str(raw) else {
         return Ok(false);
     };
     writeln!(out, "轮次: 第 {} 轮", trace.turn)?;
+    if let Some(gate) = gate {
+        writeln!(
+            out,
+            "识别到 {} 组关系机会，人物投放{}（骰点 {:.4}，概率 {:.4}）",
+            gate.recognized_groups,
+            if gate.allowed { "通过" } else { "未通过" },
+            gate.roll,
+            gate.probability
+        )?;
+        if gate.time_jump {
+            writeln!(out, "本轮跳时，跳过原现场的关系机会")?;
+        }
+    }
     if trace.groups.is_empty() {
         writeln!(out, "结果: 跳过（本轮无可用关系机会）")?;
         writeln!(out, "可用机会分组: 无")?;

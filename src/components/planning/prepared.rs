@@ -73,7 +73,7 @@ pub(crate) struct PreparedOutput {
 impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
     pub(crate) async fn start(&self, task: &PlanningRequest) -> Result<PreparedOutput> {
         let request = &task.request;
-        if let Some(key) = request.preparation_key(self.client)?
+        if let Some(key) = task.preparation_key(self.client)?
             && let Some(value) = self
                 .storage
                 .load_prepared_result(&key, &request.input.text())
@@ -148,7 +148,7 @@ impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
             };
             match decoded {
                 Ok(value) => {
-                    if let Some(key) = request.preparation_key(self.client)? {
+                    if let Some(key) = task.preparation_key(self.client)? {
                         let winner = self
                             .storage
                             .insert_prepared_result_if_absent(&key, &original, &recorded.value)

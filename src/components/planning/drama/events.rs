@@ -1089,6 +1089,22 @@ impl HookProposals {
 }
 
 impl HookProposals<HookProposalsChecked> {
+    pub(in crate::components::planning) fn excluding_open_hooks<'a>(
+        mut self,
+        hooks: impl Iterator<Item = &'a Hook>,
+    ) -> Self {
+        if self.candidates.is_empty() {
+            return self;
+        }
+        let existing: BTreeSet<_> = hooks
+            .filter(|h| h.status.is_open())
+            .map(|h| h.detail.trim())
+            .collect();
+        self.candidates
+            .retain(|c| !existing.contains(c.detail.trim()));
+        self
+    }
+
     pub fn candidates(&self) -> &[HookCandidate] {
         &self.candidates
     }
@@ -1336,7 +1352,7 @@ struct CreativeStateWire {
     wish_cooldown_remaining: usize,
     last_wish_generation_turn: Option<usize>,
 }
-pub(crate) fn check_selected_payoff(
+fn check_selected_payoff(
     selected: Option<&SelectedPayoff>,
     hooks: &[Hook],
 ) -> std::result::Result<(), &'static str> {
@@ -1358,8 +1374,37 @@ impl TryFrom<CreativeStateWire> for CreativeState {
     type Error = String;
     fn try_from(w: CreativeStateWire) -> std::result::Result<Self, String> {
         let selected_payoff = w.selected_payoff.map(|hook_id| SelectedPayoff { hook_id });
-        check_selected_payoff(selected_payoff.as_ref(), &w.hooks)?;
-        if let Some(permission) = &w.comedy_permission {
+        let creative = Self {
+            proposal_rejections: w.proposal_rejections,
+            hooks: w.hooks,
+            last_setup_turn: w.last_setup_turn,
+            selected_payoff,
+            opening_trace: w.opening_trace,
+            selected_comedy_beat: w.selected_comedy_beat,
+            comedy_permission: w.comedy_permission,
+            gag_discovery_blocked: w.gag_discovery_blocked,
+            running_gag: w.running_gag,
+            ended_running_gags: w.ended_running_gags,
+            environment_pressure: w.environment_pressure,
+            environment_cooldown_remaining: w.environment_cooldown_remaining,
+            selected_environment: w.selected_environment,
+            pending_environment_review: w.pending_environment_review,
+            recent_realized_environments: w.recent_realized_environments,
+            wishes: w.wishes,
+            selected_wish: w.selected_wish,
+            wish_pressure: w.wish_pressure,
+            wish_cooldown_remaining: w.wish_cooldown_remaining,
+            last_wish_generation_turn: w.last_wish_generation_turn,
+        };
+        creative.check_fields()?;
+        Ok(creative)
+    }
+}
+
+impl CreativeState {
+    pub(in crate::components::planning) fn check_fields(&self) -> std::result::Result<(), String> {
+        check_selected_payoff(self.selected_payoff.as_ref(), &self.hooks)?;
+        if let Some(permission) = &self.comedy_permission {
             let actors = match permission {
                 ComedyPermission::Reactive {
                     interaction_targets,
@@ -1371,23 +1416,23 @@ impl TryFrom<CreativeStateWire> for CreativeState {
             };
             if actors.iter().any(|a| a.trim().is_empty())
                 || !crate::components::has_unique_elements(actors)
-                || w.selected_comedy_beat.is_some()
-                || w.selected_environment.is_some()
-                || w.pending_environment_review.is_some()
-                || w.selected_wish.is_some()
-                || selected_payoff.is_some()
+                || self.selected_comedy_beat.is_some()
+                || self.selected_environment.is_some()
+                || self.pending_environment_review.is_some()
+                || self.selected_wish.is_some()
+                || self.selected_payoff.is_some()
             {
                 return Err("invalid comedy permission or conflicting plot".into());
             }
         }
-        if let Some(beat) = &w.selected_comedy_beat
+        if let Some(beat) = &self.selected_comedy_beat
             && (beat.id.trim().is_empty()
                 || !beat.opening.selection_actors.is_empty()
                 || beat.gag_id.trim().is_empty())
         {
             return Err("invalid selected_comedy_beat".into());
         }
-        if let Some(gag) = &w.running_gag
+        if let Some(gag) = &self.running_gag
             && !matches!(
                 gag.status,
                 RunningGagStatus::Proposed | RunningGagStatus::Active
@@ -1395,7 +1440,7 @@ impl TryFrom<CreativeStateWire> for CreativeState {
         {
             return Err("active running_gag cannot have ended status".into());
         }
-        if w.ended_running_gags.iter().any(|g| {
+        if self.ended_running_gags.iter().any(|g| {
             !matches!(
                 g.status,
                 RunningGagStatus::Resolved | RunningGagStatus::Dropped
@@ -1403,10 +1448,10 @@ impl TryFrom<CreativeStateWire> for CreativeState {
         }) {
             return Err("ended_running_gags must have resolved or dropped status".into());
         }
-        if !w.environment_pressure.is_finite() || w.environment_pressure < 0.0 {
+        if !self.environment_pressure.is_finite() || self.environment_pressure < 0.0 {
             return Err("environment_pressure must be finite and non-negative".into());
         }
-        if let Some(env) = &w.selected_environment
+        if let Some(env) = &self.selected_environment
             && (env.id.trim().is_empty()
                 || env.trigger_kind == EnvironmentTriggerKind::None
                 || env.condition.trim().is_empty()
@@ -1416,14 +1461,14 @@ impl TryFrom<CreativeStateWire> for CreativeState {
         {
             return Err("invalid selected_environment".into());
         }
-        if let Some(pending) = &w.pending_environment_review
+        if let Some(pending) = &self.pending_environment_review
             && (pending.id.trim().is_empty()
                 || pending.trigger_kind == EnvironmentTriggerKind::None
                 || pending.turn == 0
-                || selected_payoff.is_some()
-                || w.selected_comedy_beat.is_some()
-                || w.selected_wish.is_some()
-                || w.selected_environment.as_ref().is_some_and(|old| {
+                || self.selected_payoff.is_some()
+                || self.selected_comedy_beat.is_some()
+                || self.selected_wish.is_some()
+                || self.selected_environment.as_ref().is_some_and(|old| {
                     old.id != pending.id
                         || old.source_turn != pending.turn
                         || old.departure_tier != pending.departure_tier
@@ -1432,18 +1477,18 @@ impl TryFrom<CreativeStateWire> for CreativeState {
         {
             return Err("invalid pending_environment_review".into());
         }
-        if w.recent_realized_environments.iter().any(|e| {
+        if self.recent_realized_environments.iter().any(|e| {
             e.turn == 0
                 || e.trigger_kind == EnvironmentTriggerKind::None
                 || e.condition.trim().is_empty()
         }) {
             return Err("invalid recent_realized_environments entry".into());
         }
-        if !w.wish_pressure.is_finite() || w.wish_pressure < 0.0 {
+        if !self.wish_pressure.is_finite() || self.wish_pressure < 0.0 {
             return Err("wish_pressure must be finite and non-negative".into());
         }
         let mut wish_ids = BTreeSet::new();
-        for wish in &w.wishes {
+        for wish in &self.wishes {
             if wish.id.trim().is_empty()
                 || !wish_ids.insert(wish.id.as_str())
                 || wish.owner.trim().is_empty()
@@ -1488,16 +1533,17 @@ impl TryFrom<CreativeStateWire> for CreativeState {
                 }
             }
         }
-        match &w.selected_wish {
+        match &self.selected_wish {
             Some(selected) => {
-                if !w
+                if !self
                     .wishes
                     .iter()
                     .any(|wish| wish.id == selected.wish_id && wish.status == WishStatus::Surfaced)
                 {
                     return Err("selected_wish must reference a surfaced wish".into());
                 }
-                if w.wishes
+                if self
+                    .wishes
                     .iter()
                     .filter(|wish| wish.status == WishStatus::Surfaced)
                     .count()
@@ -1507,7 +1553,8 @@ impl TryFrom<CreativeStateWire> for CreativeState {
                 }
             }
             None => {
-                if w.wishes
+                if self
+                    .wishes
                     .iter()
                     .any(|wish| wish.status == WishStatus::Surfaced)
                 {
@@ -1515,28 +1562,7 @@ impl TryFrom<CreativeStateWire> for CreativeState {
                 }
             }
         }
-        Ok(Self {
-            proposal_rejections: w.proposal_rejections,
-            hooks: w.hooks,
-            last_setup_turn: w.last_setup_turn,
-            selected_payoff,
-            opening_trace: w.opening_trace,
-            selected_comedy_beat: w.selected_comedy_beat,
-            comedy_permission: w.comedy_permission,
-            gag_discovery_blocked: w.gag_discovery_blocked,
-            running_gag: w.running_gag,
-            ended_running_gags: w.ended_running_gags,
-            environment_pressure: w.environment_pressure,
-            environment_cooldown_remaining: w.environment_cooldown_remaining,
-            selected_environment: w.selected_environment,
-            pending_environment_review: w.pending_environment_review,
-            recent_realized_environments: w.recent_realized_environments,
-            wishes: w.wishes,
-            selected_wish: w.selected_wish,
-            wish_pressure: w.wish_pressure,
-            wish_cooldown_remaining: w.wish_cooldown_remaining,
-            last_wish_generation_turn: w.last_wish_generation_turn,
-        })
+        Ok(())
     }
 }
 
@@ -1577,36 +1603,24 @@ impl CreativeState {
     pub(in crate::components::planning) fn add_setup_candidates(
         &mut self,
         config: &SetupsConfig,
-        candidates: &[HookCandidate],
+        mut validated: HookProposals<HookProposalsChecked>,
         target: usize,
         seed: &str,
         turn: usize,
         current: &str,
     ) -> Result<()> {
-        let mut validated = HookProposals::new(candidates.to_vec()).check(
-            &[target],
-            [target],
-            config.candidate_count,
-        )?;
         let limits = self.setup_capacity(config, current);
-        let existing: BTreeSet<_> = self
-            .hooks
-            .iter()
-            .filter(|h| h.status.is_open())
-            .map(|h| h.detail.trim())
-            .collect();
         let now = timestamp(current)?;
         validated.candidates.retain(|c| {
             let future = c
                 .earliest_time
                 .as_ref()
                 .is_some_and(|t| timestamp(t).is_ok_and(|at| at > now));
-            !existing.contains(c.detail.trim())
-                && if future {
-                    limits.scheduled
-                } else {
-                    limits.active
-                }
+            if future {
+                limits.scheduled
+            } else {
+                limits.active
+            }
         });
         self.accept_hooks(&validated, target, seed, turn, current)
     }
