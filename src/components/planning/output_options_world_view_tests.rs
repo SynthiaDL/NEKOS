@@ -81,20 +81,22 @@ fn options_world_view_excludes_offscreen_locations_directions_hooks_payoffs_and_
         hook_id: "SECRET_HOOK_ID".into(),
     });
 
-    drama.creative.selected_comedy_beat = Some(SelectedComedyBeat::escalation(
-        "SECRET_BEAT_ID".into(),
-        "gag-secret".into(),
-        ComedyOpening {
-            mode: ComedyBeatMode::Closing,
-            buildup: "SECRET_BEAT_BUILDUP".into(),
-            punch: "SECRET_BEAT_PUNCH".into(),
-            aftershock: Some("巧克力".into()),
-            actors: vec!["香草".into()],
-            selection_actors: vec![],
-            unresolved: None,
-            gag_premise: None,
-        },
-    ));
+    drama.creative.selected_comedy_beat = Some(
+        serde_json::from_value::<SelectedComedyBeat>(serde_json::json!({
+            "id": "SECRET_BEAT_ID", "gag_id": "gag-secret", "kind": "escalation",
+            "opening": (ComedyOpening {
+                mode: ComedyBeatMode::Closing,
+                buildup: "SECRET_BEAT_BUILDUP".into(),
+                punch: "SECRET_BEAT_PUNCH".into(),
+                aftershock: Some("巧克力".into()),
+                actors: vec!["香草".into()],
+                selection_actors: vec![],
+                unresolved: None,
+                gag_premise: None,
+            }),
+        }))
+        .unwrap(),
+    );
 
     drama.creative.running_gag = Some(RunningGag {
         id: "SECRET_GAG_ID".into(),

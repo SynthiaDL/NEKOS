@@ -93,10 +93,25 @@ pub struct ComedyEscalationConfig {
     pub enabled: bool,
     pub soft_beats: usize,
     pub hard_max_beats: usize,
-    pub history: HistoryPolicy,
-    pub timeout_seconds: u64,
-    pub instructions: String,
+    pub writer_contracts: Option<ComedyWriterContracts>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ComedyWriterContracts {
+    pub advance: String,
+    pub soft_limit: String,
+    pub closing_only: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContinuationMode {
+    Advance,
+    PlayerLed,
+    ClosingOnly,
+}
+
 impl ComedyEscalationConfig {
     pub(crate) fn validate_static(&self) -> Result<()> {
         if self.soft_beats < 2 {
@@ -107,19 +122,38 @@ impl ComedyEscalationConfig {
                 "comedy_escalation.hard_max_beats must be >= soft_beats",
             ));
         }
-        if self.timeout_seconds == 0 {
-            return Err(invalid("comedy_escalation.timeout_seconds must be >= 1"));
-        }
         Ok(())
     }
+
     pub(crate) fn validate(&self) -> Result<()> {
         self.validate_static()?;
-        if self.enabled && self.instructions.trim().is_empty() {
-            return Err(invalid("comedy_escalation.instructions must not be empty"));
+        if self.enabled
+            && self.writer_contracts.as_ref().is_none_or(|c| {
+                [&c.advance, &c.soft_limit, &c.closing_only]
+                    .iter()
+                    .any(|s| s.trim().is_empty())
+            })
+        {
+            return Err(invalid(
+                "comedy_escalation requires complete writer contracts",
+            ));
         }
         Ok(())
     }
+
+    pub fn continuation_mode(&self, next_beat: usize, input: &str) -> ContinuationMode {
+        if next_beat >= self.hard_max_beats
+            || (next_beat >= self.soft_beats && input.trim().is_empty())
+        {
+            ContinuationMode::ClosingOnly
+        } else if next_beat >= self.soft_beats {
+            ContinuationMode::PlayerLed
+        } else {
+            ContinuationMode::Advance
+        }
+    }
 }
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WishWriterContracts {
@@ -153,11 +187,15 @@ pub struct EnvironmentConfig {
     pub probability_divisor: f64,
     pub cooldown_turns: usize,
     pub dedup_window: usize,
-    pub candidate_count: usize,
-    pub history: HistoryPolicy,
-    pub timeout_seconds: u64,
-    pub instructions: String,
-    pub writer_contract: String,
+    pub writer_contracts: Option<EnvironmentWriterContracts>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentWriterContracts {
+    pub common: String,
+    pub everyday: String,
+    pub offbeat: String,
 }
 impl EnvironmentConfig {
     pub(crate) fn validate_static(&self) -> Result<()> {
@@ -193,22 +231,19 @@ impl EnvironmentConfig {
         if self.dedup_window == 0 {
             return Err(invalid("environment.dedup_window must be >= 1"));
         }
-        if self.candidate_count == 0 || self.candidate_count > 20 {
-            return Err(invalid("environment.candidate_count must be in 1..=20"));
-        }
-        if self.timeout_seconds == 0 {
-            return Err(invalid("environment.timeout_seconds must be >= 1"));
-        }
         Ok(())
     }
     pub(crate) fn validate(&self) -> Result<()> {
         self.validate_static()?;
-        if self.enabled && self.instructions.trim().is_empty() {
-            return Err(invalid("environment.instructions must not be empty"));
-        }
-        if self.enabled && self.writer_contract.trim().is_empty() {
+        if self.enabled
+            && self.writer_contracts.as_ref().is_none_or(|c| {
+                [&c.common, &c.everyday, &c.offbeat]
+                    .iter()
+                    .any(|s| s.trim().is_empty())
+            })
+        {
             return Err(Error::InvalidConfiguration(
-                "environment.writer_contract must not be empty".into(),
+                "environment requires complete writer contracts".into(),
             ));
         }
         Ok(())
@@ -406,7 +441,7 @@ pub struct FactReview {
         schema_with = "crate::components::planning::tasks::nullable_schema::<NewGag>"
     )]
     pub new_gag: Option<Box<NewGag>>,
-    pub environment_performed: Option<bool>,
+    pub environment_review: Option<EnvironmentReview>,
     pub wish_performed: Option<bool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -474,27 +509,6 @@ impl TryFrom<ComedyOpeningWire> for ComedyOpening {
             unresolved: w.unresolved,
             gag_premise: w.gag_premise,
         })
-    }
-}
-
-impl ComedyOpening {
-    pub(crate) fn validate_standalone(&self, foreground: &[String], player: &str) -> bool {
-        !self.buildup.trim().is_empty()
-            && !self.punch.trim().is_empty()
-            && self
-                .aftershock
-                .as_ref()
-                .is_none_or(|s| !s.trim().is_empty())
-            && valid_comedy_unresolved(self.mode, self.unresolved.as_deref())
-            && self
-                .gag_premise
-                .as_ref()
-                .is_none_or(|p| !p.trim().is_empty())
-            && !self.actors.is_empty()
-            && self.actors.iter().all(|a| foreground.contains(a))
-            && crate::components::has_unique_elements(&self.actors)
-            && self.selection_actors.is_empty()
-            && self.actors.iter().any(|a| a != player)
     }
 }
 
@@ -578,149 +592,14 @@ pub struct EnvironmentGateVerdict {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct EnvironmentCandidate {
-    pub condition: String,
-    pub sensory_details: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "EnvironmentCandidates")]
-struct EnvironmentCandidatesWire {
-    candidates: Vec<EnvironmentCandidate>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EnvironmentCandidatesChecked {
-    raw_count: usize,
-}
-
-/// Environment design candidates; must pass field validation and deduplication before selection.
-///
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::{
-///     EnvironmentCandidates, EnvironmentCandidatesChecked,
-/// };
-/// let checked: EnvironmentCandidates<EnvironmentCandidatesChecked> =
-///     serde_json::from_str(r#"{"candidates":[]}"#).unwrap();
-/// ```
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::EnvironmentCandidates;
-/// fn read_unchecked(candidates: &EnvironmentCandidates) {
-///     let _ = candidates.candidates();
-/// }
-/// ```
-/// ```compile_fail
-/// use nekos::components::planning::drama::events::EnvironmentCandidatesChecked;
-/// let _ = EnvironmentCandidatesChecked { raw_count: 0 };
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EnvironmentCandidates<State = Unchecked> {
-    candidates: Vec<EnvironmentCandidate>,
-    state: State,
-}
-
-impl<'de> Deserialize<'de> for EnvironmentCandidates<Unchecked> {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        let wire = EnvironmentCandidatesWire::deserialize(deserializer)?;
-        Ok(Self::new(wire.candidates))
-    }
-}
-
-impl Serialize for EnvironmentCandidates<Unchecked> {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        EnvironmentCandidatesWire {
-            candidates: self.candidates.clone(),
-        }
-        .serialize(serializer)
-    }
-}
-
-impl EnvironmentCandidates {
-    pub fn new(candidates: Vec<EnvironmentCandidate>) -> Self {
-        Self {
-            candidates,
-            state: Unchecked,
-        }
-    }
-
-    pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(EnvironmentCandidatesWire))?;
-        schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
-        if let Some(details) =
-            schema["$defs"]["EnvironmentCandidate"]["properties"].get_mut("sensory_details")
-        {
-            details["minItems"] = 1.into();
-            details["maxItems"] = 2.into();
-        }
-        Ok(schema)
-    }
-
-    pub fn check(
-        self,
-        candidate_count: usize,
-    ) -> Result<EnvironmentCandidates<EnvironmentCandidatesChecked>> {
-        let raw_count = self.candidates.len();
-        if raw_count > candidate_count {
-            return Err(Error::InvalidModelOutput(
-                "environment_design exceeded candidate_count".into(),
-            ));
-        }
-        let mut seen = BTreeSet::new();
-        let mut out = Vec::with_capacity(raw_count);
-        for candidate in self.candidates {
-            let condition_trimmed = candidate.condition.trim();
-            if condition_trimmed.is_empty()
-                || !(1..=2).contains(&candidate.sensory_details.len())
-                || candidate
-                    .sensory_details
-                    .iter()
-                    .any(|d| d.trim().is_empty())
-            {
-                return Err(Error::InvalidModelOutput(
-                    "invalid environment candidate fields".into(),
-                ));
-            }
-            if seen.insert(condition_trimmed.to_owned()) {
-                out.push(candidate);
-            }
-        }
-        Ok(EnvironmentCandidates {
-            candidates: out,
-            state: EnvironmentCandidatesChecked { raw_count },
-        })
-    }
-}
-
-impl EnvironmentCandidates<EnvironmentCandidatesChecked> {
-    pub fn candidates(&self) -> &[EnvironmentCandidate] {
-        &self.candidates
-    }
-
-    pub fn raw_count(&self) -> usize {
-        self.state.raw_count
-    }
-
-    pub fn len(&self) -> usize {
-        self.candidates.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.candidates.is_empty()
-    }
-
-    pub fn into_candidates(self) -> Vec<EnvironmentCandidate> {
-        self.candidates
-    }
-
-    pub(crate) fn take_selected(mut self, index: usize) -> EnvironmentCandidate {
-        self.candidates.swap_remove(index)
-    }
+pub struct EnvironmentReview {
+    pub turn: usize,
+    #[serde(deserialize_with = "crate::components::planning::tasks::required_nullable")]
+    #[schemars(
+        required,
+        schema_with = "crate::components::planning::tasks::nullable_schema::<String>"
+    )]
+    pub condition: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -740,7 +619,6 @@ pub struct PendingEnvironmentReview {
     pub id: String,
     pub trigger_kind: EnvironmentTriggerKind,
     pub departure_tier: EnvironmentTier,
-    pub condition: String,
     pub turn: usize,
 }
 
@@ -1299,14 +1177,6 @@ pub struct SelectedComedyBeat {
 }
 
 impl SelectedComedyBeat {
-    pub(crate) fn escalation(id: String, gag_id: String, opening: ComedyOpening) -> Self {
-        Self {
-            id,
-            gag_id,
-            opening,
-            kind: EscalationKind::Escalation,
-        }
-    }
     pub fn is_closing(&self) -> bool {
         self.opening.mode == ComedyBeatMode::Closing
     }
@@ -1424,6 +1294,7 @@ pub struct CreativeState {
     pub last_setup_turn: Option<usize>,
     pub selected_payoff: Option<SelectedPayoff>,
     pub opening_trace: Option<serde_json::Value>,
+    // Archived plans may carry an old prewritten opening. New continuations use running_gag only.
     pub selected_comedy_beat: Option<SelectedComedyBeat>,
     pub comedy_permission: Option<ComedyPermission>,
     pub gag_discovery_blocked: bool,
@@ -1431,6 +1302,7 @@ pub struct CreativeState {
     pub ended_running_gags: Vec<RunningGag>,
     pub environment_pressure: f64,
     pub environment_cooldown_remaining: usize,
+    // Earlier committed turns can still contain a prewritten proposal.
     pub selected_environment: Option<SelectedEnvironmentProposal>,
     pub pending_environment_review: Option<PendingEnvironmentReview>,
     pub recent_realized_environments: Vec<RealizedEnvironment>,
@@ -1501,6 +1373,7 @@ impl TryFrom<CreativeStateWire> for CreativeState {
                 || !crate::components::has_unique_elements(actors)
                 || w.selected_comedy_beat.is_some()
                 || w.selected_environment.is_some()
+                || w.pending_environment_review.is_some()
                 || w.selected_wish.is_some()
                 || selected_payoff.is_some()
             {
@@ -1546,8 +1419,16 @@ impl TryFrom<CreativeStateWire> for CreativeState {
         if let Some(pending) = &w.pending_environment_review
             && (pending.id.trim().is_empty()
                 || pending.trigger_kind == EnvironmentTriggerKind::None
-                || pending.condition.trim().is_empty()
-                || pending.turn == 0)
+                || pending.turn == 0
+                || selected_payoff.is_some()
+                || w.selected_comedy_beat.is_some()
+                || w.selected_wish.is_some()
+                || w.selected_environment.as_ref().is_some_and(|old| {
+                    old.id != pending.id
+                        || old.source_turn != pending.turn
+                        || old.departure_tier != pending.departure_tier
+                        || old.trigger_kind != pending.trigger_kind
+                }))
         {
             return Err("invalid pending_environment_review".into());
         }
@@ -1792,6 +1673,7 @@ impl CreativeState {
         self.update_comedy_state(review, committed, hard_max_beats)?;
         self.update_environment_state(
             review,
+            committed,
             environment_cooldown_turns,
             environment_dedup_window,
         )?;
@@ -2042,21 +1924,37 @@ impl CreativeState {
     fn update_environment_state(
         &mut self,
         review: &FactReview,
+        committed: &[(usize, &str)],
         environment_cooldown_turns: usize,
         environment_dedup_window: usize,
     ) -> Result<()> {
         self.environment_cooldown_remaining = self.environment_cooldown_remaining.saturating_sub(1);
         match (
             self.pending_environment_review.take(),
-            review.environment_performed,
+            review.environment_review.as_ref(),
         ) {
-            (Some(pending), Some(performed)) => {
-                if performed {
+            (Some(pending), Some(result)) => {
+                Citation { turn: result.turn }.validate(committed)?;
+                if result.turn != pending.turn {
+                    return Err(invalid(
+                        "environment_review must cite the pending committed turn",
+                    ));
+                }
+                if let Some(condition) = result.condition.as_deref() {
+                    let condition = condition.trim();
+                    if condition.is_empty() {
+                        return Err(invalid(
+                            "environment_review condition must be nonblank or null",
+                        ));
+                    }
+                    if pending.trigger_kind == EnvironmentTriggerKind::MidScene {
+                        self.environment_pressure = 0.0;
+                    }
                     self.recent_realized_environments.push(RealizedEnvironment {
                         turn: pending.turn,
                         trigger_kind: pending.trigger_kind,
                         departure_tier: pending.departure_tier,
-                        condition: pending.condition,
+                        condition: condition.to_owned(),
                     });
                     if self.recent_realized_environments.len() > environment_dedup_window {
                         let excess =
@@ -2069,7 +1967,7 @@ impl CreativeState {
             (None, None) => {}
             _ => {
                 return Err(invalid(
-                    "environment_performed must be present iff an environment proposal is pending review",
+                    "environment_review must be present iff an environment beat is pending review",
                 ));
             }
         }
@@ -2117,6 +2015,7 @@ impl CreativeState {
         Ok(())
     }
     fn clear_turn_selection(&mut self) {
+        self.opening_trace = None;
         self.selected_payoff = None;
         self.selected_comedy_beat = None;
         self.comedy_permission = None;

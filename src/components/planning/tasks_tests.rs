@@ -22,14 +22,27 @@ fn events_schema_is_static_and_requires_nullable_gag_discovery_and_review_fields
     for field in [
         "running_gag",
         "new_gag",
-        "environment_performed",
+        "environment_review",
         "wish_performed",
     ] {
         assert!(fact_required.contains(&json!(field)));
     }
-    for flag in ["environment_performed", "wish_performed"] {
-        assert_eq!(fact_props[flag]["type"], json!(["boolean", "null"]));
-    }
+    assert_eq!(
+        fact_props["wish_performed"]["type"],
+        json!(["boolean", "null"])
+    );
+    assert!(
+        fact_props["environment_review"]["anyOf"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"$ref":"#/$defs/EnvironmentReview"}))
+    );
+    assert!(
+        schema["$defs"]["EnvironmentReview"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("condition"))
+    );
     assert!(
         fact_props["running_gag"]["anyOf"]
             .as_array()

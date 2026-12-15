@@ -10,7 +10,6 @@ use crate::components::planning::recognition::Recognizing;
 use crate::components::planning::state::CheckedPlanningState;
 use nekos_inference::types::StructuredClient;
 use nekos_storage::Storage;
-mod creative;
 
 use super::prewarm::SubmittedRecognitions;
 
@@ -59,7 +58,6 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         let Some(planning_config) = self.config else {
             return Ok((context, None));
         };
-        let drama_config = planning_config.drama();
         let seed_material = context.session.branch_sampling_key(root_session_id);
         let mut planner = WorldPlanningSession::new(
             self.state
@@ -102,9 +100,10 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             planner.apply_draw_characterizations(result?)?;
         }
         planner.finalize_relationship_characterization()?;
-        if drama_config.is_some() {
-            self.design_creative(&mut planner, root_session_id, trace)
-                .await?;
+        if let Some(update) =
+            crate::components::planning::creative::CreativeUpdate::prepare(&planner)?
+        {
+            planner.apply_creative_state(update)?;
         }
         if let Some(diagnostic) = planner.relationship_diagnostic()? {
             trace

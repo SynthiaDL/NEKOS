@@ -465,7 +465,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
             .is_err()
     );
 
-    for stale in [18, 19, 21, 24] {
+    for stale in [18, 19, 21, 24, 25, 26] {
         let mut obsolete = file.clone();
         obsolete["version"] = stale.into();
         let error = resolve_diagnostic(&obsolete);
@@ -1619,12 +1619,33 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
 }
 
 #[test]
-fn reactive_comedy_and_comedy_escalation_have_explicit_bindings_and_bounds() {
+fn continuation_uses_writer_contracts_without_a_separate_model() {
+    let mut source: toml::Value = toml::from_str(PLANNING).unwrap();
+    let policy = &mut source["drama_designer"]["event_designer"]["comedy_escalation"];
+    policy["writer_contracts_file"] = "missing-continuation.json".into();
+    rejects_planning(&source, "missing-continuation.json");
+    source["drama_designer"]["event_designer"]["comedy_escalation"]["enabled"] = false.into();
+    let disabled = resolve_planning(&source).unwrap().unwrap();
+    assert!(disabled.writer_contracts().running_gag.is_none());
+
+    let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
+    rename_field(
+        &mut runtime["planning"],
+        "wish_generation",
+        "comedy_escalation",
+    );
+    let error = RuntimeFixture::new()
+        .parse(&toml::to_string(&runtime).unwrap())
+        .err()
+        .expect("a retired model binding must be rejected");
+    assert!(error.to_string().contains("comedy_escalation"), "{error}");
+}
+
+#[test]
+fn reactive_comedy_and_writer_continuation_have_explicit_contracts_and_bounds() {
     let runtime_fixture = RuntimeFixture::new();
     let runtime = common::load_config(&runtime_fixture).unwrap();
-    for task in [PlanningTask::TurnAssessment, PlanningTask::ComedyEscalation] {
-        assert!(runtime.planning.contains_key(&task));
-    }
+    assert!(runtime.planning.contains_key(&PlanningTask::TurnAssessment));
     let designer = runtime.drama_designer.as_ref().unwrap().event_designer();
     assert!(designer.reactive_comedy.enabled);
     assert!((designer.reactive_comedy.probability - 1.0).abs() < f64::EPSILON);
@@ -1678,7 +1699,7 @@ fn reactive_comedy_and_comedy_escalation_have_explicit_bindings_and_bounds() {
         enabled["drama_designer"]["event_designer"][consumer]["enabled"] = true.into();
         rejects_planning(&enabled, "planner.instructions_files.turn_assessment");
     }
-    for key in ["turn_assessment", "comedy_escalation"] {
+    for key in ["turn_assessment", "wish_generation"] {
         let mut invalid: toml::Value = toml::from_str(RUNTIME).unwrap();
         rename_field(&mut invalid["planning"], key, "unused_planning_task");
         let error = runtime_fixture
@@ -1696,16 +1717,7 @@ fn reactive_comedy_and_comedy_escalation_have_explicit_bindings_and_bounds() {
 fn environment_validates_its_schedule_and_shares_the_assessment() {
     let runtime_fixture = RuntimeFixture::new();
     let runtime = common::load_config(&runtime_fixture).unwrap();
-    assert!(
-        runtime
-            .planning
-            .contains_key(&PlanningTask::TurnAssessment)
-    );
-    assert!(
-        runtime
-            .planning
-            .contains_key(&PlanningTask::EnvironmentDesign)
-    );
+    assert!(runtime.planning.contains_key(&PlanningTask::TurnAssessment));
     let env = &runtime
         .drama_designer
         .as_ref()
@@ -1717,7 +1729,7 @@ fn environment_validates_its_schedule_and_shares_the_assessment() {
     assert!((env.offbeat_probability - 0.20).abs() < f64::EPSILON);
     assert_eq!(env.cooldown_turns, 2);
     assert_eq!(env.dedup_window, 8);
-    assert_eq!(env.candidate_count, 4);
+    assert!(env.writer_contracts.is_some());
 
     let planning: toml::Value = toml::from_str(PLANNING).unwrap();
     for (field, value) in [
@@ -1727,7 +1739,6 @@ fn environment_validates_its_schedule_and_shares_the_assessment() {
         ("offbeat_probability", 1.1.into()),
         ("minutes_per_pressure", 0.0.into()),
         ("probability_divisor", 0.0.into()),
-        ("candidate_count", 0.into()),
         ("dedup_window", 0.into()),
     ] {
         let mut invalid = planning.clone();
@@ -1748,11 +1759,39 @@ fn environment_validates_its_schedule_and_shares_the_assessment() {
     );
     rejects_planning(&missing, "cooldown_turns");
 
+    for retired in [
+        "history",
+        "timeout_seconds",
+        "instructions_files",
+        "candidate_count",
+    ] {
+        let mut bad = planning.clone();
+        bad["drama_designer"]["event_designer"]["environment"]
+            .as_table_mut()
+            .unwrap()
+            .insert(retired.into(), 1.into());
+        rejects_planning(&bad, retired);
+    }
+    let mut with_old_model: toml::Value = toml::from_str(RUNTIME).unwrap();
+    rename_field(
+        &mut with_old_model["planning"],
+        "wish_generation",
+        "environment_design",
+    );
+    let error = runtime_fixture
+        .parse(&toml::to_string(&with_old_model).unwrap())
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("environment_design"), "{error}");
+    let mut missing_contract = planning.clone();
+    missing_contract["drama_designer"]["event_designer"]["environment"]["writer_contracts_file"] =
+        "missing-environment.json".into();
+    rejects_planning(&missing_contract, "missing-environment.json");
     let mut no_environment = planning;
     no_environment["drama_designer"]["event_designer"]["environment"]["enabled"] = false.into();
     let disabled = resolve_planning(&no_environment).unwrap().unwrap();
     assert!(disabled.enabled(PlanningTask::TurnAssessment));
-    assert!(!disabled.enabled(PlanningTask::EnvironmentDesign));
+    assert!(disabled.writer_contracts().environment.is_none());
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use super::support::{
-    CreativeClient, EndpointClient, FakeReviewClient, FakeWriter, database, endpoint_prompts,
+    EndpointClient, FakeReviewClient, FakeWriter, database, endpoint_prompts,
     output, warmup_drama,
 };
 use crate::support::{PlanningFixture, fixture_runtime};
@@ -207,7 +207,6 @@ async fn planning_state_replays_after_failure_and_forks_with_world_boundary() {
 struct CouplingClient {
     strong: Arc<std::sync::atomic::AtomicBool>,
     barrier: Arc<Barrier>,
-    creative: CreativeClient,
 }
 
 impl nekos_inference::types::StructuredClient for CouplingClient {
@@ -244,7 +243,7 @@ impl nekos_inference::types::StructuredClient for CouplingClient {
                     "current_step":"协调共同操作", "strong_coupling":self.strong.load(std::sync::atomic::Ordering::SeqCst)
                 })));
             }
-            self.creative.complete(request).await
+            panic!("unexpected coupling task {}",request.name)
         })
     }
 }
@@ -265,11 +264,9 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         ..Default::default()
     };
     let strong = Arc::new(AtomicBool::new(true));
-    let creator = CreativeClient::default();
     let client = CouplingClient {
         strong: strong.clone(),
         barrier,
-        creative: creator.clone(),
     };
     let mut config = super::support::drama_prompts();
     config.edit_drama(|drama| {
@@ -295,7 +292,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()))
-    .with_fixture_creative(Arc::new(client))
+    .fixture_client([nekos::components::planning::PlanningTask::Coupling], Arc::new(client))
     .fixture_client(
         [nekos::components::planning::PlanningTask::Events],
         Arc::new(EndpointClient::default()),
@@ -307,7 +304,6 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     .await
     .unwrap()
     .unwrap();
-    assert!(creator.calls.lock().unwrap().is_empty());
     let current = storage.get_session(&session.id).await.unwrap();
     let state = planning_state(&storage, &current.boundary())
         .await

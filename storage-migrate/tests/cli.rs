@@ -145,7 +145,7 @@ fn migration_keeps_consistent_original_backup_and_is_idempotent() {
                 |row| row.get(0)
             )
             .unwrap(),
-        41
+        42
     );
     drop(current);
     apply(&path).unwrap();
@@ -413,10 +413,10 @@ fn version_two_renames_planning_documents_preserving_payloads_and_tombstones() {
                 .exists([])
                 .unwrap()
         );
-        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=41"),[],|r|r.get(0)).unwrap();
+        let payload:String=db.query_row(&format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=42"),[],|r|r.get(0)).unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&payload).unwrap()["version"],
-            41
+            42
         );
     }
     assert!(db.prepare("SELECT 1 FROM initial_documents WHERE session_id='fork' AND kind='nekos.planning' AND payload_json IS NULL")
@@ -702,7 +702,7 @@ fn current_layout_old_payload_is_audited_then_explicitly_migrated() {
             |r| r.get(0)
         )
         .unwrap(),
-        41
+        42
     );
     assert_eq!(
         db.query_row::<i64, _, _>("SELECT count(*) FROM prepared_results", [], |r| r.get(0))
@@ -825,20 +825,20 @@ fn usage_statistics_are_preserved_and_last_bad_record_rolls_back() {
 #[test]
 fn future_mismatched_null_and_broken_graph_are_rejected() {
     for (version, payload) in [
-        (42, "{}"),
-        (41, "null"),
-        (41, "{\"version\":40,\"background\":{}}"),
+        (43, "{}"),
+        (42, "null"),
+        (42, "{\"version\":41,\"background\":{}}"),
         (
-            41,
-            "{\"version\":41,\"background\":{},\"relationships\":{}}",
+            42,
+            "{\"version\":42,\"background\":{},\"relationships\":{}}",
         ),
         (
-            41,
-            "{\"version\":41,\"through_time\":null,\"observed_through_turn_id\":null,\"background\":{\"actors\":{\"b\":{\"actor\":\"b\",\"location\":\"客厅\",\"action\":\"喝茶\"}},\"foreground\":[]},\"drama\":null,\"relationships\":{\"through\":0,\"last_advanced_turn\":0,\"groups\":{},\"choice\":null,\"trace\":null}}",
+            42,
+            "{\"version\":42,\"through_time\":null,\"observed_through_turn_id\":null,\"background\":{\"actors\":{\"b\":{\"actor\":\"b\",\"location\":\"客厅\",\"action\":\"喝茶\"}},\"foreground\":[]},\"drama\":null,\"relationships\":{\"through\":0,\"last_advanced_turn\":0,\"groups\":{},\"choice\":null,\"trace\":null}}",
         ),
         (
-            41,
-            "{\"version\":41,\"through_time\":null,\"observed_through_turn_id\":null,\"background\":{\"actors\":{\"b\":{\"location\":\"客厅\",\"action\":\"喝茶\",\"offscreen_since\":\"2026-10-01T08:10:00Z\",\"updated_at\":\"2026-10-01T08:05:00Z\",\"prior_updates\":[]}},\"foreground\":[]},\"drama\":null,\"relationships\":{\"through\":0,\"last_advanced_turn\":0,\"groups\":{},\"choice\":null,\"trace\":null}}",
+            42,
+            "{\"version\":42,\"through_time\":null,\"observed_through_turn_id\":null,\"background\":{\"actors\":{\"b\":{\"location\":\"客厅\",\"action\":\"喝茶\",\"offscreen_since\":\"2026-10-01T08:10:00Z\",\"updated_at\":\"2026-10-01T08:05:00Z\",\"prior_updates\":[]}},\"foreground\":[]},\"drama\":null,\"relationships\":{\"through\":0,\"last_advanced_turn\":0,\"groups\":{},\"choice\":null,\"trace\":null}}",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -1063,7 +1063,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
             |r| r.get(0)
         )
         .unwrap(),
-        41
+        42
     );
     let payload: String = db
         .query_row("SELECT payload_json FROM initial_documents", [], |r| {
@@ -1071,7 +1071,7 @@ fn migrates_planning_v27_to_v28_initializes_wish_fields() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     assert_eq!(value["drama"]["creative"]["wishes"], serde_json::json!([]));
     assert_eq!(
         value["drama"]["creative"]["selected_wish"],
@@ -1124,7 +1124,7 @@ fn migrates_planning_v28_to_v29_initializes_hook_backoff() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     assert_eq!(
         value["drama"]["creative"]["hooks"][0]["payoff_backoff_until_turn"],
         serde_json::Value::Null
@@ -1249,7 +1249,7 @@ fn migrates_planning_v29_to_v30_strips_wish_why_now_and_hook_reason() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     assert!(
         value["drama"]["creative"]["hooks"][0]
             .get("reason")
@@ -1331,7 +1331,7 @@ fn migrates_planning_v30_to_v31_strips_comic_mechanism() {
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     assert!(
         value["drama"]["ended"][0]["direction"]
             .get("opening")
@@ -1429,7 +1429,7 @@ fn migrates_planning_v31_to_v32_replaces_hook_condition_fields_with_trigger_wind
         })
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     let hooks = value["drama"]["creative"]["hooks"].as_array().unwrap();
     assert!(hooks[0].get("proposal").is_none());
     assert!(hooks[0].get("event_id").is_none());
@@ -1531,9 +1531,9 @@ fn migrates_planning_v32_to_v33_removes_actual_events_and_backfills_hook_created
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(version, 41);
+    assert_eq!(version, 42);
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     let creative = &value["drama"]["creative"];
     assert!(creative.get("events").is_none());
     assert!(creative.get("setup_attempted").is_none());
@@ -1616,9 +1616,9 @@ fn migrates_planning_v33_to_v34_removes_trigger_window_and_initializes_payoff_mi
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(version, 41);
+    assert_eq!(version, 42);
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     let hook = &value["drama"]["creative"]["hooks"][0];
     assert!(hook.get("proposal").is_none());
     assert_eq!(hook["detail"], "桂把确认奶油的约定记到打烊后");
@@ -1726,9 +1726,9 @@ fn migrates_planning_v34_to_v35_upgrades_comedy_opening_to_buildup_punch_aftersh
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(version, 41);
+    assert_eq!(version, 42);
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     let check_slot =
         |slot: &serde_json::Value, buildup: &str, punch: &str, aftershock: serde_json::Value| {
             assert_eq!(slot["buildup"], buildup);
@@ -1981,7 +1981,7 @@ fn migrates_planning_v35_to_v36_backfills_offscreen_timing_and_stint_trajectory_
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(ver, 41);
+        assert_eq!(ver, 42);
         serde_json::from_str(&raw).unwrap()
     };
 
@@ -2031,7 +2031,7 @@ fn migrates_planning_v35_to_v36_backfills_offscreen_timing_and_stint_trajectory_
         ])
     );
 
-    // Tombstone t4c upgraded to version 41 and cleared inherited actors for t5c.
+    // Tombstone t4c upgraded to version 42 and cleared inherited actors for t5c.
     let tomb_ver: u32 = db
         .query_row(
             "SELECT version FROM commit_documents WHERE turn_id='t4c' AND kind='nekos.planning'",
@@ -2039,7 +2039,7 @@ fn migrates_planning_v35_to_v36_backfills_offscreen_timing_and_stint_trajectory_
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(tomb_ver, 41);
+    assert_eq!(tomb_ver, 42);
     let tombstone_descendant = read_commit("t5c");
     assert_eq!(tombstone_descendant["background"]["actors"]["草莓"]["offscreen_since"], "2026-10-01T00:13:00Z");
     assert_eq!(tombstone_descendant["background"]["actors"]["草莓"]["updated_at"], "2026-10-01T00:13:00Z");
@@ -2147,9 +2147,9 @@ fn migrates_planning_v36_to_v37_strips_payoff_opening_unresolved_and_preserves_c
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(version, 41);
+    assert_eq!(version, 42);
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     assert_eq!(value["drama"]["creative"]["selected_payoff"], "hook-1");
     assert!(value["drama"]["creative"].get("payoff_opening").is_none());
     let rejections = value["drama"]["creative"]["proposal_rejections"]
@@ -2313,9 +2313,9 @@ fn migrates_planning_v37_to_v38_clears_closing_unresolved_strips_new_details_and
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(version, 41);
+    assert_eq!(version, 42);
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     assert!(value["drama"]["directions"][0].get("opening").is_none());
     assert!(
         value["drama"]["ended"][0]["direction"]
@@ -2364,7 +2364,7 @@ fn migrates_planning_v37_to_v38_clears_closing_unresolved_strips_new_details_and
         let bad_db = seed_current(&bad_path);
         bad_db
             .execute(
-                "INSERT INTO initial_documents VALUES('s','nekos.planning',41,?1)",
+                "INSERT INTO initial_documents VALUES('s','nekos.planning',42,?1)",
                 [serde_json::to_string(&invalid).unwrap()],
             )
             .unwrap();
@@ -2495,9 +2495,9 @@ fn migrates_planning_v38_to_v39_removes_proposed_hooks_setup_rejections_and_flat
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(version, 41);
+    assert_eq!(version, 42);
     let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["version"], 41);
+    assert_eq!(value["version"], 42);
     let hooks = value["drama"]["creative"]["hooks"].as_array().unwrap();
     assert_eq!(hooks.len(), 2);
     assert_eq!(hooks[0]["id"], "hook-established");
@@ -2515,15 +2515,15 @@ fn migrates_planning_v38_to_v39_removes_proposed_hooks_setup_rejections_and_flat
 
     // Current format rejects proposed hooks, nested hook proposal, and setup proposal rejections.
     for (name, mut invalid) in [
-        ("v41-proposed-hook.sqlite3", value.clone()),
-        ("v41-nested-proposal.sqlite3", value.clone()),
-        ("v41-setup-rejection.sqlite3", value),
+        ("v42-proposed-hook.sqlite3", value.clone()),
+        ("v42-nested-proposal.sqlite3", value.clone()),
+        ("v42-setup-rejection.sqlite3", value),
     ] {
         match name {
-            "v41-proposed-hook.sqlite3" => {
+            "v42-proposed-hook.sqlite3" => {
                 invalid["drama"]["creative"]["hooks"][0]["status"] = serde_json::json!("proposed");
             }
-            "v41-nested-proposal.sqlite3" => {
+            "v42-nested-proposal.sqlite3" => {
                 invalid["drama"]["creative"]["hooks"][0]["proposal"] = serde_json::json!({
                     "detail": "旧格式",
                     "existing_evidence": null,
@@ -2539,7 +2539,7 @@ fn migrates_planning_v38_to_v39_removes_proposed_hooks_setup_rejections_and_flat
         let bad_db = seed_current(&bad_path);
         bad_db
             .execute(
-                "INSERT INTO initial_documents VALUES('s','nekos.planning',41,?1)",
+                "INSERT INTO initial_documents VALUES('s','nekos.planning',42,?1)",
                 [serde_json::to_string(&invalid).unwrap()],
             )
             .unwrap();
@@ -2632,7 +2632,7 @@ fn comedy_upgrade_keeps_active_gags_and_does_not_invent_first_beat_permissions()
     for (id, gag, selected) in expected {
         let raw: String = db
             .query_row(
-                "SELECT payload_json FROM commit_documents WHERE turn_id=?1 AND version=41",
+                "SELECT payload_json FROM commit_documents WHERE turn_id=?1 AND version=42",
                 [&id],
                 |r| r.get(0),
             )
@@ -2664,25 +2664,25 @@ fn comedy_upgrade_rejects_invalid_legacy_beats_and_current_permissions() {
             "v40 comedy state",
         ),
         (
-            41,
+            42,
             "selected_comedy_beat",
             json!({"id":"r", "kind":"reactive","opening":{}}),
             "selected_comedy_beat",
         ),
         (
-            41,
+            42,
             "comedy_permission",
             json!({"kind":"facet","actors":[],"single_beat":false}),
             "comedy permission",
         ),
         (
-            41,
+            42,
             "comedy_permission",
             json!({"kind":"reactive","interaction_targets":["桂","桂"]}),
             "comedy permission",
         ),
         (
-            41,
+            42,
             "pending_reactive_review",
             Value::Null,
             "current comedy state",
@@ -2694,7 +2694,7 @@ fn comedy_upgrade_rejects_invalid_legacy_beats_and_current_permissions() {
         let fixture = if version == 40 {
             include_str!("fixtures/planning/v40.json")
         } else {
-            include_str!("fixtures/planning/v41.json")
+            include_str!("fixtures/planning/v42.json")
         };
         let mut doc: Value = serde_json::from_str(fixture).unwrap();
         doc["drama"]["creative"][key] = bad;
@@ -2714,6 +2714,60 @@ fn comedy_upgrade_rejects_invalid_legacy_beats_and_current_permissions() {
 }
 
 #[test]
+fn environment_upgrade_preserves_design_and_rejects_conflicting_copies() {
+    use serde_json::{Value, json};
+    for consistent in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pending-environment.sqlite3");
+        let db = seed_current(&path);
+        let mut doc: Value =
+            serde_json::from_str(include_str!("fixtures/planning/v41.json")).unwrap();
+        let creative = &mut doc["drama"]["creative"];
+        let selected = json!({"id":"env-7","trigger_kind":"mid_scene","departure_tier":"offbeat",
+            "source_turn":7,"condition":"silver kite","sensory_details":["flutter"]});
+        creative["selected_environment"] = selected.clone();
+        creative["pending_environment_review"] = json!({
+            "id":"env-7","turn":7,"trigger_kind":"mid_scene","departure_tier":"offbeat",
+            "condition": if consistent {"silver kite"} else {"different"}});
+        db.execute(
+            "INSERT INTO initial_documents VALUES('s','nekos.planning',41,?1)",
+            [doc.to_string()],
+        )
+        .unwrap();
+        drop(db);
+        if !consistent {
+            let audit = nekos_storage_migrate::audit(&path).unwrap();
+            assert!(
+                audit
+                    .issues
+                    .iter()
+                    .any(|s| s.contains("pending environment")),
+                "{audit:?}"
+            );
+            assert!(apply(&path).is_err());
+            continue;
+        }
+        apply(&path).unwrap();
+        let db = Connection::open(&path).unwrap();
+        let (version, raw): (u32, String) = db
+            .query_row(
+                "SELECT version,payload_json FROM initial_documents WHERE kind='nekos.planning'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(version, 42);
+        let upgraded: Value = serde_json::from_str(&raw).unwrap();
+        let result = &upgraded["drama"]["creative"];
+        assert_eq!(result["selected_environment"], selected);
+        let pending = &result["pending_environment_review"];
+        assert_eq!(pending["turn"], 7);
+        assert!(pending.get("condition").is_none());
+        assert_eq!(result["recent_realized_environments"], json!([]));
+    }
+}
+
+#[test]
 fn planning_upgrade_rolls_back_document_rewrites_if_cache_cleanup_fails() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rollback.sqlite3");
@@ -2727,7 +2781,7 @@ fn planning_upgrade_rolls_back_document_rewrites_if_cache_cleanup_fails() {
     db.execute_batch(
         "INSERT INTO prepared_results VALUES('old','{}','{}');
          CREATE TRIGGER abort_cleanup BEFORE DELETE ON prepared_results
-         WHEN (SELECT version FROM initial_documents WHERE kind='nekos.planning')=41
+         WHEN (SELECT version FROM initial_documents WHERE kind='nekos.planning')=42
          BEGIN SELECT RAISE(ABORT,'injected cache cleanup failure'); END;",
     )
     .unwrap();
@@ -2837,7 +2891,7 @@ fn current_payoff_rejections_keep_writer_and_archive_distinct() {
     let path = dir.path().join("current-payoff.sqlite3");
     let db = seed_current(&path);
     let mut current: Value =
-        serde_json::from_str(include_str!("fixtures/planning/v41.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/planning/v42.json")).unwrap();
     current["drama"]["creative"]["proposal_rejections"] = json!([{
         "turn": 5, "sources":["verification"],
         "rejection":{"proposal_ref":"payoff:h:turn-5","scope":"current_proposal",
@@ -2846,7 +2900,7 @@ fn current_payoff_rejections_keep_writer_and_archive_distinct() {
                     "content":{"source":"writer"}}
     }]);
     db.execute(
-        "INSERT INTO initial_documents VALUES('s','nekos.planning',41,?1)",
+        "INSERT INTO initial_documents VALUES('s','nekos.planning',42,?1)",
         [current.to_string()],
     )
     .unwrap();

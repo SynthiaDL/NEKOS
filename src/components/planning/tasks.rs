@@ -119,7 +119,7 @@ impl EventsResult {
         for field in [
             "running_gag",
             "new_gag",
-            "environment_performed",
+            "environment_review",
             "wish_performed",
         ] {
             ensure_required(&mut schema["$defs"]["FactReview"], field);

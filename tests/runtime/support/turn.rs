@@ -116,19 +116,6 @@ pub trait PlanningFixture: Sized {
             client,
         )
     }
-    fn with_fixture_creative(
-        self,
-        client: std::sync::Arc<dyn nekos_inference::types::StructuredClient>,
-    ) -> Self {
-        use nekos::components::planning::PlanningTask::*;
-        self.fixture_client(
-            PlanningTask::VARIANTS
-                .iter()
-                .copied()
-                .filter(|task| matches!(task, Coupling | ComedyEscalation)),
-            client,
-        )
-    }
 }
 impl<W: nekos_inference::types::StructuredClient, C: nekos_inference::types::StructuredClient>
     PlanningFixture for nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>

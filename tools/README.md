@@ -19,7 +19,7 @@ python3 tools/count_rust.py
 ## 共用约束
 
 - **配额与数据库安全**：调用模型模式会消耗所配置账号的额度；导出模式（`--export-only` / 纯导出工具）不启动后端进程也不调用模型。所有工具中**仅 `db_audit` 允许打开剧情数据库**，且严格以只读方式（`SQLITE_OPEN_READ_ONLY`）打开，永不写入或迁移。
-- **显式配置与不读 `.env`**：需要调用模型的工具以及 `writer_draft_probe` / `stable_character_probe`（含 `--export-only` 模式）均要求显式设置 `NEKOS_CONFIG` 指向完整 `runtime.toml`，调用模式复用已选 CLI 后端的受管环境、可执行文件与超时配置（选择已禁用后端直接失败，不自动切换或静默删除不兼容选项；导出模式不启动后端）。仅 `persona_probe` 与未加 `--call` 的 `drama_probe` 独立加载 `--config planning.toml`；`corrector_backend_probe` 额外通过 `NEKOS_REVIEW_CONFIG` 加载独立的 `ReviewConfig`。所有可执行文件均不自动读取 `.env`。
+- **显式配置与不读 `.env`**：需要调用模型的工具以及 `writer_draft_probe` / `stable_character_probe`（含 `--export-only` 模式）均要求显式设置 `NEKOS_CONFIG` 指向完整 `runtime.toml`，调用模式复用已选 CLI 后端的受管环境、可执行文件与超时配置（选择已禁用后端直接失败，不自动切换或静默删除不兼容选项；导出模式不启动后端）。`persona_probe` 与 `drama_probe` 独立加载 `--config planning.toml`；`corrector_backend_probe` 额外通过 `NEKOS_REVIEW_CONFIG` 加载独立的 `ReviewConfig`。所有可执行文件均不自动读取 `.env`。
 - **校验边界一致**：复放未改动的已启用功能时复用启动期已校验配置（`prepare_selected_client`）；显式覆写 backend/model/effort 时经 `prepare_client` 重新校验，不兼容即失败。
 - **格式要求**：业务回放夹具须为当前格式（旧库先用 `nekos-storage-migrate` 升级）；精确复放历史 wire 请求请使用 `structured_probe`。
 
@@ -34,7 +34,7 @@ python3 tools/count_rust.py
 | `structured_probe` | 执行冻结的原始结构化请求 | 显式指定后端/模型参数与冻结的指令、输入、schema 文件，按当前 runtime 规则校验并执行无持久化调用，将结果与计量写入输出文件；完整命令行参数见 `--help` 或 [structured_probe.rs](src/bin/structured_probe.rs)。 |
 | `planner_latency_probe` | 识别任务耗时与语义校验探测 | 支持 `--component`（`drama_persona`、`drama_interaction`、`drama_events`、`drama_characterizations`、`relationships`）复用生产请求与语义校验，支持 `--request-file` 回放归档请求与 `--continuous` 追加历史。注：`drama_characterizations` 与 `relationships` 仅运行隔离识别与校验，不执行选角或概率抽取；`relationships` 在普通 Drama 关闭时亦可运行（仍须显式提供 `--backend`/`--model`）。 |
 | `persona_probe` | 离线导出并校验 Persona 任务 | 仅加载 `--config planning.toml`，可选 `--result` 离线校验，不调用模型。 |
-| `drama_probe` | 隔离导出或调用连续笑点加码 | 使用已演出的节拍和当前输入，按正式配置推导继续、收束或放弃的许可，复用加码提示和输出校验。默认只导出，调用模型需显式选择。 |
+| `drama_probe` | 离线导出连续笑点的写手输入 | 根据已演摘要、当前输入和节拍上限，导出本轮写手可见的前提和续拍要求。不会启动模型。 |
 | `corrector_backend_probe` | 多后端审校对照实验 | 需同时设置 `NEKOS_CONFIG` 与 `NEKOS_REVIEW_CONFIG`；在 `antigravity` / `codex` / `claude` 上并发运行全上下文审校 lane（可通过 `NEKOS_CLAIM_LEDGER` 启用工具侧 claim ledger 扩展 schema）。 |
 | `corrector_latency_probe` | Claude 全量/滑窗审校三轮延迟探测 | 要求每项审校均配置为 `claude-code`；测量隔离调用的原生会话复用与分 lane 指标（不含 ExpressionTasks 与 workflow 返修决策）。 |
 | `stable_character_probe` | 单项审校 Prompt A/B 对照 | 通过 `PROBE_AUDIT`、`PROBE_VARIANT`、`PROBE_INSTRUCTIONS` / `PROBE_APPEND` / `PROBE_REPAIR_RULE` 指定变体，支持 `--export-only`（仍需 `NEKOS_CONFIG`）。 |

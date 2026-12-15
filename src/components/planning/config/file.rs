@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use strum::VariantArray;
 
-pub const PLANNING_CONFIG_VERSION: u32 = 22;
+pub const PLANNING_CONFIG_VERSION: u32 = 24;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningConfigFile {
@@ -318,9 +318,7 @@ struct RawComedyEscalation {
     enabled: bool,
     soft_beats: usize,
     hard_max_beats: usize,
-    history: HistoryPolicy,
-    timeout_seconds: u64,
-    instructions_files: Vec<PathBuf>,
+    writer_contracts_file: PathBuf,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -334,11 +332,7 @@ struct RawEnvironment {
     probability_divisor: f64,
     cooldown_turns: usize,
     dedup_window: usize,
-    candidate_count: usize,
-    history: HistoryPolicy,
-    timeout_seconds: u64,
-    instructions_files: Vec<PathBuf>,
-    writer_contract_file: PathBuf,
+    writer_contracts_file: PathBuf,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -382,12 +376,13 @@ fn comedy_escalation(
             enabled: r.enabled,
             soft_beats: r.soft_beats,
             hard_max_beats: r.hard_max_beats,
-            history: r.history,
-            timeout_seconds: r.timeout_seconds,
-            instructions: if load_files && r.enabled {
-                instructions(base, &r.instructions_files)?
+            writer_contracts: if load_files && r.enabled {
+                let path = &r.writer_contracts_file;
+                Some(serde_json::from_str(&read(base, path)?).map_err(|e| {
+                    Error::InvalidConfiguration(e.to_string()).at_file(&base.join(path))
+                })?)
             } else {
-                String::new()
+                None
             },
         },
     )
@@ -408,18 +403,13 @@ fn environment(
             probability_divisor: r.probability_divisor,
             cooldown_turns: r.cooldown_turns,
             dedup_window: r.dedup_window,
-            candidate_count: r.candidate_count,
-            history: r.history,
-            timeout_seconds: r.timeout_seconds,
-            instructions: if load_files && r.enabled {
-                instructions(base, &r.instructions_files)?
+            writer_contracts: if load_files && r.enabled {
+                let path = &r.writer_contracts_file;
+                Some(serde_json::from_str(&read(base, path)?).map_err(|e| {
+                    Error::InvalidConfiguration(e.to_string()).at_file(&base.join(path))
+                })?)
             } else {
-                String::new()
-            },
-            writer_contract: if load_files && r.enabled {
-                read(base, &r.writer_contract_file)?.trim().to_owned()
-            } else {
-                String::new()
+                None
             },
         },
     )

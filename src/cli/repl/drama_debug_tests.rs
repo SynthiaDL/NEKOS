@@ -249,3 +249,19 @@ fn reactive_comedy_foreground_filter_skips_render_in_chinese() {
         assert!(shown.contains(expected), "{shown}");
     }
 }
+
+#[test]
+fn continuation_summary_explains_the_local_writer_decision() {
+    for (mode, phrase) in [
+        ("advance", "主动加码"),
+        ("player_led", "主控主动接梗"),
+        ("closing_only", "仅收尾或放下"),
+    ] {
+        let raw = serde_json::json!({
+            "last_trace":{"turn":4,"plot":"comedy_escalation"},
+            "creative":{"opening_trace":{"continuation_mode":mode}}
+        });
+        let summary = super::draw_attempt_summary(&raw).unwrap();
+        assert!(summary.contains(phrase), "{summary}");
+    }
+}

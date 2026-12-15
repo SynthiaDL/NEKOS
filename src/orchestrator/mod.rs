@@ -49,7 +49,6 @@ pub enum TurnProgress {
     WorldSettlement,
     WorldUpdate,
     CastingAndCharacterization,
-    DramaCreation,
     OptionsGeneration,
     DraftGeneration,
     ReviewProgress { completed: usize, total: usize },
@@ -64,7 +63,6 @@ impl TurnProgress {
             Self::WorldUpdate => "正在推进后台行动与本轮现场…".into(),
             Self::WorldRecognition => "正在识别世界状态...".to_owned(),
             Self::CastingAndCharacterization => "正在进行选角与角色化...".to_owned(),
-            Self::DramaCreation => "正在规划戏剧场景...".to_owned(),
             Self::OptionsGeneration => "正在生成建议选项...".to_owned(),
             Self::DraftGeneration => "正在生成正文初稿...".to_owned(),
             Self::ReviewProgress { completed, total } => {
@@ -1178,7 +1176,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     probability_divisor: env.probability_divisor,
                     cooldown_turns: env.cooldown_turns,
                     dedup_window: env.dedup_window,
-                    candidate_count: env.candidate_count,
                 }
             }),
             wish: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
@@ -1368,7 +1365,6 @@ pub struct DebugEnvironmentConfig {
     pub probability_divisor: f64,
     pub cooldown_turns: usize,
     pub dedup_window: usize,
-    pub candidate_count: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

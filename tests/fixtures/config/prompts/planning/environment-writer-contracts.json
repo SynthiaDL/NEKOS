@@ -1,0 +1,5 @@
+{
+  "common": "FIXTURE_ENVIRONMENT_WRITER_CONTRACT",
+  "everyday": "FIXTURE_DAILY_CONDITION",
+  "offbeat": "FIXTURE_RARE_CONDITION"
+}

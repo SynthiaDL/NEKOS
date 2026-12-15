@@ -46,7 +46,7 @@ struct Output {
 }
 fn task() -> PlanningRequest {
     PlanningRequest::new(
-        PlanningTask::ComedyEscalation,
+        PlanningTask::TurnAssessment,
         StructuredRequest {
             logical_context: None,
             name: "model_output_replay".into(),
@@ -350,4 +350,16 @@ async fn validation_repair_uses_configured_protocol_correction_instruction() {
         repair_payload["protocol_correction"]["instruction"],
         "Custom externalized protocol correction."
     );
+}
+
+impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
+    async fn execute<T>(
+        &self,
+        task: &PlanningRequest,
+        events: &mut Vec<CallEvent>,
+        decode: impl Fn(SchemaValue<SchemaChecked>) -> Result<T>,
+    ) -> Result<T> {
+        let raw = self.start(task).await?;
+        self.finish(task, raw, events, decode).await
+    }
 }

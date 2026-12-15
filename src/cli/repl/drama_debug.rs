@@ -200,7 +200,8 @@ fn label(key: &str) -> &str {
         "selected_environment" => "本轮待展开环境",
         "pending_environment_review" => "待核验环境",
         "recent_realized_environments" => "近期已落地环境",
-        "environment_performed" => "环境是否落地",
+        "environment_review" => "环境落地核验",
+        "environment_performed" => "旧版环境是否落地",
         "wish" => "人物愿望",
         "wishes" => "愿望池与历史",
         "selected_wish" => "本轮待展开愿望",
@@ -243,6 +244,9 @@ fn translated(value: &str) -> &str {
         "payoff" => "伏笔回收",
         "reactive_comedy" => "反应式吐槽",
         "comedy_escalation" => "连续笑点",
+        "advance" => "正文主动加码，可自然收尾或放下",
+        "player_led" => "仅主控主动接梗时可继续加码",
+        "closing_only" => "仅收尾或放下",
         "environment" => "环境变化",
         "wish_surface" => "愿望浮现",
 
@@ -596,8 +600,6 @@ fn write_comedy_summary(out: &mut String, s: &DramaState) {
         if let Some(unresolved) = beat.opening.unresolved.as_deref() {
             field(out, "待回应事项", unresolved, 2);
         }
-    } else {
-        field(out, "本轮待展开包袱", "无", 1);
     }
     if let Some(gag) = &s.creative.running_gag {
         field(
@@ -609,6 +611,18 @@ fn write_comedy_summary(out: &mut String, s: &DramaState) {
             ),
             1,
         );
+        if gag.pending_beat_review && s.creative.selected_comedy_beat.is_none() {
+            field(out, "本拍", "等待终稿核验", 2);
+            if let Some(mode) = s
+                .creative
+                .opening_trace
+                .as_ref()
+                .and_then(|t| t.get("continuation_mode"))
+                .and_then(Value::as_str)
+            {
+                field(out, "续拍要求", translated(mode), 2);
+            }
+        }
         field(out, "核心前提", &gag.premise, 2);
         field(out, "参与人物", &gag.actors.join("、"), 2);
         if !gag.prior_beats.is_empty() {
@@ -695,7 +709,9 @@ fn write_environment_summary(out: &mut String, s: &DramaState) {
             ),
             1,
         );
-        field(out, "现场实况", &pending.condition, 2);
+        if s.creative.selected_environment.is_none() {
+            field(out, "正文环境创作", "等待已提交终稿核验", 2);
+        }
     } else {
         field(out, "待核验环境", "无", 1);
     }
@@ -874,6 +890,15 @@ fn draw(s: &DramaState, turn: usize, full: bool) -> String {
         None => "Drama draw · 轮次未记录 · 已提交\n".into(),
     };
     field(&mut out, "结果", &draw_result_label(trace), 1);
+    if let Some(mode) = s
+        .creative
+        .opening_trace
+        .as_ref()
+        .and_then(|t| t.get("continuation_mode"))
+        .and_then(Value::as_str)
+    {
+        field(&mut out, "正文续拍", translated(mode), 0);
+    }
     for key in [
         "writer_policy",
         "character_roll",
@@ -1066,6 +1091,12 @@ pub(super) fn draw_attempt_summary(raw: &Value) -> Option<String> {
         || trace.get("probability").is_some()
     {
         field(&mut out, "结果", &draw_result_label(trace), 0);
+    }
+    if let Some(mode) = raw
+        .pointer("/creative/opening_trace/continuation_mode")
+        .and_then(Value::as_str)
+    {
+        field(&mut out, "正文续拍", translated(mode), 0);
     }
     for key in [
         "writer_policy",

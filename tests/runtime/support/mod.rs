@@ -8,8 +8,8 @@ pub(super) use clients::{
     isolated_turn_prompts_with_audit_count, output, rejected_context, review_wire,
 };
 pub(super) use planning::{
-    CreativeClient, EndpointClient, background_prompts, drama_prompts, endpoint_prompts,
-    event_prompts, warmup_drama,
+    EndpointClient, background_prompts, drama_prompts, endpoint_prompts, environment_endpoint,
+    environment_prompts, event_prompts, warmup_drama,
 };
 pub(super) use planning_client::TestPlanningClient;
 pub(super) use turn::{PlanningFixture, TurnFixture, fixture_runtime};

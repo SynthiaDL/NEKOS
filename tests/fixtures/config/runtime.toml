@@ -1,5 +1,5 @@
 # Synthetic bindings for offline assembly. RuntimeFixture supplies temporary directories and CLIs.
-version = 25
+version = 27
 database = ".nekos/fixture.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -58,6 +58,4 @@ relationships = { backend = "codex-app-server", model = "fixture-analysis", reas
 coupling = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
 foreground = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
 turn_assessment = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
-comedy_escalation = { backend = "antigravity", model = "fixture-writer", reasoning_effort = "low" }
-environment_design = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
 wish_generation = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }

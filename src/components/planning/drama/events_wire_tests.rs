@@ -261,7 +261,10 @@ fn reconcile_with_enforces_pending_beat_presence_and_gag_id_at_boundary() {
     let mut clean = CreativeState::default();
     for unexpected in [
         FactReview {
-            environment_performed: Some(false),
+            environment_review: Some(EnvironmentReview {
+                turn: 1,
+                condition: None,
+            }),
             ..Default::default()
         },
         FactReview {
@@ -586,8 +589,7 @@ fn planning_state_comedy_escalation_running_gags_and_rejections_round_trip() {
 }
 
 #[test]
-fn reactive_probability_and_escalation_instructions_are_checked_independently() {
-    let history = HistoryPolicy::compact(65_000, 8).unwrap();
+fn reactive_probability_and_continuation_contracts_are_checked_independently() {
     let mut reactive = ReactiveComedyConfig {
         enabled: true,
         probability: 0.5,
@@ -600,15 +602,17 @@ fn reactive_probability_and_escalation_instructions_are_checked_independently() 
         enabled: true,
         soft_beats: 3,
         hard_max_beats: 5,
-        history,
-        timeout_seconds: 60,
-        instructions: " \t ".into(),
+        writer_contracts: None,
     };
     assert!(escalation.validate().is_err());
     escalation.enabled = false;
     assert!(escalation.validate().is_ok());
     escalation.enabled = true;
-    escalation.instructions = "non-empty".into();
+    escalation.writer_contracts = Some(ComedyWriterContracts {
+        advance: "advance".into(),
+        soft_limit: "soft".into(),
+        closing_only: "close".into(),
+    });
     assert!(escalation.validate().is_ok());
 }
 

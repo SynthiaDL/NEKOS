@@ -61,7 +61,7 @@ fn turn_assessment_is_loaded_for_each_consumer_and_skipped_without_one() {
         assert!(checked.enabled(task), "sole consumer {name}");
         assert!(checked.planner().instructions.contains_key(&task));
         assert_eq!(
-            checked.enabled(PlanningTask::EnvironmentDesign),
+            checked.writer_contracts().environment.is_some(),
             name == "environment"
         );
         assert_eq!(
@@ -116,7 +116,7 @@ fn disabled_optional_features_require_declared_file_keys_but_skip_reading_them()
         .as_table_mut()
         .unwrap()
         .insert("writer_contracts_file".into(), "missing-wish.json".into());
-    events["environment"]["writer_contract_file"] = "missing-env.md".into();
+    events["environment"]["writer_contracts_file"] = "missing-env.md".into();
     value["relationship_characterizations"]["enabled"] = false.into();
     value["relationship_characterizations"]["writer_contract_file"] = "missing-rel.md".into();
     let checked = parse(&value)

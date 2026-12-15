@@ -463,6 +463,121 @@ fn rich_fixture() -> (PlanningState, WorldInputs, StoryContext, CheckedTurnDraft
 }
 
 #[test]
+fn environment_opportunity_limits_history_to_writer_and_has_no_proposal_reference() {
+    let (mut state, inputs, _, _) = rich_fixture();
+    let drama = state.drama.as_mut().unwrap();
+    let creative = &mut drama.creative;
+    creative.selected_environment = None;
+    creative.selected_comedy_beat = None;
+    creative.running_gag = None;
+    creative.selected_payoff = None;
+    creative.selected_wish = None;
+    creative.pending_environment_review = Some(PendingEnvironmentReview {
+        id: "HIDDEN_ENV_ID".into(),
+        turn: 3,
+        trigger_kind: EnvironmentTriggerKind::MidScene,
+        departure_tier: EnvironmentTier::Everyday,
+    });
+    creative.recent_realized_environments = (1..=2)
+        .map(|turn| RealizedEnvironment {
+            turn,
+            condition: format!("USED_SCENE_{turn}"),
+            trigger_kind: EnvironmentTriggerKind::Entry,
+            departure_tier: EnvironmentTier::Offbeat,
+        })
+        .collect();
+    let catalog = catalog(drama, 3);
+    assert!(
+        !catalog
+            .iter()
+            .any(|p| matches!(p.content, ProposalContent::Environment { .. }))
+    );
+    let mut contracts = planning_config::checked().writer_contracts();
+    contracts.environment.as_mut().unwrap().dedup_window = 1;
+    let writer =
+        serde_json::to_value(inputs.writing_view(Some(&state), 3, &contracts).unwrap()).unwrap();
+    assert!(writer.get("environment_proposal").is_none());
+    assert_eq!(
+        writer["environment_opportunity"],
+        serde_json::json!({
+            "trigger_kind":"mid_scene","creative_goal":"FIXTURE_DAILY_CONDITION",
+            "contract":"FIXTURE_ENVIRONMENT_WRITER_CONTRACT","recent_conditions":["USED_SCENE_2"]
+        })
+    );
+    let wrong_turn = inputs.writing_view(Some(&state), 4, &contracts).unwrap();
+    assert!(wrong_turn.environment_opportunity.is_none());
+    for value in [
+        serde_json::to_value(state.review_view(3, &inputs.background().visible)).unwrap(),
+        serde_json::to_value(PlanReview::repetition_view_for(Some(&state), &catalog, 3)).unwrap(),
+        serde_json::to_value(state.options_view()).unwrap(),
+    ] {
+        for secret in [
+            "HIDDEN_ENV_ID",
+            "USED_SCENE_",
+            "FIXTURE_DAILY_CONDITION",
+            "FIXTURE_ENVIRONMENT_WRITER_CONTRACT",
+            "environment_opportunity",
+        ] {
+            assert!(!value.to_string().contains(secret), "{secret}");
+        }
+    }
+}
+
+#[test]
+fn writer_continuation_uses_committed_beats_without_a_proposal_or_shared_contract() {
+    let (mut state, inputs, _, _) = rich_fixture();
+    let drama = state.drama.as_mut().unwrap();
+    drama.creative.selected_comedy_beat = None;
+    let proposals = catalog(drama, 3);
+    assert!(
+        proposals
+            .iter()
+            .all(|p| !matches!(p.content, ProposalContent::ComedyEscalation { .. }))
+    );
+    let contracts = planning_config::checked().writer_contracts();
+    let writer =
+        serde_json::to_value(inputs.writing_view(Some(&state), 3, &contracts).unwrap()).unwrap();
+    assert_eq!(
+        writer["running_gag"],
+        serde_json::json!({
+            "premise": "ACTIVE_RUNNING_GAG_PREMISE",
+            "actors": ["红豆","椰子"],
+            "prior_beats": ["ACTIVE_GAG_PRIOR_BEAT_1"],
+            "next_beat": 2,
+            "contract": "FIXTURE_GAG_CLOSE"
+        })
+    );
+    assert!(!writer.to_string().contains("ACTIVE_RUNNING_GAG_ID"));
+    assert!(writer["drama_directions"].get("comedy_beat").is_none());
+    let repetition =
+        serde_json::to_value(PlanReview::repetition_view_for(Some(&state), &proposals, 3)).unwrap();
+    assert_eq!(repetition["active_running_gag"]["closing_beat"], true);
+    for value in [
+        repetition,
+        serde_json::to_value(state.review_view(3, &inputs.background().visible)).unwrap(),
+        serde_json::to_value(state.options_view()).unwrap(),
+    ] {
+        assert!(!value.to_string().contains("FIXTURE_GAG_CLOSE"));
+    }
+    state
+        .drama
+        .as_mut()
+        .unwrap()
+        .creative
+        .running_gag
+        .as_mut()
+        .unwrap()
+        .pending_beat_review = false;
+    assert!(
+        inputs
+            .writing_view(Some(&state), 3, &contracts)
+            .unwrap()
+            .running_gag
+            .is_none()
+    );
+}
+
+#[test]
 fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     let (state, inputs, story, draft) = rich_fixture();
     let turn = 3;

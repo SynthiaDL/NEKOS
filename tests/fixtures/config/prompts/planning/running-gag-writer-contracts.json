@@ -1,0 +1,5 @@
+{
+  "advance": "FIXTURE_GAG_ADVANCE",
+  "soft_limit": "FIXTURE_GAG_SOFT",
+  "closing_only": "FIXTURE_GAG_CLOSE"
+}

@@ -1,22 +1,12 @@
-//! Creative task construction, deterministic selection and tentative lifecycle changes.
-use super::designer::OpeningMode;
-use super::drama::events::{ComedyPermission, SelectedComedyBeat};
-use super::identity::{CreativePreparationId, PlanningBoundaryId};
-use super::tasks::{PlanningRequest, PlanningTask};
+//! Local handoff of selected creative opportunities to the writer.
+use super::drama::events::{ComedyPermission, ContinuationMode, PendingEnvironmentReview};
+use super::identity::PlanningBoundaryId;
 use crate::Result;
-use crate::components::context::{HistoryPolicy, StoryContext};
 use crate::components::error::Error as ComponentError;
 use crate::components::planning::WorldPlanningSession;
-use crate::components::planning::drama::ConfigChecked;
-use crate::components::planning::drama::DramaConfig;
-use crate::components::planning::drama::DramaState;
-use crate::components::planning::drama::events::ComedyOpening;
-use crate::components::prompt::render_player_character;
-use nekos_inference::types::CallOptions;
-use nekos_inference::types::StructuredRequest;
-use nekos_inference::types::{SchemaChecked, SchemaValue};
+use crate::components::planning::drama::{ConfigChecked, DramaConfig, DramaState};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// Independent opportunities for newly selected actor/facet identities.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -75,149 +65,6 @@ impl FacetComedyDraws {
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct ComedyEscalationTask {
-    gag_id: String,
-    premise: String,
-    actors: Vec<String>,
-    next_beat: usize,
-    prior_beats: Vec<String>,
-    past_soft_horizon: bool,
-    allowed_decisions: Vec<super::designer::EscalationDecision>,
-}
-
-#[derive(Serialize)]
-struct ComedyEscalationTaskView<'a> {
-    premise: &'a str,
-    actors: &'a [String],
-    next_beat: usize,
-    prior_beats: &'a [String],
-    past_soft_horizon: bool,
-    allowed_decisions: &'a [super::designer::EscalationDecision],
-}
-
-impl ComedyEscalationTask {
-    fn view(&self) -> ComedyEscalationTaskView<'_> {
-        ComedyEscalationTaskView {
-            premise: &self.premise,
-            actors: &self.actors,
-            next_beat: self.next_beat,
-            prior_beats: &self.prior_beats,
-            past_soft_horizon: self.past_soft_horizon,
-            allowed_decisions: &self.allowed_decisions,
-        }
-    }
-}
-
-#[derive(Clone, Serialize)]
-pub(crate) struct EnvironmentDesignTask {
-    trigger_kind: crate::components::planning::drama::events::EnvironmentTriggerKind,
-    departure_tier: crate::components::planning::drama::events::EnvironmentTier,
-    recent_realized_environments:
-        Vec<crate::components::planning::drama::events::RealizedEnvironment>,
-}
-
-fn same_origin<T: PartialEq>(actual: &T, expected: &T) -> Result<()> {
-    if actual != expected {
-        return Err(ComponentError::InvalidModelOutput(
-            "creative result belongs to a different or expired preparation".into(),
-        )
-        .into());
-    }
-    Ok(())
-}
-
-#[derive(Clone)]
-pub(crate) enum OpeningPlan {
-    ComedyEscalation {
-        task: ComedyEscalationTask,
-        foreground: Vec<String>,
-    },
-    EnvironmentDesign {
-        task: EnvironmentDesignTask,
-        foreground: Vec<String>,
-    },
-}
-impl OpeningPlan {
-    fn mode(&self) -> OpeningMode {
-        match self {
-            Self::ComedyEscalation { .. } => OpeningMode::ComedyEscalation,
-            Self::EnvironmentDesign { .. } => OpeningMode::EnvironmentDesign,
-        }
-    }
-    fn foreground(&self) -> &[String] {
-        match self {
-            Self::ComedyEscalation { foreground, .. }
-            | Self::EnvironmentDesign { foreground, .. } => foreground,
-        }
-    }
-}
-impl Serialize for OpeningPlan {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        match self {
-            Self::ComedyEscalation { task, .. } => task.view().serialize(serializer),
-            Self::EnvironmentDesign { task, .. } => task.serialize(serializer),
-        }
-    }
-}
-#[derive(Serialize)]
-struct CreativeInput<'a, T> {
-    foreground: &'a [String],
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    visible_changes: Vec<crate::components::planning::output::VisibleChangeBrief<'a>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    proposal_rejections: Vec<crate::components::planning::proposals::ReviewFeedbackView<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    current_time: Option<&'a str>,
-    current_input: &'a str,
-    task: &'a T,
-}
-pub(crate) struct CreativePlanning<'a> {
-    origin: PlanningBoundaryId,
-    preparation: CreativePreparationId,
-    state: DramaState,
-    config: &'a DramaConfig<ConfigChecked>,
-    context: &'a StoryContext,
-    seed: String,
-    input: String,
-    visible_changes: Option<Vec<crate::components::planning::background::Perceptible>>,
-    through_time: Option<String>,
-    turn: usize,
-    attempt: &'a str,
-    request_id: &'a str,
-    opening: Option<OpeningPlan>,
-}
-struct CreativeStepSettings<'a> {
-    candidate_count: Option<usize>,
-    history: HistoryPolicy,
-    timeout_seconds: u64,
-    instructions: &'a str,
-}
-
-enum OpeningOutcome {
-    NoEnvironment,
-    EscalationDrop {
-        gag_id: String,
-    },
-    Escalation {
-        gag_id: String,
-        opening: ComedyOpening,
-        closing_beat: bool,
-    },
-    Environment {
-        trigger_kind: super::drama::events::EnvironmentTriggerKind,
-        departure_tier: super::drama::events::EnvironmentTier,
-        candidate: super::drama::events::EnvironmentCandidate,
-    },
-}
-pub(crate) struct OpeningSelection {
-    origin: CreativePreparationId,
-    trace: Value,
-    outcome: OpeningOutcome,
-}
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct CreativeUpdate {
     origin: PlanningBoundaryId,
@@ -225,24 +72,28 @@ pub(crate) struct CreativeUpdate {
 }
 impl CreativeUpdate {
     pub(super) fn into_state(self, boundary: PlanningBoundaryId) -> Result<DramaState> {
-        same_origin(&self.origin, &boundary)?;
+        if self.origin != boundary {
+            return Err(ComponentError::InvalidModelOutput(
+                "creative result belongs to a different or expired preparation".into(),
+            )
+            .into());
+        }
         Ok(self.state)
     }
 }
-fn prepare_opening_plan(
+fn assign_opportunity(
     decision: &super::drama::RoundDecision,
     config: &DramaConfig<ConfigChecked>,
     input: &str,
-    foreground: Vec<String>,
+    turn: usize,
     state: &mut DramaState,
-) -> Result<Option<OpeningPlan>> {
+) -> Result<()> {
     match &decision.target {
         Some(super::drama::CreativeTarget::Payoff(id)) => {
             state.creative.selected_payoff = Some(super::drama::events::SelectedPayoff {
                 hook_id: id.clone(),
             });
             state.creative.opening_trace = Some(json!({"phase":"payoff","hook_id":id}));
-            Ok(None)
         }
         Some(super::drama::CreativeTarget::Comedy {
             direction_id,
@@ -278,7 +129,6 @@ fn prepare_opening_plan(
                     single_beat,
                 });
             }
-            Ok(None)
         }
         Some(super::drama::CreativeTarget::ReactiveComedy {
             interaction_targets,
@@ -287,66 +137,46 @@ fn prepare_opening_plan(
             state.creative.comedy_permission = Some(ComedyPermission::Reactive {
                 interaction_targets: interaction_targets.clone(),
             });
-            Ok(None)
         }
         Some(super::drama::CreativeTarget::ComedyEscalation { gag_id }) => {
             let gag = state
                 .creative
                 .running_gag
-                .as_ref()
+                .as_mut()
                 .filter(|g| g.id == *gag_id)
                 .ok_or_else(|| {
                     ComponentError::InvalidModelOutput("decided running_gag is missing".into())
                 })?;
-            let esc_cfg = &config.event_designer().comedy_escalation;
             let next_beat = gag.current_beat + 1;
-            let (allowed_decisions, past_soft_horizon) =
-                super::designer::allowed_escalation_decisions(
-                    next_beat,
-                    esc_cfg.soft_beats,
-                    esc_cfg.hard_max_beats,
-                    input,
-                );
+            let mode = config
+                .event_designer()
+                .comedy_escalation
+                .continuation_mode(next_beat, input);
+            // This reserves a turn, not a performed beat. Only Events can advance it.
+            gag.pending_beat_review = true;
+            gag.pending_resolution = mode == ContinuationMode::ClosingOnly;
             state.creative.opening_trace = Some(json!({
                 "phase": "comedy_escalation",
                 "gag_id": gag_id,
                 "next_beat": next_beat,
-                "allowed_decisions": &allowed_decisions,
-                "past_soft_horizon": past_soft_horizon,
+                "continuation_mode": mode,
             }));
-            Ok(Some(OpeningPlan::ComedyEscalation {
-                task: ComedyEscalationTask {
-                    gag_id: gag.id.clone(),
-                    premise: gag.premise.clone(),
-                    actors: gag.actors.clone(),
-                    next_beat,
-                    prior_beats: gag.prior_beats.clone(),
-                    past_soft_horizon,
-                    allowed_decisions,
-                },
-                foreground,
-            }))
         }
         Some(super::drama::CreativeTarget::Environment {
             trigger_kind,
             departure_tier,
         }) => {
             state.creative.opening_trace = Some(json!({
-                "phase": "environment_design",
+                "phase": "environment_opportunity",
                 "trigger_kind": trigger_kind,
                 "departure_tier": departure_tier,
             }));
-            Ok(Some(OpeningPlan::EnvironmentDesign {
-                task: EnvironmentDesignTask {
-                    trigger_kind: *trigger_kind,
-                    departure_tier: *departure_tier,
-                    recent_realized_environments: state
-                        .creative
-                        .recent_realized_environments
-                        .clone(),
-                },
-                foreground,
-            }))
+            state.creative.pending_environment_review = Some(PendingEnvironmentReview {
+                id: format!("env-turn-{turn}"),
+                trigger_kind: *trigger_kind,
+                departure_tier: *departure_tier,
+                turn,
+            });
         }
         Some(super::drama::CreativeTarget::WishSurface {
             wish_id,
@@ -357,19 +187,14 @@ fn prepare_opening_plan(
                 "wish_id": wish_id,
                 "surface_mode": surface_mode,
             }));
-            Ok(None)
         }
-        None => Ok(None),
+        None => {}
     }
+    Ok(())
 }
 
-impl<'a> CreativePlanning<'a> {
-    pub(crate) fn new(
-        planner: &'a WorldPlanningSession<'a>,
-        root: &str,
-        attempt: &'a str,
-        request_id: &'a str,
-    ) -> Result<Option<Self>> {
+impl CreativeUpdate {
+    pub(crate) fn prepare(planner: &WorldPlanningSession<'_>) -> Result<Option<Self>> {
         if planner.has_pending_ordinary_draw() {
             return Err(ComponentError::InvalidModelOutput(
                 "world planning: pending ordinary draw must be resolved before creative design"
@@ -387,303 +212,18 @@ impl<'a> CreativePlanning<'a> {
         let state = planner.state().drama.as_ref().ok_or_else(|| {
             ComponentError::InvalidModelOutput("creative decision requires a drama state".into())
         })?;
-        let turn = context.next_turn_number();
-        let mut foreground = planner.state().background.foreground.clone();
-        foreground.push(context.session.player_character.clone());
-        let seed = crate::components::planning::drama::projection::sampling_seed(
-            config
-                .intervention()
-                .sampling_seed
-                .as_deref()
-                .unwrap_or(root),
-            context.session.last_turn_id.as_deref(),
-            input,
-        )?;
         let mut state = state.clone();
-        let opening = prepare_opening_plan(decision, config, input, foreground, &mut state)?;
+        assign_opportunity(
+            decision,
+            config,
+            input,
+            context.next_turn_number(),
+            &mut state,
+        )?;
         Ok(Some(Self {
             origin: planner.boundary_id(),
-            preparation: CreativePreparationId::new(),
             state,
-            config,
-            context,
-            seed,
-            input: input.to_owned(),
-            visible_changes: planner.visible_changes().map(<[_]>::to_vec),
-            through_time: planner.state().through_time.clone(),
-            turn,
-            attempt,
-            request_id,
-            opening,
         }))
-    }
-    fn step_settings(&self, task: PlanningTask) -> CreativeStepSettings<'_> {
-        let ed = self.config.event_designer();
-        match task {
-            PlanningTask::ComedyEscalation => CreativeStepSettings {
-                candidate_count: None,
-                history: ed.comedy_escalation.history,
-                timeout_seconds: ed.comedy_escalation.timeout_seconds,
-                instructions: &ed.comedy_escalation.instructions,
-            },
-            PlanningTask::EnvironmentDesign => CreativeStepSettings {
-                candidate_count: Some(ed.environment.candidate_count),
-                history: ed.environment.history,
-                timeout_seconds: ed.environment.timeout_seconds,
-                instructions: &ed.environment.instructions,
-            },
-            _ => unreachable!("creative task"),
-        }
-    }
-    pub(crate) fn timeout_seconds(&self, task: PlanningTask) -> u64 {
-        self.step_settings(task).timeout_seconds
-    }
-    fn output_schema(&self, kind: PlanningTask) -> Result<Value> {
-        Ok(match kind {
-            PlanningTask::ComedyEscalation => super::designer::ComedyEscalationOutput::schema()?,
-            PlanningTask::EnvironmentDesign => {
-                crate::components::planning::drama::events::EnvironmentCandidates::schema(
-                    self.config.event_designer().environment.candidate_count,
-                )?
-            }
-            _ => unreachable!("creative task"),
-        })
-    }
-    fn task(&self, plan: &OpeningPlan) -> Result<PlanningRequest> {
-        let kind = plan.mode().task();
-        let CreativeStepSettings {
-            candidate_count,
-            history,
-            instructions,
-            ..
-        } = self.step_settings(kind);
-        let visible_changes = self
-            .visible_changes
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(crate::components::planning::output::VisibleChangeBrief::from)
-            .collect();
-        let payload = CreativeInput {
-            current_time: self.through_time.as_deref(),
-            foreground: plan.foreground(),
-            visible_changes,
-            current_input: &self.input,
-            proposal_rejections:
-                crate::components::planning::proposals::scoped_planning_feedback_input(
-                    &self.state.creative.proposal_rejections,
-                    &self.state,
-                    self.turn,
-                ),
-            task: plan,
-        };
-        let mut rendered_instructions =
-            render_player_character(instructions, &self.context.session.player_character);
-        if let Some(count) = candidate_count {
-            super::planner::requests::append_candidate_count(&mut rendered_instructions, count);
-        }
-        let schema = self.output_schema(kind)?;
-        let mut task = PlanningRequest::new(
-            kind,
-            StructuredRequest {
-                logical_context: None,
-                name: kind.label().into(),
-                instructions: rendered_instructions,
-                options: CallOptions::default(),
-                input: serde_json::to_string(&payload)?.into(),
-                schema,
-            },
-            vec![],
-            history,
-        );
-        task.bind(self.context, self.attempt, self.request_id)?;
-        Ok(task)
-    }
-    pub(crate) fn choose(&self, raw: SchemaValue<SchemaChecked>) -> Result<OpeningSelection> {
-        let plan = self
-            .opening
-            .as_ref()
-            .ok_or_else(|| ComponentError::InvalidModelOutput("no opening was decided".into()))?;
-        let phase = plan.mode().phase();
-        let (trace, outcome) = match plan {
-            OpeningPlan::ComedyEscalation { task, foreground } => {
-                let checked = raw
-                    .decode::<super::designer::ComedyEscalationOutput>()?
-                    .check(
-                        &task.allowed_decisions,
-                        foreground,
-                        &self.context.session.player_character,
-                    )?;
-                let decision = checked.decision();
-                match checked.into_checked() {
-                    super::designer::CheckedEscalation::Drop => (
-                        json!({"phase":phase,"decision":"drop"}),
-                        OpeningOutcome::EscalationDrop {
-                            gag_id: task.gag_id.clone(),
-                        },
-                    ),
-                    super::designer::CheckedEscalation::Escalate(opening)
-                    | super::designer::CheckedEscalation::Resolve(opening) => {
-                        let closing_beat = decision == super::designer::EscalationDecision::Resolve;
-                        (
-                            json!({"phase":phase,"decision":decision,"next_beat":task.next_beat,"closing_beat":closing_beat}),
-                            OpeningOutcome::Escalation {
-                                gag_id: task.gag_id.clone(),
-                                opening,
-                                closing_beat,
-                            },
-                        )
-                    }
-                }
-            }
-            OpeningPlan::EnvironmentDesign { task, .. } => {
-                let checked = raw
-                    .decode::<crate::components::planning::drama::events::EnvironmentCandidates>()?
-                    .check(self.config.event_designer().environment.candidate_count)?;
-                let raw_count = checked.raw_count();
-                if checked.is_empty() {
-                    (
-                        json!({
-                            "phase": phase,
-                            "trigger_kind": task.trigger_kind,
-                            "departure_tier": task.departure_tier,
-                            "raw_count": raw_count,
-                            "deduped_count": 0,
-                            "selected_index": null,
-                            "reason": "no eligible candidate",
-                        }),
-                        OpeningOutcome::NoEnvironment,
-                    )
-                } else {
-                    let deduped_count = checked.len();
-                    let (index, point) = crate::components::planning::drama::pick(
-                        &self.seed,
-                        "environment-select-v1",
-                        &vec![1; deduped_count],
-                    );
-                    let chosen = checked.take_selected(index);
-                    (
-                        json!({
-                            "phase": phase,
-                            "trigger_kind": task.trigger_kind,
-                            "departure_tier": task.departure_tier,
-                            "raw_count": raw_count,
-                            "deduped_count": deduped_count,
-                            "point": point,
-                            "selected_index": index,
-                            "condition": &chosen.condition,
-                        }),
-                        OpeningOutcome::Environment {
-                            trigger_kind: task.trigger_kind,
-                            departure_tier: task.departure_tier,
-                            candidate: chosen,
-                        },
-                    )
-                }
-            }
-        };
-        Ok(OpeningSelection {
-            origin: self.preparation,
-            trace,
-            outcome,
-        })
-    }
-    pub(crate) fn finish(mut self, selection: Option<OpeningSelection>) -> Result<CreativeUpdate> {
-        if self.opening.is_some() != selection.is_some() {
-            return Err(ComponentError::InvalidModelOutput(
-                "creative selection does not match the decided task".into(),
-            )
-            .into());
-        }
-        if let Some(selection) = selection {
-            same_origin(&selection.origin, &self.preparation)?;
-            self.state.creative.opening_trace = Some(selection.trace);
-            match selection.outcome {
-                OpeningOutcome::Escalation {
-                    gag_id,
-                    opening,
-                    closing_beat,
-                } => {
-                    let gag = self
-                        .state
-                        .creative
-                        .running_gag
-                        .as_mut()
-                        .filter(|g| g.id == gag_id)
-                        .ok_or_else(|| {
-                            ComponentError::InvalidModelOutput(
-                                "missing running_gag for escalation".into(),
-                            )
-                        })?;
-                    gag.pending_beat_review = true;
-                    gag.pending_resolution = closing_beat;
-                    self.state.creative.selected_comedy_beat =
-                        Some(SelectedComedyBeat::escalation(
-                            format!("escalation-{}-turn-{}", gag_id, self.turn),
-                            gag_id,
-                            opening,
-                        ));
-                }
-                OpeningOutcome::Environment {
-                    trigger_kind,
-                    departure_tier,
-                    candidate,
-                } => {
-                    let id = format!("env-turn-{}", self.turn);
-                    if trigger_kind == super::drama::events::EnvironmentTriggerKind::MidScene {
-                        self.state.creative.environment_pressure = 0.0;
-                    }
-                    self.state.creative.selected_environment =
-                        Some(super::drama::events::SelectedEnvironmentProposal {
-                            id: id.clone(),
-                            trigger_kind,
-                            departure_tier,
-                            condition: candidate.condition.clone(),
-                            sensory_details: candidate.sensory_details,
-                            source_turn: self.turn,
-                        });
-                    self.state.creative.pending_environment_review =
-                        Some(super::drama::events::PendingEnvironmentReview {
-                            id,
-                            trigger_kind,
-                            departure_tier,
-                            condition: candidate.condition,
-                            turn: self.turn,
-                        });
-                }
-                OpeningOutcome::NoEnvironment => {}
-                OpeningOutcome::EscalationDrop { gag_id } => {
-                    let mut gag = self
-                        .state
-                        .creative
-                        .running_gag
-                        .take()
-                        .filter(|g| g.id == gag_id)
-                        .ok_or_else(|| {
-                            ComponentError::InvalidModelOutput(
-                                "missing running_gag for drop".into(),
-                            )
-                        })?;
-                    gag.pending_beat_review = false;
-                    gag.pending_resolution = false;
-                    gag.status =
-                        crate::components::planning::drama::events::RunningGagStatus::Dropped;
-                    gag.end_reason = Some("escalation_drop".into());
-                    self.state.creative.ended_running_gags.push(gag);
-                    self.state.creative.selected_comedy_beat = None;
-                }
-            }
-        }
-        Ok(CreativeUpdate {
-            origin: self.origin,
-            state: self.state,
-        })
-    }
-    pub(crate) fn opening_task(&self) -> Result<Option<PlanningRequest>> {
-        self.opening
-            .as_ref()
-            .map(|plan| self.task(plan))
-            .transpose()
     }
 }
 #[cfg(test)]

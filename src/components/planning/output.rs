@@ -77,10 +77,11 @@ fn is_empty_slice<T>(slice: &[T]) -> bool {
 }
 
 /// Writer-facing contract strings resolved from checked planning configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WriterContracts {
+    pub running_gag: Option<super::drama::events::ComedyEscalationConfig>,
     pub drama: Option<super::drama::brief::DramaWriterContracts>,
-    pub environment: Option<String>,
+    pub environment: Option<super::drama::events::EnvironmentConfig>,
     pub wish: Option<super::drama::events::WishWriterContracts>,
     pub relationship: Option<String>,
 }
@@ -95,6 +96,10 @@ pub struct WritingView<'a> {
     pub drama_directions: Option<super::drama::brief::WriterBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relationship_characterization: Option<RelationshipView<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub running_gag: Option<super::designer::RunningGagBrief<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment_opportunity: Option<EnvironmentOpportunity<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment_proposal: Option<EnvironmentView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -153,6 +158,14 @@ fn current_wish_view<'a>(
         )
     })?;
     Ok(Some(WishView::from_wish(wish, sel.surface_mode, contracts)))
+}
+
+#[derive(Serialize)]
+pub struct EnvironmentOpportunity<'a> {
+    trigger_kind: super::drama::events::EnvironmentTriggerKind,
+    creative_goal: &'a str,
+    recent_conditions: Vec<&'a str>,
+    contract: &'a str,
 }
 
 /// One turn's exogenous environment proposal for Writing, without internal tier/id metadata.
@@ -366,17 +379,86 @@ impl WorldInputs {
         let environment_proposal = drama
             .and_then(|d| d.creative.selected_environment.as_ref())
             .map(|proposal| {
-                let contract = contracts.environment.as_deref().ok_or_else(|| {
+                let contract = contracts
+                    .environment
+                    .as_ref()
+                    .and_then(|env| env.writer_contracts.as_ref())
+                    .ok_or_else(|| {
+                        crate::components::error::Error::InvalidConfiguration(
+                            "missing environment writer_contract for active environment proposal"
+                                .into(),
+                        )
+                    })?;
+                Ok::<_, crate::Error>(EnvironmentView::from_proposal(proposal, &contract.common))
+            })
+            .transpose()?;
+        let environment_opportunity = drama
+            .map(|d| &d.creative)
+            .filter(|c| c.selected_environment.is_none())
+            .and_then(|c| {
+                c.pending_environment_review
+                    .as_ref()
+                    .map(|pending| (c, pending))
+            })
+            .filter(|(_, pending)| pending.turn == turn)
+            .map(|(creative, pending)| {
+                use super::drama::events::EnvironmentTier;
+                let config = contracts
+                    .environment
+                    .as_ref()
+                    .filter(|c| c.enabled)
+                    .ok_or_else(|| {
+                        crate::components::error::Error::InvalidConfiguration(
+                            "missing environment writer settings".into(),
+                        )
+                    })?;
+                let rules = config.writer_contracts.as_ref().ok_or_else(|| {
                     crate::components::error::Error::InvalidConfiguration(
-                        "missing environment writer_contract for active environment proposal"
-                            .into(),
+                        "missing environment writer contracts".into(),
                     )
                 })?;
-                Ok::<_, crate::Error>(EnvironmentView::from_proposal(proposal, contract))
+                let recent = &creative.recent_realized_environments;
+                Ok::<_, crate::Error>(EnvironmentOpportunity {
+                    trigger_kind: pending.trigger_kind,
+                    creative_goal: match pending.departure_tier {
+                        EnvironmentTier::Everyday => &rules.everyday,
+                        EnvironmentTier::Offbeat => &rules.offbeat,
+                    },
+                    recent_conditions: crate::components::context::recent_slice(
+                        recent,
+                        config.dedup_window,
+                    )
+                    .iter()
+                    .map(|item| item.condition.as_str())
+                    .collect(),
+                    contract: &rules.common,
+                })
             })
             .transpose()?;
         let wish_proposal = current_wish_view(drama, contracts.wish.as_ref())?;
+        let running_gag = drama
+            .filter(|d| d.creative.selected_comedy_beat.is_none())
+            .and_then(|d| d.creative.running_gag.as_ref())
+            .filter(|g| {
+                g.pending_beat_review && g.status == super::drama::events::RunningGagStatus::Active
+            })
+            .map(|g| {
+                let config = contracts.running_gag.as_ref().ok_or_else(|| {
+                    crate::components::error::Error::InvalidModelOutput(
+                        "missing running gag writer policy".into(),
+                    )
+                })?;
+                super::designer::running_gag_brief(
+                    config,
+                    &g.premise,
+                    &g.actors,
+                    &g.prior_beats,
+                    g.pending_resolution,
+                )
+            })
+            .transpose()?;
         Ok(WritingView {
+            running_gag,
             foreground: &self.background.foreground,
             visible_changes: self
                 .background
@@ -386,6 +468,7 @@ impl WorldInputs {
                 .collect(),
             drama_directions,
             relationship_characterization,
+            environment_opportunity,
             environment_proposal,
             wish_proposal,
         })

@@ -1062,6 +1062,7 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
     });
     let wish_contracts = fixture::checked().writer_contracts().wish.unwrap();
     let writer_contracts = nekos::components::planning::WriterContracts {
+        running_gag: None,
         drama: None,
         environment: None,
         wish: Some(wish_contracts),

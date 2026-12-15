@@ -2,7 +2,7 @@
 //! Current business semantics remain owned and validated by the Planning component.
 use serde_json::{Value, json};
 
-pub(super) const CURRENT_VERSION: u32 = 41;
+pub(super) const CURRENT_VERSION: u32 = 42;
 pub(super) const SUPPORTED: std::ops::RangeInclusive<u32> = 16..=CURRENT_VERSION;
 
 fn resolve_committed_turn(
@@ -1866,6 +1866,71 @@ fn migrate_v40_to_v41(mut world: Value, committed: bool) -> anyhow::Result<Value
     Ok(world)
 }
 
+// Before the writer took over, pending reviews repeated the selected proposal's text.
+// Keep the original proposal for historical reads and verify it before dropping the copy.
+fn migrate_v41_to_v42(mut world: Value) -> anyhow::Result<Value> {
+    if let Some(creative) = world.get_mut("drama").and_then(|d| d.get_mut("creative"))
+        && let Some(pending) = creative
+            .get("pending_environment_review")
+            .filter(|v| !v.is_null())
+    {
+        let selected = &creative["selected_environment"];
+        anyhow::ensure!(
+            valid_id(&pending["condition"])
+                && pending["condition"] == selected["condition"]
+                && environment_matches(pending, selected),
+            "invalid v41 pending environment or mismatched proposal"
+        );
+        creative["pending_environment_review"]
+            .as_object_mut()
+            .ok_or_else(|| anyhow::anyhow!("invalid v41 pending environment"))?
+            .remove("condition");
+    }
+    world["version"] = json!(42);
+    Ok(world)
+}
+
+fn valid_id(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| !s.trim().is_empty())
+}
+
+fn environment_matches(pending: &Value, selected: &Value) -> bool {
+    ["id", "trigger_kind", "departure_tier"]
+        .iter()
+        .all(|k| pending[*k] == selected[*k])
+        && pending["turn"] == selected["source_turn"]
+}
+
+fn validate_environment_state(creative: &Value) -> anyhow::Result<()> {
+    let Some(pending) = creative
+        .get("pending_environment_review")
+        .filter(|v| !v.is_null())
+    else {
+        return Ok(());
+    };
+    let selected = &creative["selected_environment"];
+    anyhow::ensure!(
+        pending.as_object().is_some_and(|o| o.len() == 4)
+            && valid_id(&pending["id"])
+            && matches!(
+                pending["trigger_kind"].as_str(),
+                Some("entry" | "mid_scene")
+            )
+            && matches!(
+                pending["departure_tier"].as_str(),
+                Some("everyday" | "offbeat")
+            )
+            && pending["turn"].as_u64().is_some_and(|n| n > 0)
+            && (selected.is_null() || environment_matches(pending, selected))
+            && creative["selected_payoff"].is_null()
+            && creative["selected_comedy_beat"].is_null()
+            && creative["comedy_permission"].is_null()
+            && creative["selected_wish"].is_null(),
+        "invalid pending environment review"
+    );
+    Ok(())
+}
+
 fn validate_payoff_cue(opening: &Value, archived: bool) -> anyhow::Result<()> {
     let obj = opening
         .as_object()
@@ -1934,7 +1999,6 @@ fn validate_current_comedy_opening(opening: &Value) -> anyhow::Result<()> {
 }
 
 fn validate_comedy_beat(beat: &Value, escalation: bool) -> anyhow::Result<()> {
-    let valid_id = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
     anyhow::ensure!(
         beat.as_object()
             .is_some_and(|obj| obj.len() == 3 + usize::from(escalation))
@@ -2231,6 +2295,9 @@ pub(super) fn migrate(
     if version <= 40 {
         value = migrate_v40_to_v41(value, ctx.turn.is_some())?;
     }
+    if version <= 41 {
+        value = migrate_v41_to_v42(value)?;
+    }
     validate_current(&value)?;
     Ok((value, was_reset))
 }
@@ -2478,6 +2545,7 @@ fn validate_current(value: &Value) -> anyhow::Result<()> {
             );
         }
         validate_comedy_state(creative)?;
+        validate_environment_state(creative)?;
         if let Some(rejections) = creative
             .get("proposal_rejections")
             .and_then(Value::as_array)

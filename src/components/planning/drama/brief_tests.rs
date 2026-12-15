@@ -9,20 +9,22 @@ use crate::planning_test_support::drama_writer_contracts;
 #[test]
 fn writer_projection_strips_gag_premise_and_internal_counters() {
     let mut state = DramaState::default();
-    state.creative.selected_comedy_beat = Some(SelectedComedyBeat::escalation(
-        "beat-1".into(),
-        "gag-1".into(),
-        ComedyOpening {
-            mode: ComedyBeatMode::Closing,
-            buildup: "escalate buildup".into(),
-            punch: "punch".into(),
-            aftershock: None,
-            actors: vec!["a".into(), "b".into()],
-            selection_actors: vec!["a".into(), "b".into()],
-            unresolved: None,
-            gag_premise: Some("secret premise".into()),
-        },
-    ));
+    state.creative.selected_comedy_beat = Some(
+        serde_json::from_value::<SelectedComedyBeat>(serde_json::json!({
+            "id": "beat-1", "gag_id": "gag-1", "kind": "escalation",
+            "opening": (ComedyOpening {
+                mode: ComedyBeatMode::Closing,
+                buildup: "escalate buildup".into(),
+                punch: "punch".into(),
+                aftershock: None,
+                actors: vec!["a".into(), "b".into()],
+                selection_actors: vec!["a".into(), "b".into()],
+                unresolved: None,
+                gag_premise: Some("secret premise".into()),
+            }),
+        }))
+        .unwrap(),
+    );
     state.creative.running_gag = Some(RunningGag {
         id: "gag-1".into(),
         origin: RunningGagOrigin::ReactiveComedy,

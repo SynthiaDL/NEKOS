@@ -156,60 +156,45 @@ fn escalation_export_needs_no_backend() {
         String::from_utf8_lossy(&result.stderr)
     );
     let artifact: Value = serde_json::from_slice(&std::fs::read(out).unwrap()).unwrap();
-    assert_eq!(artifact["called"], false);
-    assert_eq!(artifact["input"]["task"]["next_beat"], 2);
-    assert_eq!(artifact["input"]["task"]["past_soft_horizon"], false);
+    let gag = &artifact["world"]["running_gag"];
+    assert_eq!(gag["next_beat"], 2);
+    assert_eq!(gag["contract"], "FIXTURE_GAG_ADVANCE");
     assert_eq!(
-        artifact["input"]["task"]["allowed_decisions"],
-        json!(["escalate", "resolve", "drop"])
+        gag["prior_beats"],
+        escalation_input()["task"]["prior_beats"]
     );
-    assert!(artifact["input"].get("player_character").is_none());
-    assert!(artifact["schema"]["properties"]["decision"].is_object());
+    assert!(artifact.get("schema").is_none());
+    assert!(gag.get("id").is_none());
+    assert!(gag.get("allowed_decisions").is_none());
+    assert!(
+        !artifact["world"]["foreground"]
+            .as_array()
+            .unwrap()
+            .contains(&escalation_input()["player_character"])
+    );
 }
 
 #[test]
-fn escalation_rejects_offscreen_actors_and_forbidden_decisions() {
+fn escalation_enforces_last_beat_and_offscreen_actor_boundaries() {
     let mut config = escalation_config();
-    config.hard_max_beats = 3;
+    config.hard_max_beats = 2;
     config.soft_beats = 2;
-    let checked = serde_json::from_value::<EscalationInput>(escalation_input())
-        .unwrap()
-        .check(&config)
-        .unwrap();
-    let request = checked.request().unwrap();
-    let mut output = json!({"decision":"escalate", "opening":{
-        "mode":"volley", "buildup":"巧克力举起小桶拦住浪花", "punch":"要求海浪带小鱼干来换门票",
-        "aftershock":null, "actors":["巧克力"], "selection_actors":[],
-        "unresolved":"等嘉祥决定是否放行", "gag_premise":null
-    }});
-    let decision = checked
-        .check_output(request.check_output(output.clone()).unwrap())
-        .unwrap();
-    assert_eq!(serde_json::to_value(decision).unwrap(), "escalate");
-    let mut limit = escalation_input();
-    limit["task"]["prior_beats"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("巧克力用沙铲在门口画了条线。"));
-    let last = serde_json::from_value::<EscalationInput>(limit)
-        .unwrap()
-        .check(&config)
-        .unwrap();
-    let error = last
-        .check_output(request.check_output(output.clone()).unwrap())
-        .unwrap_err();
-    assert!(error.to_string().contains("not allowed"), "{error}");
-    output["opening"]["actors"] = json!(["巧克力", "不在场的人"]);
-    assert!(
-        checked
-            .check_output(request.check_output(output).unwrap())
-            .is_err()
+    let build = |value| {
+        serde_json::from_value::<EscalationInput>(value)
+            .unwrap()
+            .check(&config)
+    };
+    let last = build(escalation_input()).unwrap().export();
+    assert_eq!(
+        last["world"]["running_gag"]["contract"],
+        "FIXTURE_GAG_CLOSE"
     );
-    let drop = json!({"decision":"drop", "opening":null});
-    let decision = last
-        .check_output(request.check_output(drop).unwrap())
-        .unwrap();
-    assert_eq!(serde_json::to_value(decision).unwrap(), "drop");
+    let mut missing = escalation_input();
+    missing["task"]["actors"] = json!(["not here"]);
+    assert!(build(missing).is_err());
+    let mut finished = escalation_input();
+    finished["task"]["prior_beats"] = json!(["one", "two"]);
+    assert!(build(finished).is_err());
 }
 
 #[test]
@@ -379,39 +364,36 @@ fn backend_comparison_requires_its_own_review_config_path() {
 }
 
 #[test]
-fn escalation_keeps_allowed_decisions_in_dynamic_input_only() {
+fn escalation_soft_limit_changes_only_the_writer_contract() {
     let mut config = escalation_config();
     config.soft_beats = 2;
-    config.hard_max_beats = 4;
     let build = |v| {
         serde_json::from_value::<EscalationInput>(v)
             .unwrap()
             .check(&config)
             .unwrap()
-            .request()
-            .unwrap()
+            .export()
     };
     let nonempty = build(escalation_input());
     let mut blank = escalation_input();
-    blank["current_input"] = json!("");
+    blank["current_input"] = json!(" ");
     let empty = build(blank);
-    assert_eq!(nonempty.schema, empty.schema);
-    assert_eq!(nonempty.instructions, empty.instructions);
-    let payload: Value = serde_json::from_str(&empty.input.text()).unwrap();
     assert_eq!(
-        payload["task"]["allowed_decisions"],
-        json!(["resolve", "drop"])
+        empty["world"]["running_gag"]["contract"],
+        "FIXTURE_GAG_CLOSE"
     );
-    let payload: Value = serde_json::from_str(&nonempty.input.text()).unwrap();
-    assert_eq!(payload["task"]["past_soft_horizon"], true);
     assert_eq!(
-        payload["task"]["allowed_decisions"],
-        json!(["escalate", "resolve", "drop"])
+        nonempty["world"]["running_gag"]["contract"],
+        "FIXTURE_GAG_ADVANCE\nFIXTURE_GAG_SOFT"
+    );
+    assert_eq!(
+        empty["world"]["running_gag"]["prior_beats"],
+        nonempty["world"]["running_gag"]["prior_beats"]
     );
 }
 
 #[test]
-fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
+fn review_probes_support_offline_help_and_drama_probe_rejects_calls() {
     for binary in [
         env!("CARGO_BIN_EXE_corrector_backend_probe"),
         env!("CARGO_BIN_EXE_corrector_latency_probe"),
@@ -443,12 +425,9 @@ fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
         .arg(&out)
         .output()
         .unwrap();
-    assert!(
-        !call_attempt.status.success(),
-        "offline runtime must block real provider binary execution"
-    );
-    let error = String::from_utf8_lossy(&call_attempt.stderr);
-    assert!(error.contains("CLI binary is not a file"), "{error}");
+    assert!(!call_attempt.status.success());
+    assert!(String::from_utf8_lossy(&call_attempt.stderr).contains("--call"));
+    assert!(!out.exists());
 }
 
 #[test]

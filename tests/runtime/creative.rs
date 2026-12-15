@@ -1,13 +1,12 @@
 use super::support::{
-    CreativeClient, EndpointClient, FakeReviewClient, FakeWriter, database, draft,
-    endpoint_prompts, event_prompts, warmup_drama,
+    EndpointClient, FakeReviewClient, FakeWriter, database, draft, endpoint_prompts, event_prompts,
+    warmup_drama,
 };
 use crate::support::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::drama::events::Citation;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::sessions::{create_session, fork_before_validating_planning};
-use nekos_inference::Error as InferenceError;
 use std::sync::Arc;
 
 #[tokio::test]
@@ -18,7 +17,6 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
     let planner = EndpointClient::default();
-    let creator = CreativeClient::default();
     let mut config = event_prompts();
     // This replay fixture needs a quiet next turn; set an explicit cooldown.
     config.edit_drama(|drama| {
@@ -35,14 +33,12 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         config.clone(),
     )
     .unwrap()
-    .with_fixture_recognition(Arc::new(planner.clone()))
-    .with_fixture_creative(Arc::new(creator.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(runtime.run_turn(&session.id, "", "fail").await.is_err());
     assert_eq!(
         planning_state(&storage, &session.boundary()).await.unwrap(),
         initial
     );
-    assert!(creator.calls.lock().unwrap().is_empty());
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
     let runtime = fixture_runtime(
@@ -52,11 +48,9 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         config,
     )
     .unwrap()
-    .with_fixture_recognition(Arc::new(planner.clone()))
-    .with_fixture_creative(Arc::new(creator.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     let first = runtime.run_turn(&session.id, "", "retry").await.unwrap();
     let second = runtime.run_turn(&session.id, "继续", "next").await.unwrap();
-    assert!(creator.calls.lock().unwrap().is_empty());
     // Two committed turns × 5 Batch-1 tasks (4 recognition + TurnAssessment for facet_comedy); retry replays turn 1 from cache.
     assert_eq!(planner.calls.lock().unwrap().len(), 10);
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
@@ -97,7 +91,6 @@ async fn facet_permission_keeps_installed_direction_and_normal_accounting() {
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let creator = CreativeClient::default();
     let mut config = event_prompts();
     config.edit_drama(|drama| {
         drama.event_designer_mut().facet_comedy.enabled = true;
@@ -110,8 +103,7 @@ async fn facet_permission_keeps_installed_direction_and_normal_accounting() {
         config,
     )
     .unwrap()
-    .with_fixture_recognition(Arc::new(EndpointClient::default()))
-    .with_fixture_creative(Arc::new(creator.clone()));
+    .with_fixture_recognition(Arc::new(EndpointClient::default()));
     runtime.run_turn(&session.id, "", "one").await.unwrap();
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
@@ -122,46 +114,9 @@ async fn facet_permission_keeps_installed_direction_and_normal_accounting() {
     assert!(state.pressure.abs() < f64::EPSILON);
     assert!(!state.directions.is_empty());
     assert!(state.creative.comedy_permission.is_some());
-    assert!(creator.calls.lock().unwrap().is_empty());
     let trace = state.creative.opening_trace.unwrap();
     assert_eq!(trace["facet_comedy"]["requested"], true);
     assert!(trace["selected_index"].is_null());
-}
-
-#[tokio::test]
-async fn creative_timeout_does_not_commit_world_or_consume_draws() {
-    let (_dir, storage) = database().await;
-    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
-        .await
-        .unwrap();
-    let session = warmup_drama(&storage, &session).await;
-    let before = planning_state(&storage, &session.boundary()).await.unwrap();
-    let mut p = event_prompts();
-    p.edit_drama(|drama| {
-        drama.event_designer_mut().comedy_escalation.enabled = true;
-        drama.event_designer_mut().comedy_escalation.timeout_seconds = 1;
-    });
-    let runtime = fixture_runtime(
-        storage.clone(),
-        FakeWriter::successful(1),
-        FakeReviewClient::passing(1),
-        p,
-    )
-    .unwrap()
-    .with_fixture_recognition(gag_planner(3))
-    .with_fixture_creative(Arc::new(CreativeClient {
-        slow: true,
-        ..Default::default()
-    }));
-    assert!(matches!(
-        runtime.run_turn(&session.id, "", "timeout").await,
-        Err(ref error) if matches!(error.downcast_ref::<InferenceError>(), Some(InferenceError::RequestTimeout(_)))
-    ));
-    assert_eq!(
-        planning_state(&storage, &session.boundary()).await.unwrap(),
-        before
-    );
-    assert_eq!(storage.history(&session.id).await.unwrap().len(), 3);
 }
 
 #[tokio::test]
@@ -172,7 +127,6 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         .await
         .unwrap();
     let planner = EndpointClient::default();
-    let creator = CreativeClient::default();
     let mut p = endpoint_prompts();
     p.edit_drama(|drama| {
         *drama.turn_pressure_mut() = 0.0;
@@ -190,8 +144,7 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
     let runtime = Arc::new(
         fixture_runtime(storage.clone(), writer, FakeReviewClient::passing(4), p)
             .unwrap()
-            .with_fixture_recognition(Arc::new(planner.clone()))
-            .with_fixture_creative(Arc::new(creator.clone())),
+            .with_fixture_recognition(Arc::new(planner.clone())),
     );
     let mut selected = runtime.open_foreground(&session.id).unwrap();
     runtime
@@ -248,7 +201,6 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
     assert_eq!(state.creative.hooks[0].status, HookStatus::Established);
     assert_eq!(state.creative.hooks[0].evidence, vec![Citation { turn: 1 }]);
     assert_eq!(state.creative.last_setup_turn, Some(1));
-    assert_eq!(creator.calls.lock().unwrap().len(), 0);
     assert!(!received_inputs.lock().unwrap()[1].contains("optional_setups"));
 
     let cite = |turn| Citation { turn };
@@ -262,8 +214,6 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         .run_turn_in(&mut selected, "", "payoff", &|_| {}, None)
         .await
         .unwrap();
-    assert!(creator.calls.lock().unwrap().is_empty());
-    assert!(creator.call_names.lock().unwrap().is_empty());
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -300,7 +250,6 @@ async fn prewarmed_setup_establishment_and_priority_payoff_use_final_text() {
         .drama
         .unwrap();
     assert_eq!(state.creative.hooks[0].status, HookStatus::Recovered);
-    assert!(creator.calls.lock().unwrap().is_empty());
     assert_eq!(
         planner
             .call_names
@@ -708,7 +657,6 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let creator = CreativeClient::default();
     let planner = EndpointClient::default();
     let mut config = event_prompts();
     config.edit_drama(|drama| {
@@ -727,8 +675,7 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
         config.clone(),
     )
     .unwrap()
-    .with_fixture_recognition(Arc::new(planner.clone()))
-    .with_fixture_creative(Arc::new(creator.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
     assert!(
         runtime
@@ -740,7 +687,6 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
         planning_state(&storage, &session.boundary()).await.unwrap(),
         before
     );
-    assert!(creator.calls.lock().unwrap().is_empty());
     config.edit_drama(|drama| {
         drama.event_designer_mut().facet_comedy.probability = 1.0;
     });
@@ -753,14 +699,11 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
         config,
     )
     .unwrap()
-    .with_fixture_recognition(Arc::new(planner))
-    .with_fixture_creative(Arc::new(creator.clone()));
+    .with_fixture_recognition(Arc::new(planner));
     runtime
         .run_turn(&session.id, "", "comedy-retry")
         .await
         .unwrap();
-    let calls = creator.calls.lock().unwrap().clone();
-    assert!(calls.is_empty());
     let before_writer = first_inputs.lock().unwrap()[0].clone();
     let after_writer = inputs.lock().unwrap()[0].clone();
     assert!(!before_writer.contains("comedy_permission"));
@@ -803,7 +746,6 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         interaction_targets: vec!["巧克力".into()],
         ..Default::default()
     });
-    let creator = Arc::new(CreativeClient::default());
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
@@ -811,8 +753,7 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         config.clone(),
     )
     .unwrap()
-    .with_fixture_recognition(planner)
-    .with_fixture_creative(creator.clone());
+    .with_fixture_recognition(planner);
     runtime
         .run_turn(&session.id, "点一份热冰沙", "reactive-t0")
         .await
@@ -823,7 +764,6 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         .into_state()
         .drama
         .unwrap();
-    assert!(creator.calls.lock().unwrap().is_empty());
     assert_eq!(
         state_t0.last_trace.as_ref().unwrap()["turn_tone"]["interaction_targets"],
         serde_json::json!(["巧克力"])
@@ -851,8 +791,7 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         config_t1,
     )
     .unwrap()
-    .with_fixture_recognition(planner_t1)
-    .with_fixture_creative(creator);
+    .with_fixture_recognition(planner_t1);
     runtime_t1
         .run_turn(&session.id, "", "reactive-t1")
         .await
@@ -868,7 +807,7 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
 }
 
 #[tokio::test]
-async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
+async fn writer_continuation_round_trips_across_sqlite_and_closes_at_the_limit() {
     use nekos::components::planning::drama::events::RunningGagStatus;
 
     let (_dir, storage) = database().await;
@@ -882,6 +821,11 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
         drama.event_designer_mut().facet_comedy.probability = 1.0;
         drama.event_designer_mut().reactive_comedy.enabled = false;
         drama.event_designer_mut().comedy_escalation.enabled = true;
+    });
+    config.edit_drama(|drama| {
+        let limits = &mut drama.event_designer_mut().comedy_escalation;
+        limits.soft_beats = 2;
+        limits.hard_max_beats = 2;
     });
     let planner = Arc::new(EndpointClient::default());
     let runtime = escalation_runtime(storage.clone(), planner.clone(), 2, config.clone());
@@ -900,7 +844,7 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
     assert!(state_t0.creative.comedy_permission.is_some());
     planner.facts.lock().unwrap().new_gag = Some(Box::new(new_gag(4)));
     let gag_id = "gag-narrative-turn-4";
-    // Turn T+1: loads Turn T from SQLite, confirms Beat 1 (Active), runs ComedyEscalation (Resolve).
+    // Turn T+1: loads Turn T from SQLite, confirms Beat 1 (Active), reserves the last beat for the writer.
     runtime
         .run_turn(&session.id, "继续看小物", "gag-t1")
         .await
@@ -916,11 +860,9 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
     assert_eq!(active.status, RunningGagStatus::Active);
     assert_eq!(active.current_beat, 1);
     assert!(active.pending_beat_review && active.pending_resolution);
-    let escalation_beat = state_t1.creative.selected_comedy_beat.as_ref().unwrap();
-    assert_eq!(escalation_beat.gag_id, gag_id);
-    assert!(escalation_beat.is_closing());
+    assert!(state_t1.creative.selected_comedy_beat.is_none());
 
-    // Turn T+2: loads Turn T+1 (with Escalation beat) from SQLite, confirms Beat 2, archives Resolved.
+    // The next Events result confirms the closing beat from committed prose.
     planner.facts.lock().unwrap().new_gag = None;
     let runtime_t2 = escalation_runtime(storage.clone(), planner, 1, config);
     runtime_t2
@@ -954,12 +896,6 @@ fn escalation_runtime(
     FakeReviewClient,
     crate::support::TestPlanningClient,
 > {
-    use nekos::components::planning::designer::EscalationDecision;
-
-    let creator = Arc::new(CreativeClient {
-        escalation_decision: Some(EscalationDecision::Resolve),
-        ..Default::default()
-    });
     fixture_runtime(
         storage,
         FakeWriter::successful(turns),
@@ -968,7 +904,6 @@ fn escalation_runtime(
     )
     .unwrap()
     .with_fixture_recognition(planner)
-    .with_fixture_creative(creator)
 }
 
 fn new_gag(turn: usize) -> nekos::components::planning::drama::events::NewGag {
@@ -979,7 +914,7 @@ fn new_gag(turn: usize) -> nekos::components::planning::drama::events::NewGag {
         evidence: Citation { turn },
     }
 }
-pub(super) fn gag_planner(turn: usize) -> Arc<EndpointClient> {
+fn gag_planner(turn: usize) -> Arc<EndpointClient> {
     let planner = EndpointClient::default();
     planner.facts.lock().unwrap().new_gag = Some(Box::new(new_gag(turn)));
     Arc::new(planner)
@@ -987,7 +922,6 @@ pub(super) fn gag_planner(turn: usize) -> Arc<EndpointClient> {
 
 #[tokio::test]
 async fn natural_first_beat_prewarm_then_escalation_and_disable_release_the_slot() {
-    use nekos::components::planning::designer::EscalationDecision;
     use nekos::components::planning::drama::events::{RunningGagOrigin, RunningGagStatus};
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -1006,10 +940,6 @@ async fn natural_first_beat_prewarm_then_escalation_and_disable_release_the_slot
     ]);
     let inputs = writer.writes.clone();
     let endpoint = Arc::new(EndpointClient::default());
-    let creator = Arc::new(CreativeClient {
-        escalation_decision: Some(EscalationDecision::Escalate),
-        ..Default::default()
-    });
     let runtime = Arc::new(
         fixture_runtime(
             storage.clone(),
@@ -1018,8 +948,7 @@ async fn natural_first_beat_prewarm_then_escalation_and_disable_release_the_slot
             settings.clone(),
         )
         .unwrap()
-        .with_fixture_recognition(endpoint.clone())
-        .with_fixture_creative(creator.clone()),
+        .with_fixture_recognition(endpoint.clone()),
     );
     let mut selected = runtime.open_foreground(&session.id).unwrap();
     runtime
@@ -1027,7 +956,6 @@ async fn natural_first_beat_prewarm_then_escalation_and_disable_release_the_slot
         .await
         .unwrap();
     assert!(!inputs.lock().unwrap()[0].contains("comedy_permission"));
-    assert!(creator.calls.lock().unwrap().is_empty());
     endpoint.facts.lock().unwrap().new_gag = Some(Box::new(new_gag(1)));
     let worker = runtime
         .prewarm_world_recognition(&mut selected)
@@ -1057,11 +985,22 @@ async fn natural_first_beat_prewarm_then_escalation_and_disable_release_the_slot
     assert_eq!(gag.origin, RunningGagOrigin::Narrative);
     assert_eq!(gag.current_beat, 1);
     assert!(gag.pending_beat_review);
-    assert_eq!(
-        creator.call_names.lock().unwrap().as_slice(),
-        ["drama_comedy_escalation"]
-    );
-    assert_eq!(creator.calls.lock().unwrap()[0]["task"]["next_beat"], 2);
+    {
+        let captured = inputs.lock().unwrap();
+        let input = &captured[1];
+        assert!(input.contains("FIXTURE_GAG_ADVANCE"));
+        assert!(input.contains("把小物当成重要线索"));
+        assert!(input.contains("巧克力指认小物"));
+        assert!(input.contains("\"next_beat\":2"));
+        for forbidden in [
+            "gag-narrative-turn-",
+            "comedy_beat",
+            "FIXTURE_GAG_CLOSE",
+            "FIXTURE_GAG_SOFT",
+        ] {
+            assert!(!input.contains(forbidden), "{forbidden}");
+        }
+    }
     assert_eq!(
         endpoint
             .call_names
@@ -1082,8 +1021,7 @@ async fn natural_first_beat_prewarm_then_escalation_and_disable_release_the_slot
         settings,
     )
     .unwrap()
-    .with_fixture_recognition(next.clone())
-    .with_fixture_creative(creator.clone());
+    .with_fixture_recognition(next.clone());
     resumed
         .run_turn(&session.id, "换个话题", "disabled")
         .await
@@ -1105,12 +1043,10 @@ async fn natural_first_beat_prewarm_then_escalation_and_disable_release_the_slot
             .iter()
             .any(|n| n == "drama_turn_assessment")
     );
-    assert_eq!(creator.calls.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn transition_or_drop_ends_a_discovered_gag_and_prevents_same_turn_rediscovery() {
-    use nekos::components::planning::designer::EscalationDecision;
     use nekos::components::planning::drama::events::RunningGagStatus;
     for input in ["跳时", "到此为止"] {
         let (_dir, storage) = database().await;
@@ -1120,10 +1056,6 @@ async fn transition_or_drop_ends_a_discovered_gag_and_prevents_same_turn_redisco
         let session = warmup_drama(&storage, &session).await;
         let mut config = endpoint_prompts();
         config.edit_drama(|drama| drama.event_designer_mut().comedy_escalation.enabled = true);
-        let creator = Arc::new(CreativeClient {
-            escalation_decision: Some(EscalationDecision::Drop),
-            ..Default::default()
-        });
         let endpoint = gag_planner(3);
         let runtime = fixture_runtime(
             storage.clone(),
@@ -1132,22 +1064,33 @@ async fn transition_or_drop_ends_a_discovered_gag_and_prevents_same_turn_redisco
             config,
         )
         .unwrap()
-        .with_fixture_recognition(endpoint.clone())
-        .with_fixture_creative(creator.clone());
+        .with_fixture_recognition(endpoint.clone());
         runtime.run_turn(&session.id, input, "end").await.unwrap();
         let before = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
             .await
             .unwrap();
         let creative = &before.drama.as_ref().unwrap().creative;
-        assert!(creative.running_gag.is_none() && creative.gag_discovery_blocked);
-        assert_eq!(
-            creative.ended_running_gags[0].status,
-            RunningGagStatus::Dropped
-        );
-        assert_eq!(
-            creator.calls.lock().unwrap().len(),
-            usize::from(input != "跳时")
-        );
+        assert!(creative.gag_discovery_blocked);
+        if input == "跳时" {
+            assert!(creative.running_gag.is_none());
+            assert_eq!(
+                creative.ended_running_gags[0].status,
+                RunningGagStatus::Dropped
+            );
+        } else {
+            let gag = creative.running_gag.as_ref().unwrap();
+            assert!(gag.pending_beat_review);
+            let mut facts = endpoint.facts.lock().unwrap();
+            facts.running_gag = Some(
+                nekos::components::planning::drama::events::RunningGagReview {
+                    id: gag.id.clone(),
+                    performed: false,
+                    closed_in_narrative: false,
+                    beat_summary: None,
+                    evidence: vec![],
+                },
+            );
+        }
         endpoint.facts.lock().unwrap().new_gag = Some(Box::new(new_gag(4)));
         let error = runtime
             .run_turn(&session.id, "继续", "reopen")
@@ -1160,5 +1103,22 @@ async fn transition_or_drop_ends_a_discovered_gag_and_prevents_same_turn_redisco
                 .unwrap(),
             before
         );
+        if input != "跳时" {
+            endpoint.facts.lock().unwrap().new_gag = None;
+            runtime
+                .run_turn(&session.id, "新话题", "drop-checked")
+                .await
+                .unwrap();
+            let after = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
+                .await
+                .unwrap();
+            let creative = &after.drama.as_ref().unwrap().creative;
+            assert!(creative.running_gag.is_none());
+            assert_eq!(
+                creative.ended_running_gags[0].status,
+                RunningGagStatus::Dropped
+            );
+            assert_eq!(creative.ended_running_gags[0].current_beat, 1);
+        }
     }
 }

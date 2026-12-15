@@ -908,8 +908,8 @@ fn drama_model_stage_label(base: &str) -> Option<&'static str> {
         "drama_comedy" => Some("[旧版侧面喜剧生成]"),
         "drama_comedy_review" => Some("[旧版喜剧前审]"),
         "drama_comedy_revision" => Some("[旧版喜剧返修]"),
-        "drama_comedy_escalation" => Some("[连续回加码规划]"),
-        "drama_environment_design" => Some("[外生环境候选构思]"),
+        "drama_comedy_escalation" => Some("[旧版连续回加码规划]"),
+        "drama_environment_design" => Some("[旧版外生环境候选构思]"),
         "drama_wish_generation" => Some("[人物愿望构思]"),
         _ => None,
     }
@@ -1497,7 +1497,7 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(ce) = &config.comedy_escalation {
         writeln!(
             out,
-            "连续回加码: 启用={}, 软上限={}, 硬上限={}",
+            "连续笑点（正文写手接梗）: 启用={}, 软上限={}, 硬上限={}",
             ce.enabled, ce.soft_beats, ce.hard_max_beats
         )?;
     }
@@ -1531,7 +1531,7 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(env) = &config.environment {
         writeln!(
             out,
-            "环境多样性: 启用={}, 入场概率={}, 罕见概率={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 冷却轮数={}, 去重窗口={}, 候选数={}",
+            "环境多样性: 启用={}, 入场概率={}, 罕见概率={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 冷却轮数={}, 去重窗口={}",
             env.enabled,
             env.entry_probability,
             env.offbeat_probability,
@@ -1541,7 +1541,6 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             env.probability_divisor,
             env.cooldown_turns,
             env.dedup_window,
-            env.candidate_count,
         )?;
     }
     if let Some(wish) = &config.wish {

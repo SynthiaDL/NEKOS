@@ -22,6 +22,7 @@ fn plan_with_state(at: &str, state: PlanningState) -> PlannedWorld {
         })
         .with_timing(NOW, at),
         WriterContracts {
+            running_gag: None,
             drama: Some(drama_writer_contracts()),
             environment: None,
             wish: None,

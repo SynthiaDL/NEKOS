@@ -1,5 +1,5 @@
 # Independent planning scenario for offline tests. Keep role and policy choices explicit.
-version = 22
+version = 24
 
 [planner]
 enabled = true
@@ -125,9 +125,7 @@ probability = 1.0
 enabled = true
 soft_beats = 3
 hard_max_beats = 5
-history = { compaction_limit = 65000, retain_turns = 8 }
-timeout_seconds = 180
-instructions_files = ["prompts/planning/comedy-escalation.md"]
+writer_contracts_file = "prompts/planning/running-gag-writer-contracts.json"
 
 [drama_designer.event_designer.environment]
 enabled = true
@@ -139,11 +137,7 @@ minutes_per_pressure = 10.0
 probability_divisor = 16.0
 cooldown_turns = 2
 dedup_window = 8
-candidate_count = 4
-history = { compaction_limit = 65000, retain_turns = 8 }
-timeout_seconds = 180
-instructions_files = ["prompts/planning/environment-design.md"]
-writer_contract_file = "prompts/planning/environment-writer-contract.md"
+writer_contracts_file = "prompts/planning/environment-writer-contracts.json"
 
 [drama_designer.event_designer.wish]
 enabled = true

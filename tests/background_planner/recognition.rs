@@ -537,7 +537,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
         serde_json::json!({"activity_turns":[],"pending_requests":[]}),
     )
     .unwrap();
-    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[],"running_gag":null,"new_gag":null,"environment_performed":null,"wish_performed":null}})).unwrap();
+    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[],"running_gag":null,"new_gag":null,"environment_review":null,"wish_performed":null}})).unwrap();
     let validated = [&persona, &interaction, &events]
         .into_iter()
         .map(|result| {

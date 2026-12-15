@@ -199,15 +199,6 @@ impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
         }
         unreachable!()
     }
-    pub(crate) async fn execute<T>(
-        &self,
-        task: &PlanningRequest,
-        events: &mut Vec<CallEvent>,
-        decode: impl Fn(SchemaValue<SchemaChecked>) -> Result<T>,
-    ) -> Result<T> {
-        let raw = self.start(task).await?;
-        self.finish(task, raw, events, decode).await
-    }
 }
 
 #[cfg(test)]

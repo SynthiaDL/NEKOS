@@ -749,15 +749,7 @@ fn pending_ordinary_draw_blocks_relationship_creative_and_plan_until_resolved() 
     let candidate_id = install_drawn_selection(&mut planner, &config);
     assert!(planner.has_pending_ordinary_draw());
     assert!(planner.finalize_relationship_characterization().is_err());
-    assert!(
-        crate::components::planning::creative::CreativePlanning::new(
-            &planner,
-            "root",
-            "attempt-1",
-            "request-1",
-        )
-        .is_err()
-    );
+    assert!(crate::components::planning::creative::CreativeUpdate::prepare(&planner).is_err());
     let task = planner
         .characterization_template()
         .unwrap()
@@ -900,9 +892,13 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             enabled: false,
             soft_beats: 3,
             hard_max_beats: 5,
-            history,
-            timeout_seconds: 180,
-            instructions: "escalation fixture".into(),
+            writer_contracts: Some(
+                crate::components::planning::drama::events::ComedyWriterContracts {
+                    advance: "advance".into(),
+                    soft_limit: "player led".into(),
+                    closing_only: "close".into(),
+                },
+            ),
         },
         environment: EnvironmentConfig {
             enabled: false,
@@ -914,11 +910,13 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
             probability_divisor: 16.0,
             cooldown_turns: 2,
             dedup_window: 8,
-            candidate_count: 4,
-            history,
-            timeout_seconds: 180,
-            instructions: "environment fixture".into(),
-            writer_contract: String::new(),
+            writer_contracts: Some(
+                crate::components::planning::drama::events::EnvironmentWriterContracts {
+                    common: "environment fixture".into(),
+                    everyday: "daily".into(),
+                    offbeat: "unusual".into(),
+                },
+            ),
         },
         wish: crate::components::planning::drama::events::WishConfig {
             enabled: false,
@@ -1091,7 +1089,7 @@ fn only_background_receives_a_sampled_established_motive() {
             .into_iter()
             .find(|r| r.task == PlanningTask::Events)
             .unwrap();
-        let mut raw = json!({"reviews":[],"facts":{"candidates":[],"amendments":[],"hooks":[],"running_gag":null,"new_gag":null,"environment_performed":null,"wish_performed":null}});
+        let mut raw = json!({"reviews":[],"facts":{"candidates":[],"amendments":[],"hooks":[],"running_gag":null,"new_gag":null,"environment_review":null,"wish_performed":null}});
         for t in [1, 2, 4] {
             raw["facts"]["candidates"] =
                 json!([{"detail":"wrong","evidence":{"turn":t},"earliest_time":null}]);
@@ -1175,7 +1173,7 @@ fn gag_discovery_uses_latest_prose_and_the_corrected_scene_before_gates() {
     .unwrap();
     let raw = json!({"reviews":[],"facts":{"candidates":[],"amendments":[],"hooks":[],"running_gag":null,
         "new_gag":{"actors":["香草"],"premise":"蛋糕能做多大","beat_summary":"香草要一只与图鉴等大的蛋糕","evidence":{"turn":3}},
-        "environment_performed":null,"wish_performed":null}});
+        "environment_review":null,"wish_performed":null}});
     let check = |raw| {
         Settlement::new(&session, req.task, req.request.check_output(raw).unwrap()).check(&session)
     };

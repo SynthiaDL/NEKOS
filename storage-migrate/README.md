@@ -45,6 +45,10 @@ cargo run -p nekos-storage-migrate -- apply --database /path/to/nekos.db --reset
 
 升级失效旧 prepared_results、backend_conversations、backend_prefix_caches、受影响 ExpressionTasks 标签缓存及退役 balance 派生缓存，不删除远端资源。保留 Options、正文、Writer 原生响应及 thought signature、尝试状态、阶段输入与用量。历史阶段已有的共享前缀键随列迁移保留，缺少的缓存策略、前缀键与压缩标记保留为空。旧业务表、具名 migration marker 和历史备份保留为恢复证据，不属于当前读集。
 
+### 环境创作交接
+
+环境变化改由正文写手现场创作。升级保留历史环境提案、已演记录、冷却与压力。旧提案的待核验标记不再重复保存提案正文，升级前检查两处内容一致。旧回合仍按原提案核验，不能将尚未落实的提案记作已演。升级不会扫描过去的正文补写环境记录。
+
 ## 备份、事务与失败恢复
 
 写入前使用 SQLite backup API 保存包含已提交 WAL 的完整一致备份，放在原库旁，命名为 `<原文件名>.pre-migration-<unix_nanos>-<counter>.sqlite3`。备份和错误信息会给出恢复位置。

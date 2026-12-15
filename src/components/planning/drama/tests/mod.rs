@@ -705,9 +705,13 @@ fn fixture_creative_config()
             enabled: false,
             soft_beats: 3,
             hard_max_beats: 5,
-            history,
-            timeout_seconds: 180,
-            instructions: "escalation fixture".into(),
+            writer_contracts: Some(
+                crate::components::planning::drama::events::ComedyWriterContracts {
+                    advance: "advance".into(),
+                    soft_limit: "player led".into(),
+                    closing_only: "close".into(),
+                },
+            ),
         },
         environment: EnvironmentConfig {
             enabled: false,
@@ -719,11 +723,13 @@ fn fixture_creative_config()
             probability_divisor: 16.0,
             cooldown_turns: 2,
             dedup_window: 8,
-            candidate_count: 4,
-            history,
-            timeout_seconds: 180,
-            instructions: "environment fixture".into(),
-            writer_contract: "environment writer contract fixture".into(),
+            writer_contracts: Some(
+                crate::components::planning::drama::events::EnvironmentWriterContracts {
+                    common: "environment fixture".into(),
+                    everyday: "daily".into(),
+                    offbeat: "unusual".into(),
+                },
+            ),
         },
         wish: super::events::WishConfig {
             enabled: false,
@@ -2201,7 +2207,7 @@ fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
                     hooks: vec![],
                     running_gag: None,
                     new_gag: None,
-                    environment_performed: None,
+                    environment_review: None,
                     wish_performed: Some(false),
                 },
                 &[],
@@ -2235,7 +2241,7 @@ fn wish_surface_priority_foreground_filter_rejections_and_reconcile() {
                 hooks: vec![],
                 running_gag: None,
                 new_gag: None,
-                environment_performed: None,
+                environment_review: None,
                 wish_performed: Some(true),
             },
             &[],
@@ -2316,7 +2322,7 @@ fn eligibility_wire_rejects_present_and_intervention_assessment_requires_pending
     let missing_pending = serde_json::json!({
         "reviews": [],
         "eligibility": [wire],
-        "facts": {"amendments":[],"candidates":[],"hooks": [], "running_gag": null, "new_gag": null, "environment_performed": null, "wish_performed": null},
+        "facts": {"amendments":[],"candidates":[],"hooks": [], "running_gag": null, "new_gag": null, "environment_review": null, "wish_performed": null},
         "activity_turns": [],
     });
     assert!(serde_json::from_value::<InterventionAssessment>(missing_pending).is_err());

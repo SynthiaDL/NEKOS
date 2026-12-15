@@ -26,14 +26,6 @@ impl BackgroundAcceptanceId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct CreativePreparationId(u64);
-impl CreativePreparationId {
-    pub(super) fn new() -> Self {
-        Self(next_id())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ProposalCatalogId(u64);
 impl ProposalCatalogId {
     pub(super) fn new() -> Self {

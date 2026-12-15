@@ -40,11 +40,14 @@ state.creative.hooks 列出全部未归档事项，含尚未到点的定时项�
 - `facts.running_gag`：仅当 `state.creative.pending_running_gag` 非空时必须输出非空核验对象 `{id, performed, beat_summary, closed_in_narrative, evidence}`；当 `pending_running_gag` 缺失或为 `null` 时必须输出 `null`。
   - 严格依据 `event_turns` 中已提交的终稿正文核验：不要把未演出的提案或尚未提交的 `current_input` 当作已演出证据。
   - `id` 必须与 `pending_running_gag.id` 一致。
-  - `performed`：`true` 仅当 `event_turns` 终稿实际演出了该包袱或本拍加码（Writer 因与玩家输入冲突而放弃时必须判 `false`）。
+  - `performed`：只看新提交终稿是否承接这个未完笑点，实际写出了新的台阶、回应或收尾。主控的解释、反驳或让步本身不能证明笑点已结束。若人物另提要求，区分已经答应与仍待答复。写手放下、换题或只确认不再继续时判 `false`。
   - `beat_summary`：当 `performed == true` 时必填非空白的一句话，概括终稿实际达成的喜剧台阶供后续加码对齐；当 `performed == false` 时必须为 `null`。
-  - `closed_in_narrative`：`performed == true` 且终稿内人物与玩家已明确妥协、收尾、转移阵地或自然结束该段子时为 `true`，否则 `false`（`performed == false` 时必须为 `false`）。
+  - `closed_in_narrative`：确有演出且已经收尾、转向或叫停，没有值得继续的互动时为 `true`，只有同一笑点仍有具体待接之处才保留。未演出时固定为 `false`。
   - `evidence`：`performed == true` 时引用支持判断的 `event_turns` 轮次（`{turn}`），否则为 `[]`。
-- `facts.environment_performed`：仅当 `state.creative.pending_environment_beat` 非空时必须输出布尔值（`true` 表示 `event_turns` 终稿实际写出了该外部环境状况，`false` 表示 Writer 因冲突等原因放弃）；当 `pending_environment_beat` 缺失或为 `null` 时必须输出 `null`。不得将未演出提案或未提交 `current_input` 当作证据。
+- `facts.environment_review`：没有 `state.creative.pending_environment_beat` 时必须返回 null。若提供了待核验环境，则必须返回 {turn, condition}，turn 原样填该待核验轮次，只核对该轮已经提交的终稿。
+  - 若终稿实际写出一项新出现、可感知的外部客观变化或初到时新确立的现场实况，condition 用一句简短事实概括它，保留事物与关键动静，供后续避重。仅选一项，不复述人物反应，不补写起因、意图或后果。
+  - 没有写出、只重复已知布景、只有人物自身动作或主控预先指定的事实、只有设想或将来安排时，condition 填 null。不要为了交差提取无关的气氛描写。
+  - 若附带 previous_proposal，它是旧版待核验提案。仅核验该提案是否在终稿中落实，按实际写法概括，未落实仍填 null。提案、创作授权和未提交输入都不能作为演出证据。
 - `facts.wish_performed`：仅当 `state.creative.pending_wish_beat` 非空时必须输出布尔值（`true` 表示 `event_turns` 终稿中角色实际提起、预约或展开了该愿望，`false` 表示 Writer 未采用或因冲突放弃）；当 `pending_wish_beat` 缺失或为 `null` 时必须输出 `null`。不得将未演出提案或未提交 `current_input` 当作证据。
 
 

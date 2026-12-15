@@ -14,8 +14,6 @@ pub enum PlanningTask {
     Coupling,
     Foreground,
     TurnAssessment,
-    ComedyEscalation,
-    EnvironmentDesign,
     WishGeneration,
 }
 
@@ -32,8 +30,6 @@ impl PlanningTask {
             | Self::Relationships
             | Self::TurnAssessment => true,
             Self::Coupling
-            | Self::ComedyEscalation
-            | Self::EnvironmentDesign
             | Self::WishGeneration => false,
         }
     }
@@ -50,8 +46,6 @@ impl PlanningTask {
             | Self::Coupling
             | Self::Foreground
             | Self::TurnAssessment
-            | Self::ComedyEscalation
-            | Self::EnvironmentDesign
             | Self::WishGeneration => nekos_inference::SnapshotIsolation::Linear,
         }
     }
@@ -68,8 +62,6 @@ impl PlanningTask {
             Self::Coupling => "activity_coupling",
             Self::Foreground => "foreground_recognition",
             Self::TurnAssessment => "drama_turn_assessment",
-            Self::ComedyEscalation => "drama_comedy_escalation",
-            Self::EnvironmentDesign => "drama_environment_design",
             Self::WishGeneration => "drama_wish_generation",
         }
     }
@@ -86,8 +78,6 @@ impl PlanningTask {
             Self::Coupling => "coupling",
             Self::Foreground => "foreground",
             Self::TurnAssessment => "turn_assessment",
-            Self::ComedyEscalation => "comedy_escalation",
-            Self::EnvironmentDesign => "environment_design",
             Self::WishGeneration => "wish_generation",
         }
     }

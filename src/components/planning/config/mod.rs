@@ -132,8 +132,6 @@ fn planning_enabled_for(
         PlanningTask::Characterizations => d.characterizations().enabled,
         PlanningTask::Coupling => d.intervention().activity_coupling.enabled,
         PlanningTask::TurnAssessment => d.event_designer().turn_assessment_enabled(),
-        PlanningTask::ComedyEscalation => d.event_designer().comedy_escalation.enabled,
-        PlanningTask::EnvironmentDesign => d.event_designer().environment.enabled,
         PlanningTask::WishGeneration => d.event_designer().wish.enabled,
         _ => true,
     }
@@ -378,12 +376,6 @@ impl PlanningConfig<ConfigChecked> {
                 .drama()
                 .map(|drama| drama.intervention().activity_coupling.history),
             PlanningTask::Foreground => Some(self.data.histories.foreground),
-            PlanningTask::ComedyEscalation => self
-                .drama()
-                .map(|drama| drama.event_designer().comedy_escalation.history),
-            PlanningTask::EnvironmentDesign => self
-                .drama()
-                .map(|drama| drama.event_designer().environment.history),
             PlanningTask::WishGeneration => self
                 .drama()
                 .map(|drama| drama.event_designer().wish.history),
@@ -423,11 +415,15 @@ impl PlanningConfig<ConfigChecked> {
     pub fn writer_contracts(&self) -> super::output::WriterContracts {
         let drama_cfg = self.drama().filter(|d| *d.enabled());
         super::output::WriterContracts {
+            running_gag: drama_cfg
+                .map(|d| &d.event_designer().comedy_escalation)
+                .filter(|c| c.enabled)
+                .cloned(),
             drama: drama_cfg.map(|d| d.writer_contracts().clone()),
             environment: drama_cfg
                 .map(|d| &d.event_designer().environment)
                 .filter(|env| env.enabled)
-                .map(|env| env.writer_contract.clone()),
+                .cloned(),
             wish: drama_cfg
                 .map(|d| &d.event_designer().wish)
                 .filter(|wish| wish.enabled)

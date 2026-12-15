@@ -171,7 +171,7 @@ impl Default for PlanningState {
     }
 }
 impl PlanningState {
-    pub const VERSION: u32 = 41;
+    pub const VERSION: u32 = 42;
 
     pub fn decode(raw: &str) -> Result<CheckedPlanningState> {
         StoredPlanningState::decode(raw)

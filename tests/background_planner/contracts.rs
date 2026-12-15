@@ -244,7 +244,7 @@ fn parallel_schemas_omit_redundant_evidence_text() {
     assert!(background.schema["properties"].get("drama").is_none());
     for task in planner.recognition_tasks().unwrap() {
         if task.task == nekos::components::planning::PlanningTask::Events {
-            let output = serde_json::json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[],"running_gag":null,"new_gag":null,"environment_performed":null,"wish_performed":null}});
+            let output = serde_json::json!({"reviews":[],"facts":{"amendments":[],"candidates":[],"hooks":[],"running_gag":null,"new_gag":null,"environment_review":null,"wish_performed":null}});
             jsonschema::validate(&task.request.schema, &output).unwrap();
         }
         let properties = task.request.schema["properties"].as_object().unwrap();
@@ -314,8 +314,8 @@ fn background_only_configuration_never_loads_drama_resources() {
     source["drama_designer"]["facet_catalog_file"] = "missing-drama-catalog.json".into();
     source["drama_designer"]["characterization_catalog_file"] =
         "missing-characterization-catalog.json".into();
-    source["drama_designer"]["event_designer"]["comedy_escalation"]["instructions_files"] =
-        toml::Value::Array(vec!["missing-escalation.md".into()]);
+    source["drama_designer"]["event_designer"]["comedy_escalation"]["writer_contracts_file"] =
+        "missing-continuation.json".into();
     let file = PlanningConfigFile::parse(&toml::to_string(&source).unwrap()).unwrap();
     let checked_planning = file.resolve(crate::fixture::base()).unwrap().unwrap();
     assert!(checked_planning.drama().is_none());

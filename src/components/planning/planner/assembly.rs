@@ -584,6 +584,13 @@ impl WorldPlanningSession<'_> {
                 "running_gag review must cite newly committed event turns",
             ));
         }
+        if let Some(review) = &value.facts.environment_review
+            && !event_turns.contains(&review.turn)
+        {
+            return Err(invalid(
+                "environment_review must cite a newly committed turn",
+            ));
+        }
         let mut creative = creative.reconciled(
             &value.facts,
             &committed,

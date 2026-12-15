@@ -19,6 +19,7 @@ fn relationship_intent_is_visible_only_in_its_selected_turn_to_writer_and_review
         offscreen_exits: vec![],
     });
     let contracts = WriterContracts {
+        running_gag: None,
         drama: None,
         environment: None,
         wish: None,
@@ -37,6 +38,7 @@ fn relationship_intent_is_visible_only_in_its_selected_turn_to_writer_and_review
         assert!(intent.get("candidate_id").is_none());
     }
     let empty_contracts = WriterContracts {
+        running_gag: None,
         drama: None,
         environment: None,
         wish: None,

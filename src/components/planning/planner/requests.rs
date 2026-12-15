@@ -72,8 +72,10 @@ struct PendingRunningGagView<'a> {
 }
 #[derive(Serialize)]
 struct PendingEnvironmentView<'a> {
+    turn: usize,
     trigger_kind: crate::components::planning::drama::events::EnvironmentTriggerKind,
-    condition: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous_proposal: Option<&'a str>,
 }
 #[derive(Serialize)]
 struct PendingWishView<'a> {
@@ -296,17 +298,6 @@ pub(crate) fn render_instructions_with_characters(
     let mut rendered = crate::components::prompt::render_player_character(base, player_character);
     append_static_json_section(&mut rendered, "固定 NPC 名单（characters）", characters)?;
     Ok(rendered)
-}
-
-pub(in crate::components::planning) fn append_candidate_count(
-    instructions: &mut String,
-    candidate_count: usize,
-) {
-    use std::fmt::Write as _;
-    let _ = write!(
-        instructions,
-        "\n\n## 候选数量上限（candidate_count）\n{candidate_count}"
-    );
 }
 
 fn append_static_json_section<T: Serialize + ?Sized>(
@@ -897,7 +888,13 @@ impl WorldPlanningSession<'_> {
             .as_ref()
             .map(|env| PendingEnvironmentView {
                 trigger_kind: env.trigger_kind,
-                condition: &env.condition,
+                turn: env.turn,
+                previous_proposal: state
+                    .creative
+                    .selected_environment
+                    .as_ref()
+                    .filter(|p| p.id == env.id)
+                    .map(|p| p.condition.as_str()),
             });
         let schema =
             EventsResult::schema(self.drama_config()?.event_designer().setups.candidate_count)?;

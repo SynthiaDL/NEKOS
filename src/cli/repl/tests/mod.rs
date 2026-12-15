@@ -1473,7 +1473,6 @@ fn debug_state_and_config_and_planning_render_details() {
             probability_divisor: 16.0,
             cooldown_turns: 2,
             dedup_window: 8,
-            candidate_count: 4,
         }),
         wish: Some(nekos::orchestrator::DebugWishConfig {
             enabled: true,
@@ -1561,7 +1560,7 @@ fn debug_state_and_config_and_planning_render_details() {
     );
     assert!(
         config_str.contains(
-            "环境多样性: 启用=true, 入场概率=0.5, 罕见概率=0.2, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 冷却轮数=2, 去重窗口=8, 候选数=4"
+            "环境多样性: 启用=true, 入场概率=0.5, 罕见概率=0.2, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 冷却轮数=2, 去重窗口=8"
         ),
         "{config_str}"
     );
@@ -1694,7 +1693,6 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
         id: "env-debug-0".into(),
         trigger_kind: EnvironmentTriggerKind::MidScene,
         departure_tier: EnvironmentTier::Everyday,
-        condition: "午后日光正盛，街对面店门前排起短队。".into(),
         turn: 2,
     });
     drama
@@ -1843,7 +1841,10 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             "missing {expected}: {attempt_str}"
         );
     }
-    assert!(attempt_str.contains("[外生环境候选构思]"), "{attempt_str}");
+    assert!(
+        attempt_str.contains("[旧版外生环境候选构思]"),
+        "{attempt_str}"
+    );
     assert!(
         attempt_str.contains(
             "元数据: CLI 版本=1.5.12 · 指令字节数=256 · 复用会话=否 · 上下文占用=120000/512000 (23.4%)"

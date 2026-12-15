@@ -1,24 +1,20 @@
-//! Isolated escalation replay. The scenario supplies facts, never the allowed decisions.
+//! Offline export of the writer continuation for a committed joke.
 use nekos::Result;
 use nekos::components::error::Error as ComponentError;
-use nekos::components::planning::PlanningTask;
-use nekos::components::planning::designer::{
-    ComedyEscalationOutput, EscalationDecision, allowed_escalation_decisions,
-};
+use nekos::components::planning::designer::running_gag_brief;
 use nekos::components::planning::drama::events::ComedyEscalationConfig;
-use nekos::components::prompt::render_player_character;
+use nekos::components::planning::drama::events::ContinuationMode;
 use nekos_contracts::state::Unchecked;
-use nekos_inference::types::{CallOptions, SchemaChecked, SchemaValue, StructuredRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
 
-/// Only the checked fixture can produce a model request or interpret its answer.
+/// Only a checked fixture can expose the continuation to the writer.
 ///
 /// ```compile_fail
 /// use nekos_tools::designer::EscalationInput;
 /// let input: EscalationInput = serde_json::from_str("{}").unwrap();
-/// input.request();
+/// input.export();
 /// ```
 /// ```compile_fail
 /// use nekos_tools::designer::{EscalationInput, Checked};
@@ -60,10 +56,7 @@ struct Gag {
 
 #[derive(Debug)]
 pub struct Checked {
-    instructions: String,
-    next_beat: usize,
-    past_soft_horizon: bool,
-    allowed_decisions: Vec<EscalationDecision>,
+    brief: serde_json::Value,
 }
 
 impl<'de> Deserialize<'de> for EscalationInput {
@@ -124,59 +117,36 @@ impl EscalationInput {
         )
         .map_err(|_| invalid("invalid current_time"))?;
         let next_beat = s.task.prior_beats.len() + 1;
-        let (allowed_decisions, past_soft_horizon) = allowed_escalation_decisions(
-            next_beat,
-            config.soft_beats,
-            config.hard_max_beats,
-            &s.current_input,
-        );
+        let mode = config.continuation_mode(next_beat, &s.current_input);
+        let brief = serde_json::to_value(running_gag_brief(
+            config,
+            &s.task.premise,
+            &s.task.actors,
+            &s.task.prior_beats,
+            mode == ContinuationMode::ClosingOnly,
+        )?)?;
         Ok(EscalationInput {
-            state: Checked {
-                instructions: render_player_character(&config.instructions, &s.player_character),
-                next_beat,
-                past_soft_horizon,
-                allowed_decisions,
-            },
+            state: Checked { brief },
             scenario: s,
         })
     }
 }
 
 impl EscalationInput<Checked> {
-    pub fn request(&self) -> Result<StructuredRequest> {
+    pub fn export(&self) -> serde_json::Value {
         let s = &self.scenario;
-        let input = json!({
+        let foreground: Vec<_> = s
+            .foreground
+            .iter()
+            .filter(|a| **a != s.player_character)
+            .collect();
+        json!({
             "scene": s.scene,
             "committed_turns": s.committed_turns,
-            "foreground": s.foreground,
             "current_time": s.current_time,
             "current_input": s.current_input,
-            "task": {
-                "premise": s.task.premise,
-                "actors": s.task.actors,
-                "prior_beats": s.task.prior_beats,
-                "next_beat": self.state.next_beat,
-                "allowed_decisions": self.state.allowed_decisions,
-                "past_soft_horizon": self.state.past_soft_horizon,
-            }
-        });
-        Ok(StructuredRequest {
-            logical_context: None,
-            name: PlanningTask::ComedyEscalation.label().into(),
-            instructions: self.state.instructions.clone(),
-            input: serde_json::to_string(&input)?.into(),
-            schema: ComedyEscalationOutput::schema()?,
-            options: CallOptions::default(),
+            "world": {"foreground": foreground, "running_gag": self.state.brief}
         })
-    }
-
-    pub fn check_output(&self, raw: SchemaValue<SchemaChecked>) -> Result<EscalationDecision> {
-        let checked = raw.decode::<ComedyEscalationOutput>()?.check(
-            &self.state.allowed_decisions,
-            &self.scenario.foreground,
-            &self.scenario.player_character,
-        )?;
-        Ok(checked.decision())
     }
 }
 

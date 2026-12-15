@@ -30,6 +30,7 @@ pub(crate) struct EndpointClient {
     pub(crate) malformed: bool,
     pub(crate) invalid_component: Option<&'static str>,
     pub(crate) persistent_invalid: bool,
+    pub(crate) environment_entry: bool,
     pub(crate) turn_tone: Option<&'static str>,
     pub(crate) interaction_targets: Vec<String>,
     pub(crate) facts: Arc<Mutex<nekos::components::planning::drama::events::FactReview>>,
@@ -42,12 +43,17 @@ impl EndpointClient {
         input: &serde_json::Value,
     ) -> nekos::components::planning::drama::events::FactReview {
         let mut facts = self.facts.lock().unwrap().clone();
-        if facts.environment_performed.is_none()
-            && state["creative"]
+        if facts.environment_review.is_none()
+            && let Some(pending) = state["creative"]
                 .get("pending_environment_beat")
-                .is_some_and(|v| !v.is_null())
+                .filter(|x| !x.is_null())
         {
-            facts.environment_performed = Some(true);
+            facts.environment_review = Some(
+                nekos::components::planning::drama::events::EnvironmentReview {
+                    turn: usize::try_from(pending["turn"].as_u64().unwrap()).unwrap(),
+                    condition: None,
+                },
+            );
         }
         if facts.wish_performed.is_none()
             && state["creative"]
@@ -135,7 +141,7 @@ impl nekos_inference::types::StructuredClient for EndpointClient {
             if r.name == "drama_turn_assessment" {
                 return Ok(output(serde_json::json!({
                     "tone_category": self.turn_tone.unwrap_or("routine_neutral"), "interaction_targets": self.interaction_targets,
-                    "trigger_kind": "none", "evaluations": []
+                    "trigger_kind": if self.environment_entry { "entry" } else { "none" }, "evaluations": []
                 })));
             }
             if matches!(r.name.as_str(), "drama_persona" | "drama_characterizations") {
@@ -290,93 +296,6 @@ pub(crate) async fn warmup_drama(
     current
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct CreativeClient {
-    pub(crate) ready: Option<Arc<Barrier>>,
-    pub(crate) calls: Arc<Mutex<Vec<serde_json::Value>>>,
-    pub(crate) call_names: Arc<Mutex<Vec<String>>>,
-    pub(crate) slow: bool,
-    pub(crate) escalation_decision:
-        Option<nekos::components::planning::designer::EscalationDecision>,
-}
-
-impl nekos_inference::types::StructuredClient for CreativeClient {
-    fn cache_identity(&self) -> Option<String> {
-        Some("creative-fixture-v1".into())
-    }
-    fn model_name(&self) -> &'static str {
-        "creative-fixture"
-    }
-    fn backend_name(&self) -> &'static str {
-        "fixture"
-    }
-    fn complete(
-        &self,
-        r: nekos_inference::types::StructuredRequest,
-    ) -> std::pin::Pin<
-        Box<
-            dyn Future<Output = nekos_inference::Result<ModelOutput<serde_json::Value>>>
-                + Send
-                + '_,
-        >,
-    > {
-        Box::pin(async move {
-            let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
-            self.calls.lock().unwrap().push(input.clone());
-            self.call_names.lock().unwrap().push(r.name.clone());
-            if let Some(ready) = &self.ready {
-                ready.wait().await;
-            }
-            if self.slow {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            }
-            let value = if r.name == "drama_comedy_escalation" {
-                let decision = self
-                    .escalation_decision
-                    .unwrap_or(nekos::components::planning::designer::EscalationDecision::Resolve);
-                match decision {
-                    nekos::components::planning::designer::EscalationDecision::Drop => {
-                        serde_json::json!({
-                            "decision": "drop",
-                            "opening": null
-                        })
-                    }
-                    nekos::components::planning::designer::EscalationDecision::Escalate
-                    | nekos::components::planning::designer::EscalationDecision::Resolve => {
-                        let mode = match decision {
-                            nekos::components::planning::designer::EscalationDecision::Escalate => {
-                                "volley"
-                            }
-                            nekos::components::planning::designer::EscalationDecision::Resolve => {
-                                "closing"
-                            }
-                            nekos::components::planning::designer::EscalationDecision::Drop => {
-                                unreachable!()
-                            }
-                        };
-                        serde_json::json!({
-                            "decision": decision,
-                            "opening": {
-                                "mode": mode,
-                                "buildup": "升级开端：巧克力继续把小物当成重要线索",
-                                "punch": "巧克力坚定宣布这次绝对不会看错",
-                                "aftershock": "香草无奈拆台",
-                                "actors": input["foreground"],
-                                "selection_actors": [],
-                                "unresolved": if mode == "volley" { serde_json::json!("收尾反应") } else { serde_json::Value::Null },
-                                "gag_premise": null
-                            }
-                        })
-                    }
-                }
-            } else {
-                panic!("unexpected creative task {}", r.name);
-            };
-            Ok(output(value))
-        })
-    }
-}
-
 pub(crate) fn event_prompts() -> TurnFixture {
     let mut p = drama_prompts();
     p.edit_drama(|drama| {
@@ -391,4 +310,20 @@ pub(crate) fn event_prompts() -> TurnFixture {
         }
     });
     p
+}
+
+pub(crate) fn environment_endpoint() -> Arc<EndpointClient> {
+    Arc::new(EndpointClient {
+        environment_entry: true,
+        ..Default::default()
+    })
+}
+pub(crate) fn environment_prompts() -> TurnFixture {
+    let mut settings = event_prompts();
+    settings.edit_drama(|drama| {
+        let env = &mut drama.event_designer_mut().environment;
+        env.enabled = true;
+        env.entry_probability = 1.0;
+    });
+    settings
 }

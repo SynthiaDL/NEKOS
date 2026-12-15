@@ -1,5 +1,5 @@
 use nekos::components::planning::drama::events::{
-    CreativeState, EnvironmentCandidates, EnvironmentGateVerdict, EnvironmentTier,
+    CreativeState, EnvironmentGateVerdict, EnvironmentReview, EnvironmentTier,
     EnvironmentTriggerKind, FactReview, PendingEnvironmentReview,
 };
 use serde_json::json;
@@ -33,179 +33,119 @@ fn environment_gate_verdict_wire_validation_enforces_invariants() {
     }
 }
 
+fn pending(turn: usize) -> PendingEnvironmentReview {
+    PendingEnvironmentReview {
+        id: format!("env-{turn}"),
+        turn,
+        trigger_kind: EnvironmentTriggerKind::MidScene,
+        departure_tier: EnvironmentTier::Offbeat,
+    }
+}
+fn review(turn: usize, condition: Option<&str>) -> FactReview {
+    FactReview {
+        environment_review: Some(EnvironmentReview {
+            turn,
+            condition: condition.map(str::to_owned),
+        }),
+        ..FactReview::default()
+    }
+}
+const AT: &str = "2026-10-01T12:05:00Z";
+
 #[test]
-fn environment_candidates_validation_and_dedup_preserve_order() {
-    let valid_empty: EnvironmentCandidates = serde_json::from_value(json!({
-        "candidates": []
-    }))
-    .unwrap();
-    assert!(valid_empty.check(4).unwrap().is_empty());
-
-    let two: EnvironmentCandidates = serde_json::from_value(json!({
-        "candidates": [
-            {"condition": "街口雾气未散。", "sensory_details": ["门口风铃挂着细水珠。"]},
-            {"condition": " 街口雾气未散。 ", "sensory_details": ["重复项应被去重。"]},
-            {"condition": "对面面包房今天休业。", "sensory_details": ["卷帘门半落。", "门前空荡安静。"]}
-        ]
-    }))
-    .unwrap();
-    let deduped = two.check(3).unwrap();
-    assert_eq!(deduped.raw_count(), 3);
-    assert_eq!(deduped.len(), 2);
-    assert_eq!(deduped.candidates()[0].condition, "街口雾气未散。");
-    assert_eq!(deduped.candidates()[1].condition, "对面面包房今天休业。");
-
-    // Exceeding candidate_count, blank condition, or 0/3 sensory_details are rejected.
-    let too_many: EnvironmentCandidates = serde_json::from_value(json!({
-        "candidates": [
-            {"condition": "一", "sensory_details": ["a"]},
-            {"condition": "二", "sensory_details": ["b"]}
-        ]
-    }))
-    .unwrap();
-    assert!(too_many.check(1).is_err());
-
-    let blank_cond: EnvironmentCandidates = serde_json::from_value(json!({
-        "candidates": [{"condition": "   ", "sensory_details": ["a"]}]
-    }))
-    .unwrap();
-    assert!(blank_cond.check(4).is_err());
-
-    let zero_sensory: EnvironmentCandidates = serde_json::from_value(json!({
-        "candidates": [{"condition": "一", "sensory_details": []}]
-    }))
-    .unwrap();
-    assert!(zero_sensory.check(4).is_err());
-
-    let three_sensory: EnvironmentCandidates = serde_json::from_value(json!({
-        "candidates": [{"condition": "一", "sensory_details": ["a", "b", "c"]}]
-    }))
-    .unwrap();
-    assert!(three_sensory.check(4).is_err());
+fn environment_review_wire_requires_a_nullable_condition() {
+    for bad in [
+        json!({"turn":1}),
+        json!({"turn":1,"condition":true}),
+        json!({"turn":1,"condition":"雨","id":"private"}),
+    ] {
+        assert!(serde_json::from_value::<EnvironmentReview>(bad).is_err());
+    }
+    for condition in [json!(null), json!("风吹动门口的招牌")] {
+        assert!(
+            serde_json::from_value::<EnvironmentReview>(json!({"turn":1,"condition":condition}))
+                .is_ok()
+        );
+    }
 }
 
 #[test]
-fn events_environment_performed_updates_cooldown_and_dedup_window() {
-    let mut creative = CreativeState {
-        pending_environment_review: Some(PendingEnvironmentReview {
-            id: "env-1".into(),
-            trigger_kind: EnvironmentTriggerKind::Entry,
-            departure_tier: EnvironmentTier::Everyday,
-            condition: "第一条实况".into(),
-            turn: 1,
-        }),
-        ..CreativeState::default()
+fn environment_review_rejects_wrong_or_missing_evidence_without_consuming_the_offer() {
+    let mut state = CreativeState {
+        pending_environment_review: Some(pending(1)),
+        environment_pressure: 3.0,
+        ..Default::default()
     };
-
-    // Missing environment_performed when pending_environment_review is Some must fail.
-    let bad_missing = FactReview {
-        environment_performed: None,
-        ..FactReview::default()
-    };
+    let before = state.clone();
+    for facts in [FactReview::default(), review(2, None), review(1, Some(" "))] {
+        assert!(
+            state
+                .reconcile_with(&facts, &[(1, AT), (2, AT)], AT, 3, 5, 2, 2)
+                .is_err()
+        );
+        assert_eq!(state, before);
+    }
     assert!(
-        creative
-            .reconcile_with(
-                &bad_missing,
-                &[(1, "text")],
-                "2026-10-01T12:00:00Z",
-                2,
-                5,
-                2,
-                2
-            )
+        state
+            .reconcile_with(&review(1, Some("rain")), &[], AT, 2, 5, 2, 2)
             .is_err()
     );
+    assert_eq!(state, before);
+    assert!(
+        CreativeState::default()
+            .reconcile_with(&review(1, None), &[(1, AT)], AT, 2, 5, 2, 2)
+            .is_err()
+    );
+}
 
-    // environment_performed = Some(true) pushes to recent_realized_environments & sets cooldown.
-    let performed = FactReview {
-        environment_performed: Some(true),
-        ..FactReview::default()
-    };
-    creative
-        .reconcile_with(
-            &performed,
-            &[(1, "text")],
-            "2026-10-01T12:00:00Z",
-            2,
-            5,
-            2,
-            2,
-        )
-        .unwrap();
-    assert!(creative.pending_environment_review.is_none());
-    assert_eq!(creative.environment_cooldown_remaining, 2);
-    assert_eq!(creative.recent_realized_environments.len(), 1);
-
-    // Add two more with dedup_window = 2 to verify oldest eviction.
-    for (turn, cond) in [(2, "第二条实况"), (3, "第三条实况")] {
-        creative.pending_environment_review = Some(PendingEnvironmentReview {
-            id: format!("env-{turn}"),
-            trigger_kind: EnvironmentTriggerKind::MidScene,
-            departure_tier: EnvironmentTier::Offbeat,
-            condition: cond.into(),
-            turn,
-        });
-        creative
+#[test]
+fn only_performed_environments_reset_pressure_start_cooldown_and_fill_the_bounded_window() {
+    let mut state = CreativeState::default();
+    for turn in 1..=3 {
+        state.pending_environment_review = Some(pending(turn));
+        state.environment_pressure = 3.0;
+        let condition = format!("change {turn}");
+        state
             .reconcile_with(
-                &performed,
-                &[(turn, "text")],
-                "2026-10-01T12:05:00Z",
+                &review(turn, Some(&condition)),
+                &[(turn, AT)],
+                AT,
                 turn + 1,
                 5,
                 2,
                 2,
             )
             .unwrap();
+        assert_eq!(state.environment_cooldown_remaining, 2);
+        assert!(state.environment_pressure.abs() < f64::EPSILON);
+        assert!(state.pending_environment_review.is_none());
     }
-    assert_eq!(creative.recent_realized_environments.len(), 2);
     assert_eq!(
-        creative.recent_realized_environments[0].condition,
-        "第二条实况"
+        state
+            .recent_realized_environments
+            .iter()
+            .map(|r| r.condition.as_str())
+            .collect::<Vec<_>>(),
+        ["change 2", "change 3"]
     );
-    assert_eq!(
-        creative.recent_realized_environments[1].condition,
-        "第三条实况"
-    );
-
-    // environment_performed = Some(false) does not push or reset cooldown.
-    creative.environment_cooldown_remaining = 0;
-    creative.pending_environment_review = Some(PendingEnvironmentReview {
-        id: "env-4".into(),
-        trigger_kind: EnvironmentTriggerKind::Entry,
-        departure_tier: EnvironmentTier::Everyday,
-        condition: "被放弃的实况".into(),
-        turn: 4,
-    });
-    let skipped = FactReview {
-        environment_performed: Some(false),
-        ..FactReview::default()
-    };
-    creative
-        .reconcile_with(
-            &skipped,
-            &[(4, "text")],
-            "2026-10-01T12:10:00Z",
-            5,
-            5,
-            2,
-            2,
-        )
+    let history = state.recent_realized_environments.clone();
+    state.environment_pressure = 6.0;
+    state.pending_environment_review = Some(pending(4));
+    state
+        .reconcile_with(&review(4, None), &[(4, AT)], AT, 5, 5, 2, 2)
         .unwrap();
-    assert_eq!(creative.environment_cooldown_remaining, 0);
-    assert_eq!(creative.recent_realized_environments.len(), 2);
-
-    // Providing environment_performed = Some(...) when pending_environment_review is None must fail.
-    assert!(
-        creative
-            .reconcile_with(
-                &performed,
-                &[(5, "text")],
-                "2026-10-01T12:15:00Z",
-                6,
-                5,
-                2,
-                2
-            )
-            .is_err()
+    assert_eq!(state.recent_realized_environments, history);
+    assert_eq!(state.environment_cooldown_remaining, 1);
+    assert!((state.environment_pressure - 6.0).abs() < f64::EPSILON);
+    let mut entry = pending(5);
+    entry.trigger_kind = EnvironmentTriggerKind::Entry;
+    state.pending_environment_review = Some(entry);
+    state
+        .reconcile_with(&review(5, Some(" entry ")), &[(5, AT)], AT, 6, 5, 2, 2)
+        .unwrap();
+    assert!((state.environment_pressure - 6.0).abs() < f64::EPSILON);
+    assert_eq!(
+        state.recent_realized_environments.last().unwrap().condition,
+        "entry"
     );
 }
