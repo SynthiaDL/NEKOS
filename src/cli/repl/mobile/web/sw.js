@@ -1,5 +1,6 @@
-const assets=['/','/app.js','/app.css','/192.png','/512.png','/manifest.webmanifest'];
-const name='nekos-static-1';
+const assets=['/','/app.js','/app.css','/192.png','/512.png','/manifest.webmanifest',
+  '/dialog.css','/adv/adv.css','/adv/mobile.js'];
+const name='nekos-static-6';
 self.oninstall=e=>e.waitUntil(caches.open(name).then(c=>c.addAll(assets)).then(()=>self.skipWaiting()));
 self.onactivate=e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('nekos-static-')&&k!==name).map(k=>caches.delete(k)))).then(()=>clients.claim()));
 self.onfetch=e=>{

@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { replayPages } from '../src/cli/repl/mobile/web/adv/pages.ts'
+import { renderStage } from '../src/cli/repl/mobile/web/adv/stage.ts'
+import { actorTracks, frameAt, readStory } from '../src/cli/repl/mobile/web/adv/story.ts'
+
+const base = 'http://localhost:3000/reader/'
+const actor = (id, x) => ({ id, src: './assets/' + id + '.png', x, focus: true })
+const page = (id, actors) => ({
+  id, actors, turn: 1, player: '向店员招手', text: '早上好。', silent: false,
+  motion: 'cut', speaker: '店员', background: './assets/shop.png'
+})
+
+function fixture() {
+  return { title: '回放', pages: [
+    page('one', [actor('a', 25), actor('b', 77)]),
+    { ...page('two', [actor('b', 53), actor('a', 25)]),
+      speaker: null, silent: true, text: '', motion: 'slow' },
+    { ...page('three', []), turn: 2, speaker: null, background: null, motion: 'fade' }
+  ] }
+}
+
+test('正常输入复制到独立的回放状态，空镜和静默允许无立绘或无对白', () => {
+  const input = fixture()
+  const { pages } = readStory(input, base)
+  input.pages[0].actors[0].x = 89
+  assert.equal(pages[0].actors[0].x, 25)
+  assert.equal(pages[0].background, base + 'assets/shop.png')
+  assert.equal(pages[1].text, '')
+  assert.equal(pages[2].background, null)
+  assert.deepEqual(pages[2].actors, [])
+})
+
+test('入场、靠近、跳过与退场依据演员 ID 和前后页的目标坐标', () => {
+  const [open, close, empty] = readStory(fixture(), base).pages
+  for (const track of actorTracks(empty, open)) {
+    assert.equal(frameAt(track, 0).opacity, 0)
+    assert.equal(frameAt(track, 1).opacity, 1)
+  }
+  const [moving, still] = actorTracks(open, close)
+  assert.equal(moving.actor.id, 'b')
+  assert.deepEqual(frameAt(moving, 0), { x: 77, opacity: 1 })
+  assert.deepEqual(frameAt(moving, .5), { x: 65, opacity: 1 })
+  assert.deepEqual(frameAt(moving, 1), { x: 53, opacity: 1 })
+  assert.deepEqual(frameAt(moving, 4), frameAt(moving, 1))
+  assert.deepEqual(frameAt(still, .5), { x: 25, opacity: 1 })
+  const exit = actorTracks(close, empty).find(t => t.actor.id === 'b')
+  assert.deepEqual(frameAt(exit, 0), frameAt(moving, 1))
+  assert.deepEqual(frameAt(exit, 1), { x: 53, opacity: 0 })
+})
+
+test('拒绝跨源图片、重复 ID、越界坐标和非静默空文', () => {
+  for (const [change, field] of [
+    [p => p[0].background = '//other.invalid/photo.png', 'src'],
+    [p => p[0].actors[0].src = 'data:text/html,hello', 'src'],
+    [p => p[0].id = 'three', 'id'],
+    [p => p[0].actors[1].id = 'a', 'actor.id'],
+    [p => p[0].actors[0].x = -1, 'actor.x'],
+    [p => p[0].actors[0].x = 100.1, 'actor.x'],
+    [p => p[0].actors[0].x = NaN, 'actor.x'],
+    [p => p[0].motion = 'spin', 'motion'],
+    [p => p[0].text = ' ', 'text'],
+    [p => p[0].turn = 1.1, 'turn']
+  ]) {
+    const story = fixture()
+    change(story.pages)
+    assert.throws(() => readStory(story, base),
+      error => error instanceof TypeError && error.message.endsWith(' ' + field))
+  }
+})
+
+test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的页面', () => {
+  const original = { image: globalThis.Image, document: globalThis.document }
+  const art = {
+    children: [],
+    replaceChildren(fragment) { this.children = fragment.nodes }
+  }
+  class FakeImage {
+    style = {}
+    dataset = {}
+    classList = { contains: key => this.className?.split(' ').includes(key) }
+    get previousElementSibling() { return art.children[art.children.indexOf(this) - 1] }
+    remove() { art.children = art.children.filter(el => el !== this) }
+  }
+  globalThis.Image = FakeImage
+  globalThis.document = {
+    createDocumentFragment: () => ({ nodes: [], append(el) { this.nodes.push(el) } })
+  }
+  try {
+    const a = page('a', [])
+    const preload = new Map()
+    renderStage(art, a, a, preload)(1)
+    const background = art.children[0]
+    background.onload()
+    renderStage(art, a, a, preload)(1)
+    assert.deepEqual(art.children, [background])
+    assert.equal(art.children[0], background)
+
+    const b = { ...a, background: '/late.png', motion: 'fade' }
+    renderStage(art, a, b, preload)(1)
+    const late = art.children[1]
+    assert.equal(art.children[0], background)
+    assert.ok(late.hidden)
+    const c = { ...a, background: '/new.png' }
+    renderStage(art, b, c, preload)(1)
+    assert.equal(art.children[0], background)
+    const current = art.children[1]
+    current.onload()
+    late.onload()
+    assert.deepEqual(art.children, [current])
+    assert.equal(current.hidden, false)
+
+    preload.set(a.background, background)
+    renderStage(art, c, a, preload)(1)
+    assert.equal(art.children[0], background)
+    assert.equal(preload.size, 0)
+    renderStage(art, a, b, preload)(1)
+    art.children[1].onerror()
+    assert.equal(art.children.length, 1)
+    assert.ok(art.children[0].hidden)
+    renderStage(art, b, { ...a, background: null }, preload)(1)
+    assert.equal(art.children.length, 0)
+  } finally {
+    if (original.image === undefined) delete globalThis.Image
+    else globalThis.Image = original.image
+    if (original.document === undefined) delete globalThis.document
+    else globalThis.document = original.document
+  }
+})
+
+
+test('手机端仅对有明确语法的台词提取说话人，动作和跨行旁白保留原文', () => {
+  const story = {
+    opening: '### 开场\n\n[第一段。\n\n第二段。]',
+    openingBackground: '/adv/open.png',
+    turns: [
+      { turn: 1, input: '要关门吗？', body: '店员：*放下杯子*等等。*回头*再看看。\n\n[门铃响了。]' },
+      { turn: 2, input: '', body: '时间：晚上九点。\n\n<img src=x onerror=alert(1)>', background: '/adv/room.png' }
+    ]
+  }
+  const rows = replayPages(story)
+  assert.deepEqual(rows.map(p => [p.id, p.speaker, p.text]), [
+    ['0-0', null, '### 开场'], ['0-1', null, '[第一段。\n\n第二段。]'],
+    ['1-input-0', null, '要关门吗？'],
+    ['1-0', '店员', '*放下杯子*等等。*回头*再看看。'], ['1-1', null, '[门铃响了。]'],
+    ['2-0', null, '时间：晚上九点。'], ['2-1', null, '<img src=x onerror=alert(1)>']
+  ])
+  assert.ok(rows.every(row => row.player === ''))
+  assert.deepEqual(rows.map(p => p.background), [
+    '/adv/open.png', '/adv/open.png', null, null, null, '/adv/room.png', '/adv/room.png'
+  ])
+  assert.ok(rows.every(p => !p.silent && p.actors.length === 0))
+  assert.equal(readStory({ title: '单元测试', pages: rows }, base).pages.length, 7)
+})
+
+test('空白开局不伪造台词，分页加载不改变已有的回合和段落标识', () => {
+  assert.deepEqual(replayPages({ opening: null, turns: [] }), [])
+  const row = { turn: 17, input: '', body: '[一阵风吹过。]\r\n\r\n甲：*转过身*早。' }
+  const latest = replayPages({ opening: null, turns: [row] })
+  const expanded = replayPages({ opening: null, turns: [{ ...row, turn: 16 }, row] })
+  assert.deepEqual(expanded.slice(-2), latest)
+  assert.deepEqual(latest.map(p => p.id), ['17-0', '17-1'])
+  assert.equal(latest[0].background, null)
+})
+
+
+test('历史台词缺少动作块时保留整行，正文与玩家输入互不混用', () => {
+  const [input, speech, note] = replayPages({
+    turns: [{turn: 1, input: '闻到了咖啡香。', body: '店员：欢迎光临。\n\n[窗外下起小雨。]'}]
+  })
+  assert.equal(speech.speaker, null)
+  assert.equal(speech.text, '店员：欢迎光临。')
+  assert.equal(input.text, '闻到了咖啡香。')
+  assert.equal(input.speaker, null)
+  assert.equal(note.text, '[窗外下起小雨。]')
+})
+
+test('逐轮按输入原文署名，切换角色不重标旧页，动作与未署名输入作旁白', () => {
+  const turns = [
+    {turn: 1, input: '嘉祥：早安。\n[抬头看钟，时间是 08:30。]', body: '[门铃响了。]'},
+    {turn: 2, input: '香草 : *点头* 好。\n没有署名。', body: '[风吹过。]'},
+    {turn: 3, input: '09:30\nhttps://example.org\n[时间：下午]\n嘉祥：', body: '下一页。'}
+  ]
+  const pages = replayPages({turns})
+  assert.deepEqual(pages.slice(0,6).map(p => [p.id,p.speaker,p.text]), [
+    ['1-input-0','嘉祥','早安。'], ['1-input-1',null,'[抬头看钟，时间是 08:30。]'],
+    ['1-0',null,'[门铃响了。]'], ['2-input-0','香草','*点头* 好。'],
+    ['2-input-1',null,'没有署名。'], ['2-0',null,'[风吹过。]']
+  ])
+  assert.ok(pages.slice(6).every(p => p.speaker === null))
+  assert.deepEqual(pages.slice(3),replayPages({turns: turns.slice(1)}))
+})

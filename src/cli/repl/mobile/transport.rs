@@ -156,9 +156,18 @@ async fn dispatch(
     {
         let (mime, data): (&str, &[u8]) = match path {
             "/" => ("text/html; charset=utf-8", include_bytes!("web/index.html")),
-            "/app.js" => ("text/javascript", include_bytes!("web/app.js")),
+            "/app.js" => (
+                "text/javascript",
+                include_bytes!(concat!(env!("OUT_DIR"), "/app.js")),
+            ),
             "/sw.js" => ("text/javascript", include_bytes!("web/sw.js")),
             "/app.css" => ("text/css", include_bytes!("web/app.css")),
+            "/dialog.css" => ("text/css", include_bytes!("web/dialog.css")),
+            "/adv/adv.css" => ("text/css", include_bytes!("web/adv/adv.css")),
+            "/adv/mobile.js" => (
+                "text/javascript",
+                include_bytes!(concat!(env!("OUT_DIR"), "/adv/mobile.js")),
+            ),
             "/manifest.webmanifest" => (
                 "application/manifest+json",
                 include_bytes!("web/manifest.webmanifest"),

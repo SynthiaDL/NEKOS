@@ -1,0 +1,33 @@
+.reader-dialog {
+  --inset-x:max(12px,env(safe-area-inset-left),env(safe-area-inset-right));
+  --inset-y:max(10px,env(safe-area-inset-top),env(safe-area-inset-bottom));
+  --panel-pad:clamp(14px,3vw,22px);
+  box-sizing:border-box; color:var(--ink); background:var(--card,#fff);
+  width:min(710px,92vw); max-width:calc(100vw - 2 * var(--inset-x));
+  max-height:min(84dvh,100dvh - 2 * var(--inset-y));
+  border:0; border-radius:18px; padding:0; margin:auto; overflow:hidden;
+  box-shadow:0 18px 72px #1d25312e; line-height:1.5;
+}
+.reader-dialog::backdrop { background:rgb(29 37 49 / 42%); backdrop-filter:blur(5px) }
+.reader-dialog[open] { display:flex; flex-direction:column }
+.reader-dialog > header {
+  display:flex; flex:none; align-items:center; gap:8px;
+  margin:0 var(--panel-pad); padding:8px 0; border-bottom:1px solid var(--line)
+}
+.reader-dialog > header strong { margin-right:auto; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.reader-dialog > header .dialog-close {
+  display:grid; place-items:center; flex:none; margin-right:-8px;
+  width:44px; height:44px; padding:0; border:0; border-radius:10px;
+  background:transparent; color:var(--accent); font:22px/1 system-ui; cursor:pointer
+}
+.reader-dialog > header .dialog-close:hover { background:var(--tint,#e9eef6) }
+.dialog-body {
+  min-height:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere;
+  padding:16px var(--panel-pad) 20px; scrollbar-width:thin;
+  scrollbar-color:color-mix(in srgb,var(--muted) 50%,transparent) transparent
+}
+@media(max-height:530px) {
+  .reader-dialog { max-height:calc(100dvh - 2 * var(--inset-y)); border-radius:14px }
+  .reader-dialog > header { padding:2px 0 }
+  .dialog-body { padding-block:10px 14px }
+}

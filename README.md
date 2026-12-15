@@ -30,6 +30,8 @@
 - **[开发规则与设计变更](docs/dev/development.md)**：改动归属、泛型 Typestate 边界、显式配置与审批流程
 - **[完整文档导航](docs/README.md)**：架构、业务行为、内置内容规范、设计决策与参考数据总索引
 
+从源码构建主程序需要 Node.js 22.18 或更高版本。首次检出或前端锁文件变化后，在仓库根目录执行 `npm ci --ignore-scripts`。Cargo 会自动构建并嵌入手机页面，发行包不依赖 Node.js。详见[手机服务构建与验证](docs/dev/architecture/mobile.md#构建与验证)。
+
 ```sh
 # 默认 workspace 成员为主程序，完整回归请使用 --workspace
 cargo test --workspace
@@ -39,6 +41,10 @@ cargo clippy --workspace --all-targets
 其他模块入口：离线数据库迁移工具见 [storage-migrate/README.md](storage-migrate/README.md)，离线实验与审计工具见 [tools/README.md](tools/README.md)，内置场景见 [scenes/README.md](scenes/README.md)。本地实验与 agent 会话笔记放在 `worklog/`（不进入 Git）。
 
 ---
+
+## 独立 ADV 预览
+
+安装前端依赖后，在仓库根目录运行 `node scripts/adv-preview.mjs`，打开终端显示的本机地址。可预览两个日常开局共用的[背景包](assets/la-soleil/manifest.json)，也可以离线回放已有分页。操作与数据入口见 [ADV 视图](src/cli/repl/mobile/web/adv/README.md)。当前预览不会启动模型或修改游戏存档。
 
 ## 打包与分发
 

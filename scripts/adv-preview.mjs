@@ -1,0 +1,105 @@
+// Run a local ADV preview. Only the selected story and the images it uses are served.
+import { readFile, realpath } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+import { readStory } from '../src/cli/repl/mobile/web/adv/story.ts'
+import { bundle } from './build-web.mjs'
+import { bindBackgrounds } from './adv-backgrounds.mjs'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const web = join(root, 'src/cli/repl/mobile/web/adv')
+const assets = join(root, 'assets/la-soleil')
+const json = async file => JSON.parse(await readFile(file, 'utf8'))
+
+export function tour(bundle, scene) {
+  if (!Object.hasOwn(bundle.scenes, scene)) throw new Error('背景包没有该场景')
+  const first = bundle.scenes[scene]
+  const entries = new Map()
+  for (const entry of bundle.backgrounds) {
+    const {id, place, condition, title, caption} = entry
+    if (!/^[a-z][a-z0-9-]+$/.test(id) || entries.has(id) ||
+        ![id, place, condition, title, caption].every(s => typeof s === 'string' && s.trim())) {
+      throw new Error('背景条目无效或重复')
+    }
+    entries.set(id, entry)
+  }
+  if (!entries.has(first)) throw new Error('缺少开场背景')
+  for (const entry of entries.values()) {
+    if (entry.reference === null) continue
+    const source = entries.get(entry.reference)
+    if (!source || source.reference !== null || source.place !== entry.place) {
+      throw new Error('差分必须引用同一地点的底图')
+    }
+  }
+  // The preview walks through the catalog. It never advances a game save.
+  const ordered = [entries.get(first), ...bundle.backgrounds.filter(b => b.id !== first)]
+  const changes = ordered.slice(1).map(({ id }, i) => ({ page: i + 2, background: id }))
+  const { frames } = bindBackgrounds(entries.keys(), first, ordered, changes)
+  return {
+    title: 'La Soleil · '+ (scene === 'la-soleil-sunday' ? '周日清晨' : '周五早晨') + ' · 背景预览',
+    pages: frames.map(({ data: {id, title, condition, caption}, background, changed }) => ({
+      id, turn: 1, player: '', speaker: title + ' · ' + condition,
+      text: caption, silent: false, background: './assets/' + background + '.png',
+      actors: [], motion: changed ? 'fade' : 'cut'
+    }))
+  }
+}
+
+export async function preview({scene, story} = {}) {
+  if (scene && story) throw new Error('一次只能选择一个预览来源')
+  const data = story ? await json(story) :
+    tour(await json(join(assets, 'manifest.json')), scene ?? 'la-soleil-friday')
+  const folder = await realpath(story ? join(dirname(resolve(story)), 'assets') : assets)
+  const items = new Map()
+  const scripts = await bundle(true)
+  items.set('/index.js', ['text/javascript; charset=utf-8', scripts.get('index.js')])
+  items.set('/dialog.css', ['text/css; charset=utf-8', await readFile(join(web,'..','dialog.css'))])
+  for (const name of ['index.html', 'adv.css']) {
+    const type = name.endsWith('.css') ? 'text/css' : 'text/html'
+    items.set('/'+name, [type+'; charset=utf-8', await readFile(join(web,name))])
+  }
+  items.set('/', items.get('/index.html'))
+  items.set('/story.json', ['application/json; charset=utf-8', JSON.stringify(data)])
+  const base = 'http://127.0.0.1/'
+  const {pages} = readStory(data, base)
+  for (const page of pages) {
+    for (const src of [page.background, ...page.actors.map(a => a.src)]) {
+      if (src === null) continue
+      const {pathname, search, hash} = new URL(src)
+      if (!/^\/assets\/[a-zA-Z0-9_-]+\.png$/.test(pathname) || search || hash) {
+        throw new Error('预览图必须是 assets 目录下的 PNG')
+      }
+      if (items.has(pathname)) continue
+      const actual = await realpath(join(folder, basename(pathname)))
+      if (dirname(actual) !== folder) throw new Error('素材不能指向外部目录')
+      const buf = await readFile(actual)
+      if (!buf.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))) throw new Error('无效的 PNG')
+      items.set(pathname, ['image/png',buf])
+    }
+  }
+  const server = createServer((req,res)=>{
+    const entry = items.get(req.url)
+    if (req.method !== 'GET' || req.headers.host !== '127.0.0.1:'+server.address().port || !entry) {
+      res.writeHead(404).end()
+      return
+    }
+    res.writeHead(200, {
+      'Content-Type':entry[0], 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff',
+      'Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    })
+    res.end(entry[1])
+  })
+  await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok))
+  return {server,url:'http://127.0.0.1:'+server.address().port+'/'}
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const {values}=parseArgs({options:{scene:{type:'string'},story:{type:'string'},help:{type:'boolean'}}})
+  if (values.help) console.log('node scripts/adv-preview.mjs [--scene la-soleil-friday|la-soleil-sunday | --story FILE]')
+  else {
+    const {url}=await preview(values)
+    console.log('NEKOS ADV  '+url+'  (Ctrl+C 退出)')
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "nekos-mobile",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "npm run check && node scripts/build-web.mjs",
+    "test": "node --test scripts/test-mobile-boundary.mjs scripts/test-adv-view.mjs scripts/test-adv-preview.mjs tools/adv/test-replay.mjs"
+  },
+  "dependencies": {
+    "solid-js": "^1.9.9"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^7.2.0",
+    "vite-plugin-solid": "^2.11.10"
+  }
+}

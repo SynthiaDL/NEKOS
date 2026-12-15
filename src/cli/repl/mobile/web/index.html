@@ -6,28 +6,9 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/192.png">
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/adv/adv.css">
+<link rel="stylesheet" href="/dialog.css">
 <title>NEKOS · 故事</title>
-<header><button id="menu" aria-label="打开菜单">☰</button><div><b>NEKOS</b><small id="subtitle">随身故事</small></div><span id="link">连接中</span></header>
-<div id="notice" role="status" hidden></div>
-<main id="story"><article id="pages"></article></main>
-<footer>
-<div id="progress" hidden><span id="phase"></span><button id="cancel">取消</button></div>
-<nav><button data-run=":continue">继续</button><button data-page="ideas">建议</button><button data-run=":retry">重试</button><button data-page="saves">存档</button></nav>
-<div class="row"><textarea id="draft" rows="1" placeholder="输入台词、动作或 :命令"></textarea><button class="primary" id="send" aria-label="发送">↑</button></div>
-</footer>
-<dialog id="panel">
-<header><strong id="title"></strong><button id="close" aria-label="关闭">×</button></header>
-<section id="home"><button data-page="ideas">建议</button><button data-page="saves">存档与分叉</button><button data-page="player">角色</button><button data-page="settings">设置</button><button data-page="debug">调试 · 含剧透</button></section>
-<section id="ideas"><textarea id="hint" placeholder="想把故事引向哪里？（可留空）"></textarea><button class="primary" id="suggest">生成建议</button><div id="options"></div></section>
-<section id="saves"><div id="branch"><h3>分叉到新存档</h3><div class="row"><input id="turn" type="number" min="0" placeholder="保留到第几轮"><button id="fork">分叉</button></div></div>
-<h3>切换存档</h3><div id="list"></div><h3>选择场景开始</h3><div id="scenes"></div></section>
-<section id="player"><p id="current"></p><input id="character" placeholder="输入角色名"><button id="switch">切换角色</button></section>
-<section id="settings"><label>阅读字号<select id="size"><option>16</option><option selected>18</option><option>20</option><option>22</option><option>24</option></select></label>
-<label>主题<select id="theme"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-<p id="connection"></p><button id="export">下载当前分支 Markdown</button><button id="logout">解除配对</button></section>
-<section id="debug"><div id="views"></div><div class="row"><input id="query" value=":debug state" aria-label="只读调试命令"><button id="inspect">查询</button></div>
-<pre id="summary"></pre><details id="details"><summary>展开原始数据</summary><pre id="raw"></pre></details></section>
-<section id="result"><pre id="answer"></pre></section>
-<p id="warning" role="alert"></p>
-</dialog>
-<script src="/app.js"></script></html>
+<script type="module" src="/app.js"></script>
+<body></body>
+</html>
