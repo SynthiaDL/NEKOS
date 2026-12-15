@@ -2676,7 +2676,7 @@ async fn zero_turn_scene_session_displays_scene_context_until_first_turn_commits
 }
 
 #[test]
-fn phone_cancel_arms_force_exit_only_when_delivered() {
+fn web_cancel_arms_force_exit_only_when_delivered() {
     use super::TurnInterrupt;
     let (tx, mut rx) = tokio::sync::oneshot::channel();
     let mut interrupt = TurnInterrupt::Ready(tx);
@@ -3753,8 +3753,8 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
 }
 
 #[derive(Clone, Copy)]
-struct PhoneModel;
-impl nekos_inference::types::StructuredClient for PhoneModel {
+struct WebModel;
+impl nekos_inference::types::StructuredClient for WebModel {
     fn model_name(&self) -> &'static str {
         "offline"
     }
@@ -3791,12 +3791,12 @@ impl nekos_inference::types::StructuredClient for PhoneModel {
 }
 
 #[tokio::test]
-async fn phone_model_continuous_play() {
+async fn web_model_continuous_play() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = fixture_runtime(
         &dir.path().join("db"),
-        Some(Box::new(PhoneModel)),
-        PhoneModel,
+        Some(Box::new(WebModel)),
+        WebModel,
     )
     .await;
     let mut executor = super::execute::Executor::new(&runtime, "嘉祥", SCENE_FIXTURES.into())
@@ -3823,8 +3823,8 @@ async fn phone_model_continuous_play() {
 }
 
 #[tokio::test]
-#[ignore = "Local HTTPS browser fixture, started by scripts/test-mobile.mjs"]
-async fn mobile_browser_fixture() {
+#[ignore = "Local HTTPS browser fixture, started by scripts/test-web.mjs"]
+async fn web_browser_fixture() {
     struct PauseTwoOptions(std::sync::atomic::AtomicUsize);
     impl nekos_inference::types::StructuredClient for PauseTwoOptions {
         fn model_name(&self) -> &'static str {
@@ -3843,7 +3843,7 @@ async fn mobile_browser_fixture() {
             if self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 2 {
                 Box::pin(std::future::pending())
             } else {
-                PhoneModel.complete(request)
+                WebModel.complete(request)
             }
         }
     }
@@ -3851,10 +3851,10 @@ async fn mobile_browser_fixture() {
     let runtime = fixture_runtime(
         &dir.path().join("db"),
         Some(Box::new(PauseTwoOptions(0.into()))),
-        PhoneModel,
+        WebModel,
     )
     .await;
-    let service = super::mobile::Service::bind(
+    let service = super::web::Service::bind(
         "127.0.0.1:18443".parse().unwrap(),
         Path::new(&std::env::var_os("NEKOS_TEST_TLS").unwrap()),
     )

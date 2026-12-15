@@ -90,7 +90,10 @@ fn invite(host: &str) -> Access {
         .dark_color(qrcode::render::unicode::Dense1x2::Light)
         .light_color(qrcode::render::unicode::Dense1x2::Dark)
         .build();
-    let _ = writeln!(std::io::stderr(), "手机扫码配对（请勿分享）\n{qr}\n{url}");
+    let _ = writeln!(
+        std::io::stderr(),
+        "请用浏览器打开下方链接或扫描二维码配对（请勿分享）\n{qr}\n{url}"
+    );
     Access::Waiting(token)
 }
 struct Controller {
@@ -154,7 +157,7 @@ impl Controller {
                         .into_response()
                 } else {
                     self.attempts.push(Instant::now());
-                    error(Code::FORBIDDEN, "二维码失效或已有手机配对")
+                    error(Code::FORBIDDEN, "配对链接已失效或已有浏览器配对")
                 }
             }
             Action::Logout => {

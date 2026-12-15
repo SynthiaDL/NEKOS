@@ -8,7 +8,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 
 | 你要做什么 | 从这里开始 |
 | --- | --- |
-| Android 扫码、证书与桌面安装 | [手机游玩](user/mobile.md) |
+| 用浏览器配对游玩、配置证书与安装到主屏幕 | [浏览器游玩](user/web.md) |
 | 零基础首次安装、配置 AI 来源并跑通第一场故事 | [快速开始](user/quickstart.md) |
 | 掌握对话写法、建议选项、存档切换、分叉回档与导出 | [日常游玩手册](user/playing.md) |
 | 理解不同后端/模型分工与质量、速度、费用、节奏的取舍 | [进阶配置与取舍](user/configuration.md) |
@@ -28,7 +28,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 | 审查改动时复核错误路径、判定严重度和编写验收断言 | [正确性审查清单](dev/correctness-review.md) |
 | 明确改动归属、Typestate 校验边界、显式配置与审批流程 | [开发规则与设计变更](dev/development.md) |
 | 理解组件所有权、单 session 锁、控制流分层与启动装配 | [运行时与配置架构](dev/architecture/runtime.md) |
-| 理解手机服务权限、并发与测试 | [手机服务](dev/architecture/mobile.md) |
+| 理解 Web 服务权限、并发与测试 | [Web 服务](dev/architecture/web.md) |
 | 理解 CLI 交互契约、标准流边界、中断安全与四层代码分层 | [CLI 契约与交互架构](dev/architecture/cli.md) |
 | 理解事务、分支边界、幂等提交与显式迁移契约 | [持久化与分支边界](dev/architecture/persistence.md)、[迁移工具](../storage-migrate/README.md) |
 | 理解模型后端协议、隔离边界、`CacheStrategy`、Compaction 状态机与 `PrefixGroup` | [模型后端](dev/architecture/backends.md) |

@@ -2,7 +2,7 @@ use std::{env, process::Command};
 
 fn main() {
     for input in [
-        "src/cli/repl/mobile/web",
+        "src/cli/repl/web/frontend",
         "scripts/build-web.mjs",
         "package.json",
         "package-lock.json",
@@ -17,6 +17,6 @@ fn main() {
         .expect("Install Node.js and run npm ci before building NEKOS");
     assert!(
         status.success(),
-        "Mobile build failed. Run npm ci and npm run build"
+        "Web build failed. Run npm ci and npm run build"
     );
 }

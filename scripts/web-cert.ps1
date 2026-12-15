@@ -9,7 +9,7 @@ $ip = $Address.IPAddressToString
 if ($ip -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.)') {
     throw "Expected a private IPv4 address or loopback"
 }
-function Invoke-MobileOpenSSL {
+function Invoke-WebOpenSSL {
     & $OpenSSL @args
     if ($LASTEXITCODE -ne 0) { throw "OpenSSL failed ($LASTEXITCODE)" }
 }
@@ -49,14 +49,14 @@ if ($PSVersionTable.PSEdition -eq 'Core') {
 Push-Location -LiteralPath $dir.FullName
 try {
     if (!(Test-Path root-key.pem) -and !(Test-Path root.crt)) {
-        Invoke-MobileOpenSSL req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -keyout root-key.pem -out root.crt -days 3650 -sha384 -subj '/CN=NEKOS Home Root' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' -addext 'keyUsage=critical,keyCertSign,cRLSign'
+        Invoke-WebOpenSSL req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -keyout root-key.pem -out root.crt -days 3650 -sha384 -subj '/CN=NEKOS Home Root' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' -addext 'keyUsage=critical,keyCertSign,cRLSign'
     }
     if (!(Test-Path root-key.pem) -or !(Test-Path root.crt)) { throw "Incomplete root certificate pair" }
     @("subjectAltName=IP:$ip","basicConstraints=critical,CA:FALSE","keyUsage=critical,digitalSignature","extendedKeyUsage=serverAuth") | Set-Content server.ext -Encoding ascii
-    Invoke-MobileOpenSSL req -new -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -keyout server-key.pem -out server.csr -sha384 -subj '/CN=NEKOS'
-    Invoke-MobileOpenSSL x509 -req -in server.csr -CA root.crt -CAkey root-key.pem -CAcreateserial -days 365 -sha384 -extfile server.ext -out server.pem
-    Invoke-MobileOpenSSL verify -CAfile root.crt -purpose sslserver -verify_ip $ip server.pem
-    Write-Host "Install ONLY $($dir.FullName)\root.crt on your phone"
+    Invoke-WebOpenSSL req -new -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -keyout server-key.pem -out server.csr -sha384 -subj '/CN=NEKOS'
+    Invoke-WebOpenSSL x509 -req -in server.csr -CA root.crt -CAkey root-key.pem -CAcreateserial -days 365 -sha384 -extfile server.ext -out server.pem
+    Invoke-WebOpenSSL verify -CAfile root.crt -purpose sslserver -verify_ip $ip server.pem
+    Write-Host "Install ONLY $($dir.FullName)\root.crt on the device you use to play"
 } finally {
     Pop-Location
 }

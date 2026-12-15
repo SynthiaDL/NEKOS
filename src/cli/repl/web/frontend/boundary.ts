@@ -1,5 +1,5 @@
-// Decode mobile responses before publishing anything to subscribers.
-function invalid(): never { throw new TypeError('手机服务响应格式无效') }
+// Decode Web service responses before publishing anything to subscribers.
+function invalid(): never { throw new TypeError('Web 服务响应格式无效') }
 function record(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
   return value as Record<string, unknown>

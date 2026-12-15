@@ -4,11 +4,11 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const web = fileURLToPath(new URL('../src/cli/repl/mobile/web/', import.meta.url))
+const web = fileURLToPath(new URL('../src/cli/repl/web/frontend/', import.meta.url))
 
 // Keep HTTP routes explicit. Reject unexpected chunks instead of publishing a directory.
 export async function bundle(preview) {
-  const names = preview ? ['index.js'] : ['app.js', 'adv/mobile.js']
+  const names = preview ? ['index.js'] : ['app.js', 'adv/replay.js']
   const { output } = await build({
     configFile: false, envFile: false, publicDir: false, logLevel: 'error',
     root: web, plugins: [solid()],
@@ -30,7 +30,7 @@ export async function bundle(preview) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const out = process.argv[2] ?? 'target/mobile'
+  const out = process.argv[2] ?? 'target/web'
   const chunks = await bundle(false)
   await mkdir(join(out, 'adv'), { recursive: true })
   for (const [name, code] of chunks) await writeFile(join(out, name), code)

@@ -55,7 +55,7 @@ pre{font:14px/1.7 monospace;user-select:text}
 summary{color:var(--accent);padding:12px 0}
 .intro{text-align:center;margin:12vh auto 0;font-family:system-ui}
 .intro img{border-radius:28%;width:76px}
-.intro p{font-size:16px;color:var(--muted)}
+.intro p{font-size:16px;color:var(--muted);text-wrap:balance}
 
 
 #mode{min-height:34px;padding:5px 10px;font-size:14px;white-space:nowrap}

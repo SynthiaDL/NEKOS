@@ -56,7 +56,7 @@ function App() {
   const reader = createReader(client, focusDraft, () => openPage('saves'))
   const subtitle = () => {
     const s = session()
-    return s ? (s.scene || '自由故事') + ' · 第 ' + s.count + ' 回合' : state() ? '尚未选择存档' : '随身故事'
+    return s ? (s.scene || '自由故事') + ' · 第 ' + s.count + ' 回合' : state() ? '尚未选择存档' : '互动故事'
   }
 
   function close() {
@@ -157,10 +157,10 @@ function App() {
       <reader.Mode/>
       <span title={client.connection()} id="link" data-ok={String(client.online())}>{client.connection()}</span>
     </header>
-    <div id="notice" role="status" hidden={!client.notice()}>{client.notice()}</div>
+    <div id="notice" role="status" hidden={!state() || !client.notice()}>{client.notice()}</div>
     <reader.Readers/>
     <Show when={page() !== 'ideas'}><Progress/></Show>
-    <footer id="composer" hidden={reader.ready() && !reader.writing()}
+    <footer id="composer" hidden={!state() || (reader.ready() && !reader.writing())}
       onKeyDown={e => { if (e.key === 'Escape' && !e.isComposing) reader.resume() }}>
       <nav>
         <button data-run=":continue" disabled={busy()} onClick={() => run(':continue')}>继续</button>

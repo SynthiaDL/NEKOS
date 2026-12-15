@@ -7,7 +7,7 @@ die() {
   exit 2
 }
 
-ip=${1:?Usage: mobile-cert.sh IPv4 [directory]}
+ip=${1:?Usage: web-cert.sh IPv4 [directory]}
 dir=${2:-.nekos/mobile}
 while [[ "$dir" == */ && "$dir" != "/" ]]; do
   dir="${dir%/}"
@@ -69,4 +69,4 @@ openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes \
 openssl x509 -req -in server.csr -CA root.crt -CAkey root-key.pem -CAcreateserial \
   -days 365 -sha384 -extfile server.ext -out server.pem
 openssl verify -CAfile root.crt -purpose sslserver -verify_ip "$ip" server.pem
-echo "Install ONLY $PWD/root.crt on your phone"
+echo "Install ONLY $PWD/root.crt on the device you use to play"

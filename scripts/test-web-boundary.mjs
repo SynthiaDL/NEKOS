@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { commandResult, historyPage, snapshot } from '../src/cli/repl/mobile/web/boundary.ts'
+import { commandResult, historyPage, snapshot } from '../src/cli/repl/web/frontend/boundary.ts'
 
 test('快照接受未选档和空选项，拒绝异常的取消权限与回合数', () => {
   const empty = {version: 'first', last: {notice: null}, active: null, session: null}

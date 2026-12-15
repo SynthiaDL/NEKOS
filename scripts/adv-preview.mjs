@@ -4,12 +4,12 @@ import { createServer } from 'node:http'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { readStory } from '../src/cli/repl/mobile/web/adv/story.ts'
+import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 import { bundle } from './build-web.mjs'
 import { bindBackgrounds } from './adv-backgrounds.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const web = join(root, 'src/cli/repl/mobile/web/adv')
+const web = join(root, 'src/cli/repl/web/frontend/adv')
 const assets = join(root, 'assets/la-soleil')
 const json = async file => JSON.parse(await readFile(file, 'utf8'))
 

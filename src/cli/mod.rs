@@ -23,7 +23,7 @@ pub(crate) async fn run() -> Result<std::process::ExitCode> {
         .with_target(false)
         .init();
     let service = match serve {
-        Some((bind, tls_dir)) => Some(repl::mobile::Service::bind(bind, &tls_dir).await?),
+        Some((bind, tls_dir)) => Some(repl::web::Service::bind(bind, &tls_dir).await?),
         None => None,
     };
     startup::run(config, &args.config, service).await

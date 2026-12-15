@@ -7,10 +7,10 @@ mod command;
 mod drama_debug;
 mod execute;
 mod files;
-pub(in crate::cli) mod mobile;
 mod result;
 pub(super) mod selector;
 mod terminal;
+pub(in crate::cli) mod web;
 
 pub(super) async fn run<
     W: StructuredClient + 'static,
@@ -20,7 +20,7 @@ pub(super) async fn run<
     runtime: std::sync::Arc<Orchestrator<W, C, P>>,
     player_character: &str,
     scenes_dir: std::path::PathBuf,
-    service: Option<mobile::Service>,
+    service: Option<web::Service>,
 ) -> Result<std::process::ExitCode> {
     let mut workers = FuturesUnordered::new();
     let terminal = if service.is_none() {

@@ -22,7 +22,7 @@ fn empty_execution(events: Vec<Event>) -> Execution {
 }
 
 #[test]
-fn mobile_notices_are_not_overwritten_by_terminal_render() {
+fn web_notices_are_not_overwritten_by_terminal_render() {
     let cancelled = output(&empty_execution(vec![Event::TurnCancelled])).unwrap();
     assert_eq!(cancelled["notice"], json!("已取消生成"));
     assert!(cancelled.get("text").is_none());

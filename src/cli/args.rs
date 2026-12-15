@@ -12,7 +12,7 @@ pub(super) struct Args {
 
 #[derive(Debug, clap::Subcommand)]
 pub(super) enum Entry {
-    /// 在局域网 IPv4 地址启动手机 HTTPS 配对服务
+    /// 在本机回环或局域网 IPv4 地址启动 HTTPS Web 服务，供浏览器配对游玩
     Serve {
         #[arg(long)]
         bind: std::net::SocketAddrV4,

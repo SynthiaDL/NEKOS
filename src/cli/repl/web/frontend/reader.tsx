@@ -4,7 +4,7 @@ import type { HistoryPage } from './boundary.ts'
 import type { Change, createClient } from './client.ts'
 import type { Speed } from './adv/playback.ts'
 
-type Module = typeof import('./adv/mobile.ts')
+type Module = typeof import('./adv/replay.ts')
 type Client = ReturnType<typeof createClient>
 
 export function createReader(client: Client, focusDraft: () => void, openSaves: () => void) {
@@ -70,7 +70,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
     }
   }
   async function enable() {
-    try { reader ??= await import('./adv/mobile.ts') }
+    try { reader ??= await import('./adv/replay.ts') }
     catch { prefer = false; client.warn('无法加载 ADV 阅读器。'); return }
     if (prefer && !disposed) show(cursor)
   }
@@ -136,7 +136,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
         <article id="pages">
           <Show when={!client.session()}>
             <div class="intro"><img src="/192.png" alt=""/><h3>NEKOS</h3>
-              <p>{client.state() ? '从一段新的故事开始，或接着上次阅读。' : '请连接同一 Wi-Fi，扫描电脑终端二维码。'}</p>
+              <p role="status">{client.state() ? '从一段新的故事开始，或接着上次阅读。' : client.notice() || '正在连接…'}</p>
               <Show when={client.state()}><button class="primary" onClick={openSaves}>选择场景或存档</button></Show>
             </div>
           </Show>

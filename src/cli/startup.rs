@@ -5,7 +5,7 @@ use std::path::Path;
 pub(super) fn run(
     config: StartupConfig,
     config_path: &Path,
-    service: Option<super::repl::mobile::Service>,
+    service: Option<super::repl::web::Service>,
 ) -> impl std::future::Future<Output = Result<std::process::ExitCode>> {
     // Keep the startup future, which owns the complete runtime, off its caller's stack.
     let config_dir = config_path.parent().unwrap_or(Path::new("")).to_path_buf();

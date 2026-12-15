@@ -55,13 +55,13 @@ impl Service {
     pub(in crate::cli) async fn bind(address: SocketAddrV4, dir: &Path) -> Result<Self> {
         ensure!(
             (address.ip().is_private() || address.ip().is_loopback()) && address.port() != 0,
-            "请选择明确的内网 IPv4 和端口"
+            "请指定回环或私网 IPv4 地址和非零端口"
         );
         let certs = CertificateDer::pem_file_iter(dir.join("server.pem"))
-            .context("请先生成手机服务证书")?
+            .context("请先生成 Web 服务证书")?
             .collect::<Result<Vec<_>, _>>()?;
         let key = PrivateKeyDer::from_pem_file(dir.join("server-key.pem"))
-            .context("无法读取手机服务私钥")?;
+            .context("无法读取 Web 服务私钥")?;
         // This LAN profile explicitly selects the classical ring suite.
         #[allow(deprecated)]
         let provider = rustls::crypto::CryptoProvider {
@@ -101,9 +101,9 @@ impl Service {
                         Ok(pair) => pair,
                         Err(error) => {
                             if is_transient_accept_error(error.kind()) {
-                                tracing::debug!(%error, "手机服务接收连接时遇到瞬态错误");
+                                tracing::debug!(%error, "Web 服务接收连接时遇到瞬态错误");
                             } else {
-                                tracing::warn!(%error, "手机服务接收连接失败，稍后重试");
+                                tracing::warn!(%error, "Web 服务接收连接失败，稍后重试");
                                 tokio::time::sleep(Duration::from_millis(50)).await;
                             }
                             continue;
@@ -155,25 +155,28 @@ async fn dispatch(
         && headers.get("host").is_some_and(|v| v == host.as_str())
     {
         let (mime, data): (&str, &[u8]) = match path {
-            "/" => ("text/html; charset=utf-8", include_bytes!("web/index.html")),
+            "/" => (
+                "text/html; charset=utf-8",
+                include_bytes!("frontend/index.html"),
+            ),
             "/app.js" => (
                 "text/javascript",
                 include_bytes!(concat!(env!("OUT_DIR"), "/app.js")),
             ),
-            "/sw.js" => ("text/javascript", include_bytes!("web/sw.js")),
-            "/app.css" => ("text/css", include_bytes!("web/app.css")),
-            "/dialog.css" => ("text/css", include_bytes!("web/dialog.css")),
-            "/adv/adv.css" => ("text/css", include_bytes!("web/adv/adv.css")),
-            "/adv/mobile.js" => (
+            "/sw.js" => ("text/javascript", include_bytes!("frontend/sw.js")),
+            "/app.css" => ("text/css", include_bytes!("frontend/app.css")),
+            "/dialog.css" => ("text/css", include_bytes!("frontend/dialog.css")),
+            "/adv/adv.css" => ("text/css", include_bytes!("frontend/adv/adv.css")),
+            "/adv/replay.js" => (
                 "text/javascript",
-                include_bytes!(concat!(env!("OUT_DIR"), "/adv/mobile.js")),
+                include_bytes!(concat!(env!("OUT_DIR"), "/adv/replay.js")),
             ),
             "/manifest.webmanifest" => (
                 "application/manifest+json",
-                include_bytes!("web/manifest.webmanifest"),
+                include_bytes!("frontend/manifest.webmanifest"),
             ),
-            "/192.png" => ("image/png", include_bytes!("web/192.png")),
-            "/512.png" => ("image/png", include_bytes!("web/512.png")),
+            "/192.png" => ("image/png", include_bytes!("frontend/192.png")),
+            "/512.png" => ("image/png", include_bytes!("frontend/512.png")),
             _ => return StatusCode::NOT_FOUND.into_response(),
         };
         ([(header::CONTENT_TYPE, mime)], data).into_response()

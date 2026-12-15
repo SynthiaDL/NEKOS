@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { replayPages } from '../src/cli/repl/mobile/web/adv/pages.ts'
-import { renderStage } from '../src/cli/repl/mobile/web/adv/stage.ts'
-import { actorTracks, frameAt, readStory } from '../src/cli/repl/mobile/web/adv/story.ts'
+import { replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
+import { renderStage } from '../src/cli/repl/web/frontend/adv/stage.ts'
+import { actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 
 const base = 'http://localhost:3000/reader/'
 const actor = (id, x) => ({ id, src: './assets/' + id + '.png', x, focus: true })
@@ -129,7 +129,7 @@ test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的�
 })
 
 
-test('手机端仅对有明确语法的台词提取说话人，动作和跨行旁白保留原文', () => {
+test('Web 客户端仅对有明确语法的台词提取说话人，动作和跨行旁白保留原文', () => {
   const story = {
     opening: '### 开场\n\n[第一段。\n\n第二段。]',
     openingBackground: '/adv/open.png',

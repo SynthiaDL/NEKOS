@@ -200,7 +200,10 @@ pub(super) fn decode(
         .check(false);
     }
     if !is_paired(extract_cookie(headers)) {
-        return Err(error(StatusCode::UNAUTHORIZED, "请扫描电脑上的二维码配对"));
+        return Err(error(
+            StatusCode::UNAUTHORIZED,
+            "请打开终端中的配对链接或扫描二维码",
+        ));
     }
     let action = match (wire.method.clone(), wire.path.as_str()) {
         (Method::POST, "/api/logout") => UncheckedAction::Logout,

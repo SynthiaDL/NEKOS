@@ -18,7 +18,7 @@ fn wire(headers: HeaderMap, method: Method, path: &str, body: &[u8]) -> WireRequ
 }
 
 #[test]
-fn phone_permissions_and_modes_are_checked_after_cli_parsing() {
+fn web_permissions_and_modes_are_checked_after_cli_parsing() {
     for (path, input) in [
         ("/api/command", ":quit"),
         ("/api/command", ":export --force secret"),

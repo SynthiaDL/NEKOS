@@ -15,5 +15,5 @@
     "noUnusedParameters": true,
     "types": []
   },
-  "include": ["src/cli/repl/mobile/web"]
+  "include": ["src/cli/repl/web/frontend"]
 }

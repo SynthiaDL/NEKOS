@@ -1,30 +1,32 @@
-# 手机服务
+# Web 服务
 
-[服务入口](../../../src/cli/repl/mobile/mod.rs)沿用[终端前台生命周期](cli.md)。监听前检查显式私网或回环地址，HTTPS 使用 [rustls 的 TLS 1.3 套件](https://docs.rs/rustls/latest/rustls/crypto/ring/cipher_suite/static.TLS13_AES_256_GCM_SHA384.html)。证书签发与信任步骤见[手机指南](../../user/mobile.md)。网页随二进制嵌入，安装条件见 [MDN](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable)。
+[服务入口](../../../src/cli/repl/web/mod.rs)沿用[终端前台生命周期](cli.md)。监听前检查显式私网或回环地址，HTTPS 使用 [rustls 的 TLS 1.3 套件](https://docs.rs/rustls/latest/rustls/crypto/ring/cipher_suite/static.TLS13_AES_256_GCM_SHA384.html)。证书签发与信任步骤见[浏览器游玩指南](../../user/web.md)。网页随二进制嵌入，安装条件见 [MDN](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable)。
 
 ## 请求和并发
 
-- [传输层](../../../src/cli/repl/mobile/transport.rs)限制连接、握手、请求体和静态资源范围，并统一附加响应安全头。[请求边界](../../../src/cli/repl/mobile/boundary.rs)先校验同源与配对会话，再解析请求和命令，最后按已解析变体通过穷举 `match` 决定手机权限与快照发布策略。新增命令时编译器会强制显式决定手机权限与是否更新发布快照。
-- 一个前台任务持有执行器、配对状态、已接受的操作 ID 和已发布快照。连接任务通过有界通道提交消息。二维码令牌仅可换取一次 Cookie，退出后撤销并关闭旧订阅。公开静态资源不含会话数据，服务工作线程只缓存白名单资源。
+- [传输层](../../../src/cli/repl/web/transport.rs)限制连接、握手、请求体和静态资源范围，并统一附加响应安全头。[请求边界](../../../src/cli/repl/web/boundary.rs)先校验同源与配对会话，再解析请求和命令，最后按已解析变体通过穷举 `match` 决定 Web 客户端权限与快照发布策略。新增命令时编译器会强制显式决定 Web 客户端权限与是否更新发布快照。
+- 一个前台任务持有执行器、配对状态、已接受的操作 ID 和已发布快照。连接任务通过有界通道提交消息。终端链接与二维码包含同一个一次性令牌，服务同时只接受一个配对会话。令牌仅可换取一次 Cookie，退出后撤销并关闭旧订阅。公开静态资源不含会话数据，服务工作线程只缓存白名单资源。
 - 快照版本是服务端生成的不透明标识，绑定选中的存档、提交边界和建议。每次写操作结算后重新发布，包含失败和取消。重复 ID 只确认已接收，过期版本拒绝，浏览器不会自动重发生成。服务重启后凭据与版本一起失效。编排器内部重试继续使用原有请求身份。浏览器等待目标历史加载成功后一起切换快照和草稿。提交期间锁定输入框，仅在对应操作成功时清空提交的草稿。
 - 生成期间仍处理状态、已提交历史、下载、取消和授权消息。取消只作用于匹配的在途操作，连接断开不影响执行。SSE 通知允许合并，重连以状态接口为准。只读调试复用终端的内存渲染，独立返回，调试正文不进入状态推送。导出复用同一 Markdown 编码器。
 
 ## 两种阅读视图
 
-[Solid 界面](../../../src/cli/repl/mobile/web/app.tsx)按连接和任务状态控制菜单与输入。[客户端](../../../src/cli/repl/mobile/web/client.ts)统一处理配对、版本同步、按档草稿、命令、取消和历史分页。[响应边界](../../../src/cli/repl/mobile/web/boundary.ts)检查快照、命令结果和历史窗口，历史页必须匹配请求结束位置。文字模式默认启用，ADV 模式按需加载[手机适配器](../../../src/cli/repl/mobile/web/adv/mobile.ts)，两者共享同一批已提交历史。切换视图不重新提交请求。新增回合只追加新页，切档在目标快照与历史同时就绪后换视图。更早历史只接入相同版本。回看和自动播放不写入故事。
+[Solid 界面](../../../src/cli/repl/web/frontend/app.tsx)按连接和任务状态控制菜单与输入。[客户端](../../../src/cli/repl/web/frontend/client.ts)统一处理配对、版本同步、按档草稿、命令、取消和历史分页。[响应边界](../../../src/cli/repl/web/frontend/boundary.ts)检查快照、命令结果和历史窗口，历史页必须匹配请求结束位置。文字模式默认启用，ADV 模式按需加载[ADV 历史适配器](../../../src/cli/repl/web/frontend/adv/replay.ts)，两者共享同一批已提交历史。切换视图不重新提交请求。新增回合只追加新页，切档在目标快照与历史同时就绪后换视图。更早历史只接入相同版本。回看和自动播放不写入故事。
 
-[分页适配器](../../../src/cli/repl/mobile/web/adv/pages.ts)先按段展示存档中的玩家输入，再按现有正文格式拆分显示。输入只取原文显式署名，不能用当前主控补写历史。未署名的输入按旁白显示，空输入跳过。输入页与正文页分别编号，回看共用相同页序，不重复插入玩家原文。
+[分页适配器](../../../src/cli/repl/web/frontend/adv/pages.ts)先按段展示存档中的玩家输入，再按现有正文格式拆分显示。输入只取原文显式署名，不能用当前主控补写历史。未署名的输入按旁白显示，空输入跳过。输入页与正文页分别编号，回看共用相同页序，不重复插入玩家原文。
 
 横屏限制作用于 ADV 阅读器。触屏设备上尝试锁定横屏，失败时靠布局提示旋转。阅读时舞台占满窗口，底部通栏在对白和回复之间切换，历史导航放在回看中。竖屏、切到后台、编辑回复或打开菜单时暂停阅读计时，已提交的生成操作继续由服务端处理。退出 ADV 时释放方向锁。
 
-菜单、建议和回看共用[弹窗组件](../../../src/cli/repl/mobile/web/dialog.tsx)与[布局](../../../src/cli/repl/mobile/web/dialog.css)。标题与关闭操作固定在滚动区外。切换菜单页时从顶部开始，回看打开时定位到已读内容末尾。手机与独立预览都提供这份样式。
+菜单、建议和回看共用[弹窗组件](../../../src/cli/repl/web/frontend/dialog.tsx)与[布局](../../../src/cli/repl/web/frontend/dialog.css)。标题与关闭操作固定在滚动区外。切换菜单页时从顶部开始，回看打开时定位到已读内容末尾。Web 客户端与独立预览都提供这份样式。
 
-[阅读器](../../../src/cli/repl/mobile/web/reader.tsx)负责模式切换和阅读位置。独立预览和手机共用 [ADV 控件](../../../src/cli/repl/mobile/web/adv/view.tsx)。[播放时间轴](../../../src/cli/repl/mobile/web/adv/playback.ts)直接驱动打字和[舞台](../../../src/cli/repl/mobile/web/adv/stage.ts)，只把翻页、完成和自动播放状态通知界面。卸载时停止动画、释放监听和预载引用。
+[阅读器](../../../src/cli/repl/web/frontend/reader.tsx)负责模式切换和阅读位置。独立预览和 Web 客户端共用 [ADV 控件](../../../src/cli/repl/web/frontend/adv/view.tsx)。[播放时间轴](../../../src/cli/repl/web/frontend/adv/playback.ts)直接驱动打字和[舞台](../../../src/cli/repl/web/frontend/adv/stage.ts)，只把翻页、完成和自动播放状态通知界面。卸载时停止动画、释放监听和预载引用。
 
 ## 构建与验证
 
-按[仓库说明](../../../README.md)安装 Node 和锁定依赖。运行 `npm run build` 做严格类型检查并将手机脚本输出至 `target/mobile/`，`npm test` 检查独立预览、分页和离线回放。常规 Cargo 编译和两平台打包由[构建脚本](../../../build.rs)调用同一个 [Vite 构建入口](../../../scripts/build-web.mjs)，直接从 Cargo 输出目录嵌入脚本，无需启动开发服务器。构建不会安装依赖。变更输出文件时要同步检查构建入口、传输层白名单和[服务工作线程](../../../src/cli/repl/mobile/web/sw.js)。独立预览只在内存中构建预览入口。
+桌面、平板和手机共用 Web 客户端，布局随窗口尺寸变化，方向锁只在粗指针设备上尝试。
 
-运行工作区测试。移动端自动化另需 Chrome 和支持内置 WebSocket 的 Node。用签发脚本为回环地址生成独立测试证书，将证书目录的绝对路径放入环境变量 `NEKOS_TEST_TLS`，将 Chrome 路径放入 `CHROME`。运行 `cargo test --bin nekos --no-run`，把输出中的测试程序路径传给 `node scripts/test-mobile.mjs <测试程序路径>`。测试使用临时数据库、离线模型和独立浏览器配置，先用测试根校验证书和套件，浏览器模拟中忽略测试 CA 信任错误。不会更改系统信任。
+按[仓库说明](../../../README.md)安装 Node 和锁定依赖。运行 `npm run build` 做严格类型检查并将 Web 客户端脚本输出至 `target/web/`，`npm test` 检查独立预览、分页和离线回放。常规 Cargo 编译和两平台打包由[构建脚本](../../../build.rs)调用同一个 [Vite 构建入口](../../../scripts/build-web.mjs)，直接从 Cargo 输出目录嵌入脚本，无需启动开发服务器。构建不会安装依赖。变更输出文件时要同步检查构建入口、传输层白名单和[服务工作线程](../../../src/cli/repl/web/frontend/sw.js)。独立预览只在内存中构建预览入口。
 
-真机验收需另行核对 Android 信任安装、扫码、桌面独立窗口、锁屏恢复、中文输入法、长按复制及下载目录。验证断网重连、取消与重复提交时，同时检查尝试记录和存档回合数。
+运行工作区测试。[浏览器测试](../../../scripts/test-web.mjs)分别使用桌面窗口和移动设备模拟，检查鼠标、键盘与触控交互。运行测试需要 Chrome 和支持内置 WebSocket 的 Node。用签发脚本为回环地址生成独立测试证书，将证书目录的绝对路径放入环境变量 `NEKOS_TEST_TLS`，将 Chrome 路径放入 `CHROME`。运行 `cargo test --bin nekos --no-run`，把输出中的测试程序路径传给 `node scripts/test-web.mjs <测试程序路径>`。测试使用临时数据库、离线模型和独立浏览器配置，先用测试根校验证书和套件，浏览器测试中忽略测试 CA 信任错误。不会更改系统信任。
+
+真机验收需另行核对桌面证书信任、直接打开配对链接、Android 信任安装、扫码、桌面独立窗口、锁屏恢复、中文输入法、长按复制及下载目录。验证断网重连、取消与重复提交时，同时检查尝试记录和存档回合数。

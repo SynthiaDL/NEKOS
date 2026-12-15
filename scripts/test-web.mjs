@@ -9,8 +9,8 @@ import {setTimeout as wait} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import {preview} from './adv-preview.mjs';
 
-const profile=await mkdtemp(join(tmpdir(),'nekos-mobile-'));
-const fixture=spawn(process.argv[2],['mobile_browser_fixture','--ignored','--nocapture']);
+const profile=await mkdtemp(join(tmpdir(),'nekos-web-'));
+const fixture=spawn(process.argv[2],['web_browser_fixture','--ignored','--nocapture']);
 let browser, tour;
 async function line(child,pattern){
  let log='';
@@ -80,8 +80,26 @@ try{
   window.execute=async input=>api('command',{input,id:crypto.randomUUID(),version:(await api('state')).version});
   window.connected=()=>$('link')?.dataset.ok==='true';
  `});
- const viewport=(width,height)=>call('Emulation.setDeviceMetricsOverride',{width,height,mobile:true,deviceScaleFactor:2});
- await viewport(390,844);
+ async function viewport(width,height,device){
+  const mobile=device==='touch';
+  await call('Emulation.setDeviceMetricsOverride',{width,height,mobile,deviceScaleFactor:mobile?2:1});
+  await call('Emulation.setTouchEmulationEnabled',{enabled:mobile});
+ }
+ const touchViewport=(w,h)=>viewport(w,h,'touch');
+ const desktop=(w,h)=>viewport(w,h,'desktop');
+ async function click(selector){
+  const point=await js(`(() => {
+   const rect=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+   return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+  })()`);
+  for(const type of ['mousePressed','mouseReleased']){
+   await call('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+  }
+ }
+ async function key(key,code=key){
+  for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key,code});
+ }
+ await desktop(1440,900);
  await call('Page.navigate',{url});
  await until('document.querySelector("#pages button")');
  assert.equal(await js('location.hash+document.cookie'),'');
@@ -90,15 +108,32 @@ try{
  await js("typeDraft('先写一段');$('send').click()");
  await until("api('state').then(state=>state?.last.status==='failed'&&!draft.disabled)");
  assert.equal(await js('draft.value'),'先写一段');
- await js("document.querySelector('#pages button').click()");
+ await click('#pages button');
  await until("document.querySelector('#scenes button:not(:disabled)')");
- await js("document.querySelector('#scenes button').click()");
+ await click('#scenes button');
  await until("api('state').then(state=>state.session?.count===0&&!$('mode').disabled&&!draft.disabled&&!state.active)");
- await js("typeDraft('模式切换保留草稿');$('mode').click()");
+ await js("typeDraft('模式切换保留草稿')");
+ await click('#mode');
+ await until("$('adv').dataset.ready==='yes'&&$('adv').dataset.complete==='true'");
+ assert.equal(await js("navigator.maxTouchPoints===0&&innerWidth===1440"),true);
+ await key('h','KeyH');
+ await until("$('adv').classList.contains('adv-hidden')");
+ await key('h','KeyH');
+ await key('l','KeyL');
+ await until("document.querySelector('#adv dialog[open]')");
+ await click('#adv .dialog-close');
+ await until("document.activeElement===$('adv')");
+ await key('ArrowRight');
+ await until("document.activeElement===draft&&!$('composer').hidden");
+ await key('Escape');
+ await until("$('composer').hidden&&draft.value==='模式切换保留草稿'");
+ await click('#mode');
+ await touchViewport(390,844);
+ await js("$('mode').click()");
  await until("$('adv').dataset.ready==='yes'&&$('adv').dataset.turn==='0'");
  await until("document.querySelector('.adv-rotate').offsetHeight>0");
  assert.equal(await js("document.querySelector('.adv-stage').offsetHeight===0&&$('mode').offsetWidth>0"),true);
- await viewport(844,390);
+ await touchViewport(844,390);
  await until("document.querySelector('.adv-stage').offsetHeight>0&&$('adv').dataset.complete==='true'");
  await until("document.querySelector('#adv .adv-bg')?.naturalWidth>0");
  assert.equal(await js("new URL(document.querySelector('#adv .adv-bg').src).pathname"),'/adv/living-morning.png');
@@ -107,7 +142,7 @@ try{
  assert.equal(await js("document.querySelector('[data-speed]').selectedOptions[0].text"),'标准');
  await js("$('menu').click()");
  for (const [width,height] of [[568,320],[844,390]]) {
-  await viewport(width,height);
+  await touchViewport(width,height);
   await until("innerWidth==="+width);
   assert.equal(await js(`(() => {
     const body=panel.querySelector('.dialog-body');
@@ -123,8 +158,9 @@ try{
  await js("$('mode').click()");
  await until("story.hidden&&$('adv').dataset.ready==='yes'");
  assert.equal(await js("document.querySelector('[data-speed]').value"),'fast');
- for (const [width,height] of [[1440,900],[568,320],[844,390]]) {
-  await viewport(width,height);
+ for (const [resize,width,height] of [[desktop,1440,900],[desktop,1920,1080],[touchViewport,1024,768],[touchViewport,568,320],[touchViewport,844,390]]) {
+  await resize(width,height);
+  assert.equal(await js("navigator.maxTouchPoints>0"),resize===touchViewport);
   await until("$('adv').offsetHeight===innerHeight&&$('composer').hidden");
   assert.equal(await js(`(() => {
     const rect=selector=>document.querySelector(selector).getBoundingClientRect();
@@ -147,9 +183,9 @@ try{
  await js("$('resume').click()");
  assert.equal(await js("$('composer').hidden&&draft.value==='模式切换保留草稿'"),true);
  await js("$('reply').click()");
- await viewport(844,225);
+ await touchViewport(844,225);
  await until("$('draft').getBoundingClientRect().bottom<=innerHeight&&$('send').offsetWidth>0");
- await viewport(844,390);
+ await touchViewport(844,390);
  await js("typeDraft('嘉祥：早安');$('send').click()");
  await until("api('state').then(state=>state?.session?.count===1&&$('pages')?.textContent.includes('欢迎回来'))");
  await until("!draft.disabled&&draft.value===''");
@@ -164,9 +200,9 @@ try{
  await js("document.querySelector('#adv [data-action=advance]').click()");
  await until("$('adv').dataset.complete==='true'&&document.querySelector('#adv .adv-line').textContent.includes('欢迎回来')");
  assert.equal(await js("document.querySelector('#adv .adv-name').textContent"),'香草');
- await viewport(390,844);
+ await touchViewport(390,844);
  await until("document.querySelector('.adv-rotate').offsetHeight>0");
- await viewport(844,390);
+ await touchViewport(844,390);
  await until("document.querySelector('.adv-stage').offsetHeight>0");
  assert.equal(await js("$('adv').dataset.page"),'1-1');
  await js("document.querySelector('#adv [data-action=advance]').click()");
@@ -185,10 +221,10 @@ try{
  await until("api('state').then(state=>state?.active?.cancel&&!$('cancel').hidden&&state.active.phase!=='处理中')");
  assert.equal(await js("execute(':continue').catch(e=>'busy')"),'busy');
  assert.equal(await js("draft.disabled&&draft.value===':options'"),true);
- await viewport(844,225);
+ await touchViewport(844,225);
  await until("$('cancel').offsetHeight>0&&$('cancel').getBoundingClientRect().bottom<=innerHeight");
  await js("$('cancel').click()");
- await viewport(844,390);
+ await touchViewport(844,390);
  await until("api('state').then(state=>state.last.status==='cancelled'&&!draft.disabled)");
  assert.equal(await js("draft.value"),':options');
  await js("openPage('ideas');$('suggest').click()");
@@ -207,13 +243,11 @@ try{
   for(let i=0;i<8;i++)$('options').append($('options').firstElementChild.cloneNode(true));
   window.headerTop=panel.querySelector('header').getBoundingClientRect().top`);
  assert.equal(await js("scroller.scrollHeight>scroller.clientHeight&&scroller.scrollWidth===scroller.clientWidth"),true);
- await call('Emulation.setTouchEmulationEnabled',{enabled:true});
  const touch=(type,y)=>call('Input.dispatchTouchEvent',{type,touchPoints:y?[{x:300,y}]:[]});
  await touch('touchStart',300);
  for(const y of [274,238,200,160,125])await touch('touchMove',y);
  await touch('touchEnd');
  await until("scroller.scrollTop>0");
- await call('Emulation.setTouchEmulationEnabled',{enabled:false});
  await js("scroller.scrollTop=scroller.scrollHeight");
  assert.equal(await js(`panel.scrollTop===0&&panel.querySelector('header').getBoundingClientRect().top===headerTop
   &&$('options').lastElementChild.getBoundingClientRect().bottom<=scroller.getBoundingClientRect().bottom+1`),true);
@@ -265,6 +299,7 @@ try{
  await call('Page.reload');
  await until("api('state').then(state=>state.session?.count===16&&$('pages')&&!pages.textContent.includes('早安'))");
  await until("$('adv').dataset.turn==='16'&&!$('adv-earlier').disabled");
+ await desktop(1440,900);
  const log="document.querySelector('#adv [data-action=history]').click()";
  await js(log);
  assert.equal(await js("$('adv-earlier').closest('dialog').open"),true);
@@ -272,7 +307,10 @@ try{
   const body=document.querySelector('#adv dialog[open] .dialog-body');
   return body.scrollTop>0&&body.scrollTop+body.clientHeight>=body.scrollHeight-1;
  })()`),true);
- await js("$('adv-earlier').click()");
+ const atEnd=await js("document.querySelector('#adv dialog[open] .dialog-body').scrollTop");
+ await call('Input.dispatchMouseEvent',{type:'mouseWheel',x:720,y:450,deltaX:0,deltaY:-180});
+ await until("document.querySelector('#adv dialog[open] .dialog-body').scrollTop<"+atEnd);
+ await click('#adv-earlier');
  await until("$('adv-earlier').disabled&&$('adv').dataset.turn==='1'");
  assert.equal(await js("$('adv').dataset.page"),'1-input-0');
  await js(log);
@@ -286,7 +324,7 @@ try{
  await until("$('adv').dataset.turn==='16'");
  assert.equal(await js("document.body.scrollWidth<=innerWidth"),true);
  await js("$('mode').click()");
- await viewport(390,844);
+ await touchViewport(390,844);
  await call('Page.reload');
  await until("api('state').then(state=>state.session?.count===16&&$('pages')&&!pages.textContent.includes('早安')&&$('subtitle').textContent.endsWith('第 16 回合')&&!story.hidden)");
  await js("story.scrollTop=0");
@@ -301,9 +339,9 @@ try{
  assert.equal(await js("document.querySelector('link[rel=manifest]').href.endsWith('/manifest.webmanifest')"),true);
  await js('navigator.serviceWorker.ready.then(()=>true)');
  assert.equal(await js("caches.keys().then(async keys=>(await (await caches.open(keys[0])).keys()).some(r=>r.url.includes('/api/')))"),false);
- assert.equal(await js("caches.match('/adv/mobile.js').then(Boolean)"),true);
+ assert.equal(await js("caches.match('/adv/replay.js').then(Boolean)"),true);
  assert.equal(await js("caches.match('/dialog.css').then(Boolean)"),true);
- await viewport(844,390);
+ await touchViewport(844,390);
  await js("$('mode').click()");
  await until("$('adv').dataset.ready==='yes'");
  await js("openPage('saves')");
@@ -318,7 +356,12 @@ try{
  assert.equal(await js("$('adv').childElementCount===0&&!$('draft').value"),true);
  assert.equal(await js("fetch('/api/state').then(r=>r.status)"),401);
 
- // The independent preview must render the same controls without a mobile server.
+ await until("document.querySelector('#pages .intro')?.textContent.includes('配对链接')");
+ assert.equal(await js("$('notice').hidden&&$('composer').hidden"),true);
+ await desktop(1440,900);
+ assert.equal(await js("document.body.scrollWidth<=innerWidth"),true);
+
+ // The independent preview must render the same controls without the Web service.
  tour=await preview({scene:'la-soleil-sunday'});
  await call('Page.navigate',{url:tour.url});
  await until("document.querySelector('#adv .adv-bg')?.naturalWidth>0");
@@ -327,11 +370,11 @@ try{
  await until("$('adv').dataset.complete==='true'");
  await js("document.querySelector('[data-action=advance]').click()");
  await until("$('adv').dataset.index==='1'");
- await js("document.querySelector('[data-action=back]').click()");
+ await key('ArrowLeft');
  assert.equal(await js("$('adv').dataset.index==='0'&&$('adv').dataset.complete==='true'"),true);
  assert.equal(await js("navigator.serviceWorker.getRegistrations().then(r=>r.length)"),0);
  ws.close();
- console.log('Mobile Chrome + TLS offline fixture passed');
+ console.log('Web client Chrome + TLS offline fixture passed');
 }finally{
  tour?.server.close();
  fixture.kill();

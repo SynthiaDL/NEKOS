@@ -1,2 +1,2 @@
 *.toml text eol=lf
-scripts/mobile-cert.sh text eol=lf
+scripts/web-cert.sh text eol=lf
