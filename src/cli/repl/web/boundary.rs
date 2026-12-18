@@ -32,6 +32,7 @@ pub(super) enum Action {
     State,
     Events,
     History(usize, Uuid),
+    Image(Uuid),
     Export(Uuid),
     Cancel(Uuid),
     Help(String),
@@ -49,6 +50,7 @@ enum UncheckedAction {
     State,
     Events,
     History(usize, Uuid),
+    Image(Uuid),
     Export(Uuid),
     Cancel(Uuid),
     Help(String),
@@ -94,6 +96,7 @@ fn classify(command: &Command, debug: bool) -> Option<ExecutionMode> {
         | Command::DebugContext
         | Command::DebugConfig
         | Command::DebugLanes
+        | Command::DebugAdv { .. }
         | Command::DebugOptions { .. }
         | Command::DebugPlanning(_)
         | Command::DebugDrama(_)
@@ -107,6 +110,7 @@ fn classify(command: &Command, debug: bool) -> Option<ExecutionMode> {
         Command::SessionNew(None | Some(SessionSceneSource::Id(_)))
         | Command::SessionLoad(_)
         | Command::PlayerSet(_)
+        | Command::AdvRetry(_)
         | Command::Fork { .. } => (!debug).then_some(ExecutionMode::Mutating { generates: false }),
         Command::Turn(_)
         | Command::Continue
@@ -123,6 +127,7 @@ impl Request<Unchecked, UncheckedAction> {
             UncheckedAction::Logout => Action::Logout,
             UncheckedAction::State => Action::State,
             UncheckedAction::Events => Action::Events,
+            UncheckedAction::Image(id) => Action::Image(id),
             UncheckedAction::History(end, version) => Action::History(end, version),
             UncheckedAction::Export(version) => Action::Export(version),
             UncheckedAction::Cancel(id) => Action::Cancel(id),
@@ -209,6 +214,13 @@ pub(super) fn decode(
         (Method::POST, "/api/logout") => UncheckedAction::Logout,
         (Method::GET, "/api/state") => UncheckedAction::State,
         (Method::GET, "/api/events") => UncheckedAction::Events,
+        (Method::GET, path) if path.starts_with("/api/adv/") => {
+            let id = path
+                .strip_prefix("/api/adv/")
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .ok_or_else(invalid)?;
+            UncheckedAction::Image(id)
+        }
         (Method::GET, "/api/history") => UncheckedAction::History(
             single_header("x-before")
                 .and_then(|v| v.parse().ok())

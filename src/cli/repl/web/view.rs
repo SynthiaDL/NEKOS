@@ -14,6 +14,8 @@ pub(super) struct Published {
     pub version: Uuid,
     pub info: Value,
     story: Option<Arc<StoryContext>>,
+    adv: Arc<nekos::components::adv::Timeline>,
+    images: Option<nekos::orchestrator::ImageAccess>,
 }
 impl Published {
     pub(super) fn empty() -> Self {
@@ -21,6 +23,8 @@ impl Published {
             version: Uuid::now_v7(),
             info: Value::Null,
             story: None,
+            adv: Arc::default(),
+            images: None,
         }
     }
 
@@ -35,16 +39,21 @@ impl Published {
             return Ok(Self::empty());
         };
         let version = Uuid::now_v7();
-        let story = executor.context().await?;
+        let snapshot = executor.snapshot(id).await?;
         let echo = executor.session_echo(id).await?;
         let info = json!({"id":id,"scene":echo.scene_title.or(echo.scene_id),"player":echo.player_character,"count":echo.turn_count,"time":echo.world_time,"options":echo.options.as_ref().map(|o|&o.options)});
         Ok(Self {
             version,
             info,
-            story: Some(story),
+            story: Some(snapshot.story),
+            adv: snapshot.adv,
+            images: Some(executor.image_access()),
         })
     }
 
+    pub fn image(&self, id: Uuid) -> Option<nekos::orchestrator::ImageAccess> {
+        self.images.clone().filter(|_| self.adv.permits(id))
+    }
     pub fn page(&self, end: usize) -> Response {
         let Some(story) = &self.story else {
             return super::stale();
@@ -58,11 +67,23 @@ impl Published {
             .map(|row| {
                 json!({
                     "turn":row.turn.turn_sequence, "input":row.turn.user_input,
-                    "time":row.turn.end_time, "body":row.narrative
+                    "time":row.turn.end_time, "body":row.narrative,
+                    "backgrounds":self.adv.get(&row.turn.id).and_then(nekos::components::adv::CheckedTrack::backgrounds)
                 })
             })
             .collect();
-        Json(json!({"before":start,"opening":(start==0).then_some(&story.scene_context),"turns":turns})).into_response()
+        let opening_background = if start == 0 {
+            nekos::components::adv::opening_background(story.session.scene_id.as_deref())
+        } else {
+            None
+        };
+        Json(json!({
+            "before":start,
+            "opening":(start==0).then_some(&story.scene_context),
+            "openingBackground":opening_background,
+            "turns":turns
+        }))
+        .into_response()
     }
     pub fn download(&self) -> Response {
         let Some(story) = &self.story else {
@@ -89,7 +110,8 @@ pub(super) fn output(execution: &Execution) -> Result<Value> {
     let mut notice: Option<String> = None;
     for event in &execution.events {
         match event {
-            Event::DebugOptions { json: true, .. }
+            Event::DebugAdv { json: true, .. }
+            | Event::DebugOptions { json: true, .. }
             | Event::Drama {
                 view: Some(DramaAction::Json),
                 ..
@@ -123,6 +145,10 @@ pub(super) fn output(execution: &Execution) -> Result<Value> {
             }
             Event::OptionPrefill { input, .. } => {
                 data["prefill"] = json!(input);
+                render = false;
+            }
+            Event::AdvRetry => {
+                notice = Some("已请求重试缺图，稍后可重播该页。".into());
                 render = false;
             }
             Event::TurnCancelled => {

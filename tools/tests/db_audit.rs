@@ -743,27 +743,28 @@ fn detects_session_stability_anomalies() {
     let conn = create_current_db(&db_path);
 
     // 3 consecutive cold starts on CLI backend -> session_cold_start_churn
-    for i in 0..3 {
-        insert_stage(
-            &conn,
-            &StageSeed {
-                attempt_id: &format!("att-churn-{i}"),
-                stage_index: 0,
-                session_id: "sess-churn",
-                stage: "writer",
-                backend: "antigravity",
-                model: "gemini-pro",
-                input: Some("turn"),
-                output: "ok",
-                usage: usage(600, 0, 100),
-                created_at: 1_700_000_000 + i * 10,
-                cli_version: Some("1.5.12"),
-                instructions_bytes: Some(500),
-                session_reused: Some(false),
-            },
-        );
+    for stage in ["writer", "adv_image", "adv_selection"] {
+        for i in 0..3 {
+            insert_stage(
+                &conn,
+                &StageSeed {
+                    attempt_id: &format!("att-churn-{stage}-{i}"),
+                    stage_index: 0,
+                    session_id: "sess-churn",
+                    stage,
+                    backend: "antigravity",
+                    model: "gemini-pro",
+                    input: Some("turn"),
+                    output: "ok",
+                    usage: usage(600, 0, 100),
+                    created_at: 1_700_000_000 + i * 10,
+                    cli_version: Some("1.5.12"),
+                    instructions_bytes: Some(500),
+                    session_reused: Some(false),
+                },
+            );
+        }
     }
-
     insert_attempt(&conn, "active", "sess-churn", 1_700_000_100);
     conn.execute(
         "UPDATE generation_attempts SET status='running' WHERE id='active'",
@@ -798,7 +799,7 @@ fn detects_session_stability_anomalies() {
                 session_id: "sess-churn",
                 lane: "writer",
                 state,
-                attempt_id: Some("att-churn-2"),
+                attempt_id: Some("att-churn-writer-2"),
                 updated_at: 1_700_000_100 + i64::try_from(idx).unwrap(),
             },
         );

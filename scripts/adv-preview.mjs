@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 import { bundle } from './build-web.mjs'
-import { bindBackgrounds } from './adv-backgrounds.mjs'
+import { bindBackgrounds, catalogId, requirePng } from './adv-backgrounds.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const web = join(root, 'src/cli/repl/web/frontend/adv')
@@ -19,7 +19,7 @@ export function tour(bundle, scene) {
   const entries = new Map()
   for (const entry of bundle.backgrounds) {
     const {id, place, condition, title, caption} = entry
-    if (!/^[a-z][a-z0-9-]+$/.test(id) || entries.has(id) ||
+    if (!catalogId(id) || entries.has(id) ||
         ![id, place, condition, title, caption].every(s => typeof s === 'string' && s.trim())) {
       throw new Error('背景条目无效或重复')
     }
@@ -75,7 +75,7 @@ export async function preview({scene, story} = {}) {
       const actual = await realpath(join(folder, basename(pathname)))
       if (dirname(actual) !== folder) throw new Error('素材不能指向外部目录')
       const buf = await readFile(actual)
-      if (!buf.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))) throw new Error('无效的 PNG')
+      requirePng(buf)
       items.set(pathname, ['image/png',buf])
     }
   }

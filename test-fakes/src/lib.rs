@@ -103,6 +103,8 @@ pub struct TurnControl {
     pub bad_line: bool,
     pub emit_forbidden_tool: bool,
     #[serde(default)]
+    pub image_context_exceeded: bool,
+    #[serde(default)]
     pub sibling_tool_calls: usize,
     pub advertise_unexpected_tool: bool,
     pub omit_finish: bool,

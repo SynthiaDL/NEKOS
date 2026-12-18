@@ -237,6 +237,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                             &format!("expression_task:{}:error", task.id),
                             client.backend_name(),
                             client.model_name(),
+                            None,
                             format!("{error:#}"),
                         )
                         .await?;
@@ -280,6 +281,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                         "repetition_error",
                         client.backend_name(),
                         client.model_name(),
+                        None,
                         format!("{error:#}"),
                     )
                     .await?;
@@ -381,6 +383,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                             &format!("audit_{}_error", audit_config.id),
                             self.audit_clients[&audit_config.id].backend_name(),
                             self.audit_clients[&audit_config.id].model_name(),
+                            None,
                             format!("{error:#}"),
                         )
                         .await?;

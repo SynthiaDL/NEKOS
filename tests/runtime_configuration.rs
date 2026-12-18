@@ -33,6 +33,7 @@ type Bindings = Clients<UncalledClient, UncalledClient, UncalledClient>;
 
 fn clients(config: &StartupFixture) -> Bindings {
     Clients {
+        adv: None,
         draft: UncalledClient,
         revision: UncalledClient,
         audits: config

@@ -48,7 +48,7 @@ cargo clippy --workspace --all-targets
 
 ## 打包与分发
 
-在对应平台构建 x86-64 发布包与 `.sha256` 校验文件。产物位于 `dist/`，含主程序、数据库迁移工具、配置、提示词、内置日常场景与离线用户文档。
+在对应平台构建 x86-64 发布包与 `.sha256` 校验文件。产物位于 `dist/`，含主程序、数据库迁移工具、配置、提示词、内置日常场景、共享背景包与离线用户文档。两个平台均按场景素材清单收集[分层美术设定与验收说明](assets/la-soleil/review.md)和背景图，Linux 打包还需 Python 3。
 
 ```sh
 bash scripts/package-linux-gnu.sh

@@ -29,6 +29,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 | 明确改动归属、Typestate 校验边界、显式配置与审批流程 | [开发规则与设计变更](dev/development.md) |
 | 理解组件所有权、单 session 锁、控制流分层与启动装配 | [运行时与配置架构](dev/architecture/runtime.md) |
 | 理解 Web 服务权限、并发与测试 | [Web 服务](dev/architecture/web.md) |
+| 设计前端布局与共享控件，在浏览器中验证交互并复核截图 | [前端设计与验收规范](dev/authoring/frontend.md) |
 | 理解 CLI 交互契约、标准流边界、中断安全与四层代码分层 | [CLI 契约与交互架构](dev/architecture/cli.md) |
 | 理解事务、分支边界、幂等提交与显式迁移契约 | [持久化与分支边界](dev/architecture/persistence.md)、[迁移工具](../storage-migrate/README.md) |
 | 理解模型后端协议、隔离边界、`CacheStrategy`、Compaction 状态机与 `PrefixGroup` | [模型后端](dev/architecture/backends.md) |

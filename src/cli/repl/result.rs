@@ -89,6 +89,12 @@ pub(super) enum Event {
         lanes: Vec<BackendConversation>,
         context_windows: BTreeMap<(String, String), u64>,
     },
+    AdvRetry,
+    DebugAdv {
+        images: Vec<(String, bool, nekos::orchestrator::ImageState)>,
+        track: Option<nekos::components::adv::CheckedTrack>,
+        json: bool,
+    },
     DebugOptions {
         options: Option<CheckedStoredOptions>,
         json: bool,

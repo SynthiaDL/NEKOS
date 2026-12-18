@@ -127,6 +127,7 @@ fn build_orchestrator(
         .unwrap_or_default();
 
     let clients = Clients {
+        adv: None,
         draft: UnusedTurnClient,
         revision: UnusedTurnClient,
         audits: cfg

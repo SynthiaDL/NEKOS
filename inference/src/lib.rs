@@ -3286,8 +3286,30 @@ fn evaluate_context_limit(
     out: &mut ModelOutput<Value>,
     input: impl FnOnce() -> Option<String>,
 ) -> Result<()> {
-    out.metrics.context_window = Some(policy.context_window());
-    let Some(physical_input_tokens) = out.metrics.physical_input_tokens else {
+    match check_context_metrics(backend, model, lane, policy, &mut out.metrics) {
+        Err(Error::ContextLimit(mut limit)) => {
+            limit.stage_record = Some(RejectedStageUsage {
+                input: input().or_else(|| out.input.clone()),
+                output: serde_json::to_string_pretty(&out.value)?,
+                usage: out.usage.clone(),
+                metrics: out.metrics.clone(),
+            });
+            Err(Error::ContextLimit(limit))
+        }
+        result => result,
+    }
+}
+
+// Each transport owns the receipt. Only structured calls need to attach it to the error.
+fn check_context_metrics(
+    backend: &str,
+    model: &str,
+    lane: &str,
+    policy: ContextLimitPolicy,
+    metrics: &mut types::ModelMetrics,
+) -> Result<()> {
+    metrics.context_window = Some(policy.context_window());
+    let Some(physical_input_tokens) = metrics.physical_input_tokens else {
         return Ok(());
     };
     match policy.evaluate(physical_input_tokens) {
@@ -3304,7 +3326,7 @@ fn evaluate_context_limit(
                 utilization_pct = format!("{:.1}", warning.utilization_percent()),
                 "model context usage reached warning threshold"
             );
-            out.metrics.context_warning = Some(Box::new(warning));
+            metrics.context_warning = Some(Box::new(warning));
             Ok(())
         }
         types::ContextStatus::Exceeded => {
@@ -3321,12 +3343,6 @@ fn evaluate_context_limit(
                 ),
                 "model context usage reached error threshold"
             );
-            let stage_record = Some(RejectedStageUsage {
-                input: input().or_else(|| out.input.clone()),
-                output: serde_json::to_string_pretty(&out.value)?,
-                usage: out.usage.clone(),
-                metrics: out.metrics.clone(),
-            });
             Err(Error::ContextLimit(Box::new(
                 ContextLimitError::policy_threshold(
                     backend,
@@ -3334,7 +3350,7 @@ fn evaluate_context_limit(
                     Some(lane.to_owned()),
                     physical_input_tokens,
                     policy,
-                    stage_record,
+                    None,
                 ),
             )))
         }

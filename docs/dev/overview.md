@@ -66,14 +66,15 @@ flowchart TD
     vok{"终验与连续性\n均通过？"}
     budget{"已达\nmax_revision_rounds？"}
     abort["本轮失败报错（不推进 head）\n清理残缺物理会话并落盘 Failed"]
-    commit["原子提交 CommitBatch\n校验预期 head 与 context_revision\n一次写入终稿、规划文档、用量并推进 head"]
+    adv["绑定场景按配置对终稿执行 ADV 判景"]
+    commit["原子提交 CommitBatch\n校验预期 head 与 context_revision\n一次写入终稿、规划文档、可选换景记录、用量并推进 head"]
     post["会话收尾（无返修 Reconcile / 有返修 Invalidate）\n交互式 REPL 回到等待输入后再触发下一轮空闲预热"]
 
     idle -. 同边界命中复用 .-> b1
     input --> b1 --> local --> char_rel --> handoff --> draft --> rev --> check
-    check -- 否 --> commit --> post
+    check -- 否 --> adv --> commit --> post
     check -- 是 --> fix --> verify --> vok
-    vok -- 是 --> commit
+    vok -- 是 --> adv
     vok -- 否 --> budget
     budget -- 否 --> fix
     budget -- 是 --> abort
@@ -114,6 +115,7 @@ flowchart TD
 | [src/components/writing/](../../src/components/writing) | 初稿/返修请求构造、原生历史选择与草稿校验 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/review/](../../src/components/review) | 独立审校项、终验、返修连续性、重复修正与提案否决合并 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/expression_tasks/](../../src/components/expression_tasks) | 模型专属表达识别、发言回合频次统计与来源绑定缓存 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
+| [src/components/adv/](../../src/components/adv) | 终稿逐页背景选择和回放记录 | [Web 服务](architecture/web.md#adv-背景) |
 | [src/components/options/](../../src/components/options) | 按需建议选项（严格只读视野与有界协议纠错） | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/scenes.rs](../../src/components/scenes.rs) / [turns/](../../src/components/turns) | 场景文件边界校验；回合完成、时间合法性校验与历史查询 | [运行时与配置架构](architecture/runtime.md) |
 | [src/config/](../../src/config) | 五份 TOML 解析、跨组件一致性校验与客户端 transport 准备 | [运行时与配置架构](architecture/runtime.md) |

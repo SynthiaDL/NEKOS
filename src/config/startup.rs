@@ -2,6 +2,7 @@ use super::{
     CheckedLlmBackendsConfig, ClientConfig, Error, LoggingConfig, PreparedBinding, PreparedClient,
     Result,
 };
+use crate::components::adv::Binding;
 use crate::components::{planning::PlanningTask, review::AuditId};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -61,6 +62,7 @@ pub struct StartupConfig<State = StartupChecked> {
     expression_tasks: BTreeMap<String, ClientConfig>,
     repetition: ClientConfig,
     options_client: ClientConfig,
+    adv: Option<Binding<ClientConfig>>,
     planning: BTreeMap<PlanningTask, ClientConfig>,
     #[access(skip)]
     state: State,
@@ -132,6 +134,7 @@ pub enum StartupClient {
     ExpressionTask(String),
     Repetition,
     Options,
+    Adv,
     Planning(PlanningTask),
 }
 
@@ -150,6 +153,7 @@ pub struct ClientBindings {
     pub expression_tasks: BTreeMap<String, PreparedBinding>,
     pub repetition: Option<PreparedBinding>,
     pub options: Option<PreparedBinding>,
+    pub adv: Option<Binding<PreparedBinding>>,
     pub planning: BTreeMap<PlanningTask, PreparedBinding>,
 }
 impl StartupConfig<Unchecked> {
@@ -173,6 +177,7 @@ impl StartupConfig<Unchecked> {
         expression_tasks: BTreeMap<String, ClientConfig>,
         repetition: ClientConfig,
         options_client: ClientConfig,
+        adv: Option<Binding<ClientConfig>>,
         planning: BTreeMap<PlanningTask, ClientConfig>,
     ) -> Self {
         Self {
@@ -194,6 +199,7 @@ impl StartupConfig<Unchecked> {
             expression_tasks,
             repetition,
             options_client,
+            adv,
             planning,
             state: Unchecked,
         }
@@ -278,6 +284,14 @@ impl StartupConfig<Unchecked> {
                 self.options.history,
             )?;
         }
+        if let Some(adv) = &self.adv {
+            check_client_history(&self.llm_backends, "adv.client".into(), &adv.client, None)?;
+            if let Some(paint) = adv.painting() {
+                self.llm_backends
+                    .context_policy(super::BackendKind::CodexAppServer, paint.model())
+                    .map_err(|e| e.at_field("adv.images.codex_model"))?;
+            }
+        }
         Ok(StartupConfig {
             database: self.database,
             workflow: self.workflow,
@@ -297,6 +311,7 @@ impl StartupConfig<Unchecked> {
             expression_tasks: self.expression_tasks,
             repetition: self.repetition,
             options_client: self.options_client,
+            adv: self.adv,
             planning: self.planning,
 
             state: StartupChecked { _private: () },
@@ -352,6 +367,18 @@ impl StartupConfig<StartupChecked> {
             StartupClient::Repetition if self.review.repetition.enabled => {
                 ("repetition".into(), &self.repetition)
             }
+            StartupClient::Adv => (
+                "adv.client".into(),
+                &self
+                    .adv
+                    .as_ref()
+                    .ok_or_else(|| {
+                        Error::InvalidConfiguration(
+                            "selected startup client is disabled: adv".into(),
+                        )
+                    })?
+                    .client,
+            ),
             StartupClient::Options if self.options.enabled => {
                 ("options".into(), &self.options_client)
             }
@@ -447,7 +474,30 @@ impl StartupConfig<StartupChecked> {
         } else {
             (self.options_client, None)
         };
+        let (adv, adv_binding) = if let Some(selection) = self.adv {
+            let prepared = selection.clone().try_map(|client| {
+                prepare("adv.client".into(), client).map(|(_, binding)| binding)
+            })?;
+            let prepared = if let Some(paint) = prepared.painting() {
+                let policy = self
+                    .llm_backends
+                    .context_policy(super::BackendKind::CodexAppServer, paint.model())?;
+                let backend = self
+                    .llm_backends
+                    .codex_app_server()
+                    .expect("validated image binding");
+                prepared
+                    .prepare_images(backend.environment(), backend.bin(), policy)
+                    .map_err(|e| e.at_field("adv.images"))?
+            } else {
+                prepared
+            };
+            (Some(selection), Some(prepared))
+        } else {
+            (None, None)
+        };
         let clients = ClientBindings {
+            adv: adv_binding,
             draft: draft_binding,
             revision: revision_binding,
             verification: verification_binding,
@@ -477,6 +527,7 @@ impl StartupConfig<StartupChecked> {
             expression_tasks,
             repetition,
             options_client,
+            adv,
             planning,
 
             state: StartupReady { clients },

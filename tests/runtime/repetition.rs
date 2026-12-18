@@ -63,6 +63,7 @@ fn assemble(
 ) -> nekos::Result<Orchestrator<FakeWriter, Audits, TestPlanningClient>> {
     config.options.enabled = false;
     let clients = Clients {
+        adv: None,
         draft: writer.clone(),
         revision: writer,
         audits: config

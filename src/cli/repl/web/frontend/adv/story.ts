@@ -27,9 +27,13 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+export function storyTitle(value: unknown) {
+  return label(value, 'title')
+}
+
 export function readStory(input: unknown, base: string) {
   const story = record(input)
-  const title = label(story?.title, 'title')
+  const title = storyTitle(story.title)
   requireField(Array.isArray(story.pages) && story.pages.length, 'pages')
   const seen = new Set<string>()
   const pages = story.pages.map((value: unknown) => {

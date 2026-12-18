@@ -125,6 +125,20 @@ fn document_payload<'a>(
             );
             1
         }
+        "nekos.adv.backgrounds" => {
+            ensure!(turn.is_some(), "ADV backgrounds require a committed turn");
+            ensure!(version == 1, "unsupported ADV background version {version}");
+            inspect_backgrounds(&value, false)?;
+            1
+        }
+        "nekos.adv.scenery" => {
+            ensure!(
+                turn.is_some() && version == 1,
+                "unsupported ADV scenery location/version"
+            );
+            inspect_scenery(&value)?;
+            1
+        }
         "nekos.options" => {
             ensure!(version == 1, "unsupported options version {version}");
             validate_options(&value)?;
@@ -146,6 +160,111 @@ fn document_payload<'a>(
     };
     Ok((current, serde_json::to_string(&value)?, reset))
 }
+
+// Offline format checks never synthesize an image or rewrite an old turn.
+// The runtime also checks the actual page counts and parent image at load.
+fn inspect_scenery(value: &Value) -> Result<()> {
+    let route = &value["route"];
+    ensure!(
+        value.as_object().is_some_and(|v| v.len() == 2) && route["status"] == "selected",
+        "invalid ADV scenery"
+    );
+    inspect_backgrounds(route, true)?;
+    let extension = &value["locations"];
+    ensure!(
+        extension.as_object().is_some_and(|v| v.len() == 2),
+        "invalid ADV location registry"
+    );
+    let predictions = extension["predictions"]
+        .as_array()
+        .context("invalid predictions")?;
+    let mut ids = BTreeSet::new();
+    let mut assets = BTreeSet::new();
+    for prediction in predictions {
+        ensure!(
+            prediction.as_str().is_some_and(local_id),
+            "invalid predicted location"
+        );
+    }
+    for place in extension["additions"]
+        .as_array()
+        .context("invalid additions")?
+    {
+        let asset = place["asset"].as_str().context("missing image identity")?;
+        let asset = uuid::Uuid::parse_str(asset).context("invalid ADV image UUID")?;
+        let visual = &place["visual"];
+        let id = visual["id"].as_str().context("missing location")?;
+        ensure!(
+            place.as_object().is_some_and(|v| v.len() == 2)
+                && visual.as_object().is_some_and(|v| v.len() == 4)
+                && ["title", "space", "condition"]
+                    .iter()
+                    .all(|k| visual[k].as_str().is_some_and(|s| !s.trim().is_empty()))
+                && local_id(id)
+                && ids.insert(id)
+                && asset.get_version_num() == 7
+                && asset.get_variant() == uuid::Variant::RFC4122
+                && assets.insert(asset),
+            "invalid ADV location"
+        );
+    }
+    Ok(())
+}
+fn local_id(id: &str) -> bool {
+    id.starts_with("local-")
+        && (7..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn inspect_backgrounds(value: &Value, expanded: bool) -> Result<()> {
+    static IDS: std::sync::LazyLock<BTreeSet<String>> = std::sync::LazyLock::new(|| {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../assets/la-soleil/manifest.json"))
+                .expect("bundled catalog");
+        manifest["backgrounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect()
+    });
+    let fields = value.as_object().context("invalid ADV record")?;
+    if value["status"] == "unavailable" {
+        ensure!(fields.len() == 1, "unexpected unavailable ADV fields");
+        return Ok(());
+    }
+    ensure!(
+        value["status"] == "selected" && fields.len() == 5,
+        "invalid ADV selection"
+    );
+    let pages = value["pages"].as_u64().context("missing ADV page count")?;
+    ensure!(
+        value["input_pages"].as_u64().is_some_and(|n| n < pages),
+        "invalid ADV input page count"
+    );
+    let target = |id: &str| id == "unlisted" || IDS.contains(id) || (expanded && local_id(id));
+    let mut current = value["start"].as_str().context("missing ADV start")?;
+    ensure!(target(current), "invalid ADV start");
+    let mut previous = 0;
+    for change in value["changes"].as_array().context("invalid ADV changes")? {
+        ensure!(
+            change.as_object().is_some_and(|obj| obj.len() == 2),
+            "invalid ADV change"
+        );
+        let page = change["page"].as_u64().context("missing ADV page")?;
+        ensure!(previous < page && page <= pages, "invalid ADV page order");
+        let id = change["background"]
+            .as_str()
+            .context("missing ADV background")?;
+        ensure!(target(id) && id != current, "invalid ADV background change");
+        current = id;
+        previous = page;
+    }
+    Ok(())
+}
+
 fn validate_options(value: &Value) -> Result<()> {
     let object = value.as_object().context("options must be an object")?;
     ensure!(
@@ -512,7 +631,11 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
-                    "nekos.response.writer" | "nekos.options" | "nekos.expression-tasks"
+                    "nekos.response.writer"
+                    | "nekos.options"
+                    | "nekos.expression-tasks"
+                    | "nekos.adv.backgrounds"
+                    | "nekos.adv.scenery"
                         if version == 1 =>
                     {
                         1

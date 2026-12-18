@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const RUNTIME_CONFIG_VERSION: u32 = 27;
+pub const RUNTIME_CONFIG_VERSION: u32 = 29;
 
 /// Parsed file references; path resolution and validation are explicit operations.
 #[derive(Deserialize)]
@@ -34,6 +34,7 @@ pub struct RuntimeConfigFile {
     expression_tasks: BTreeMap<String, ClientFile>,
     repetition: ClientFile,
     options: ClientFile,
+    adv: AdvFile,
     // Keep validation and client assembly iteration deterministic by task order.
     planning: BTreeMap<PlanningTask, ClientFile>,
 }
@@ -42,6 +43,88 @@ pub struct RuntimeConfigFile {
 #[serde(deny_unknown_fields)]
 struct LoggingConfigFile {
     filter: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImagesFile {
+    enabled: bool,
+    selection_file: PathBuf,
+    instructions_file: PathBuf,
+    style_file: PathBuf,
+    composition_file: PathBuf,
+    codex_model: String,
+    reasoning_effort: String,
+    policy: crate::components::adv::Policy,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdvFile {
+    images: ImagesFile,
+    enabled: bool,
+    instructions_file: PathBuf,
+    on_failure: crate::components::adv::Failure,
+    client: ClientFile,
+}
+
+impl AdvFile {
+    fn resolve(
+        self,
+        base: &Path,
+    ) -> Result<Option<crate::components::adv::Binding<super::ClientConfig>>> {
+        if self.instructions_file.as_os_str().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "empty instructions_file".into(),
+            ));
+        }
+        let files = self.images;
+        let policy = files.policy.check()?;
+        if files.enabled && !self.enabled {
+            return Err(Error::InvalidConfiguration(
+                "adv.images requires adv.enabled".into(),
+            ));
+        }
+        if !self.enabled {
+            return Ok(None);
+        }
+        let path = base.join(if files.enabled {
+            files.selection_file
+        } else {
+            self.instructions_file
+        });
+        let mut settings =
+            crate::components::adv::Settings::new(super::files::read_path(&path)?, self.on_failure);
+        if files.enabled {
+            let mut parts = Vec::new();
+            for file in [
+                files.instructions_file,
+                files.style_file,
+                files.composition_file,
+            ] {
+                let text = super::files::read(base, &file)?;
+                if text.trim().is_empty() {
+                    return Err(
+                        Error::InvalidConfiguration("blank image instruction".into())
+                            .at_file(&base.join(file)),
+                    );
+                }
+                parts.push(text);
+            }
+            let paint = crate::components::adv::Painting::new(
+                files.codex_model,
+                files.reasoning_effort,
+                parts.join("\n\n"),
+                policy,
+            )
+            .check()?;
+            settings = settings.with_painting(paint);
+        }
+        settings
+            .bind(self.client.into_config())
+            .map(Some)
+            .map_err(|e| Error::from(e).at_file(&path))
+    }
 }
 
 impl RuntimeConfigFile {
@@ -139,6 +222,7 @@ impl RuntimeConfigFile {
                     .collect(),
                 self.repetition.into_config(),
                 self.options.into_config(),
+                self.adv.resolve(base).map_err(|e| e.at_field("adv"))?,
                 self.planning
                     .into_iter()
                     .map(|(task, client)| (task, client.into_config()))

@@ -2131,3 +2131,102 @@ fn first_comedy_permission_only_reaches_writer_not_review_or_repetition() {
         assert!(!view.to_string().contains("interaction_targets"));
     }
 }
+
+#[test]
+fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
+    use nekos::components::adv::{Failure, Selection, Settings, Timeline};
+    let (_, _, mut story, draft) = rich_fixture();
+    let binding = Settings::new("test selection".into(), Failure::Abort)
+        .bind(())
+        .unwrap();
+    let timeline = Timeline::default();
+    let request = |story: &StoryContext, input: &str| {
+        let turn = TurnContext::new(story, input, "request", "attempt");
+        Selection::prepare(&timeline, &turn, &draft, &binding)
+            .unwrap()
+            .map(|(_, request)| request)
+    };
+    assert!(request(&story, "").is_none());
+    story.session.scene_id = Some("la-soleil-sunday".into());
+    let req = request(&story, "玩家原话").unwrap();
+    let ctx = req.logical_context.as_ref().unwrap();
+    assert!(ctx.fixed.is_empty() && ctx.history.is_empty());
+    assert_eq!(ctx.input.text(), req.input.text());
+    assert_eq!(
+        ctx.kind,
+        nekos_inference::ContextKind::Snapshot {
+            isolation: SnapshotIsolation::Strict
+        }
+    );
+    let mut input: serde_json::Value = serde_json::from_str(&req.input.text()).unwrap();
+    let catalog = input.as_object_mut().unwrap().remove("catalog").unwrap();
+    let images = catalog.as_array().unwrap();
+    assert!(!images.is_empty());
+    for image in images {
+        assert_eq!(image.as_object().unwrap().len(), 4);
+        for key in ["id", "title", "condition", "space"] {
+            assert!(image[key].is_string());
+        }
+    }
+    assert_eq!(
+        input,
+        serde_json::json!({"start":"unlisted","viewpoint":"嘉祥","input_pages":1,"pages":["玩家原话","红豆：CANDIDATE_NARRATIVE"]})
+    );
+    story.transcript.clear();
+    story.session.last_turn_id = None;
+    let first = request(&story, "").unwrap();
+    assert_eq!(first.instructions, req.instructions);
+    assert_eq!(first.schema, req.schema);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&first.input.text()).unwrap()["start"],
+        "living-dawn"
+    );
+}
+
+#[test]
+fn location_discovery_excludes_art_prompts_and_story_history() {
+    use nekos::components::adv::{Failure, Painting, Policy, Selection, Settings, Timeline};
+    let (_, _, mut story, draft) = rich_fixture();
+    story.session.scene_id = Some("la-soleil-friday".into());
+    let config: toml::Value = toml::from_str(include_str!("fixtures/config/runtime.toml")).unwrap();
+    let mut policy = config["adv"]["images"]["policy"].clone();
+    let turn = TurnContext::new(&story, "本轮原话", "req", "att");
+    let timeline = Timeline::default();
+    for predict in [false, true] {
+        policy["predict"] = predict.into();
+        let paint = Painting::new(
+            "image".into(),
+            "low".into(),
+            "PRIVATE_STYLE".into(),
+            policy
+                .clone()
+                .try_into::<Policy>()
+                .unwrap()
+                .check()
+                .unwrap(),
+        )
+        .check()
+        .unwrap();
+        let binding = Settings::new("discover".into(), Failure::Neutral)
+            .with_painting(paint)
+            .bind(())
+            .unwrap();
+        let (_, request) = Selection::prepare(&timeline, &turn, &draft, &binding)
+            .unwrap()
+            .unwrap();
+        let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
+        assert_eq!(input["predict"], predict);
+        assert_eq!(input["locations"], serde_json::json!([]));
+        assert!(request.logical_context.as_ref().unwrap().history.is_empty());
+        assert_eq!(request.instructions, "discover");
+        for forbidden in [
+            "晚安",
+            "客厅场景",
+            "PRIVATE_STYLE",
+            "generated_images",
+            "/api/adv/",
+        ] {
+            assert!(!request.input.text().contains(forbidden));
+        }
+    }
+}

@@ -2,6 +2,8 @@
 #[path = "support/planning_config.rs"]
 mod planning_config;
 
+#[path = "runtime/adv.rs"]
+mod adv;
 #[path = "runtime/audits.rs"]
 mod audits;
 #[path = "runtime/commit.rs"]

@@ -398,6 +398,20 @@ fn tracked_configs_and_scenes_load_and_validate() {
         "tracked runtime.toml + planning.toml should enable drama_designer"
     );
 
+    let mut enabled: toml::Value = toml::from_str(&raw_runtime).unwrap();
+    assert!(enabled["adv"]["enabled"].is_bool());
+    assert!(enabled["adv"]["images"]["enabled"].is_bool());
+    enabled["adv"]["enabled"] = true.into();
+    for images in [false, true] {
+        enabled["adv"]["images"]["enabled"] = images.into();
+        let config = runtime_fixture
+            .parse(&toml::to_string(&enabled).unwrap())
+            .unwrap()
+            .resolve(&runtime_path)
+            .unwrap();
+        assert_eq!(config.adv().as_ref().unwrap().painting().is_some(), images);
+    }
+
     let scenes_dir = root.join("scenes");
     let mut scene_files = Vec::new();
     for entry in std::fs::read_dir(&scenes_dir).unwrap() {

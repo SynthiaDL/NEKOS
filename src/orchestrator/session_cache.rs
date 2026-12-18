@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct SessionSnapshot {
+    pub adv: Arc<crate::components::adv::Timeline>,
     pub story: Arc<StoryContext>,
     pub planning: Option<Arc<CheckedPlanningState>>,
     pub options: Option<CheckedStoredOptions>,
@@ -85,6 +86,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             &story.session.player_character,
         )
         .await?;
+        let adv = crate::components::adv::Timeline::load(&self.storage, &story).await?;
         let writer_history =
             native_history::load_committed_history(&self.storage, &self.clients.draft, &story)
                 .await?;
@@ -98,6 +100,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         );
         let view = SessionSnapshot {
             story: Arc::new(story),
+            adv: Arc::new(adv),
             planning,
             options,
             writer_history: Arc::new(writer_history),
@@ -118,6 +121,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let session = foreground.session_id();
         foreground.checked_owner(&self.storage)?;
         if self.storage.get_session(session).await?.player_character != player {
+            self.release_images(session).await;
             foreground.drain_prewarm().await;
             foreground.lanes.reset().await;
         }
@@ -166,15 +170,25 @@ impl SessionStorageCache {
         &mut self,
         storage: &Storage,
         pending: PendingTurn,
+        adv: Option<crate::components::adv::CheckedTrack>,
         planning: Option<CheckedPlanningState>,
         draft_model: &str,
     ) -> Result<CompletedTurn> {
         let slot = &mut self.current;
         let cached = slot.take_if(|view| view.story.session.boundary() == pending.expected);
-        let committed_writer = cached
-            .is_some()
-            .then(|| (pending.writer_model.clone(), pending.writer_response.clone()));
-        let (completed, inserted) = turn_storage::persist_turn(storage, pending, vec![]).await?;
+        let committed_writer = cached.is_some().then(|| {
+            (
+                pending.writer_model.clone(),
+                pending.writer_response.clone(),
+            )
+        });
+        let documents = adv
+            .as_ref()
+            .map(crate::components::adv::CheckedTrack::document)
+            .transpose()?
+            .into_iter()
+            .collect();
+        let (completed, inserted) = turn_storage::persist_turn(storage, pending, documents).await?;
         if let Some(mut view) = cached {
             if let Some(turn) = inserted {
                 let (writer_model, writer_response) =
@@ -190,6 +204,9 @@ impl SessionStorageCache {
                     &writer_model,
                     writer_response,
                 );
+                if let Some(track) = adv {
+                    Arc::make_mut(&mut view.adv).insert(turn.id.clone(), track);
+                }
                 story.session.last_turn_id = Some(turn.id.clone());
                 story.transcript.push(TranscriptTurn {
                     turn,

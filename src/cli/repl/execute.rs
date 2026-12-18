@@ -112,6 +112,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                     .await?;
             }
             if let Some(old) = self.foreground.replace(target) {
+                self.runtime.release_images(old.session_id()).await;
                 old.close().await;
             }
         }
@@ -147,7 +148,10 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         ids
     }
 
-    async fn snapshot(&self, id: &str) -> Result<nekos::orchestrator::SessionSnapshot> {
+    pub(super) fn image_access(&self) -> nekos::orchestrator::ImageAccess {
+        self.runtime.image_access()
+    }
+    pub(super) async fn snapshot(&self, id: &str) -> Result<nekos::orchestrator::SessionSnapshot> {
         if let Some(session) = self.foreground.as_ref().filter(|s| s.session_id() == id) {
             self.runtime.read_foreground_snapshot(session).await
         } else {
@@ -258,6 +262,25 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                     execution,
                 )
                 .await?;
+            }
+            Command::AdvRetry(turn) => {
+                let context = self.context().await?;
+                let target = if let Some(sel) = turn {
+                    match selector::resolve_turn(&context.transcript, &sel, |t| &t.turn.id)? {
+                        selector::TurnSelection::Empty => anyhow::bail!("开场不需要出图"),
+                        selector::TurnSelection::Turn(row) => &row.turn.id,
+                    }
+                } else {
+                    context
+                        .session
+                        .last_turn_id
+                        .as_ref()
+                        .ok_or_else(|| anyhow::anyhow!("还没有已提交回合"))?
+                };
+                self.runtime
+                    .retry_images(self.foreground.as_ref().expect("selected session"), target)
+                    .await?;
+                events.push(Event::AdvRetry);
             }
             Command::Retry => {
                 let Some(action) = self.last_retryable.clone() else {
@@ -404,6 +427,33 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                     boundary,
                     lanes,
                     context_windows,
+                });
+            }
+            Command::DebugAdv { json } => {
+                let snapshot = self.snapshot(self.session_id()?).await?;
+                let track = snapshot
+                    .story
+                    .session
+                    .last_turn_id
+                    .as_deref()
+                    .and_then(|id| snapshot.adv.get(id))
+                    .cloned();
+                let access = self.runtime.image_access();
+                let mut images = Vec::new();
+                for job in track
+                    .iter()
+                    .flat_map(nekos::components::adv::CheckedTrack::jobs)
+                {
+                    images.push((
+                        job.title().to_owned(),
+                        job.predicted(),
+                        access.state(job.id()).await,
+                    ));
+                }
+                events.push(Event::DebugAdv {
+                    track,
+                    images,
+                    json,
                 });
             }
             Command::DebugOptions { json } => {

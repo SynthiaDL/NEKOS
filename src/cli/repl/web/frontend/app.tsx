@@ -7,7 +7,7 @@ import type { Result } from './boundary.ts'
 
 const titles = {home:'NEKOS', ideas:'建议', saves:'存档', player:'角色', settings:'设置', debug:'调试 · 含剧透', result:'命令结果'}
 type Menu = keyof typeof titles
-const views = {'状态':'state','前情':'context','配置':'config','模型会话':'lanes','消耗与尝试':'attempts','调用详情':'attempt','请求输入':'attempt --input','历史':'history','建议':'options','规划':'planning','背景':'planning background','关系':'planning relationships','戏剧':'drama','抽选':'drama draw','演进':'drama history','规划原文':'planning json','戏剧原文':'drama json','建议原文':'options json'};
+const views = {'状态':'state','前情':'context','配置':'config','模型会话':'lanes','消耗与尝试':'attempts','调用详情':'attempt','请求输入':'attempt --input','历史':'history','建议':'options','ADV 换景':'adv','规划':'planning','背景':'planning background','关系':'planning relationships','戏剧':'drama','抽选':'drama draw','演进':'drama history','规划原文':'planning json','戏剧原文':'drama json','建议原文':'options json','换景原文':'adv json'};
 
 function quote(value: string) { return "'" + value.replaceAll("'", "'\\''") + "'" }
 

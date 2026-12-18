@@ -12,6 +12,7 @@ use std::borrow::Cow;
 /// Exhaustive classification of non-billable local diagnostic stages persisted in `AttemptTrace`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
 pub enum LocalDiagnosticKind {
+    AdvDecision,
     DramaDraw,
     RelationshipDraw,
     ProposalRejections,
@@ -25,6 +26,7 @@ pub enum LocalDiagnosticKind {
 impl LocalDiagnosticKind {
     pub fn parse(stage: &str) -> Option<Self> {
         match stage {
+            "adv_decision" => Some(Self::AdvDecision),
             "drama_draw" => Some(Self::DramaDraw),
             "relationship_draw" => Some(Self::RelationshipDraw),
             "proposal_rejections" => Some(Self::ProposalRejections),
@@ -41,6 +43,7 @@ impl LocalDiagnosticKind {
 
     pub const fn sample_stage_name(self) -> &'static str {
         match self {
+            Self::AdvDecision => "adv_decision",
             Self::DramaDraw => "drama_draw",
             Self::RelationshipDraw => "relationship_draw",
             Self::ProposalRejections => "proposal_rejections",
@@ -56,6 +59,7 @@ impl LocalDiagnosticKind {
 /// Typed stage identifier for local workflow/component diagnostics written via `AttemptTrace`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LocalDiagnosticStage<'a> {
+    AdvDecision,
     DramaDraw,
     RelationshipDraw,
     ProposalRejections,
@@ -69,6 +73,7 @@ pub(super) enum LocalDiagnosticStage<'a> {
 impl LocalDiagnosticStage<'_> {
     fn stage_name(self) -> Cow<'static, str> {
         match self {
+            Self::AdvDecision => Cow::Borrowed("adv_decision"),
             Self::DramaDraw => Cow::Borrowed("drama_draw"),
             Self::RelationshipDraw => Cow::Borrowed("relationship_draw"),
             Self::ProposalRejections => Cow::Borrowed("proposal_rejections"),
@@ -468,10 +473,19 @@ impl<'a> AttemptTrace<'a> {
         stage: &str,
         backend: &str,
         model: &str,
+        input: Option<String>,
         error: impl Into<String>,
     ) -> Result<()> {
-        self.record_stage(stage, backend, model, error, ModelMetrics::default())
-            .await
+        self.persist_stage(
+            stage,
+            backend,
+            model,
+            input,
+            error.into(),
+            Usage::ZERO,
+            ModelMetrics::default(),
+        )
+        .await
     }
 
     /// Diagnostic events have no billable model usage.

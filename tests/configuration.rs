@@ -2366,3 +2366,75 @@ fn backend_settings_reject_cross_backend_work_dir_and_profile_dir_overlap() {
         assert!(cfg.resolve(root.path()).is_ok());
     }
 }
+
+#[test]
+fn adv_instructions_and_binding_are_resolved_only_when_enabled() {
+    let fixture = RuntimeFixture::new();
+    let mut file: toml::Value = toml::from_str(RUNTIME).unwrap();
+    let resolve = |file: &toml::Value| {
+        fixture
+            .parse(&toml::to_string(file).unwrap())
+            .unwrap()
+            .resolve(Path::new(common::RUNTIME_PATH))
+    };
+    assert_eq!(file["adv"]["enabled"].as_bool(), Some(false));
+    let original = file["adv"]["instructions_file"].clone();
+    file["adv"]["instructions_file"] = "absent-adv.txt".into();
+    assert!(resolve(&file).unwrap().adv().is_none());
+    file["adv"]["enabled"] = true.into();
+    let err = resolve_diagnostic(&file);
+    assert!(format!("{err:#}").contains("absent-adv.txt"));
+    file["adv"]["instructions_file"] = original;
+    assert!(
+        resolve(&file)
+            .unwrap()
+            .prepare()
+            .unwrap()
+            .bindings()
+            .adv
+            .is_some()
+    );
+    assert!(file["adv"]["client"]["model"].is_str());
+    file["adv"]["client"]["model"] = "absent-model".into();
+    let err = resolve_diagnostic(&file);
+    assert!(format!("{err:#}").contains("adv.client"));
+    remove_field(&mut file["adv"], "on_failure");
+    let error = nekos::config::RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("on_failure"));
+}
+
+#[test]
+fn image_config_checks_activation_limits_assets_and_backend_before_gameplay() {
+    let fixture = RuntimeFixture::new();
+    let mut file: toml::Value = toml::from_str(RUNTIME).unwrap();
+    assert_eq!(file["adv"]["images"]["enabled"].as_bool(), Some(false));
+    file["adv"]["images"]["enabled"] = true.into();
+    assert!(format!("{:#}", resolve_diagnostic(&file)).contains("requires adv.enabled"));
+    assert_eq!(file["adv"]["enabled"].as_bool(), Some(false));
+    file["adv"]["enabled"] = true.into();
+    let config = fixture
+        .parse(&toml::to_string(&file).unwrap())
+        .unwrap()
+        .resolve(Path::new(common::RUNTIME_PATH))
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert!(config.bindings().adv.as_ref().unwrap().painting().is_some());
+    for (key, reason) in [
+        ("style_file", "missing"),
+        ("instructions_file", "missing"),
+        ("selection_file", "missing"),
+        ("composition_file", "missing"),
+        ("codex_model", "codex_model"),
+    ] {
+        let mut bad = file.clone();
+        assert!(bad["adv"]["images"][key].is_str());
+        bad["adv"]["images"][key] = "missing".into();
+        assert!(format!("{:#}", resolve_diagnostic(&bad)).contains(reason));
+    }
+    assert!(file["adv"]["images"]["policy"]["concurrency"].is_integer());
+    file["adv"]["images"]["policy"]["concurrency"] = 99.into();
+    assert!(format!("{:#}", resolve_diagnostic(&file)).contains("adv.images.policy"));
+}

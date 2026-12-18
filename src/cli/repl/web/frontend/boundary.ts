@@ -1,3 +1,5 @@
+import { paragraphs } from './adv/paragraphs.ts'
+
 // Decode Web service responses before publishing anything to subscribers.
 function invalid(): never { throw new TypeError('Web 服务响应格式无效') }
 function record(value: unknown) {
@@ -34,14 +36,28 @@ export function snapshot(value: unknown) {
 }
 export type Snapshot = ReturnType<typeof snapshot>
 
+function background(value: unknown, privateAllowed: boolean) {
+  if (value === null) return null
+  const url = text(value)
+  if (/^\/adv\/[a-z0-9-]+\.png$/.test(url)) return url
+  if (privateAllowed && /^\/api\/adv\/[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(url)) return url
+  return invalid()
+}
+
 export function historyPage(value: unknown, end: number) {
   const data = record(value)
   const before = count(data.before)
-  const turns = list(data.turns, row => ({
-    turn: count(row.turn), input: text(row.input), time: text(row.time), body: text(row.body)
-  }))
+  const turns = list(data.turns, row => {
+    const input = text(row.input)
+    const body = text(row.body)
+    const frames = row.backgrounds
+    if (frames !== null && (!Array.isArray(frames) ||
+        frames.length !== paragraphs(input).length + paragraphs(body).length)) invalid()
+    return { turn: count(row.turn), input, time: text(row.time), body,
+      backgrounds: frames === null ? null : frames.map(frame => background(frame, true)) }
+  })
   if ((end > 0 && !turns.length) || before + turns.length !== end || turns.some((row, i) => row.turn !== before + i + 1)) invalid()
-  return {before, opening: optional(data.opening), openingBackground: optional(data.openingBackground), turns}
+  return {before, opening: optional(data.opening), openingBackground: background(data.openingBackground, false), turns}
 }
 export type HistoryPage = ReturnType<typeof historyPage>
 

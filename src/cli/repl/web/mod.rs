@@ -104,6 +104,7 @@ struct Controller {
     updates: watch::Sender<&'static str>,
     busy: Option<Busy>,
     published: view::Published,
+    image_scope: tokio_util::sync::CancellationToken,
     last: Value,
 }
 fn stale() -> Response {
@@ -161,6 +162,8 @@ impl Controller {
                 }
             }
             Action::Logout => {
+                self.image_scope.cancel();
+                self.image_scope = tokio_util::sync::CancellationToken::new();
                 self.access = invite(&self.host);
                 self.updates = watch::channel("sync").0;
                 (
@@ -197,6 +200,26 @@ impl Controller {
                 Sse::new(events)
                     .keep_alive(sse::KeepAlive::default())
                     .into_response()
+            }
+            Action::Image(id) => {
+                if let Some(access) = self.published.image(id) {
+                    let revoked = self.image_scope.clone();
+                    let mut reply = reply;
+                    tokio::spawn(async move {
+                        let response = tokio::select! {
+                            biased;
+                            () = revoked.cancelled() => Code::FORBIDDEN.into_response(),
+                            () = reply.closed() => return,
+                            result = access.read(id) => match result {
+                                Ok(Some(bytes)) => ([(header::CONTENT_TYPE,"image/png")],bytes).into_response(),
+                                _ => Code::NOT_FOUND.into_response(),
+                            },
+                        };
+                        let _ = reply.send(response);
+                    });
+                    return None;
+                }
+                Code::NOT_FOUND.into_response()
             }
             Action::History(end, v) if v == self.published.version => self.published.page(end),
             Action::Export(v) if v == self.published.version => self.published.download(),
@@ -259,6 +282,7 @@ impl Service {
             updates: watch::channel("sync").0,
             busy: None,
             published: view::Published::read(executor).await?,
+            image_scope: tokio_util::sync::CancellationToken::new(),
             last: json!({"notice": executor.initial_warning.take()}),
         };
         let (tx, mut rx) = mpsc::channel(32);
@@ -393,6 +417,10 @@ impl Service {
             if let Some(reply) = response {
                 let _ = reply.send(Json(result).into_response());
             } else {
+                if executor.current_session_id() != previous.as_ref().map(|s| s.session_id()) {
+                    controller.image_scope.cancel();
+                    controller.image_scope = tokio_util::sync::CancellationToken::new();
+                }
                 controller.published = view::Published::read(executor).await?;
                 controller.last = json!({"id": id, "status": status, "notice": result["notice"]});
                 controller.updates.send_replace(status);

@@ -7,6 +7,9 @@
 # Local runtime state and secrets
 .env
 .nekos/
+*.sqlite3.adv/
+*.db.adv/
+__pycache__/
 raw_transcripts/
 /worklog/
 

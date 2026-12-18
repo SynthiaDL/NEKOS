@@ -7,6 +7,7 @@ pub(super) enum Command {
     Quit,
     Continue,
     Retry,
+    AdvRetry(Option<String>),
     Options(Option<String>),
     Choose {
         index: usize,
@@ -30,6 +31,9 @@ pub(super) enum Command {
     DebugContext,
     DebugConfig,
     DebugLanes,
+    DebugAdv {
+        json: bool,
+    },
     DebugOptions {
         json: bool,
     },
@@ -93,6 +97,8 @@ enum InputCommand {
     Continue,
     /// 重试上一次失败或被取消的回合或建议选项请求
     Retry,
+    /// 重试指定回合已到达且缺图的 ADV 背景（可能再次计费，省略回合时取最新一轮）
+    AdvRetry { turn: Option<String> },
     /// 按需生成当前会话边界的建议选项
     Options {
         /// 可选方向提示（支持不加引号多词输入）
@@ -179,10 +185,15 @@ enum DebugCommand {
     Config,
     /// 查看当前会话物理后端会话状态
     Lanes,
+    /// 查看当前提交的 ADV 逐页背景
+    Adv {
+        #[command(subcommand)]
+        action: Option<DebugJsonCommand>,
+    },
     /// 查看当前边界的建议选项
     Options {
         #[command(subcommand)]
-        action: Option<DebugOptionsCommand>,
+        action: Option<DebugJsonCommand>,
     },
     /// 查看规划状态摘要或子视图
     Planning {
@@ -241,7 +252,7 @@ enum DebugCommand {
 }
 
 #[derive(Subcommand)]
-enum DebugOptionsCommand {
+enum DebugJsonCommand {
     /// 原始存储 JSON
     Json,
 }
@@ -277,6 +288,7 @@ impl Command {
             | Self::Options(_)
             | Self::Choose { edit: false, .. } => true,
             Self::Quit
+            | Self::AdvRetry(_)
             | Self::Choose { edit: true, .. }
             | Self::SessionList
             | Self::SessionNew(_)
@@ -290,6 +302,7 @@ impl Command {
             | Self::DebugContext
             | Self::DebugConfig
             | Self::DebugLanes
+            | Self::DebugAdv { .. }
             | Self::DebugOptions { .. }
             | Self::DebugPlanning(_)
             | Self::DebugDrama(_)
@@ -313,6 +326,7 @@ impl Command {
             InputCommand::Quit => Self::Quit,
             InputCommand::Continue => Self::Continue,
             InputCommand::Retry => Self::Retry,
+            InputCommand::AdvRetry { turn } => Self::AdvRetry(turn),
             InputCommand::Options { hint } => {
                 let joined = hint.join(" ");
                 let trimmed = joined.trim();
@@ -345,8 +359,11 @@ impl Command {
                 DebugCommand::Context => Self::DebugContext,
                 DebugCommand::Config => Self::DebugConfig,
                 DebugCommand::Lanes => Self::DebugLanes,
+                DebugCommand::Adv { action } => Self::DebugAdv {
+                    json: matches!(action, Some(DebugJsonCommand::Json)),
+                },
                 DebugCommand::Options { action } => Self::DebugOptions {
-                    json: matches!(action, Some(DebugOptionsCommand::Json)),
+                    json: matches!(action, Some(DebugJsonCommand::Json)),
                 },
                 DebugCommand::Planning { action } => Self::DebugPlanning(action.map(|a| match a {
                     DebugPlanningCommand::Background => PlanningAction::Background,

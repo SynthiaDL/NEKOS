@@ -7,6 +7,7 @@ function image(src: string) {
   el.alt = ''
   el.draggable = false
   el.hidden = true
+  if (/^(?:https?:\/\/[^/]+)?\/api\/adv\//.test(src)) el.dataset.private = 'yes'
   // Only touch this particular node. Late arrivals cannot replace another page.
   function settle(loaded: boolean) {
     el.hidden = !loaded
@@ -27,7 +28,8 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
   const old = Array.from(art.children) as HTMLImageElement[]
   const current = new Map(old.filter(el => !el.dataset.failed).map(el => [el.src, el]))
   function take(src: string, cls: string) {
-    const el = current.get(src) ?? preload.get(src) ?? image(src)
+    const pending = preload.get(src)
+    const el = current.get(src) ?? (pending?.dataset.failed ? undefined : pending) ?? image(src)
     current.delete(src)
     preload.delete(src)
     el.className = cls
@@ -37,10 +39,9 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
   const layer = document.createDocumentFragment()
   const changed = previous.background !== page.background
   const bg = page.background ? take(page.background, 'adv-bg') : null
-  // Rapid flips may skip more than one pending background. Keep the last
-  // visible image underneath until this page has its own image.
+  // Never carry a private location across a scene change, even during a slow load.
   const displayed = old.reverse().find(el => el.classList.contains('adv-bg') && !el.hidden)
-  const from = displayed && displayed.src !== bg?.src && (bg || page.motion === 'fade')
+  const from = !bg?.dataset.private && displayed && !displayed.dataset.private && displayed.src !== bg?.src && (bg || page.motion === 'fade')
     ? take(displayed.src, 'adv-bg adv-out') : null
   if (from) layer.append(from)
   if (bg) layer.append(bg)

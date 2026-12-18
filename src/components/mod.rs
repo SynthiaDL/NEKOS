@@ -1,5 +1,6 @@
 //! Components own business models, rules, configuration and execution behind explicit contracts.
 //! Workflows compose their operations and retain scheduling and gameplay commit boundaries.
+pub mod adv;
 pub mod context;
 pub mod error;
 pub mod expression_tasks;

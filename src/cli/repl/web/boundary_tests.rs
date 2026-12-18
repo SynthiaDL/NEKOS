@@ -1,5 +1,21 @@
 use super::*;
 
+#[test]
+fn opening_images_use_the_bundled_scene_ids_only() {
+    use nekos::components::adv::opening_background;
+    assert_eq!(
+        opening_background(Some("la-soleil-friday")),
+        Some("/adv/living-morning.png")
+    );
+    assert_eq!(
+        opening_background(Some("la-soleil-sunday")),
+        Some("/adv/living-dawn.png")
+    );
+    for scene in [None, Some("cafe"), Some("../la-soleil-friday")] {
+        assert_eq!(opening_background(scene), None);
+    }
+}
+
 fn headers() -> HeaderMap {
     let mut h = HeaderMap::new();
     h.insert("host", "localhost".parse().unwrap());

@@ -26,6 +26,8 @@ use tokio_rustls::{
     },
 };
 
+const BACKGROUNDS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/adv_routes.rs"));
+
 fn is_transient_accept_error(kind: std::io::ErrorKind) -> bool {
     matches!(
         kind,
@@ -171,6 +173,12 @@ async fn dispatch(
                 "text/javascript",
                 include_bytes!(concat!(env!("OUT_DIR"), "/adv/replay.js")),
             ),
+            path if path.starts_with("/adv/") => {
+                let Some((_, bytes)) = BACKGROUNDS.iter().find(|(url, _)| *url == path) else {
+                    return StatusCode::NOT_FOUND.into_response();
+                };
+                ("image/png", *bytes)
+            }
             "/manifest.webmanifest" => (
                 "application/manifest+json",
                 include_bytes!("frontend/manifest.webmanifest"),

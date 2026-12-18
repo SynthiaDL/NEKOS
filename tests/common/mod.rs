@@ -54,6 +54,7 @@ pub struct StartupFixture {
     pub revision_continuity: nekos::config::ClientConfig,
     pub expression_tasks: std::collections::BTreeMap<String, nekos::config::ClientConfig>,
     pub repetition: nekos::config::ClientConfig,
+    pub adv: Option<nekos::components::adv::Binding<nekos::config::ClientConfig>>,
     pub options_client: nekos::config::ClientConfig,
     pub planning: std::collections::BTreeMap<PlanningTask, nekos::config::ClientConfig>,
 }
@@ -111,6 +112,7 @@ impl StartupFixture {
             self.expression_tasks,
             self.repetition,
             self.options_client,
+            self.adv,
             self.planning,
         ))
     }
@@ -140,6 +142,7 @@ impl From<nekos::config::StartupConfig> for StartupFixture {
             revision_continuity: config.revision_continuity().clone(),
             expression_tasks: config.expression_tasks().clone(),
             repetition: config.repetition().clone(),
+            adv: config.adv().clone(),
             options_client: config.options_client().clone(),
             planning: config.planning().clone(),
         }

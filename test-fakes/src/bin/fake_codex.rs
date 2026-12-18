@@ -44,6 +44,7 @@ fn main() {
         write_ready_marker(pid_file);
     }
 
+    let image_fixture = sidecar_path(&invoked, "image.png");
     let mut initialized = false;
     let mut next_thread = 0_u64;
     let mut next_turn = 0_u64;
@@ -120,6 +121,18 @@ fn main() {
             "initialized" => {
                 initialized = true;
                 continue;
+            }
+            "thread/start" if image_fixture.exists() => {
+                assert!(args.iter().any(|s| s == "features.image_generation=true"));
+                assert_eq!(params["config"]["features"]["image_generation"], true);
+                assert_eq!(params["sandbox"], "read-only");
+                assert_eq!(params["ephemeral"], true);
+                let mut restricted = params.clone();
+                restricted["config"]["features"]["image_generation"] = json!(false);
+                restricted["sandbox"] = json!("danger-full-access");
+                assert_zero_tool_thread(&restricted);
+                last_thread = params.clone();
+                json!({"thread":{"id":"image-thread"},"model":params["model"]})
             }
             "thread/start" => {
                 assert_zero_tool_thread(&params);
@@ -198,6 +211,60 @@ fn main() {
                     log_lifecycle(&json!({"method": "thread/archive", "threadId": thread}));
                 }
                 json!({})
+            }
+            "turn/start" if image_fixture.exists() => {
+                assert_eq!(params["threadId"], "image-thread");
+                assert!(params.get("outputSchema").is_none());
+                let (control, turn) = next_turn_control(&invoked);
+                if let Some(dir) = control.evidence_dir {
+                    write_evidence(
+                        &dir,
+                        "request.json",
+                        &json!({"start":last_thread,"turn":params}),
+                    );
+                }
+                if let Some(ready) = turn.ready_file {
+                    write_ready_marker(&ready);
+                }
+                if let Some(gate) = turn.start_reply_gate {
+                    while !gate.exists() {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
+                if turn.eof {
+                    return;
+                }
+                let folder = PathBuf::from(std::env::var_os("CODEX_HOME").unwrap())
+                    .join("generated_images/test");
+                std::fs::create_dir_all(&folder).unwrap();
+                let path = folder.join(format!("{}.png", std::process::id()));
+                std::fs::copy(&image_fixture, &path).unwrap();
+                let notify = |method: &str, data: Value| {
+                    let mut payload = json!({"threadId":"image-thread","turnId":"image-turn"});
+                    payload
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(data.as_object().unwrap().clone());
+                    emit(&json!({"method":method,"params":payload}));
+                };
+                if turn.emit_forbidden_tool {
+                    notify("item/started", json!({"item":{"type":"commandExecution"}}));
+                }
+                notify(
+                    "item/completed",
+                    json!({"item":{"type":"imageGeneration","status":"completed","savedPath":path}}),
+                );
+                notify(
+                    "thread/tokenUsage/updated",
+                    json!({"tokenUsage":{"last":{"inputTokens":17,"outputTokens":3,"totalTokens":20}}}),
+                );
+                let completed = if turn.image_context_exceeded {
+                    json!({"id":"image-turn","status":"failed","error":{"codexErrorInfo":"contextWindowExceeded","message":"context window exceeded"}})
+                } else {
+                    json!({"id":"image-turn","status":"completed"})
+                };
+                notify("turn/completed", json!({"turn":completed}));
+                json!({"turn":{"id":"image-turn"}})
             }
             "turn/start" => {
                 let schema = params

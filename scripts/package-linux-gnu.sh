@@ -126,6 +126,7 @@ shopt -u nullglob
 for scene in "${la_soleil_scenes[@]}"; do
     install -m 0644 "$scene" "$STAGE_DIR/scenes/$(basename "$scene")"
 done
+python3 "$ROOT_DIR/scripts/scene_assets.py" "$STAGE_DIR"
 
 if grep -q '/home/dev/' "$STAGE_DIR/runtime.toml"; then
     echo "notice: runtime.toml contains /home/dev/ in work_dir; target hosts with a different user/path should update runtime.toml as documented in README.md"

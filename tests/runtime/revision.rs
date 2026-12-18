@@ -532,6 +532,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
         p.options.enabled = false;
         p.revision_writer.instructions = "revision instructions only".into();
         let clients = nekos::orchestrator::Clients {
+            adv: None,
             draft: draft_writer,
             revision: revision_writer,
             audits: p

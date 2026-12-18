@@ -1875,9 +1875,12 @@ fn detect_session_stability_anomalies(
                 serde_json::json!({ "previous_attempt_id": previous }),
             ));
         }
-        if stage.stage == "ephemeral_base_sync"
-            || stage.stage == "history_prewarm"
-            || stage.is_error_diagnostic_stage()
+        // The ADV selector always uses a strict, history-free snapshot. Image
+        // generation has a dedicated one-shot process, including older receipts.
+        if matches!(
+            stage.stage.as_str(),
+            "ephemeral_base_sync" | "history_prewarm" | "adv_selection" | "adv_image"
+        ) || stage.is_error_diagnostic_stage()
             || !is_cli_backend(&stage.backend)
         {
             continue;

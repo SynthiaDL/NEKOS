@@ -14,6 +14,7 @@ fn test_controller() -> (Controller, String) {
         updates: watch::channel("sync").0,
         busy: None,
         published: view::Published::empty(),
+        image_scope: tokio_util::sync::CancellationToken::new(),
         last: json!({"notice": null}),
     };
     (controller, token)

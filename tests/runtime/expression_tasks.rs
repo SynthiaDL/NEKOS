@@ -124,6 +124,7 @@ fn runtime(
     p.options.enabled = false;
     p.review.expression_tasks = tasks.into_iter().map(|t| t.check().unwrap()).collect();
     let bindings = Clients {
+        adv: None,
         draft: writer.clone(),
         revision: writer,
         audits: p
@@ -300,6 +301,7 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
     p.options.enabled = false;
     p.review.expression_tasks = vec![t.check().unwrap()];
     let bindings = Clients {
+        adv: None,
         draft: writer.clone(),
         revision: writer,
         audits: p

@@ -120,6 +120,14 @@ test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的�
     assert.ok(art.children[0].hidden)
     renderStage(art, b, { ...a, background: null }, preload)(1)
     assert.equal(art.children.length, 0)
+
+    const privatePage = { ...a, background: '/api/adv/0193210b-abcd-7001-8000-000000000001' }
+    renderStage(art, a, privatePage, preload)(1)
+    art.children[0].onload()
+    renderStage(art, privatePage, b, preload)(1)
+    assert.equal(art.children.length, 1)
+    assert.ok(art.children[0].hidden)
+    assert.equal(art.children[0].src, b.background)
   } finally {
     if (original.image === undefined) delete globalThis.Image
     else globalThis.Image = original.image
@@ -135,7 +143,7 @@ test('Web 客户端仅对有明确语法的台词提取说话人，动作和跨�
     openingBackground: '/adv/open.png',
     turns: [
       { turn: 1, input: '要关门吗？', body: '店员：*放下杯子*等等。*回头*再看看。\n\n[门铃响了。]' },
-      { turn: 2, input: '', body: '时间：晚上九点。\n\n<img src=x onerror=alert(1)>', background: '/adv/room.png' }
+      { turn: 2, input: '', body: '时间：晚上九点。\n\n<img src=x onerror=alert(1)>', backgrounds: ['/adv/room.png', '/adv/room.png'] }
     ]
   }
   const rows = replayPages(story)

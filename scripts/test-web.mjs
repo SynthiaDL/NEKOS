@@ -1,6 +1,6 @@
 // Run with Node 22+, Chrome, NEKOS_TEST_TLS and a compiled Rust test binary.
 import {spawn} from 'node:child_process';
-import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
@@ -35,8 +35,10 @@ try{
  await once(ws,'open');
  let id=0;
  const calls=new Map();
+ let heldImage;
  ws.onmessage=({data})=>{
   const msg=JSON.parse(data);
+  if(msg.method==='Fetch.requestPaused')heldImage=msg.params.requestId;
   if(calls.has(msg.id)){calls.get(msg.id)(msg);calls.delete(msg.id)}
  };
  async function call(method,params={}){
@@ -45,6 +47,14 @@ try{
   const msg=await reply;
   if(msg.error)throw Error(msg.error.message);
   return msg.result;
+ }
+ async function screenshot(name){
+  if(!process.env.NEKOS_TEST_SCREENSHOTS)return;
+  const {data}=await call('Page.captureScreenshot');
+  await writeFile(join(process.env.NEKOS_TEST_SCREENSHOTS,name+'.png'),Buffer.from(data,'base64'));
+ }
+ async function background(id){
+  await until("Array.from(document.querySelectorAll('#adv .adv-bg')).some(img=>!img.hidden&&!img.classList.contains('adv-out')&&img.naturalWidth>0&&new URL(img.src).pathname==='/adv/"+id+".png')");
  }
  async function js(expression){
   const r=await call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
@@ -116,6 +126,8 @@ try{
  await click('#mode');
  await until("$('adv').dataset.ready==='yes'&&$('adv').dataset.complete==='true'");
  assert.equal(await js("navigator.maxTouchPoints===0&&innerWidth===1440"),true);
+ await background('living-morning');
+ await screenshot('desktop-opening');
  await key('h','KeyH');
  await until("$('adv').classList.contains('adv-hidden')");
  await key('h','KeyH');
@@ -138,7 +150,14 @@ try{
  await until("document.querySelector('#adv .adv-bg')?.naturalWidth>0");
  assert.equal(await js("new URL(document.querySelector('#adv .adv-bg').src).pathname"),'/adv/living-morning.png');
  assert.equal(await js("fetch('/adv/../runtime.toml').then(r=>r.status)"),404);
- assert.equal(await js("fetch('/adv/index.html').then(r=>r.status)"),404);
+ for (const path of ['/adv/index.html','/adv/manifest.json','/adv/unlisted.png','/adv/unknown.png']) {
+  assert.equal(await js("fetch("+JSON.stringify(path)+").then(r=>r.status)"),404);
+ }
+ const catalog=JSON.parse(await readFile(new URL('../assets/la-soleil/manifest.json',import.meta.url),'utf8'));
+ for(const {id} of catalog.backgrounds){
+  const path='/adv/'+id+'.png';
+  assert.equal(await js("fetch("+JSON.stringify(path)+").then(r=>r.ok&&r.headers.get('content-type')==='image/png')"),true,path);
+ }
  assert.equal(await js("document.querySelector('[data-speed]').selectedOptions[0].text"),'标准');
  await js("$('menu').click()");
  for (const [width,height] of [[568,320],[844,390]]) {
@@ -196,12 +215,27 @@ try{
  await js("document.querySelector('#adv [data-action=advance]').click()");
  await until("$('adv').dataset.page==='1-0'&&$('adv').dataset.complete==='true'");
  assert.equal(await js("document.querySelector('#adv .adv-line').textContent"),'[门铃响了。]');
- assert.equal(await js("document.querySelector('#adv .adv-bg')"),null);
+ await background('shop-day');
+ await screenshot('mobile-shop');
+ await key('ArrowLeft');
+ await until("$('adv').dataset.page==='1-input-0'&&$('adv').dataset.complete==='true'");
+ await background('living-morning');
+ await screenshot('mobile-input');
+ await key('ArrowRight');
+ await until("$('adv').dataset.page==='1-0'&&$('adv').dataset.complete==='true'");
+ await background('shop-day');
  await js("document.querySelector('#adv [data-action=advance]').click()");
  await until("$('adv').dataset.complete==='true'&&document.querySelector('#adv .adv-line').textContent.includes('欢迎回来')");
  assert.equal(await js("document.querySelector('#adv .adv-name').textContent"),'香草');
+ await background('shop-day');
+ await desktop(1440,900);
+ await screenshot('desktop-shop');
+ await touchViewport(568,320);
+ await until("innerWidth===568&&document.body.scrollWidth<=innerWidth");
+ await screenshot('compact-shop');
  await touchViewport(390,844);
  await until("document.querySelector('.adv-rotate').offsetHeight>0");
+ await screenshot('portrait');
  await touchViewport(844,390);
  await until("document.querySelector('.adv-stage').offsetHeight>0");
  assert.equal(await js("$('adv').dataset.page"),'1-1');
@@ -260,8 +294,54 @@ try{
  await until("draft.value.includes('看看茶具')&&!draft.disabled&&!panel.open&&!$('composer').hidden");
  await js("typeDraft('');openPage('ideas')");
  await until("document.querySelector('#options button:not(:disabled)')");
+ await call('Fetch.enable',{patterns:[{urlPattern:'*/api/adv/*',resourceType:'Image'}]});
  await js("document.querySelector('#options button').click()");
  await until('api("state").then(state=>state?.session?.count===2&&!state.active&&!draft.disabled)');
+ await until("document.querySelector('#adv .adv-bg[data-private]')?.hidden&&$('adv').dataset.complete==='true'");
+ const hint="getComputedStyle(document.querySelector('#adv .adv-art'),'::after').content";
+ assert.ok((await js(hint)).includes('等待背景'));
+ assert.equal(await js("document.querySelector('#adv .adv-bg.adv-out')"),null);
+ await screenshot('mobile-wait');
+ assert.ok(heldImage);
+ await call('Fetch.failRequest',{requestId:heldImage,errorReason:'Failed'});
+ await call('Fetch.disable');
+ await until("document.querySelector('#adv .adv-bg[data-private]')?.dataset.failed==='yes'");
+ assert.ok((await js(hint)).includes('暂不可用'));
+ await screenshot('mobile-missing');
+ await js("document.querySelector('#adv [data-action=replay]').click()");
+ await until("document.querySelector('#adv .adv-bg[data-private]')?.naturalWidth>0&&$('adv').dataset.complete==='true'");
+ const generated=await js("new URL(document.querySelector('#adv .adv-bg[data-private]').src).pathname");
+ assert.match(generated,/^\/api\/adv\//);
+ assert.equal(await js("fetch('"+generated+"',{credentials:'omit'}).then(r=>r.status)"),401);
+ assert.equal(await js("caches.match('"+generated+"').then(Boolean)"),false);
+ await screenshot('private-lane');
+ await desktop(1440,900);
+ await screenshot('desktop-lane');
+ // Exercise the same reader with a slow public image, including its preload.
+ await call('Network.clearBrowserCache');
+ heldImage=undefined;
+ await call('Fetch.enable',{patterns:[{urlPattern:'*/adv/kitchen-day.png',resourceType:'Image'}]});
+ await js(`import('/adv/replay.js').then(reader=>{
+  const root=document.createElement('div');
+  root.id='transition';
+  Object.assign(root.style,{position:'fixed',inset:'0',zIndex:'100'});
+  document.body.append(root);
+  window.transitionReader=reader.mountReplay(root,{turns:[
+   {turn:1,input:'',body:'[店外的步道。]\\n[走进厨房。]',backgrounds:['${generated}','/adv/kitchen-day.png']}
+  ]},'换景',{turn:1,previous:false},{speed:'instant'});
+ })`);
+ await until("$('transition').querySelector('.adv-bg[data-private]')?.naturalWidth>0");
+ await js("transitionReader.goTo(1)");
+ await until("$('transition').querySelector('.adv-bg[hidden]')!=null");
+ assert.equal(await js("$('transition').querySelector('.adv-out,[data-private]')===null"),true);
+ await screenshot('desktop-transition');
+ assert.ok(heldImage);
+ await call('Fetch.continueRequest',{requestId:heldImage});
+ await call('Fetch.disable');
+ await until("$('transition').querySelector('.adv-bg')?.naturalWidth>0");
+ await screenshot('desktop-kitchen');
+ await js("transitionReader.destroy();$('transition').remove();delete window.transitionReader");
+ await touchViewport(844,390);
  await js("api('state').then(state=>{window.testReq={input:':continue',version:state.version,id:crypto.randomUUID()};return api('command',testReq)})");
  assert.equal(await js("api('command',testReq).then(r=>r.duplicate)"),true);
  await until('api("state").then(state=>state?.session?.count===3&&!state.active&&!draft.disabled)');
@@ -272,6 +352,12 @@ try{
  await until("api('state').then(state=>state.session?.count===3&&$('pages')?.textContent.includes('早安'))");
  await js("openPage('debug')");
  await until("$('summary').textContent.length>8");
+ await js("Array.from($('views').children).find(b=>b.textContent==='ADV 换景').click()");
+ await until("$('summary').textContent.includes('起图 shop-day')");
+ await js("$('summary').scrollIntoView({block:'end'})");
+ await screenshot('mobile-debug');
+ await js("Array.from($('views').children).find(b=>b.textContent==='换景原文').click()");
+ await until("$('raw').textContent.includes('shop-day')&&!$('details').hidden");
  await until("!draft.disabled");
  const original=await js("api('state').then(s=>s.session.id)");
  await js("panel.close();$('reply').click();typeDraft('原存档草稿');openPage('saves')");
@@ -283,6 +369,7 @@ try{
  assert.equal(await js("$('subtitle').textContent.endsWith('第 3 回合')&&draft.value==='原存档草稿'&&$('adv').dataset.turn==='3'"),true);
  await js("window.fetch=realFetch;window.dispatchEvent(new Event('online'))");
  await until("connected()&&$('subtitle').textContent.endsWith('第 1 回合')&&!draft.disabled");
+ assert.equal(await js("fetch('"+generated+"').then(r=>r.status)"),404);
  assert.equal(await js("draft.value"),'');
  await js("$('reply').click();typeDraft('分叉草稿');openPage('player');$('character').value='香草';$('switch').click()");
  await until("$('current').textContent.endsWith('香草')&&!panel.open&&!draft.disabled");
@@ -299,6 +386,8 @@ try{
  await call('Page.reload');
  await until("api('state').then(state=>state.session?.count===16&&$('pages')&&!pages.textContent.includes('早安'))");
  await until("$('adv').dataset.turn==='16'&&!$('adv-earlier').disabled");
+ await background('shop-day');
+ assert.equal(await js("caches.match('/adv/shop-day.png').then(Boolean)"),false);
  await desktop(1440,900);
  const log="document.querySelector('#adv [data-action=history]').click()";
  await js(log);

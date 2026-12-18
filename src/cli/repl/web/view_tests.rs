@@ -9,6 +9,8 @@ impl Published {
             version: Uuid::now_v7(),
             info: Value::Null,
             story,
+            adv: Arc::default(),
+            images: None,
         }
     }
 }
@@ -56,7 +58,7 @@ async fn published_page_handles_bounds_and_opening() {
     let story = Arc::new(StoryContext {
         session: Session {
             id: "s-1".into(),
-            scene_id: None,
+            scene_id: Some("la-soleil-friday".into()),
             player_character: "嘉祥".into(),
             last_turn_id: Some("t-16".into()),
             context_revision: 0,
@@ -76,6 +78,7 @@ async fn published_page_handles_bounds_and_opening() {
         serde_json::from_slice(&to_bytes(latest.into_body(), 65536).await.unwrap()).unwrap();
     assert_eq!(latest_json["before"], json!(1));
     assert!(latest_json["opening"].is_null());
+    assert!(latest_json["openingBackground"].is_null());
     assert_eq!(latest_json["turns"].as_array().unwrap().len(), 15);
 
     let first = published.page(1);
@@ -84,5 +87,6 @@ async fn published_page_handles_bounds_and_opening() {
         serde_json::from_slice(&to_bytes(first.into_body(), 65536).await.unwrap()).unwrap();
     assert_eq!(first_json["before"], json!(0));
     assert_eq!(first_json["opening"], json!("开场前情"));
+    assert_eq!(first_json["openingBackground"], "/adv/living-morning.png");
     assert_eq!(first_json["turns"].as_array().unwrap().len(), 1);
 }

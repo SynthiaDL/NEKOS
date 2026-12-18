@@ -48,6 +48,7 @@ pub(super) async fn run<
         }
     };
     if let Some(session) = executor.foreground.take() {
+        runtime.release_images(session.session_id()).await;
         session.close().await;
     }
     while let Some(result) = workers.next().await {

@@ -11,6 +11,8 @@ import tomllib
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from scene_assets import scene_assets
+
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "x86_64-pc-windows-msvc"
@@ -35,6 +37,7 @@ def package():
         "scenes/la-soleil-*.toml", "scripts/web-cert.ps1",
     ], cwd=ROOT).decode("utf-8").split("\0")
     assets = [f for f in files if f]
+    assets.extend(scene_assets(ROOT))
     for required in ("docs/user/web.md", "scripts/web-cert.ps1"):
         if required not in assets:
             raise ValueError(f"Missing tracked release asset: {required}")
@@ -91,6 +94,8 @@ def smoke_test(archive, name, scenes):
         with ZipFile(archive) as package_zip:
             package_zip.extractall(root)
         extracted = root / name
+        if scene_assets(extracted) != scene_assets(ROOT):
+            raise ValueError("Missing packaged scene backgrounds")
         stub_dir = root / "fake-bin"
         stub_dir.mkdir()
         for cli in ["agy", "codex"]:

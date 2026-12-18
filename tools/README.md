@@ -29,11 +29,35 @@ python3 tools/count_rust.py
 
 ### ADV 背景回放
 
-独立预览需要先按[仓库说明](../README.md)安装前端依赖。[背景实验入口](adv/replay.mjs)读取[分页样例](adv/demo.json)及其指向的背景包，在每轮开始时传入上一轮末页背景。模型只返回页码与背景的变化，文字和页序保持原样。使用[单独的选择配置](adv/selection.toml)和现有 `structured_probe`，仅对清单内可选地点进行识别。图像生成在实验外独立完成，回放不会调用出图服务。不要把未获准发送的存档内容交给在线模式。
+独立预览需要先按[仓库说明](../README.md)安装前端依赖。[背景实验入口](adv/replay.mjs)读取[分页样例](adv/demo.json)及其指向的背景包，在每轮开始时传入上一轮末页背景。模型只返回页码与背景的变化，文字和页序保持原样。使用[单独的选择配置](adv/selection.toml)和现有 `structured_probe`，仅对清单内可选地点进行识别。图像生成在实验外独立完成，回放不会调用出图服务。启动前检查标题，输出目录必须是新目录，缺少的父目录会自动建立。发布剧本前按预览规则检查页面和图片文件签名。不要把未获准发送的存档内容交给在线模式。
+
+[判景提示词](adv/select.txt)逐页核对玩家所在空间与当前背景是否相容。分队时跟随玩家，空间没有变化证据时沿用前一张图。同一空间内的物件可以在画面外。目录提供地点、时间和可选的天气、空间说明。内置包在[清单](../assets/la-soleil/manifest.json)中按地点维护简短的空间边界，判景不发送图片、画面图注或美术陈设全文。
+
+导入整轮终稿时，在输入文件顶层用 `viewpoint` 指明主控名，每轮保留 `turn` 和 `input`，将样例的 `pages` 换成 `body` 字符串。[输入装配](adv/selection.mjs)调用 Web 阅读器的分页函数，原样保留输入页和正文页的顺序、页标识及发言人。手工分页与整轮终稿不能同时提供。
+
+从仓库根目录执行。需要 Node.js 22.18+，在线还需要 Python 3.11+、显式设置 `NEKOS_CONFIG` 和已经登录的对应后端。首次运行会按轮消耗模型额度，输出目录须不存在。
+
+```sh
+cargo build -p nekos-tools --bin structured_probe
+node tools/adv/replay.mjs --input tools/adv/demo.json --output worklog/adv-run --live
+node scripts/adv-preview.mjs --story worklog/adv-run/story.json
+```
+
+已有结果时，运行 `node tools/adv/replay.mjs --input tools/adv/demo.json --output worklog/adv-local --results worklog/adv-run/records`。离线重建逐轮比对起始画面、主控、背景目录和当轮文字，输入不符时中止。缺图时写出 `missing.json` 和按背景去重的 `requests.json`，后者含首次使用页和目录说明，不含剧情原文。把相应 PNG 放入背景包后，在新目录用原记录离线重建。每次输出独立，主程序与存档不受影响。
+
+对于带完整美术设定和空间说明的背景包，可用 [离线出图清单工具](../scripts/adv_art.py) 整理待补图片。例如在回放发现缺图后运行以下命令。
+
+```sh
+python scripts/adv_art.py --manifest assets/la-soleil/manifest.json --requests worklog/adv-run/requests.json --output worklog/briefs.json
+```
+
+使用回放对应的素材清单。工具按需补列差分依赖的底图，跳过已存在的 PNG，并只导出图片标识、参考关系、画风、绘制规范、该地点与该画面的环境设定。工具不读剧本文字，不调用模型。重新整理时另选输出文件以保留前一次结果。
+
+### 其他工具
 
 | 工具 | 主要用途 | 说明 |
 | --- | --- | --- |
-| `db_audit` | 离线只读审计剧情 SQLite 库 | 唯一可打开剧情库的工具（`SQLITE_OPEN_READ_ONLY`）；检测缓存使用、系统 prompt 膨胀/版本漂移、CLI 版本、会话稳定性（关联尝试结束后仍在执行或等待结算的会话会被标记）、压缩增量估算系数偏差（`delta_bytes / 3` 相对大冷启动实测 `tokens/byte` 漂移报警）以及调用时记录的上下文告警与拦截（支持自定义阈值、上游拒绝和发送前拦截，预热回放按原调用计一次），支持 `--turn-inputs [--turn N]` 剖析单轮动态输入、字段视野与单步上下文占用；无异常退出码 `0`，有异常/告警退出码 `1`。 |
+| `db_audit` | 离线只读审计剧情 SQLite 库 | 唯一可打开剧情库的工具（`SQLITE_OPEN_READ_ONLY`）；检测缓存使用、系统 prompt 膨胀/版本漂移、CLI 版本、会话稳定性（关联尝试结束后仍在执行或等待结算的会话会被标记，按设计每次独立运行的 ADV 判景和出图不参与连续冷启动检测）、压缩增量估算系数偏差（`delta_bytes / 3` 相对大冷启动实测 `tokens/byte` 漂移报警）以及调用时记录的上下文告警与拦截（支持自定义阈值、上游拒绝和发送前拦截，预热回放按原调用计一次），支持 `--turn-inputs [--turn N]` 剖析单轮动态输入、字段视野与单步上下文占用；无异常退出码 `0`，有异常/告警退出码 `1`。 |
 | `evidence` | 零配置查询与校验原作证据库 | 维护 [characterization-evidence.json](../docs/reference/characterization-evidence.json)：支持 `list`、`show [--with-sources]`、`upsert-source`（自动识别 TSV 列并计算 SHA-256）、`upsert-candidate` 等，以及 `check`（一次性校验结构、来源、生产目录、登记 Markdown 引用与本地 `raw_transcripts/` 摘录一致性；注：`check` 不证明语义支持或逐句覆盖）。日常编辑流程见[人物指南与来源](../docs/dev/authoring/characters.md#原作证据查询与日常编辑流程)。 |
 | `structured_probe` | 执行冻结的原始结构化请求 | 显式指定后端/模型参数与冻结的指令、输入、schema 文件，按当前 runtime 规则校验并执行无持久化调用，将结果与计量写入输出文件；完整命令行参数见 `--help` 或 [structured_probe.rs](src/bin/structured_probe.rs)。 |
 | `planner_latency_probe` | 识别任务耗时与语义校验探测 | 支持 `--component`（`drama_persona`、`drama_interaction`、`drama_events`、`drama_characterizations`、`relationships`）复用生产请求与语义校验，支持 `--request-file` 回放归档请求与 `--continuous` 追加历史。注：`drama_characterizations` 与 `relationships` 仅运行隔离识别与校验，不执行选角或概率抽取；`relationships` 在普通 Drama 关闭时亦可运行（仍须显式提供 `--backend`/`--model`）。 |

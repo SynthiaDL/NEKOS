@@ -50,6 +50,12 @@ body.adv-host { margin:0; background:#fafbfc; color:#23272f }
 .adv-stage { cursor:pointer; touch-action:manipulation }
 .adv-art { overflow:hidden; pointer-events:none }
 .adv-bg { object-fit:cover }
+.adv-art:has(.adv-bg[data-private][hidden])::after {
+  content:"正在等待背景…"; position:absolute; left:50%; top:40%; transform:translate(-50%,-50%);
+  color:var(--muted); font-size:14px; letter-spacing:.06em;
+}
+.adv-art:has(.adv-bg[data-private][data-failed])::after { content:"背景暂不可用" }
+.adv-hidden .adv-art::after { display:none }
 .adv-actor {
   position:absolute; height:98%; bottom:0; max-width:none;
   transform:translateX(-50%)

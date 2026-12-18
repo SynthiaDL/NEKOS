@@ -3,6 +3,9 @@ use crate::components::context::persistence as context_storage;
 use crate::components::expression_tasks::persistence as expression_storage;
 use crate::components::planning::persistence as planning_storage;
 use crate::components::turns::persistence as turn_storage;
+mod adv;
+mod painting;
+pub use painting::{ImageAccess, ImageState};
 mod assembly;
 pub mod config;
 use crate::config::Error as ConfigError;
@@ -49,6 +52,7 @@ pub enum TurnProgress {
     WorldSettlement,
     WorldUpdate,
     CastingAndCharacterization,
+    AdvSelection,
     OptionsGeneration,
     DraftGeneration,
     ReviewProgress { completed: usize, total: usize },
@@ -63,6 +67,7 @@ impl TurnProgress {
             Self::WorldUpdate => "正在推进后台行动与本轮现场…".into(),
             Self::WorldRecognition => "正在识别世界状态...".to_owned(),
             Self::CastingAndCharacterization => "正在进行选角与角色化...".to_owned(),
+            Self::AdvSelection => "正在为终稿选择 ADV 背景…".into(),
             Self::OptionsGeneration => "正在生成建议选项...".to_owned(),
             Self::DraftGeneration => "正在生成正文初稿...".to_owned(),
             Self::ReviewProgress { completed, total } => {
@@ -93,6 +98,7 @@ pub struct OptionsExecution {
 pub struct TurnCancelled;
 
 pub struct Orchestrator<W, R, P> {
+    image_queue: Option<painting::Queue>,
     bindings_identity: std::sync::Arc<()>,
     configured_backend_strategies: Vec<DebugBackendCacheStrategy>,
     clients: Clients<W, R, P>,
@@ -127,13 +133,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             options,
         )
         .check()?;
-        Ok(Self::from_assembly(storage, checked))
+        Self::from_assembly(storage, checked)
     }
 
     pub fn from_assembly(
         storage: Storage,
         assembly: OrchestratorAssembly<W, R, P, AssemblyChecked>,
-    ) -> Self {
+    ) -> Result<Self> {
         Self::assembled(
             storage,
             assembly.clients,
@@ -157,12 +163,21 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         revision_writer: CheckedWritingConfig,
         review: CheckedReviewConfig,
         options: CheckedOptionsConfig,
-    ) -> Self {
+    ) -> Result<Self> {
+        let image_queue = clients
+            .adv
+            .as_ref()
+            .and_then(|binding| binding.painting().zip(binding.image_client()))
+            .map(|(settings, client)| {
+                painting::Queue::new(storage.clone(), settings.clone(), client.clone())
+            })
+            .transpose()?;
         let recorder = std::sync::Arc::new(trace::PrewarmTrace(storage.clone()));
         for runtime in clients.runtimes() {
             runtime.register_prewarm_recorder(recorder.clone());
         }
-        Self {
+        Ok(Self {
+            image_queue,
             bindings_identity: std::sync::Arc::new(()),
             configured_backend_strategies: Vec::new(),
             clients,
@@ -173,6 +188,37 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             revision_writer,
             review,
             options,
+        })
+    }
+    pub fn image_access(&self) -> ImageAccess {
+        ImageAccess::new(&self.storage, self.image_queue.as_ref())
+    }
+    pub async fn retry_images(&self, session: &ForegroundSession, turn: &str) -> Result<()> {
+        let queue = self
+            .image_queue
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("独立出图未启用"))?;
+        let snapshot = self.read_foreground_snapshot(session).await?;
+        let jobs = snapshot
+            .adv
+            .get(turn)
+            .into_iter()
+            .flat_map(crate::components::adv::CheckedTrack::jobs)
+            .filter(|job| !job.predicted())
+            .cloned()
+            .collect::<Vec<_>>();
+        anyhow::ensure!(!jobs.is_empty(), "这轮没有已到达的自定义背景");
+        anyhow::ensure!(
+            jobs.iter()
+                .all(|job| job.permits_player(&snapshot.story.session.player_character)),
+            "空景包含当前主控名，无法重试"
+        );
+        queue.submit(session.owner(), turn, jobs, true).await;
+        Ok(())
+    }
+    pub async fn release_images(&self, session: &str) {
+        if let Some(queue) = &self.image_queue {
+            queue.stop(Some(session)).await;
         }
     }
     pub fn planner_enabled(&self) -> bool {
@@ -194,6 +240,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     }
 
     pub fn open_foreground(&self, session: &str) -> Result<ForegroundSession> {
+        // A one-shot library call can leave a picture worker holding the OS
+        // lease. Only this runtime may reclaim its unique foreground capability.
+        if let Some(owner) = self.image_queue.as_ref().and_then(|q| q.owner(session)) {
+            return ForegroundSession::claim(owner);
+        }
         ForegroundSession::claim(self.own_session(session)?)
     }
 
@@ -355,6 +406,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     progress(TurnProgress::Committing);
                     Box::pin(self.commit_turn_artifacts(
                         &mut session.cache,
+                        &owner,
                         context,
                         input,
                         request_id,
@@ -800,7 +852,17 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 )
                 .await?;
         }
+        let adv = Box::pin(self.select_backgrounds(
+            snapshot,
+            input,
+            &final_result,
+            lanes,
+            progress,
+            trace,
+        ))
+        .await?;
         Ok(GeneratedTurnArtifacts {
+            adv,
             plan,
             writer_model,
             draft: final_result,
@@ -815,6 +877,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     async fn commit_turn_artifacts(
         &self,
         cache: &mut session_cache::SessionStorageCache,
+        owner: &std::sync::Arc<nekos_storage::SessionOwner>,
         context: std::sync::Arc<StoryContext>,
         input: &str,
         request_id: &str,
@@ -844,16 +907,26 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             writer_model: artifacts.writer_model,
             writer_response: committed_writer_response.clone(),
         };
+        let jobs = artifacts
+            .adv
+            .iter()
+            .flat_map(crate::components::adv::CheckedTrack::jobs)
+            .cloned()
+            .collect::<Vec<_>>();
         drop(context);
         let completed = cache
             .commit(
                 &self.storage,
                 pending,
+                artifacts.adv,
                 next_planning,
                 self.clients.draft.model_name(),
             )
             .await?;
         if completed.turn_id == pending_turn_id {
+            if let Some(queue) = &self.image_queue {
+                queue.submit(owner, &completed.turn_id, jobs, false).await;
+            }
             for cache in artifacts.expression_labels {
                 if let Err(error) = expression_storage::save(
                     &self.storage,
@@ -899,6 +972,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     }
 
     pub async fn shutdown(&self) {
+        if let Some(queue) = &self.image_queue {
+            queue.stop(None).await;
+        }
         self.wait_for_cleanup().await;
         for runtime in self.inference_runtimes() {
             if let Err(error) = runtime.backend().shutdown().await {
@@ -1198,6 +1274,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     partner_selection: wish.partner_selection.clone(),
                 }
             }),
+            adv: self.clients.adv.as_ref().map(|binding| DebugAdvConfig {
+                binding: DebugModelBinding::from_client(binding.client.as_ref()),
+                failure: binding.failure(),
+                image_model: binding.painting().map(|p| p.model().into()),
+                image_effort: binding.painting().map(|p| p.effort().into()),
+                policy: binding.painting().map(|p| p.policy().clone()),
+            }),
             options: DebugOptionsConfig {
                 enabled: self.options.enabled,
                 option_count: self.options.option_count,
@@ -1437,7 +1520,17 @@ pub struct DebugConfigInfo {
     pub turn_assessment_history: Option<crate::components::context::HistoryPolicy>,
     pub environment: Option<DebugEnvironmentConfig>,
     pub wish: Option<DebugWishConfig>,
+    pub adv: Option<DebugAdvConfig>,
     pub options: DebugOptionsConfig,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugAdvConfig {
+    pub image_model: Option<String>,
+    pub image_effort: Option<String>,
+    pub policy: Option<crate::components::adv::Policy<crate::components::adv::Checked>>,
+    pub binding: DebugModelBinding,
+    pub failure: crate::components::adv::Failure,
 }
 
 enum OptionsOutcome {
@@ -1446,6 +1539,7 @@ enum OptionsOutcome {
 }
 
 struct GeneratedTurnArtifacts {
+    adv: Option<crate::components::adv::CheckedTrack>,
     plan: Option<PlannedWorld>,
     writer_model: String,
     draft: crate::components::writing::CheckedTurnDraft,
@@ -1507,6 +1601,16 @@ impl
             ..
         } = config.into_parts();
         let clients = Clients {
+            adv: bindings
+                .adv
+                .map(|binding| {
+                    binding.try_map(|client| {
+                        client
+                            .build_structured(&storage)
+                            .map(|client| Box::new(client) as Box<dyn StructuredClient>)
+                    })
+                })
+                .transpose()?,
             draft: bindings.draft.build_structured(&storage)?,
             revision: bindings.revision.build_structured(&storage)?,
             audits: bindings
@@ -1557,7 +1661,7 @@ impl
             revision_writer,
             review,
             options,
-        );
+        )?;
         orchestrator.configured_backend_strategies = configured_backend_strategies;
         Ok(orchestrator)
     }

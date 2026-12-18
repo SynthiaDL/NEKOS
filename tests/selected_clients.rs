@@ -11,6 +11,8 @@ async fn selected_enabled_bindings_preserve_factory_identity_and_effective_optio
     let runtime_fixture = RuntimeFixture::new();
     let mut runtime: toml::Value =
         toml::from_str(include_str!("fixtures/config/runtime.toml")).unwrap();
+    assert_eq!(runtime["adv"]["enabled"].as_bool(), Some(false));
+    runtime["adv"]["enabled"] = true.into();
     let revision = runtime["revision"].as_table_mut().unwrap();
     revision.insert("backend".into(), "claude-code".into());
     revision.insert("model".into(), "sonnet".into());
@@ -36,6 +38,7 @@ environment = { profile_dir = ".nekos/backends/claude-code/profile", work_dir = 
     fixture.enable_expression_task();
     let config = fixture.into_unchecked().unwrap().check().unwrap();
     let mut bindings = vec![
+        (StartupClient::Adv, &config.adv().as_ref().unwrap().client),
         (StartupClient::Draft, config.draft()),
         (StartupClient::Revision, config.revision()),
         (StartupClient::Verification, config.verification()),
@@ -132,6 +135,7 @@ fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present
             StartupClient::ExpressionTask("argon_expression".into()),
             StartupClient::Repetition,
             StartupClient::Options,
+            StartupClient::Adv,
         ];
         for (task, client) in &mut fixture.planning {
             if disable_planner

@@ -31,6 +31,7 @@ const COMMANDS: &[&str] = &[
     ":quit",
     ":continue",
     ":retry",
+    ":adv-retry",
     ":options",
     ":choose",
     ":choose --edit",
@@ -51,6 +52,8 @@ const COMMANDS: &[&str] = &[
     ":debug context",
     ":debug config",
     ":debug lanes",
+    ":debug adv",
+    ":debug adv json",
     ":debug options",
     ":debug options json",
     ":debug planning",
@@ -543,6 +546,37 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
             lanes,
             context_windows,
         } => render_lanes(out, boundary, lanes, context_windows)?,
+        Event::AdvRetry => writeln!(out, "已请求重试缺失的背景，复用已有图片或进行中的任务。")?,
+        Event::DebugAdv {
+            track,
+            images,
+            json,
+        } => {
+            if *json {
+                let data = track
+                    .as_ref()
+                    .map(nekos::components::adv::CheckedTrack::details);
+                writeln!(
+                    out,
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"track":data,"images":images})
+                    )?
+                )?;
+            } else if let Some(track) = track {
+                writeln!(out, "[ADV 背景] {}", track.summary())?;
+                for (title, predicted, status) in images {
+                    writeln!(
+                        out,
+                        "  {} · {title} · {}",
+                        if *predicted { "预测" } else { "到达" },
+                        status.description()
+                    )?;
+                }
+            } else {
+                writeln!(out, "[ADV 背景] 当前提交没有换景记录")?;
+            }
+        }
         Event::DebugOptions { options, json } => {
             render_debug_options(out, options.as_ref(), *json)?;
         }
@@ -782,6 +816,15 @@ fn print_stage_detail(
     }
     if let Some(kind) = LocalDiagnosticKind::parse(&stage.stage) {
         match kind {
+            LocalDiagnosticKind::AdvDecision => {
+                writeln!(out, "[ADV 背景判定]")?;
+                if let Ok(data) = serde_json::from_str::<serde_json::Value>(&stage.output)
+                    && let Some(summary) = data["summary"].as_str()
+                {
+                    writeln!(out, "{summary}")?;
+                    return Ok(());
+                }
+            }
             LocalDiagnosticKind::DramaDraw => {
                 writeln!(out, "[本地戏剧抽签诊断]")?;
                 if let Ok(trace) = serde_json::from_str::<serde_json::Value>(&stage.output)
@@ -1604,6 +1647,41 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
                 )?;
             }
         }
+    }
+    if let Some(adv) = &config.adv {
+        writeln!(
+            out,
+            "ADV 背景判定已启用，绑定 {}:{}，失败时{}",
+            adv.binding.backend,
+            adv.binding.model,
+            match adv.failure {
+                nekos::components::adv::Failure::Neutral => "保留正文并使用中性底色",
+                nekos::components::adv::Failure::Abort => "中止本轮",
+            }
+        )?;
+        if let (Some(model), Some(effort), Some(policy)) =
+            (&adv.image_model, &adv.image_effort, &adv.policy)
+        {
+            writeln!(
+                out,
+                "  独立出图 codex-app-server:{model} ({effort})，预测={}，并发={}，排队={}，总预算={}，预测预算={}，尝试上限={}，重试间隔={} 秒，超时={} 秒，等图={} 秒，地点上限={}，每轮新增上限={}",
+                policy.predict(),
+                policy.concurrency(),
+                policy.capacity(),
+                policy.budget(),
+                policy.forecast_budget(),
+                policy.max_attempts(),
+                policy.retry_seconds(),
+                policy.timeout_seconds(),
+                policy.wait_seconds(),
+                policy.max_places(),
+                policy.max_new()
+            )?;
+        } else {
+            writeln!(out, "  独立出图已禁用")?;
+        }
+    } else {
+        writeln!(out, "ADV 背景判定已禁用")?;
     }
     let history = config.options.history.summary();
     if let Some(binding) = &config.options.binding {

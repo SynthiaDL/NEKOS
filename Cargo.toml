@@ -20,6 +20,8 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 hyper-util = { version = "0.1", features = ["server", "tokio", "http1", "service"] }
 hyper = { version = "1", features = ["server", "http1"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+png = "0.18"
+tempfile = "3"
 qrcode = { version = "0.14", default-features = false }
 tokio-stream = { version = "0.1", features = ["sync"] }
 nekos-contracts = { path = "contracts" }
@@ -51,6 +53,9 @@ tokio-util = { version = "0.7", features = ["rt"] }
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["term", "process", "signal"] }
 
+[build-dependencies]
+serde_json = "1"
+
 [dev-dependencies]
 nekos-storage-schema = { path = "storage-schema" }
 nekos-test-fakes = { path = "test-fakes" }
@@ -58,7 +63,6 @@ jsonschema = { version = "0.58", default-features = false }
 tokio-rusqlite = { version = "0.7", features = ["bundled"] }
 nekos-storage-migrate = { path = "storage-migrate" }
 nekos-tools = { path = "tools" }
-tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [profile.release]

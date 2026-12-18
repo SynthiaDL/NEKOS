@@ -29,7 +29,21 @@ pub fn fixture_runtime<
     corrector: C,
     prompts: TurnFixture,
 ) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>> {
+    fixture_runtime_with_adv(storage, writer, corrector, prompts, None)
+}
+
+pub fn fixture_runtime_with_adv<
+    W: nekos_inference::types::StructuredClient + Clone,
+    C: nekos_inference::types::StructuredClient + Clone,
+>(
+    storage: nekos_storage::Storage,
+    writer: W,
+    corrector: C,
+    prompts: TurnFixture,
+    adv: Option<nekos::components::adv::Binding<Box<dyn nekos_inference::types::StructuredClient>>>,
+) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>> {
     let clients = nekos::orchestrator::Clients {
+        adv,
         draft: writer.clone(),
         revision: writer,
         audits: prompts

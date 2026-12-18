@@ -1,0 +1,5 @@
+backend = "antigravity"
+model = "gemini-4-hydrogen-low"
+reasoning_effort = "low"
+instructions = "select.txt"
+schema = "schema.json"

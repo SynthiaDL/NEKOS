@@ -39,3 +39,71 @@ fn branch_times_only_resolves_ancestors_of_the_document() {
         }
     }
 }
+
+#[test]
+fn adv_inspection_accepts_only_current_commit_records() {
+    let inspect = |v, payload: &str| {
+        document_payload(
+            "nekos.adv.backgrounds",
+            v,
+            payload,
+            Some(1),
+            &|_| None,
+            None,
+        )
+    };
+    for data in [
+        json!({"status":"unavailable"}),
+        json!({"status":"selected","start":"living-dawn","pages":3,"input_pages":1,"changes":[{"page":2,"background":"unlisted"}]}),
+    ] {
+        let raw = data.to_string();
+        assert_eq!(inspect(1, &raw).unwrap(), (1, raw.clone(), false));
+        assert!(
+            inspect(2, &raw)
+                .unwrap_err()
+                .to_string()
+                .contains("version")
+        );
+    }
+    let bad = json!({"status":"selected","start":"unlisted","pages":2,"input_pages":1,"changes":[{"page":3,"background":"shop-day"}]});
+    assert!(
+        inspect(1, &bad.to_string())
+            .unwrap_err()
+            .to_string()
+            .contains("page order")
+    );
+}
+
+#[test]
+fn scenery_checks_version_and_identity_after_parsing() {
+    let id = "0193210b-abcd-7001-8000-000000000001";
+    let mut scene = json!({
+        "route":{"status":"selected","start":"unlisted","pages":1,"input_pages":0,
+                 "changes":[{"page":1,"background":"local-park"}]},
+        "locations":{"predictions":[],"additions":[{"asset":id,"visual":{
+            "id":"local-park","title":"park","space":"trees","condition":"day"}}]}
+    });
+    super::inspect_scenery(&scene).unwrap();
+    for bad in [
+        "x".repeat(36),
+        id.replace("-7001-", "-4001-"),
+        id.replace("-8000-", "-0000-"),
+    ] {
+        let mut invalid = scene.clone();
+        invalid["locations"]["additions"][0]["asset"] = json!(bad);
+        assert!(
+            super::inspect_scenery(&invalid)
+                .unwrap_err()
+                .to_string()
+                .contains("invalid ADV")
+        );
+    }
+    let mut alias = scene["locations"]["additions"][0].clone();
+    alias["visual"]["id"] = json!("local-lake");
+    alias["asset"] = json!(id.to_uppercase());
+    scene["locations"]["additions"]
+        .as_array_mut()
+        .unwrap()
+        .push(alias);
+    assert!(super::inspect_scenery(&scene).is_err());
+}

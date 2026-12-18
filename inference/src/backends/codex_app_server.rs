@@ -1,4 +1,5 @@
 use super::environment::PreparedEnvironment;
+pub mod images;
 use crate::{Error, Result};
 use nekos_contracts::Usage;
 use std::{
@@ -204,7 +205,7 @@ impl Rpc {
                             let result = tokio::select! {
                                 biased;
                                 () = reply.closed() => continue,
-                                result = rpc.connect() => result,
+                                result = rpc.connect(configure_app_server) => result,
                             };
                             if let Ok(peer) = &result {
                                 current = Some(peer.clone());
@@ -234,11 +235,11 @@ impl Rpc {
         }
     }
 
-    async fn connect(&self) -> Result<Arc<Process>> {
+    async fn connect(&self, configure: fn(&mut Command)) -> Result<Arc<Process>> {
         let (mut child, cli_version) = self
             .binary
             .spawn_versioned(|command| {
-                configure_app_server(command);
+                configure(command);
                 Ok(())
             })
             .await?;

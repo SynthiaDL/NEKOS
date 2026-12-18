@@ -8,6 +8,9 @@ use nekos::components::sessions;
 use nekos_contracts::Usage;
 use std::{collections::HashSet, path::Path, path::PathBuf};
 
+#[path = "../../../../tests/support/adv_images.rs"]
+mod adv_images;
+
 const SCENE_FIXTURES: &str = "tests/fixtures/scenes";
 const CONFIG_FIXTURES: &str = "tests/fixtures/config";
 
@@ -24,6 +27,8 @@ fn command_parser_parses_core_repl_commands() {
         (":quit", Command::Quit),
         (":continue", Command::Continue),
         (":retry", Command::Retry),
+        (":adv-retry 12", Command::AdvRetry(Some("12".into()))),
+        (":adv-retry", Command::AdvRetry(None)),
         (
             ":choose 2",
             Command::Choose {
@@ -555,12 +560,13 @@ async fn offline_runtime_with_options(
     options_client: Option<Box<dyn nekos_inference::types::StructuredClient>>,
 ) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient, nekos_inference::InferenceClient>
 {
-    fixture_runtime(path, options_client, OfflineClient).await
+    fixture_runtime(path, options_client, OfflineClient, None).await
 }
 async fn fixture_runtime<T: nekos_inference::types::StructuredClient + Clone + 'static>(
     path: &Path,
     options_client: Option<Box<dyn nekos_inference::types::StructuredClient>>,
     client: T,
+    adv: Option<nekos::components::adv::Binding<Box<dyn nekos_inference::types::StructuredClient>>>,
 ) -> nekos::orchestrator::Orchestrator<T, T, nekos_inference::InferenceClient> {
     use std::collections::BTreeMap;
     let storage = nekos_storage::Storage::open(path).await.unwrap();
@@ -580,6 +586,7 @@ async fn fixture_runtime<T: nekos_inference::types::StructuredClient + Clone + '
     options.enabled = options_client.is_some();
     options.option_count = 1;
     let clients = nekos::orchestrator::Clients {
+        adv,
         draft: client.clone(),
         revision: client.clone(),
         audits: review
@@ -1497,6 +1504,7 @@ fn debug_state_and_config_and_planning_render_details() {
                     allow_solo: true,
                 },
         }),
+        adv: None,
         options: nekos::orchestrator::DebugOptionsConfig {
             enabled: true,
             option_count: 3,
@@ -1912,6 +1920,8 @@ fn command_parser_and_completions_cover_options_commands() {
                 edit: true,
             },
         ),
+        (":debug adv", Command::DebugAdv { json: false }),
+        (":debug adv json", Command::DebugAdv { json: true }),
         (":debug options", Command::DebugOptions { json: false }),
         (":debug options json", Command::DebugOptions { json: true }),
         (
@@ -1948,6 +1958,8 @@ fn command_parser_and_completions_cover_options_commands() {
     for (prefix, expected_cmd) in [
         (":opt", ":options"),
         (":choose --", ":choose --edit"),
+        (":adv-r", ":adv-retry"),
+        (":debug adv j", ":debug adv json"),
         (":debug opt", ":debug options"),
         (":debug options j", ":debug options json"),
         (":debug attempts --k", ":debug attempts --kind"),
@@ -3068,6 +3080,7 @@ fn debug_config_renders_branch_sampling_seed_and_runtime_drama_intervention_with
         turn_assessment_history: None,
         environment: None,
         wish: None,
+        adv: None,
         options: DebugOptionsConfig {
             enabled: false,
             option_count: 3,
@@ -3138,6 +3151,7 @@ async fn orchestrator_debug_config_populates_writing_expression_and_drama_interv
     let checked_options = options.check().unwrap();
 
     let clients = nekos::orchestrator::Clients {
+        adv: None,
         draft: OfflineClient,
         revision: OfflineClient,
         audits: checked_review
@@ -3770,10 +3784,21 @@ impl nekos_inference::types::StructuredClient for WebModel {
     > {
         Box::pin(async move {
             let props = &request.schema["properties"];
-            let value = if props.get("options").is_some() {
+            let value = if props.get("changes").is_some() {
+                let data: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
+                if data["start"] == "living-morning" {
+                    serde_json::json!({"changes":[{"page":2,"background":"shop-day"}],"additions":[
+                        {"id":"local-lane","title":"临街","space":"店面外的步道","condition":"白天"}
+                    ],"predictions":["local-lane"]})
+                } else if data["input_pages"] == 1 {
+                    serde_json::json!({"changes":[{"page":1,"background":"local-lane"},{"page":2,"background":"shop-day"}],"additions":[],"predictions":[]})
+                } else {
+                    serde_json::json!({"changes":[],"additions":[],"predictions":[]})
+                }
+            } else if props.get("options").is_some() {
                 serde_json::json!({"options":[{"input":"嘉祥：看看茶具。","note":null}]})
             } else if props.get("narrative").is_some() {
-                serde_json::json!({"narrative":"香草：欢迎回来。"})
+                serde_json::json!({"narrative":"[门铃响了。]\n\n香草：*点头*欢迎回来。"})
             } else if props.get("elapsed_minutes").is_some() {
                 serde_json::json!({"review":"通过","requires_revision":false,"elapsed_minutes":1})
             } else {
@@ -3797,6 +3822,7 @@ async fn web_model_continuous_play() {
         &dir.path().join("db"),
         Some(Box::new(WebModel)),
         WebModel,
+        None,
     )
     .await;
     let mut executor = super::execute::Executor::new(&runtime, "嘉祥", SCENE_FIXTURES.into())
@@ -3848,12 +3874,27 @@ async fn web_browser_fixture() {
         }
     }
     let dir = tempfile::tempdir().unwrap();
+    let (_fake, binding) = adv_images::binding(
+        dir.path(),
+        include_bytes!("../../../../assets/la-soleil/street-day.png"),
+        WebModel,
+        &nekos_test_fakes::ControlSpec::default(),
+        adv_images::policy(),
+    );
     let runtime = fixture_runtime(
         &dir.path().join("db"),
         Some(Box::new(PauseTwoOptions(0.into()))),
         WebModel,
+        Some(binding),
     )
     .await;
+    let scenes = dir.path().join("scenes");
+    std::fs::create_dir(&scenes).unwrap();
+    std::fs::write(
+        scenes.join("opening.toml"),
+        "version = 2\nid = \"la-soleil-friday\"\ntitle = \"浏览器测试\"\ninitial_time = \"2026-09-04T08:00:00+09:00\"\ncontext = \"[早晨的起居室。]\"\n",
+    )
+    .unwrap();
     let service = super::web::Service::bind(
         "127.0.0.1:18443".parse().unwrap(),
         Path::new(&std::env::var_os("NEKOS_TEST_TLS").unwrap()),
@@ -3865,7 +3906,7 @@ async fn web_browser_fixture() {
         Box::pin(super::run(
             std::sync::Arc::new(runtime),
             "嘉祥",
-            SCENE_FIXTURES.into(),
+            scenes,
             Some(service),
         )),
     )

@@ -208,6 +208,17 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient>
             self.clients.repetition.is_some(),
             self.clients.options.is_some(),
         )?;
+        if self
+            .clients
+            .adv
+            .as_ref()
+            .is_some_and(|b| b.painting().is_some() != b.image_client().is_some())
+        {
+            return Err(ConfigError::InvalidConfiguration(
+                "adv.images requires a prepared image client".into(),
+            )
+            .into());
+        }
         Ok(OrchestratorAssembly {
             clients: self.clients,
             workflow: self.workflow,

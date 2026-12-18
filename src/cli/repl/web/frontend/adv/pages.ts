@@ -1,22 +1,5 @@
 import type { Page } from './story.ts'
-
-// Unrecognized lines stay visible as prose. A bracketed narration can span
-// several paragraphs, so split only at its closing bracket.
-function paragraphs(text: string) {
-  const parts = []
-  let block = []
-  for (const line of text.split(/\r?\n/)) {
-    if (block.length || line.trimStart().startsWith('[')) {
-      block.push(line)
-      if (line.trimEnd().endsWith(']')) {
-        parts.push(block.join('\n'))
-        block = []
-      }
-    } else if (line.trim()) parts.push(line)
-  }
-  if (block.length) parts.push(block.join('\n'))
-  return parts
-}
+import { paragraphs } from './paragraphs.ts'
 
 // Only an explicit name in this saved line identifies its speaker. The current
 // session character may have changed since the turn was committed.
@@ -29,14 +12,18 @@ function inputLine(line: string) {
 export function replayPages(history: {
   opening?: string | null
   openingBackground?: string | null
-  turns: readonly {turn: number, input: string, body: string, background?: string | null}[]
+  turns: readonly {turn: number, input: string, body: string, backgrounds?: readonly (string | null)[] | null}[]
 }) {
   const pages: Page[] = []
-  function append(turn: number, input: string, body: string, background: string | null) {
+  function append(turn: number, input: string, body: string, backgrounds?: readonly (string | null)[] | null) {
+    const start = pages.length
+    function background() {
+      return turn === 0 ? history.openingBackground ?? null : backgrounds?.[pages.length - start] ?? null
+    }
     for (const [i, line] of paragraphs(input).entries()) {
       pages.push({
         id: turn + '-input-' + i, turn, player: '', ...inputLine(line),
-        silent: false, background, actors: [], motion: 'cut'
+        silent: false, background: background(), actors: [], motion: 'cut'
       })
     }
     for (const [i, line] of paragraphs(body).entries()) {
@@ -45,11 +32,11 @@ export function replayPages(history: {
       pages.push({
         id: turn + '-' + i, turn, player: '', speaker,
         text: speaker && dialogue ? dialogue[2] : line, silent: false,
-        background, actors: [], motion: 'cut'
+        background: background(), actors: [], motion: 'cut'
       })
     }
   }
-  if (history.opening) append(0, '', history.opening, history.openingBackground ?? null)
-  for (const row of history.turns) append(row.turn, row.input, row.body, row.background ?? null)
+  if (history.opening) append(0, '', history.opening)
+  for (const row of history.turns) append(row.turn, row.input, row.body, row.backgrounds)
   return pages
 }

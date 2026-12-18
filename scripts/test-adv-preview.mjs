@@ -35,7 +35,10 @@ test('背景包拒绝未绑定场景、重复条目和跨地点差分', () => {
 })
 
 test('两份发行开局正确绑定早晨和清晨，浏览器仅能读取选定的故事与图片', async t => {
-  const bundle = JSON.parse(await readFile(new URL('../assets/la-soleil/manifest.json',import.meta.url)))
+  const manifest = new URL('../assets/la-soleil/manifest.json',import.meta.url)
+  const bundle = JSON.parse(await readFile(manifest))
+  const guides = Object.values(bundle.art_direction)
+  for (const file of guides) assert.ok((await readFile(new URL(file,manifest),'utf8')).trim())
   for (const [scene,first] of [['la-soleil-friday','living-morning'],['la-soleil-sunday','living-dawn']]) {
     const {server,url}=await preview({scene})
     t.after(()=>server.close())
@@ -55,7 +58,7 @@ test('两份发行开局正确绑定早晨和清晨，浏览器仅能读取选�
       const b=Buffer.from(await res.arrayBuffer())
       assert.ok(Math.abs(b.readUInt32BE(16)/b.readUInt32BE(20)-16/9)<.02)
     }
-    for(const f of ['runtime.toml','assets/manifest.json','assets/unknown.png','api/state','app.js','view.tsx','story.ts']){
+    for(const f of ['runtime.toml','assets/manifest.json',...guides.map(file=>'assets/'+file),'assets/unknown.png','api/state','app.js','view.tsx','story.ts']){
       assert.equal((await fetch(url+f)).status,404)
     }
   }

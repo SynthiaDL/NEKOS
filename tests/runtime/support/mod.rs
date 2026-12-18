@@ -12,4 +12,4 @@ pub(super) use planning::{
     environment_prompts, event_prompts, warmup_drama,
 };
 pub(super) use planning_client::TestPlanningClient;
-pub(super) use turn::{PlanningFixture, TurnFixture, fixture_runtime};
+pub(super) use turn::{PlanningFixture, TurnFixture, fixture_runtime, fixture_runtime_with_adv};
