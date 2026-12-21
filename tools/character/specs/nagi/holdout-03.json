@@ -1,0 +1,71 @@
+{
+  "matrix": {
+    "actorId": "nagi",
+    "name": "凪",
+    "identity": "26 岁的成年咖啡店店主。栗棕色齐下巴短波波头，奶白耳绒的猫耳，青碧到嫩绿的渐变眼睛，画面右侧刘海佩金色月牙、两根金色边夹与白花。栗色猫尾末端奶白。保持参考的五官、身材比例、身高、发型轮廓与清透彩色线稿。亲切自然，眉眼与嘴角表情生动。",
+    "canvas": {
+      "width": 920,
+      "height": 1840
+    },
+    "background": [
+      243,
+      242,
+      237
+    ],
+    "margin": 32,
+    "primary": "cuff_day",
+    "outfits": [
+      {
+        "id": "day",
+        "label": "常服",
+        "brief": "柔蓝卷袖纽扣衬衫，塞入炭灰高腰膝上百褶裙，米白短袜、棕色乐福鞋。"
+      }
+    ],
+    "poses": [
+      {
+        "id": "cuff",
+        "label": "卷好袖口",
+        "brief": "凪低头看着自己屈起的一条前臂，另一只手捏起这条手臂上已卷好的衬衫袖口，正把松开的一角重新翻折。两袖都保持卷袖款式。",
+        "coverage": {
+          "day": "required"
+        }
+      }
+    ],
+    "optional": [],
+    "expressions": [
+      "微笑",
+      "眨眼",
+      "说话"
+    ],
+    "accessories": [
+      "月牙白花双夹"
+    ]
+  },
+  "reference": "reference.png",
+  "background": "background.png",
+  "lines": [
+    "洗杯子的活儿归我。",
+    "我都听见你打第三个哈欠了。把杯子留给我洗吧，你把今天的账算完，咱们就能一起走了。"
+  ],
+  "candidateCount": 1,
+  "behaviors": [
+    {
+      "id": "cuff",
+      "intent": "打烊后见同伴还在忙，凪利落地整好衣袖，打定主意留下来帮忙。",
+      "usage": "transition",
+      "cells": [
+        "cuff_day"
+      ],
+      "cameras": [
+        "thigh"
+      ],
+      "candidates": []
+    }
+  ],
+  "repairs": {
+    "design": 2,
+    "exploration": 0
+  },
+  "maxJobs": 1,
+  "explorations": []
+}

@@ -53,6 +53,17 @@ python scripts/adv_art.py --manifest assets/la-soleil/manifest.json --requests w
 
 使用回放对应的素材清单。工具按需补列差分依赖的底图，跳过已存在的 PNG，并只导出图片标识、参考关系、画风、绘制规范、该地点与该画面的环境设定。工具不读剧本文字，不调用模型。重新整理时另选输出文件以保留前一次结果。
 
+### 角色原画设计（`tools/character/`）
+
+在仓库根目录运行 `npm ci`，使用 [package.json](../package.json) 要求的 Node 版本和本机 Chrome 或 Edge。用下列命令离线检查一个随仓库提供的[示例委托](character/specs/coffee-design.json)。
+
+```sh
+node tools/character/run-pipeline.ts --help
+node tools/character/run-pipeline.ts --actor-dir ./nagi-design --design-spec tools/character/specs/coffee-design.json --dry-run
+```
+
+预演不写任务目录，也不调用模型。实际制作需要 [Codex 和隔离的 GIMP 工作室](../docs/dev/authoring/character-pipeline.md#准备受控编辑)，会向相应服务发送委托和必要素材。[工作流说明](../docs/dev/authoring/character-pipeline.md)涵盖单稿与多格设计、独立审校、匿名择优、[人工定稿与反馈](../docs/dev/authoring/character-pipeline.md#原画人工定稿与反馈)、交付包和断点恢复。签收后仅交付选中的整套原画。使用 [用量工具](character/usage.ts) 查看设计批次和岗位的调用记录。
+
 ### 其他工具
 
 | 工具 | 主要用途 | 说明 |

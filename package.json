@@ -2,16 +2,22 @@
   "name": "nekos-web",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && tsc -p tools/character/tsconfig.json",
     "build": "npm run check && node scripts/build-web.mjs",
-    "test": "node --test scripts/test-web-boundary.mjs scripts/test-adv-view.mjs scripts/test-adv-preview.mjs tools/adv/test-replay.mjs"
+    "test": "node --test scripts/test-web-boundary.mjs scripts/test-web-client.mjs scripts/test-web-reader.mjs scripts/test-adv-view.mjs scripts/test-adv-preview.mjs tools/adv/test-replay.mjs tools/character/test-*.ts"
   },
   "dependencies": {
     "solid-js": "^1.9.9"
   },
   "devDependencies": {
+    "@jimp/pngjs": "2.3.1",
+    "@types/node": "^22.20.8",
+    "ajv": "8.20.0",
+    "playwright-core": "1.66.1",
     "typescript": "^5.9.3",
     "vite": "^7.2.0",
     "vite-plugin-solid": "^2.11.10"

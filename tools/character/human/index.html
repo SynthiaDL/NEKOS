@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'"
+    />
+    <title>原画定稿</title>
+    <style>
+__REVIEW_STYLE__
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1 id="title"></h1>
+        <label>查看画面　<select id="cell"></select></label>
+      </header>
+      <div id="result" hidden></div>
+      <div id="body">
+        <section>
+          <div class="row" id="sets" aria-label="整套方案"></div>
+          <nav id="modes" aria-label="取景"></nav>
+          <div id="viewport">
+            <div id="surface">
+              <img id="art" draggable="false" alt="待定稿画面" />
+              <div id="boxes"></div>
+            </div>
+          </div>
+          <div class="row apart">
+            <small id="position"></small><a id="full" target="_blank" rel="noopener">新窗口查看原图 ↗</a>
+          </div>
+        </section>
+        <aside>
+          <h2 id="selection"></h2>
+          <p>切换方案可对照同一格。定稿以整套为单位。</p>
+          <hr />
+          <label for="goal">本格修改要求</label>
+          <textarea id="goal" placeholder="写下想改变的地方和希望保留的细节"></textarea>
+          <div class="row">
+            <button id="draw" aria-pressed="false">在原画框选</button><button id="undo">撤销框选</button>
+          </div>
+          <output id="scope"></output>
+          <p>可框选多处，只允许修改框内像素。切换画面会保留意见和选框。</p>
+          <hr />
+          <label id="agreeLabel"><input id="agree" type="checkbox" /><span id="consent"></span></label>
+          <button id="save" class="primary">导出定稿回执</button>
+          <output id="msg" aria-live="polite"></output>
+          <p>仅导出当前方案。导入回执后生效，关闭页面会丢失未导出的意见。</p>
+        </aside>
+      </div>
+    </main>
+    <script>
+      const data = __REVIEW_DATA__
+__REVIEW_SCRIPT__
+    </script>
+  </body>
+</html>

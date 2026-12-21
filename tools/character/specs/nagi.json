@@ -1,0 +1,122 @@
+{
+  "actorId": "nagi",
+  "name": "凪",
+  "identity": "26 岁的成年咖啡店店主。栗棕色齐下巴短波波头，奶白耳绒的猫耳，青碧到嫩绿的渐变眼睛，画面右侧刘海佩金色月牙、两根金色边夹与白花。栗色猫尾末端奶白。保持参考的五官、身材比例、身高、发型轮廓与清透彩色线稿。亲切自然，眉眼与嘴角表情生动。",
+  "canvas": {
+    "width": 920,
+    "height": 1840
+  },
+  "background": [
+    243,
+    242,
+    237
+  ],
+  "margin": 32,
+  "primary": "rest_day",
+  "outfits": [
+    {
+      "id": "day",
+      "label": "常服",
+      "brief": "柔蓝卷袖纽扣衬衫，塞入炭灰高腰膝上百褶裙，米白短袜、棕色乐福鞋。保留参考图款式、颜色与衣长。"
+    },
+    {
+      "id": "cafe",
+      "label": "店服",
+      "brief": "原创咖啡店制服。奶白短泡袖衬衫，深青绿及膝伞裙，腰系纯白半身围裙，酒红小领结，黑色玛丽珍鞋和白短袜。不戴新头饰。"
+    },
+    {
+      "id": "night",
+      "label": "睡衣",
+      "brief": "淡丁香紫色长袖翻领纯色家居睡衣套装，奶白细滚边和白纽扣，直筒长裤至脚踝，奶白棉拖鞋。舒适完整。"
+    }
+  ],
+  "poses": [
+    {
+      "id": "rest",
+      "label": "自然垂手",
+      "brief": "站直放松，双手自然下垂在髋部两侧，双臂可见，手指轻屈，与躯干之间留自然窄空隙。温柔浅笑。",
+      "coverage": {
+        "day": "required",
+        "cafe": "required",
+        "night": "required"
+      }
+    },
+    {
+      "id": "wave",
+      "label": "挥手",
+      "brief": "画面左手抬至脸侧，掌心朝外五指轻松分开，另一只手下垂。笑着挥手问候。",
+      "coverage": {
+        "day": "required",
+        "cafe": "required",
+        "night": "optional"
+      }
+    },
+    {
+      "id": "clasp",
+      "label": "身前交握",
+      "brief": "双手在肚脐下方轻轻交握，一手叠于另一只手，手腕和指间关系明确，双臂落在身前。",
+      "coverage": {
+        "day": "required",
+        "cafe": "required",
+        "night": "optional"
+      }
+    },
+    {
+      "id": "heart",
+      "label": "手抚胸口",
+      "brief": "画面左侧的手温柔抚在锁骨下方，肘向下，另一手自然垂落，流露安心。",
+      "coverage": {
+        "day": "required",
+        "cafe": "optional",
+        "night": "required"
+      }
+    },
+    {
+      "id": "fold",
+      "label": "抱胸",
+      "brief": "两只前臂自然交叠在胸前，手掌分别搭在对侧上臂，略带自信的浅笑。",
+      "coverage": {
+        "day": "optional",
+        "cafe": "optional",
+        "night": "optional"
+      }
+    },
+    {
+      "id": "bow",
+      "label": "鞠躬",
+      "brief": "面对读者，腰部前倾约三十度鞠躬致意，头随身体低下，眼神低垂，双手在身前交叠。清楚表现躯干透视缩短，脚跟位置不变。",
+      "coverage": {
+        "day": "optional",
+        "cafe": "required",
+        "night": "forbidden"
+      }
+    },
+    {
+      "id": "tray",
+      "label": "端托盘",
+      "brief": "双手在腰前共同托住一个有透视的椭圆深木托盘，上置一杯有杯碟的白瓷咖啡，手掌托住盘底。",
+      "coverage": {
+        "day": "forbidden",
+        "cafe": "required",
+        "night": "forbidden"
+      }
+    }
+  ],
+  "optional": [
+    "fold_day",
+    "wave_night",
+    "clasp_night",
+    "heart_cafe",
+    "fold_cafe",
+    "fold_night",
+    "bow_day"
+  ],
+  "expressions": [
+    "微笑",
+    "眨眼",
+    "说话"
+  ],
+  "accessories": [
+    "月牙白花双夹"
+  ]
+}

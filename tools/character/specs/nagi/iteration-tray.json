@@ -1,0 +1,71 @@
+{
+  "matrix": {
+    "actorId": "nagi",
+    "name": "凪",
+    "identity": "26 岁的成年咖啡店店主。栗棕色齐下巴短波波头，奶白耳绒的猫耳，青碧到嫩绿的渐变眼睛，画面右侧刘海佩金色月牙、两根金色边夹与白花。栗色猫尾末端奶白。保持参考的五官、身材比例、身高、发型轮廓与清透彩色线稿。亲切自然，眉眼与嘴角表情生动。",
+    "canvas": {
+      "width": 920,
+      "height": 1840
+    },
+    "background": [
+      243,
+      242,
+      237
+    ],
+    "margin": 32,
+    "primary": "tray_cafe",
+    "outfits": [
+      {
+        "id": "cafe",
+        "label": "店服",
+        "brief": "原创咖啡店制服。奶白短泡袖衬衫，深青绿及膝伞裙，腰系纯白半身围裙，酒红小领结，黑色玛丽珍鞋和白短袜。不戴新头饰。"
+      }
+    ],
+    "poses": [
+      {
+        "id": "tray",
+        "label": "托盘上餐",
+        "brief": "双手托着一只深木色椭圆托盘走近客人。托盘上有一只盛满咖啡的白瓷杯和配套杯碟。她抬眼对客人微笑。",
+        "coverage": {
+          "cafe": "required"
+        }
+      }
+    ],
+    "optional": [],
+    "expressions": [
+      "微笑",
+      "眨眼",
+      "说话"
+    ],
+    "accessories": [
+      "月牙白花双夹"
+    ]
+  },
+  "reference": "reference.png",
+  "background": "background.png",
+  "lines": [
+    "小心，刚煮好的。",
+    "你上次说喜欢闻刚磨好的豆子，我今天特地等你来了才动手。先闻闻看，像不像烤榛子的味道？"
+  ],
+  "candidateCount": 1,
+  "behaviors": [
+    {
+      "id": "tray",
+      "intent": "稳稳端来刚做好的咖啡，步子正要停下。盘、杯碟和双手关系可读。",
+      "usage": "event",
+      "cells": [
+        "tray_cafe"
+      ],
+      "cameras": [
+        "thigh"
+      ],
+      "candidates": []
+    }
+  ],
+  "repairs": {
+    "design": 2,
+    "exploration": 0
+  },
+  "maxJobs": 1,
+  "explorations": []
+}

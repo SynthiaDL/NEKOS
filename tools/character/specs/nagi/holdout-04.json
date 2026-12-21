@@ -1,0 +1,71 @@
+{
+  "matrix": {
+    "actorId": "nagi",
+    "name": "凪",
+    "identity": "26 岁的成年咖啡店店主。栗棕色齐下巴短波波头，奶白耳绒的猫耳，青碧到嫩绿的渐变眼睛，画面右侧刘海佩金色月牙、两根金色边夹与白花。栗色猫尾末端奶白。保持参考的五官、身材比例、身高、发型轮廓与清透彩色线稿。亲切自然，眉眼与嘴角表情生动。",
+    "canvas": {
+      "width": 920,
+      "height": 1840
+    },
+    "background": [
+      243,
+      242,
+      237
+    ],
+    "margin": 32,
+    "primary": "surprise_cafe",
+    "outfits": [
+      {
+        "id": "cafe",
+        "label": "店服",
+        "brief": "原创咖啡店制服。奶白短泡袖衬衫，深青绿及膝伞裙，腰系纯白半身围裙，酒红小领结，黑色玛丽珍鞋和白短袜。不戴新头饰。"
+      }
+    ],
+    "poses": [
+      {
+        "id": "surprise",
+        "label": "藏起一枝花",
+        "brief": "凪斜侧身朝向客人，一手把一枝长茎的向日葵藏在腰后。花茎有一段被身体挡住，花盘却从背后探出了身侧轮廓。她看着客人。",
+        "coverage": {
+          "cafe": "required"
+        }
+      }
+    ],
+    "optional": [],
+    "expressions": [
+      "微笑",
+      "眨眼",
+      "说话"
+    ],
+    "accessories": [
+      "月牙白花双夹"
+    ]
+  },
+  "reference": "reference.png",
+  "background": "background.png",
+  "lines": [
+    "先猜猜，今天是什么日子？",
+    "去年今天，有个人冒着大雨进来，坐在窗边陪我等到了第一位客人。还记得那天窗台上开着什么花吗？"
+  ],
+  "candidateCount": 1,
+  "behaviors": [
+    {
+      "id": "surprise",
+      "intent": "她想把花留到客人猜中时再拿出来，努力装作若无其事，又有点藏不住笑。",
+      "usage": "state",
+      "cells": [
+        "surprise_cafe"
+      ],
+      "cameras": [
+        "thigh"
+      ],
+      "candidates": []
+    }
+  ],
+  "repairs": {
+    "design": 2,
+    "exploration": 0
+  },
+  "maxJobs": 1,
+  "explorations": []
+}

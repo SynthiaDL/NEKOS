@@ -1,0 +1,46 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plans"
+  ],
+  "properties": {
+    "plans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "direction",
+          "camera",
+          "staging"
+        ],
+        "properties": {
+          "direction": {
+            "type": "string"
+          },
+          "staging": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["balance", "actorLeft", "actorRight", "contact", "readability"],
+            "properties": {
+              "balance": { "type": "string" },
+              "actorLeft": { "type": "string" },
+              "actorRight": { "type": "string" },
+              "contact": { "type": "string" },
+              "readability": { "type": "string" }
+            }
+          },
+          "camera": {
+            "type": "string",
+            "enum": [
+              "full",
+              "thigh",
+              "waist"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "matrix": {
+    "actorId": "nagi",
+    "name": "凪",
+    "identity": "26 岁的成年咖啡店店主。栗棕色齐下巴短波波头，奶白耳绒的猫耳，青碧到嫩绿的渐变眼睛，画面右侧刘海佩金色月牙、两根金色边夹与白花。栗色猫尾末端奶白。保持参考的五官、身材比例、身高、发型轮廓与清透彩色线稿。亲切自然，眉眼与嘴角表情生动。",
+    "canvas": {
+      "width": 920,
+      "height": 1840
+    },
+    "background": [
+      243,
+      242,
+      237
+    ],
+    "margin": 32,
+    "primary": "pour_cafe",
+    "outfits": [
+      {
+        "id": "cafe",
+        "label": "店服",
+        "brief": "原创咖啡店制服。奶白短泡袖衬衫，深青绿及膝伞裙，腰系纯白半身围裙，酒红小领结，黑色玛丽珍鞋和白短袜。不戴新头饰。"
+      }
+    ],
+    "poses": [
+      {
+        "id": "pour",
+        "label": "悬空注水",
+        "brief": "一手执细长壶嘴的金属手冲壶，另一手拿一只有把的白瓷杯。一股细水从壶嘴流入杯口。垂眼注视落点。",
+        "coverage": {
+          "cafe": "required"
+        }
+      }
+    ],
+    "optional": [],
+    "expressions": [
+      "微笑",
+      "眨眼",
+      "说话"
+    ],
+    "accessories": [
+      "月牙白花双夹"
+    ]
+  },
+  "reference": "reference.png",
+  "background": "background.png",
+  "lines": [
+    "你看，就这么细。",
+    "手腕先别急着抬高，水要是断了，注进去的量就不好估了。等我倒完这一杯，你也来试试好不好？"
+  ],
+  "candidateCount": 1,
+  "behaviors": [
+    {
+      "id": "pour",
+      "intent": "专注地示范如何控制水流，客人能同时看见壶嘴和杯口。",
+      "usage": "event",
+      "cells": [
+        "pour_cafe"
+      ],
+      "cameras": [
+        "thigh",
+        "waist"
+      ],
+      "candidates": []
+    }
+  ],
+  "repairs": {
+    "design": 2,
+    "exploration": 0
+  },
+  "maxJobs": 1,
+  "explorations": []
+}
