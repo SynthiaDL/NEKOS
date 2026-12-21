@@ -29,35 +29,37 @@ pub(super) struct WireRequest {
 pub(super) enum Action {
     Pair(String),
     Logout,
-    State,
+    State(Option<Uuid>),
     Events,
     History(usize, Uuid),
     Image(Uuid),
     Export(Uuid),
     Cancel(Uuid),
-    Help(String),
+    Help,
     Execute {
         id: Uuid,
         version: Uuid,
         command: Command,
         mode: ExecutionMode,
+        review_turn: Option<usize>,
     },
 }
 
 enum UncheckedAction {
     Pair(String),
     Logout,
-    State,
+    State(Option<Uuid>),
     Events,
     History(usize, Uuid),
     Image(Uuid),
     Export(Uuid),
     Cancel(Uuid),
-    Help(String),
+    Help,
     Execute {
         id: Uuid,
         version: Uuid,
         command: Command,
+        review_turn: Option<usize>,
     },
 }
 
@@ -71,6 +73,8 @@ struct Submission {
     id: Uuid,
     version: Uuid,
     input: String,
+    #[serde(rename = "reviewTurn")]
+    review_turn: Option<usize>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,17 +129,18 @@ impl Request<Unchecked, UncheckedAction> {
         let action = match self.action {
             UncheckedAction::Pair(token) => Action::Pair(token),
             UncheckedAction::Logout => Action::Logout,
-            UncheckedAction::State => Action::State,
+            UncheckedAction::State(id) => Action::State(id),
             UncheckedAction::Events => Action::Events,
             UncheckedAction::Image(id) => Action::Image(id),
             UncheckedAction::History(end, version) => Action::History(end, version),
             UncheckedAction::Export(version) => Action::Export(version),
             UncheckedAction::Cancel(id) => Action::Cancel(id),
-            UncheckedAction::Help(text) => Action::Help(text),
+            UncheckedAction::Help => Action::Help,
             UncheckedAction::Execute {
                 id,
                 version,
                 command,
+                review_turn,
             } => {
                 let Some(mode) = classify(&command, debug) else {
                     return Err(error(
@@ -148,6 +153,7 @@ impl Request<Unchecked, UncheckedAction> {
                     version,
                     command,
                     mode,
+                    review_turn,
                 }
             }
         };
@@ -212,7 +218,18 @@ pub(super) fn decode(
     }
     let action = match (wire.method.clone(), wire.path.as_str()) {
         (Method::POST, "/api/logout") => UncheckedAction::Logout,
-        (Method::GET, "/api/state") => UncheckedAction::State,
+        (Method::GET, "/api/state") => {
+            let id = if headers.contains_key("x-request") {
+                Some(
+                    single_header("x-request")
+                        .and_then(|v| v.parse().ok())
+                        .ok_or_else(invalid)?,
+                )
+            } else {
+                None
+            };
+            UncheckedAction::State(id)
+        }
         (Method::GET, "/api/events") => UncheckedAction::Events,
         (Method::GET, path) if path.starts_with("/api/adv/") => {
             let id = path
@@ -240,9 +257,13 @@ pub(super) fn decode(
                 .id,
         ),
         (Method::POST, "/api/command" | "/api/debug") => {
-            let Submission { id, version, input } =
-                serde_json::from_slice(&wire.body).map_err(|_| invalid())?;
-            if input.trim().is_empty() {
+            let Submission {
+                id,
+                version,
+                input,
+                review_turn,
+            } = serde_json::from_slice(&wire.body).map_err(|_| invalid())?;
+            if input.trim().is_empty() || (review_turn.is_some() && wire.path == "/api/debug") {
                 return Err(invalid());
             }
             match Command::parse(input.trim()) {
@@ -250,11 +271,15 @@ pub(super) fn decode(
                     id,
                     version,
                     command,
+                    review_turn,
                 },
-                Err(feedback) if !feedback.use_stderr() => {
-                    UncheckedAction::Help(feedback.to_string())
+                Err(feedback) if !feedback.use_stderr() => UncheckedAction::Help,
+                Err(_) => {
+                    return Err(error(
+                        StatusCode::BAD_REQUEST,
+                        "命令或参数有误。输入 :help 查看网页用法。台词以英文冒号开头时，请连写两个冒号。",
+                    ));
                 }
-                Err(feedback) => return Err(error(StatusCode::BAD_REQUEST, &feedback.to_string())),
             }
         }
         _ => return Err(error(StatusCode::NOT_FOUND, "接口不存在")),

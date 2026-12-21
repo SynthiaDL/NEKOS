@@ -224,6 +224,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     pub fn planner_enabled(&self) -> bool {
         self.planner.is_some()
     }
+
+    pub fn character_names(&self) -> &[String] {
+        self.planner
+            .as_ref()
+            .map_or(&[], |config| config.planner().characters.as_slice())
+    }
+
     #[must_use]
     pub fn with_planning_client(
         mut self,

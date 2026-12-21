@@ -80,11 +80,11 @@ export async function preview({scene, story} = {}) {
     }
   }
   const server = createServer((req,res)=>{
+    if (req.method !== 'GET' || req.headers.host !== '127.0.0.1:'+server.address().port)
+      return res.writeHead(404).end()
+    if (req.url === '/favicon.ico') return res.writeHead(204).end()
     const entry = items.get(req.url)
-    if (req.method !== 'GET' || req.headers.host !== '127.0.0.1:'+server.address().port || !entry) {
-      res.writeHead(404).end()
-      return
-    }
+    if (!entry) return res.writeHead(404).end()
     res.writeHead(200, {
       'Content-Type':entry[0], 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff',
       'Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"

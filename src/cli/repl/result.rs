@@ -48,13 +48,6 @@ pub(super) struct LatestTurnEcho {
     pub end_time: String,
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct SessionRow {
-    pub session: Session,
-    pub time: String,
-    pub turn_count: usize,
-}
-
 pub(super) enum Event {
     SessionCreated {
         session: Session,
@@ -66,7 +59,7 @@ pub(super) enum Event {
     SceneWarning(super::files::SceneWarning),
     PlayerRequired,
     Scenes(Vec<(PathBuf, SceneFile)>),
-    Sessions(Vec<SessionRow>),
+    Sessions(Vec<nekos_storage::SessionSummary>),
     SessionLoaded {
         id: String,
         echo: Option<SessionEcho>,

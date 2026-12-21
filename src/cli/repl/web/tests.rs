@@ -10,7 +10,8 @@ fn test_controller() -> (Controller, String) {
         host: "127.0.0.1:8443".into(),
         access: Access::Waiting(token.clone()),
         attempts: vec![],
-        seen: HashSet::new(),
+        receipts: HashMap::new(),
+        roster: vec!["嘉祥".into()],
         updates: watch::channel("sync").0,
         busy: None,
         published: view::Published::empty(),
@@ -53,6 +54,156 @@ fn send(
     let job = controller.receive(Message { wire, reply });
     let response = rx.try_recv().ok();
     (job, response)
+}
+
+async fn state_for(controller: &mut Controller, cookie: &str, id: Option<Uuid>) -> Value {
+    let mut headers = request_headers(&controller.host, Some(cookie), false);
+    if let Some(id) = id {
+        headers.insert("x-request", id.to_string().parse().unwrap());
+    }
+    let wire = WireRequest {
+        method: Method::GET,
+        path: "/api/state".into(),
+        headers,
+        body: Bytes::new(),
+    };
+    let (reply, rx) = oneshot::channel();
+    assert!(controller.receive(Message { wire, reply }).is_none());
+    let response = rx.await.unwrap();
+    assert_eq!(response.status(), Code::OK);
+    serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn receipt_tracks_only_requested_action_across_later_updates() {
+    let (mut controller, _) = test_controller();
+    let cookie = "paired";
+    controller.access = Access::Paired(cookie.into());
+    let initial = Uuid::now_v7();
+    controller.receipts.insert(initial, Receipt::Completed);
+    let second = Uuid::now_v7();
+    controller.receipts.insert(second, Receipt::Cancelled);
+    controller.last = json!({"id":second, "status":"cancelled"});
+
+    let first = state_for(&mut controller, cookie, Some(initial)).await;
+    assert_eq!(
+        first["receipt"],
+        json!({"id": initial, "status": "completed"})
+    );
+    assert_eq!(first["last"]["id"], json!(second));
+    for query in [None, Some(Uuid::now_v7())] {
+        let state = state_for(&mut controller, cookie, query).await;
+        assert_eq!(state["receipt"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn review_only_guards_commands_that_advance_the_current_branch() {
+    let (mut controller, _) = test_controller();
+    let cookie = "paired";
+    controller.access = Access::Paired(cookie.into());
+    controller.published = view::Published::fixture();
+    let version = controller.published.version;
+    let id = Uuid::now_v7();
+    let submit = |controller: &mut Controller, body: Value| {
+        send(
+            controller,
+            Method::POST,
+            "/api/command",
+            Some(cookie),
+            body.to_string().as_bytes(),
+        )
+    };
+    let reviewing =
+        |input: &str| json!({"id":id, "version":version, "input":input, "reviewTurn":0});
+    controller.published.retry = Some(view::Retry::Turn {
+        input: String::new(),
+    });
+    for input in ["普通台词", "::help", ":continue", ":choose 1", ":retry"] {
+        let (job, response) = submit(&mut controller, reviewing(input));
+        assert!(job.is_none(), "{input}");
+        let response = response.unwrap();
+        assert_eq!(response.status(), Code::OK);
+        let response: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap();
+        assert_eq!(response, json!({"confirmTurn":true}));
+        assert!(controller.receipts.is_empty());
+        assert!(controller.busy.is_none());
+        assert_eq!(controller.published.version, version);
+    }
+    let (_, help) = submit(&mut controller, reviewing(":help"));
+    let help: Value =
+        serde_json::from_slice(&to_bytes(help.unwrap().into_body(), 65_536).await.unwrap())
+            .unwrap();
+    assert_eq!(help, json!({"help":view::HELP}));
+    controller.published.retry = Some(view::Retry::Options {
+        input: "方向".into(),
+    });
+    for input in [
+        ":retry",
+        ":options",
+        ":choose --edit 1",
+        ":debug state",
+        ":session list",
+        ":session load x",
+        ":session new",
+        ":player",
+        ":player 香草",
+        ":fork 2",
+        ":adv-retry",
+    ] {
+        assert!(
+            submit(&mut controller, reviewing(input)).0.is_some(),
+            "{input}"
+        );
+    }
+    let confirmed = json!({"id":id, "version":version, "input":":continue"});
+    assert!(submit(&mut controller, confirmed.clone()).0.is_some());
+    assert!(
+        submit(
+            &mut controller,
+            json!({"id":id, "version":version, "input":":continue", "reviewTurn":16})
+        )
+        .0
+        .is_some()
+    );
+    let beyond = json!({"id":id, "version":version, "input":":continue", "reviewTurn":17});
+    assert_eq!(
+        submit(&mut controller, beyond).1.unwrap().status(),
+        Code::CONFLICT
+    );
+    assert_eq!(
+        submit(&mut controller, reviewing(":quit"))
+            .1
+            .unwrap()
+            .status(),
+        Code::FORBIDDEN
+    );
+    controller.busy = Some(Busy::ReadOnly);
+    assert_eq!(
+        submit(&mut controller, reviewing(":continue"))
+            .1
+            .unwrap()
+            .status(),
+        Code::CONFLICT
+    );
+    controller.busy = None;
+    controller.published.version = Uuid::now_v7();
+    for request in [reviewing(":continue"), confirmed] {
+        assert_eq!(
+            submit(&mut controller, request).1.unwrap().status(),
+            Code::CONFLICT
+        );
+    }
+    controller.receipts.insert(id, Receipt::Completed);
+    let (_, duplicate) = submit(&mut controller, reviewing(":continue"));
+    let duplicate: Value = serde_json::from_slice(
+        &to_bytes(duplicate.unwrap().into_body(), 65_536)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(duplicate, json!({"duplicate":true}));
 }
 
 #[test]
@@ -123,7 +274,7 @@ async fn pairing_rate_limit_logout_dedup_and_cancel_state_machine() {
 
     // Dedup works even after published version advances; stale version is rejected.
     let op_id = Uuid::now_v7();
-    controller.seen.insert(op_id);
+    controller.receipts.insert(op_id, Receipt::Completed);
     let stale_version = Uuid::now_v7();
     let dup_body =
         json!({"id": op_id, "version": stale_version, "input": ":continue"}).to_string();
@@ -161,6 +312,7 @@ async fn pairing_rate_limit_logout_dedup_and_cancel_state_machine() {
         phase: "生成中".into(),
         interrupt: TurnInterrupt::Ready(tx),
     }));
+    controller.receipts.insert(active_id, Receipt::Active);
     let wrong_cancel = json!({"id": Uuid::now_v7()}).to_string();
     let (_, wrong_resp) = send(
         &mut controller,
@@ -181,6 +333,15 @@ async fn pairing_rate_limit_logout_dedup_and_cancel_state_machine() {
     );
     assert_eq!(ok_resp.unwrap().status(), Code::OK);
     assert!(rx.try_recv().is_ok());
+
+    let state = state_for(&mut controller, &cookie, Some(active_id)).await;
+    assert_eq!(state["active"]["cancelling"], true);
+    assert_eq!(state["active"]["cancel"], false);
+    assert_eq!(
+        state["receipt"],
+        json!({"id": active_id, "status": "active"})
+    );
+    assert_eq!(state["roster"], json!(["嘉祥"]));
 
     // Logout revokes cookie and closes old SSE subscribers.
     let mut watcher = controller.updates.subscribe();

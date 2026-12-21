@@ -1,18 +1,113 @@
 use super::super::command::{DramaAction, PlanningAction};
 use super::super::{
+    execute::RetryableAction,
     files,
-    result::{Event, Execution},
+    result::{Event, Execution, Failure},
+    selector::short_id,
     terminal,
 };
 use super::{
-    Arc, Code, Executor, IntoResponse, Json, Response, Result, StructuredClient, Uuid, Value,
-    error, header, json,
+    Arc, Code, Command, Executor, IntoResponse, Json, Response, Result, StructuredClient, Uuid,
+    Value, error, header, json,
 };
 use nekos::components::context::StoryContext;
+use std::io::Write as _;
+
+pub(super) const BUSY_SAVE: &str =
+    "这个存档正在另一处使用。请选择其他存档，或关闭那边的故事后再试。";
+
+#[derive(serde::Serialize)]
+pub(super) struct HelpGroup {
+    title: &'static str,
+    entries: &'static [HelpEntry],
+}
+
+#[derive(serde::Serialize)]
+struct HelpEntry {
+    command: &'static str,
+    description: &'static str,
+}
+
+const fn entry(command: &'static str, description: &'static str) -> HelpEntry {
+    HelpEntry {
+        command,
+        description,
+    }
+}
+
+pub(super) const HELP: &[HelpGroup] = &[
+    HelpGroup {
+        title: "故事与建议",
+        entries: &[
+            entry(":continue", "旁观一轮，不发送草稿。"),
+            entry(":options", "生成建议。可在命令后加空格和故事方向。"),
+            entry(":choose 1", "直接发送第 1 条建议。"),
+            entry(":choose --edit 1", "把第 1 条建议放到输入框里编辑。"),
+            entry(":retry", "用原来的内容重试上次失败或取消的请求。"),
+        ],
+    },
+    HelpGroup {
+        title: "存档与角色",
+        entries: &[
+            entry(
+                ":session list",
+                "查看存档。要下载当前分支，请打开「设置」。",
+            ),
+            entry(
+                ":session load 存档编号",
+                "切换存档。请换成存档卡上的短编号。",
+            ),
+            entry(":scene list", "查看可用的开场。"),
+            entry(":session new", "新建空白故事。可在命令后加空格和场景编号。"),
+            entry(
+                ":fork 3",
+                "保留前 3 个回合并切换到新分支，原档不变。填 0 可回到开场。",
+            ),
+            entry(
+                ":player",
+                "查看当前主控。可在命令后加空格和角色全名来切换。",
+            ),
+        ],
+    },
+    HelpGroup {
+        title: "背景与调试",
+        entries: &[
+            entry(
+                ":adv-retry",
+                "重试最新回合的缺图，可能再次计费。可在命令后指定回合数。",
+            ),
+            entry(
+                ":debug state",
+                "查看当前状态。更多只读查询见「调试」，可能含剧透。",
+            ),
+        ],
+    },
+];
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(super) enum Retry {
+    Turn { input: String },
+    Options { input: String },
+}
+
+impl From<&RetryableAction> for Retry {
+    fn from(action: &RetryableAction) -> Self {
+        match action {
+            RetryableAction::Turn { input, .. } => Self::Turn {
+                input: input.clone(),
+            },
+            RetryableAction::Options { hint, .. } => Self::Options {
+                input: hint.clone().unwrap_or_default(),
+            },
+        }
+    }
+}
 
 pub(super) struct Published {
     pub version: Uuid,
     pub info: Value,
+    pub retry: Option<Retry>,
     story: Option<Arc<StoryContext>>,
     adv: Arc<nekos::components::adv::Timeline>,
     images: Option<nekos::orchestrator::ImageAccess>,
@@ -22,6 +117,7 @@ impl Published {
         Self {
             version: Uuid::now_v7(),
             info: Value::Null,
+            retry: None,
             story: None,
             adv: Arc::default(),
             images: None,
@@ -45,10 +141,42 @@ impl Published {
         Ok(Self {
             version,
             info,
+            retry: executor.retryable().map(Retry::from),
             story: Some(snapshot.story),
             adv: snapshot.adv,
             images: Some(executor.image_access()),
         })
+    }
+
+    pub fn requests_options(&self, command: &Command) -> bool {
+        matches!(command, Command::Options(_))
+            || matches!(command, Command::Retry)
+                && matches!(self.retry, Some(Retry::Options { .. }))
+    }
+
+    // This check runs after deduplication, version and busy checks but before a job
+    // or receipt exists. A confirmed request still has to pass all of those checks.
+    pub fn review_response(
+        &self,
+        command: &Command,
+        review_turn: Option<usize>,
+    ) -> Option<Response> {
+        let turn = review_turn?;
+        let advances = match command {
+            Command::Turn(_) | Command::Continue | Command::Choose { edit: false, .. } => true,
+            Command::Retry => matches!(self.retry, Some(Retry::Turn { .. })),
+            _ => false,
+        };
+        if !advances {
+            return None;
+        }
+        match &self.story {
+            Some(story) if turn < story.transcript.len() => {
+                Some(Json(json!({"confirmTurn":true})).into_response())
+            }
+            Some(story) if turn == story.transcript.len() => None,
+            _ => Some(super::stale()),
+        }
     }
 
     pub fn image(&self, id: Uuid) -> Option<nekos::orchestrator::ImageAccess> {
@@ -102,9 +230,76 @@ impl Published {
         }
     }
 }
+
+pub(super) fn failure_hint(command: &Command) -> &'static str {
+    match command {
+        Command::SceneList => "场景无法加载。请检查主机上的场景目录后重试。",
+        Command::SessionList => "存档列表无法加载。请检查主机上的存档后重试。",
+        Command::SessionNew(_) => "无法创建存档。请检查主机上的场景和存档设置。",
+        Command::SessionLoad(_) => "找不到可用的存档。请重新打开存档列表选择。",
+        Command::Fork { .. } => "分叉失败。请核对要保留的回合数，填 0 可从开场重新开始。",
+        Command::Retry => "当前没有可重试的请求。请核对最新进度后再操作。",
+        Command::Choose { .. } => "这条建议已不可用。请打开「建议」重新选择。",
+        Command::PlayerSet(_) => "无法切换主控。请核对角色名后再试。",
+        Command::AdvRetry(_) => "无法重试背景。请核对回合、出图设置和可用额度。",
+        Command::DebugState
+        | Command::DebugContext
+        | Command::DebugConfig
+        | Command::DebugLanes
+        | Command::DebugAdv { .. }
+        | Command::DebugOptions { .. }
+        | Command::DebugPlanning(_)
+        | Command::DebugDrama(_)
+        | Command::DebugHistory { .. }
+        | Command::DebugAttempts { .. }
+        | Command::DebugAttempt { .. } => "查询失败。请核对当前存档和查询条件。",
+        _ => "操作未完成。请核对存档后重试。",
+    }
+}
+
+pub(super) fn failure_notice(failure: &Failure, hint: &'static str) -> &'static str {
+    match failure {
+        Failure::Command(error)
+            if matches!(
+                error.downcast_ref::<crate::cli::error::Error>(),
+                Some(crate::cli::error::Error::NoCurrentSession)
+            ) =>
+        {
+            "请先打开「存档」，选择场景或已有进度。"
+        }
+        Failure::Command(error)
+            if matches!(
+                error.downcast_ref::<nekos_storage::Error>(),
+                Some(nekos_storage::Error::SessionBusy(_))
+            ) =>
+        {
+            BUSY_SAVE
+        }
+        Failure::Command(_) => hint,
+        Failure::Turn(error) if nekos::orchestrator::find_context_limit_error(error).is_some() => {
+            "故事内容超过模型可处理的长度。请在主机调整模型设置，或从较早的回合分叉。"
+        }
+        Failure::Turn(_) => "生成失败，故事没有推进。可重试原请求，或在「调试」里查看尝试记录。",
+    }
+}
+
+fn scene_summary(context: &str) -> String {
+    let mut chars = context
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("### 时间："))
+        .unwrap_or(context.trim())
+        .trim_matches(['[', ']'])
+        .chars();
+    let mut summary: String = chars.by_ref().take(72).collect();
+    if chars.next().is_some() {
+        summary.push('…');
+    }
+    summary
+}
+
 pub(super) fn output(execution: &Execution) -> Result<Value> {
     let mut out = vec![];
-    let mut err = vec![];
     let mut data = json!({});
     let mut render = true;
     let mut notice: Option<String> = None;
@@ -123,11 +318,27 @@ pub(super) fn output(execution: &Execution) -> Result<Value> {
             | Event::Attempt {
                 show_input: true, ..
             } => data["raw"] = json!(true),
+            Event::State(context) => {
+                let session = &context.session;
+                let latest = session
+                    .last_turn_id
+                    .as_deref()
+                    .map_or("尚未提交回合", short_id);
+                writeln!(
+                    out,
+                    "当前主控 · {}\n最近提交 · {latest}\n",
+                    session.player_character
+                )?;
+            }
+            Event::SceneWarning(_) => {
+                notice = Some("部分场景未能加载。请在主机上检查场景文件。".into());
+                render = false;
+            }
             Event::Scenes(files) => {
                 data["scenes"] = json!(
                     files
                         .iter()
-                        .map(|(_, s)| json!({"id":s.id(),"title":s.title()}))
+                        .map(|(_, s)| json!({"id":s.id(),"title":s.title(),"summary":scene_summary(s.context())}))
                         .collect::<Vec<_>>()
                 );
                 render = false;
@@ -136,7 +347,8 @@ pub(super) fn output(execution: &Execution) -> Result<Value> {
                 data["saves"] = json!(
                     rows.iter()
                         .map(|r| json!({
-                            "id":r.session.id, "scene":r.session.scene_id, "player":r.session.player_character,
+                            "id":r.session.id, "scene":r.scene_title.as_ref().or(r.session.scene_id.as_ref()), "player":r.session.player_character,
+                            "parent":r.session.fork_origin.as_ref().map(|origin| &origin.session_id), "forkTurn":r.fork_turn,
                             "count":r.turn_count, "time":r.time
                         }))
                         .collect::<Vec<_>>()
@@ -145,6 +357,44 @@ pub(super) fn output(execution: &Execution) -> Result<Value> {
             }
             Event::OptionPrefill { input, .. } => {
                 data["prefill"] = json!(input);
+                render = false;
+            }
+            Event::SessionCreated { .. } => {
+                let mut message = String::from("已创建新存档。");
+                if let Some(warning) = notice.take() {
+                    message.push_str(&warning);
+                }
+                notice = Some(message);
+                render = false;
+            }
+            Event::Forked { .. } => {
+                notice = Some("已切换到新分支，原存档不变。".into());
+                render = false;
+            }
+            Event::SessionLoaded { .. } => {
+                notice = Some("已切换存档。".into());
+                render = false;
+            }
+            Event::PlayerSet(player) => {
+                notice = Some(format!("当前主控 · {player}"));
+                render = false;
+            }
+            Event::Options(_) => {
+                notice = Some("新建议已准备好。".into());
+                render = false;
+            }
+            Event::Turn(_) | Event::OptionChosen { .. } => render = false,
+            Event::ContextWarnings(warnings) => {
+                if let Some(max) = warnings
+                    .iter()
+                    .map(nekos::orchestrator::ContextWarningNotice::utilization_percent)
+                    .reduce(f64::max)
+                {
+                    let prefix = notice.take().unwrap_or_default();
+                    notice = Some(format!(
+                        "{prefix}模型上下文接近上限（{max:.0}%），请在主机检查配置。"
+                    ));
+                }
                 render = false;
             }
             Event::AdvRetry => {
@@ -166,12 +416,9 @@ pub(super) fn output(execution: &Execution) -> Result<Value> {
             _ => {}
         }
     }
-    if render || execution.failure.is_some() {
-        terminal::render(execution, &mut out, &mut err)?;
+    if render {
+        terminal::render(execution, &mut out, &mut std::io::sink())?;
         data["text"] = json!(String::from_utf8(out)?);
-        if !err.is_empty() {
-            notice = Some(String::from_utf8(err)?);
-        }
     }
     if let Some(message) = notice {
         data["notice"] = json!(message);

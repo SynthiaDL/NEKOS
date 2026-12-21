@@ -4,13 +4,37 @@ use nekos::components::context::TranscriptTurn;
 use nekos_contracts::persistence::{ArchivedTurn, Session};
 
 impl Published {
-    fn from_story(story: Option<Arc<StoryContext>>) -> Self {
+    pub(in crate::cli::repl::web) fn fixture() -> Self {
+        let mut transcript = Vec::new();
+        for seq in 1..=16u64 {
+            transcript.push(TranscriptTurn {
+                turn: ArchivedTurn {
+                    id: format!("t-{seq}"),
+                    session_id: "s-1".into(),
+                    parent_turn_id: (seq > 1).then(|| format!("t-{}", seq - 1)),
+                    request_id: format!("req-{seq}"),
+                    turn_sequence: seq,
+                    user_input: format!("in-{seq}"),
+                    end_time: "2026-01-01T00:00:00Z".into(),
+                },
+                narrative: format!("body-{seq}"),
+            });
+        }
         Self {
-            version: Uuid::now_v7(),
-            info: Value::Null,
-            story,
-            adv: Arc::default(),
-            images: None,
+            story: Some(Arc::new(StoryContext {
+                session: Session {
+                    id: "s-1".into(),
+                    scene_id: Some("la-soleil-friday".into()),
+                    player_character: "嘉祥".into(),
+                    last_turn_id: Some("t-16".into()),
+                    context_revision: 0,
+                    fork_origin: None,
+                },
+                scene_context: "开场前情".into(),
+                current_time: "2026-01-01T00:00:00Z".into(),
+                transcript,
+            })),
+            ..Self::empty()
         }
     }
 }
@@ -38,37 +62,131 @@ fn web_notices_are_not_overwritten_by_terminal_render() {
     assert_eq!(player["notice"], json!("请在电脑上设置默认角色"));
 }
 
+#[test]
+fn help_and_common_errors_use_player_actions_and_do_not_leak_host_paths() {
+    let groups = json!(HELP);
+    let help = groups.to_string();
+    assert!(!help.contains(":quit") && !help.contains("--file") && !help.contains(":export"));
+    assert!(help.contains("下载") && help.contains(":choose --edit"));
+    for group in HELP {
+        assert!(!group.title.is_empty() && !group.entries.is_empty());
+        for item in group.entries {
+            assert!(!item.description.trim().is_empty());
+            assert!(Command::parse(item.command).is_ok(), "{}", item.command);
+        }
+    }
+    let no_session = Failure::Command(crate::cli::error::Error::NoCurrentSession.into());
+    let message = failure_notice(&no_session, failure_hint(&Command::Continue));
+    assert!(message.contains("存档") && !message.contains(":session"));
+    let bad_scene = Failure::Command(anyhow::anyhow!("private-path"));
+    let message = failure_notice(&bad_scene, failure_hint(&Command::SceneList));
+    assert!(message.contains("场景") && !message.contains("private-path"));
+}
+
+#[test]
+fn success_messages_do_not_expose_storage_identifiers() {
+    let mut session = Published::fixture().story.unwrap().session.clone();
+    session.id = "not-a-display-name".into();
+    let id = session.id.clone();
+    for (event, hint) in [
+        (
+            Event::SessionCreated {
+                session: session.clone(),
+                scene: None,
+                time: String::new(),
+                echo: None,
+            },
+            "已创建",
+        ),
+        (
+            Event::SessionLoaded {
+                id: id.clone(),
+                echo: None,
+            },
+            "已切换",
+        ),
+        (
+            Event::Forked {
+                session,
+                target_description: String::new(),
+                echo: None,
+            },
+            "新分支",
+        ),
+    ] {
+        let answer = output(&empty_execution(vec![event])).unwrap();
+        assert!(answer["notice"].as_str().unwrap().contains(hint));
+        assert!(!answer.to_string().contains(short_id(&id)));
+        assert!(answer.get("text").is_none());
+    }
+}
+
+#[test]
+fn scene_list_includes_summary_and_safe_partial_failure() {
+    use nekos::components::scenes::SceneFile;
+    let context = format!("### 时间：2026-09-03T12:00:00Z\n\n[{}]", "花".repeat(93));
+    let scene = SceneFile::new(
+        2,
+        "start".into(),
+        "花园".into(),
+        "2026-09-03T12:00:00Z".into(),
+        context,
+    )
+    .check()
+    .unwrap();
+    let answer = output(&empty_execution(vec![
+        Event::SceneWarning(files::SceneWarning {
+            path: "private-path".into(),
+            error: anyhow::anyhow!("private-error"),
+        }),
+        Event::Scenes(vec![("loaded.toml".into(), scene)]),
+    ]))
+    .unwrap();
+    assert_eq!(answer["scenes"][0]["title"], "花园");
+    assert_eq!(
+        answer["scenes"][0]["summary"],
+        format!("{}…", "花".repeat(72))
+    );
+    assert!(answer["notice"].as_str().unwrap().contains("部分场景"));
+    assert!(!answer.to_string().contains("private-"));
+}
+
+#[test]
+fn retry_preview_distinguishes_options_and_blank_turns() {
+    let boundary = nekos_contracts::persistence::Boundary {
+        session_id: "session".into(),
+        head: None,
+        context_revision: 0,
+    };
+    let mut published = Published::empty();
+    assert!(!published.requests_options(&Command::Retry));
+    published.retry = Some(Retry::from(&RetryableAction::Options {
+        boundary: boundary.clone(),
+        hint: Some("一起散步".into()),
+        request_id: "not-sent".into(),
+    }));
+    assert!(published.requests_options(&Command::Retry));
+    assert_eq!(
+        json!(published.retry),
+        json!({"kind":"options", "input":"一起散步"})
+    );
+    published.retry = Some(Retry::from(&RetryableAction::Turn {
+        boundary,
+        input: String::new(),
+        request_id: "not-sent".into(),
+    }));
+    assert!(!published.requests_options(&Command::Retry));
+    assert_eq!(json!(published.retry), json!({"kind":"turn", "input":""}));
+}
+
 #[tokio::test]
 async fn published_page_handles_bounds_and_opening() {
-    let mut transcript = Vec::new();
-    for seq in 1..=16u64 {
-        transcript.push(TranscriptTurn {
-            turn: ArchivedTurn {
-                id: format!("t-{seq}"),
-                session_id: "s-1".into(),
-                parent_turn_id: (seq > 1).then(|| format!("t-{}", seq - 1)),
-                request_id: format!("req-{seq}"),
-                turn_sequence: seq,
-                user_input: format!("in-{seq}"),
-                end_time: "2026-01-01T00:00:00Z".into(),
-            },
-            narrative: format!("body-{seq}"),
-        });
-    }
-    let story = Arc::new(StoryContext {
-        session: Session {
-            id: "s-1".into(),
-            scene_id: Some("la-soleil-friday".into()),
-            player_character: "嘉祥".into(),
-            last_turn_id: Some("t-16".into()),
-            context_revision: 0,
-            fork_origin: None,
-        },
-        scene_context: "开场前情".into(),
-        current_time: "2026-01-01T00:00:00Z".into(),
-        transcript,
-    });
-    let published = Published::from_story(Some(story));
+    let published = Published::fixture();
+    let story = published.story.as_ref().unwrap();
+    let debug = output(&empty_execution(vec![Event::State(story.clone())])).unwrap();
+    let text = debug["text"].as_str().unwrap();
+    assert!(text.starts_with("当前主控 · 嘉祥\n最近提交 · t-16"));
+    assert!(text.contains("turns=16") && !text.contains("body-16"));
 
     assert_eq!(published.page(17).status(), Code::CONFLICT);
 

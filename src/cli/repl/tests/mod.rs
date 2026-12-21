@@ -770,6 +770,49 @@ async fn retry_and_choose_guards_work_properly() {
 }
 
 #[tokio::test]
+async fn unchanged_session_and_player_preserve_the_failed_request() {
+    use super::execute::{Executor, RetryableAction};
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = offline_runtime(&directory.path().join("game.db")).await;
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
+        .await
+        .unwrap();
+    assert!(executor.player_choices().iter().any(|name| name == "嘉祥"));
+    assert!(
+        executor
+            .execute(Command::SessionNew(None))
+            .await
+            .failure
+            .is_none()
+    );
+    let selected = executor.current_session_id().unwrap().to_owned();
+    assert!(
+        executor
+            .execute(Command::Turn("这句话需要重试。".into()))
+            .await
+            .failure
+            .is_some()
+    );
+    for command in [
+        Command::SessionLoad(selected),
+        Command::PlayerSet("嘉祥".into()),
+    ] {
+        assert!(executor.execute(command).await.failure.is_none());
+        assert!(
+            matches!(executor.retryable(), Some(RetryableAction::Turn {input,..}) if input == "这句话需要重试。")
+        );
+    }
+    assert!(
+        executor
+            .execute(Command::PlayerSet("香草".into()))
+            .await
+            .failure
+            .is_none()
+    );
+    assert!(executor.retryable().is_none());
+}
+
+#[tokio::test]
 async fn debug_config_and_lanes_return_structured_data() {
     use super::{execute::Executor, result::Event};
     use nekos_contracts::backend::{Authority, BackendConversation, ConversationState};

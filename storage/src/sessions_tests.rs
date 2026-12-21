@@ -38,6 +38,48 @@ async fn commit_turn(
 }
 
 #[tokio::test]
+async fn summaries_use_stored_titles_and_distinguish_current_and_fork_heads() {
+    let storage = Storage::open_in_memory().await.unwrap();
+    let (root, _owner) = storage
+        .create_owned_session_from_scene_with_documents(
+            SceneRecord {
+                id: "scene".into(),
+                title: "周五清晨".into(),
+                initial_time: "2026-09-03T12:00:00Z".into(),
+                context: "窗外下雨。".into(),
+            },
+            "玩家",
+            vec![],
+        )
+        .await
+        .unwrap();
+    commit_turn(&storage, &root.id, "first", 1, "2026-09-03T12:01:00Z").await;
+    let child = storage.fork_at(&root.id, Some("first")).await.unwrap();
+    let opening = storage.fork_at(&root.id, None).await.unwrap();
+    commit_turn(&storage, &child.id, "second", 2, "2026-09-03T12:02:00Z").await;
+
+    let rows = storage.list_session_summaries().await.unwrap();
+    let sessions = storage.list_sessions().await.unwrap();
+    assert_eq!(
+        rows.iter().map(|r| &r.session).collect::<Vec<_>>(),
+        sessions.iter().collect::<Vec<_>>()
+    );
+    assert!(
+        rows.iter()
+            .all(|r| r.scene_title.as_deref() == Some("周五清晨"))
+    );
+    let find = |id: &str| rows.iter().find(|r| r.session.id == id).unwrap();
+    let original = find(&root.id);
+    assert_eq!((original.turn_count, original.fork_turn), (1, None));
+    let branch = find(&child.id);
+    assert_eq!((branch.turn_count, branch.fork_turn), (2, Some(1)));
+    assert_eq!(branch.time, "2026-09-03T12:02:00Z");
+    let start = find(&opening.id);
+    assert_eq!((start.turn_count, start.fork_turn), (0, Some(0)));
+    assert_eq!(start.time, "2026-09-03T12:00:00Z");
+}
+
+#[tokio::test]
 async fn fork_owned_uses_pinned_head_instead_of_latest_session_head() {
     let storage = Storage::open_in_memory().await.unwrap();
     let session = storage

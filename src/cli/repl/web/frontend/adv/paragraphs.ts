@@ -1,3 +1,7 @@
+export function pageId(turn: number, kind: 'input' | 'body', index: number) {
+  return kind === 'input' ? turn + '-input-' + index : turn + '-' + index
+}
+
 // Unrecognized lines stay visible as prose. A bracketed narration can span
 // several paragraphs, so split only at its closing bracket.
 export function paragraphs(text: string) {

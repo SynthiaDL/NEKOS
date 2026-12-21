@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
+import { createPlayback, pageAction, pageCue, pageText } from '../src/cli/repl/web/frontend/adv/playback.ts'
 import { renderStage } from '../src/cli/repl/web/frontend/adv/stage.ts'
 import { actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 
@@ -19,6 +20,17 @@ function fixture() {
     { ...page('three', []), turn: 2, speaker: null, background: null, motion: 'fade' }
   ] }
 }
+
+test('翻页提示区分同回合、跨回合和全部历史末页，独立预览保留结束语', () => {
+  const { pages } = fixture()
+  const cues = pages.map((page, index) => ({
+    page, index, total: pages.length, boundary: pages[index + 1]?.turn !== page.turn,
+  }))
+  assert.deepEqual(cues.map(position => pageCue(position, '本回合结束')), ['下一页', '下一回合', '本回合结束'])
+  assert.equal(pageCue(cues[1], '请稍候'), '下一回合')
+  assert.equal(pageCue(cues[2], '请稍候'), '请稍候')
+  assert.equal(pageCue(cues[2], '完'), '完')
+})
 
 test('正常输入复制到独立的回放状态，空镜和静默允许无立绘或无对白', () => {
   const input = fixture()
@@ -59,6 +71,7 @@ test('拒绝跨源图片、重复 ID、越界坐标和非静默空文', () => {
     [p => p[0].actors[0].x = 100.1, 'actor.x'],
     [p => p[0].actors[0].x = NaN, 'actor.x'],
     [p => p[0].motion = 'spin', 'motion'],
+    [p => p[0].origin = 'computed', 'origin'],
     [p => p[0].text = ' ', 'text'],
     [p => p[0].turn = 1.1, 'turn']
   ]) {
@@ -197,4 +210,82 @@ test('逐轮按输入原文署名，切换角色不重标旧页，动作与未�
   ])
   assert.ok(pages.slice(6).every(p => p.speaker === null))
   assert.deepEqual(pages.slice(3),replayPages({turns: turns.slice(1)}))
+})
+
+test('回看区分玩家输入与后续正文，格式化不更改原文和独立预览', () => {
+  const rows = replayPages({turns:[{
+    turn: 5, input: '[递出菜单]', body: '店员：*微笑*请坐。\n[烤箱响了一声。]'
+  }]})
+  const {pages} = readStory({title:'茶点', pages:rows}, base)
+  assert.deepEqual(pages.map(p => p.origin), ['input', 'body', 'body'])
+  assert.deepEqual(pages.map(pageText), ['递出菜单', '（微笑）请坐。', '烤箱响了一声。'])
+  assert.equal(pages[0].text, '[递出菜单]')
+  assert.equal(pageAction(pages[0]), '递出菜单')
+  assert.equal(pages[1].text, '*微笑*请坐。')
+  const preview = readStory({title:'预览', pages:[{...page('a', []), text:'[独立片段]'}]}, base)
+  assert.equal(pageText(preview.pages[0]), '[独立片段]')
+})
+
+test('ADV 只排版整段玩家动作，台词、链接和多个方括号保持原文', () => {
+  const turns = [{turn: 1, input: '嘉祥：[请稍候]\n[动作一][动作二]\n前缀[动作]\n[开门]\n[链接](目标)', body: '[门铃响了。]'}]
+  const pages = replayPages({turns})
+  assert.deepEqual(pages.map(pageAction), [null, null, null, '开门', null, null])
+  assert.deepEqual(pages.map(pageText), ['[请稍候]', '[动作一][动作二]', '前缀[动作]', '开门', '[链接](目标)', '门铃响了。'])
+})
+
+test('回看保留已读范围，载入更早历史恢复位置，收到新回合不打断旧页或暂停', t => {
+  const original = {document: globalThis.document, requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame}
+  t.after(() => {
+    for (const [name, value] of Object.entries(original)) {
+      if (value === undefined) delete globalThis[name]
+      else globalThis[name] = value
+    }
+  })
+  globalThis.document = {
+    baseURI: base, createDocumentFragment: () => ({nodes: [], append(el) { this.nodes.push(el) }}),
+    createTextNode: () => ({text:'', appendData(s) { this.text += s }})
+  }
+  globalThis.requestAnimationFrame = () => 1
+  globalThis.cancelAnimationFrame = () => {}
+  let paused = false, current, more
+  const words = {clientHeight:80, scrollHeight:160, scrollTop:0,
+    replaceChildren(child) { this.firstChild = child }}
+  const surface = {
+    words, art: {children:[], replaceChildren(fragment) { this.children = fragment.nodes }},
+    speed: () => 'instant', reduced: () => false, paused: () => paused, visible: () => true,
+    showText() {}, onPage(p) {current = p}, onAuto() {}, onComplete() {}, onOverflow(value) {more = value}
+  }
+  const turn = n => replayPages({turns:[{turn:n, input:'问候。', body:'[窗外下雨了。]'}]})
+  const originalPages = [...turn(2), ...turn(3)]
+  const first = createPlayback('记录', originalPages, surface)
+  first.start(3)
+  first.goTo(1)
+  assert.equal(first.furthest(), 3)
+  assert.equal(more, true)
+  words.scrollTop = 80
+  first.measure()
+  assert.equal(more, false)
+  const bookmark = first.bookmark()
+  first.destroy()
+  const next = createPlayback('记录', [...turn(1), ...originalPages], surface)
+  next.start(3, bookmark)
+  assert.equal(next.furthest(), 5)
+  assert.equal(next.current(), '2-0')
+  assert.equal(words.scrollTop, 80)
+  assert.equal(next.bookmark().complete, true)
+  next.append(turn(4))
+  assert.equal(current.total, 8)
+  assert.equal(next.current(), '2-0')
+  assert.equal(next.furthest(), 5)
+  next.latest()
+  assert.equal(next.current(), '4-input-0')
+  paused = true
+  next.append(turn(5))
+  assert.equal(next.current(), '4-input-0')
+  paused = false
+  next.latest()
+  next.append(turn(6))
+  assert.equal(next.current(), '6-input-0')
+  next.destroy()
 })

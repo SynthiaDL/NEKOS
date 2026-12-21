@@ -125,7 +125,7 @@ fn authentication_runs_before_command_parsing_and_rejects_duplicate_cookies() {
         "localhost",
         |cookie| cookie == Some("secret"),
     );
-    assert!(matches!(ok.unwrap().into_action(), Action::State));
+    assert!(matches!(ok.unwrap().into_action(), Action::State(None)));
 }
 
 #[test]
@@ -142,7 +142,67 @@ fn help_command_decodes_as_help_action_when_authenticated() {
         |_| true,
     )
     .unwrap();
-    assert!(matches!(checked.into_action(), Action::Help(text) if !text.is_empty()));
+    assert!(matches!(checked.into_action(), Action::Help));
+}
+
+#[test]
+fn review_position_must_be_a_nonnegative_integer_on_a_command() {
+    for (path, position) in [
+        ("/api/command", json!(-1)),
+        ("/api/command", json!(1.1)),
+        ("/api/command", json!("2")),
+        ("/api/command", json!(true)),
+        ("/api/debug", json!(0)),
+    ] {
+        let body = json!({"id":Uuid::now_v7(), "version":Uuid::now_v7(), "input":":debug state", "reviewTurn":position});
+        let response = decode(
+            &wire(headers(), Method::POST, path, body.to_string().as_bytes()),
+            "localhost",
+            |_| true,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+}
+
+#[test]
+fn receipt_header_must_contain_a_single_uuid() {
+    let mut invalid = headers();
+    invalid.insert("x-request", "not-a-uuid".parse().unwrap());
+    let mut repeated = headers();
+    let id = Uuid::now_v7().to_string();
+    repeated.append("x-request", id.parse().unwrap());
+    repeated.append("x-request", id.parse().unwrap());
+    for h in [invalid, repeated] {
+        let response = decode(
+            &wire(h, Method::GET, "/api/state", &[]),
+            "localhost",
+            |_| true,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+}
+
+#[test]
+fn quoted_fork_numbers_reach_the_selector_as_explicit_turns() {
+    let body = json!({"version": Uuid::now_v7(), "id": Uuid::now_v7(), "input": ":fork '#1'"});
+    let decoded = decode(
+        &wire(
+            headers(),
+            Method::POST,
+            "/api/command",
+            body.to_string().as_bytes(),
+        ),
+        "localhost",
+        |_| true,
+    )
+    .unwrap();
+    assert!(matches!(decoded.into_action(), Action::Execute {
+        command: Command::Fork { turn: Some(n), before: None }, ..
+    } if n == "#1"));
 }
 
 #[test]

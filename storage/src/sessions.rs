@@ -11,6 +11,15 @@ use std::sync::Arc;
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 use uuid::Uuid;
 
+#[derive(Debug, Clone)]
+pub struct SessionSummary {
+    pub session: Session,
+    pub scene_title: Option<String>,
+    pub turn_count: usize,
+    pub time: String,
+    pub fork_turn: Option<usize>,
+}
+
 impl Storage {
     pub async fn create_session_with_documents(
         &self,
@@ -158,6 +167,45 @@ impl Storage {
                      ORDER BY s.created_at DESC, s.id DESC",
                 )?;
                 statement.query_map([], session_from_row)?.collect()
+            })
+            .await?)
+    }
+
+    /// Resolve the current and fork heads in one snapshot, without loading the transcript.
+    pub async fn list_session_summaries(&self) -> Result<Vec<SessionSummary>> {
+        Ok(self
+            .connection
+            .call(|db| {
+                let mut statement = db.prepare(
+                    "SELECT s.id, s.player_character, s.scene_id, s.parent_session_id,
+                            s.parent_session_last_turn_id, h.last_turn_id, s.context_revision,
+                            s.scene_title, s.initial_time, t.turn_sequence, t.end_time, p.turn_sequence
+                     FROM sessions s JOIN session_last_turns h ON h.session_id = s.id
+                     LEFT JOIN turns t ON t.id = h.last_turn_id
+                     LEFT JOIN turns p ON p.id = s.parent_session_last_turn_id
+                     ORDER BY s.created_at DESC, s.id DESC",
+                )?;
+                statement.query_map([], |row| {
+                    let session = session_from_row(row)?;
+                    // A reference to a missing head must fail decoding, unlike an empty session.
+                    let (turn_count, time) = if session.last_turn_id.is_some() {
+                        (row.get(9)?, row.get(10)?)
+                    } else {
+                        (0, row.get(8)?)
+                    };
+                    let fork_turn = match &session.fork_origin {
+                        Some(origin) if origin.head.is_some() => Some(row.get(11)?),
+                        Some(_) => Some(0),
+                        None => None,
+                    };
+                    Ok(SessionSummary {
+                        session,
+                        scene_title: row.get(7)?,
+                        turn_count,
+                        time,
+                        fork_turn,
+                    })
+                })?.collect()
             })
             .await?)
     }

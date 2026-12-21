@@ -2,15 +2,65 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { commandResult, historyPage, snapshot } from '../src/cli/repl/web/frontend/boundary.ts'
 
+const empty = {version: 'first', last: {notice: null}, active: null, session: null,
+  receipt: null, retry: null, roster: []}
+
 test('快照接受未选档和空选项，拒绝异常的取消权限与回合数', () => {
-  const empty = {version: 'first', last: {notice: null}, active: null, session: null}
   assert.equal(snapshot(empty).session, null)
   const session = {id: 'book', scene: null, player: '店长', count: 1, time: '09:00', options: null}
-  const active = {id: 'job', phase: '处理中', seconds: 2, cancel: false}
+  const active = {id: 'job', phase: '处理中', seconds: 2, cancel: false, cancelling: false}
   assert.deepEqual(snapshot({...empty, session, active}).session.options, [])
   assert.throws(() => snapshot({...empty, active: {...active, cancel: 'false'}}), TypeError)
+  assert.throws(() => snapshot({...empty, active: {...active, cancel: true, cancelling: true}}), TypeError)
   assert.throws(() => snapshot({...empty, session: {...session, count: -1}}), TypeError)
   assert.throws(() => commandResult({accepted: true}), TypeError)
+})
+
+test('受理和回执必须匹配原请求，区分在途与终态，拒绝未知的重试对象', () => {
+  const receipt = {id:'before',status:'completed'}
+  const retry = {kind:'options',input:'看看茶具'}
+  const next = {...empty, receipt, retry, last:{id:'after',status:'failed'},roster:['店长']}
+  assert.deepEqual(snapshot(next, 'before').receipt, receipt)
+  assert.deepEqual(snapshot(next, 'before').retry, retry)
+  assert.throws(()=>snapshot(next,'after'),TypeError)
+  assert.throws(()=>snapshot({...next, last:{id:'before',status:'failed'}},'before'),TypeError)
+  assert.throws(()=>snapshot({...next,receipt:{...receipt,status:'active'}},'before'),TypeError)
+  assert.throws(()=>snapshot({...next,receipt:{...receipt,status:'ok'}},'before'),TypeError)
+  assert.throws(()=>snapshot({...next,retry:{...retry,kind:'draft'}},'before'),TypeError)
+  assert.throws(()=>snapshot({...next,roster:[true]},'before'),TypeError)
+  assert.throws(()=>commandResult({accepted:'after'},'before'),TypeError)
+  assert.equal(commandResult({duplicate:true},'before').accepted,'before')
+})
+
+test('回看确认与受理互斥，帮助按分组解码并保留原内容', () => {
+  const confirm = commandResult({confirmTurn:true}, 'task')
+  assert.equal(confirm.confirmTurn,true)
+  assert.equal(confirm.accepted,null)
+  assert.equal(confirm.help,null)
+  const group = {title:'故事', entries:[{command:':continue',description:'旁观一轮。'}]}
+  const result = commandResult({help:[group]})
+  assert.deepEqual(result.help,[group])
+  assert.equal(result.confirmTurn,false)
+  assert.equal(commandResult({accepted:'task'}, 'task').confirmTurn,false)
+  for (const data of [
+    {confirmTurn:'true'}, {confirmTurn:false}, {confirmTurn:null}, {confirmTurn:true,accepted:'task'},
+    {confirmTurn:true,duplicate:true}, {confirmTurn:true,help:[group]}, {confirmTurn:true,text:'ok'},
+    {help:[group],accepted:'task'}, {help:[group],prefill:'旧稿'}, {help:[]}, {help:'文字'},
+    {help:[{...group,title:' '}]}, {help:[{...group,entries:[]}]},
+    {help:[{...group,entries:[{command:1,description:'说明'}]}]},
+    {help:[{...group,entries:[{command:':help'}]}]}
+  ]) assert.throws(()=>commandResult(data,'task'),TypeError)
+})
+
+test('存档和场景读取分叉信息与简介，拒绝错误字段类型', () => {
+  const save = {id:'book',scene:'开场',player:'店长',count:2,time:'09:00',parent:'base',forkTurn:0}
+  const scene = {id:'opening',title:'开场',summary:'第一天'}
+  assert.deepEqual(commandResult({saves:[save]}).saves,[save])
+  assert.deepEqual(commandResult({scenes:[scene]}).scenes,[scene])
+  assert.throws(()=>commandResult({saves:[{...save,forkTurn:-1}]}),TypeError)
+  assert.throws(()=>commandResult({saves:[{...save,parent:null}]}),TypeError)
+  assert.throws(()=>commandResult({saves:[{...save,forkTurn:3}]}),TypeError)
+  assert.throws(()=>commandResult({scenes:[{...scene,summary:false}]}),TypeError)
 })
 
 test('历史窗口仅接受连续且止于请求位置的回合', () => {

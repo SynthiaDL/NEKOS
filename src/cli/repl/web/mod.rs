@@ -17,7 +17,7 @@ use nekos::{
 use nekos_inference::types::StructuredClient;
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     convert::Infallible,
     fmt::Write as _,
     io::Write as _,
@@ -96,11 +96,21 @@ fn invite(host: &str) -> Access {
     );
     Access::Waiting(token)
 }
+#[derive(Clone, Copy, strum::IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
+enum Receipt {
+    Active,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
 struct Controller {
     host: String,
     access: Access,
     attempts: Vec<Instant>,
-    seen: HashSet<Uuid>,
+    receipts: HashMap<Uuid, Receipt>,
+    roster: Vec<String>,
     updates: watch::Sender<&'static str>,
     busy: Option<Busy>,
     published: view::Published,
@@ -175,13 +185,18 @@ impl Controller {
                 )
                     .into_response()
             }
-            Action::State => {
+            Action::State(request_id) => {
+                let receipt = request_id.and_then(|id| {
+                    let status: &'static str = (*self.receipts.get(&id)?).into();
+                    Some(json!({"id": id, "status": status}))
+                });
                 let active = match &self.busy {
                     Some(Busy::Active(a)) => Some(json!({
                         "id": a.id,
                         "phase": a.phase,
                         "seconds": a.start.elapsed().as_secs(),
-                        "cancel": matches!(a.interrupt, TurnInterrupt::Ready(_))
+                        "cancel": matches!(a.interrupt, TurnInterrupt::Ready(_)),
+                        "cancelling": matches!(a.interrupt, TurnInterrupt::Cancelling { .. })
                     })),
                     _ => None,
                 };
@@ -189,7 +204,10 @@ impl Controller {
                     "version": self.published.version,
                     "session": self.published.info,
                     "last": self.last,
-                    "active": active
+                    "active": active,
+                    "receipt": receipt,
+                    "retry": self.published.retry,
+                    "roster": self.roster
                 }))
                 .into_response()
             }
@@ -223,7 +241,7 @@ impl Controller {
             }
             Action::History(end, v) if v == self.published.version => self.published.page(end),
             Action::Export(v) if v == self.published.version => self.published.download(),
-            Action::Help(text) => Json(json!({"text": text})).into_response(),
+            Action::Help => Json(json!({"help": view::HELP})).into_response(),
             Action::Cancel(id) => {
                 if self
                     .active_mut()
@@ -236,7 +254,7 @@ impl Controller {
                     stale()
                 }
             }
-            Action::Execute { id, .. } if self.seen.contains(&id) => {
+            Action::Execute { id, .. } if self.receipts.contains_key(&id) => {
                 Json(json!({"duplicate": true})).into_response()
             }
             Action::Execute {
@@ -244,9 +262,13 @@ impl Controller {
                 id,
                 command,
                 mode,
+                review_turn,
             } if version == self.published.version => {
                 if self.busy.is_some() {
                     error(Code::CONFLICT, "正在执行，请等待完成")
+                } else if let Some(response) = self.published.review_response(&command, review_turn)
+                {
+                    response
                 } else {
                     return Some(Job {
                         id,
@@ -278,12 +300,13 @@ impl Service {
             access: invite(&self.host),
             host: self.host.clone(),
             attempts: vec![],
-            seen: HashSet::new(),
+            receipts: HashMap::new(),
+            roster: executor.player_choices(),
             updates: watch::channel("sync").0,
             busy: None,
             published: view::Published::read(executor).await?,
             image_scope: tokio_util::sync::CancellationToken::new(),
-            last: json!({"notice": executor.initial_warning.take()}),
+            last: json!({"notice": executor.initial_warning.take().map(|_| view::BUSY_SAVE)}),
         };
         let (tx, mut rx) = mpsc::channel(32);
         let server = self.listen(tx);
@@ -319,15 +342,15 @@ impl Service {
                 ExecutionMode::Mutating { generates } => (true, generates),
             };
             let previous = executor.foreground().cloned();
+            let failure_hint = view::failure_hint(&command);
             let (cancel, stop) = oneshot::channel();
             let response = if mutating {
-                controller.seen.insert(id);
+                controller.receipts.insert(id, Receipt::Active);
+                let options = controller.published.requests_options(&command);
                 let _ = reply.send(
                     (
                         Code::ACCEPTED,
-                        Json(
-                            json!({"accepted": id, "options": matches!(command, Command::Options(_))}),
-                        ),
+                        Json(json!({"accepted": id, "options": options})),
                     )
                         .into_response(),
                 );
@@ -397,26 +420,37 @@ impl Service {
                 runtime.wait_for_cleanup().await;
             }
             controller.busy = None;
-            let result = view::output(&execution)?;
-            let status = if execution.failure.is_some()
-                || execution
-                    .events
-                    .iter()
-                    .any(|e| matches!(e, Event::SceneMissing(_) | Event::PlayerRequired))
-            {
-                "failed"
-            } else if execution
-                .events
-                .iter()
-                .any(|e| matches!(e, Event::TurnCancelled))
-            {
-                "cancelled"
+            let result = if let Some(failure) = &execution.failure {
+                let notice = view::failure_notice(failure, failure_hint);
+                if let Some(reply) = response {
+                    let _ = reply.send(error(Code::BAD_REQUEST, notice));
+                    continue;
+                }
+                json!({"notice": notice})
             } else {
-                "completed"
+                view::output(&execution)?
             };
             if let Some(reply) = response {
                 let _ = reply.send(Json(result).into_response());
             } else {
+                let outcome = if execution.failure.is_some()
+                    || execution
+                        .events
+                        .iter()
+                        .any(|e| matches!(e, Event::SceneMissing(_) | Event::PlayerRequired))
+                {
+                    Receipt::Failed
+                } else if execution
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, Event::TurnCancelled))
+                {
+                    Receipt::Cancelled
+                } else {
+                    Receipt::Completed
+                };
+                controller.receipts.insert(id, outcome);
+                let status: &'static str = outcome.into();
                 if executor.current_session_id() != previous.as_ref().map(|s| s.session_id()) {
                     controller.image_scope.cancel();
                     controller.image_scope = tokio_util::sync::CancellationToken::new();

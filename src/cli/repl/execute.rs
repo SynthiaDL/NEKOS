@@ -2,7 +2,7 @@
 use super::{
     command::{Command, SessionSceneSource},
     files,
-    result::{Event, Execution, Failure, LatestTurnEcho, SessionEcho, SessionRow},
+    result::{Event, Execution, Failure, LatestTurnEcho, SessionEcho},
     selector,
 };
 use nekos::Result;
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[derive(Clone)]
-enum RetryableAction {
+pub(super) enum RetryableAction {
     Turn {
         boundary: Boundary,
         input: String,
@@ -98,6 +98,19 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
         self.foreground.as_ref().map(ForegroundSession::session_id)
     }
 
+    pub(super) fn retryable(&self) -> Option<&RetryableAction> {
+        self.last_retryable.as_ref()
+    }
+
+    pub(super) fn player_choices(&self) -> Vec<String> {
+        let mut names = self.runtime.character_names().to_vec();
+        let player = self.player_character.trim();
+        if !player.is_empty() && !names.iter().any(|name| name == player) {
+            names.insert(0, player.to_owned());
+        }
+        names
+    }
+
     async fn select_session(
         &mut self,
         session: &nekos_contracts::persistence::Session,
@@ -115,8 +128,8 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 self.runtime.release_images(old.session_id()).await;
                 old.close().await;
             }
+            self.last_retryable = None;
         }
-        self.last_retryable = None;
         Ok(())
     }
 
@@ -360,8 +373,9 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 }
             }
             Command::SessionList => {
-                let event = self.list_sessions().await?;
-                events.push(event);
+                events.push(Event::Sessions(
+                    self.runtime.storage().list_session_summaries().await?,
+                ));
             }
             Command::SessionNew(source) => {
                 self.create_session(source, events).await?;
@@ -384,15 +398,15 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 events.push(Event::Player(player));
             }
             Command::PlayerSet(player) => {
-                self.last_retryable = None;
-                self.runtime
-                    .set_foreground_player(
-                        self.foreground
-                            .as_mut()
-                            .ok_or(crate::cli::error::Error::NoCurrentSession)?,
-                        &player,
-                    )
-                    .await?;
+                if self.context().await?.session.player_character != player.trim() {
+                    self.runtime
+                        .set_foreground_player(
+                            self.foreground.as_mut().expect("selected session"),
+                            &player,
+                        )
+                        .await?;
+                    self.last_retryable = None;
+                }
                 events.push(Event::PlayerSet(player));
             }
             Command::Fork { turn, before } => {
@@ -638,34 +652,6 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     async fn list_scenes(&self, events: &mut Vec<Event>) -> Result<Event> {
         let files = discover_scenes(&self.scenes_dir, events).await?;
         Ok(Event::Scenes(files))
-    }
-
-    async fn list_sessions(&self) -> Result<Event> {
-        let mut rows = Vec::new();
-        for session in self.runtime.storage().list_sessions().await? {
-            let (time, turn_count) = if self.current_session_id() == Some(session.id.as_str()) {
-                let view = self.context().await?;
-                (view.current_time.clone(), view.transcript.len())
-            } else if let Some(head) = &session.last_turn_id {
-                let turn = self.runtime.storage().turn(head).await?;
-                let count = turn.turn_number()?;
-                (turn.end_time, count)
-            } else {
-                (
-                    self.runtime
-                        .storage()
-                        .session_initial_time(&session.id)
-                        .await?,
-                    0,
-                )
-            };
-            rows.push(SessionRow {
-                session,
-                time,
-                turn_count,
-            });
-        }
-        Ok(Event::Sessions(rows))
     }
 
     async fn load_session(&mut self, selector: String) -> Result<Event> {

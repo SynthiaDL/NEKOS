@@ -1,7 +1,8 @@
 import { paragraphs } from './adv/paragraphs.ts'
 
 // Decode Web service responses before publishing anything to subscribers.
-function invalid(): never { throw new TypeError('Web 服务响应格式无效') }
+export class InvalidResponse extends TypeError {}
+function invalid(): never { throw new InvalidResponse('页面与主机返回的数据不匹配。请核对版本后重新连接。') }
 function record(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
   return value as Record<string, unknown>
@@ -21,17 +22,53 @@ function session(row: Record<string, unknown>) {
   return { id: text(row.id), scene: optional(row.scene), player: optional(row.player),
     count: count(row.count), time: text(row.time) }
 }
-export function snapshot(value: unknown) {
+
+function save(row: Record<string, unknown>) {
+  const item = session(row)
+  const parent = row.parent === null ? null : text(row.parent)
+  const forkTurn = row.forkTurn === null ? null : count(row.forkTurn)
+  if ((parent === null) !== (forkTurn === null) || (forkTurn !== null && forkTurn > item.count)) invalid()
+  return {...item, parent, forkTurn}
+}
+
+function outcome(value: unknown) {
+  if (value === 'completed' || value === 'failed' || value === 'cancelled') return value
+  return invalid()
+}
+function receipt(value: unknown, requestId?: string) {
+  if (value === null) return null
+  const row = record(value)
+  const id = text(row.id)
+  if (id !== requestId) invalid()
+  return {id, status: row.status === 'active' ? 'active' as const : outcome(row.status)}
+}
+function retry(value: unknown) {
+  if (value === null) return null
+  const row = record(value)
+  const kind = row.kind
+  if (kind !== 'turn' && kind !== 'options') invalid()
+  return {kind, input: text(row.input)} as const
+}
+export function snapshot(value: unknown, requestId?: string) {
   const data = record(value)
-  const last = record(data.last)
+  const result = record(data.last)
+  const last = {id: optional(result.id), status: result.status == null ? null : outcome(result.status),
+    notice: optional(result.notice)}
+  if ((last.id === null) !== (last.status === null)) invalid()
   const s = data.session === null ? null : record(data.session)
   const a = data.active === null ? null : record(data.active)
+  if (!Array.isArray(data.roster)) invalid()
+  const active = a && {id: text(a.id), phase: text(a.phase), seconds: count(a.seconds),
+    cancel: flag(a.cancel), cancelling: flag(a.cancelling)}
+  const checked = receipt(data.receipt, requestId)
+  if (active?.cancel && active.cancelling) invalid()
+  if (requestId && (checked?.status === 'active') !== (active?.id === requestId)) invalid()
+  if (requestId && last.id === requestId && checked?.status !== last.status) invalid()
   return {
-    version: text(data.version),
-    last: {id: optional(last.id), status: optional(last.status), notice: optional(last.notice)},
+    version: text(data.version), last,
     session: s && {...session(s), options: s.options === null ? [] :
       list(s.options, o => ({input: text(o.input), note: optional(o.note)}))},
-    active: a && {id: text(a.id), phase: text(a.phase), seconds: count(a.seconds), cancel: flag(a.cancel)}
+    active, receipt: checked, retry: retry(data.retry), roster: data.roster.map(text)
   }
 }
 export type Snapshot = ReturnType<typeof snapshot>
@@ -61,14 +98,46 @@ export function historyPage(value: unknown, end: number) {
 }
 export type HistoryPage = ReturnType<typeof historyPage>
 
-export function commandResult(value: unknown) {
+function label(value: unknown) {
+  const content = text(value)
+  return content.trim() ? content : invalid()
+}
+
+function helpGroups(value: unknown) {
+  const groups = list(value, group => {
+    const entries = list(group.entries, item => ({
+      command: label(item.command), description: label(item.description)
+    }))
+    if (!entries.length) invalid()
+    return {title: label(group.title), entries}
+  })
+  return groups.length ? groups : invalid()
+}
+
+export function commandResult(value: unknown, requestId?: string) {
   const data = record(value)
+  const duplicate = data.duplicate != null && flag(data.duplicate)
+  const accepted = duplicate ? requestId ?? invalid() : optional(data.accepted)
+  if (accepted !== null && requestId !== undefined && accepted !== requestId) invalid()
+  const confirmTurn = data.confirmTurn !== undefined && flag(data.confirmTurn)
+  const help = data.help == null ? null : helpGroups(data.help)
+  const result = [data.text, data.prefill, data.notice, data.saves, data.scenes].some(v => v != null)
+  if (confirmTurn || help) {
+    if (accepted !== null || result || (confirmTurn && help) || data.options || data.raw) invalid()
+  } else if (!accepted && !result) invalid()
   return {
-    accepted: optional(data.accepted), options: data.options != null && flag(data.options),
+    accepted, confirmTurn, help, options: data.options != null && flag(data.options),
     notice: optional(data.notice), prefill: optional(data.prefill), text: optional(data.text),
     raw: data.raw != null && flag(data.raw),
-    saves: data.saves == null ? null : list(data.saves, session),
-    scenes: data.scenes == null ? null : list(data.scenes, s => ({id: text(s.id), title: text(s.title)}))
+    saves: data.saves == null ? null : list(data.saves, save),
+    scenes: data.scenes == null ? null : list(data.scenes, s => ({
+      id: text(s.id), title: text(s.title), summary: text(s.summary)
+    }))
   }
 }
 export type Result = ReturnType<typeof commandResult>
+
+export function requestError(value: unknown) {
+  if (value && typeof value === 'object' && 'error' in value && typeof value.error === 'string') return value.error
+  return null
+}

@@ -1,42 +1,122 @@
 import { batch, createSignal, onCleanup, onMount } from 'solid-js'
-import { commandResult, historyPage, snapshot, type HistoryPage, type Snapshot } from './boundary.ts'
+import { commandResult, historyPage, InvalidResponse, requestError, snapshot, type HistoryPage, type Snapshot } from './boundary.ts'
 
 export type Direction = 'retain' | 'previous' | 'older'
 export type Change = Direction | 'append' | 'reset'
+type NoticeKind = 'error' | 'info' | 'success'
+type CommandOptions = {reviewTurn?: number, hint?: string}
+type Edit = {text: string}
+type SubmittedEdits = {draft?: Edit, hint?: Edit}
+type Submission = {
+  id: string
+  version: string
+  session: string | undefined
+  input: string
+  edits: SubmittedEdits
+}
+
+// The editor keeps the same edit across save changes. Re-typing the same
+// words after changing them creates a new edit, protected from late receipts.
+function createEditor() {
+  const [entry, setEntry] = createSignal<Edit>()
+  const stored = new Map<string, Edit>()
+  const read = () => entry()?.text ?? ''
+  return {
+    read,
+    write(text: string) {
+      if (text !== read()) setEntry(text ? {text} : undefined)
+    },
+    capture: (text?: string) => text === read() ? entry() : undefined,
+    dirty: () => !!read().trim() || stored.size > 0,
+    switchTo(previous: string, next?: string) {
+      const current = entry()
+      if (current?.text.trim()) stored.set(previous, current)
+      setEntry(next ? stored.get(next) : undefined)
+      if (next) stored.delete(next)
+    },
+    complete(edit: Edit | undefined, source?: string) {
+      if (!edit) return
+      if (entry() === edit) setEntry(undefined)
+      else if (source && stored.get(source) === edit) stored.delete(source)
+    },
+    clear() {
+      stored.clear()
+      setEntry(undefined)
+    }
+  }
+}
+
+class RequestFailure extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+function message(error: unknown) {
+  if (error instanceof DOMException && error.name === 'TimeoutError') return '主机响应超时，请检查连接后再试。'
+  if (error instanceof InvalidResponse) return error.message
+  if (error instanceof SyntaxError || error instanceof TypeError || error instanceof DOMException)
+    return '主机返回的数据不完整，请重新连接。'
+  return error instanceof Error ? error.message : '操作未完成，请稍后重试。'
+}
 
 export function createClient(publish: (data: HistoryPage | null, change: Change) => void,
                              reset: () => void) {
   const [state, setState] = createSignal<Snapshot>()
   const [online, setOnline] = createSignal(false)
-  const [notice, warn] = createSignal('')
+  const [noticeText, setNotice] = createSignal('')
+  const [kind, setNoticeKind] = createSignal<NoticeKind>('info')
   const [pending, setPending] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
+  const [historyError, setHistoryError] = createSignal('')
   const [switching, setSwitching] = createSignal(false)
-  const [submitted, submit] = createSignal<{id: string, version: string}>()
-  const [draft, setDraft] = createSignal('')
+  const [submitted, submit] = createSignal<Submission>()
+  const draft = createEditor()
+  const hint = createEditor()
   const [before, setBefore] = createSignal(0)
   const [seconds, setSeconds] = createSignal(0)
+  const [cancellingId, setCancellingId] = createSignal<string>()
+  const [downloading, setDownloading] = createSignal(false)
   const session = () => state()?.session
   const active = () => state()?.active
+  const cancelling = () => {
+    const task = active()
+    return !!task && (task.cancelling || task.id === cancellingId())
+  }
+  const confirming = () => !!submitted() && !active()
+  const notice = () => confirming() && online() ? '正在向主机确认这次操作，请勿重复提交。' : noticeText()
+  const noticeKind = () => confirming() && online() ? 'info' : kind()
   const locked = () => pending() || !!submitted() || !!active() || switching()
   const busy = () => locked() || !online()
   const connection = () => online() ? '已连接' : state() ? '已断开' : '未连接'
   const canLoad = () => online() && !!before() && !loading() && !switching()
-  const drafts = new Map<string | undefined, string>()
+  const hasDrafts = () => draft.dirty() || hint.dirty()
   let stream: EventSource | undefined
-  let syncing = false, again = false, started = 0, generation = 0
+  let syncing: Promise<void> | undefined, queued: Promise<void> | undefined
+  let started = 0, generation = 0, disconnects = 0
+  let pairing = false, pairingError = ''
+  let retryDraft: {version: string, edits: SubmittedEdits} | undefined
+  let unconfirmed: Submission | undefined
 
+  function warn(text: string, kind: NoticeKind = 'error') {
+    batch(() => { setNoticeKind(kind); setNotice(text) })
+  }
   function clear() {
     generation++
     stream?.close()
     stream = undefined
-    drafts.clear()
+    unconfirmed = retryDraft = undefined
     batch(() => {
       setState(undefined)
       submit(undefined)
       setOnline(false)
       setBefore(0)
-      setDraft('')
+      draft.clear()
+      hint.clear()
+      setHistoryError('')
+      setCancellingId(undefined)
       warn('')
       reset()
       publish(null, 'reset')
@@ -45,16 +125,28 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
 
   async function request(path: string, body?: object, headers: Record<string, string> = {}) {
     const epoch = generation
-    const response = await fetch('/api/' + path, {
-      cache: 'no-store', headers: body ? {'Content-Type': 'application/json'} : headers,
-      method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), signal: AbortSignal.timeout(15000)
-    })
+    let response: Response
+    try {
+      response = await fetch('/api/' + path, {
+        cache: 'no-store', headers: body ? {'Content-Type': 'application/json'} : headers,
+        method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), signal: AbortSignal.timeout(15000)
+      })
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'TimeoutError') throw e
+      throw Error('连接中断，请检查网络和主机。正在重新连接…')
+    }
     if (epoch !== generation) throw Error('配对已失效')
-    if (response.status === 401) clear()
-    if (response.status === 409) void sync()
     if (!response.ok) {
-      const data = await response.json().catch(() => null)
-      throw Error(data?.error ?? '请求失败 ' + response.status)
+      const detail = requestError(await response.json().catch(() => null))
+      if (epoch !== generation) throw Error('配对已失效')
+      if (response.status === 401 && state()) {
+        clear()
+        pairingError = '配对已失效，请打开主机终端中的新配对链接或扫描二维码。'
+        warn(pairingError)
+      }
+      const fallback = response.status === 413 ? '输入太长，请缩短内容或分段发送。'
+        : response.status === 408 ? '上传超时，请在网络恢复后重试。' : '主机未能完成请求，请稍后重试。'
+      throw new RequestFailure(response.status, detail || fallback)
     }
     return response
   }
@@ -65,26 +157,64 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
   }
   async function earlier(direction: Direction = 'retain') {
     const previous = state()
-    if (!canLoad() || syncing || !previous?.session) return
+    if (!canLoad() || !previous?.session) return false
     setLoading(true)
+    setHistoryError('')
     try {
       const data = await history(previous.version, before())
-      if (previous.version === state()?.version) {
-        setBefore(data.before)
-        publish(data, direction)
-      }
-    } catch (e) { warn(message(e)) }
-    finally { setLoading(false) }
+      if (previous.version !== state()?.version) return false
+      setBefore(data.before)
+      publish(data, direction)
+      return true
+    } catch (e) {
+      if (previous.version === state()?.version) setHistoryError(message(e))
+      if (e instanceof RequestFailure && e.status === 409) void sync()
+      return false
+    } finally { setLoading(false) }
   }
 
-  // SSE only signals invalidation. Fetch a complete snapshot and its matching
-  // history window before changing the visible session or its draft.
-  async function sync(fallback = '') {
-    if (syncing) { again = true; return }
-    syncing = true
-    const epoch = generation
+  // Check the actual operation, even if another tab has already changed "last".
+  // Only an explicit manual resend may reuse an ID not yet seen by the host.
+  function reconcile(sent: Submission, next: Snapshot) {
+    if (sent !== (submitted() ?? unconfirmed)) return
+    if (!next.receipt) {
+      if (submitted()) warn('主机尚未确认这次操作。请核对进度，确认后可重新提交。')
+      unconfirmed = next.version === sent.version ? sent : undefined
+      submit(undefined)
+      return
+    }
+    unconfirmed = undefined
+    if (next.receipt.status === 'active') {
+      submit(sent)
+      return
+    }
+    submit(undefined)
+    if (next.receipt.status === 'completed') {
+      draft.complete(sent.edits.draft, sent.session)
+      hint.complete(sent.edits.hint, sent.session)
+    } else if (next.retry && next.last.id === sent.id) {
+      retryDraft = {version: next.version, edits: sent.edits}
+    }
+  }
+
+  function subscribe() {
+    if (stream && stream.readyState !== EventSource.CLOSED) return
+    const events = stream = new EventSource('/api/events')
+    // Subscribe before checking again, including after each SSE reconnection.
+    events.onopen = events.onmessage = () => { if (events === stream) void sync() }
+    events.onerror = () => {
+      if (events === stream && events.readyState !== EventSource.CLOSED) void sync()
+    }
+  }
+
+  // The published state, current draft and matching history change together.
+  async function refresh() {
+    const epoch = generation, network = disconnects
+    const check = submitted() ?? unconfirmed
     try {
-      const next = snapshot(await (await request('state')).json())
+      const response = await request('state', undefined, check ? {'X-Request': check.id} : undefined)
+      const next = snapshot(await response.json(), check?.id)
+      if (epoch !== generation || network !== disconnects) return
       const previous = state()
       const s = next.session
       const switched = previous?.session?.id !== s?.id
@@ -93,25 +223,30 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
         setSwitching(true)
         data = await history(next.version, s.count)
       }
-      if (epoch !== generation) return
+      if (epoch !== generation || network !== disconnects) return
+      pairingError = ''
       batch(() => {
-        const sent = submitted()
-        if (sent && sent.version !== next.version) {
-          if (next.last.id === sent.id && next.last.status === 'completed') setDraft('')
-          submit(undefined)
+        if (!online() || previous?.version !== next.version) {
+          setHistoryError('')
+          warn('')
         }
-        if (!online()) warn('')
         setOnline(true)
         if (next.active) {
           started = Date.now() - next.active.seconds * 1000
           setSeconds(next.active.seconds)
         }
+        if (cancellingId() !== next.active?.id) setCancellingId(undefined)
+        if (retryDraft?.version !== next.version) retryDraft = undefined
+        if (check) reconcile(check, next)
         if (previous?.version !== next.version) {
-          if (switched) {
-            if (previous) drafts.set(previous.session?.id, draft())
-            setDraft(drafts.get(s?.id) ?? '')
+          if (switched && previous?.session) {
+            draft.switchTo(previous.session.id, s?.id)
+            hint.switchTo(previous.session.id, s?.id)
+          } else if (previous?.session?.player !== s?.player) {
+            hint.write('')
           }
-          warn(next.last.notice ?? '')
+          const {notice, status} = next.last
+          if (notice) warn(notice, status === 'completed' ? 'success' : status === 'cancelled' ? 'info' : 'error')
         }
         setState(next)
       })
@@ -123,41 +258,63 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
         setBefore(0)
         publish(null, 'reset')
       }
-      if (!stream || stream.readyState === EventSource.CLOSED) {
-        stream = new EventSource('/api/events')
-        stream.onmessage = () => void sync()
-        stream.onerror = () => { setOnline(false); void sync() }
-      }
+      subscribe()
     } catch (e) {
+      if (epoch !== generation) return
       setOnline(false)
-      warn(state() ? '连接中断，正在重新连接…' : fallback || message(e))
-    } finally {
-      setSwitching(false)
-      syncing = false
-      if (again) { again = false; void sync() }
-    }
+      if (e instanceof RequestFailure && e.status === 401) {
+        warn(pairingError || e.message, pairingError ? 'error' : 'info')
+      } else {
+        warn(message(e) + (submitted() || active() ? ' 主机可能仍在执行，请等待同步。' : ''))
+      }
+    } finally { setSwitching(false) }
   }
 
+  function sync(): Promise<void> {
+    // Coalesce invalidations, but do not make a caller wait on future polls.
+    if (!syncing) {
+      syncing = refresh().finally(() => { syncing = undefined })
+      return syncing
+    }
+    queued ??= syncing.then(() => {
+      queued = undefined
+      return sync()
+    })
+    return queued
+  }
   async function connect() {
     const token = location.hash.slice(1)
-    window.history.replaceState(null, '', '/')
-    let error = ''
     if (token) {
-      try { await request('pair', {token}) } catch (e) { error = message(e) }
+      window.history.replaceState(null, '', '/')
+      pairing = true
+      pairingError = ''
+      if (!state()) warn('正在配对…', 'info')
+      try { await request('pair', {token}) }
+      catch (e) {
+        pairingError = e instanceof RequestFailure ? e.message
+          : '未能完成配对。请检查连接，再打开主机终端中的完整配对链接。'
+      }
+      finally { pairing = false }
     }
-    await sync(error)
+    await sync()
   }
   onMount(() => {
     const controller = new AbortController()
     const { signal } = controller
     const poll = setInterval(() => {
-      if (!online() || submitted() || active() || stream?.readyState !== EventSource.OPEN) void sync()
+      if (!pairing && (!online() || submitted() || active() || stream?.readyState !== EventSource.OPEN)) void sync()
     }, 5000)
     const timer = setInterval(() => {
       if (active()) setSeconds(Math.floor((Date.now() - started) / 1000))
     }, 1000)
+    window.addEventListener('hashchange', () => void connect(), {signal})
     window.addEventListener('online', () => void sync(), {signal})
-    window.addEventListener('offline', () => setOnline(false), {signal})
+    window.addEventListener('offline', () => {
+      // A response already in flight must not undo the disconnect notification.
+      disconnects++
+      setOnline(false)
+      warn(active() || submitted() ? '连接中断，主机可能仍在执行，恢复连接后将核对进度。' : '连接中断，网络恢复后将自动重连。')
+    }, {signal})
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void sync() }, {signal})
     window.addEventListener('pageshow', e => { if (e.persisted) void sync() }, {signal})
     onCleanup(() => {
@@ -170,54 +327,92 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
     void connect()
   })
 
-  async function execute(input: string, debug = false, fromDraft = false) {
+  function list(target: 'session' | 'scene') {
+    return command(':' + target + ' list', 'list', false)
+  }
+  function execute(input: string, debug = false, fromDraft = false, options?: CommandOptions) {
+    return command(input, debug ? 'debug' : 'command', fromDraft, options)
+  }
+  async function command(input: string, route: 'command' | 'debug' | 'list', fromDraft: boolean, options?: CommandOptions) {
+    const epoch = generation
     const version = state()!.version
-    const id = crypto.randomUUID()
-    if (fromDraft) submit({id, version})
+    const id = route === 'command' && unconfirmed?.input === input && unconfirmed.version === version
+      ? unconfirmed.id : crypto.randomUUID()
+    const retry = input === ':retry' && retryDraft?.version === version ? retryDraft.edits : undefined
+    const edits = {
+      draft: fromDraft ? draft.capture(input) : retry?.draft,
+      hint: retry?.hint ?? hint.capture(options?.hint)
+    }
+    const sent: Submission = {id, version, input, session: session()?.id, edits}
     try {
-      const response = await request(debug ? 'debug' : 'command', {input, version, id})
-      const result = commandResult(await response.json())
-      if (!result.accepted && fromDraft) submit(undefined)
+      const response = await request(route === 'debug' ? 'debug' : 'command', {
+        input, version, id, reviewTurn: options?.reviewTurn
+      })
+      const result = commandResult(await response.json(), id)
+      if (epoch !== generation) throw Error('配对已失效')
+      if (result.accepted) submit(sent)
+      else if (state()?.version !== version) throw new RequestFailure(409, '存档状态已改变，请重新打开。')
       return result
     } catch (e) {
-      if (fromDraft) submit(undefined)
+      if (epoch === generation && route === 'command' && !(e instanceof RequestFailure && e.status < 500)) {
+        submit(sent)
+      }
       throw e
     }
   }
   async function perform(action: () => Promise<void>) {
     if (busy()) return
+    const epoch = generation
     setPending(true)
     warn('')
     try { await action() }
-    catch (e) { warn(message(e)); void sync() }
-    finally { setPending(false) }
+    catch (e) {
+      if (epoch === generation) {
+        if (!submitted()) warn(message(e))
+        await sync()
+      }
+    } finally { setPending(false) }
   }
   async function cancel() {
     const task = active()
-    if (!task?.cancel) return
-    try { await request('cancel', {id: task.id}); await sync() }
-    catch (e) { warn(message(e)) }
+    if (!task?.cancel || cancelling() || !online()) return
+    setCancellingId(task.id)
+    try { await request('cancel', {id: task.id}) }
+    catch (e) {
+      if (active()?.id === task.id) {
+        setCancellingId(undefined)
+        warn(message(e))
+      }
+    }
+    await sync()
   }
   async function logout() {
-    try { await request('logout', {}); clear(); await sync() }
-    catch (e) { warn(message(e)) }
+    try {
+      await request('logout', {})
+      clear()
+      await sync()
+    } catch (e) { if (state()) warn(message(e)) }
   }
   async function download() {
     const current = state()
-    if (!current?.session) return
+    if (!current?.session || downloading() || !online()) return
+    setDownloading(true)
     try {
       const response = await request('export', undefined, {'X-Version': current.version})
+      const file = await response.blob()
+      if (state()?.version !== current.version) { warn('存档已变化，请核对后重新下载。'); return }
       const link = document.createElement('a')
-      link.href = URL.createObjectURL(await response.blob())
+      link.href = URL.createObjectURL(file)
       link.download = 'NEKOS-' + current.session.id + '.md'
       link.click()
       setTimeout(() => URL.revokeObjectURL(link.href), 30000)
-    } catch (e) { warn(message(e)) }
+    } catch (e) {
+      if (state()) warn(message(e))
+      if (e instanceof RequestFailure && e.status === 409) void sync()
+    } finally { setDownloading(false) }
   }
-  return { state, session, active, online, locked, busy, connection, seconds, draft, setDraft,
-    notice, warn, canLoad, before, earlier, sync, execute, perform, cancel, logout, download }
-}
-
-function message(error: unknown) {
-  return error instanceof Error ? error.message : String(error)
+  return { state, session, active, online, locked, busy, connection, seconds,
+    draft: draft.read, setDraft: draft.write, hint: hint.read, setHint: hint.write,
+    notice, warn, canLoad, before, earlier, sync, execute, list, perform, cancel, logout, download,
+    noticeKind, loading, historyError, confirming, cancelling, downloading, hasDrafts, reconnect: sync }
 }

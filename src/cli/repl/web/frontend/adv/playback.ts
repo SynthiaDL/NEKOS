@@ -1,3 +1,4 @@
+import { formatLine, playerAction } from '../format.ts'
 import { prepareStage } from './stage.ts'
 import { readStory, type Page } from './story.ts'
 
@@ -8,6 +9,29 @@ const segmenter = new Intl.Segmenter('zh', { granularity: 'grapheme' })
 export type Speed = keyof typeof speeds
 export type Playback = ReturnType<typeof createPlayback>
 export type Position = { index: number, page: Page, total: number, boundary: boolean }
+
+export function pageCue(position: Position, end: '本回合结束' | '完' | '请稍候') {
+  if (position.index === position.total - 1) return end
+  return position.boundary ? '下一回合' : '下一页'
+}
+
+export type Bookmark = {
+  id: string
+  furthest: string
+  scroll: number
+  cursor: number
+  elapsed: number
+  complete: boolean
+}
+
+export function pageAction(page: Page) {
+  return page.origin === 'input' && !page.speaker ? playerAction(page.text) : null
+}
+
+export function pageText(page: Page) {
+  if (page.silent) return '……'
+  return page.origin === 'body' ? formatLine(page.text) : pageAction(page) ?? page.text
+}
 
 type Surface = {
   art: HTMLElement
@@ -20,20 +44,23 @@ type Surface = {
   onPage(position: Position): void
   onAuto(auto: boolean): void
   onComplete(complete: boolean): void
+  onOverflow(more: boolean): void
   onEnd?: () => void
   onEarlier?: () => void
 }
 
-// Only page changes and control state cross into Solid. The animation clock owns
-// partial glyphs, movement, decoded images and the exact final frame.
+// The clock owns incremental text and motion. The UI receives page changes,
+// completed text and whether the player needs to scroll before advancing.
 export function createPlayback(title: string, pages: Page[], ui: Surface) {
   const ids = new Set(pages.map(p => p.id))
   const { words, art, onEnd, onEarlier } = ui
   let index: number, glyphs: string[], elapsed: number, cursor: number, duration: number
   let paint: (progress: number) => void, complete: boolean | undefined, visibleCount: number
   let frame = 0, last = 0, auto = false, idle = 0, stopped = false
+  let furthest = 0, restoreScroll: number | undefined
   const preload = new Map<string, HTMLImageElement>()
   const boundary = () => pages[index + 1]?.turn !== pages[index].turn
+  const position = () => ({index, page: pages[index], total: pages.length, boundary: boundary()})
 
   function setAuto(value: boolean) {
     auto = value
@@ -51,19 +78,40 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     return words.scrollTop + words.clientHeight + 2 < words.scrollHeight
   }
 
+  function measure() {
+    if (stopped || !words.clientHeight) return
+    // A freshly mounted reader can still be hidden until the next layout.
+    if (restoreScroll !== undefined) {
+      words.scrollTop = restoreScroll
+      restoreScroll = undefined
+    }
+    const more = hasUnreadLines()
+    if (more) setAuto(false)
+    ui.onOverflow(more)
+  }
+
   function draw() {
     const n = Math.min(glyphs.length, Math.floor(cursor))
     if (visibleCount !== n) {
-      words.textContent = glyphs.slice(0, n).join('')
+      if (visibleCount < 0) words.replaceChildren(document.createTextNode(''))
+      const text = words.firstChild as Text
+      text.appendData(glyphs.slice(Math.max(0, visibleCount), n).join(''))
       visibleCount = n
+      // When the next line no longer fits, reveal the rest for manual scrolling.
+      // Never move the reader away from the line they are reading.
+      if (n < glyphs.length && words.clientHeight && hasUnreadLines()) {
+        text.appendData(glyphs.slice(n).join(''))
+        cursor = visibleCount = glyphs.length
+      }
+      measure()
     }
     paint(duration ? Math.min(elapsed / duration, 1) : 1)
-    const done = n === glyphs.length && elapsed >= duration
+    const done = visibleCount === glyphs.length && elapsed >= duration
     if (complete !== done) {
       complete = done
       ui.onComplete(done)
     }
-    if (complete && (boundary() || hasUnreadLines())) setAuto(false)
+    if (complete && boundary()) setAuto(false)
   }
 
   function finish() {
@@ -98,22 +146,25 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     if (!complete || (auto && !boundary())) frame = requestAnimationFrame(update)
   }
 
-  function display(next: number, settled = false) {
+  function display(next: number, settled = false, mark?: Bookmark) {
     if (!Number.isInteger(next) || !pages[next] || stopped) return
     index = next
+    furthest = Math.max(furthest, index)
     const page = pages[index]
     const previous = pages[index - 1] ?? page
     ui.showText()
-    ui.onPage({ index, page, total: pages.length, boundary: boundary() })
-    const text = page.silent ? '……' : page.text
-    glyphs = Array.from(segmenter.segment(text), item => item.segment)
+    ui.onPage(position())
+    ui.onOverflow(false)
+    glyphs = Array.from(segmenter.segment(pageText(page)), item => item.segment)
     duration = ui.reduced() || !index ? 0 : durations[page.motion]
-    cursor = page.silent || ui.speed() === 'instant' ? glyphs.length : 0
-    elapsed = idle = 0
+    cursor = page.silent || ui.speed() === 'instant' ? glyphs.length : mark?.cursor ?? 0
+    elapsed = mark?.elapsed ?? 0
+    idle = 0
     paint = prepareStage(art, previous, page, pages[index + 1], preload)
     visibleCount = -1
-    words.scrollTop = 0
-    if (settled) finish()
+    complete = undefined
+    restoreScroll = mark?.scroll ?? 0
+    if (settled || mark?.complete) finish()
     else draw()
     wake()
   }
@@ -123,7 +174,9 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     if (!ui.visible()) { ui.showText(); wake(); return }
     if (!complete) return finish()
     if (hasUnreadLines()) {
-      words.scrollTop += words.clientHeight * .85
+      const height = Number.parseFloat(getComputedStyle(words).lineHeight)
+      words.scrollTop += height * Math.max(1, Math.round(words.clientHeight / height) - 1)
+      measure()
       return
     }
     if (index + 1 < pages.length) display(index + 1)
@@ -157,12 +210,17 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     const batch = readStory({ title, pages: rows }, document.baseURI)
     const target = pages.length
     if (batch.pages.some(p => ids.has(p.id))) throw new TypeError('新增页重复')
+    const follow = pages[index].turn === pages[target - 1].turn && !ui.paused()
     for (const p of batch.pages) {
       pages.push(p)
       ids.add(p.id)
     }
-    setAuto(false)
-    display(target)
+    if (follow) {
+      setAuto(false)
+      display(target)
+    } else {
+      ui.onPage(position())
+    }
   }
 
   function latest() {
@@ -172,6 +230,15 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     while (first && pages[first - 1].turn === pages[first].turn) first--
     display(first)
   }
-  return { advance, back, replay, goTo, latest, append, wake, setAuto, destroy,
-    start: (initial: number) => display(initial), current: () => pages[index].id }
+
+  function bookmark(): Bookmark {
+    return { id: pages[index].id, furthest: pages[furthest].id, scroll: restoreScroll ?? words.scrollTop,
+      cursor, elapsed, complete: !!complete }
+  }
+  function start(initial: number, mark?: Bookmark) {
+    if (mark) furthest = pages.findIndex(p => p.id === mark.furthest)
+    display(initial, false, mark?.id === pages[initial].id ? mark : undefined)
+  }
+  return { advance, back, replay, goTo, latest, append, wake, setAuto, destroy, measure,
+    start, bookmark, furthest: () => furthest, current: () => pages[index].id }
 }

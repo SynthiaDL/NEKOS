@@ -1,7 +1,7 @@
 //! Terminal interaction and result rendering, including non-interactive stdin.
 use super::{
     command::PlanningAction,
-    result::{Event, Execution, Failure, SessionEcho, SessionRow},
+    result::{Event, Execution, Failure, SessionEcho},
     selector::short_id,
 };
 use nekos::Result;
@@ -1263,7 +1263,7 @@ fn render_scenes(
     Ok(())
 }
 
-fn render_sessions(out: &mut impl Write, sessions: &[SessionRow]) -> Result<()> {
+fn render_sessions(out: &mut impl Write, sessions: &[nekos_storage::SessionSummary]) -> Result<()> {
     writeln!(out, "=== 会话列表 ===")?;
     if sessions.is_empty() {
         writeln!(out, "  (暂无会话)")?;

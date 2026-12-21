@@ -39,7 +39,8 @@ export function readStory(input: unknown, base: string) {
   const pages = story.pages.map((value: unknown) => {
     const p = record(value)
     const id = uniqueId(p?.id, seen, 'id')
-    const { turn, player, text, silent, motion } = p
+    const { turn, player, text, silent, motion, origin } = p
+    requireField(origin === undefined || origin === 'input' || origin === 'body', 'origin')
     requireField(typeof turn === 'number' && Number.isSafeInteger(turn) && turn >= 0, 'turn')
     requireField(typeof player === 'string', 'player')
     requireField(typeof silent === 'boolean', 'silent')
@@ -57,7 +58,7 @@ export function readStory(input: unknown, base: string) {
       requireField(typeof focus === 'boolean', 'actor.focus')
       return { id, src: imageUrl(actor.src, base), x, focus }
     })
-    return { id, turn, player, speaker, text, silent, motion, background, actors } as const
+    return { id, turn, player, speaker, text, silent, motion, background, actors, origin } as const
   })
   return { title, pages }
 }

@@ -20,14 +20,168 @@
   width:44px; height:44px; padding:0; border:0; border-radius:10px;
   background:transparent; color:var(--accent); font:22px/1 system-ui; cursor:pointer
 }
-.reader-dialog > header .dialog-close:hover { background:var(--tint,#e9eef6) }
+.reader-dialog > header .dialog-close:enabled:is(:hover,:focus-visible) {
+  background:transparent; color:var(--ink);
+}
+.reader-dialog > header .dialog-close:focus-visible { outline:2px solid var(--accent); outline-offset:-5px }
 .dialog-body {
   min-height:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere;
   padding:16px var(--panel-pad) 20px; scrollbar-width:thin;
   scrollbar-color:color-mix(in srgb,var(--muted) 50%,transparent) transparent
 }
+.dialog-content { display:flow-root }
+/* The modal anchors this hint outside the scrolling content. */
+.dialog-body[data-more]::after {
+  content:"⌄" / ""; position:absolute; inset:auto 0 0; pointer-events:none;
+  display:grid; place-items:end center; height:min(42px,12dvh); padding-bottom:8px;
+  background:linear-gradient(transparent,var(--card,#fff) 86%);
+  color:var(--accent); font:600 20px/1 system-ui;
+}
 @media(max-height:530px) {
   .reader-dialog { max-height:calc(100dvh - 2 * var(--inset-y)); border-radius:14px }
   .reader-dialog > header { padding:2px 0 }
   .dialog-body { padding-block:10px 14px }
+}
+
+.reader-dialog > header .dialog-back {
+  display:inline-flex; align-items:center; flex:none; margin-left:-8px;
+  min-height:44px; font-size:14px; border:0; background:transparent; padding:0 8px;
+}
+.dialog-status { flex:none }
+.help-intro { margin:0; font-size:15px; color:var(--muted) }
+.command-group h3 { color:var(--accent); font-size:1.08em; margin:18px 0 6px }
+.command-group dl { margin:0; font-size:max(15px,.9 * var(--size)); line-height:1.65 }
+.command-group dl > div {
+  display:grid; grid-template-columns:minmax(12em,34%) minmax(0,1fr);
+  column-gap:14px; padding-block:8px; border-top:1px solid var(--line)
+}
+.command-group code { user-select:all; font:600 .94em/1.5 ui-monospace,Consolas,var(--ui); color:var(--ink) }
+.command-group dd { margin:0; color:var(--muted) }
+@media(max-width:570px){
+  .command-group dl > div { grid-template-columns:1fr; row-gap:2px }
+}
+.reader-dialog > header strong { min-width:0; font-size:17px }
+.reader-dialog > header strong:focus-visible { outline:none; text-decoration:underline 2px var(--accent); text-underline-offset:3px }
+.dialog-body :is(#debug,#player) label { display:block; margin:14px 0 6px; font-weight:600 }
+.dialog-body .row button { flex:none }
+.menu-target, .menu-status, .save-meta, .save-title, .save-origin, .connection-settings {
+  display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px;
+}
+.menu-target, .menu-status {
+  color:var(--muted); font-size:14px; background:var(--paper);
+  padding:10px 12px; margin:0 0 12px; border-radius:10px;
+}
+.menu-status { white-space:pre-wrap }
+.menu-status button { margin-left:auto }
+.menu-target strong { color:var(--ink); font-size:15px }
+.menu-target span { margin-left:auto }
+.save-origin code {
+  flex:none; margin-left:auto; white-space:nowrap; font:14px/1.5 ui-monospace,Consolas,monospace;
+  color:var(--accent); letter-spacing:.025em;
+}
+.change-note { margin:14px 0 0; color:var(--gold) }
+#saves .change-note { margin:-3px 0 10px }
+.save-tabs {
+  display:flex; align-items:stretch; gap:4px; margin-bottom:14px;
+  border-radius:13px; padding:4px; background:var(--paper);
+}
+.save-tabs button {
+  flex:1; min-width:0; padding:6px 4px; background:transparent; color:var(--muted);
+  border:0; border-radius:10px; font-size:15px;
+}
+.save-tabs button[aria-pressed=true] {
+  color:var(--accent); background:var(--card); box-shadow:var(--shadow);
+}
+#saves input[type=search] { margin-bottom:10px }
+#list, #scenes { display:grid; gap:8px }
+#list button, #scenes button {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:4px;
+  color:var(--ink); text-align:left; padding:13px 14px; font-weight:400;
+}
+#list button[aria-current=true] {
+  border-color:var(--accent); background:var(--tint); opacity:1; cursor:default;
+}
+.save-title { flex-wrap:nowrap; align-items:flex-start }
+.current-tag {
+  flex:none; margin-left:auto; padding:2px 8px; border-radius:12px;
+  background:var(--solid); color:white; font-weight:600; font-size:13px;
+}
+.save-meta, .save-origin { color:var(--muted); font-size:14px }
+.save-meta span + span { font-variant-numeric:tabular-nums }
+.save-origin { padding-top:4px }
+.save-origin span { flex:1 1 118px }
+#list p { margin:6px 0; color:var(--muted) }
+#scenes strong { color:var(--accent) }
+.branch-form {
+  display:grid; align-items:center; grid-template-columns:max-content minmax(4em,6em) max-content;
+  gap:12px;
+}
+.branch-form label { font-weight:650 }
+#turn { min-width:0; padding-inline:8px; text-align:center; font-variant-numeric:tabular-nums }
+#fork-preview { margin-top:10px }
+#branch:has([aria-invalid=true]) #fork-preview { color:var(--danger) }
+#turn[aria-invalid=true] { border-color:var(--danger) }
+.roster, .view-buttons { display:flex; gap:6px; flex-wrap:wrap; align-items:stretch }
+.roster button, .roster .current-player, .view-buttons button { min-width:44px; padding:6px 11px; font-size:15px }
+.roster .current-player {
+  display:inline-flex; align-items:center; gap:8px; min-height:44px; max-width:100%;
+  border:1px solid var(--accent); border-radius:12px; color:light-dark(var(--ink),white);
+  background:var(--tint); font-weight:600;
+}
+.roster .current-tag { color:var(--card); background:var(--accent) }
+.roster button[aria-pressed=true], .view-buttons button[aria-pressed=true] {
+  border-color:var(--accent); background:var(--tint); color:var(--accent);
+}
+#player small { margin-top:8px }
+#settings { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); column-gap:32px }
+#settings > :not(label) { grid-column:1 / -1 }
+#settings label, .connection-settings { display:flex; align-items:center; justify-content:space-between; gap:10px }
+#settings select { width:56%; max-width:180px }
+.reader-sample {
+  border-radius:10px; background:var(--paper); padding:12px 14px; margin:14px 0 0;
+  font:var(--size)/1.7 var(--prose);
+}
+.story-setting, .connection-settings {
+  margin-top:16px; padding-top:16px; border-top:1px solid var(--line);
+}
+.story-setting { display:grid; grid-template-columns:minmax(0,1fr) 198px; gap:18px; align-items:center }
+.story-setting h3 { margin:0 0 4px }
+.story-setting button { padding-inline:8px; font-size:15px }
+#logout { border-color:color-mix(in srgb,var(--danger) 60%,transparent) }
+#connection { color:var(--muted); font-size:14px }
+#debug-more { margin:4px 0 10px }
+#debug-more h3 { font-size:14px; color:var(--muted); margin-top:10px }
+#debug-more h3:first-of-type { margin-top:0 }
+#query { font-family:ui-monospace,Consolas,var(--ui) }
+.debug-output { background:var(--paper); border-radius:10px; padding:12px 14px }
+.debug-output h3 { margin:0; scroll-margin-block-start:12px }
+.debug-output pre { margin:8px 0 0 }
+.debug-output summary { padding-bottom:0 }
+@media(max-width:640px) {
+  #settings { grid-template-columns:minmax(0,1fr) }
+  #settings label + label { margin-top:10px }
+  .story-setting { grid-template-columns:minmax(0,1fr); gap:10px }
+}
+@media(max-width:540px) and (pointer:coarse) {
+  #panel {
+    --panel-pad:max(18px,env(safe-area-inset-left),env(safe-area-inset-right));
+    margin:0; inset:auto 0 0; width:100%; max-width:100%; border-radius:22px 22px 0 0;
+    max-height:min(90dvh,100dvh - var(--inset-y));
+  }
+  #panel .dialog-body { padding-bottom:max(18px,env(safe-area-inset-bottom)) }
+}
+@media(max-width:400px) {
+  .save-tabs button { font-size:14px; padding-inline:2px }
+  .save-meta, .save-origin { gap:3px 8px }
+  #list button, #scenes button { padding:11px }
+  #settings select { padding-inline:6px; width:52% }
+  #player .row, .branch-form { gap:8px }
+  #fork { padding-inline:8px; font-size:15px }
+  .branch-form { grid-template-columns:max-content minmax(0,5em) max-content }
+}
+@media(max-height:360px) {
+  .save-tabs { margin-bottom:9px }
+  .save-tabs button { min-height:38px }
+  .menu-status, .menu-target { margin-bottom:8px; padding-block:6px }
+  .dialog-body :is(#player,#debug) label { margin-top:8px }
 }

@@ -1,5 +1,6 @@
 import type { Page } from './story.ts'
-import { paragraphs } from './paragraphs.ts'
+import { pageId, paragraphs } from './paragraphs.ts'
+import { dialogue } from '../format.ts'
 
 // Only an explicit name in this saved line identifies its speaker. The current
 // session character may have changed since the turn was committed.
@@ -22,16 +23,13 @@ export function replayPages(history: {
     }
     for (const [i, line] of paragraphs(input).entries()) {
       pages.push({
-        id: turn + '-input-' + i, turn, player: '', ...inputLine(line),
+        id: pageId(turn, 'input', i), turn, player: '', origin: 'input', ...inputLine(line),
         silent: false, background: background(), actors: [], motion: 'cut'
       })
     }
     for (const [i, line] of paragraphs(body).entries()) {
-      const dialogue = /^([^：*\[\]\n]{1,64})：(\*[^*]+\*.+)$/u.exec(line)
-      const speaker = dialogue?.[1].trim() || null
       pages.push({
-        id: turn + '-' + i, turn, player: '', speaker,
-        text: speaker && dialogue ? dialogue[2] : line, silent: false,
+        id: pageId(turn, 'body', i), turn, player: '', origin: 'body', ...dialogue(line), silent: false,
         background: background(), actors: [], motion: 'cut'
       })
     }
