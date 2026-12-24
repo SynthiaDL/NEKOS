@@ -686,6 +686,7 @@ fn maintained_markdown_relative_links_resolve() {
         root.join("storage-migrate/README.md"),
         root.join("content/nekopara/scenes/README.md"),
         root.join("content/nekopara/README.md"),
+        root.join("content/nekopara/LICENSE.md"),
         root.join("content/nekopara/assets/characters/README.md"),
     ];
     let docs_markdown = sorted_files_with_extension(&root.join("docs"), "md");
@@ -750,6 +751,7 @@ fn is_bundled_release_path(rel_target: &Path) -> bool {
         "content/nekopara/pack.toml",
         "content/nekopara/README.md",
         "content/nekopara/NOTICE.md",
+        "content/nekopara/LICENSE.md",
         "content/nekopara/planning.toml",
         "content/nekopara/writing.toml",
         "content/nekopara/review.toml",
@@ -794,6 +796,7 @@ fn user_docs_and_dist_readme_stay_self_contained() {
     );
     bundled_markdown.push(root.join("content/nekopara/scenes/README.md"));
     bundled_markdown.push(root.join("content/nekopara/README.md"));
+    bundled_markdown.push(root.join("content/nekopara/LICENSE.md"));
 
     for md_path in bundled_markdown {
         let content = std::fs::read_to_string(&md_path)
@@ -1630,6 +1633,7 @@ mod helper_tests {
             "content/nekopara/review.toml",
             "content/nekopara/options.toml",
             "LICENSE",
+            "content/nekopara/LICENSE.md",
             "docs/user/quickstart.md",
             "content/nekopara/catalogs/drama-facets.json",
             "content/nekopara/scenes/README.md",

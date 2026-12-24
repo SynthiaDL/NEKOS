@@ -125,6 +125,9 @@ class ReleaseContentTests(unittest.TestCase):
                 self.assertIn("runtime.toml", files)
                 self.assertIn((PACK / "pack.toml").as_posix(), files)
                 self.assertIn((PACK / "NOTICE.md").as_posix(), files)
+                license_path = PACK / "LICENSE.md"
+                self.assertEqual(archive.read(license_path.as_posix()), (root / license_path).read_bytes())
+                self.assertIn(license_path.as_posix(), archive.read("PLAY.md").decode("utf-8"))
                 self.assertIn((PACK / "cast/roster.json").as_posix(), files)
                 self.assertEqual({p for p in files if "/assets/" in p},
                                  set(scene_assets(root)) | {(PACK / "assets/characters/v1-internal/manifest.json").as_posix()})

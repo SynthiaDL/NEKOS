@@ -4,6 +4,12 @@
 
 [作品说明](content/nekopara/NOTICE.md) · [安装与切换作品](docs/user/custom-scenes.md#切换作品)
 
+## 许可范围
+
+NEKOS 引擎、通用工具和通用提示词采用 [Apache License 2.0](LICENSE)。
+
+**《NEKOPARA》作品包**（`content/nekopara/`）适用[作品包有限使用许可](content/nekopara/LICENSE.md)，允许个人非商业游玩、备份和自用修改。原作及其他第三方权利由各自的权利人保留，本项目不授予这些权利。
+
 ---
 
 ## 我想开始游玩（用户文档）

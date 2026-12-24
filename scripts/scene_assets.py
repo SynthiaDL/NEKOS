@@ -114,7 +114,7 @@ def content_files(root):
     ).decode("utf-8").split("\0")
     files = [f for f in tracked if f]
     files += [(PACK / name).as_posix() for name in [
-        "pack.toml", "NOTICE.md", "README.md", "planning.toml", "writing.toml",
+        "pack.toml", "NOTICE.md", "LICENSE.md", "README.md", "planning.toml", "writing.toml",
         "review.toml", "options.toml", "assets/characters/v1-internal/manifest.json",
     ]]
     files += scene_assets(root)
