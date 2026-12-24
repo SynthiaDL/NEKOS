@@ -25,7 +25,7 @@ function systemBrowser() {
   return { channel: 'chrome' }
 }
 
-interface BrowserSession {
+export interface BrowserSession {
   page: Page
   cdp: CDPSession
   setViewport(width: number, height: number, device?: { dpr?: number; mobile?: boolean }): Promise<void>

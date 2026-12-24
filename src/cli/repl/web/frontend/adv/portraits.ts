@@ -3,6 +3,9 @@ import catalog from '../../../../../../assets/la-soleil/characters/v1-internal/m
 type Crop = { anchorY: number, crop: number }
 type Portrait = {
   id: string
+  name: string
+  aliases: string[]
+  pairLeftPositions?: number[]
   groupLayer: number
   pairFrame?: Crop
   pairMaxHeightCqw?: number
@@ -13,13 +16,13 @@ type Headroom = {
   addPx: number
   balance?: { heightPct: number, widthPct: number }
 }
-type Pack = {
-  canvas: { height: number }
+export type PortraitCatalog = {
+  canvas: { width: number, height: number }
   motion: { enterCqw: number, exitCqw: number, liftCqh: number }
   pair: { chinY: number, clearancePx: number }
   headroom: Record<string, Headroom>
   lenses: Record<string, Crop & { maxHeightCqw: number, headroom: string, glanceCqw: number }>
-  layouts: { lens: string }[]
+  layouts: { positions: number[], lens: string }[]
   actors: Portrait[]
 }
 
@@ -31,7 +34,7 @@ function topSpace(h: Headroom) {
 
 // The build validates the catalog. Story pages can only select known IDs and
 // cameras. Resolve the entire shot once so everyone keeps a common baseline.
-export function portraitPack(pack: Pack) {
+export function portraitPack(pack: PortraitCatalog) {
   const actors = new Map(pack.actors.map(a => [a.id, a]))
   function shot(camera: string | undefined, cast: readonly { id: string }[]) {
     if (!camera || camera === 'empty') return

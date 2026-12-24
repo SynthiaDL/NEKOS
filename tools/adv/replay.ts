@@ -6,23 +6,24 @@ import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, isDeepStrictEqual } from 'node:util'
 import { readStory, storyTitle } from '../../src/cli/repl/web/frontend/adv/story.ts'
-import { bindBackgrounds, requirePng } from '../../scripts/adv-backgrounds.mjs'
-import { prepareTurn, selectionCatalog } from './selection.mjs'
+import { bindBackgrounds, requirePng, type BackgroundChange } from '../../scripts/adv-backgrounds.ts'
+import { prepareTurn, selectionCatalog, type Bundle, type Turn } from './selection.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const read = async file => JSON.parse(await readFile(file, 'utf8'))
-const save = (file, value) => writeFile(file, JSON.stringify(value, null, 2) + '\n', {flag:'wx'})
+type Replay = { title: string; bundle: string; scene: string; turns: Turn[]; viewpoint?: string }
+const read = async (file: string) => JSON.parse(await readFile(file, 'utf8'))
+const save = (file: string, value: unknown) => writeFile(file, JSON.stringify(value, null, 2) + '\n', {flag:'wx'})
 const {values: args} = parseArgs({options:{
   input:{type:'string'}, output:{type:'string'}, live:{type:'boolean'}, results:{type:'string'}
 }})
 if (!args.input || !args.output || !!args.live === !!args.results) {
-  throw new Error('node tools/adv/replay.mjs --input FILE --output NEW_DIR (--results CACHE_DIR | --live)')
+  throw new Error('node tools/adv/replay.ts --input FILE --output NEW_DIR (--results CACHE_DIR | --live)')
 }
 
-const config = await read(args.input)
+const config: Replay = await read(args.input)
 const title = storyTitle(config.title)
 const bundlePath = resolve(dirname(args.input), config.bundle)
-const bundle = await read(bundlePath)
+const bundle: Bundle & { scenes: Record<string, string> } = await read(bundlePath)
 if (!Object.hasOwn(bundle.scenes, config.scene)) throw new Error('场景未绑定背景包')
 let current = bundle.scenes[config.scene]
 const catalog = selectionCatalog(bundle)
@@ -32,7 +33,8 @@ const records = join(output,'records')
 await mkdir(dirname(output), { recursive: true })
 await mkdir(output)
 await mkdir(records)
-const required = new Map(), pages = []
+const required = new Map<string, typeof catalog[string] & {id: string; firstPage: string}>()
+const pages = []
 let last = -1
 for (const turn of config.turns) {
   if (turn.turn <= last) throw new Error('无效回合')
@@ -46,11 +48,11 @@ for (const turn of config.turns) {
     execFileSync(process.platform==='win32'?'python':'python3',[join(here,'select.py'),input,reply],
       {stdio:'inherit',windowsHide:true})
   } else {
-    const original = await read(join(args.results,key+'.input.json'))
+    const original = await read(join(args.results!,key+'.input.json'))
     if (!isDeepStrictEqual(request,original)) throw new Error('第 '+key+' 轮输入或起始画面与记录不一致')
-    await copyFile(join(args.results,key+'.output.json'),reply,constants.COPYFILE_EXCL)
+    await copyFile(join(args.results!,key+'.output.json'),reply,constants.COPYFILE_EXCL)
   }
-  const { value } = await read(reply)
+  const { value }: {value:{changes: BackgroundChange[]}} = await read(reply)
   const bound = bindBackgrounds(Object.keys(catalog),current,frames,value.changes)
   current = bound.end
   for (const {data,background,changed} of bound.frames) {
@@ -69,7 +71,7 @@ for (const id of required.keys()) {
     requirePng(bytes)
     await writeFile(join(output,'assets',id+'.png'),bytes,{flag:'wx'})
   } catch (e) {
-    if (e.code!=='ENOENT') throw e
+    if (!(e instanceof Error) || !('code' in e) || e.code!=='ENOENT') throw e
     missing.push(id)
   }
 }

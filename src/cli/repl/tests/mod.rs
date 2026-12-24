@@ -3892,7 +3892,7 @@ async fn web_model_continuous_play() {
 }
 
 #[tokio::test]
-#[ignore = "Local HTTPS browser fixture, started by scripts/test-web.mjs"]
+#[ignore = "Local HTTPS browser fixture, started by scripts/test-web.ts"]
 async fn web_browser_fixture() {
     struct PauseTwoOptions(std::sync::atomic::AtomicUsize);
     impl nekos_inference::types::StructuredClient for PauseTwoOptions {

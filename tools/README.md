@@ -29,21 +29,21 @@ python3 tools/count_rust.py
 
 ### ADV 背景回放
 
-独立预览需要先按[仓库说明](../README.md)安装前端依赖。[背景实验入口](adv/replay.mjs)读取[分页样例](adv/demo.json)及其指向的背景包，在每轮开始时传入上一轮末页背景。模型只返回页码与背景的变化，文字和页序保持原样。使用[单独的选择配置](adv/selection.toml)和现有 `structured_probe`，仅对清单内可选地点进行识别。图像生成在实验外独立完成，回放不会调用出图服务。启动前检查标题，输出目录必须是新目录，缺少的父目录会自动建立。发布剧本前按预览规则检查页面和图片文件签名。不要把未获准发送的存档内容交给在线模式。
+独立预览需要先按[仓库说明](../README.md)安装前端依赖。[背景实验入口](adv/replay.ts)读取[分页样例](adv/demo.json)及其指向的背景包，在每轮开始时传入上一轮末页背景。模型只返回页码与背景的变化，文字和页序保持原样。使用[单独的选择配置](adv/selection.toml)和现有 `structured_probe`，仅对清单内可选地点进行识别。图像生成在实验外独立完成，回放不会调用出图服务。启动前检查标题，输出目录必须是新目录，缺少的父目录会自动建立。发布剧本前按预览规则检查页面和图片文件签名。不要把未获准发送的存档内容交给在线模式。
 
 [判景提示词](adv/select.txt)逐页核对玩家所在空间与当前背景是否相容。分队时跟随玩家，空间没有变化证据时沿用前一张图。同一空间内的物件可以在画面外。目录提供地点、时间和可选的天气、空间说明。内置包在[清单](../assets/la-soleil/manifest.json)中按地点维护简短的空间边界，判景不发送图片、画面图注或美术陈设全文。
 
-导入整轮终稿时，在输入文件顶层用 `viewpoint` 指明主控名，每轮保留 `turn` 和 `input`，将样例的 `pages` 换成 `body` 字符串。[输入装配](adv/selection.mjs)调用 Web 阅读器的分页函数，原样保留输入页和正文页的顺序、页标识及发言人。手工分页与整轮终稿不能同时提供。
+导入整轮终稿时，在输入文件顶层用 `viewpoint` 指明主控名，每轮保留 `turn` 和 `input`，将样例的 `pages` 换成 `body` 字符串。[输入装配](adv/selection.ts)调用 Web 阅读器的分页函数，原样保留输入页和正文页的顺序、页标识及发言人。手工分页与整轮终稿不能同时提供。
 
 从仓库根目录执行。需要 Node.js 22.18+，在线还需要 Python 3.11+、显式设置 `NEKOS_CONFIG` 和已经登录的对应后端。首次运行会按轮消耗模型额度，输出目录须不存在。
 
 ```sh
 cargo build -p nekos-tools --bin structured_probe
-node tools/adv/replay.mjs --input tools/adv/demo.json --output worklog/adv-run --live
-node scripts/adv-preview.mjs --story worklog/adv-run/story.json
+node tools/adv/replay.ts --input tools/adv/demo.json --output worklog/adv-run --live
+node scripts/adv-preview.ts --story worklog/adv-run/story.json
 ```
 
-已有结果时，运行 `node tools/adv/replay.mjs --input tools/adv/demo.json --output worklog/adv-local --results worklog/adv-run/records`。离线重建逐轮比对起始画面、主控、背景目录和当轮文字，输入不符时中止。缺图时写出 `missing.json` 和按背景去重的 `requests.json`，后者含首次使用页和目录说明，不含剧情原文。把相应 PNG 放入背景包后，在新目录用原记录离线重建。每次输出独立，主程序与存档不受影响。
+已有结果时，运行 `node tools/adv/replay.ts --input tools/adv/demo.json --output worklog/adv-local --results worklog/adv-run/records`。离线重建逐轮比对起始画面、主控、背景目录和当轮文字，输入不符时中止。缺图时写出 `missing.json` 和按背景去重的 `requests.json`，后者含首次使用页和目录说明，不含剧情原文。把相应 PNG 放入背景包后，在新目录用原记录离线重建。每次输出独立，主程序与存档不受影响。
 
 对于带完整美术设定和空间说明的背景包，可用 [离线出图清单工具](../scripts/adv_art.py) 整理待补图片。例如在回放发现缺图后运行以下命令。
 

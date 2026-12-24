@@ -6,8 +6,8 @@ fn main() {
     bundle_backgrounds();
     for input in [
         "src/cli/repl/web/frontend",
-        "scripts/build-web.mjs",
-        "scripts/adv-portraits.mjs",
+        "scripts/build-web.ts",
+        "scripts/adv-portraits.ts",
         PORTRAITS,
         "package.json",
         "package-lock.json",
@@ -16,7 +16,7 @@ fn main() {
         println!("cargo:rerun-if-changed={input}");
     }
     let status = Command::new("node")
-        .arg("scripts/build-web.mjs")
+        .arg("scripts/build-web.ts")
         .arg(env::var_os("OUT_DIR").expect("Cargo OUT_DIR"))
         .status()
         .expect("Install Node.js and run npm ci before building NEKOS");

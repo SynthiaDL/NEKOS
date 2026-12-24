@@ -1,36 +1,57 @@
-import test from 'node:test'
+import test, {type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import { createClient } from '../src/cli/repl/web/frontend/client.ts'
+import { createEffect, createRoot, flush } from 'solid-js'
+import { isServer } from '@solidjs/web'
+import { createClient, type Change } from '../src/cli/repl/web/frontend/client.ts'
 
-// No browser, timers, storage, or network. Explicitly drive refreshes, including
-// the SSE invalidation which can arrive before the command reply.
-function fixture(t) {
+// Explicitly drive refreshes, including an SSE invalidation before the
+// command reply. Only the lifecycle test provides browser event targets.
+type Client = ReturnType<typeof createClient>
+type Command = { id: string; input: string; version: string; reviewTurn?: number }
+type Active = { id: string; phase: string; seconds: number; cancel: boolean; cancelling: boolean }
+type Reply = Response | Promise<Response>
+type MockAPI = {
+  client: Client; resets: number
+  command(body: Command): Reply
+  cancel(body: {id:string}): Reply
+  status(id: string | undefined): string | null | Response
+  history(headers: Record<string,string>): Reply
+}
+
+function fixture(t: TestContext, published?: (client: Client, change: Change) => void) {
   const saved = globalThis.EventSource
-  const streams = []
-  globalThis.EventSource = class {
+  const streams: Stream[] = []
+  class Stream {
+    readyState = 1
+    onopen!: () => void
+    onmessage!: () => void
     static OPEN = 1
     static CLOSED = 2
-    constructor(){ this.readyState = 1; streams.push(this) }
+    constructor(){ streams.push(this) }
     close(){ this.readyState = 2 }
   }
+  Object.defineProperty(globalThis,'EventSource',{value:Stream,configurable:true,writable:true})
   t.after(() => {
-    if (saved === undefined) delete globalThis.EventSource
+    if (saved === undefined) Reflect.deleteProperty(globalThis,'EventSource')
     else globalThis.EventSource = saved
   })
   const state = {
-    version:'v1', active:null, retry:null, roster:[], last:{},
+    version:'v1', active:null as Active | null, retry:null as {kind:string; input:string} | null, roster:[], last:{},
     session:{id:'A',scene:null,player:'店长',count:0,time:'09:00',options:null}
   }
-  const changes = [], commands = [], checks = []
-  const api = {
+  const changes: Change[] = [], commands: Command[] = [], checks: (string|undefined)[] = []
+  const api: MockAPI & {state:typeof state; streams:Stream[]; checks:typeof checks; commands:Command[]; changes:Change[]} = {
     state, streams, checks, commands, changes, resets:0,
-    client:createClient((data, change)=>changes.push(change),()=>api.resets++),
+    client:createClient((_data, change)=>{
+      changes.push(change)
+      published?.(api.client, change)
+    },()=>api.resets++),
     command:({id})=>Response.json({accepted:id}),
     cancel:()=>Response.json({}),
     status:()=>null,
-    history:()=>Response.json({before:0,opening:'序幕',openingBackground:null,turns:[]})
+    history:()=>Response.json({before:0,opening:'序幕',openingTime:'09:00',openingBackground:null,turns:[]})
   }
-  t.mock.method(globalThis,'fetch',async (url,init)=>{
+  t.mock.method(globalThis,'fetch',async (url: string,init: {headers:Record<string,string>; body:string})=>{
     if(url==='/api/state') {
       const id = init.headers['X-Request']
       checks.push(id)
@@ -50,6 +71,160 @@ function fixture(t) {
   return api
 }
 
+test('受理预览按请求和版本隔离，取消或失败移除预览并保留草稿',async t=>{
+  const f=fixture(t), c=f.client
+  await c.sync()
+  c.setDraft('草稿')
+  for(const status of ['failed','cancelled']){
+    f.command=({id})=>Response.json({accepted:id,options:false,playerInput:'[递杯子]'})
+    const {accepted:id}=await c.execute(':choose 1')
+    assert(id)
+    assert.deepEqual(c.pendingReply(),{id,text:'[递杯子]'})
+    f.state.active={id,phase:'执行中',seconds:1,cancel:true,cancelling:false}
+    f.status=()=>'active'
+    await c.sync()
+    assert.deepEqual(c.pendingReply(),{id,text:'[递杯子]'})
+    f.state.active=null
+    f.state.version=id
+    f.state.last={id,status}
+    f.status=()=>status
+    await c.sync()
+    assert.equal(c.pendingReply(),undefined)
+    assert.equal(c.draft(),'草稿')
+  }
+  assert.deepEqual(f.changes,['reset'])
+})
+
+test('先到的历史只跟随本页提交的玩家输入，迟到的受理回包不复活预览',async t=>{
+  const f=fixture(t), c=f.client
+  await c.sync()
+  const row=(turn:number)=>({turn,input:'早安',body:'你好',time:'09:01',backgrounds:null})
+  f.history=()=>Response.json({before:0,opening:null,openingTime:null,openingBackground:null,
+    turns:Array.from({length:f.state.session.count},(_,i)=>row(i+1))})
+  f.command=async ({id})=>{
+    f.state.session.count=1
+    f.state.version='v2'
+    f.state.last={id,status:'completed'}
+    await c.sync()
+    return Response.json({accepted:id,playerInput:'早安'})
+  }
+  await c.execute('早安')
+  assert.equal(c.pendingReply(),undefined)
+  f.state.session.count=2
+  f.state.version='v3'
+  f.state.last={id:'other-tab',status:'completed'}
+  f.status=()=>'completed'
+  await c.sync()
+  assert.deepEqual(f.changes,['reset','reply','append'])
+})
+
+test('同一调用栈内编辑后立即发送并连点只受理一次，后来重写的同文草稿保留', async t=>{
+  const f=fixture(t), c=f.client
+  await c.sync()
+  const accepted=Promise.withResolvers<Response>()
+  f.command=()=>accepted.promise
+  c.setDraft('早安。')
+  const send=()=>c.perform(async()=>{await c.execute(c.draft(),false,true)})
+  const first=send(), second=send()
+  assert.equal(c.locked(),true)
+  assert.equal(f.commands.length,1)
+  const {id,input}=f.commands[0]
+  assert.equal(input,'早安。')
+  accepted.resolve(Response.json({accepted:id}))
+  await Promise.all([first,second])
+  assert.equal(c.confirming(),true)
+  c.setDraft('换一句。')
+  c.setDraft('早安。')
+  f.state.version='v2'
+  f.state.last={id,status:'completed'}
+  f.status=()=>'completed'
+  await c.sync()
+  assert.equal(c.locked(),false)
+  assert.equal(c.draft(),'早安。')
+})
+
+test('同次刷新结算旧稿并切档，阅读器同步看到新档和新游标，回切不复活已发稿',async t=>{
+  const seen: unknown[][]=[]
+  const f=fixture(t,(c,change)=>{
+    seen.push([change,c.session()?.id,c.before(),c.draft(),c.hint()])
+  }), c=f.client
+  await c.sync()
+  c.setDraft('应清稿')
+  c.setHint('应保留')
+  await c.execute(c.draft(),false,true)
+  f.status=id=>id===f.commands[0].id ? 'completed' : null
+  f.state.version='v2'
+  f.state.session.id='B'
+  f.state.session.count=2
+  const row=(turn:number)=>({turn,time:'09:00',input:'',body:'早安。',backgrounds:null})
+  const opening=f.history
+  f.history=()=>Response.json({before:1,opening:null,openingTime:null,openingBackground:null,turns:[row(2)]})
+  await c.sync()
+  f.history=()=>Response.json({before:0,opening:null,openingTime:null,openingBackground:null,turns:[row(1)]})
+  assert.deepEqual(await Promise.all([c.earlier(),c.earlier()]),[true,false])
+  f.state.version='v3'
+  f.state.session.id='A'
+  f.state.session.count=0
+  f.history=opening
+  await c.sync()
+  assert.deepEqual(seen,[
+    ['reset','A',0,'',''],['reset','B',1,'',''],
+    ['retain','B',0,'',''],['reset','A',0,'','应保留']
+  ])
+})
+
+test('浏览器卸载后关闭订阅和监听，进行中的同步不能重建连接', {skip:isServer}, async t=>{
+  const window=new EventTarget()
+  for(const [key,value] of Object.entries({window,document:new EventTarget(),location:{hash:''}})) {
+    const previous=Object.getOwnPropertyDescriptor(globalThis,key)
+    Object.defineProperty(globalThis,key,{value,configurable:true})
+    t.after(()=>{
+      if(previous) Object.defineProperty(globalThis,key,previous)
+      else Reflect.deleteProperty(globalThis,key)
+    })
+  }
+  const drafts:string[]=[]
+  let dispose: (() => void) | undefined
+  const f=createRoot(stop=>{
+    dispose=stop
+    const api=fixture(t)
+    createEffect(api.client.draft, value=>{drafts.push(value)})
+    return api
+  })
+  t.after(()=>dispose?.())
+  flush()
+  assert.equal(f.checks.length,1)
+  await f.client.sync()
+  assert.equal(f.streams.length,1)
+  f.client.setDraft('先写一句。')
+  f.client.setDraft('最后一稿。')
+  assert.equal(f.client.draft(),'最后一稿。')
+  flush()
+  assert.deepEqual(drafts,['','最后一稿。'])
+  window.dispatchEvent(new Event('offline'))
+  await f.client.perform(async()=>{await f.client.execute('不能离线发送')})
+  assert.equal(f.commands.length,0)
+  const requested=Promise.withResolvers<void>(), response=Promise.withResolvers<Response>()
+  f.state.version='v2'
+  f.state.session.id='B'
+  f.history=()=>{requested.resolve();return response.promise}
+  const refresh=f.client.sync()
+  await requested.promise
+  const queued=f.client.sync()
+  assert(dispose)
+  dispose()
+  dispose=undefined
+  assert.equal(f.streams[0].readyState,2)
+  const requests=f.checks.length
+  response.resolve(Response.json({before:0,opening:null,openingTime:null,openingBackground:null,turns:[]}))
+  await Promise.all([refresh,queued])
+  f.streams[0].onmessage()
+  window.dispatchEvent(new Event('online'))
+  assert.equal(f.checks.length,requests)
+  assert.equal(f.streams.length,1)
+  assert.deepEqual(f.changes,['reset'])
+})
+
 test('受理回复丢失且其他页面已提交下一条命令时，同一请求的已完成回执仍能清稿', async t=>{
   const f=fixture(t), c=f.client
   await c.sync()
@@ -60,7 +235,7 @@ test('受理回复丢失且其他页面已提交下一条命令时，同一请�
     f.status = id=>id===f.commands[0].id ? 'completed' : null
     throw Error('response dropped')
   }
-  await c.perform(()=>c.execute(c.draft(),false,true))
+  await c.perform(async()=>{await c.execute(c.draft(),false,true)})
   assert.equal(f.commands.length,1)
   assert.equal(f.checks.at(-1),f.commands[0].id)
   assert.equal(c.draft(),'')
@@ -73,10 +248,10 @@ test('未确认时不重发，手动再发复用原 ID，重复受理不会重�
   c.setDraft('保留我的草稿')
   f.command = ()=>{throw Error('response dropped')}
   f.status = ()=>{throw Error('offline')}
-  await c.perform(()=>c.execute(':continue'))
+  await c.perform(async()=>{await c.execute(':continue')})
   assert.equal(c.confirming(),true)
   assert.equal(c.busy(),true)
-  await c.perform(()=>c.execute(':continue'))
+  await c.perform(async()=>{await c.execute(':continue')})
   assert.equal(f.commands.length,1)
   f.status = ()=>null
   await c.reconnect()
@@ -140,11 +315,11 @@ test('历史读取失败保留原档草稿，成功后按档恢复；反复未�
   f.state.version='v2'
   f.history=()=>{throw Error('offline')}
   await c.sync()
-  assert.equal(c.session().id,'A')
+  assert.equal(c.session()!.id,'A')
   assert.equal(c.draft(),'甲')
   f.history=history
   await c.reconnect()
-  assert.equal(c.session().id,'B')
+  assert.equal(c.session()!.id,'B')
   assert.equal(c.draft(),'')
   assert.equal(c.hasDrafts(),true)
   c.setDraft('乙')
@@ -166,10 +341,10 @@ test('事件流接通后补读版本，明确拒绝超长请求时不进入待�
   f.state.version='v2'
   f.streams[0].onopen()
   await new Promise(resolve=>setImmediate(resolve))
-  assert.equal(c.state().version,'v2')
+  assert.equal(c.state()!.version,'v2')
   c.setDraft('长稿')
   f.command=()=>new Response(null,{status:413})
-  await c.perform(()=>c.execute(c.draft(),false,true))
+  await c.perform(async()=>{await c.execute(c.draft(),false,true)})
   assert.match(c.notice(),/过长|太长/)
   assert.equal(c.noticeKind(),'error')
   assert.equal(c.confirming(),false)
@@ -187,7 +362,7 @@ test('状态先到且受理回包丢失时仍核对原 ID，完成提示不会�
     await c.sync()
     throw Error('response dropped')
   }
-  await c.perform(()=>c.execute(c.draft(),false,true))
+  await c.perform(async()=>{await c.execute(c.draft(),false,true)})
   assert.equal(c.notice(),'已完成')
   assert.equal(c.noticeKind(),'success')
   assert.equal(c.draft(),'')
@@ -198,7 +373,7 @@ test('查询列表失败不提示重新提交，取消中不能重复发送，�
   const f=fixture(t), c=f.client
   await c.sync()
   f.command=()=>{throw Error('offline')}
-  await c.perform(()=>c.list('session'))
+  await c.perform(async()=>{await c.list('session')})
   assert.equal(c.confirming(),false)
   assert.equal(f.checks.at(-1),undefined)
   assert.match(c.notice(),/连接中断/)
@@ -208,7 +383,7 @@ test('查询列表失败不提示重新提交，取消中不能重复发送，�
   f.cancel=({id})=>{
     assert.equal(id,'active')
     calls++
-    f.state.active={...f.state.active,cancel:false,cancelling:true}
+    f.state.active={...f.state.active!,cancel:false,cancelling:true}
     return Response.json({})
   }
   const pending=c.cancel()
@@ -259,8 +434,8 @@ test('建议方向仅由匹配的成功回执清除，不误清正文或生成�
   for(const changed of [false,true]){
     c.setHint('去书店')
     await c.execute(':options 去书店',false,false,{hint:c.hint()})
-    const {id}=f.commands.at(-1)
-    assert.equal('hint' in f.commands.at(-1),false)
+    const {id}=f.commands.at(-1)!
+    assert.equal('hint' in f.commands.at(-1)!,false)
     f.state.active={id,phase:'等待',seconds:1,cancel:true,cancelling:false}
     f.status=()=>'active'
     await c.sync()
@@ -307,7 +482,7 @@ test('建议失败或取消后可重试，确认时只清除未编辑的原方�
   for(const status of ['cancelled','failed']){
     c.setHint('先吃饭')
     await c.execute(':options 先吃饭',false,false,{hint:c.hint()})
-    const {id}=f.commands.at(-1)
+    const {id}=f.commands.at(-1)!
     f.state.version=id
     f.state.last={id,status}
     f.state.retry={kind:'options',input:'先吃饭'}
@@ -319,7 +494,7 @@ test('建议失败或取消后可重试，确认时只清除未编辑的原方�
       c.setHint('先吃饭')
     }
     await c.execute(':retry')
-    const retryId=f.commands.at(-1).id
+    const retryId=f.commands.at(-1)!.id
     f.state.version=retryId
     f.state.last={id:retryId,status:'completed'}
     f.state.retry=null

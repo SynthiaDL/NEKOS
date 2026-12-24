@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {spawnSync} from 'node:child_process'
-import {prepareTurn, selectionCatalog} from './selection.mjs'
+import {prepareTurn, selectionCatalog} from './selection.ts'
 
 test('按物理空间共享说明，不把图注、完整美术设定或其他空间的说明交给判景', () => {
   const bundle = {spaces:{room:'室内，门外是街道'},art_direction:{places:'不应发送'},
@@ -39,7 +39,7 @@ test('离线回放按页继承，缺图、输入漂移和非法背景均不发�
   t.after(() => rm(root, {recursive:true,force:true}))
   const records = join(root,'records')
   await mkdir(records)
-  const save = (name, value) => writeFile(join(root,name+'.json'), JSON.stringify(value))
+  const save = (name: string, value: unknown) => writeFile(join(root,name+'.json'), JSON.stringify(value))
   const source = {
     title:'试验', scene:'arrival', bundle:'manifest.json',
     turns:[
@@ -58,11 +58,11 @@ test('离线回放按页继承，缺图、输入漂移和非法背景均不发�
     await save('records/'+row.turn+'.input',{catalog,start,player:row.input,pages})
     await save('records/'+row.turn+'.output',{value:{changes:row.turn===1?[{page:2,background:'road'}]:[]}})
   }
-  const replay = output=>spawnSync(process.execPath, [
-    fileURLToPath(new URL('replay.mjs',import.meta.url)),
+  const replay = (output: string)=>spawnSync(process.execPath, [
+    fileURLToPath(new URL('replay.ts',import.meta.url)),
     '--input',join(root,'source.json'),'--output',join(root,output),'--results',records
   ],{encoding:'utf8'})
-  const result = async (run,name)=>JSON.parse(await readFile(join(root,run,name+'.json'),'utf8'))
+  const result = async (run: string,name: string)=>JSON.parse(await readFile(join(root,run,name+'.json'),'utf8'))
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
   await save('source',{...source, title:' '})
   assert.match(replay('bad-title').stderr,/title/)
@@ -78,7 +78,7 @@ test('离线回放按页继承，缺图、输入漂移和非法背景均不发�
   await writeFile(join(root,'road.png'),png)
   const run=replay('nested/ready')
   assert.equal(run.status,0,run.stderr)
-  const {pages}=await result('nested/ready','story')
+  const {pages}: {pages:{background:string; motion:string}[]}=await result('nested/ready','story')
   assert.deepEqual(pages.map(p=>p.background),['./assets/room.png','./assets/road.png','./assets/road.png'])
   assert.deepEqual(pages.map(p=>p.motion),['cut','fade','cut'])
   assert.deepEqual(await result('nested/ready','requests'),[])

@@ -20,7 +20,7 @@
 
 ### ADV 立绘分镜
 
-[立绘清单](../../../assets/la-soleil/characters/README.md)维护整套取景和每张画的构图修正。正式客户端和独立预览共用[构建校验](../../../scripts/adv-portraits.mjs)。[构建脚本](../../../build.rs)从同一清单生成素材尺寸、身份、站位与转场所需的镜头引用。[播放器](../../../src/cli/repl/web/frontend/adv/portraits.ts)对整组演员统一求取裁切范围，按立绘元数据处理遮挡。[舞台样式](../../../src/cli/repl/web/frontend/adv/adv.css)根据窗口大小应用取景，超宽屏把双人站位限制在居中的 16:9 区域内。模型和存档都不提供样式或布局参数表。
+[立绘清单](../../../assets/la-soleil/characters/README.md)维护整套取景和每张画的构图修正。正式客户端和独立预览共用[构建校验](../../../scripts/adv-portraits.ts)。[构建脚本](../../../build.rs)从同一清单生成素材尺寸、身份、站位与转场所需的镜头引用。[播放器](../../../src/cli/repl/web/frontend/adv/portraits.ts)对整组演员统一求取裁切范围，按立绘元数据处理遮挡。[舞台样式](../../../src/cli/repl/web/frontend/adv/adv.css)根据窗口大小应用取景，超宽屏把双人站位限制在居中的 16:9 区域内。模型和存档都不提供样式或布局参数表。
 
 ### ADV 背景
 
@@ -56,12 +56,14 @@
 
 ## 构建与验证
 
+运行 `npm run check` 会分别检查[浏览器代码](../../../tsconfig.json)和 [Node 脚本与工具](../../../tsconfig.node.json)。Node 直接执行 TypeScript 脚本，导入本地模块时保留文件扩展名，类型依赖使用 `import type`。浏览器入口由 Vite 打包，[服务工作线程](../../../src/cli/repl/web/frontend/sw.js)仍由主机直接提供。
+
 桌面、平板和手机共用 Web 客户端，布局随窗口尺寸变化，方向锁只在粗指针设备上尝试。各端的舞台、阅读与输入体验侧重见[设备定位与设计取舍](../authoring/frontend.md#设备定位与设计取舍)。Web 客户端与独立 ADV 预览的界面改动遵循[前端设计与验收规范](../authoring/frontend.md)。改动共享控件时，在两个入口分别验证受影响的交互。
 
-按[仓库说明](../../../README.md)安装 Node 和锁定依赖。运行 `npm run build` 做严格类型检查并将 Web 客户端脚本输出至 `target/web/`，`npm test` 检查独立预览、分页和离线回放。常规 Cargo 编译和两平台打包由[构建脚本](../../../build.rs)调用同一个 [Vite 构建入口](../../../scripts/build-web.mjs)，直接从 Cargo 输出目录嵌入脚本，无需启动开发服务器。构建不会安装依赖。变更输出文件时要同步检查构建入口、传输层白名单和[服务工作线程](../../../src/cli/repl/web/frontend/sw.js)。独立预览只在内存中构建预览入口。
+按[仓库说明](../../../README.md)安装 Node 和锁定依赖。运行 `npm run build` 做严格类型检查并将 Web 客户端脚本输出至 `target/web/`，`npm test` 检查独立预览、分页和离线回放。常规 Cargo 编译和两平台打包由[构建脚本](../../../build.rs)调用同一个 [Vite 构建入口](../../../scripts/build-web.ts)，直接从 Cargo 输出目录嵌入脚本，无需启动开发服务器。构建不会安装依赖。变更输出文件时要同步检查构建入口、传输层白名单和[服务工作线程](../../../src/cli/repl/web/frontend/sw.js)。独立预览只在内存中构建预览入口。
 
-[浏览器测试](../../../scripts/test-web.mjs)与[角色原画工具](../authoring/character-pipeline.md)共用 [Playwright 启动和视口控制](../../../scripts/browser.ts)。安装项目开发依赖并在本机准备 Chrome 或 Edge 即可，无需另行下载 Playwright 浏览器。可用 `CHROME` 指定浏览器可执行文件。测试分别使用桌面窗口和移动设备模拟，切换时在同一页面调整视口、触控和像素比，以检查草稿保留、鼠标、键盘与触控交互。
+[浏览器测试](../../../scripts/test-web.ts)与[角色原画工具](../authoring/character-pipeline.md)共用 [Playwright 启动和视口控制](../../../scripts/browser.ts)。安装项目开发依赖并在本机准备 Chrome 或 Edge 即可，无需另行下载 Playwright 浏览器。可用 `CHROME` 指定浏览器可执行文件。测试分别使用桌面窗口和移动设备模拟，切换时在同一页面调整视口、触控和像素比，以检查草稿保留、鼠标、键盘与触控交互。
 
-HTTPS 端到端测试需单独运行。用签发脚本为回环地址生成独立测试证书，将证书目录的绝对路径放入环境变量 `NEKOS_TEST_TLS`。运行 `cargo test --bin nekos --no-run`，把输出中的测试程序路径传给 `node scripts/test-web.mjs <测试程序路径>`。测试使用临时数据库、离线模型和独立浏览器配置，先用测试根校验证书和套件，仅在该测试浏览器中忽略测试 CA 信任错误。不会更改系统信任。
+HTTPS 端到端测试需单独运行。用签发脚本为回环地址生成独立测试证书，将证书目录的绝对路径放入环境变量 `NEKOS_TEST_TLS`。运行 `cargo test --bin nekos --no-run`，把输出中的测试程序路径传给 `node scripts/test-web.ts <测试程序路径>`。测试使用临时数据库、离线模型和独立浏览器配置，先用测试根校验证书和套件，仅在该测试浏览器中忽略测试 CA 信任错误。不会更改系统信任。
 
 真机验收需另行核对桌面证书信任、直接打开配对链接、Android 信任安装、扫码、桌面独立窗口、锁屏恢复、中文输入法、长按复制及下载目录。验证断网重连、取消与重复提交时，同时检查尝试记录和存档回合数。

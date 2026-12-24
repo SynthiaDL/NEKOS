@@ -1,6 +1,47 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { commandResult, historyPage, snapshot } from '../src/cli/repl/web/frontend/boundary.ts'
+import { replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
+import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
+
+test('立绘按实际分页落位，保留画外署名，禁止越界、错位和无效焦点', () => {
+  const both = [{id:'chocola',x:30,focus:false},{id:'vanilla',x:70,focus:true}]
+  const cut = {camera:'normal',cue:'cut',actors:both}
+  const history = (direction: unknown) => historyPage({before:5,opening:null,openingTime:null,openingBackground:null,turns:[
+    {turn:6,time:'10:10',input:'早',body:'[厨房里\n有声音。]\n红豆：*隔门*好啦！',backgrounds:null,direction}
+  ]},6)
+  const frames = [cut,cut,{...cut,cue:'look'}]
+  const {pages} = readStory({title:'测试',pages:replayPages(history(frames))},'https://localhost/')
+  assert.equal(pages.length,3)
+  assert.equal(pages[2].speaker,'红豆')
+  assert.equal(pages[2].motion,'step')
+  assert.equal(pages[2].actors[1].src,'https://localhost/api/adv/actors/v1-internal/vanilla.png')
+  for(const invalid of [frames.slice(0,2),{},[cut,cut,null],
+     ...[{camera:'near'},{cue:'guess'},{actors:both.slice().reverse()},{actors:[both[0]]},
+      {actors:[{...both[1],id:'../secret'}]},{actors:[{...both[1],id:'absent'}]},
+      {actors:[{...both[1],x:101}]},{actors:[both[1],both[1]]}].map(change=>[cut,cut,{...cut,...change}])]){
+    assert.throws(()=>history(invalid),TypeError)
+  }
+})
+
+test('多人合影经过历史及预览边界，保留八人顺序，切回双人仍能读旧站位', () => {
+  const cast = ['shigure','azuki','maple','chocola','vanilla','coconut','cinnamon','fraise']
+    .map((id, i) => ({ id, x: 8 + 12*i, focus: true }))
+  const group = (n: number) => ({camera:'group',cue:'cut',actors:cast.slice(0,n)})
+  const oldPair = {camera:'normal',cue:'cut',actors:[{...cast[3],x:30},{...cast[4],x:70}]}
+  const shots = [group(5),group(6),group(7),group(8),oldPair]
+  const history = (direction: unknown) => historyPage({before:0,opening:null,openingTime:null,openingBackground:null,turns:[
+    {turn:1,time:'10:00',input:'',body:'[集合。]\n[又来了一人。]\n[站好。]\n[合影。]\n[两人看照片。]',backgrounds:null,direction}
+  ]},1)
+  const {pages} = readStory({title:'合影',pages:replayPages(history(shots))},'https://localhost/')
+  assert.deepEqual(pages.map(p => p.actors.length), [5,6,7,8,2])
+  assert.deepEqual(pages[3].actors.map(a => a.id),cast.map(a => a.id))
+  assert.deepEqual(pages[4].actors.map(a => a.x),[30,70])
+  for (const invalid of [
+    {...group(8),camera:'normal'}, {...group(8),camera:'near'}, group(2),
+    {...group(8),actors:[...cast,{...cast[0],x:99}]}
+  ]) assert.throws(() => history([...shots.slice(0,3),invalid,oldPair]),TypeError)
+})
 
 const empty = {version: 'first', last: {notice: null}, active: null, session: null,
   receipt: null, retry: null, roster: []}
@@ -9,7 +50,7 @@ test('快照接受未选档和空选项，拒绝异常的取消权限与回合�
   assert.equal(snapshot(empty).session, null)
   const session = {id: 'book', scene: null, player: '店长', count: 1, time: '09:00', options: null}
   const active = {id: 'job', phase: '处理中', seconds: 2, cancel: false, cancelling: false}
-  assert.deepEqual(snapshot({...empty, session, active}).session.options, [])
+  assert.deepEqual(snapshot({...empty, session, active}).session?.options, [])
   assert.throws(() => snapshot({...empty, active: {...active, cancel: 'false'}}), TypeError)
   assert.throws(() => snapshot({...empty, active: {...active, cancel: true, cancelling: true}}), TypeError)
   assert.throws(() => snapshot({...empty, session: {...session, count: -1}}), TypeError)
@@ -30,6 +71,17 @@ test('受理和回执必须匹配原请求，区分在途与终态，拒绝未�
   assert.throws(()=>snapshot({...next,roster:[true]},'before'),TypeError)
   assert.throws(()=>commandResult({accepted:'after'},'before'),TypeError)
   assert.equal(commandResult({duplicate:true},'before').accepted,'before')
+})
+
+test('只有新受理的正文操作可以带回玩家台词', () => {
+  const ack = {accepted:'task',options:false,playerInput:'嘉祥：早安。'}
+  assert.equal(commandResult(ack,'task').playerInput,ack.playerInput)
+  assert.equal(commandResult({accepted:'task',options:true,playerInput:null}).playerInput,null)
+  for(const value of [
+    {...ack,options:true}, {...ack,playerInput:42}, {...ack,playerInput:'  '},
+    {duplicate:true,playerInput:'旧稿'}, {confirmTurn:true,playerInput:'旧稿'},
+    {prefill:'编辑',playerInput:'旧稿'}, {...ack,notice:'错误'}
+  ]) assert.throws(()=>commandResult(value,'task'),TypeError)
 })
 
 test('回看确认与受理互斥，帮助按分组解码并保留原内容', () => {
@@ -64,12 +116,14 @@ test('存档和场景读取分叉信息与简介，拒绝错误字段类型', ()
 })
 
 test('历史窗口仅接受连续且止于请求位置的回合', () => {
-  const row = turn => ({turn, time: '09:00', input: '问候', body: '早安。', backgrounds: null})
-  const data = {before: 1, turns: [row(2), row(3)], opening: null, openingBackground: null}
+  const row = (turn: number) => ({turn, time: '09:00', input: '问候', body: '早安。', backgrounds: null})
+  const data = {before: 1, turns: [row(2), row(3)], opening: null, openingTime: null, openingBackground: null}
   assert.deepEqual(historyPage(data, 3), data)
   assert.throws(() => historyPage(data, 4), TypeError)
   assert.throws(() => historyPage({...data, turns: [row(2),row(2)]}, 3), TypeError)
   assert.throws(() => historyPage({...data, turns: []}, 1), TypeError)
+  assert.throws(() => historyPage({...data, openingTime:'09:00'}, 3), TypeError)
+  assert.throws(() => historyPage({...data, opening:'开场', openingTime:'09:00'}, 3), TypeError)
   assert.deepEqual(historyPage({...data, before: 0, turns: []}, 0).turns, [])
 })
 
@@ -83,7 +137,7 @@ test('判景和 Web 对空行、换行、跨段旁白与未闭合方括号使用
 test('跨历史窗口逐页取图，未知地点清空背景，拒绝路径越界和错位', async () => {
   const {replayPages} = await import('../src/cli/repl/web/frontend/adv/pages.ts')
   const row = {turn:17,time:'09:00',input:'甲：走吧。',body:'[出门。\n\n到达。]\n乙：*回头*走吧。'}
-  const history = backgrounds => historyPage({before:16,opening:null,openingBackground:null,turns:[{...row, backgrounds}]},17)
+  const history = (backgrounds: unknown) => historyPage({before:16,opening:null,openingTime:null,openingBackground:null,turns:[{...row, backgrounds}]},17)
   const frames = ['/adv/shop-day.png', null, '/adv/street-day.png']
   assert.deepEqual(replayPages(history(frames)).map(p => p.background), frames)
   for (const bad of [frames.slice(1), [], 'x', [null,null,'/adv/../secret.png'],
@@ -92,9 +146,11 @@ test('跨历史窗口逐页取图，未知地点清空背景，拒绝路径越�
 
 test('仅允许按服务器分配的图片身份读取私图，不接受目录、查询串或私有开场图', () => {
   const url = '/api/adv/01941dbc-9c75-7032-929f-e15f2fa42121'
-  const page = {before:0,opening:'开场',openingBackground:null,
+  const page = {before:0,opening:'开场',openingTime:'08:00',openingBackground:null,
     turns:[{turn:1,time:'09:00',input:'',body:'抵达。',backgrounds:[url]}]}
   assert.deepEqual(historyPage(page,1),page)
+  assert.throws(()=>historyPage({...page,openingTime:null},1),TypeError)
+  assert.throws(()=>historyPage({...page,openingTime:42},1),TypeError)
   assert.throws(()=>historyPage({...page,openingBackground:url},1),TypeError)
   for(const invalid of [url+'?x=1',url+'/../../state',url.toUpperCase(),'/api/adv/local-place','/api/adv/']) {
     assert.throws(()=>historyPage({...page,turns:[{...page.turns[0],backgrounds:[invalid]}]},1),TypeError)

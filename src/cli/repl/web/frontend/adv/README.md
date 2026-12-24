@@ -1,10 +1,10 @@
 # ADV 独立阅读视图
 
-按[仓库说明](../../../../../../README.md)安装依赖后，在仓库根目录运行 `node scripts/adv-preview.mjs`，打开终端打印的本机地址。预览服务提供同源的 `story.json` 与素材。直接双击 HTML 无法使用 ES 模块与同源数据。该视图独立回放已提供的故事，不会调用生成服务、写入存档或注册服务工作线程。
+按[仓库说明](../../../../../../README.md)安装依赖后，在仓库根目录运行 `node scripts/adv-preview.ts`，打开终端打印的本机地址。预览服务提供同源的 `story.json` 与素材。直接双击 HTML 无法使用 ES 模块与同源数据。该视图独立回放已提供的故事，不会调用生成服务、写入存档或注册服务工作线程。
 
-入口见 [adv-preview.mjs](../../../../../../scripts/adv-preview.mjs)。默认打开周五背景巡览，周日可运行 `node scripts/adv-preview.mjs --scene la-soleil-sunday`。起始画面由[清单](../../../../../../assets/la-soleil/manifest.json)按开局决定，后续页面用于浏览背景，不代表实际剧情顺序。
+入口见 [adv-preview.ts](../../../../../../scripts/adv-preview.ts)。默认打开周五背景巡览，周日可运行 `node scripts/adv-preview.ts --scene la-soleil-sunday`。起始画面由[清单](../../../../../../assets/la-soleil/manifest.json)按开局决定，后续页面用于浏览背景，不代表实际剧情顺序。
 
-要离线回放自己的分页文件，运行 `node scripts/adv-preview.mjs --story 路径/story.json`，将用到的 PNG 放在该文件旁的 `assets/`，用 `./assets/` 相对路径引用，文件名使用英文字母、数字、连字符或下划线。服务只监听本机，按 Ctrl+C 退出。启动时缺少引用文件会报错。
+要离线回放自己的分页文件，运行 `node scripts/adv-preview.ts --story 路径/story.json`，将用到的 PNG 放在该文件旁的 `assets/`，用 `./assets/` 相对路径引用，文件名使用英文字母、数字、连字符或下划线。服务只监听本机，按 Ctrl+C 退出。启动时缺少引用文件会报错。
 
 ## 阅读
 
@@ -24,6 +24,6 @@
 
 [立绘分镜](direction.ts)沿用页面上的完整构图和播放器时钟。换人说话时立绘保持原有亮度和饱和度，姓名牌标明发言人。旧记录的选中标记只在明确指定的侧移或微跳中用于确定动作对象。近景、进退场仍由分镜决定。没有分镜的独立预览仍使用原有全身画布。缺图时保留文字，背景切换等待新图加载，旧请求不会覆盖后来的页面。
 
-[背景切换模块](../../../../../../scripts/adv-backgrounds.mjs)将一轮内的换景指令绑定到从 1 起算的页码。每条指令从指定页生效，未切换的页面继承上一页。调用者传入本分支起始背景，按返回的素材集合预载，回合结束时保存末页背景。视图不读取提示词或解析地点。
+[背景切换模块](../../../../../../scripts/adv-backgrounds.ts)将一轮内的换景指令绑定到从 1 起算的页码。每条指令从指定页生效，未切换的页面继承上一页。调用者传入本分支起始背景，按返回的素材集合预载，回合结束时保存末页背景。视图不读取提示词或解析地点。
 
-运行 `node --test scripts/test-adv-view.mjs scripts/test-adv-preview.mjs` 验证数据边界、移动末态、背景加载顺序、分支继承、发行素材以及本地服务的访问范围。
+运行 `node --test scripts/test-adv-view.ts scripts/test-adv-preview.ts` 验证数据边界、移动末态、背景加载顺序、分支继承、发行素材以及本地服务的访问范围。

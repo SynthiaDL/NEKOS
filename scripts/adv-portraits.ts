@@ -1,8 +1,9 @@
 // Build boundary shared by Cargo, the Web client and standalone previews.
 // Keep the schema compiler out of the browser bundle.
-import { Ajv } from 'ajv'
+import { Ajv, type AnySchema } from 'ajv'
+import type { PortraitCatalog } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 
-function object(properties, required = Object.keys(properties)) {
+function object(properties: Record<string, AnySchema>, required = Object.keys(properties)) {
   return { type: 'object', properties, required, additionalProperties: false }
 }
 const number = { type: 'number', minimum: 0 }
@@ -23,7 +24,7 @@ const actor = object({
   pairFrame: object(crop), pairLeftPositions: positions, pairMaxHeightCqw: positive
 }, ['id', 'name', 'aliases', 'groupLayer'])
 const ajv = new Ajv({ strict: true })
-const valid = ajv.compile(object({
+const valid = ajv.compile<PortraitCatalog>(object({
   canvas: object({ width: dimension, height: dimension }),
   motion: object({ enterCqw: positive, exitCqw: positive, liftCqh: positive }),
   pair: object({ chinY: integer, clearancePx: positive }),
@@ -33,16 +34,16 @@ const valid = ajv.compile(object({
   actors: { type: 'array', items: actor }
 }))
 
-export function checkPortraitCatalog(input) {
+export function checkPortraitCatalog(input: unknown) {
   if (!valid(input)) throw new TypeError('立绘清单 ' + ajv.errorsText(valid.errors))
   const { canvas, pair, headroom, lenses, layouts, actors } = input
-  function require(ok, field) {
+  function require(ok: boolean, field: string) {
     if (!ok) throw new TypeError('立绘清单 ' + field)
   }
   // Match the decoded image budget at the PNG boundary.
   require(canvas.width * canvas.height * 4 <= 64 * 1024 * 1024, 'canvas')
   require(layouts.length <= actors.length, 'layouts')
-  const checkPositions = (xs, count, field) => require(
+  const checkPositions = (xs: number[], count: number, field: string) => require(
     xs.length === count && xs.every((x,i) => i === 0 || x > xs[i-1]), field)
   const used = new Set(['near'])
   layouts.forEach(({ positions, lens }, i) => {

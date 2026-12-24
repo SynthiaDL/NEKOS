@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
-import { bindBackgrounds } from './adv-backgrounds.mjs'
-import { preview, tour } from './adv-preview.mjs'
-import { checkPortraitCatalog } from './adv-portraits.mjs'
+import { bindBackgrounds, type BackgroundChange } from './adv-backgrounds.ts'
+import { preview, tour } from './adv-preview.ts'
+import { bundle as buildWeb } from './build-web.ts'
+import { checkPortraitCatalog } from './adv-portraits.ts'
 import { portraitPack } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 
 function portraitFixture() {
@@ -29,15 +30,16 @@ test('取景由立绘元数据决定，双人共用较高取景和较小宽度�
   assert.equal(pack.canvas.height,900)
   assert.equal(pack.motion.liftCqh,1.2)
   const pair = pack.shot('normal',catalog.actors)
+  assert(pair)
   assert.deepEqual(pair,pack.shot('normal',catalog.actors.toReversed()))
   assert.deepEqual([pair.anchorY,pair.crop,pair.maxHeightCqw,pair.glance],[55,410,105,1.1])
-  assert.equal(pack.shot('normal',[catalog.actors[0]]).anchorY,40)
-  assert.equal(pack.shot('near',[catalog.actors[0]]).crop,375)
+  assert.equal(pack.shot('normal',[catalog.actors[0]])!.anchorY,40)
+  assert.equal(pack.shot('near',[catalog.actors[0]])!.crop,375)
   assert.equal(pack.shot(undefined,[{id:'guest'}]),undefined)
 })
 
 test('清单拒绝越界取景、重复身份、错配的站位和未经声明的样式', () => {
-  for (const [change,reason] of [
+  const invalid: [(p: ReturnType<typeof portraitFixture>) => void, RegExp][] = [
     [p=>p.canvas.height=0,/canvas/],
     [p=>p.canvas.width=500000,/canvas/],
     [p=>p.actors[0].id='west',/actors.west/],
@@ -45,18 +47,31 @@ test('清单拒绝越界取景、重复身份、错配的站位和未经声明�
     [p=>p.actors[1].pairFrame.anchorY=119,/west.pairFrame/],
     [p=>p.actors[1].pairMaxHeightCqw=125,/west.pairMaxHeightCqw/],
     [p=>p.actors[1].pairLeftPositions=[48,38],/west.pairLeftPositions/],
-    [p=>p.actors[1].style='opacity:0',/additional properties/],
+    [p=>Object.assign(p.actors[1],{style:'opacity:0'}),/additional properties/],
     [p=>p.layouts[1].positions=[30],/positions/],
     [p=>p.layouts[1].lens='absent',/lens/],
     [p=>p.lenses.near.crop=890,/near/],
     [p=>p.lenses.single.headroom='hidden',/headroom/],
     [p=>p.pair.chinY=100,/chinY/],
-    [p=>delete p.motion.liftCqh,/liftCqh/]
-  ]) {
+    [p=>Reflect.deleteProperty(p.motion,'liftCqh'),/liftCqh/]
+  ]
+  for (const [change,reason] of invalid) {
     const data = portraitFixture()
     change(data)
     assert.throws(()=>checkPortraitCatalog(data), reason)
   }
+})
+
+test('正式应用仅交付入口、按需阅读器和合并样式，依赖许可随脚本一起嵌入', async () => {
+  await assert.rejects(buildWeb('preview/index.tsx'), /Unknown browser entry/)
+  const files = await buildWeb(false)
+  assert.deepEqual([...files.keys()].sort(), ['adv/replay.js', 'app.js', 'ui.css'])
+  assert.match(files.get('ui.css')!, /\{[^}]+\}/)
+  const notices = files.get('app.js')!.split('*/', 1)[0]
+  for (const name of ['@solidjs/web', 'solid-js', '@kobalte/core']) {
+    assert.ok(notices.includes(name), name)
+  }
+  assert.match(notices, /Copyright/)
 })
 
 test('从指定页切换、同页正文不变、跨轮继承，分叉从各自的上一个背景继续', () => {
@@ -74,7 +89,7 @@ test('从指定页切换、同页正文不变、跨轮继承，分叉从各自�
 })
 
 test('拒绝未知背景、无效或重复切换和倒序', () => {
-  const apply = changes => bindBackgrounds(['a','b','c'],'a',['x','y'],changes)
+  const apply = (changes: BackgroundChange[]) => bindBackgrounds(['a','b','c'],'a',['x','y'],changes)
   for (const page of [0,-1,1.5,3]) assert.throws(()=>apply([{page,background:'b'}]), /页码/)
   for (const page of [1,2]) assert.throws(()=>apply([{page:2,background:'b'},{page,background:'c'}]), /页码/)
   for (const background of ['a','d']) assert.throws(()=>apply([{page:2,background}]), /目标背景/)
@@ -90,8 +105,8 @@ test('背景包拒绝未绑定场景、重复条目和跨地点差分', () => {
 })
 
 test('两份发行开局正确绑定早晨和清晨，浏览器仅能读取选定的故事与图片', async t => {
-  const manifest = new URL('../assets/la-soleil/manifest.json',import.meta.url)
-  const bundle = JSON.parse(await readFile(manifest))
+  const manifest = new URL('../assets/la-soleil/backgrounds/manifest.json',import.meta.url)
+  const bundle: { backgrounds: unknown[]; art_direction: Record<string, string> } = JSON.parse(await readFile(manifest,'utf8'))
   const guides = Object.values(bundle.art_direction)
   for (const file of guides) assert.ok((await readFile(new URL(file,manifest),'utf8')).trim())
   for (const [scene,first] of [['la-soleil-friday','living-morning'],['la-soleil-sunday','living-dawn']]) {
@@ -100,23 +115,28 @@ test('两份发行开局正确绑定早晨和清晨，浏览器仅能读取选�
     const data=await (await fetch(url+'story.json')).json()
     assert.equal(data.pages.length,bundle.backgrounds.length)
     assert.equal(data.pages[0].background,'./assets/'+first+'.png')
-    assert.equal((await fetch(url)).status,200)
+    const index = await fetch(url)
+    assert.equal(index.status,200)
+    assert.match(await index.text(),/href="\.\/adv\.css"[\s\S]*href="\.\/ui\.css"/)
     assert.equal((await fetch(url+'favicon.ico')).status,204)
     assert.equal((await fetch(url+'favicon.ico',{method:'POST'})).status,404)
     assert.equal((await fetch(url+'favicon.ico?foo')).status,404)
-    const dialog = await fetch(url+'dialog.css')
-    assert.equal(dialog.status,200)
-    assert.match(dialog.headers.get('content-type'),/text\/css/)
+    const styles = await fetch(url+'ui.css')
+    assert.equal(styles.status,200)
+    assert.match(styles.headers.get('content-type')!,/text\/css/)
+    assert.match(await styles.text(),/\{[^}]+\}/)
     const script = await fetch(url+'index.js')
     assert.equal(script.status,200)
-    assert.match(script.headers.get('content-type'),/javascript/)
+    assert.match(script.headers.get('content-type')!,/javascript/)
+    assert.match((await script.text()).split('*/',1)[0], /@solidjs\/web/)
     for(const p of data.pages){
       const res=await fetch(new URL(p.background,url))
       assert.equal(res.headers.get('content-type'),'image/png')
       const b=Buffer.from(await res.arrayBuffer())
       assert.ok(Math.abs(b.readUInt32BE(16)/b.readUInt32BE(20)-16/9)<.02)
     }
-    for(const f of ['runtime.toml','assets/manifest.json',...guides.map(file=>'assets/'+file),'assets/unknown.png','api/state','app.js','view.tsx','story.ts']){
+    for(const f of ['runtime.toml','assets/manifest.json',...guides.map(file=>'assets/'+file),'assets/unknown.png','api/state','app.js','view.tsx','story.ts',
+      'dialog.css','licenses.md','ui.css.map','preview/index.tsx']){
       assert.equal((await fetch(url+f)).status,404)
     }
   }

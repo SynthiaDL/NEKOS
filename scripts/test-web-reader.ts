@@ -38,19 +38,22 @@ test('仅将独立方括号段落视作玩家动作，台词、链接与存档�
 })
 
 test('长段落按阅读比例恢复，加载旧页后保持同段位置，最新一轮从标题开始', () => {
-  const collection = (...items) => Object.assign(items, {item:index => items[index]})
-  const story = {scrollTop:180, clientHeight:100, scrollHeight:500, getBoundingClientRect:()=>({top:50})}
-  function box(y, height, dataset) {
+  const collection = <T>(...items: T[]) => Object.assign(items, {item:(index: number) => items[index]})
+  const scroll = {scrollTop:180, clientHeight:100, scrollHeight:500, getBoundingClientRect:()=>({top:50})}
+  function box(y: number, height: number, dataset: Record<string,string>) {
     return {dataset, y, height, getBoundingClientRect() {
-      const top = this.y + 50 - story.scrollTop
+      const top = this.y + 50 - scroll.scrollTop
       return {top, bottom:top + this.height, height:this.height}
     }}
   }
   const first = box(0, 100, {turn:'1'}), second = box(100, 400, {turn:'2'})
   const line = box(140, 200, {storyPage:'2-0'}), last = box(360, 140, {storyPage:'2-1'})
-  story.getElementsByClassName = () => collection(first, second)
-  second.getElementsByTagName = () => collection(line, last)
-  story.ownerDocument = {getElementById:id => ({'turn-2':second,'story-2-0':line}[id])}
+  Object.assign(second, { getElementsByTagName: () => collection(line, last) })
+  const elements = new Map([['turn-2',second],['story-2-0',line]])
+  const story = Object.assign(scroll, {
+    getElementsByClassName: () => collection(first, second),
+    ownerDocument: { getElementById: (id: string) => elements.get(id) }
+  }) as unknown as HTMLElement
   const saved = textPosition(story)
   assert.deepEqual(saved, {turn:2, page:'2-0', offset:.2, end:false, scroll:180})
   line.height = 300

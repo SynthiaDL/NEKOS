@@ -1,18 +1,19 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
-import { createPlayback, pageAction, pageCue, pageText } from '../src/cli/repl/web/frontend/adv/playback.ts'
+import test, { type TestContext } from 'node:test'
+import { pendingLine, replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
+import { type Position, createPlayback, pageAction, pageCue, pageText } from '../src/cli/repl/web/frontend/adv/playback.ts'
 import { renderStage } from '../src/cli/repl/web/frontend/adv/stage.ts'
-import { actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
+import { type Page, actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 
 const base = 'http://localhost:3000/reader/'
-const actor = (id, x) => ({ id, src: './assets/' + id + '.png', x, focus: true })
-const page = (id, actors) => ({
+const actor = (id: string, x: number) => ({ id, src: './assets/' + id + '.png', x, focus: true })
+const page = (id: string, actors: ReturnType<typeof actor>[]) => ({
+  origin: undefined,
   id, actors, turn: 1, player: '向店员招手', text: '早上好。', silent: false,
-  motion: 'cut', speaker: '店员', background: './assets/shop.png'
+  motion: 'cut' as const, speaker: '店员', background: './assets/shop.png'
 })
 
-function fixture() {
+function fixture(): { title: string; pages: Page[] } {
   return { title: '回放', pages: [
     page('one', [actor('a', 25), actor('b', 77)]),
     { ...page('two', [actor('b', 53), actor('a', 25)]),
@@ -57,24 +58,26 @@ test('入场、靠近、跳过与退场依据演员 ID 和前后页的目标坐�
   assert.deepEqual(frameAt(moving, 4), frameAt(moving, 1))
   assert.deepEqual(frameAt(still, .5), { x: 25, opacity: 1 })
   const exit = actorTracks(close, empty).find(t => t.actor.id === 'b')
+  assert(exit)
   assert.deepEqual(frameAt(exit, 0), frameAt(moving, 1))
   assert.deepEqual(frameAt(exit, 1), { x: 53, opacity: 0 })
 })
 
 test('拒绝跨源图片、重复 ID、越界坐标和非静默空文', () => {
-  for (const [change, field] of [
-    [p => p[0].background = '//other.invalid/photo.png', 'src'],
+  const invalid: [(pages: Page[]) => void, string][] = [
+    [p => Reflect.set(p[0], 'background', '//other.invalid/photo.png'), 'src'],
     [p => p[0].actors[0].src = 'data:text/html,hello', 'src'],
-    [p => p[0].id = 'three', 'id'],
+    [p => Reflect.set(p[0], 'id', 'three'), 'id'],
     [p => p[0].actors[1].id = 'a', 'actor.id'],
     [p => p[0].actors[0].x = -1, 'actor.x'],
     [p => p[0].actors[0].x = 100.1, 'actor.x'],
     [p => p[0].actors[0].x = NaN, 'actor.x'],
-    [p => p[0].motion = 'spin', 'motion'],
-    [p => p[0].origin = 'computed', 'origin'],
-    [p => p[0].text = ' ', 'text'],
-    [p => p[0].turn = 1.1, 'turn']
-  ]) {
+    [p => Reflect.set(p[0], 'motion', 'spin'), 'motion'],
+    [p => Reflect.set(p[0], 'origin', 'computed'), 'origin'],
+    [p => Reflect.set(p[0], 'text', ' '), 'text'],
+    [p => Reflect.set(p[0], 'turn', 1.1), 'turn']
+  ]
+  for (const [change,field] of invalid) {
     const story = fixture()
     change(story.pages)
     assert.throws(() => readStory(story, base),
@@ -82,129 +85,129 @@ test('拒绝跨源图片、重复 ID、越界坐标和非静默空文', () => {
   }
 })
 
-test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于指定角色并归位', () => {
-  const original = { image: globalThis.Image, document: globalThis.document }
-  const art = { children: [], replaceChildren(fragment) { this.children = fragment.nodes } }
-  globalThis.Image = class {
-    style = { setProperty(name, value) { this[name] = value } }
-    dataset = {}
-    classList = {contains: () => false}
-  }
-  globalThis.document = {
-    createDocumentFragment: () => ({ nodes: [], append(el) { this.nodes.push(el) } })
-  }
-  try {
-    const shot = (id, focus, cue) => ({
-      ...page(id, [{...actor('chocola', 30), focus}, {...actor('vanilla', 70), focus: !focus}]),
-      camera: 'normal', cue
-    })
-    const a = shot('first', true, 'hold'), b = shot('next', false, 'hold')
-    const paint = (from,to) => renderStage(art, from, to, new Map())
-    const visible = () => art.children.filter(el => el.dataset.actor)
-    const styles = () => visible().map(el => ({ ...el.style, ...el.dataset }))
-    paint(a,a)(1)
-    const initial = styles()
-    paint(a,b)(1)
-    assert.deepEqual(styles(), initial)
-    assert.ok(visible().every(el => !('focus' in el.dataset) && el.style.opacity === '1'))
-    for (const [cue, focus, target, delta] of [
-      ['lift', true, 0, '0cqw -0.82cqh'], ['look', false, 1, '0.9cqw 0cqh']
-    ]) {
-      const move = paint(b,shot(cue,focus,cue))
-      move(.5)
-      assert.equal(visible()[target].style.translate, delta)
-      assert.equal(visible()[1-target].style.translate, '')
-      move(1)
-      assert.deepEqual(styles(), initial)
-    }
-    const crowded = {
-      ...page('gather', ['chocola','vanilla','azuki','maple','cinnamon','coconut','shigure','fraise']
-        .map((id,i) => ({...actor(id, 8+i*12), focus:i===2}))),
-      camera:'group', cue:'cut'
-    }
-    paint(a,crowded)(1)
-    const group = styles()
-    assert.ok(group.every(el => el.count === '8' && el.camera === 'group'))
-    const glance = paint(crowded,{...crowded,cue:'look'})
-    glance(.5)
-    assert.equal(visible()[2].style.translate,'0.5cqw 0cqh')
-    glance(1)
-    assert.deepEqual(styles(),group)
-    paint(crowded,{...a,cue:'cut'})(1)
-    assert.deepEqual(styles(),initial)
-  } finally {
-    if (original.image === undefined) delete globalThis.Image
-    else globalThis.Image = original.image
-    if (original.document === undefined) delete globalThis.document
-    else globalThis.document = original.document
-  }
-})
-
-test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的页面', () => {
-  const original = { image: globalThis.Image, document: globalThis.document }
-  const art = {
-    children: [],
-    replaceChildren(fragment) { this.children = fragment.nodes }
-  }
+function fakeStage(t: TestContext) {
   class FakeImage {
-    style = {}
-    dataset = {}
-    classList = { contains: key => this.className?.split(' ').includes(key) }
-    get previousElementSibling() { return art.children[art.children.indexOf(this) - 1] }
+    src = ''
+    className = ''
+    hidden = false
+    onload!: () => void
+    onerror!: () => void
+    dataset: Record<string,string> = {}
+    style = { translate:'', opacity:'', setProperty(name:string, value:string) { Reflect.set(this,name,value) } }
+    classList = { contains: (key:string) => this.className.split(' ').includes(key) }
+    get previousElementSibling(): FakeImage | undefined { return art.children[art.children.indexOf(this)-1] }
     remove() { art.children = art.children.filter(el => el !== this) }
   }
-  globalThis.Image = FakeImage
-  globalThis.document = {
-    createDocumentFragment: () => ({ nodes: [], append(el) { this.nodes.push(el) } })
+  const art = {
+    children: [] as FakeImage[],
+    replaceChildren(fragment: {nodes: FakeImage[]}) { this.children = fragment.nodes }
   }
-  try {
-    const a = page('a', [])
-    const preload = new Map()
-    renderStage(art, a, a, preload)(1)
-    const background = art.children[0]
-    background.onload()
-    renderStage(art, a, a, preload)(1)
-    assert.deepEqual(art.children, [background])
-    assert.equal(art.children[0], background)
-
-    const b = { ...a, background: '/late.png', motion: 'fade' }
-    renderStage(art, a, b, preload)(1)
-    const late = art.children[1]
-    assert.equal(art.children[0], background)
-    assert.ok(late.hidden)
-    const c = { ...a, background: '/new.png' }
-    renderStage(art, b, c, preload)(1)
-    assert.equal(art.children[0], background)
-    const current = art.children[1]
-    current.onload()
-    late.onload()
-    assert.deepEqual(art.children, [current])
-    assert.equal(current.hidden, false)
-
-    preload.set(a.background, background)
-    renderStage(art, c, a, preload)(1)
-    assert.equal(art.children[0], background)
-    assert.equal(preload.size, 0)
-    renderStage(art, a, b, preload)(1)
-    art.children[1].onerror()
-    assert.equal(art.children.length, 1)
-    assert.ok(art.children[0].hidden)
-    renderStage(art, b, { ...a, background: null }, preload)(1)
-    assert.equal(art.children.length, 0)
-
-    const privatePage = { ...a, background: '/api/adv/0193210b-abcd-7001-8000-000000000001' }
-    renderStage(art, a, privatePage, preload)(1)
-    art.children[0].onload()
-    renderStage(art, privatePage, b, preload)(1)
-    assert.equal(art.children.length, 1)
-    assert.ok(art.children[0].hidden)
-    assert.equal(art.children[0].src, b.background)
-  } finally {
-    if (original.image === undefined) delete globalThis.Image
-    else globalThis.Image = original.image
-    if (original.document === undefined) delete globalThis.document
-    else globalThis.document = original.document
+  const globals = {
+    Image: FakeImage,
+    document: {
+      baseURI: base,
+      createDocumentFragment: () => ({ nodes: [] as FakeImage[], append(el: FakeImage) { this.nodes.push(el) } }),
+      createTextNode: () => ({text:'', appendData(s:string) { this.text += s }})
+    },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {}
   }
+  for (const [name,value] of Object.entries(globals)) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis,name)
+    Object.defineProperty(globalThis,name,{value,configurable:true,writable:true})
+    t.after(() => {
+      if (prior) Object.defineProperty(globalThis,name,prior)
+      else Reflect.deleteProperty(globalThis,name)
+    })
+  }
+  return { art, element: art as unknown as HTMLElement }
+}
+
+test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于指定角色并归位', t => {
+  const { art, element } = fakeStage(t)
+  const shot = (id: string, focus: boolean, cue: Page['cue']): Page => ({
+    ...page(id, [{...actor('chocola', 30), focus}, {...actor('vanilla', 70), focus: !focus}]),
+    camera: 'normal', cue
+  })
+  const a = shot('first', true, 'hold'), b = shot('next', false, 'hold')
+  const paint = (from:Page,to:Page) => renderStage(element, from, to, new Map())
+  const visible = () => art.children.filter(el => el.dataset.actor)
+  const styles = () => visible().map(el => ({ ...el.style, ...el.dataset, count:el.dataset.count, camera:el.dataset.camera }))
+  paint(a,a)(1)
+  const initial = styles()
+  paint(a,b)(1)
+  assert.deepEqual(styles(), initial)
+  assert.ok(visible().every(el => !('focus' in el.dataset) && el.style.opacity === '1'))
+  for (const [cue, focus, target, delta] of [
+    ['lift', true, 0, '0cqw -0.82cqh'], ['look', false, 1, '0.9cqw 0cqh']
+  ] as const) {
+    const move = paint(b,shot(cue,focus,cue))
+    move(.5)
+    assert.equal(visible()[target].style.translate, delta)
+    assert.equal(visible()[1-target].style.translate, '')
+    move(1)
+    assert.deepEqual(styles(), initial)
+  }
+  const crowded: Page = {
+    ...page('gather', ['chocola','vanilla','azuki','maple','cinnamon','coconut','shigure','fraise']
+      .map((id,i) => ({...actor(id, 8+i*12), focus:i===2}))),
+    camera:'group', cue:'cut'
+  }
+  paint(a,crowded)(1)
+  const group = styles()
+  assert.ok(group.every(el => el.count === '8' && el.camera === 'group'))
+  const glance = paint(crowded,{...crowded,cue:'look'})
+  glance(.5)
+  assert.equal(visible()[2].style.translate,'0.5cqw 0cqh')
+  glance(1)
+  assert.deepEqual(styles(),group)
+  paint(crowded,{...a,cue:'cut'})(1)
+  assert.deepEqual(styles(),initial)
+})
+
+test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的页面', t => {
+  const { art, element } = fakeStage(t)
+  const a = page('a', [])
+  const preload = new Map()
+  renderStage(element, a, a, preload)(1)
+  const background = art.children[0]
+  background.onload()
+  renderStage(element, a, a, preload)(1)
+  assert.deepEqual(art.children, [background])
+  assert.equal(art.children[0], background)
+
+  const b = { ...a, background: '/late.png', motion: 'fade' as const }
+  renderStage(element, a, b, preload)(1)
+  const late = art.children[1]
+  assert.equal(art.children[0], background)
+  assert.ok(late.hidden)
+  const c = { ...a, background: '/new.png' }
+  renderStage(element, b, c, preload)(1)
+  assert.equal(art.children[0], background)
+  const current = art.children[1]
+  current.onload()
+  late.onload()
+  assert.deepEqual(art.children, [current])
+  assert.equal(current.hidden, false)
+
+  preload.set(a.background, background)
+  renderStage(element, c, a, preload)(1)
+  assert.equal(art.children[0], background)
+  assert.equal(preload.size, 0)
+  renderStage(element, a, b, preload)(1)
+  art.children[1].onerror()
+  assert.equal(art.children.length, 1)
+  assert.ok(art.children[0].hidden)
+  renderStage(element, b, { ...a, background: null }, preload)(1)
+  assert.equal(art.children.length, 0)
+
+  const privatePage = { ...a, background: '/api/adv/0193210b-abcd-7001-8000-000000000001' }
+  renderStage(element, a, privatePage, preload)(1)
+  art.children[0].onload()
+  renderStage(element, privatePage, b, preload)(1)
+  assert.equal(art.children.length, 1)
+  assert.ok(art.children[0].hidden)
+  assert.equal(art.children[0].src, b.background)
 })
 
 
@@ -291,30 +294,31 @@ test('ADV 只排版整段玩家动作，台词、链接和多个方括号保持�
   assert.deepEqual(pages.map(pageText), ['[请稍候]', '[动作一][动作二]', '前缀[动作]', '开门', '[链接](目标)', '门铃响了。'])
 })
 
-test('回看保留已读范围，载入更早历史恢复位置，收到新回合不打断旧页或暂停', t => {
-  const original = {document: globalThis.document, requestAnimationFrame: globalThis.requestAnimationFrame,
-    cancelAnimationFrame: globalThis.cancelAnimationFrame}
-  t.after(() => {
-    for (const [name, value] of Object.entries(original)) {
-      if (value === undefined) delete globalThis[name]
-      else globalThis[name] = value
-    }
-  })
-  globalThis.document = {
-    baseURI: base, createDocumentFragment: () => ({nodes: [], append(el) { this.nodes.push(el) }}),
-    createTextNode: () => ({text:'', appendData(s) { this.text += s }})
+test('生成中的回复只预览第一段，署名和动作与提交后相同，不生成历史页标识', () => {
+  assert.equal(pendingLine(undefined),undefined)
+  assert.equal(pendingLine('   '),undefined)
+  for (const input of ['嘉祥：请坐。','\n[端起杯子，\n走到窗前。]\n请坐。',':help','未署名\n第二段']) {
+    const line=pendingLine(input)
+    assert(line)
+    const [first]=replayPages({turns:[{turn:1,input,body:'正文'}]})
+    assert.equal(pageText(line),pageText(first))
+    assert.equal(pageAction(line),pageAction(first))
+    assert.equal(line.speaker,first.speaker)
+    assert.equal('id' in line || 'turn' in line,false)
   }
-  globalThis.requestAnimationFrame = () => 1
-  globalThis.cancelAnimationFrame = () => {}
-  let paused = false, current, more
-  const words = {clientHeight:80, scrollHeight:160, scrollTop:0,
-    replaceChildren(child) { this.firstChild = child }}
-  const surface = {
-    words, art: {children:[], replaceChildren(fragment) { this.children = fragment.nodes }},
+})
+
+test('回看保留已读范围，载入更早历史恢复位置，收到新回合不打断旧页或暂停', t => {
+  const { element } = fakeStage(t)
+  let paused = false, current: Position | undefined, more: boolean | undefined
+  const words = {clientHeight:80, scrollHeight:160, scrollTop:0, firstChild:{text:''},
+    replaceChildren(child:{text:string}) { this.firstChild = child }}
+  const surface: Parameters<typeof createPlayback>[2] = {
+    words: words as unknown as HTMLElement, art: element,
     speed: () => 'instant', reduced: () => false, paused: () => paused, visible: () => true,
     showText() {}, onPage(p) {current = p}, onAuto() {}, onComplete() {}, onOverflow(value) {more = value}
   }
-  const turn = n => replayPages({turns:[{turn:n, input:'问候。', body:'[窗外下雨了。]'}]})
+  const turn = (n:number) => replayPages({turns:[{turn:n, input:'问候。', body:'[窗外下雨了。]'}]})
   const originalPages = [...turn(2), ...turn(3)]
   const first = createPlayback('记录', originalPages, surface)
   first.start(3)
@@ -333,7 +337,7 @@ test('回看保留已读范围，载入更早历史恢复位置，收到新回�
   assert.equal(words.scrollTop, 80)
   assert.equal(next.bookmark().complete, true)
   next.append(turn(4))
-  assert.equal(current.total, 8)
+  assert.equal(current?.total, 8)
   assert.equal(next.current(), '2-0')
   assert.equal(next.furthest(), 5)
   next.latest()
@@ -345,5 +349,30 @@ test('回看保留已读范围，载入更早历史恢复位置，收到新回�
   next.latest()
   next.append(turn(6))
   assert.equal(next.current(), '6-input-0')
+  next.goTo(1)
+  surface.speed = () => 'slow'
+  words.scrollHeight = words.clientHeight
+  next.append(turn(7),'reply')
+  assert.equal(next.current(),'7-input-0')
+  assert.equal(next.bookmark().complete,true)
+  assert.equal(words.firstChild.text,'问候。')
+  next.advance()
+  assert.equal(next.current(),'7-0')
+  paused = true
+  next.append(turn(8),'reply')
+  assert.equal(next.current(),'7-0')
+  paused = false
+  next.wake()
+  assert.equal(next.current(),'8-input-0')
+  assert.equal(next.bookmark().complete,true)
+  paused = true
+  next.append(turn(9),'reply')
+  next.goTo(1)
+  paused = false
+  next.wake()
+  assert.equal(next.current(),'1-0')
+  next.latest()
+  next.append(turn(10),'retain')
+  assert.equal(next.current(),'9-input-0')
   next.destroy()
 })

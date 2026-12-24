@@ -1,5 +1,4 @@
 import fs from 'node:fs'
-import type { Server } from 'node:http'
 import path from 'node:path'
 import os from 'node:os'
 import type { Page } from 'playwright-core'
@@ -155,8 +154,7 @@ export async function renderViews(
       actors: [{ id: 'actor', src: './assets/actor.png', x: 50, focus: true }],
     }))
     fs.writeFileSync(story, JSON.stringify({ title: '镜头预览', pages }))
-    const { preview }: { preview: (options: { story: string }) => Promise<{ server: Server; url: string }> } =
-      await import(new URL('../../../scripts/adv-preview.mjs', import.meta.url).href)
+    const { preview } = await import('../../../scripts/adv-preview.ts')
     signal?.throwIfAborted()
     const { server, url } = await preview({ story })
     try {
