@@ -54,7 +54,7 @@ body.adv-host {
   position:absolute; inset:0; width:100%; height:100%
 }
 .adv-stage { cursor:pointer; touch-action:manipulation }
-.adv-art { overflow:hidden; pointer-events:none }
+.adv-art { overflow:hidden; pointer-events:none; container-type:size; isolation:isolate }
 .adv-bg { object-fit:cover }
 .adv-art:has(.adv-bg[data-private][hidden])::after,
 .adv-art:has(.adv-bg[data-failed])::after,.adv-restore {
@@ -68,7 +68,19 @@ body.adv-host {
   position:absolute; height:98%; bottom:0; max-width:none;
   transform:translateX(-50%)
 }
-.adv-actor[data-focus=false] { filter:brightness(.82) saturate(.82) }
+/* Each directed shot shares a crop in the source canvas coordinate system. */
+.adv-actor:is([data-camera=normal],[data-camera=group],[data-camera=near]) {
+  --limit:var(--max-height);
+  height:min(var(--limit),calc((100cqh - var(--headroom)) * var(--canvas-height) / var(--crop)));
+  bottom:auto; top:var(--headroom);
+  transform:translate(-50%,calc(-100% * var(--anchor) / var(--canvas-height)))
+}
+/* On short screens keep the lower face clear of the dialogue controls. */
+.adv-actor[data-camera=normal][data-count="2"] {
+  --chin-limit:calc((100cqh - var(--headroom) - var(--clearance)) * var(--canvas-height) / (var(--chin) - var(--anchor)));
+  --limit:min(var(--max-height),max(100cqh,var(--chin-limit)))
+}
+.adv-bg[data-camera=near] { transform:scale(1.11); filter:blur(1.4px) }
 .adv-head,.adv-tools,.adv-tools nav,.adv-head div,.adv-head nav {
   display:flex; align-items:center; justify-content:space-between; gap:.4em
 }

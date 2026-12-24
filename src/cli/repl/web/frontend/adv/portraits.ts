@@ -1,0 +1,61 @@
+import catalog from '../../../../../../assets/la-soleil/characters/v1-internal/manifest.json' with { type: 'json' }
+
+type Crop = { anchorY: number, crop: number }
+type Portrait = {
+  id: string
+  groupLayer: number
+  pairFrame?: Crop
+  pairMaxHeightCqw?: number
+}
+type Headroom = {
+  minPx: number
+  heightPct: number
+  addPx: number
+  balance?: { heightPct: number, widthPct: number }
+}
+type Pack = {
+  canvas: { height: number }
+  motion: { enterCqw: number, exitCqw: number, liftCqh: number }
+  pair: { chinY: number, clearancePx: number }
+  headroom: Record<string, Headroom>
+  lenses: Record<string, Crop & { maxHeightCqw: number, headroom: string, glanceCqw: number }>
+  layouts: { lens: string }[]
+  actors: Portrait[]
+}
+
+function topSpace(h: Headroom) {
+  const terms = [h.minPx + 'px', h.heightPct + 'cqh + ' + h.addPx + 'px']
+  if (h.balance) terms.push(h.balance.heightPct + 'cqh - ' + h.balance.widthPct + 'cqw')
+  return 'max(' + terms.join(', ') + ')'
+}
+
+// The build validates the catalog. Story pages can only select known IDs and
+// cameras. Resolve the entire shot once so everyone keeps a common baseline.
+export function portraitPack(pack: Pack) {
+  const actors = new Map(pack.actors.map(a => [a.id, a]))
+  function shot(camera: string | undefined, cast: readonly { id: string }[]) {
+    if (!camera || camera === 'empty') return
+    const pair = camera === 'normal' && cast.length === 2
+    const lens = pack.lenses[camera === 'near' ? 'near' : pack.layouts[cast.length - 1].lens]
+    let { anchorY, crop, maxHeightCqw } = lens
+    if (pair) {
+      for (const { id } of cast) {
+        const { pairFrame, pairMaxHeightCqw } = actors.get(id)!
+        if (pairFrame && (pairFrame.anchorY < anchorY ||
+            (pairFrame.anchorY === anchorY && pairFrame.crop > crop))) {
+          anchorY = pairFrame.anchorY
+          crop = pairFrame.crop
+        }
+        if (pairMaxHeightCqw !== undefined) maxHeightCqw = Math.min(maxHeightCqw, pairMaxHeightCqw)
+      }
+    }
+    return {
+      pair, glance: lens.glanceCqw,
+      headroom: topSpace(pack.headroom[lens.headroom]),
+      maxHeightCqw, anchorY, crop
+    }
+  }
+  return { actors, shot, canvas: pack.canvas, pair: pack.pair, motion: pack.motion, capacity: pack.layouts.length }
+}
+
+export const portraits = portraitPack(catalog)

@@ -3,10 +3,10 @@
     "id": "vanilla_chocola_closeness",
     "actor": "香草",
     "counterpart": "巧克力",
-    "definition": "香草实际表达对巧克力本人的护短、打趣、共享体验或想与她相伴的愿望；仅共同在场、普通任务合作、一般纠正或各自喜欢同一物品不够；欣赏巧克力可爱归入独立欣赏组，仅恋爱式示爱、亲吻或回应亲昵归入独立亲昵组，不单独算本组实现。",
+    "definition": "香草实际表达对巧克力本人的护短、打趣、欣赏她可爱的模样、共享体验或想与她相伴的愿望；仅共同在场、普通任务合作、一般纠正或各自喜欢同一物品不够；仅恋爱式示爱、亲吻或回应亲昵归入独立亲昵组，不单独算本组实现。",
     "candidate_ids": [
       "vanilla_chocola:join_interest",
-      "vanilla_chocola:shared_unknown",
+      "vanilla_chocola:fond_amusement",
       "vanilla_chocola:playful_tease",
       "vanilla_chocola:allied_wants",
       "vanilla_chocola:choose_together",
@@ -21,7 +21,6 @@
     "candidate_ids": [
       "azuki_coconut:reciprocal_banter",
       "azuki_coconut:shared_enjoyment",
-      "azuki_coconut:invite_and_accept",
       "azuki_coconut:different_wants",
       "azuki_coconut:friendly_dare",
       "azuki_coconut:invite_company"
@@ -38,7 +37,6 @@
       "coconut_azuki:different_wants",
       "coconut_azuki:friendly_dare",
       "coconut_azuki:capability_display",
-      "coconut_azuki:capable_and_cute",
       "coconut_azuki:playful_company",
       "coconut_azuki:fond_tease"
     ]
@@ -47,15 +45,10 @@
     "id": "maple_cinnamon_company",
     "actor": "枫",
     "counterpart": "桂",
-    "definition": "枫实际表达享受与桂相伴、随口斗嘴吐槽、一起音乐或交流喜好，或在桂的欣赏、亲昵和逗弄中流露自身喜爱、害羞或吐槽；一般工作纠正或仅同场不够。",
+    "definition": "枫实际表达享受与桂相伴、随口斗嘴吐槽或交流彼此不同的喜好与趣味；一般工作纠正或仅同场不够。",
     "candidate_ids": [
-      "maple_cinnamon:shared_music",
-      "maple_cinnamon:admiring_fondness",
-      "maple_cinnamon:playful_exposure",
       "maple_cinnamon:different_preferences",
       "maple_cinnamon:mutual_company",
-      "maple_cinnamon:weakspot_tease",
-      "maple_cinnamon:concrete_innuendo",
       "maple_cinnamon:casual_banter"
     ]
   },
@@ -63,15 +56,12 @@
     "id": "cinnamon_maple_company",
     "actor": "桂",
     "counterpart": "枫",
-    "definition": "桂实际欣赏枫的声音或具体模样，想加入音乐、与枫随口拌嘴拆台、主动结伴相处，或在亲昵玩闹中显露对枫的喜爱；一般工作协作或仅同场不够。",
+    "definition": "桂实际欣赏枫的具体表现或模样，与枫随口拌嘴拆台、交流不同趣味、主动结伴相处，或在亲昵玩闹与逗弄中显露对枫的喜爱；一般工作协作或仅同场不够。",
     "candidate_ids": [
-      "cinnamon_maple:shared_music",
       "cinnamon_maple:admiring_fondness",
       "cinnamon_maple:playful_exposure",
       "cinnamon_maple:different_preferences",
       "cinnamon_maple:mutual_company",
-      "cinnamon_maple:weakspot_tease",
-      "cinnamon_maple:concrete_innuendo",
       "cinnamon_maple:casual_banter"
     ]
   },
@@ -86,17 +76,6 @@
       "shigure_kashou:direct_request",
       "shigure_kashou:playful_pretext",
       "shigure_kashou:shared_invitation"
-    ]
-  },
-  {
-    "id": "chocola_player_recognition",
-    "actor": "巧克力",
-    "counterpart": "嘉祥",
-    "definition": "巧克力实际为自己完成的成果或帮上嘉祥而高兴、主动展示，或借成果争取嘉祥的认可和亲近；仅完成任务或嘉祥单方面夸奖而巧克力未表现不够。",
-    "candidate_ids": [
-      "chocola_kashou:proud_show",
-      "chocola_kashou:useful_help",
-      "chocola_kashou:reward_closeness"
     ]
   },
   {
@@ -124,7 +103,7 @@
     "id": "chocola_vanilla_affection",
     "actor": "巧克力",
     "counterpart": "香草",
-    "definition": "巧克力在自然容许亲昵的相处氛围中实际表达对香草恋人般的喜欢、心动或亲热愿望，主动靠近、亲吻或讨吻；普通分享、合作、日常小动作或仅仅同场不够。",
+    "definition": "巧克力在私下、安静或已经依偎放松的闲暇相处氛围中，实际表达对香草恋人般的喜欢、心动或亲热愿望，主动靠近、亲吻或讨吻；白天店务忙碌、寻常饭桌用餐、普通分享、合作、日常小动作或仅仅同场不够。",
     "candidate_ids": [
       "chocola_vanilla:affection"
     ]
@@ -133,19 +112,10 @@
     "id": "vanilla_chocola_affection",
     "actor": "香草",
     "counterpart": "巧克力",
-    "definition": "香草实际表达对巧克力恋爱式的喜欢、想与她亲热，主动发起亲昵或明确回应巧克力的亲昵；不要求一定亲吻。普通欣赏、打趣、默契、分享或相伴不够，沉默、害羞或未反抗也不算明确回应。",
+    "definition": "香草在私下、安静或已经依偎放松的闲暇相处氛围中，实际表达对巧克力恋爱式的喜欢、想与她亲热，主动发起亲昵或明确回应巧克力的亲昵；不要求一定亲吻。白天店务忙碌、寻常饭桌用餐、普通欣赏、打趣、默契、分享或相伴不够，沉默、害羞或未反抗也不算明确回应。",
     "candidate_ids": [
       "vanilla_chocola:initiate_affection",
       "vanilla_chocola:return_affection"
-    ]
-  },
-  {
-    "id": "vanilla_chocola_fond_amusement",
-    "actor": "香草",
-    "counterpart": "巧克力",
-    "definition": "香草实际表达觉得巧克力此刻的模样、热情、反应或一点傻气可爱，流露对她的偏爱与欢喜；仅一般相伴、普通任务合作、单纯纠正或仅恋爱式亲吻讨吻而未流露对她可爱之处的欣赏不算本组实现。",
-    "candidate_ids": [
-      "vanilla_chocola:fond_amusement"
     ]
   }
 ]

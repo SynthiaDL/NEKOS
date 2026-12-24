@@ -82,6 +82,64 @@ test('拒绝跨源图片、重复 ID、越界坐标和非静默空文', () => {
   }
 })
 
+test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于指定角色并归位', () => {
+  const original = { image: globalThis.Image, document: globalThis.document }
+  const art = { children: [], replaceChildren(fragment) { this.children = fragment.nodes } }
+  globalThis.Image = class {
+    style = { setProperty(name, value) { this[name] = value } }
+    dataset = {}
+    classList = {contains: () => false}
+  }
+  globalThis.document = {
+    createDocumentFragment: () => ({ nodes: [], append(el) { this.nodes.push(el) } })
+  }
+  try {
+    const shot = (id, focus, cue) => ({
+      ...page(id, [{...actor('chocola', 30), focus}, {...actor('vanilla', 70), focus: !focus}]),
+      camera: 'normal', cue
+    })
+    const a = shot('first', true, 'hold'), b = shot('next', false, 'hold')
+    const paint = (from,to) => renderStage(art, from, to, new Map())
+    const visible = () => art.children.filter(el => el.dataset.actor)
+    const styles = () => visible().map(el => ({ ...el.style, ...el.dataset }))
+    paint(a,a)(1)
+    const initial = styles()
+    paint(a,b)(1)
+    assert.deepEqual(styles(), initial)
+    assert.ok(visible().every(el => !('focus' in el.dataset) && el.style.opacity === '1'))
+    for (const [cue, focus, target, delta] of [
+      ['lift', true, 0, '0cqw -0.82cqh'], ['look', false, 1, '0.9cqw 0cqh']
+    ]) {
+      const move = paint(b,shot(cue,focus,cue))
+      move(.5)
+      assert.equal(visible()[target].style.translate, delta)
+      assert.equal(visible()[1-target].style.translate, '')
+      move(1)
+      assert.deepEqual(styles(), initial)
+    }
+    const crowded = {
+      ...page('gather', ['chocola','vanilla','azuki','maple','cinnamon','coconut','shigure','fraise']
+        .map((id,i) => ({...actor(id, 8+i*12), focus:i===2}))),
+      camera:'group', cue:'cut'
+    }
+    paint(a,crowded)(1)
+    const group = styles()
+    assert.ok(group.every(el => el.count === '8' && el.camera === 'group'))
+    const glance = paint(crowded,{...crowded,cue:'look'})
+    glance(.5)
+    assert.equal(visible()[2].style.translate,'0.5cqw 0cqh')
+    glance(1)
+    assert.deepEqual(styles(),group)
+    paint(crowded,{...a,cue:'cut'})(1)
+    assert.deepEqual(styles(),initial)
+  } finally {
+    if (original.image === undefined) delete globalThis.Image
+    else globalThis.Image = original.image
+    if (original.document === undefined) delete globalThis.document
+    else globalThis.document = original.document
+  }
+})
+
 test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的页面', () => {
   const original = { image: globalThis.Image, document: globalThis.document }
   const art = {

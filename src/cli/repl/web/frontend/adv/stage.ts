@@ -1,4 +1,5 @@
 import { actorTracks, frameAt, type Page } from './story.ts'
+import { portraits } from './portraits.ts'
 
 type Preload = Map<string, HTMLImageElement>
 
@@ -39,18 +40,38 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
   const layer = document.createDocumentFragment()
   const changed = previous.background !== page.background
   const bg = page.background ? take(page.background, 'adv-bg') : null
+  if (bg) bg.dataset.camera = page.camera ?? 'full'
   // Never carry a private location across a scene change, even during a slow load.
   const displayed = old.reverse().find(el => el.classList.contains('adv-bg') && !el.hidden)
   const from = !bg?.dataset.private && displayed && !displayed.dataset.private && displayed.src !== bg?.src && (bg || page.motion === 'fade')
     ? take(displayed.src, 'adv-bg adv-out') : null
   if (from) layer.append(from)
   if (bg) layer.append(bg)
-  const actors = actorTracks(previous, page).map(track => {
+  // A new shot cuts away from the old group. Only a physical exit travels off screen.
+  const before = page.cue === 'cut' ? page : previous
+  const currentShot = portraits.shot(page.camera, page.actors)
+  const lastShot = before === page ? currentShot : portraits.shot(before.camera, before.actors)
+  const actors = actorTracks(before, page).map(track => {
     const el = take(track.actor.src, 'adv-actor')
     el.dataset.actor = track.actor.id
-    el.dataset.focus = String(track.actor.focus)
+    const frame = track.exit ? before : page
+    const shot = track.exit ? lastShot : currentShot
+    el.dataset.camera = frame.camera ?? 'full'
+    el.dataset.count = String(frame.actors.length)
+    el.style.zIndex = frame.camera === 'group' ? String(portraits.actors.get(track.actor.id)!.groupLayer) : ''
+    if (shot) {
+      el.style.setProperty('--canvas-height', String(portraits.canvas.height))
+      el.style.setProperty('--anchor', String(shot.anchorY))
+      el.style.setProperty('--crop', String(shot.crop))
+      el.style.setProperty('--headroom', shot.headroom)
+      el.style.setProperty('--max-height', shot.maxHeightCqw + 'cqw')
+      if (shot.pair) {
+        el.style.setProperty('--chin', String(portraits.pair.chinY))
+        el.style.setProperty('--clearance', portraits.pair.clearancePx + 'px')
+      }
+    }
     layer.append(el)
-    return { el, track }
+    return { el, track, pair: shot?.pair }
   })
   art.replaceChildren(layer)
   return (progress: number) => {
@@ -59,10 +80,20 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
       else if (!bg) from.style.opacity = String(1 - progress)
     }
     if (changed && bg && page.motion === 'fade') bg.style.opacity = String(progress)
-    for (const { el, track } of actors) {
+    const phase = progress === 0 || progress === 1 ? 0 : Math.sin(Math.PI * progress) ** 2
+    for (const { el, track, pair } of actors) {
       const { x, opacity } = frameAt(track, progress)
-      el.style.left = x + '%'
+      // Keep the pair inside the central 16:9 area on wide phones.
+      el.style.left = pair ? 'calc(50% + ' + (x - 50) + ' * min(1cqw, 16cqh / 9))' : x + '%'
       el.style.opacity = String(opacity)
+      const side = track.actor.x < 50 ? -1 : 1
+      // Older saves also mark ordinary speakers. Only an explicit reaction moves a sprite.
+      const reaction = track.actor.focus && !track.exit ? phase : 0
+      const move = page.cue === 'enter' && track.enter ? side * (1 - opacity) * portraits.motion.enterCqw :
+        page.cue === 'exit' && track.exit ? side * (1 - opacity) * portraits.motion.exitCqw :
+          page.cue === 'look' && currentShot ? reaction * currentShot.glance : 0
+      const lift = page.cue === 'lift' ? -reaction * portraits.motion.liftCqh : 0
+      el.style.translate = move || lift ? move + 'cqw ' + lift + 'cqh' : ''
       if (track.exit && progress === 1) el.remove()
     }
   }

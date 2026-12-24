@@ -104,50 +104,6 @@
     "wish_eligible": true
   },
   {
-    "id": "chocola_3",
-    "characters": [
-      "巧克力"
-    ],
-    "description": "热情投入眼前的事务，为做成事情或帮上主人而开心得意，也盼着得到主人的肯定与疼爱。",
-    "profiles": [
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      }
-    ],
-    "impact": "single_or_multi_beat",
-    "comedy_eligible": false,
-    "wish_eligible": false
-  },
-  {
     "id": "chocola_4",
     "characters": [
       "巧克力"
@@ -312,71 +268,11 @@
     "wish_eligible": true
   },
   {
-    "id": "vanilla_2",
-    "characters": [
-      "香草"
-    ],
-    "description": "对尚不熟悉的事物产生好奇，主动凑近探索或尝试，按自己的步调摸索其中的门道与趣味。",
-    "profiles": [
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "interaction",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "interaction",
-        "target": "scene_participant"
-      }
-    ],
-    "impact": "single_or_multi_beat",
-    "comedy_eligible": false,
-    "wish_eligible": true
-  },
-  {
     "id": "vanilla_3",
     "characters": [
       "香草"
     ],
-    "description": "与巧克力亲密相伴，共享体验和感受，表现自然默契，也会表达恋爱式的喜欢与亲昵。",
+    "description": "与巧克力亲密相伴，共享体验和感受，欣赏她可爱的模样、流露自然的默契与偏爱，也会表达恋爱式的喜欢与亲昵。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1095,67 +991,6 @@
     "wish_eligible": true
   },
   {
-    "id": "maple_5",
-    "characters": [
-      "枫"
-    ],
-    "description": "怕黑、怕鬼或冷不防受惊等弱点被现场情境触动时一时失态，心里难为情，在顾全体面与向熟人流露依赖之间摇摆。",
-    "boundary": "需有现场实际触发，不演变为真正的惊恐创伤或恶语伤人；失态后可嘴硬掩饰，也可坦率抱怨或向熟人寻求依靠，不固定为单一傲娇套路。",
-    "profiles": [
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "interaction",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "interaction",
-        "target": "scene_participant"
-      }
-    ],
-    "impact": "single_or_multi_beat",
-    "comedy_eligible": true,
-    "wish_eligible": false
-  },
-  {
     "id": "maple_6",
     "characters": [
       "枫"
@@ -1293,8 +1128,8 @@
     "characters": [
       "桂"
     ],
-    "description": "眼前具体的词语、形态或身体感受勾起色色又搞笑的联想，自己沉浸其中，也会接住同伴的吐槽与回嘴。",
-    "boundary": "需有现场实际字词或动作作为联想引子；保持废萌轻喜剧色气，不滑向露骨成人描写",
+    "description": "极易在寻常闲聊、夸奖、打趣、投入或感动时突然想歪跑偏，冒出纯真脱线的轻喜剧色气联想；表现随当下氛围自然变化，可是一句脱口而出的跑偏念头、被调侃时的慌忙嘴硬，或越想越上头、偶在兴头顶点喊出“滋润”。",
+    "boundary": "不要求现场先有露骨或明显暧昧的词物引子，寻常闲聊、夸奖、打趣、投入或感动皆可触发；表达须随情境变化，避免每次都重复“脸红→捂脸→哈啊→滋润”的固定套路；保持废萌轻喜剧反差而不滑向露骨成人描写；小孩子在场或严肃低落场合不适用。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1467,8 +1302,8 @@
     "characters": [
       "水无月时雨"
     ],
-    "description": "珍惜与哥哥共处和互相照应的日常，既会自在享受这份默契，也常带着小恶魔玩心把寻常小事借题发挥成大胆的兄控歪理与浪漫戏称。",
-    "boundary": "属于时雨单方面的强烈心愿与口头戏称；严禁坐实兄妹恋已确认",
+    "description": "珍惜并自在享受与哥哥共处和互相照应的日常默契，也会带着小恶魔玩心偶尔顺着眼前小事抛出一句俏皮的兄控玩笑或借题打趣，说完自然接回日常，不把寻常相处都演成固定戏码。",
+    "boundary": "属于时雨单方面的强烈心愿与口头戏称；严禁坐实兄妹恋已确认；避免反复套用“新婚夫妻／新婚演习”等单一套话。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1745,67 +1580,6 @@
     "wish_eligible": true
   },
   {
-    "id": "fraise_attention",
-    "characters": [
-      "草莓"
-    ],
-    "description": "面对突然集中的镜头与公开关注感到拘谨，礼貌表达自己的顾虑与选择。",
-    "boundary": "不自在主要针对被公开展示，不等于害怕普通接客或熟人交往；事先同意的拍摄可以配合。",
-    "profiles": [
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "interaction",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "interaction",
-        "target": "scene_participant"
-      }
-    ],
-    "impact": "single_or_multi_beat",
-    "comedy_eligible": false,
-    "wish_eligible": false
-  },
-  {
     "id": "shared_food",
     "characters": [
       "巧克力",
@@ -1814,11 +1588,10 @@
       "椰子",
       "枫",
       "桂",
-      "水无月时雨",
       "草莓"
     ],
     "description": "享受各色美食，沉浸于口腹满足并乐于分享或讨食",
-    "boundary": "结合具体角色的食性与偏好（如猫娘喜鱼肉与甜品、枫等猫舌怕烫、椰子好大份、时雨为人类饮食），用自然口语表达口腹满足。",
+    "boundary": "结合具体角色的食性与偏好（如猫娘喜鱼肉与甜品、枫等猫舌怕烫、椰子好大份），用自然口语表达口腹满足。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1883,8 +1656,8 @@
       "枫",
       "桂"
     ],
-    "description": "被新奇有趣的动静、光影、晃动或滚动的事物以及轻快玩闹勾起猫科玩心，忍不住凑近追弄、试玩或拉同伴一起乐在其中。",
-    "boundary": "由现场真实可见的动态刺激、趣味物件或同伴间的轻快玩闹自然引出追弄、试玩或打闹，以动作与即兴互动表现投入。",
+    "description": "闲暇或放松时勾起玩心，想拉同伴一起轻快玩闹、提议小游戏，或借现成玩具一起乐在其中。",
+    "boundary": "仅在闲暇、放松或现场确有玩具、游戏、玩闹契机时以动作与即兴互动自然展开；工作、备餐与用餐中不凭空制造反光斑或拨弄餐具、厨具与静态杂物，无合适玩闹契机可自然跳过。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -2043,58 +1816,6 @@
     "impact": "single_or_multi_beat",
     "boundary": "围绕现场实际话题或表现，不为逗弄制造红豆害羞、出错或身材受嘲的情境，不预定她回嘴或接受；不把普通否认当作隐藏心意的证明。",
     "comedy_eligible": true,
-    "wish_eligible": false
-  },
-  {
-    "id": "vanilla_5",
-    "characters": [
-      "香草"
-    ],
-    "description": "觉得巧克力眼前的模样、热情或一点傻气格外可爱，以同龄双子式的直白偏爱或轻毒舌流露对她的欢喜。",
-    "profiles": [
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": {
-          "specific": "巧克力"
-        }
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": {
-          "specific": "巧克力"
-        }
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": {
-          "specific": "巧克力"
-        }
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": {
-          "specific": "巧克力"
-        }
-      }
-    ],
-    "impact": "single_or_multi_beat",
-    "comedy_eligible": false,
     "wish_eligible": false
   }
 ]

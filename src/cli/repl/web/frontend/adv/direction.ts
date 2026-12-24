@@ -1,0 +1,34 @@
+import { portraits } from './portraits.ts'
+
+type Cast = readonly { id: string, x: number, focus: boolean }[]
+
+function requireFrame(condition: unknown): asserts condition {
+  if (!condition) throw new TypeError('立绘分镜不合法')
+}
+
+export function framing(camera: unknown, cue: unknown, cast: Cast) {
+  const n = cast.length
+  requireFrame((camera === 'empty' && !n) || (camera === 'near' && n === 1) ||
+    (camera === 'normal' && (n === 1 || n === 2)) || (camera === 'group' && n >= 3 && n <= portraits.capacity))
+  requireFrame(cue === 'hold' || cue === 'cut' || cue === 'enter' || cue === 'exit' || cue === 'look' || cue === 'lift')
+  let targets = 0
+  const seen = new Set<string>()
+  cast.forEach(({ id, x, focus }, i) => {
+    requireFrame(portraits.actors.has(id) && !seen.has(id) && Number.isInteger(x) && x >= 0 && x <= 100 && (!i || cast[i-1].x < x))
+    seen.add(id)
+    if (focus) targets++
+  })
+  requireFrame(targets === 1 || (targets === n && cue !== 'look' && cue !== 'lift'))
+  return {camera, cue} as const
+}
+
+export type Framing = ReturnType<typeof framing>
+export type Direction = Framing & {actors: Cast}
+
+export function stageFor(frame: Direction | undefined) {
+  if (!frame) return { actors: [], motion: 'cut' as const }
+  const {camera, cue} = frame
+  const actors = frame.actors.map(a => ({...a, src: '/api/adv/actors/v1-internal/' + a.id + '.png'}))
+  const motion = cue === 'hold' || cue === 'cut' ? 'cut' : 'step'
+  return {actors, motion, camera, cue} as const
+}

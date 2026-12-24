@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ConfigChecked, DramaConfig, DramaState, pick,
-    realization::{Counterpart, counterpart_weights},
+    ConfigChecked, DramaConfig, DramaState, Facet, WishPartnerSelection, pick,
+    realization::{Counterpart, Target, counterpart_weights},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,6 +45,65 @@ pub(crate) struct ReadyWish {
     pub(crate) seed_trace: WishSeedTrace,
 }
 
+fn wish_partner_targets(
+    facet: &Facet,
+    owner: &str,
+    characters: &[String],
+    player: &str,
+    partner_policy: &WishPartnerSelection,
+) -> Vec<Option<Counterpart>> {
+    let mut npcs = BTreeSet::new();
+    let mut allow_player = false;
+    let mut allow_solo = false;
+    for profile in &facet.profiles {
+        if !profile.required {
+            allow_solo = true;
+        }
+        match &profile.target {
+            Target::Player => {
+                allow_player = true;
+            }
+            Target::SceneParticipant => {
+                for actor in characters {
+                    if actor != owner && actor != player {
+                        npcs.insert(actor.as_str());
+                    }
+                }
+                allow_player = true;
+            }
+            Target::SceneNpc => {
+                for actor in characters {
+                    if actor != owner && actor != player {
+                        npcs.insert(actor.as_str());
+                    }
+                }
+            }
+            Target::Specific(name) => {
+                if name == player {
+                    if name != owner {
+                        allow_player = true;
+                    }
+                } else if name != owner && characters.iter().any(|c| c == name) {
+                    npcs.insert(name.as_str());
+                }
+            }
+        }
+    }
+    let mut targets: Vec<Option<Counterpart>> = characters
+        .iter()
+        .filter(|actor| npcs.contains(actor.as_str()))
+        .cloned()
+        .map(|actor| Some(Counterpart::Npc(actor)))
+        .collect();
+    if allow_player && partner_policy.includes_player() && !player.is_empty() && owner != player {
+        targets.push(Some(Counterpart::Player(player.to_owned())));
+    }
+    if allow_solo && partner_policy.allow_solo() {
+        targets.push(None);
+    }
+    targets
+}
+
 /// Deterministically sample `(owner, facet, preferred_partner)` on the `wish-seed-v1` stream.
 pub(crate) fn sample_wish_seed(
     config: &DramaConfig<ConfigChecked>,
@@ -53,6 +112,7 @@ pub(crate) fn sample_wish_seed(
     seed: &str,
     turn: usize,
 ) -> Option<(WishSeedTarget, WishSeedTrace)> {
+    let partner_policy = config.wish_partner_selection()?;
     let wish_cfg = &config.event_designer().wish;
     let dormant_owners: BTreeSet<&str> = state
         .creative
@@ -67,10 +127,12 @@ pub(crate) fn sample_wish_seed(
         if actor == player || dormant_owners.contains(actor.as_str()) {
             continue;
         }
-        let has_facet = config
-            .facets()
-            .iter()
-            .any(|f| f.wish_eligible && f.characters.contains(actor));
+        let has_facet = config.facets().iter().any(|f| {
+            f.wish_eligible
+                && f.characters.contains(actor)
+                && !wish_partner_targets(f, actor, config.characters(), player, partner_policy)
+                    .is_empty()
+        });
         if !has_facet {
             continue;
         }
@@ -113,7 +175,12 @@ pub(crate) fn sample_wish_seed(
     let eligible_facets: Vec<_> = config
         .facets()
         .iter()
-        .filter(|f| f.wish_eligible && f.characters.contains(&owner))
+        .filter(|f| {
+            f.wish_eligible
+                && f.characters.contains(&owner)
+                && !wish_partner_targets(f, &owner, config.characters(), player, partner_policy)
+                    .is_empty()
+        })
         .collect();
     if eligible_facets.is_empty() {
         return None;
@@ -144,20 +211,13 @@ pub(crate) fn sample_wish_seed(
     let (chosen_facet_index, facet_roll) = pick(seed, "wish-seed-v1:facet", &facet_weights);
     let chosen_facet = eligible_facets[chosen_facet_index];
 
-    let partner_policy = config.wish_partner_selection()?;
-    let mut targets: Vec<Option<Counterpart>> = config
-        .characters()
-        .iter()
-        .filter(|actor| *actor != &owner && actor.as_str() != player)
-        .cloned()
-        .map(|actor| Some(Counterpart::Npc(actor)))
-        .collect();
-    if partner_policy.includes_player() && !player.is_empty() && owner != player {
-        targets.push(Some(Counterpart::Player(player.to_owned())));
-    }
-    if partner_policy.allow_solo() {
-        targets.push(None);
-    }
+    let targets = wish_partner_targets(
+        chosen_facet,
+        &owner,
+        config.characters(),
+        player,
+        partner_policy,
+    );
     if targets.is_empty() {
         return None;
     }

@@ -3,7 +3,10 @@ import solid from 'vite-plugin-solid'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { checkPortraitCatalog } from './adv-portraits.mjs'
+import portraits from '../assets/la-soleil/characters/v1-internal/manifest.json' with { type: 'json' }
 
+checkPortraitCatalog(portraits)
 const web = fileURLToPath(new URL('../src/cli/repl/web/frontend/', import.meta.url))
 
 // Keep HTTP routes explicit. Reject unexpected chunks instead of publishing a directory.

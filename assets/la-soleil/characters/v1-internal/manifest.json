@@ -1,0 +1,51 @@
+{
+  "canvas": { "width": 1200, "height": 1800 },
+  "motion": { "enterCqw": 4.6, "exitCqw": 5.4, "liftCqh": 0.82 },
+  "pair": { "chinY": 580, "clearancePx": 114 },
+  "headroom": {
+    "single": { "minPx": 32, "heightPct": 5.6, "addPx": 0 },
+    "standard": { "minPx": 60, "heightPct": 4, "addPx": 45 },
+    "wide": { "minPx": 60, "heightPct": 12, "addPx": 0, "balance": { "heightPct": 48, "widthPct": 20 } },
+    "close": { "minPx": 14, "heightPct": 4, "addPx": 0 }
+  },
+  "lenses": {
+    "solo":  { "anchorY": 90,  "crop": 858,  "maxHeightCqw": 136, "headroom": "single",   "glanceCqw": 0.9 },
+    "pair":  { "anchorY": 190, "crop": 680,  "maxHeightCqw": 149, "headroom": "standard", "glanceCqw": 0.9 },
+    "group": { "anchorY": 90,  "crop": 875,  "maxHeightCqw": 123, "headroom": "standard", "glanceCqw": 0.9 },
+    "five":  { "anchorY": 90,  "crop": 935,  "maxHeightCqw": 105, "headroom": "standard", "glanceCqw": 0.5 },
+    "six":   { "anchorY": 90,  "crop": 1000, "maxHeightCqw": 89,  "headroom": "standard", "glanceCqw": 0.5 },
+    "seven": { "anchorY": 90,  "crop": 1060, "maxHeightCqw": 77,  "headroom": "wide",     "glanceCqw": 0.5 },
+    "eight": { "anchorY": 90,  "crop": 1150, "maxHeightCqw": 66,  "headroom": "wide",     "glanceCqw": 0.5 },
+    "near":  { "anchorY": 167, "crop": 655,  "maxHeightCqw": 178, "headroom": "close",    "glanceCqw": 0.9 }
+  },
+  "layouts": [
+    { "positions": [50], "lens": "solo" },
+    { "positions": [31, 69], "lens": "pair" },
+    { "positions": [21, 50, 79], "lens": "group" },
+    { "positions": [15, 37, 60, 83], "lens": "group" },
+    { "positions": [12, 31, 50, 69, 88], "lens": "five" },
+    { "positions": [9, 25, 42, 58, 75, 91], "lens": "six" },
+    { "positions": [8, 22, 36, 50, 64, 78, 92], "lens": "seven" },
+    { "positions": [7, 19, 31, 44, 56, 69, 81, 93], "lens": "eight" }
+  ],
+  "actors": [
+    { "id": "chocola", "name": "巧克力", "aliases": [], "groupLayer": 0 },
+    { "id": "vanilla", "name": "香草", "aliases": [], "groupLayer": 3 },
+    { "id": "azuki", "name": "红豆", "aliases": [], "groupLayer": 1 },
+    {
+      "id": "coconut", "name": "椰子", "aliases": [], "groupLayer": 0,
+      "pairFrame": { "anchorY": 90, "crop": 744 }
+    },
+    {
+      "id": "maple", "name": "枫", "aliases": [], "groupLayer": 0,
+      "pairFrame": { "anchorY": 125, "crop": 718 }
+    },
+    { "id": "cinnamon", "name": "桂", "aliases": [], "groupLayer": 2 },
+    {
+      "id": "shigure", "name": "时雨", "aliases": ["水无月时雨"], "groupLayer": 3,
+      "pairLeftPositions": [37, 72],
+      "pairMaxHeightCqw": 135
+    },
+    { "id": "fraise", "name": "草莓", "aliases": [], "groupLayer": 3 }
+  ]
+}

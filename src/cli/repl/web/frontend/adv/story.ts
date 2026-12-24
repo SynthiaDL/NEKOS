@@ -1,4 +1,5 @@
 // All external story data and asset references enter here.
+import { framing } from './direction.ts'
 function requireField(ok: unknown, field: string): asserts ok {
   if (!ok) throw new TypeError('无效的故事字段 ' + field)
 }
@@ -58,7 +59,8 @@ export function readStory(input: unknown, base: string) {
       requireField(typeof focus === 'boolean', 'actor.focus')
       return { id, src: imageUrl(actor.src, base), x, focus }
     })
-    return { id, turn, player, speaker, text, silent, motion, background, actors, origin } as const
+    const shot = 'camera' in p || 'cue' in p ? framing(p.camera, p.cue, actors) : undefined
+    return { id, turn, player, speaker, text, silent, motion, background, actors, origin, ...shot } as const
   })
   return { title, pages }
 }
