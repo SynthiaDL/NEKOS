@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { test } from 'node:test'
 import { crc32, deflateSync } from 'node:zlib'
-import { decodePng, encodePng } from './image/png.ts'
+import { decodePng, encodePng, restoreClearedRgb } from './image/png.ts'
 
 // Independent wire fixtures also exercise formats the production encoder never emits.
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
@@ -28,6 +28,23 @@ function png(ihdr: Buffer, rows: number[], ...extra: Buffer[]) {
   const data = deflateSync(Buffer.from(rows), { level: 6 })
   return Buffer.concat([signature, ihdr, ...extra, chunk('IDAT', data), chunk('IEND', [])])
 }
+
+test('透明色恢复只补同尺寸的清零像素，保留色彩信息、非零 RGB 和透明度',()=>{
+  const base=decodePng(png(header(5,1,8,6),[0, 56,9,47,0, 56,9,47,0, 56,9,47,1, 56,9,47,0, 56,9,47,255]))
+  const srgb=chunk('sRGB',[0]),gamma=chunk('gAMA',[0,0,177,143])
+  const pixels=[0,0,0,0, 0,0,3,0, 0,0,0,0, 0,0,0,1, 33,17,0,245]
+  const source=png(header(5,1,8,6),[0,...pixels],srgb,gamma)
+  const fixed=restoreClearedRgb(base,source)
+  assert(fixed.includes(srgb)&&fixed.includes(gamma))
+  assert.deepEqual([...decodePng(fixed).rgba],[56,9,47,0,...pixels.slice(4)])
+  assert.deepEqual([...decodePng(source).rgba],pixels)
+  assert.equal(restoreClearedRgb(base,fixed),fixed)
+  const resized=png(header(1,5,8,6),[...Array(25).fill(0)])
+  assert.equal(restoreClearedRgb(base,resized),resized)
+  const lowAlpha=png(header(5,1,16,6),[0,...Array(5).fill([44,0,7,0,29,0,0,1]).flat()])
+  assert.equal(restoreClearedRgb(base,lowAlpha),lowAlpha)
+  assert.equal(restoreClearedRgb(decodePng(lowAlpha),source),source)
+})
 
 test('五种 PNG 滤波均解回相同像素，编码逐字节符合固定的 RGBA8 输出', () => {
   const a = [10, 20, 30, 40]
@@ -136,7 +153,7 @@ test('拒收截断、重复头、超大尺寸、交错和无效色深', () => {
 })
 
 test('随仓库提供的实机背景可解码', () => {
-  const real = decodePng(fs.readFileSync(new URL('../../assets/la-soleil/living-morning.png', import.meta.url)))
+  const real = decodePng(fs.readFileSync(new URL('../../content/nekopara/assets/backgrounds/living-morning.png', import.meta.url)))
   assert(real.width > 100 && real.height > 100)
   assert.equal(real.rgba.length, real.width * real.height * 4)
 })

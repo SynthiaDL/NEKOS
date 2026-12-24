@@ -4,10 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { checkPortraitCatalog } from './adv-portraits.ts'
-import portraits from '../assets/la-soleil/characters/v1-internal/manifest.json' with { type: 'json' }
 
-checkPortraitCatalog(portraits)
 const web = fileURLToPath(new URL('../src/cli/repl/web/frontend/', import.meta.url))
 type Entry = { input: string; main: string; chunks: string[]; root?: string }
 const entries = new Map<unknown, Entry>([

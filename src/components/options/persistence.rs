@@ -91,6 +91,11 @@ impl StoredOptions {
 }
 
 impl StoredOptions<StoredChecked> {
+    /// Resolve a player's one-based selection against this committed set.
+    pub fn choice(&self, number: usize) -> Option<&SuggestedOption> {
+        self.options.get(number.checked_sub(1)?)
+    }
+
     pub fn from_checked(
         player_character: String,
         player_hint: Option<String>,

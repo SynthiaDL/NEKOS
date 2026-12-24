@@ -26,7 +26,7 @@ pub(crate) async fn run() -> Result<std::process::ExitCode> {
         Some((bind, tls_dir)) => Some(repl::web::Service::bind(bind, &tls_dir).await?),
         None => None,
     };
-    startup::run(config, &args.config, service).await
+    startup::run(config, service).await
 }
 
 mod error;

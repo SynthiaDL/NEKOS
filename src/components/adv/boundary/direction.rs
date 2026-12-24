@@ -1,9 +1,5 @@
 //! Sparse director decisions are applied once. History stores complete frames, never file paths.
-use super::{
-    CheckedTrack, Data, Error, Timeline,
-    cast::{CAST, LAYOUTS, actor, positions},
-    image,
-};
+use super::{Catalog, CheckedTrack, Data, Error, Timeline, cast::Cast};
 use crate::components::adv::turn_pages;
 use crate::components::{
     context::{LogicalContext, TurnContext, authority_for_turn_ids},
@@ -40,9 +36,9 @@ struct Answer {
     edits: Vec<Edit>,
 }
 
-fn schema() -> Value {
+fn schema(cast: &Cast) -> Value {
     use strum::VariantArray;
-    let labels = CAST.iter().map(|a| a.name).collect::<Vec<_>>();
+    let labels = cast.actors.iter().map(|a| &a.name).collect::<Vec<_>>();
     let edit = json!({
         "type": "object",
         "properties": {
@@ -70,13 +66,11 @@ enum Camera {
     Near,
 }
 
-const MAX_ON_STAGE: usize = LAYOUTS.len();
-
-fn resize_cue(before: usize, after: usize) -> Cue {
+fn resize_cue(cast: &Cast, before: usize, after: usize) -> Cue {
     match (before, after) {
         (0, _) => Cue::Enter,
         (_, 0) => Cue::Exit,
-        (a, b) if LAYOUTS[a - 1].lens != LAYOUTS[b - 1].lens => Cue::Cut,
+        (a, b) if cast.layouts[a - 1].lens != cast.layouts[b - 1].lens => Cue::Cut,
         (a, b) if a < b => Cue::Enter,
         _ => Cue::Exit,
     }
@@ -120,23 +114,25 @@ impl Frame {
     fn contains(&self, id: &str) -> bool {
         self.actors.iter().any(|s| s.id == id)
     }
-    fn check(&self, viewpoint: &str) -> Result<(), &'static str> {
+    fn check(&self, cast: &Cast, viewpoint: &str) -> Result<(), &'static str> {
         let n = self.actors.len();
         let targets = self.actors.iter().filter(|a| a.focus).count();
-        if !matches!(
-            (self.camera, n),
-            (Camera::Empty, 0)
-                | (Camera::Normal, 1..=2)
-                | (Camera::Group, 3..=MAX_ON_STAGE)
-                | (Camera::Near, 1)
-        ) || (targets != 1 && targets != n)
+        if n > cast.layouts.len()
+            || !matches!(
+                (self.camera, n),
+                (Camera::Empty, 0)
+                    | (Camera::Normal, 1..=2)
+                    | (Camera::Group, 3..)
+                    | (Camera::Near, 1)
+            )
+            || (targets != 1 && targets != n)
             || (matches!(self.cue, Cue::Look | Cue::Lift) && targets != 1)
         {
             return Err("镜头人数或焦点不合法");
         }
         for (i, a) in self.actors.iter().enumerate() {
-            if !CAST.iter().any(|m| m.id == a.id)
-                || actor(viewpoint).is_some_and(|m| m.id == a.id)
+            if !cast.actors.iter().any(|m| m.id == a.id)
+                || cast.actor(viewpoint).is_some_and(|m| m.id == a.id)
                 || a.x > 100
                 || self.actors[..i].iter().any(|s| s.id == a.id || s.x >= a.x)
             {
@@ -145,7 +141,7 @@ impl Frame {
         }
         Ok(())
     }
-    fn set_cast(&mut self, ids: &[&str], near: bool) {
+    fn set_cast(&mut self, cast: &Cast, ids: &[&str], near: bool) {
         self.camera = match ids.len() {
             0 => Camera::Empty,
             1 if near => Camera::Near,
@@ -154,7 +150,7 @@ impl Frame {
         };
         self.actors = ids
             .iter()
-            .zip(positions(ids))
+            .zip(cast.positions(ids))
             .map(|(id, &x)| Slot {
                 id: (*id).into(),
                 x,
@@ -162,13 +158,19 @@ impl Frame {
             })
             .collect();
     }
-    fn apply(&mut self, edit: &Edit) -> Result<(), &'static str> {
+    fn apply(&mut self, cast: &Cast, edit: &Edit) -> Result<(), &'static str> {
         let ids = edit
             .who
             .iter()
-            .map(|name| actor(name).map(|a| a.id).ok_or("分镜包含未知演员"))
+            .map(|name| {
+                cast.actor(name)
+                    .map(|a| a.id.as_str())
+                    .ok_or("分镜包含未知演员")
+            })
             .collect::<Result<Vec<_>, _>>()?;
-        if ids.len() > MAX_ON_STAGE || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)) {
+        if ids.len() > cast.layouts.len()
+            || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id))
+        {
             return Err("同镜演员重复或超额");
         }
         match edit.op {
@@ -176,12 +178,12 @@ impl Frame {
                 if edit.op == Op::Near && ids.len() != 1 {
                     return Err("近景必须有且仅有一人");
                 }
-                self.set_cast(&ids, edit.op == Op::Near);
+                self.set_cast(cast, &ids, edit.op == Op::Near);
                 self.cue = Cue::Cut;
             }
             Op::In => {
                 if ids.is_empty()
-                    || self.actors.len() + ids.len() > MAX_ON_STAGE
+                    || self.actors.len() + ids.len() > cast.layouts.len()
                     || ids.iter().any(|id| self.contains(id))
                 {
                     return Err("进场人物为空、超额或已经入镜");
@@ -189,8 +191,8 @@ impl Frame {
                 let old = std::mem::take(&mut self.actors);
                 let mut group = old.iter().map(|a| a.id.as_str()).collect::<Vec<_>>();
                 group.extend_from_slice(&ids);
-                self.set_cast(&group, false);
-                self.cue = resize_cue(old.len(), group.len());
+                self.set_cast(cast, &group, false);
+                self.cue = resize_cue(cast, old.len(), group.len());
             }
             Op::Out => {
                 if ids.is_empty() || ids.iter().any(|id| !self.contains(id)) {
@@ -202,8 +204,8 @@ impl Frame {
                     .filter(|a| !ids.contains(&a.id.as_str()))
                     .map(|s| s.id.as_str())
                     .collect();
-                self.set_cast(&remaining, false);
-                self.cue = resize_cue(old.len(), remaining.len());
+                self.set_cast(cast, &remaining, false);
+                self.cue = resize_cue(cast, old.len(), remaining.len());
             }
             Op::Look | Op::Lift => {
                 if ids.len() != 1 || !self.contains(ids[0]) {
@@ -234,7 +236,12 @@ pub(super) enum Record {
     Unavailable {},
 }
 impl Record {
-    pub(super) fn check(&self, input: usize, total: usize) -> Result<(), &'static str> {
+    pub(super) fn check(
+        &self,
+        cast: &Cast,
+        input: usize,
+        total: usize,
+    ) -> Result<(), &'static str> {
         if let Self::Directed {
             viewpoint,
             input_pages,
@@ -249,7 +256,7 @@ impl Record {
                 return Err("立绘视点或分页与回合不符");
             }
             for f in frames {
-                f.check(viewpoint)?;
+                f.check(cast, viewpoint)?;
             }
         }
         Ok(())
@@ -284,7 +291,7 @@ impl CheckedTrack {
         let mut current = start;
         let mut cuts = vec![];
         for change in changes {
-            let same = matches!((image(current),image(&change.background)),(Some(a),Some(b)) if a.place==b.place);
+            let same = matches!((self.state.image(current),self.state.image(&change.background)),(Some(a),Some(b)) if a.place==b.place);
             if !same {
                 cuts.push(change.page);
             }
@@ -313,7 +320,7 @@ impl Blocking {
         }
     }
 
-    fn arrange(&self, frame: &mut Frame) {
+    fn arrange(&self, cast: &Cast, frame: &mut Frame) {
         if self.order.len() < 2 || frame.actors.len() < 2 {
             return;
         }
@@ -335,7 +342,7 @@ impl Blocking {
             .eq(frame.actors.iter().map(|a| a.id.as_str()))
         {
             let mut reordered = Frame::empty();
-            reordered.set_cast(&ids, false);
+            reordered.set_cast(cast, &ids, false);
             frame.actors = reordered.actors;
             frame.cue = Cue::Cut;
         }
@@ -369,6 +376,7 @@ impl Timeline {
 }
 
 pub(crate) struct Direction {
+    assets: std::sync::Arc<Catalog>,
     previous: Frame,
     blocking: Blocking,
     pages: Vec<String>,
@@ -403,6 +411,7 @@ impl Direction {
             timeline.blocking.clone()
         };
         let task = Self {
+            assets: timeline.assets.clone(),
             previous,
             blocking,
             pages,
@@ -422,22 +431,24 @@ impl Direction {
             instructions: instructions.into(),
             logical_context: Some(LogicalContext::snapshot(input.clone(), Some(authority))),
             input,
-            schema: schema(),
+            schema: schema(&timeline.assets.cast),
             options: CallOptions::default(),
         };
         (task, req)
     }
     fn payload(&self) -> Value {
-        let roster = CAST
+        let cast = &self.assets.cast;
+        let roster = cast
+            .actors
             .iter()
-            .filter(|m| actor(&self.viewpoint).is_none_or(|p| p.id != m.id))
-            .map(|a| a.name)
+            .filter(|m| cast.actor(&self.viewpoint).is_none_or(|p| p.id != m.id))
+            .map(|a| &a.name)
             .collect::<Vec<_>>();
         let previous = self
             .previous
             .actors
             .iter()
-            .filter_map(|s| CAST.iter().find(|m| m.id == s.id).map(|m| m.name))
+            .filter_map(|s| cast.actors.iter().find(|m| m.id == s.id).map(|m| &m.name))
             .collect::<Vec<_>>();
         json!({
             "viewpoint": self.viewpoint,
@@ -473,10 +484,11 @@ impl Direction {
         let mut edits = answer.edits.iter().peekable();
         let mut frame = self.previous;
         let mut blocking = self.blocking;
+        let cast = &self.assets.cast;
         let mut known = std::collections::BTreeSet::new();
-        for member in CAST {
-            if frame.contains(member.id) {
-                known.insert(member.id);
+        for member in &cast.actors {
+            if frame.contains(&member.id) {
+                known.insert(member.id.as_str());
             }
         }
         let mut rooms = changes.iter().copied().peekable();
@@ -484,11 +496,11 @@ impl Direction {
         for (i, line) in self.pages.iter().enumerate() {
             let p = i + 1;
             // A name is only an upper bound on visibility. It never triggers an entrance.
-            for member in CAST {
-                if line.contains(member.name)
+            for member in &cast.actors {
+                if line.contains(&member.name)
                     || member.aliases.iter().any(|name| line.contains(name))
                 {
-                    known.insert(member.id);
+                    known.insert(member.id.as_str());
                 }
             }
             let reset = rooms.next_if_eq(&p).is_some();
@@ -501,7 +513,7 @@ impl Direction {
                 if reset && edit.op == Op::In {
                     frame = Frame::empty();
                 }
-                frame.apply(edit)?;
+                frame.apply(cast, edit)?;
             }
             if reset {
                 blocking.clear();
@@ -511,7 +523,7 @@ impl Direction {
                 frame.cue = Cue::Cut;
             }
             if current.is_some() {
-                blocking.arrange(&mut frame);
+                blocking.arrange(cast, &mut frame);
                 blocking.remember(&frame);
             }
             if frame.actors.iter().any(|a| !known.contains(a.id.as_str())) {
@@ -524,7 +536,7 @@ impl Direction {
             input_pages: self.input_pages,
             frames,
         };
-        record.check(self.input_pages, total)?;
+        record.check(cast, self.input_pages, total)?;
         Ok(record)
     }
 }

@@ -1,12 +1,12 @@
 # 自定义场景与设定入门
 
-NEKOS 默认内置了《NEKOPARA》La Soleil 的猫娘日常设定与场景，引擎的节奏与互动调度本身面向**多角色日常群像 / 轻喜剧**体验。在此基础上可以做两件事：花几分钟编写同世界观的新开局场景（第 1–2 节），或替换整套配置、角色目录与提示词包以迁移到其他日常群像题材（第 3 节）。
+NEKOS 配套作品包提供《NEKOPARA》La Soleil 的猫娘日常设定与场景，引擎的节奏与互动调度本身面向**多角色日常群像 / 轻喜剧**体验。在此基础上可以做两件事：花几分钟编写同世界观的新开局场景（第 1–2 节），或替换整套配置、角色目录与提示词包以迁移到其他日常群像题材（第 3 节）。
 
 ---
 
 ## 1. 场景放在哪里？如何被发现？
 
-启动 NEKOS 时，程序会自动扫描 `runtime.toml` 同级的 `scenes/` 目录中的 `.toml` 文件（查看内置场景简介见 [scenes/README.md](../../scenes/README.md)）：
+启动 NEKOS 时，程序会自动扫描当前作品指定的场景目录中的 `.toml` 文件（查看内置场景简介见 [content/nekopara/scenes/README.md](../../content/nekopara/scenes/README.md)）：
 
 - 输入 `:scene list` 即可实时扫描并列出 `scenes/` 下所有可用场景文件；
 - 输入 `:session new <场景id>` 会实时读取对应 `.toml` 文件，将其内容作为不可变快照写入新存档；
@@ -19,7 +19,7 @@ NEKOS 默认内置了《NEKOPARA》La Soleil 的猫娘日常设定与场景，�
 
 ## 2. 编写一个自定义场景（`.toml`）
 
-最快的办法是复制一份内置场景 [scenes/la-soleil-friday.toml](../../scenes/la-soleil-friday.toml)，保留文件顶部的 `version` 字段不变（具体当前版本号以内置场景文件为准），然后修改其余四个内容字段：
+最快的办法是复制一份内置场景 [content/nekopara/scenes/la-soleil-friday.toml](../../content/nekopara/scenes/la-soleil-friday.toml)，保留文件顶部的 `version` 字段不变（具体当前版本号以内置场景文件为准），然后修改其余四个内容字段：
 
 ```toml
 # version = <保持与所复制内置场景一致>
@@ -42,24 +42,19 @@ context = """
 
 ---
 
-## 3. 进一步定制角色或迁移世界观（进阶）
+## 3. 定制人物和世界观
 
-在现有《NEKOPARA》世界里增减角色改动相对局部；如果想**整体迁移到另一套作品或原创日常群像世界观**，则相当于替换一整套设定、角色目录与提示词包（由于提示词与默认模型高度磨合，换题材后通常还需要试跑微调）。
+从[作品入口](../../content/nekopara/pack.toml)开始，先确认默认主控和本次要用的场景。更换作品里的角色时，可以按下面的顺序检查。
 
-启动期的跨组件一致性校验会自动检查所有配置引用是否对齐，更换或调整角色时请同步检查以下四块文件：
+1. 对照[人物名册](../../content/nekopara/cast/roster.json)、[搭档](../../content/nekopara/cast/partners.json)和[联动侧面](../../content/nekopara/cast/coupling.json)。不同功能各自选择要使用的名单，同一份文件也可以被多项功能明确引用。
+2. 在[共同设定](../../content/nekopara/guides/characters.md)和[表达指南](../../content/nekopara/guides/voice.md)中说明人物的行为动机、关系、声线和称呼。同步核对作品目录下的建议选项、愿望、专项审校及立绘导演指令。
+3. 核对[侧面](../../content/nekopara/catalogs/drama-facets.json)、[特质](../../content/nekopara/catalogs/drama-characterizations.json)与[关系组](../../content/nekopara/catalogs/relationship-groups.json)引用的名字和标识。检查[规划](../../content/nekopara/planning.toml)和[审校](../../content/nekopara/review.toml)的启用范围、表达规则和模型绑定。
+4. 更换演出素材前先确认授权。已有存档按原来的场景、背景和立绘标识回放。请保留旧标识对应的含义。修改配置、清单或图片后重启主机。
 
-1. **主角与 NPC 名单**：
-   - 主控角色默认值在 [runtime.toml](../../runtime.toml) 的 `player_character`（游玩中也可随时用 `:player <名字>` 临时切换）；
-   - NPC 名单在 [planning.toml](../../planning.toml) 的 `[planner].characters` 与 [review.toml](../../review.toml) 的 `[repetition].actors`；
-   - 如果 `counterpart_selection` 或 `wish.partner_selection` 启用了 `core_partner_bias`，需同步更新两处的 `partner_pairs`（或改为 `mode = "uniform"`）。
-2. **世界观与各类提示词（`prompts/`）**：
-   - 共享人物核心指南位于 [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)，人物声线与原作示例位于 [prompts/nekopara-expression-style-guide.md](../../prompts/nekopara-expression-style-guide.md)（均由各配置文件中的 `instructions_files` 按需显式引用）；编写人物指南应多写“**在什么条件下角色倾向如何行动**”，少写每轮必演的死板模板或堆砌孤立禁令。
-   - **不要只改人物指南**：建议选项提示词（[prompts/nekopara-options.md](../../prompts/nekopara-options.md)）、愿望生成提示词（[prompts/planning/wish-generation.md](../../prompts/planning/wish-generation.md)）以及 `prompts/review/` 中题材或名册专属的审校文件（如 `self_reference.md`、`argon-expression-rules.json`）也带有《NEKOPARA》、猫娘或具体角色设定。整体迁移世界观时，建议在 `prompts/` 内搜索原作品名与原角色名逐一清理替换，避免游玩时串出旧设定。
-3. **角色侧面、特质与关系目录（须与名册同步）**：
-   - [prompts/drama-facets.json](../../prompts/drama-facets.json)：普通选角抽取的角色侧面与喜剧资格（同时同步更新 [planning.toml](../../planning.toml) 中的 `strong_coupling_allowed_facets`）；
-   - [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：角色局部特质与关系表达候选。逐条标明动机能否由本人主动发起。例如可以主动提议比赛，接受邀请则必须有人先发出邀请。独立关系仍需要填写现场依据。
-   - [prompts/relationship-groups.json](../../prompts/relationship-groups.json)：独立关系动机组。
-   - 如果只想先换角色名单试跑，可将 `drama_designer` 与 `relationship_characterizations` 设为 `enabled = false`——已关闭的可选功能会跳过外部目录加载与名册/搭档校验；等准备启用时再补齐对应目录并与名册对齐即可。
-4. **审校项与表达控制规则（按题材与名册同步）**：
-   - 如果换成非猫娘题材，可在 [review.toml](../../review.toml) 中移除或替换 `self_reference` 审校项——**注意若移除或改名，必须同步删除或修改 [runtime.toml](../../runtime.toml) 中对应的 `[audits.*]`**；
-   - 若启用了 `[repetition]` 或 `[[expression_tasks]]`，需同步更新 `actors` / 规则集中的角色名（及 `writer_model`）；将它们设为 `enabled = false` 时会跳过外部规则集、提示词与名册校验。
+## 切换作品
+
+只安装可信来源的作品。退出主机，把新作品放到 `content/` 下独立的子目录，保留旧目录。对照[启动配置](../../runtime.toml)，把作品入口改为新作品的清单路径，为其标识登记单独的存档数据库。也可以保存两份启动配置，分别用主程序的 `--config` 选择。路径相对声明该路径的配置文件解析。
+
+切换作品后重新启动，使用 `:scene list` 核对开局。回到原作品时选择原清单与原数据库。不要把两个作品指向同一个数据库。更换作品不需要重装引擎。
+
+从旧版升级时，先备份原配置与存档。以新版启动配置为基础迁入自己的模型、登录目录和数据库路径。将自定义开局复制到作品的场景目录，或继续通过 `:session new --file` 使用外部场景。仅调整作品文件布局无需转换存档。

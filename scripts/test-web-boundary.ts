@@ -1,8 +1,12 @@
+import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import layoutFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { commandResult, historyPage, snapshot } from '../src/cli/repl/web/frontend/boundary.ts'
 import { replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
 import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
+
+installPortraits(layoutFixture)
 
 test('立绘按实际分页落位，保留画外署名，禁止越界、错位和无效焦点', () => {
   const both = [{id:'chocola',x:30,focus:false},{id:'vanilla',x:70,focus:true}]

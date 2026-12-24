@@ -1,0 +1,184 @@
+.target, .status, .cardTitle, .saveMeta, .saveOrigin, .connection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) 10px;
+}
+.target, .status {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  color: var(--muted);
+  background: var(--paper);
+  border-radius: var(--control-radius);
+  font-size: 14px;
+}
+.status { white-space: pre-wrap }
+.target strong { color: var(--ink); font-size: 15px }
+.target span, .status button { margin-left: auto }
+.changeNote { display: block; margin-top: 14px; color: var(--gold) }
+.saves .changeNote { margin: 0 0 var(--space-3) }
+
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  margin-bottom: var(--space-4);
+  border-radius: calc(var(--control-radius) + var(--space-1));
+  background: var(--paper);
+}
+.tabs [role=tab] {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 6px var(--space-1);
+  border: 0;
+  border-radius: var(--control-radius);
+  color: var(--muted);
+  background: transparent;
+  font: 600 15px/1.5 var(--ui);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.tabs [aria-selected=true] {
+  color: var(--accent);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.tabs [role=tab]:focus-visible, .storyCard:focus-visible, .saves [role=tabpanel]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+.saves input[type=search] { width: 100%; margin-bottom: 10px }
+.cardList { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) }
+.cardList p { margin: 6px 0; color: var(--muted) }
+.storyCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  width: 100%;
+  padding: 14px var(--space-4);
+  font: 400 16px/1.5 var(--ui);
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: var(--control-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.storyCard:disabled { opacity: .6; cursor: default }
+.storyCard[aria-current=true] {
+  border-color: var(--accent);
+  background: var(--tint);
+  opacity: 1;
+}
+@media (hover: hover) {
+  .storyCard:enabled:hover, .tabs [role=tab]:hover {
+    border-color: var(--field-line);
+    background: var(--tint);
+    color: var(--accent);
+  }
+}
+.cardTitle { flex-wrap: nowrap; align-items: flex-start }
+.cardTitle strong { min-width: 0; color: var(--accent) }
+.currentTag {
+  flex: none;
+  margin-left: auto;
+  padding: 2px var(--space-2);
+  border-radius: 12px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font: 600 13px/1.5 var(--ui);
+}
+.saveMeta, .saveOrigin, .storyCard small, .connection span { color: var(--muted); font-size: 14px }
+.saveMeta { font-variant-numeric: tabular-nums }
+.saveOrigin { padding-top: var(--space-1) }
+.saveOrigin span { flex: 1 1 118px }
+.saveOrigin code {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--accent);
+  font: 14px/1.5 ui-monospace, Consolas, monospace;
+  letter-spacing: .025em;
+}
+
+.actionField, .branchForm { display: grid; align-items: center; gap: var(--space-2) var(--space-3) }
+.actionField { grid-template-columns: minmax(0, 1fr) auto; margin-top: var(--space-4) }
+.actionField label { grid-column: 1 / -1; font-weight: 600 }
+.branchForm { grid-template-columns: max-content minmax(4em, 6em) max-content }
+.branchForm label { font-weight: 650 }
+.branchForm input { padding-inline: var(--space-2); text-align: center; font-variant-numeric: tabular-nums }
+.forkPreview { display: block; margin-top: 10px }
+.branchForm:has([aria-invalid=true]) + .forkPreview { color: var(--danger) }
+.currentName { margin: var(--space-2) 0 var(--space-3) }
+.choices { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: stretch }
+.choices button, .currentPlayer { min-width: 44px }
+.currentPlayer, .choices button[aria-pressed=true] {
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  background: var(--tint);
+}
+.currentPlayer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: 38px;
+  padding: 5px var(--space-3);
+  border-radius: var(--control-radius);
+  font: 600 14px/1.5 var(--ui);
+}
+.player small { display: block; margin-top: var(--space-2) }
+
+.settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px }
+.settings > :not(label) { grid-column: 1 / -1 }
+.settings label, .connection { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+.settings select { width: 56%; max-width: 180px }
+.sample, .debugOutput {
+  border-radius: var(--control-radius);
+  background: var(--paper);
+  padding: var(--space-3) 14px;
+}
+.sample { margin: 14px 0 0; font: var(--size)/1.7 var(--prose) }
+.settingRow, .connection {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.settingRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 208px;
+  gap: 18px;
+  align-items: center;
+}
+.settingRow h3 { margin: 0 0 var(--space-1) }
+.settingRow small { display: block }
+.debugMore { margin: var(--space-1) 0 10px }
+.debugMore h3 { font-size: 14px; color: var(--muted); margin-top: 10px }
+.debugMore h3:first-of-type { margin-top: 0 }
+.actionField .query { font-family: ui-monospace, Consolas, var(--ui) }
+.debugOutput h3 { margin: 0; scroll-margin-block-start: var(--space-3) }
+.debugOutput pre { margin: var(--space-2) 0 0 }
+.debugOutput summary { padding-bottom: 0 }
+
+@media (max-width: 640px) {
+  .settings { grid-template-columns: minmax(0, 1fr) }
+  .settings label + label { margin-top: 10px }
+  .settingRow { grid-template-columns: minmax(0, 1fr); gap: 10px }
+}
+@media (max-width: 400px) {
+  .tabs [role=tab] { font-size: 14px; padding-inline: 2px }
+  .saveMeta, .saveOrigin { gap: 3px var(--space-2) }
+  .storyCard { padding: 11px }
+  .settings select { padding-inline: 6px; width: 52% }
+  .actionField, .branchForm { gap: var(--space-2) }
+  .branchForm { grid-template-columns: max-content minmax(0, 5em) max-content }
+}
+@media (max-height: 360px) {
+  .tabs { margin-bottom: 9px }
+  .tabs [role=tab] { min-height: 38px }
+  .status, .target { margin-bottom: var(--space-2); padding-block: 6px }
+  .actionField { margin-top: var(--space-2) }
+}

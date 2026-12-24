@@ -113,6 +113,7 @@ async fn run_loop<
 ) -> Result<std::process::ExitCode> {
     let initial_echo = executor.initial_echo().await;
     terminal::Terminal::banner(
+        runtime.catalog().notice(),
         initial_echo.as_ref(),
         executor.initial_warning.take().as_deref(),
     )?;

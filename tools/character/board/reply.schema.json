@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["text", "marks"],
+  "properties": {
+    "text": { "type": "string" },
+    "marks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["image", "left", "top", "width", "height"],
+        "properties": {
+          "image": { "type": "string" },
+          "left": { "type": "integer" },
+          "top": { "type": "integer" },
+          "width": { "type": "integer" },
+          "height": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

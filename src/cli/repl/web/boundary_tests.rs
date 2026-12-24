@@ -2,17 +2,17 @@ use super::*;
 
 #[test]
 fn opening_images_use_the_bundled_scene_ids_only() {
-    use nekos::components::adv::opening_background;
+    let catalog = crate::catalog_fixture::catalog();
     assert_eq!(
-        opening_background(Some("la-soleil-friday")),
+        catalog.opening_background(Some("la-soleil-friday")),
         Some("/adv/living-morning.png")
     );
     assert_eq!(
-        opening_background(Some("la-soleil-sunday")),
+        catalog.opening_background(Some("la-soleil-sunday")),
         Some("/adv/living-dawn.png")
     );
     for scene in [None, Some("cafe"), Some("../la-soleil-friday")] {
-        assert_eq!(opening_background(scene), None);
+        assert_eq!(catalog.opening_background(scene), None);
     }
 }
 
@@ -30,6 +30,40 @@ fn wire(headers: HeaderMap, method: Method, path: &str, body: &[u8]) -> WireRequ
         path: path.to_owned(),
         headers,
         body: Bytes::copy_from_slice(body),
+    }
+}
+
+#[test]
+fn portrait_paths_are_paired_and_restrict_the_edition_and_actor_key() {
+    let path = "/api/adv/actors/v1-internal/vanilla.png";
+    let request = wire(headers(), Method::GET, path, &[]);
+    assert_eq!(
+        decode(&request, "localhost", |_| false)
+            .err()
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(
+        matches!(decode(&request,"localhost",|_|true).unwrap().into_action(),Action::Portrait(s) if s=="vanilla")
+    );
+    for bad in [
+        "../vanilla.png",
+        "VANILLA.png",
+        "vanilla.png/other",
+        "%2e%2e.png",
+        ".png",
+    ] {
+        let req = wire(
+            headers(),
+            Method::GET,
+            &path.replace("vanilla.png", bad),
+            &[],
+        );
+        assert_eq!(
+            decode(&req, "localhost", |_| true).err().unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
     }
 }
 

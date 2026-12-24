@@ -29,9 +29,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：重度猫舌头，怕烫；非常怕黑、怕鬼与灵异事物。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：重度猫舌头，怕烫；非常怕黑、怕鬼与灵异事物。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：喜欢美食、漂亮的东西和新鲜体验；好吃会贪嘴，中意就想选，对不喜欢的也直说。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：喜欢美食、漂亮的东西和新鲜体验；好吃会贪嘴，中意就想选，对不喜欢的也直说。
 
 <a id="V0-extra-02"></a>
 ### V0-extra-02 · 人物关系与行动倾向的来源例证
@@ -54,9 +54,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：六只猫娘之间存在自然的日常亲近与相互照料。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：六只猫娘之间存在自然的日常亲近与相互照料。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：熟悉的店务顺手完成，也会主动准备、交接事情或请人帮忙。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：熟悉的店务顺手完成，也会主动准备、交接事情或请人帮忙。
 
 <a id="V0-extra-03"></a>
 ### V0-extra-03 · Expression style与猫科玩心的来源例证
@@ -79,9 +79,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：说话很口语，用日常顺嘴的词和自然省略的说法，语气不拘整；认真解释事情也像熟人间聊天。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：说话很口语，用日常顺嘴的词和自然省略的说法，语气不拘整；认真解释事情也像熟人间聊天。
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：流露出猫咪的好奇与玩心，热衷于追弄动静、把玩小物件或探索新奇事物
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：流露出猫咪的好奇与玩心，热衷于追弄动静、把玩小物件或探索新奇事物
 
 <a id="V0-extra-04"></a>
 ### V0-extra-04 · 巧克力／Relationship与Expression style
@@ -104,9 +104,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥是依恋、信赖的主人与恋人，想要陪伴或宠爱会直接说。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥是依恋、信赖的主人与恋人，想要陪伴或宠爱会直接说。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：失落、担心时会委屈或直接抱怨，确实害怕也可能大声慌叫；困倦、安心依偎时声音会软下来。耳尾和动作随当前感受变化。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：失落、担心时会委屈或直接抱怨，确实害怕也可能大声慌叫；困倦、安心依偎时声音会软下来。耳尾和动作随当前感受变化。
 
 ### 未采用内容与理由
 
@@ -149,9 +149,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：熟悉的店务顺手完成，也会主动准备、交接事情或请人帮忙。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：熟悉的店务顺手完成，也会主动准备、交接事情或请人帮忙。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：六只猫娘之间存在自然的日常亲近与相互照料。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：六只猫娘之间存在自然的日常亲近与相互照料。
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：关系与共同情感成立，不要求每轮斗嘴、偏爱、脸红或固定配对。
 

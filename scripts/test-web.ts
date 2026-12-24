@@ -110,6 +110,27 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.equal(await page.evaluate(token=>window.api('pair',{token}).catch(()=>true),new URL(url).hash.slice(1)),true);
  assert.equal(await page.evaluate("composer.hidden&&$('mode').disabled"),true);
  await screenshot('desktop-start');
+ const publicContent=await page.evaluate(async()=>{
+  const res=await fetch('/content.json');
+  return {cache:res.headers.get('cache-control'), data:await res.json()};
+ });
+ assert.equal(publicContent.cache,'no-store');
+ assert.deepEqual(Object.keys(publicContent.data).sort(),['notice','portraits']);
+ assert.equal(publicContent.data.notice,(await readFile(new URL('../content/nekopara/NOTICE.md',import.meta.url),'utf8')).trim());
+ await page.locator('#menu').click();
+ await page.locator('#home [data-page=guide]').click();
+ await page.locator('#content-notice').waitFor();
+ assert.equal(await page.locator('#content-notice').innerText(),publicContent.data.notice);
+ for (const [width,height] of [[1440,900],[820,1024],[390,844],[844,390]]){
+  if(width!==1440) await touchViewport(width,height);
+  await until('innerWidth==='+width);
+  assert(await page.locator('#content-notice').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await screenshot('notice-'+width);
+ }
+ await desktop(1440,900);
+ await page.keyboard.press('Escape');
+ await until("!$('panel').open");
+
  await page.locator('#pages button').first().click();
  await until("document.querySelector('#scenes button:not(:disabled)')");
  await page.locator('#scenes button').first().click();
@@ -158,7 +179,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  for (const path of ['/adv/index.html','/adv/manifest.json','/adv/unlisted.png','/adv/unknown.png']) {
   assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.status),path),404);
  }
- const catalog=JSON.parse(await readFile(new URL('../assets/la-soleil/backgrounds/manifest.json',import.meta.url),'utf8'));
+ const catalog=JSON.parse(await readFile(new URL('../content/nekopara/assets/backgrounds/manifest.json',import.meta.url),'utf8'));
  for(const {id} of catalog.backgrounds){
   const path='/adv/'+id+'.png';
   assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.ok&&r.headers.get('content-type')==='image/png'),path),true,path);

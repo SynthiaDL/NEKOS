@@ -127,6 +127,7 @@ fn build_orchestrator(
         .unwrap_or_default();
 
     let clients = Clients {
+        catalog: crate::common::catalog_fixture::catalog(),
         adv: None,
         draft: UnusedTurnClient,
         revision: UnusedTurnClient,
@@ -441,7 +442,10 @@ fn disabled_options_allows_unconfigured_client_while_enabled_requires_valid_clie
     assert!(msg.contains("disabled") && msg.contains("claude"), "{msg}");
 
     // Disabled options with disabled backend must succeed check() and prepare().
-    raw["options_config"] = options_file.path().to_str().unwrap().into();
+    let dir = tempfile::tempdir().unwrap();
+    crate::common::custom_pack(&mut raw, dir.path(), |pack| {
+        pack["options_config"] = options_file.path().to_str().unwrap().into();
+    });
     let disabled_runtime_toml = toml::to_string(&raw).unwrap();
     let checked = runtime_fixture
         .parse(&disabled_runtime_toml)

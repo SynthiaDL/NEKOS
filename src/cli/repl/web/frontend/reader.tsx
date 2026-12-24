@@ -1,10 +1,11 @@
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
-import { createStore } from 'solid-js/store'
+import { createEffect, createMemo, createSignal, createStore, flush, For, onFlush, onSettled, Show } from 'solid-js'
 import type { HistoryPage } from './boundary.ts'
 import type { Change, createClient, Direction } from './client.ts'
 import type { Bookmark } from './adv/playback.ts'
 import { pageId, paragraphs } from './adv/paragraphs.ts'
 import { formatTime, lineParts, playerAction } from './format.ts'
+import { Button } from './ui/Button.tsx'
+import historyStyles from './adv/History.module.css'
 import { readPreference, writePreference } from './preferences.ts'
 import { positionText, textPosition, type Destination, type TextPosition } from './reading-position.ts'
 
@@ -17,9 +18,9 @@ function Transcript(props: {turn: number, body: string, input?: string}) {
     <Show when={props.input}>{input =>
       <div class="input" aria-label="你的输入">
         <For each={paragraphs(input())}>{(line, i) => {
-          const id = pageId(props.turn, 'input', i())
+          const id = () => pageId(props.turn, 'input', i())
           const action = playerAction(line)
-          return <p id={'story-' + id} data-story-page={id}>
+          return <p id={'story-' + id()} data-story-page={id()}>
             <Show when={action !== null} fallback={line}>
               <span class="action-label">你的动作</span><span class="player-action">{action}</span>
             </Show>
@@ -28,9 +29,9 @@ function Transcript(props: {turn: number, body: string, input?: string}) {
       </div>
     }</Show>
     <For each={paragraphs(props.body)}>{(line, i) => {
-      const id = pageId(props.turn, 'body', i())
+      const id = () => pageId(props.turn, 'body', i())
       const {time, narration, speaker, action, text} = lineParts(line)
-      return <p id={'story-' + id} data-story-page={id} classList={{narration, 'story-time': !!time}}>
+      return <p id={'story-' + id()} data-story-page={id()} class={{narration, 'story-time': !!time}}>
         <Show when={speaker}><strong class="speaker">{speaker}：</strong></Show>
         <Show when={action}><em class="action">（{action}）</em></Show>
         {time ? <time datetime={time} title={time}>{text}</time> : text}
@@ -46,12 +47,20 @@ function Empty() {
   </>
 }
 
-export function createReader(client: Client, focusDraft: () => void, openSaves: (turn?: number) => void) {
-  const [history, setHistory] = createStore<HistoryPage>({before: 0, opening: null, openingBackground: null, turns: []})
+export function createReader(client: Client, focusDraft: () => void, openSaves: (turn?: number) => void,
+  openIdeas: () => void) {
+  const emptyHistory = (): HistoryPage => ({before: 0, opening: null, openingTime: null, openingBackground: null, turns: []})
+  const [history, setHistory] = createStore<HistoryPage>(emptyHistory())
   const [active, setActive] = createSignal(false)
   const [ready, setReady] = createSignal(false)
   const [writing, setWriting] = createSignal(false)
-  const [excerpt, setExcerpt] = createSignal('')
+  // An explicit history jump dismisses the preview for this submission.
+  // Progress updates within the same request must not reopen it.
+  const [dismissedReply, dismissReply] = createSignal<string>()
+  const pendingReply = createMemo(() => {
+    const reply = client.pendingReply()
+    return reply && reply.id !== dismissedReply() ? reply.text : undefined
+  })
   const [advTurn, setAdvTurn] = createSignal<number>()
   const [showJump, setShowJump] = createSignal(false)
   const [unread, setUnread] = createSignal(0)
@@ -65,6 +74,8 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
   let suspended = false, disposed = false, retryEarlier = false
 
   const newest = () => history.turns.at(-1)?.turn ?? 0
+  // The response boundary checks that this window is contiguous.
+  const turnTime = (turn: number) => turn === 0 ? history.openingTime : history.turns[turn - history.before - 1]?.time
   // The text scroll anchor only restores reading position. A fork target comes
   // from an explicit turn action, never the first visible paragraph.
   const viewTurn = () => active() ? advTurn() : undefined
@@ -89,19 +100,24 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
   }
 
   // A reconnect does not itself dispatch a scroll event at the top of the list.
-  createEffect(on(client.canLoad, available => {
-    if (available && retryEarlier && !active()) {
+  createEffect(client.canLoad, available => {
+    if (!available || !retryEarlier) return
+    onFlush(() => {
+      if (disposed || !retryEarlier || active() || !client.canLoad()) return
       retryEarlier = false
       if (story.scrollTop <= 80) void client.earlier()
-    }
-  }))
+    })
+  })
 
-  onMount(() => {
+  // A modal may close and dismiss the editor in the same event. Apply
+  // the committed writing state before a new turn decides whether to follow.
+  createEffect(writing, editing => { adv?.suspend(suspended || editing) })
+
+  onSettled(() => {
     // The rotate screen is inside the stage. Leave edit mode so its text-mode
     // action is reachable after turning a device with the keyboard open.
     const rotate = () => { if (portrait.matches && writing()) resume() }
     portrait.addEventListener('change', rotate)
-    onCleanup(() => portrait.removeEventListener('change', rotate))
     const observer = new ResizeObserver(() => {
       if (active() || !position) return
       if (!position.scroll && client.historyError()) rememberText()
@@ -109,28 +125,32 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
     })
     observer.observe(story)
     observer.observe(pages)
-    onCleanup(() => observer.disconnect())
+    if (prefer) void enable()
+    return () => {
+      disposed = true
+      portrait.removeEventListener('change', rotate)
+      observer.disconnect()
+      adv?.destroy()
+      document.body.classList.remove('reading-adv')
+    }
   })
 
   function compose() {
     if (client.locked()) return
     if (adv && portrait.matches) toggle()
     if (adv) {
-      setExcerpt(adv.excerpt())
       setWriting(true)
-      adv.suspend(true)
+      flush() // The draft must be visible before focusing it.
     }
     focusDraft()
   }
   function resume() {
-    if (!writing()) return
+    if (!adv) return
     setWriting(false)
-    adv?.suspend(suspended)
     if (!suspended) root.focus({preventScroll: true})
   }
   function stop() {
     setWriting(false)
-    setExcerpt('')
     adv?.destroy()
     adv = null
     setReady(false)
@@ -146,6 +166,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
     stop()
     document.body.classList.remove('reading-adv')
     setActive(false)
+    flush() // Restore the scroll anchor against visible, up-to-date text.
     moveText(position ?? {turn: newest()})
   }
 
@@ -160,7 +181,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
     })
   }
 
-  function mount(start: Start) {
+  function mount(start: Start, initialReply = false) {
     const session = client.session()
     if (!prefer || !reader || !session) return
     const editing = writing() && !!start.bookmark
@@ -170,22 +191,28 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
     setActive(true)
     setAdvTurn(undefined)
     setReady(true)
+    flush() // Commit the history window and reveal the host before mounting.
     try {
       adv = reader.mountReplay(root, history, session.scene || '自由故事', start, {
-        onEnd: compose,
+        onEnd: compose, initialReply,
         interaction: {
-          locked: client.locked, loading: client.loading, historyActions: Navigation,
-          onTurn: setAdvTurn, onText: toggle, onFork: openSaves, onRead: resume,
+          locked: client.locked, loading: client.loading, pendingReply,
+          historyActions: Navigation, turnTime,
+          onTurn: setAdvTurn, onText: toggle, onFork: openSaves,
+          onRead: () => {
+            const reply = client.pendingReply()
+            if (reply) dismissReply(reply.id)
+            resume()
+          },
+          onIdeas: openIdeas,
+          onHistoryClose: () => { if (writing() && !suspended) focusDraft() },
         },
         onEarlier: client.before() ? () => earlier('previous') : undefined
       })
       setReady(!!adv)
-      if (editing && adv) {
-        setExcerpt(adv.excerpt())
-        setWriting(true)
-      }
-      adv?.suspend(suspended || writing())
-      if (adv && !suspended && !writing() && !start.log) root.focus({preventScroll: true})
+      if (editing && adv) setWriting(true)
+      adv?.suspend(suspended || editing)
+      if (adv && !suspended && !editing && !start.log) root.focus({preventScroll: true})
     } catch {
       prefer = false
       client.warn('ADV 阅读加载失败，已切回文字阅读。')
@@ -222,22 +249,24 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
       setShowJump(false)
       setUnread(0)
       setWriting(false)
-      setHistory(data ?? {before: 0, opening: null, openingBackground: null, turns: []})
+      setHistory(() => data ?? emptyHistory())
       if (data && prefer && reader) mount({previous: false})
       else showText()
       return
     }
 
-    if (change === 'append') {
-      resume()
+    if (change === 'append' || change === 'reply') {
+      if (writing()) resume()
       const row = data.turns.at(-1)!
-      setHistory('turns', history.turns.length, row)
+      setHistory(draft => { draft.turns.push(row) })
+      flush() // Both the playback clock and text scroll measurements use this turn.
       bookmark = undefined
       if (position?.end) position = undefined
       if (reader && adv) {
-        try { adv.append(reader.replayPages({turns: [row]})) }
-        catch { mount({previous: false}) }
-      } else if (active()) mount({previous: false})
+        const retain = change === 'reply' && dismissedReply() === client.state()?.last.id
+        try { adv.append(reader.replayPages({turns: [row]}), retain ? 'retain' : change) }
+        catch { mount({previous: false}, change === 'reply') }
+      } else if (active()) mount({previous: false}, change === 'reply')
       else if (!position) latest()
       else {
         setUnread(count => count + 1)
@@ -249,21 +278,21 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
     // Older pages are prepended. Keep the current page or scroll anchor, even if
     // the user changed modes or continued reading while waiting for the request.
     const current = adv?.bookmark()
-    setHistory({...data, turns: [...data.turns, ...history.turns]})
+    const {turns, ...metadata} = data
+    setHistory(draft => {
+      Object.assign(draft, metadata)
+      draft.turns.unshift(...turns)
+    })
     if (active()) {
-      const log = root.querySelector('#adv-log[open] .dialog-body')
       mount({
         bookmark: current, previous: change === 'previous' && current?.id === beforePage,
-        log: log ? {distance: log.scrollHeight - log.scrollTop} : undefined,
+        log: adv?.logPosition(),
       })
-    } else if (position) moveText(position)
+    } else if (position) {
+      flush()
+      moveText(position)
+    }
   }
-  if (prefer) void enable()
-  onCleanup(() => {
-    disposed = true
-    stop()
-    document.body.classList.remove('reading-adv')
-  })
 
   function Mode() {
     return <button id="mode" onClick={toggle} disabled={!client.session()}
@@ -289,10 +318,10 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
     return client.historyError() ? '重新加载' : '更早回合'
   }
   function Navigation(props: {close: () => void}) {
-    return <nav id="adv-nav">
-      <button id="adv-earlier" disabled={!client.canLoad()} title={client.historyError() || undefined}
-        onClick={() => earlier('older')}>{earlierLabel()}</button>
-      <button id="adv-latest" onClick={() => { props.close(); latest() }}>最新回合</button>
+    return <nav class={historyStyles.navigation} aria-label="回合导航">
+      <Button id="adv-earlier" variant="quiet" size="sm" disabled={!client.canLoad()}
+        title={client.historyError() || undefined} onClick={() => earlier('older')}>{earlierLabel()}</Button>
+      <Button id="adv-latest" variant="outline" size="sm" onClick={() => { props.close(); latest() }}>最新回合</Button>
     </nav>
   }
   function Heading(props: {turn: number, time?: string}) {
@@ -313,9 +342,9 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
           <Show when={!client.session()}>
             <div class="intro"><img src="/192.png" alt=""/><h3>NEKOS</h3>
               <p role="status">{client.state() ? '从一段新的故事开始，或接着上次阅读。' : client.notice() || '正在连接…'}</p>
-              <Show when={client.state()}><button class="primary" onClick={() => openSaves()}>选择场景或存档</button></Show>
+              <Show when={client.state()}><Button variant="primary" onClick={() => openSaves()}>选择场景或存档</Button></Show>
               <Show when={!client.state() && client.notice()}>
-                <button id="story-connect" onClick={() => void client.reconnect()}>重新连接</button>
+                <Button id="story-connect" onClick={() => void client.reconnect()}>重新连接</Button>
               </Show>
             </div>
           </Show>
@@ -326,7 +355,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
             <div class="story-history">
               <Show when={client.before()} fallback={<small>已到开场</small>}>
                 <Show when={client.historyError()}><small role="alert">{client.historyError()}</small></Show>
-                <button id="story-earlier" aria-live="polite" disabled={!client.canLoad()} onClick={() => earlier('retain')}>{earlierLabel()}</button>
+                <Button id="story-earlier" aria-live="polite" disabled={!client.canLoad()} onClick={() => earlier('retain')}>{earlierLabel()}</Button>
               </Show>
             </div>
           </Show>
@@ -344,11 +373,16 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
           }</For>
         </article>
       </main>
-      <div id="adv" ref={root} hidden={!ready()} classList={{"adv-writing": writing()}}/>
-      <div id="adv-empty" class="story-empty" hidden={!active() || ready()}><Empty/></div>
+      <div id="adv" ref={root} hidden={!ready()} class={{'adv-writing': writing()}}/>
+      <div id="adv-empty" class="story-empty" hidden={!active() || ready()}>
+        <Show when={active() && !ready() && pendingReply()} fallback={<Empty/>}>
+          {text => <div data-pending-reply="" role="status"><h3>你的回复</h3><p>{text()}</p></div>}
+        </Show>
+      </div>
     </>
   }
 
-  return { Mode, Jump, Readers, publish, compose, resume, active, ready, writing, excerpt, viewTurn,
+  return { Mode, Jump, Readers, publish, compose, resume, active, ready, writing, viewTurn,
+    history: () => adv?.history(),
     suspend(value: boolean) { suspended = value; adv?.suspend(value || writing()) } }
 }

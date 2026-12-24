@@ -24,11 +24,13 @@ export type Bookmark = {
   complete: boolean
 }
 
-export function pageAction(page: Page) {
+type Line = Pick<Page, 'origin' | 'speaker' | 'text' | 'silent'>
+
+export function pageAction(page: Line) {
   return page.origin === 'input' && !page.speaker ? playerAction(page.text) : null
 }
 
-export function pageText(page: Page) {
+export function pageText(page: Line) {
   if (page.silent) return '……'
   return page.origin === 'body' ? formatLine(page.text) : pageAction(page) ?? page.text
 }
@@ -58,6 +60,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   let paint: (progress: number) => void, complete: boolean | undefined, visibleCount: number
   let frame = 0, last = 0, auto = false, idle = 0, stopped = false
   let furthest = 0, restoreScroll: number | undefined
+  let deferredReply: number | undefined
   const preload = new Map<string, HTMLImageElement>()
   const boundary = () => pages[index + 1]?.turn !== pages[index].turn
   const position = () => ({index, page: pages[index], total: pages.length, boundary: boundary()})
@@ -71,7 +74,12 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   function wake() {
     cancelAnimationFrame(frame)
     last = performance.now()
-    if (!stopped && !ui.paused()) frame = requestAnimationFrame(update)
+    if (stopped || ui.paused()) return
+    if (deferredReply !== undefined) {
+      goTo(deferredReply)
+      return
+    }
+    frame = requestAnimationFrame(update)
   }
 
   function hasUnreadLines() {
@@ -148,6 +156,8 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
 
   function display(next: number, settled = false, mark?: Bookmark) {
     if (!Number.isInteger(next) || !pages[next] || stopped) return
+    // A deliberate jump from the log supersedes any deferred navigation.
+    deferredReply = undefined
     index = next
     furthest = Math.max(furthest, index)
     const page = pages[index]
@@ -205,20 +215,26 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     preload.clear()
   }
 
-  function append(rows: unknown) {
+  function append(rows: unknown, source: 'reply' | 'append' | 'retain' = 'append') {
     if (stopped) return
     const batch = readStory({ title, pages: rows }, document.baseURI)
     const target = pages.length
     if (batch.pages.some(p => ids.has(p.id))) throw new TypeError('新增页重复')
-    const follow = pages[index].turn === pages[target - 1].turn && !ui.paused()
+    const reply = source === 'reply' && batch.pages[0].origin === 'input'
+    const follow = source !== 'retain' && (reply || pages[index].turn === pages[target - 1].turn) && !ui.paused()
     for (const p of batch.pages) {
       pages.push(p)
       ids.add(p.id)
     }
     if (follow) {
       setAuto(false)
-      display(target)
+      // The sender has already read the line. Keep it complete through the
+      // handoff, including at slow typing speeds.
+      display(target, reply)
     } else {
+      // Leave a paused menu or hidden stage alone, then land on the input
+      // when reading resumes, even if the tab was in the background at commit.
+      if (reply) deferredReply = target
       ui.onPage(position())
     }
   }

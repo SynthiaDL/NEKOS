@@ -175,6 +175,7 @@ impl Harness {
         let script = Arc::new(Mutex::new(VecDeque::from(steps)));
         let options_client = ScriptedOptionsClient(Arc::clone(&script));
         let clients = nekos::orchestrator::Clients {
+            catalog: crate::catalog_fixture::catalog(),
             adv: None,
             draft: ScriptedTurnClient,
             revision: ScriptedTurnClient,

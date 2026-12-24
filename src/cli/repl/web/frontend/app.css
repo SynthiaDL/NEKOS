@@ -1,23 +1,4 @@
-/* The text reader and the ADV stage share one paper, ink and focus palette. */
 :root {
-  color-scheme: light dark;
-  --paper: light-dark(#f9f8f2, #161d1b);
-  --card: light-dark(#fffefa, #1e2926);
-  --surface: light-dark(#fffef8f5, #1a2522f5);
-  --ink: light-dark(#23302d, #e9eee7);
-  --muted: light-dark(#566761, #afc0b8);
-  --line: light-dark(#d8dfd5, #3c4c46);
-  --field-line: light-dark(#7c9086, #849d93);
-  --tint: light-dark(#e1f0e7, #233f35);
-  --accent: light-dark(#215f4f, #a6dec4);
-  --solid: light-dark(#215f4f, #296957);
-  --gold: light-dark(#885723, #edca8c);
-  --danger: light-dark(#9a3827, #ffb6a6);
-  --focus: light-dark(#995b14, #f8ce84);
-  --shadow: 0 3px 18px #17382f14, 0 0 0 1px #18382d0a;
-  --size: 18px;
-  --ui: system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --prose: "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", var(--ui);
   --inset: max(clamp(12px, 3vw, 30px), env(safe-area-inset-left), env(safe-area-inset-right));
   --bottom: env(safe-area-inset-bottom, 0px);
   --rail: max(var(--inset), (100% - 1080px) / 2);
@@ -37,13 +18,11 @@ body {
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap;
 }
-.row, body > header, #composer nav, #reply-info, #reviewing { display: flex; align-items: center; gap: 10px }
-.row input, .row textarea { flex: 1; min-width: 0 }
+body > header { display: flex; align-items: center; gap: 10px }
 small, time, #link, #identity { display: block; color: var(--muted); font: 14px/1.5 var(--ui) }
 h3 { font-size: 1rem; margin: 18px 0 8px }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.7 ui-monospace, Consolas, var(--ui); user-select: text }
 summary { color: var(--accent); padding: 12px 0; cursor: pointer }
-kbd { padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; font: 600 .9em var(--ui) }
 button, input, textarea, select {
   font: inherit; color: inherit; min-height: 44px; max-width: 100%; padding: 9px 14px;
   border: 1px solid var(--field-line); border-radius: 12px; background: var(--card);
@@ -56,20 +35,15 @@ textarea { resize: vertical; max-height: min(26dvh, 192px); line-height: 1.5; fo
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1 }
 button:disabled, select:disabled { cursor: default; opacity: .62 }
 input:disabled, textarea:disabled { color: var(--muted); background: var(--paper); opacity: 1 }
-.quiet { background: transparent; border-color: transparent }
-.danger { color: var(--danger) }
-.primary { color: white; background: var(--solid); border-color: transparent }
-#accept.danger { background: #973627; color: white; border-color: transparent }
 @media (hover: hover) {
-  button:enabled:not(.primary):hover { background-color: var(--tint) }
-  button.primary:enabled:hover { filter: brightness(1.06) }
+  :where(button:enabled):hover { background-color: var(--tint) }
 }
 button:enabled:active { filter: brightness(.88) }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
 :is(input, textarea, select):focus {
   outline: 2px solid var(--accent); outline-offset: -2px; border-color: transparent;
 }
-::selection { color: var(--ink); background: light-dark(#b8e4ce, #406c5c) }
+::selection { color: var(--ink); background: var(--selection) }
 
 /* Keep the story column readable without narrowing the entire window. */
 body > header {
@@ -83,15 +57,11 @@ body > header > div {
 body > header b { font-weight: 750; letter-spacing: .16em; color: var(--accent) }
 #subtitle { grid-column: 1 / -1 }
 #identity, #subtitle { display: flex; align-items: baseline; min-width: 0; gap: 4px; white-space: nowrap }
-#identity span, #subtitle span, #author { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#identity span, #subtitle span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 #identity { font-size: 14px }
-#menu, #send {
+#menu {
   display: inline-grid; place-items: center; flex: none;
   width: 46px; height: 46px; padding: 0; font-size: 21px;
-}
-#send svg { width: 22px; height: 22px }
-#send:disabled {
-  opacity: 1; color: light-dark(#516b61, #bcd1c7); background: light-dark(#e0ebe4, #354d45);
 }
 #menu { border-color: transparent; background: transparent }
 #mode { background: var(--tint); border-color: transparent; padding: 6px 14px; font-size: 14px; white-space: nowrap }
@@ -128,7 +98,7 @@ body > header b { font-weight: 750; letter-spacing: .16em; color: var(--accent) 
 }
 .intro h3::before, .intro h3::after { content: ""; width: 34px; height: 1px; background: var(--gold); opacity: .5 }
 .intro p, .story-empty p { margin: 10px auto 24px; color: var(--muted); text-wrap: balance }
-.intro .primary { min-height: 48px; padding-inline: 24px }
+.intro [data-variant=primary] { min-height: 48px; padding-inline: 24px }
 .story-empty h3 { color: var(--gold); font: 600 1.35em/1.5 var(--prose) }
 .story-empty p span { white-space: nowrap }
 .story-history { text-align: center; line-height: 1; margin-bottom: 10px }
@@ -164,88 +134,10 @@ body > header b { font-weight: 750; letter-spacing: .16em; color: var(--accent) 
 #pages .story-time time { margin: 0 0 1em; color: var(--gold) }
 #story:focus-visible { outline-offset: -3px }
 
-/* Composer and task controls */
-#composer {
-  flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
-  padding: 10px var(--writing) calc(14px + var(--bottom));
-  border-top: 1px solid var(--line); background: var(--card);
-}
-#composer nav { gap: 7px; min-width: 0 }
-#composer nav button, #reviewing button {
-  flex: none; min-height: 40px; padding: 6px 13px; border-radius: 10px;
-  font-size: 15px; white-space: nowrap;
-}
-#author { order: 1; margin-left: auto; font-weight: 400 }
-#resume { order: 3; margin-left: 6px }
-#shortcut {
-  order: 2; border-left: 1px solid var(--line); margin-left: 6px; padding-left: 13px;
-  white-space: nowrap; font-size: 13px;
-}
 .story-jump { display: contents }
 #story-latest { order: 2; margin-left: 6px; background: var(--tint); border-color: transparent }
-#composer nav:has(#story-latest) #shortcut { display: none }
-#composer .row { min-width: 0; align-items: end }
-#draft { min-height: 46px; padding: 8px 13px }
-#reply-info { grid-column: 1 / -1; min-width: 0 }
-#reply-context {
-  flex: 1; min-width: 0; color: var(--muted); font-size: var(--size);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  padding-left: .7em; border-left: 3px solid var(--accent);
-}
-#reviewing {
-  margin-left: auto; color: var(--gold); gap: 10px; flex: none;
-  font-size: 14px; line-height: 1.45;
-}
-#reviewing span { flex: 1; min-width: 0; overflow-wrap: anywhere; text-wrap: balance }
-#reviewing button { color: inherit }
-#status, #panel-status { flex: none; overflow: auto; overscroll-behavior: contain; max-height: min(160px, 32dvh) }
-#notice, #warning, #progress {
-  display: flex; gap: 8px; align-items: center; min-width: 0;
-  font-size: 14px; color: var(--ink); padding: 5px 12px;
-  background: var(--tint); overflow-wrap: anywhere; white-space: pre-wrap;
-}
 #status > div { padding-inline: var(--writing) }
-#notice > span, #warning > span, #phase { flex: 1; min-width: 0 }
-:is(#notice, #warning)[data-kind=error] {
-  color: var(--danger); background: light-dark(#fbeae4, #412620);
-}
-:is(#notice, #warning)[data-kind=info] { background: light-dark(#f7eddb, #3d3220); color: var(--gold) }
-#status button, #panel-status button { flex: none; font-size: 14px; min-height: 38px; padding: 4px 12px }
-#status #dismiss, #panel-status #dismiss {
-  color: inherit; background: transparent; border-color: transparent;
-  font-size: 20px; line-height: 1; width: 40px; padding: 0;
-}
-#phase::before {
-  content: ""; display: inline-block; vertical-align: -.12em; margin-right: 9px;
-  width: .8em; height: .8em; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%;
-}
-@media (prefers-reduced-motion: no-preference) {
-  #phase::before { animation: progress 1.2s linear infinite }
-}
-@keyframes progress { to { transform: rotate(1turn) } }
-
-/* Menu and inline confirmations */
-#home { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)) }
-#home button { display: flex; align-items: center; gap: 12px; min-height: 52px; text-align: left }
-#home svg { width: 20px; height: 20px; flex: none }
-#home [data-page=debug] { color: var(--muted); font-weight: 500 }
-#home button:last-child:nth-child(odd) { grid-column: 1 / -1 }
-.idea-request, .idea { display: flex; gap: 12px; align-items: center }
-#hint { min-width: 0; flex: 1 }
-#suggest, .idea .row { flex: none }
-.idea { justify-content: space-between; padding-block: 16px; border-bottom: 1px solid var(--line) }
-.idea:last-child { padding-bottom: 0; border: 0 }
-.idea > div { min-width: 0 }
-.idea p { margin: 0; white-space: pre-wrap; font-size: var(--size); line-height: 1.7 }
-.idea small { margin-top: 6px; font-size: max(14px, .88 * var(--size)) }
-#ideas .tip { font-size: 14px; color: var(--muted); margin: 12px 0 0 }
-#ideas .review-note { color: var(--gold); font-size: 14px; margin: 0 0 6px }
-#ideas .tip:first-child, #ideas .review-note + .tip { margin: 0 0 12px }
-#guide h3:first-child, #confirm-text { margin-top: 0 }
-#guide p { margin: 8px 0; line-height: 1.7 }
-#confirm-text, #preview, #answer { font: var(--size)/1.7 var(--ui); white-space: pre-wrap }
-#preview { padding: 12px; background: var(--tint); border-radius: 12px; max-height: 30dvh; overflow: auto }
-#confirm .row { flex-wrap: wrap; justify-content: flex-end; gap: 8px }
+#answer { font: var(--size)/1.7 var(--ui) }
 
 /* Shared ADV player. The host menu and mode control frame the stage header. */
 body.reading-adv {
@@ -256,6 +148,7 @@ body.reading-adv {
 #adv, #adv-empty { flex: 1; min-height: 0 }
 #adv { background: var(--paper); color-scheme: inherit }
 #adv-empty { display: grid; align-content: safe center; width: 100%; padding-inline: var(--edge) }
+#adv-empty [data-pending-reply] { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--size) }
 .reading-adv > header {
   position: absolute; z-index: 3; left: var(--edge); right: var(--edge); top: var(--top);
   background: transparent; padding: 0; border: 0; pointer-events: none; justify-content: space-between;
@@ -269,10 +162,8 @@ body.reading-adv {
 .reading-adv #identity { max-width: 45% }
 .reading-adv :is(#menu, #mode), #adv .adv-head :is(div, button) {
   align-items: center; justify-content: center;
-  height: var(--chip); min-height: var(--chip); padding-block: 0; border-radius: 12px;
-  font-size: var(--chip-text); line-height: 1.4; color: var(--ink);
-  border: 0; background: var(--surface); backdrop-filter: blur(14px);
-  box-shadow: var(--shadow); pointer-events: auto;
+  height: var(--chip); min-height: var(--chip); padding-block: 0;
+  font-size: var(--chip-text); line-height: 1.4;
 }
 .reading-adv #menu { width: var(--chip); font-size: 19px }
 .reading-adv #mode { width: 58px; padding-inline: 4px }
@@ -285,27 +176,14 @@ body.reading-adv {
   top: var(--top); left: calc(var(--edge) + var(--chip) + 8px); right: calc(var(--edge) + 66px);
 }
 #adv .adv-title { border: 0; padding: 0 }
-#adv-nav { display: flex; align-items: center; gap: 4px; margin-left: auto; font-size: 14px }
-#adv-nav button { color: var(--accent) }
 .reading-adv:has(#adv.adv-hidden) > header { display: none }
-.reading-adv #composer {
-  padding-inline: var(--gutter); background: var(--surface); box-shadow: var(--shadow); backdrop-filter: blur(14px);
-}
-.reading-adv:has(#adv:not([hidden])) #composer {
-  position: absolute; z-index: 2; bottom: 0; left: 0; right: 0; border: 0;
-}
-.reading-adv #shortcut { display: none }
-.reading-adv #author { margin-left: 8px }
-@media (orientation: landscape) and (min-width: 854px) and (min-height: 540px) {
-  .reading-adv:has(#adv:not([hidden])) #composer {
-    inset-inline: var(--adv-inset); bottom: var(--adv-gap);
-    grid-template-columns: auto minmax(0, 1fr); gap: 12px 18px; align-items: center;
-    padding: clamp(18px, 2dvh, 24px) var(--adv-pad);
-    border: var(--adv-border); border-radius: var(--adv-radius); box-shadow: var(--adv-shadow);
-    backdrop-filter: blur(18px); background: var(--adv-paper);
-  }
-  .reading-adv #author { max-width: min(11em, 10vw) }
-  .reading-adv #composer nav button { min-height: 44px }
+
+/* Stage composition stays with the host. The modal owns its internal layout. */
+.reading-adv:has(dialog[open][data-variant=choices]) #composer.adv-band,
+.reading-adv:has(dialog[open][data-variant=choices]) .adv-box :is(.adv-tools,.adv-cue) { visibility: hidden }
+.reading-adv:has(dialog[open][data-variant=choices]) .adv-box { visibility: visible }
+@media (min-height: 301px) and (max-height: 374px) and (min-width: 540px) {
+  .reading-adv:has(dialog[open] [data-choice-tip]) :is(#mode,.adv-head nav) { visibility: hidden }
 }
 .reading-adv:has(#adv:not([hidden])) #status {
   position: absolute; z-index: 4; top: calc(var(--top) + var(--chip) + 8px);
@@ -314,47 +192,24 @@ body.reading-adv {
 }
 .reading-adv:has(#adv-empty:not([hidden])) > header { position: relative; margin: var(--top) var(--edge) 0; inset: auto }
 .reading-adv #status > div { padding-inline: 12px }
-.reading-adv #progress { background: var(--surface) }
 
-@media (pointer: coarse), (max-width: 760px), (max-height: 540px) {
-  #shortcut { display: none }
-}
 @media (max-width: 700px), (max-height: 540px) {
   body > header { padding-block: calc(5px + env(safe-area-inset-top)) 5px; gap: 7px }
   body > header > div { column-gap: 8px }
   #menu, #mode { min-height: 40px; height: 40px }
   #menu { width: 40px }
   #link, #identity, #subtitle { font-size: 13px }
-  #composer { gap: 6px; padding-block: 7px calc(8px + var(--bottom)) }
-  #composer nav, #reviewing { gap: 5px }
-  #composer nav button, #reviewing button { font-size: 14px; padding-inline: 10px }
-  #home button { min-height: 46px; padding-block: 8px }
   body.reading-adv { --top: max(8px, env(safe-area-inset-top)); --chip: 40px; --chip-text: 13px }
 }
 @media (max-width: 540px) {
-  #home { grid-template-columns: 1fr; gap: 6px }
-  #home button { gap: 16px }
-  .idea, .idea-request { flex-direction: column; align-items: stretch; gap: 8px }
-  #hint { flex: none }
-  #suggest { align-self: end }
-  .idea .row { justify-content: flex-end }
   #mode { padding-inline: 10px }
   #link[data-ok=true] { display: none }
   .reading-adv #identity { display: none }
-  #composer nav { gap: 4px }
-  #composer nav button, #reviewing button { padding-inline: 8px; min-width: 44px }
   .turn-meta { gap: 6px }
   .story-fork { padding-inline: 4px }
-  #reviewing { flex: 1; min-width: 0 }
-  #reply-info:has(#reviewing) #reply-context { display: none }
-  #adv-log > header { gap: 4px }
-  #adv-nav button { padding-inline: 6px; font-size: 13px }
 }
 @media (max-width: 390px) {
-  #composer nav button { padding-inline: 6px }
-  #composer nav:is(:has([data-run=":retry"]), :has(#story-latest)) #author { display: none }
   #story-latest { margin-left: auto }
-  #reviewing { font-size: 13px }
 }
 @media (max-height: 540px) {
   #pages { padding-block: 12px 20px }
@@ -364,13 +219,6 @@ body.reading-adv {
   .intro p, .story-empty p { margin: 4px 0 12px }
   .story-turn + .story-turn { margin-top: 1em }
   .turn-meta { margin-bottom: 6px }
-  #home { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
-  #home button { min-height: 42px; gap: 8px; font-size: 15px }
-  #composer nav button, #reviewing button { padding-inline: 8px }
-  /* At keyboard height, fit complete rows without narrow strips of the previous line. */
-  #draft { min-height: 40px; line-height: 38px; padding-block: 0; max-height: calc(2lh + 2px) }
-  #send { width: 40px; height: 40px; min-height: 40px }
-  #notice, #warning, #progress { padding-block: 2px }
 }
 @media (max-height: 540px) and (min-width: 540px), (max-height: 300px) {
   body:not(.reading-adv) > header > div {
@@ -381,25 +229,9 @@ body.reading-adv {
 @media (max-height: 300px) and (max-width: 440px) {
   body:not(.reading-adv) #identity { display: none }
 }
-@media (max-height: 540px) and (min-width: 540px) {
-  #composer { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 10px }
-  body:not(.reading-adv) #author { display: none }
-  .reading-adv #author { max-width: 6em }
-  #composer .row { gap: 6px }
-}
-@media (max-width: 360px) {
-  #composer nav:has(#story-latest):has([data-run=":retry"]) { gap: 2px }
-  #composer nav:has(#story-latest):has([data-run=":retry"]) button { padding-inline: 4px; font-size: 13px }
-}
 @media (max-height: 300px) {
-  #reply-info:not(:has(#reviewing)) { display: none }
   body.reading-adv { --chip: 36px; --top: max(6px, env(safe-area-inset-top)) }
   body > header { padding-block: env(safe-area-inset-top) 0 }
-  #composer { padding-block: 4px calc(4px + var(--bottom)); gap: 4px 8px }
-  #composer nav button, #reviewing button { min-height: 36px; padding-block: 4px }
-  #draft { max-height: calc(1lh + 2px) }
-  #status, #panel-status { max-height: max(40px, 22dvh) }
-  #status button, #panel-status button { min-height: 36px }
   #pages { padding-block: 3px 12px; line-height: 1.5 }
   .turn-meta { gap: 8px; margin-bottom: 2px; line-height: 1.35 }
 }

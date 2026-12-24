@@ -1,3 +1,5 @@
+import type { Box } from './alpha.ts'
+
 export interface RgbaImage {
   width: number
   height: number
@@ -17,6 +19,14 @@ export function pixelsEqual(a: RgbaImage, b: RgbaImage) {
 
 function samePixel(a: Uint8Array, b: Uint8Array, i: number) {
   return a[i] === b[i] && a[i + 1] === b[i + 1] && a[i + 2] === b[i + 2] && a[i + 3] === b[i + 3]
+}
+
+export function regionMask(width: number, height: number, boxes: readonly Box[]) {
+  const result = new Uint8Array(width * height)
+  for (const { left, top, width: w, height: h } of boxes)
+    for (let y = top; y < top + h; y++) result.fill(255, y * width + left, y * width + left + w)
+  if (!result.includes(255) || !result.includes(0)) throw new Error('局部修改必须保留未授权区域')
+  return result
 }
 
 export function checkPixels(id: string, original: RgbaImage, candidate: RgbaImage, allowed: Uint8Array) {
@@ -108,45 +118,4 @@ export function resizeRgbaBilinear(src: Uint8Array, sw: number, sh: number, dw: 
     }
   }
   return out
-}
-
-// The visitor receives a temporary view of the queue for one component.
-export function connectedComponents(
-  binaryMask: Uint8Array,
-  width: number,
-  height: number,
-  visit: (points: Int32Array) => void,
-) {
-  const total = width * height
-  const visited = new Uint8Array(total)
-  const queue = new Int32Array(total)
-  for (let i = 0; i < total; i++) {
-    if (!binaryMask[i] || visited[i]) continue
-    let head = 0
-    let tail = 0
-    queue[tail++] = i
-    visited[i] = 1
-    while (head < tail) {
-      const cur = queue[head++]
-      const cx = cur % width
-      const cy = (cur - cx) / width
-      if (cx > 0 && binaryMask[cur - 1] && !visited[cur - 1]) {
-        visited[cur - 1] = 1
-        queue[tail++] = cur - 1
-      }
-      if (cx + 1 < width && binaryMask[cur + 1] && !visited[cur + 1]) {
-        visited[cur + 1] = 1
-        queue[tail++] = cur + 1
-      }
-      if (cy > 0 && binaryMask[cur - width] && !visited[cur - width]) {
-        visited[cur - width] = 1
-        queue[tail++] = cur - width
-      }
-      if (cy + 1 < height && binaryMask[cur + width] && !visited[cur + width]) {
-        visited[cur + width] = 1
-        queue[tail++] = cur + width
-      }
-    }
-    visit(queue.subarray(0, tail))
-  }
 }

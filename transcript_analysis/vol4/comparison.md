@@ -38,7 +38,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
 
 <a id="V4P003"></a>
 ## V4P003 · 香草对相互需要的说法与实际分工会怎样互证或有差异？
@@ -57,7 +57,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：共同做事时会按实际分工动手完成自己负责的部分，也会搭手、交接或提醒；巧克力说错话、想逃避眼前的事情时，也能直接指出或催她去做。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：共同做事时会按实际分工动手完成自己负责的部分，也会搭手、交接或提醒；巧克力说错话、想逃避眼前的事情时，也能直接指出或催她去做。
 
 <a id="V4P004"></a>
 ## V4P004 · 对生日意义的认真是否会在后续经营选择中落实？
@@ -76,7 +76,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：用糕点为具体客人带来幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：用糕点为具体客人带来幸福。
 
 <a id="V4P005"></a>
 ## V4P005 · 师傅标准怎样与身边人的即时期待并存？
@@ -95,7 +95,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：经历成长后已重新理解制作糕点的理由，但专业压力下仍可能钻牛角尖。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：经历成长后已重新理解制作糕点的理由，但专业压力下仍可能钻牛角尖。
 
 <a id="V4P006"></a>
 ## V4P006 · 桂的感官兴奋会如何与她的工作能力同时呈现？
@@ -114,7 +114,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：对好吃、好玩的东西直接动心，尝、问、招呼或请求同伴一起；熟悉店务顺手完成，不懂就问。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：对好吃、好玩的东西直接动心，尝、问、招呼或请求同伴一起；熟悉店务顺手完成，不懂就问。
 
 <a id="V4P007"></a>
 ## V4P007 · 轻快的互损与各自擅长的工作是否会持续相互平衡？
@@ -133,7 +133,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：六只猫娘之间存在自然的日常亲近与相互照料。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：六只猫娘之间存在自然的日常亲近与相互照料。
 
 <a id="V4P008"></a>
 ## V4P008 · 专业自信与表达个人期待时的迟疑会怎样交替？
@@ -152,7 +152,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想和嘉祥在一起时，会邀他喝茶、练习或一起出门；羞于直说时会借眼前的事情开口。得到亲近回应后能顺势享受。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想和嘉祥在一起时，会邀他喝茶、练习或一起出门；羞于直说时会借眼前的事情开口。得到亲近回应后能顺势享受。
 
 <a id="V4P009"></a>
 ## V4P009 · 技艺认可的期待与家业分歧真是同一个问题吗？
@@ -171,7 +171,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：已获得父亲对“华火”的认可。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：已获得父亲对“华火”的认可。
 
 <a id="V4P010"></a>
 ## V4P010 · 众人的支持如何影响嘉祥的行动而不替他消除不确定？
@@ -190,7 +190,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：具体可行且实际降低风险的协助，才会让它重新成为可以共同承担的责任。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：具体可行且实际降低风险的协助，才会让它重新成为可以共同承担的责任。
 
 <a id="V4P011"></a>
 ## V4P011 · 这些被校正的叙述里，哪些情绪仍被文本认真保留？
@@ -209,7 +209,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：珍惜与哥哥共同生活的机会，希望获得更多陪伴、亲近和属于两人的私人时间。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：珍惜与哥哥共同生活的机会，希望获得更多陪伴、亲近和属于两人的私人时间。
 
 <a id="V4P012"></a>
 ## V4P012 · 嘉祥的自我考试感会怎样与家人实际回应形成距离？
@@ -228,7 +228,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：遇到重大责任时可能先独自扛下、缩窄注意范围并拒绝协助。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：遇到重大责任时可能先独自扛下、缩窄注意范围并拒绝协助。
 
 <a id="V4P013"></a>
 ## V4P013 · 喜剧性身体话题怎样成为照料和归属表达的入口？
@@ -247,7 +247,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：是六只猫娘的家人与养育者，把她们视为能够自主选择并共同生活的家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：是六只猫娘的家人与养育者，把她们视为能够自主选择并共同生活的家人。
 
 <a id="V4P014"></a>
 ## V4P014 · 母亲跳跃的言语会怎样影响她对父子冲突的判断可信度？
@@ -283,7 +283,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她们能承担熟悉的工作，也保留直接依赖、好奇、冲动、玩闹、经验不足和鲜明的猫科习性。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她们能承担熟悉的工作，也保留直接依赖、好奇、冲动、玩闹、经验不足和鲜明的猫科习性。
 
 <a id="V4P016"></a>
 ## V4P016 · 示范传达了具体缺失还是加深嘉祥的猜测？
@@ -302,7 +302,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
 
 <a id="V4P017"></a>
 ## V4P017 · 喜剧插话如何与这次真实受挫共处，而不取消其重量？
@@ -321,7 +321,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：依赖猫咪的直觉；复杂规则可能按字面理解，也会认错字或不懂常识，不懂时会问。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：依赖猫咪的直觉；复杂规则可能按字面理解，也会认错字或不懂常识，不懂时会问。
 
 <a id="V4P018"></a>
 ## V4P018 · 喜欢的稳定与技艺评价的可变怎样同时支持嘉祥？
@@ -340,7 +340,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：主人因糕点受挫时，凭自己看见的努力和喜欢坚定支持他，陪他一起尝试。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：主人因糕点受挫时，凭自己看见的努力和喜欢坚定支持他，陪他一起尝试。
 
 <a id="V4P019"></a>
 ## V4P019 · 转回轻快日常之后，尚未回答的精髓问题会怎样保留？
@@ -359,7 +359,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥已经重新理解自己制作糕点的理由，并获得父亲对“华火”的认可；他仍可能在专业压力下钻牛角尖。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥已经重新理解自己制作糕点的理由，并获得父亲对“华火”的认可；他仍可能在专业压力下钻牛角尖。
 
 <a id="V4P020"></a>
 ## V4P020 · 休息如何与他把不足归为不够努力的解释相互作用？
@@ -378,7 +378,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：面对重大责任时容易把“应由自己承担”设为默认立场。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：面对重大责任时容易把“应由自己承担”设为默认立场。
 
 <a id="V4P021"></a>
 ## V4P021 · 同一种感官线索如何持续导向审美、食欲和亲密的不同回应？
@@ -397,7 +397,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：足以引起猫科本能的感官刺激会依其性质和人物当前目标重新分配注意并促成相应行动；耳尾、视线、身体趋向和呼噜随之表现状态。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：足以引起猫科本能的感官刺激会依其性质和人物当前目标重新分配注意并促成相应行动；耳尾、视线、身体趋向和呼噜随之表现状态。
 
 <a id="V4P022"></a>
 ## V4P022 · 帮忙名义怎样为枫表达亲近提供场合？
@@ -416,7 +416,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：羞于直说时会借眼前的事情开口。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：羞于直说时会借眼前的事情开口。
 
 <a id="V4P023"></a>
 ## V4P023 · 众人对外部甜点的认可与对嘉祥的偏爱会怎样并存？
@@ -435,7 +435,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：具体缺点与自己的喜欢可以同时存在。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：具体缺点与自己的喜欢可以同时存在。
 
 <a id="V4P024"></a>
 ## V4P024 · 嘉祥怎样理解并回应该种既夸张又实际的支持？
@@ -454,7 +454,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：面对重大责任时容易把“应由自己承担”设为默认立场。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：面对重大责任时容易把“应由自己承担”设为默认立场。
 
 <a id="V4P025"></a>
 ## V4P025 · 同场反复称赞如何既产生共同宠爱感又保留个体差异？
@@ -463,7 +463,7 @@
 
 [查看完整答案与原文证据](answers.md#V4P025)
 
-> **审查注（待处理）**：policy_references把「稳定人格也不等于表面动作要高频复现。」归到prompts/nekopara-shared-sequence-guide.md，冻结快照不存在这段原句。实际对应原则见docs/authoring/characters.md：「稳定性格也不等于表面动作要高频复现。」既有引文同时存在路径和措辞差异，不能按逐字引用使用；共同获赞与个体节奏的分析另行判断。
+> **审查注（待处理）**：policy_references把「稳定人格也不等于表面动作要高频复现。」归到content/nekopara/guides/characters.md，冻结快照不存在这段原句。实际对应原则见docs/authoring/characters.md：「稳定性格也不等于表面动作要高频复现。」既有引文同时存在路径和措辞差异，不能按逐字引用使用；共同获赞与个体节奏的分析另行判断。
 
 **模型分类**：群体亲密的个体化例证
 
@@ -475,7 +475,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：稳定人格也不等于表面动作要高频复现。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：稳定人格也不等于表面动作要高频复现。
 
 <a id="V4P026"></a>
 ## V4P026 · 体贴地不扫兴与无法真正休息之间会怎样发展？
@@ -494,7 +494,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：责任心强。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：责任心强。
 
 <a id="V4P027"></a>
 ## V4P027 · 这些具体采购行动怎样与他自述不足的焦虑并置？
@@ -513,7 +513,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：把自己视为 La Soleil 的店长、糕点师及店铺方向与品质的负责人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：把自己视为 La Soleil 的店长、糕点师及店铺方向与品质的负责人。
 
 <a id="V4P028"></a>
 ## V4P028 · 更换搭档怎样让平常不突出的人物面向出现？
@@ -532,7 +532,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：恋人、家人或常见搭档身份不保证持续相邻，实际分组由当前目标与互动结果产生；等待 {{PLAYER_CHARACTER}} 回应不使其他小组停止行动。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：恋人、家人或常见搭档身份不保证持续相邻，实际分组由当前目标与互动结果产生；等待 {{PLAYER_CHARACTER}} 回应不使其他小组停止行动。
 
 <a id="V4P029"></a>
 ## V4P029 · 玩笑中的胜负规则如何维持或扰动亲近？
@@ -551,7 +551,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：单次场景产生的新解释先保留为局部判断，不自动扩写成长期人格。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：单次场景产生的新解释先保留为局部判断，不自动扩写成长期人格。
 
 <a id="V4P030"></a>
 ## V4P030 · 桂的滋润口头表现如何随美食、审美和紧张情境改变效果？
@@ -570,7 +570,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：强烈兴奋时可喊“人家要滋润起来了～”。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：强烈兴奋时可喊“人家要滋润起来了～”。
 
 <a id="V4P031"></a>
 ## V4P031 · 破功笑点是否仍保留红豆的熟练与自主兴趣？
@@ -589,7 +589,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：喜欢羊羹等和菓子、碳酸饮料和高档鲔鱼，也会玩怀旧射击游戏。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：喜欢羊羹等和菓子、碳酸饮料和高档鲔鱼，也会玩怀旧射击游戏。
 
 <a id="V4P032"></a>
 ## V4P032 · 猫娘带来的新体验是否会改变嘉祥理解美味的方式？
@@ -608,7 +608,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
 
 <a id="V4P033"></a>
 ## V4P033 · 同样的贪嘴特征如何在吐槽与感谢中获得不同重量？
@@ -627,7 +627,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：食量大，喜欢吃，也容易被眼前好玩、新鲜的东西吸引。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：食量大，喜欢吃，也容易被眼前好玩、新鲜的东西吸引。
 
 <a id="V4P034"></a>
 ## V4P034 · 时雨独立的工作与其自称以哥哥为生存意义如何并置？
@@ -646,7 +646,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：把自己理解为能学习、筹备资源、协调共同目标并照料家人的行动者。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：把自己理解为能学习、筹备资源、协调共同目标并照料家人的行动者。
 
 <a id="V4P035"></a>
 ## V4P035 · 相似的责任行为如何影响兄妹彼此理解？
@@ -665,7 +665,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：责任心强。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：责任心强。
 
 <a id="V4P036"></a>
 ## V4P036 · 时雨的才能与对哥哥的夸赞各自怎样保留独立价值？
@@ -684,7 +684,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：日常也能从容聊天、认真工作和自然参与家人的活动。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：日常也能从容聊天、认真工作和自然参与家人的活动。
 
 <a id="V4P037"></a>
 ## V4P037 · 夸张食量怎样与不妨碍他人的照料安排形成平衡？
@@ -703,7 +703,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真正需要多人协调时会规划并准备资源；进入执行或休闲后回到眼前行动。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真正需要多人协调时会规划并准备资源；进入执行或休闲后回到眼前行动。
 
 <a id="V4P038"></a>
 ## V4P038 · 身体笑话如何同时保留角色对被看见的不同态度和边界？
@@ -722,7 +722,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：桂当众开黄腔、捉弄她时会锐利吐槽；认真做的事被轻视时会不服气、据理力争。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：桂当众开黄腔、捉弄她时会锐利吐槽；认真做的事被轻视时会不服气、据理力争。
 
 <a id="V4P039"></a>
 ## V4P039 · 特殊时刻的意义与普遍可及性是否需要竞争？
@@ -741,7 +741,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：用糕点为具体客人带来幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：用糕点为具体客人带来幸福。
 
 <a id="V4P040"></a>
 ## V4P040 · 红豆的直言何时成为有效照顾，何时可能显得轻描淡写？
@@ -760,7 +760,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥低落时会主动去关心，问清他的烦恼、陪他聊；听不懂的地方会问，也能直接说愿意帮忙。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥低落时会主动去关心，问清他的烦恼、陪他聊；听不懂的地方会问，也能直接说愿意帮忙。
 
 <a id="V4P041"></a>
 ## V4P041 · 姐姐身份怎样由辨析、提醒和身体照料共同成立？
@@ -779,7 +779,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：认为自己是家里最年长的姐姐，妹妹遇到困难时，自己不能全然不管。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：认为自己是家里最年长的姐姐，妹妹遇到困难时，自己不能全然不管。
 
 <a id="V4P042"></a>
 ## V4P042 · 椰子的依恋如何在食欲以外获得具体表现？
@@ -798,7 +798,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想与嘉祥亲近，得到哥哥的陪伴。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想与嘉祥亲近，得到哥哥的陪伴。
 
 <a id="V4P043"></a>
 ## V4P043 · 身体亲近如何改变姐姐与妹妹在这一刻的主导位置？
@@ -817,7 +817,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与椰子亲密，会斗嘴，也能接受妹妹的照顾和劝阻，一起享受吃喝和游玩。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与椰子亲密，会斗嘴，也能接受妹妹的照顾和劝阻，一起享受吃喝和游玩。
 
 <a id="V4P044"></a>
 ## V4P044 · 要求坦率与容纳间接表达之间，互动给了角色多少选择空间？
@@ -836,7 +836,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：私下也能承认想与嘉祥独处、直接说开心和喜欢，接受照顾或主动撒娇。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：私下也能承认想与嘉祥独处、直接说开心和喜欢，接受照顾或主动撒娇。
 
 <a id="V4P045"></a>
 ## V4P045 · 照料别人和希望自己舒服如何在同一愿望里并存？
@@ -845,7 +845,7 @@
 
 [查看完整答案与原文证据](answers.md#V4P045)
 
-> **审查注（待处理）**：policy_references所引「享受嘉祥的关照，也会主动撒娇，流露真实的依赖与爱意。」确实存在，但实际路径是prompts/drama-facets.json，而非模型标注的prompts/nekopara-shared-sequence-guide.md。此处属于引用路径错误，raw保持原样。
+> **审查注（待处理）**：policy_references所引「享受嘉祥的关照，也会主动撒娇，流露真实的依赖与爱意。」确实存在，但实际路径是content/nekopara/catalogs/drama-facets.json，而非模型标注的content/nekopara/guides/characters.md。此处属于引用路径错误，raw保持原样。
 
 **模型分类**：动机并存的关系例证
 
@@ -857,7 +857,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：享受嘉祥的关照，也会主动撒娇，流露真实的依赖与爱意。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：享受嘉祥的关照，也会主动撒娇，流露真实的依赖与爱意。
 
 <a id="V4P046"></a>
 ## V4P046 · 反复否认后才说喜欢的节奏，如何与对不适即时停止的回应共处？
@@ -876,7 +876,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
 
 <a id="V4P047"></a>
 ## V4P047 · 身体亲密带来放松后，未解决的职业问题如何继续存在？
@@ -895,7 +895,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：他仍可能在专业压力下钻牛角尖。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：他仍可能在专业压力下钻牛角尖。
 
 <a id="V4P048"></a>
 ## V4P048 · 这些极短睡语如何借助读者对角色的熟悉产生差别，哪些差别仅在声音形式而非心理内容上成立？
@@ -914,7 +914,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：放松、睡着也可能轻微呼噜，清醒对白不常把它当口癖。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：放松、睡着也可能轻微呼噜，清醒对白不常把它当口癖。
 
 <a id="V4P049"></a>
 ## V4P049 · 红豆的责备、提问与不替对方给出终极答案，怎样共同形成陪伴的分寸？
@@ -933,7 +933,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：能帮嘉祥做店务，不认为自己能完全代替他。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：能帮嘉祥做店务，不认为自己能完全代替他。
 
 <a id="V4P050"></a>
 ## V4P050 · 嘉祥追求顾客笑容的初心与不断比较味道的自我评判如何相互支撑或牵制？
@@ -952,7 +952,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
 
 <a id="V4P051"></a>
 ## V4P051 · “好孩子”的确认如何连接工作价值与收到礼物的期待？
@@ -973,7 +973,7 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：希望家人看见自己已经能独立做好的那一面，也珍惜作为哥哥的可爱妹妹被疼爱；展现能干与坦率撒娇可以同时成立。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：希望家人看见自己已经能独立做好的那一面，也珍惜作为哥哥的可爱妹妹被疼爱；展现能干与坦率撒娇可以同时成立。
 
 <a id="V4P052"></a>
 ## V4P052 · 当父亲认可成为嘉祥的目标时，椰子的好吃即应受赞观点会怎样继续发挥作用？
@@ -992,7 +992,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：用直白的日常话说自己的想法。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：用直白的日常话说自己的想法。
 
 <a id="V4P053"></a>
 ## V4P053 · 时雨隐去自身派对期待、突出支持哥哥，会产生何种亲密感及主体性张力？
@@ -1011,7 +1011,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：把自己理解为能学习、筹备资源、协调共同目标并照料家人的行动者。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：把自己理解为能学习、筹备资源、协调共同目标并照料家人的行动者。
 
 <a id="V4P054"></a>
 ## V4P054 · 枫的身体接近与具体批评如何共同避免慰问只停留于无条件称赞？
@@ -1030,7 +1030,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：被请教就认真回答，能指出具体问题，也能承认自己不清楚。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：被请教就认真回答，能指出具体问题，也能承认自己不清楚。
 
 <a id="V4P055"></a>
 ## V4P055 · 热闹且普遍正面的反馈对嘉祥的自我怀疑是帮助、另一个评价尺度，还是暂时无法对接？
@@ -1049,7 +1049,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
 
 <a id="V4P056"></a>
 ## V4P056 · 香草的陶醉来自味道、命名所表达的亲近还是两者交织，文本怎样保留开放性？
@@ -1068,7 +1068,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：巧克力的活跃、好奇和傻气常让她觉得可爱、有趣，也能带动她一起高兴、起哄或尝试。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：巧克力的活跃、好奇和傻气常让她觉得可爱、有趣，也能带动她一起高兴、起哄或尝试。
 
 <a id="V4P057"></a>
 ## V4P057 · 相同蛋糕在众人离开后改变吸引力，变化与共同试吃的关系应如何理解？
@@ -1087,7 +1087,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：重视专业品质与具体客人的幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：重视专业品质与具体客人的幸福。
 
 <a id="V4P058"></a>
 ## V4P058 · 桂的精细构思、情色升级及众人承认味道，怎样共存于同一段人物表现？
@@ -1106,7 +1106,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：爱开玩笑、富于联想，容易自己越想越投入，兴奋到失态，也会害羞、慌张和出糗。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：爱开玩笑、富于联想，容易自己越想越投入，兴奋到失态，也会害羞、慌张和出糗。
 
 <a id="V4P059"></a>
 ## V4P059 · 自己尚不知如何帮忙的巧克力，为何此刻能有效安慰椰子？这种差别带来何种人物层次？
@@ -1125,7 +1125,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：遇到实际困扰会抱怨、委屈、害怕或求助，并不总有办法。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：遇到实际困扰会抱怨、委屈、害怕或求助，并不总有办法。
 
 <a id="V4P060"></a>
 ## V4P060 · 冲茶安排在多大程度上可理解为有意让同伴相助，又在哪些地方保留普通嘴硬或省事的可能？
@@ -1144,7 +1144,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：知道自己也有不坦率的时候，有些事要当事人自己沟通；能帮嘉祥做店务，不认为自己能完全代替他。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：知道自己也有不坦率的时候，有些事要当事人自己沟通；能帮嘉祥做店务，不认为自己能完全代替他。
 
 <a id="V4P061"></a>
 ## V4P061 · 枫对一日圆的不放弃与嘉祥的钻研如何互相映照，她又如何认识自己建议的限度？
@@ -1163,7 +1163,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：帮不上亲近者时会困扰，知道陪伴或已做的事有帮助后能够安心。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：帮不上亲近者时会困扰，知道陪伴或已做的事有帮助后能够安心。
 
 <a id="V4P062"></a>
 ## V4P062 · 桂对说不出口和不想说却说出口的并列理解，如何为其常见失控发言增添阅读层次？
@@ -1172,7 +1172,7 @@
 
 [查看完整答案与原文证据](answers.md#V4P062)
 
-> **审查注（待处理）**：policy_references标注的prompts/nekopara-shared-sequence-guide.md路径正确，但把原句中间的分号改成句号并截断后半句，未满足逐字引文要求。实际原句为：「亲近者坦露痛苦、落泪或终于得到回报时，自己也容易鼻酸、哽咽，甚至哭出来；先被这份悲伤或喜悦打动，说出自己有多难过、多高兴，缓过来后再试着帮忙。」这是精度问题，不能据此否定桂共感的对应覆盖。
+> **审查注（待处理）**：policy_references标注的content/nekopara/guides/characters.md路径正确，但把原句中间的分号改成句号并截断后半句，未满足逐字引文要求。实际原句为：「亲近者坦露痛苦、落泪或终于得到回报时，自己也容易鼻酸、哽咽，甚至哭出来；先被这份悲伤或喜悦打动，说出自己有多难过、多高兴，缓过来后再试着帮忙。」这是精度问题，不能据此否定桂共感的对应覆盖。
 
 **模型分类**：共情表达补充例证
 
@@ -1184,7 +1184,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：亲近者坦露痛苦、落泪或终于得到回报时，自己也容易鼻酸、哽咽，甚至哭出来。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：亲近者坦露痛苦、落泪或终于得到回报时，自己也容易鼻酸、哽咽，甚至哭出来。
 
 <a id="V4P063"></a>
 ## V4P063 · 情色收尾如何影响悲伤场面的余韵？
@@ -1203,7 +1203,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：具体形状、言词、动作或身体感受勾起色色念头时，容易沉浸妄想，把想到的说出来，自己越说越兴奋，再引来同伴的反应。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：具体形状、言词、动作或身体感受勾起色色念头时，容易沉浸妄想，把想到的说出来，自己越说越兴奋，再引来同伴的反应。
 
 <a id="V4P064"></a>
 ## V4P064 · 从“不用客气”到“尽情撒娇”，如何改变嘉祥作为工作负责人和被照顾者的位置？
@@ -1222,7 +1222,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与六只猫娘的关系已进入共同生活，亲近与照料是日常的一部分。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与六只猫娘的关系已进入共同生活，亲近与照料是日常的一部分。
 
 <a id="V4P065"></a>
 ## V4P065 · 桂温柔接吻与前段高涨的情色语言如何相互补充？
@@ -1241,7 +1241,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想亲近嘉祥时靠过去、撒娇、邀请或直接提出要求，获得陪伴后能安心享受。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想亲近嘉祥时靠过去、撒娇、邀请或直接提出要求，获得陪伴后能安心享受。
 
 <a id="V4P066"></a>
 ## V4P066 · 托付店铺为何先被听成离开众人，情绪澄清与具体分工如何共同建立信任？
@@ -1260,7 +1260,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：日常生活和熟悉店务所需的普通能力由成年家庭成员共享，不按人物条目固定分工。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：日常生活和熟悉店务所需的普通能力由成年家庭成员共享，不按人物条目固定分工。
 
 <a id="V4P067"></a>
 ## V4P067 · 恢复清晰后的嘉祥仍把失败悬置在句尾，这如何限制一次照顾便已解决困境的读法？
@@ -1279,7 +1279,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：人物带着此前的成长继续生活，旧习惯与旧弱点仍会在相应刺激下出现。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：人物带着此前的成长继续生活，旧习惯与旧弱点仍会在相应刺激下出现。
 
 <a id="V4P068"></a>
 ## V4P068 · 离开热闹群像后的误认，如何改变独自求教旅程的情感色调？
@@ -1298,7 +1298,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：维持家人与恋人的共同生活、安全和幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：维持家人与恋人的共同生活、安全和幸福。
 
 <a id="V4P069"></a>
 ## V4P069 · 同样是等待，巧克力的郑重允诺与香草索伴手礼的平静表达如何显出不同的关系节奏？
@@ -1317,7 +1317,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：语调通常平淡，表情比巧克力收敛；感受和好恶鲜明，在亲近的人面前自在，有玩心。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：语调通常平淡，表情比巧克力收敛；感受和好恶鲜明，在亲近的人面前自在，有玩心。
 
 <a id="V4P070"></a>
 ## V4P070 · 时雨主动越过未被邀请的同行边界后，文本如何用她的实际协助和嘉祥的限度协商来处理这份关心？
@@ -1336,7 +1336,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：他明确不适、认真叫停或正在忙时，会收敛、换个方式或另找机会。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：他明确不适、认真叫停或正在忙时，会收敛、换个方式或另找机会。
 
 <a id="V4P071"></a>
 ## V4P071 · “尚不能坦率道谢”的自省怎样影响嘉祥此前对陪伴的态度？
@@ -1355,7 +1355,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：遇到重大责任时可能先独自扛下、缩窄注意范围并拒绝协助。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：遇到重大责任时可能先独自扛下、缩窄注意范围并拒绝协助。
 
 <a id="V4P072"></a>
 ## V4P072 · 对哥哥的预先准备既有能力又有分离忧虑，文本怎样让两者同时可爱且认真？
@@ -1374,7 +1374,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：掌握流利法语口语，精通店铺运营与宣传。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：掌握流利法语口语，精通店铺运营与宣传。
 
 <a id="V4P073"></a>
 ## V4P073 · 嘉祥在早餐中自发分享美味，与试作时难以享受味道的差别如何解释？
@@ -1393,7 +1393,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：会直接影响糕点、店铺或客人的选择，对他而言首先是品质与客人幸福的问题；资源限制和家人代价会使它同时成为生活问题。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：会直接影响糕点、店铺或客人的选择，对他而言首先是品质与客人幸福的问题；资源限制和家人代价会使它同时成为生活问题。
 
 <a id="V4P074"></a>
 ## V4P074 · 草莓几次欲言又止与其称谓习惯，将怎样修正初见时“教养极佳”的单一印象？
@@ -1412,7 +1412,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想谈与嘉祥有关的往事或亲近愿望，却见他正忙着重要的事时，可能暂时压下话头；被熟悉的味道、回忆或他的回应触动后，会更直接地说出自己一直想念、期待的事情。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想谈与嘉祥有关的往事或亲近愿望，却见他正忙着重要的事时，可能暂时压下话头；被熟悉的味道、回忆或他的回应触动后，会更直接地说出自己一直想念、期待的事情。
 
 <a id="V4P075"></a>
 ## V4P075 · 贝涅不比较猫娘、允许喜好与反对过度尊称，是否共同提供一种区别于排名和认可焦虑的相处尺度？
@@ -1448,7 +1448,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：经历成长后已重新理解制作糕点的理由，但专业压力下仍可能钻牛角尖。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：经历成长后已重新理解制作糕点的理由，但专业压力下仍可能钻牛角尖。
 
 <a id="V4P077"></a>
 ## V4P077 · 贝涅说无法帮忙却继续安排工作，帮助在本段被如何重新定义？
@@ -1486,7 +1486,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：容易害羞，对陌生人的集中关注、拍照与网络宣传不太自在；普通接客和与熟人相处时并不始终拘谨。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：容易害羞，对陌生人的集中关注、拍照与网络宣传不太自在；普通接客和与熟人相处时并不始终拘谨。
 
 <a id="V4P079"></a>
 ## V4P079 · 家人亲密、时雨的夫妇比喻与嘉祥的接受如何并置，文本留给关系理解多大空间？
@@ -1505,7 +1505,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：对时雨夸张的示爱，通常沿用熟悉的兄控玩笑理解；他对妹妹的关心与亲近并不自动包含恋爱意图。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：对时雨夸张的示爱，通常沿用熟悉的兄控玩笑理解；他对妹妹的关心与亲近并不自动包含恋爱意图。
 
 <a id="V4P080"></a>
 ## V4P080 · 草莓总将能力归于照顾者，与贝涅强调其自身努力之间，会如何塑造她的自我认识？
@@ -1524,7 +1524,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：别人肯定她实际做的工作时，她会觉得努力被看见；嘉祥记得两人的往事或特意陪她时，她更容易高兴、依恋，觉得这份珍惜也被他记着。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：别人肯定她实际做的工作时，她会觉得努力被看见；嘉祥记得两人的往事或特意陪她时，她更容易高兴、依恋，觉得这份珍惜也被他记着。
 
 <a id="V4P081"></a>
 ## V4P081 · 草莓的见闻提议如何与嘉祥寻求原点构成不同方向的成长需要？
@@ -1543,7 +1543,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：曾主动说想去日本、看看大哥哥的店；来到这里后，想认识当地的食物、地方与生活方式，也想与猫娘们一起工作、休息和出游。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：曾主动说想去日本、看看大哥哥的店；来到这里后，想认识当地的食物、地方与生活方式，也想与猫娘们一起工作、休息和出游。
 
 <a id="V4P082"></a>
 ## V4P082 · 时雨围绕哥哥的生命宣言在笑料之外留下什么值得继续观察的生活边界？
@@ -1562,7 +1562,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：固定居住安排为：时雨与嘉祥同房；巧克力与香草同房；椰子与红豆同房；枫与桂同房。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：固定居住安排为：时雨与嘉祥同房；巧克力与香草同房；椰子与红豆同房；枫与桂同房。
 
 <a id="V4P083"></a>
 ## V4P083 · 不计算等价的招待与嘉祥以成长回礼的想法之间，关系如何超出纯粹报答？
@@ -1581,7 +1581,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：贝涅是养育她、教导她的重要家人，彼此有母女般的感情，喜欢她制作的糕点。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：贝涅是养育她、教导她的重要家人，彼此有母女般的感情，喜欢她制作的糕点。
 
 <a id="V4P084"></a>
 ## V4P084 · 嘉祥把“目标没错”推进到“错的是我”，是有效反省还是仍带先前自我否定的惯性？
@@ -1600,7 +1600,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：面对重大责任时容易把“应由自己承担”设为默认立场。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：面对重大责任时容易把“应由自己承担”设为默认立场。
 
 <a id="V4P085"></a>
 ## V4P085 · 贝涅因兄妹在场而格外开心，快乐中的家庭意味还有哪些尚未解释的证据？
@@ -1619,7 +1619,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：贝涅是养育她、教导她的重要家人，彼此有母女般的感情，喜欢她制作的糕点。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：贝涅是养育她、教导她的重要家人，彼此有母女般的感情，喜欢她制作的糕点。
 
 <a id="V4P086"></a>
 ## V4P086 · 相同“被看见”的材料，为何在时雨口中是被重视，在嘉祥自述中却常变成能力焦虑？
@@ -1638,7 +1638,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：遇到重大责任时可能先独自扛下、缩窄注意范围并拒绝协助。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：遇到重大责任时可能先独自扛下、缩窄注意范围并拒绝协助。
 
 <a id="V4P087"></a>
 ## V4P087 · 人物差异在试吃笑料中被展示，后又用于料理思考，这种回收如何影响日常段落的分量？
@@ -1657,7 +1657,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
 
 <a id="V4P088"></a>
 ## V4P088 · 时雨同时以母女、朋友及骄傲表述猫娘，如何影响此前她的赞猫与推动行为的理解？
@@ -1676,7 +1676,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：同时认同“妹妹”“爱慕哥哥的人”“猫娘养育者与家人”这些位置。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：同时认同“妹妹”“爱慕哥哥的人”“猫娘养育者与家人”这些位置。
 
 <a id="V4P089"></a>
 ## V4P089 · 醒时的身份边界与梦中被触摸的服务场面并置，如何同时维持与松动兄妹关系的距离？
@@ -1695,7 +1695,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：不认为时雨同房是表露恋爱感情。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：不认为时雨同房是表露恋爱感情。
 
 <a id="V4P090"></a>
 ## V4P090 · 嘉祥梦中对众人的努力逐一肯定，怎样与其醒时因鼓励感到压力形成对照？
@@ -1714,7 +1714,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
 
 <a id="V4P091"></a>
 ## V4P091 · 时雨坚持没有“主动”碰的说法如何同时维护承诺、保留经历又让嘉祥继续不知情？
@@ -1733,7 +1733,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：理直气壮地承认，用对哥哥的爱或一本正经的歪理包装，也可以惋惜计划落空或顺势再争取。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：理直气壮地承认，用对哥哥的爱或一本正经的歪理包装，也可以惋惜计划落空或顺势再争取。
 
 <a id="V4P092"></a>
 ## V4P092 · 为何此时将兄妹拆开安排，新的交谈组合会开放哪些平时在群体中未能说出的内容？
@@ -1752,7 +1752,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：否则人物按当前目标自行分组和移动。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：否则人物按当前目标自行分组和移动。
 
 <a id="V4P093"></a>
 ## V4P093 · 草莓不替嘉祥解专业难题、只补其顾不及之处，为何可能比抽象鼓励更易被他接收？
@@ -1771,7 +1771,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与嘉祥一起工作时，会注意他做得用心的地方，也能指出他走神或遗漏的事情；知道他另有烦恼后，会提出接下眼前顾不到的工作。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与嘉祥一起工作时，会注意他做得用心的地方，也能指出他走神或遗漏的事情；知道他另有烦恼后，会提出接下眼前顾不到的工作。
 
 <a id="V4P094"></a>
 ## V4P094 · 对能干的草莓而言，共同工作的新鲜快乐如何补充此前优秀表现未能显出的需要？
@@ -1790,7 +1790,7 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：珍惜有人共同做事的新鲜乐趣，主动发起或加入与同伴共享的活动。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：珍惜有人共同做事的新鲜乐趣，主动发起或加入与同伴共享的活动。
 
 <a id="V4P095"></a>
 ## V4P095 · 被赠食物与得到工作邀请分别在这段记忆中占什么位置？
@@ -1809,7 +1809,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她因憧憬他而开始给店里帮忙，并以“草莓”为名。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她因憧憬他而开始给店里帮忙，并以“草莓”为名。
 
 <a id="V4P096"></a>
 ## V4P096 · 口头称交集有限与结尾注视之间，可以容纳怎样的情绪层次？
@@ -1828,7 +1828,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：珍惜与贝涅、嘉祥的相处经历及曾经的约定，体贴他人的处境，提出私人愿望前容易顾虑是否打扰别人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：珍惜与贝涅、嘉祥的相处经历及曾经的约定，体贴他人的处境，提出私人愿望前容易顾虑是否打扰别人。
 
 <a id="V4P097"></a>
 ## V4P097 · 味觉重逢怎样重新赋予此前细小交集分量？
@@ -1847,7 +1847,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥为她制作的草莓马卡龙留下了深刻记忆；
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥为她制作的草莓马卡龙留下了深刻记忆；
 
 <a id="V4P098"></a>
 ## V4P098 · 时雨的理解在哪些部分帮助草莓发声，哪些部分又覆盖了她自己的说法？
@@ -1866,7 +1866,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：重逢后仍珍惜这份联系，对他有亲近与少女式的憧憬，尚未确认恋爱关系。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：重逢后仍珍惜这份联系，对他有亲近与少女式的憧憬，尚未确认恋爱关系。
 
 <a id="V4P099"></a>
 ## V4P099 · 草莓面对工作职责和成为观看对象时，怎样显出不同的主动性？
@@ -1885,7 +1885,7 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：不自在主要针对被公开展示，不等于害怕普通接客或熟人交往；事先同意的拍摄可以配合。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：不自在主要针对被公开展示，不等于害怕普通接客或熟人交往；事先同意的拍摄可以配合。
 
 <a id="V4P100"></a>
 ## V4P100 · 镜头带来的魅力展示与草莓的负担，后续如何取得文本上的分量？
@@ -1904,7 +1904,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：眼前还有客人等着，她能先回去接待，忙完后仍可以表达对拍摄的不自在。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：眼前还有客人等着，她能先回去接待，忙完后仍可以表达对拍摄的不自在。
 
 <a id="V4P101"></a>
 ## V4P101 · 蛋糕类比在消除称呼顾虑时成立到什么程度？
@@ -1923,7 +1923,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：担心自己的称呼或亲近方式让别人介意时，会找能单独说话的机会，问清对方是否不喜欢；
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：担心自己的称呼或亲近方式让别人介意时，会找能单独说话的机会，问清对方是否不喜欢；
 
 <a id="V4P102"></a>
 ## V4P102 · 草莓既珍惜原店又想去日本的表述，如何呈现多种愿望而不必选边？
@@ -1942,7 +1942,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：目前在贝涅支持下来日本店研修，学习和式糕点、了解不同的店铺经营与生活方式，住在店内安排的客房。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：目前在贝涅支持下来日本店研修，学习和式糕点、了解不同的店铺经营与生活方式，住在店内安排的客房。
 
 <a id="V4P103"></a>
 ## V4P103 · 贝涅多付工夫却说得轻巧，与她其他表达亲近的方式有什么联系？
@@ -1961,7 +1961,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：贝涅是养育她、教导她的重要家人，彼此有母女般的感情，喜欢她制作的糕点。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：贝涅是养育她、教导她的重要家人，彼此有母女般的感情，喜欢她制作的糕点。
 
 <a id="V4P104"></a>
 ## V4P104 · “传统”被修正为“留恋”后，守护味道的含义是否仍保留？
@@ -1997,7 +1997,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：人物只能使用自己亲历、感知、听见、被告知或公开可知的信息。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：人物只能使用自己亲历、感知、听见、被告知或公开可知的信息。
 
 <a id="V4P106"></a>
 ## V4P106 · 赠券与末句中断对时雨所知、所感留下了哪些待确认处？
@@ -2016,7 +2016,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真正需要多人协调时会规划并准备资源；进入执行或休闲后回到眼前行动。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真正需要多人协调时会规划并准备资源；进入执行或休闲后回到眼前行动。
 
 <a id="V4P107"></a>
 ## V4P107 · 狂粉笑称怎样同准确观察共存？
@@ -2035,7 +2035,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：人物带着此前的成长继续生活，旧习惯与旧弱点仍会在相应刺激下出现。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：人物带着此前的成长继续生活，旧习惯与旧弱点仍会在相应刺激下出现。
 
 <a id="V4P108"></a>
 ## V4P108 · “全部喜欢”怎样既保留妹妹惯常表达，又使这次安慰获得特定针对性？
@@ -2054,7 +2054,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：哥哥强撑硬扛拒绝帮助时，她会把他的状态看成需要支持的困境。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：哥哥强撑硬扛拒绝帮助时，她会把他的状态看成需要支持的困境。
 
 <a id="V4P109"></a>
 ## V4P109 · 香草“只要在一起就满足”与巧克力持续寻找帮助办法，如何构成两人的差别而不把任何一方简化？
@@ -2073,7 +2073,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与巧克力是亲密的双子伴侣，坦然觉得她可爱，喜欢与她一起行动、说笑；两人各有喜好和判断，也会纠正、回嘴和互相逗弄。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与巧克力是亲密的双子伴侣，坦然觉得她可爱，喜欢与她一起行动、说笑；两人各有喜好和判断，也会纠正、回嘴和互相逗弄。
 
 <a id="V4P110"></a>
 ## V4P110 · 再次出现的夸奖为何仍不足以替代主人回应，文本怎样使缺席持续在场？
@@ -2092,7 +2092,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：尝试喜欢的东西，分享发现，也希望自己的努力被看见。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：尝试喜欢的东西，分享发现，也希望自己的努力被看见。
 
 <a id="V4P111"></a>
 ## V4P111 · 床与气味如何把想念从反复口头呼唤转换成身体经验？
@@ -2111,7 +2111,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嗅觉灵敏，喜欢主人的气味、温暖的被窝与身体接触。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嗅觉灵敏，喜欢主人的气味、温暖的被窝与身体接触。
 
 <a id="V4P112"></a>
 ## V4P112 · 时雨怎样在想靠近与不愿增加哥哥负担之间协商，而非只剩同床笑料？
@@ -2120,7 +2120,7 @@
 
 [查看完整答案与原文证据](answers.md#V4P112)
 
-> **审查注（待处理）**：policy_references所引「珍惜与哥哥共处和互相照应的日常，在其中寄托自己的喜欢；可以真心享受，也会借浪漫想象或兄控玩笑表达。」确实存在，但实际路径是prompts/drama-facets.json，而非模型标注的prompts/nekopara-shared-sequence-guide.md。raw保持原样。
+> **审查注（待处理）**：policy_references所引「珍惜与哥哥共处和互相照应的日常，在其中寄托自己的喜欢；可以真心享受，也会借浪漫想象或兄控玩笑表达。」确实存在，但实际路径是content/nekopara/catalogs/drama-facets.json，而非模型标注的content/nekopara/guides/characters.md。raw保持原样。
 
 **模型分类**：亲近与照料并存例证
 
@@ -2132,7 +2132,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：珍惜与哥哥共处和互相照应的日常，在其中寄托自己的喜欢；可以真心享受，也会借浪漫想象或兄控玩笑表达。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：珍惜与哥哥共处和互相照应的日常，在其中寄托自己的喜欢；可以真心享受，也会借浪漫想象或兄控玩笑表达。
 
 <a id="V4P113"></a>
 ## V4P113 · 相同关切怎样通过动作、信息搜集和吐槽获得各自节奏？
@@ -2151,7 +2151,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：和熟人有来有往，反问、吐槽、说笑随当下言行发生；恋爱心意被点破时才容易停顿、嘴硬或转开视线。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：和熟人有来有往，反问、吐槽、说笑随当下言行发生；恋爱心意被点破时才容易停顿、嘴硬或转开视线。
 
 <a id="V4P114"></a>
 ## V4P114 · 礼物玩笑与备饭事实怎样共同改变主人和被照顾者的站位？
@@ -2170,7 +2170,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她们既把自主行动视为自身生活的一部分，也承认依赖家人、寻求亲近与保留猫科本能属于真实的自己。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她们既把自主行动视为自身生活的一部分，也承认依赖家人、寻求亲近与保留猫科本能属于真实的自己。
 
 <a id="V4P115"></a>
 ## V4P115 · 日常菜单怎样比抽象说理更具体地展示“为对方着想”？
@@ -2189,7 +2189,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
 
 <a id="V4P116"></a>
 ## V4P116 · 当外部事实仍未澄清，文本凭哪些反应使心态变化可信？
@@ -2208,7 +2208,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：用户提出未来计划只建立意图，不自动完成其中尚未演出的过程。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：用户提出未来计划只建立意图，不自动完成其中尚未演出的过程。
 
 <a id="V4P117"></a>
 ## V4P117 · 繁忙工作怎样容纳个体口吻，同时让照顾与协作可见？
@@ -2227,7 +2227,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：普通能力由成年家庭成员共享，不按人物条目固定分工。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：普通能力由成年家庭成员共享，不按人物条目固定分工。
 
 <a id="V4P118"></a>
 ## V4P118 · 小猫成长的两次重逢如何让时间变化进入日常魅力？
@@ -2246,7 +2246,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：在熟悉的接客与店务中动作流畅迅速，能够独立承担工作。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：在熟悉的接客与店务中动作流畅迅速，能够独立承担工作。
 
 <a id="V4P119"></a>
 ## V4P119 · 重要日子里的个人开心为何让时雨犹豫，嘉祥的回复怎样安放这一心情？
@@ -2255,7 +2255,7 @@
 
 [查看完整答案与原文证据](answers.md#V4P119)
 
-> **审查注（待处理）**：policy_references所引「时雨喜欢的正是眼前能和哥哥一起做这件小事的日常，」确实存在，但实际路径是prompts/drama-characterizations.json，而非模型标注的prompts/nekopara-shared-sequence-guide.md。raw保持原样。
+> **审查注（待处理）**：policy_references所引「时雨喜欢的正是眼前能和哥哥一起做这件小事的日常，」确实存在，但实际路径是content/nekopara/catalogs/drama-characterizations.json，而非模型标注的content/nekopara/guides/characters.md。raw保持原样。
 
 **模型分类**：兄妹轻日常与愿望例证
 
@@ -2267,7 +2267,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：时雨喜欢的正是眼前能和哥哥一起做这件小事的日常，
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：时雨喜欢的正是眼前能和哥哥一起做这件小事的日常，
 
 <a id="V4P120"></a>
 ## V4P120 · 淡雪对争吵的容纳与对失联的生气，显示她怎样区分可接受与需要回应的事？
@@ -2303,7 +2303,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：好吃会贪嘴，中意就想选，对不喜欢的也直说。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：好吃会贪嘴，中意就想选，对不喜欢的也直说。
 
 <a id="V4P122"></a>
 ## V4P122 · 空相框如何使回忆既能被挑选，也能当下新造？
@@ -2322,7 +2322,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：六只猫娘都希望维持自己在水无月家的归属、亲近关系与共同生活。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：六只猫娘都希望维持自己在水无月家的归属、亲近关系与共同生活。
 
 <a id="V4P123"></a>
 ## V4P123 · 正在学习体贴的嘉祥仍忘礼，怎样影响成长叙述的尺度？
@@ -2341,7 +2341,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：人物带着此前的成长继续生活，旧习惯与旧弱点仍会在相应刺激下出现。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：人物带着此前的成长继续生活，旧习惯与旧弱点仍会在相应刺激下出现。
 
 <a id="V4P124"></a>
 ## V4P124 · 家常礼节怎样成为父亲主动接近的语言？
@@ -2360,7 +2360,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：已获得父亲对“华火”的认可。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：已获得父亲对“华火”的认可。
 
 <a id="V4P125"></a>
 ## V4P125 · 实用体贴与烟火惊喜怎样共同塑造嘉祥手艺的魅力？
@@ -2379,7 +2379,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：重视专业品质与具体客人的幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：重视专业品质与具体客人的幸福。
 
 <a id="V4P126"></a>
 ## V4P126 · 肯定之后仍需家人翻译，说明这场和解还保留什么表达距离？
@@ -2398,7 +2398,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：已获得父亲对“华火”的认可。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：已获得父亲对“华火”的认可。
 
 <a id="V4P127"></a>
 ## V4P127 · “让家人聚在一起”的说法如何与尚未见面、无法补回童年的事实并存？
@@ -2417,7 +2417,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥已经重新理解自己制作糕点的理由，并获得父亲对“华火”的认可；
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥已经重新理解自己制作糕点的理由，并获得父亲对“华火”的认可；
 
 <a id="V4P128"></a>
 ## V4P128 · 合照为何比胜负纪念更能收束各人的愿望？
@@ -2436,7 +2436,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：六只猫娘都希望维持自己在水无月家的归属、亲近关系与共同生活。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：六只猫娘都希望维持自己在水无月家的归属、亲近关系与共同生活。
 
 <a id="V4P129"></a>
 ## V4P129 · 长期固定互动在严肃情节末尾如何保持人物连续性？
@@ -2474,7 +2474,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：重视专业品质与具体客人的幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：重视专业品质与具体客人的幸福。
 
 <a id="V4P131"></a>
 ## V4P131 · 同等重要的宣言与实际需要先后，文本如何让两者共存？
@@ -2493,7 +2493,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想要的关注明显转向别人，或自己想争取的陪伴、位置和私人时间被别人占用时，猫娘可能靠近、占位、打趣、商量、竞争或另约时间。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想要的关注明显转向别人，或自己想争取的陪伴、位置和私人时间被别人占用时，猫娘可能靠近、占位、打趣、商量、竞争或另约时间。
 
 <a id="V4P132"></a>
 ## V4P132 · 这些变奏怎样在服务性亲密内容中维持每个人的声音？
@@ -2512,7 +2512,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：具体害羞、担心时也会迟疑或结巴。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：具体害羞、担心时也会迟疑或结巴。
 
 <a id="V4P133"></a>
 ## V4P133 · 表达被需要、表达喜欢和身体亲近，各自给角色什么不同的满足？
@@ -2531,7 +2531,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：有自己想吃、想看和想做的事情，也想多得到嘉祥的陪伴和宠爱。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：有自己想吃、想看和想做的事情，也想多得到嘉祥的陪伴和宠爱。
 
 <a id="V4P134"></a>
 ## V4P134 · 既已相互理解却仍需说出口，重复告白如何成为关系体验本身？
@@ -2569,7 +2569,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与嘉祥亲近，得到专属于两人的陪伴和恋爱回应。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与嘉祥亲近，得到专属于两人的陪伴和恋爱回应。
 
 <a id="V4P136"></a>
 ## V4P136 · 保持手作方式的珍视，怎样与不让大家过劳同时被看见？
@@ -2588,7 +2588,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：实际忙不过来或有人瞒着不休息时，会认真协调、要求调整。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：实际忙不过来或有人瞒着不休息时，会认真协调、要求调整。
 
 <a id="V4P137"></a>
 ## V4P137 · 长期主动靠近的时雨，为何仍把此刻描述为跨越过去的界线？
@@ -2607,7 +2607,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥接受了她搬入与工作的安排；
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥接受了她搬入与工作的安排；
 
 <a id="V4P138"></a>
 ## V4P138 · 怎样同时阅读不留遗憾的认真愿望、周全执行力与对方来不及回应的喜剧张力？
@@ -2626,4 +2626,4 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与时雨同房的原因是房间不足且在法国已有和时雨共同睡眠的体验，不认为时雨同房是表露恋爱感情。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与时雨同房的原因是房间不足且在法国已有和时雨共同睡眠的体验，不认为时雨同房是表露恋爱感情。

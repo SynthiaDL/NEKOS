@@ -1,3 +1,5 @@
+import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import layoutFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { pendingLine, replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
@@ -21,6 +23,8 @@ function fixture(): { title: string; pages: Page[] } {
     { ...page('three', []), turn: 2, speaker: null, background: null, motion: 'fade' }
   ] }
 }
+
+installPortraits(layoutFixture)
 
 test('翻页提示区分同回合、跨回合和全部历史末页，独立预览保留结束语', () => {
   const { pages } = fixture()

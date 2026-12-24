@@ -4,21 +4,21 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
+import argparse
 import subprocess
 import tempfile
 import tomllib
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from scene_assets import scene_assets
+from scene_assets import PACK, package_content, scene_assets
 
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "x86_64-pc-windows-msvc"
 
 
-def package():
+def package(engine_only=False, dist=ROOT / "dist"):
     if os.name != "nt":
         raise SystemExit("Run this packager on Windows to test the extracted executables.")
     metadata = json.loads(subprocess.check_output(
@@ -33,31 +33,15 @@ def package():
     ], cwd=ROOT, check=True)
     binaries = Path(metadata["target_directory"]) / TARGET / "release"
     files = subprocess.check_output([
-        "git", "ls-files", "-z", "--", "docs/user", "prompts", "scenes/README.md",
-        "scenes/la-soleil-*.toml", "scripts/web-cert.ps1",
+        "git", "ls-files", "-z", "--", "prompts", "scripts/web-cert.ps1",
     ], cwd=ROOT).decode("utf-8").split("\0")
     assets = [f for f in files if f]
-    assets.extend(scene_assets(ROOT))
-    for required in ("docs/user/web.md", "scripts/web-cert.ps1"):
-        if required not in assets:
-            raise ValueError(f"Missing tracked release asset: {required}")
-    scenes = [f for f in assets if f.startswith("scenes/") and f.endswith(".toml")]
-    if not scenes:
-        raise ValueError("No release scenes found")
-    runtime = (ROOT / "runtime.toml").read_text(encoding="utf-8")
-    # Keep profile and work roots separate and portable across extraction locations.
-    runtime = re.sub(r'\bwork_dir = "/[^"]+/([^"/]+)"', r'work_dir = ".nekos/work/\1"', runtime)
-    for backend in tomllib.loads(runtime)["llm_backends"].values():
-        if backend["enabled"] and not backend["environment"]["work_dir"].startswith(".nekos/work/"):
-            raise ValueError("Expected a package-relative backend work directory")
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    marker = "<!-- nekos:dist-readme-end -->"
-    if readme.splitlines().count(marker) != 1:
-        raise ValueError("Expected one distribution README marker")
-    appendix = (ROOT / "scripts/templates/README.dist-appendix.md").read_text(encoding="utf-8")
-
-    dist = ROOT / "dist"
+    if "scripts/web-cert.ps1" not in assets:
+        raise ValueError("Missing tracked launch script")
     dist.mkdir(exist_ok=True)
+    content = None if engine_only else dist / f"nekos-content-nekopara-{version}.zip"
+    if content:
+        package_content(ROOT, content)
     destination = dist / f"{name}.zip"
     checksum_destination = dist / f"{name}.zip.sha256"
     # Create candidates in dist so published files inherit its Windows ACL.
@@ -67,14 +51,13 @@ def package():
     archive.touch(exist_ok=False)
     try:
         with ZipFile(archive, "w", compression=ZIP_DEFLATED) as output:
-            for f in ["planning.toml", "writing.toml", "review.toml", "options.toml", "LICENSE", *assets]:
+            for f in ["LICENSE", *assets]:
                 output.write(ROOT / f, f"{name}/{f}")
             for exe in ["nekos.exe", "nekos-storage-migrate.exe"]:
                 output.write(binaries / exe, f"{name}/bin/{exe}")
             output.write(ROOT / "scripts/templates/run.cmd", f"{name}/run.cmd")
-            output.writestr(f"{name}/runtime.toml", runtime)
-            output.writestr(f"{name}/README.md", readme.partition(marker)[0] + appendix)
-        smoke_test(archive, name, scenes)
+            output.write(ROOT / "scripts/templates/README.engine.md", f"{name}/README.md")
+        smoke_test(archive, name, content)
         with archive.open("rb") as archive_file:
             digest = hashlib.file_digest(archive_file, "sha256").hexdigest()
         checksum.touch(exist_ok=False)
@@ -86,16 +69,18 @@ def package():
         checksum.unlink(missing_ok=True)
     print(destination)
     print(checksum_destination)
+    if content:
+        print(content)
 
 
-def smoke_test(archive, name, scenes):
+def smoke_test(archive, name, content):
     with tempfile.TemporaryDirectory(prefix="NEKOS ZIP ") as directory:
         root = Path(directory)
         with ZipFile(archive) as package_zip:
             package_zip.extractall(root)
         extracted = root / name
-        if scene_assets(extracted) != scene_assets(ROOT):
-            raise ValueError("Missing packaged scene backgrounds")
+        if (extracted / "content").exists() or (extracted / "runtime.toml").exists():
+            raise ValueError("Engine archive unexpectedly includes a content pack")
         stub_dir = root / "fake-bin"
         stub_dir.mkdir()
         for cli in ["agy", "codex"]:
@@ -117,6 +102,13 @@ def smoke_test(archive, name, scenes):
         if not (extracted / "scripts/web-cert.ps1").is_file():
             raise RuntimeError("Missing packaged scripts/web-cert.ps1")
         run(extracted / "bin/nekos-storage-migrate.exe", "--help")
+        if not content:
+            return
+        with ZipFile(content) as package_zip:
+            package_zip.extractall(extracted)
+        if scene_assets(extracted) != scene_assets(ROOT):
+            raise ValueError("Missing packaged scene backgrounds")
+        scenes = (extracted / PACK / "scenes").glob("*.toml")
         for backend, cli in [("antigravity", "agy"), ("codex-app-server", "codex")]:
             output = run(launcher, "backend", "inspect", backend)
             if f"smoke-{cli} 1.0.0" not in output.stdout:
@@ -129,4 +121,6 @@ def smoke_test(archive, name, scenes):
 
 
 if __name__ == "__main__":
-    package()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--engine-only", action="store_true")
+    package(parser.parse_args().engine_only)

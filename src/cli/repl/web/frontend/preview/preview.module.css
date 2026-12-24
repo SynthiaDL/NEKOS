@@ -1,0 +1,90 @@
+.gallery {
+  min-height: 100dvh; display: flex; flex-direction: column;
+  background: var(--paper); color: var(--ink); font: 15px/1.55 var(--ui);
+}
+.heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 18px clamp(16px, 2.4vw, 40px); border-bottom: 1px solid var(--line); background: var(--card);
+}
+.heading h1 { margin: 0; font-size: 17px; font-weight: 600; white-space: nowrap }
+.heading b {
+  display: inline-block; padding-right: 18px; margin-right: 18px;
+  font-size: 19px; font-weight: 800; letter-spacing: .16em;
+  color: var(--accent); border-right: 1px solid var(--line);
+}
+.heading span, .footer, .toolbar label { color: var(--muted); font-size: 14px }
+.workspace { flex: 1; display: grid; grid-template-columns: clamp(160px, 15vw, 226px) minmax(0, 1fr) }
+.navigation { padding: 22px 14px; border-right: 1px solid var(--line); background: var(--card) }
+.navigation button[data-variant] {
+  width: 100%; justify-content: start; gap: 12px; padding-inline: 18px;
+  border-radius: 8px; margin-bottom: 6px; font-weight: 500;
+}
+.navigation button[aria-pressed=true] {
+  background: var(--tint); color: var(--accent); font-weight: 700;
+  box-shadow: inset 3px 0 var(--accent);
+}
+.main {
+  display: flex; flex-direction: column;
+  padding: 18px clamp(14px, 2.2vw, 38px) 12px; gap: 14px;
+}
+.toolbar { display: flex; flex-wrap: wrap; gap: 10px 22px }
+.toolbar label { display: flex; align-items: center; gap: 8px; white-space: nowrap }
+.toolbar label select { padding-block: 6px; color: var(--ink); min-height: 40px }
+.canvas {
+  display: grid; position: relative; flex: 1; min-height: 350px; overflow: hidden;
+  border-radius: 12px; box-shadow: 0 0 0 1px var(--line);
+  background: radial-gradient(#bac3bf 1px, transparent 1px) center / 15px 15px #e9ece9;
+}
+.canvas iframe {
+  position: absolute; left: 50%; top: 50%;
+  border: none; background: white; box-shadow: 0 8px 40px #11282421;
+}
+.footer {
+  display: flex; justify-content: space-between;
+  font-variant-numeric: tabular-nums; font-size: 13px;
+}
+.sample {
+  width: 100%; height: 100dvh; display: grid; place-items: center;
+  background: linear-gradient(120deg, var(--tint), var(--paper) 48%, var(--card));
+}
+.sample[data-theme=adv] {
+  background:
+    radial-gradient(ellipse at 10% 5%, #ffdfb4 0%, transparent 43%),
+    radial-gradient(ellipse at 90% 105%, #bc7155 0%, transparent 48%),
+    linear-gradient(130deg, #b2826c, #684957 56%, #332c40);
+}
+.fields, .saves { display: grid; gap: 12px }
+.fields label { display: grid; gap: 6px }
+.tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap }
+@media (max-width: 880px) {
+  .workspace { display: flex; flex-direction: column }
+  .navigation {
+    display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 12px;
+    border-bottom: 1px solid var(--line); border-right: 0;
+  }
+  .navigation button[data-variant] { width: auto; padding-inline: 10px; justify-content: center; margin: 0; font-size: 14px }
+  .navigation button[aria-pressed=true] { box-shadow: inset 0 -2px var(--accent) }
+  .main { flex: 1; padding-block: 10px; gap: 10px }
+  .toolbar { gap: 8px 14px }
+}
+@media (max-width: 680px) {
+  .heading { padding-block: 12px }
+  .heading span { display: none }
+  .toolbar { display: grid; grid-template-columns: 1fr 1fr }
+  .toolbar label { display: grid; gap: 2px; min-width: 0 }
+  .toolbar label select { width: 100%; padding-inline: 8px }
+  .navigation { display: grid; grid-template-columns: repeat(3, 1fr) }
+  .navigation button[data-variant] { padding-inline: 4px }
+  .footer { font-size: 12px }
+}
+@media (max-height: 540px) and (min-width: 520px) {
+  .heading { display: none }
+  .workspace { display: flex; flex-direction: column }
+  .navigation { display: flex; gap: 4px; padding: 2px 10px }
+  .navigation button[data-variant] { width: auto; min-height: 36px; padding-inline: 8px; font-size: 13px; margin: 0 }
+  .main { flex: 1; gap: 6px; padding: 6px 12px }
+  .toolbar { display: grid; grid-template-columns: 1.15fr 1.55fr 1fr 1fr; gap: 8px }
+  .toolbar label { display: flex; gap: 4px; font-size: 12px; min-width: 0 }
+  .toolbar label select { flex: 1; min-height: 36px; padding-inline: 5px }
+  .canvas { min-height: 190px }
+}

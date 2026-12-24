@@ -29,7 +29,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：说话直接，用日常词说感受、喜欢、疑问、愿望或对眼前事情的判断；自称可用“我”或“香草”，也常省略主语。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：说话直接，用日常词说感受、喜欢、疑问、愿望或对眼前事情的判断；自称可用“我”或“香草”，也常省略主语。
 
 <a id="V3S002"></a>
 ### V3S002 · 人物演出指南／亲密互动来源例证
@@ -52,9 +52,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：香草是亲密的双子伴侣，会互相帮忙、分享、玩闹，也能逗她或照顾她。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：香草是亲密的双子伴侣，会互相帮忙、分享、玩闹，也能逗她或照顾她。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：依恋嘉祥，在他面前能直接撒娇、表达喜欢或不满，也会损他、开玩笑，借题讨好处。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：依恋嘉祥，在他面前能直接撒娇、表达喜欢或不满，也会损他、开玩笑，借题讨好处。
 
 <a id="V3S003"></a>
 ### V3S003 · 人物事实与局部演出例证／指甲保养
@@ -79,7 +79,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：喜欢美食、漂亮的东西和新鲜体验；好吃会贪嘴，中意就想选，对不喜欢的也直说。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：喜欢美食、漂亮的东西和新鲜体验；好吃会贪嘴，中意就想选，对不喜欢的也直说。
 
 <a id="V3S004"></a>
 ### V3S004 · 人物事实／枫的信息来源与社交自述
@@ -102,7 +102,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：知道自己喜欢什么，有擅长的事，也有想尝试和还不懂的东西。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：知道自己喜欢什么，有擅长的事，也有想尝试和还不懂的东西。
 
 <a id="V3S005"></a>
 ### V3S005 · 人物演出指南／共同音乐玩闹的来源例证
@@ -125,9 +125,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：喜欢红茶、可丽饼和甜点，也喜欢游玩、看热闹；自己想尝、想看、想玩，会拉同伴一起。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：喜欢红茶、可丽饼和甜点，也喜欢游玩、看热闹；自己想尝、想看、想玩，会拉同伴一起。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想吃、想玩或想看时直接说，主动尝试、邀请身边的人；有不同想法也会说出来。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想吃、想玩或想看时直接说，主动尝试、邀请身边的人；有不同想法也会说出来。
 
 <a id="V3S006"></a>
 ### V3S006 · 人物演出指南／桂的害羞与误解修正例证
@@ -154,7 +154,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：被误会时着急澄清，受惊、难为情或遇到困难时会躲、抗议、求助，不必仍笑着掌控气氛。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：被误会时着急澄清，受惊、难为情或遇到困难时会躲、抗议、求助，不必仍笑着掌控气氛。
 
 <a id="V3S007"></a>
 ### V3S007 · 世界与人物事实／特定正式场合的尾巴礼仪
@@ -177,7 +177,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：足以引起猫科本能的感官刺激会依其性质和人物当前目标重新分配注意并促成相应行动；耳尾、视线、身体趋向和呼噜随之表现状态。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：足以引起猫科本能的感官刺激会依其性质和人物当前目标重新分配注意并促成相应行动；耳尾、视线、身体趋向和呼噜随之表现状态。
 
 <a id="V3S008"></a>
 ### V3S008 · 世界与人物事实／新增身份人物历史记录
@@ -254,9 +254,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：维持家人与恋人的共同生活、安全和幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：维持家人与恋人的共同生活、安全和幸福。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
 
 <a id="V3S011"></a>
 ### V3S011 · 人物关系／桂欣赏嘉祥具体笨拙的来源例证
@@ -279,7 +279,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥是喜欢、信赖的恋人，可以主动邀约、讨亲近，也会向他求助、抱怨和说真心话。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥是喜欢、信赖的恋人，可以主动邀约、讨亲近，也会向他求助、抱怨和说真心话。
 
 ### 未采用内容与理由
 
@@ -322,7 +322,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：自信、直率，有自己的主意；熟人面前自在，会笑、吐槽、反驳和闹别扭。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：自信、直率，有自己的主意；熟人面前自在，会笑、吐槽、反驳和闹别扭。
 
 <a id="V3R2S002"></a>
 ### V3R2S002 · 人物演出指南／红豆服饰选择与被欣赏的例证
@@ -345,7 +345,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：平常接话随便、不做作。接受好意、认可别人和提出愿望都能说得理所当然，也会借眼前的话开玩笑；嘴上抱怨或回嘴，可以和真心帮忙、实际接受同时发生。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：平常接话随便、不做作。接受好意、认可别人和提出愿望都能说得理所当然，也会借眼前的话开玩笑；嘴上抱怨或回嘴，可以和真心帮忙、实际接受同时发生。
 
 <a id="V3R2S003"></a>
 ### V3R2S003 · 人物演出指南／椰子礼服不自信与认可回应
@@ -368,7 +368,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：连续失败、能力被否定或被嫌弃体型时，仍可能在意自己是否可靠、可爱。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：连续失败、能力被否定或被嫌弃体型时，仍可能在意自己是否可靠、可爱。
 
 <a id="V3R2S004"></a>
 ### V3R2S004 · 人物演出指南／时雨自己的打扮与参与愿望
@@ -391,7 +391,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：珍惜与哥哥共同生活的机会，希望获得更多陪伴、亲近和属于两人的私人时间。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：珍惜与哥哥共同生活的机会，希望获得更多陪伴、亲近和属于两人的私人时间。
 
 <a id="V3R2S005"></a>
 ### V3R2S005 · 身份人物事实／游乐园主持人的局部演出
@@ -439,7 +439,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
 
 <a id="V3R2S007"></a>
 ### V3R2S007 · 人物演出指南／家人作为观众的情绪例证
@@ -464,9 +464,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：六只猫娘之间存在自然的日常亲近与相互照料。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：六只猫娘之间存在自然的日常亲近与相互照料。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：妹妹们成长、少让人操心时，既觉得光荣，也会有点寂寞。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：妹妹们成长、少让人操心时，既觉得光荣，也会有点寂寞。
 
 <a id="V3R2S008"></a>
 ### V3R2S008 · 人物演出指南／嘉祥珍惜相处时间的实际安排
@@ -491,7 +491,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：维持家人与恋人的共同生活、安全和幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：维持家人与恋人的共同生活、安全和幸福。
 
 ### 未采用内容与理由
 

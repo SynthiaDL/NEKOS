@@ -109,17 +109,23 @@ pub(super) struct Published {
     pub info: Value,
     pub retry: Option<Retry>,
     story: Option<Arc<StoryContext>>,
+    choices: Option<nekos::components::options::CheckedStoredOptions>,
+    opening_time: Option<String>,
     adv: Arc<nekos::components::adv::Timeline>,
+    portraits: Option<Arc<nekos::components::adv::Portraits>>,
     images: Option<nekos::orchestrator::ImageAccess>,
 }
 impl Published {
-    pub(super) fn empty() -> Self {
+    pub(super) fn empty(catalog: Arc<nekos::components::adv::Catalog>) -> Self {
         Self {
             version: Uuid::now_v7(),
             info: Value::Null,
             retry: None,
             story: None,
-            adv: Arc::default(),
+            choices: None,
+            opening_time: None,
+            adv: Arc::new(nekos::components::adv::Timeline::new(catalog)),
+            portraits: None,
             images: None,
         }
     }
@@ -132,7 +138,7 @@ impl Published {
         executor: &Executor<'_, W, C, P>,
     ) -> Result<Self> {
         let Some(id) = executor.current_session_id() else {
-            return Ok(Self::empty());
+            return Ok(Self::empty(executor.catalog()));
         };
         let version = Uuid::now_v7();
         let snapshot = executor.snapshot(id).await?;
@@ -143,7 +149,10 @@ impl Published {
             info,
             retry: executor.retryable().map(Retry::from),
             story: Some(snapshot.story),
+            choices: snapshot.options,
+            opening_time: snapshot.opening_time,
             adv: snapshot.adv,
+            portraits: executor.portraits(),
             images: Some(executor.image_access()),
         })
     }
@@ -152,6 +161,21 @@ impl Published {
         matches!(command, Command::Options(_))
             || matches!(command, Command::Retry)
                 && matches!(self.retry, Some(Retry::Options { .. }))
+    }
+
+    // Only the submitting client receives the literal line in its acceptance
+    // response. Do not put uncommitted input in shared status or history.
+    pub fn player_input<'a>(&'a self, command: &'a Command) -> Option<&'a str> {
+        let text = match command {
+            Command::Turn(input) => input,
+            Command::Choose { index, edit: false } => &self.choices.as_ref()?.choice(*index)?.input,
+            Command::Retry => match self.retry.as_ref()? {
+                Retry::Turn { input } => input,
+                Retry::Options { .. } => return None,
+            },
+            _ => return None,
+        };
+        (!text.trim().is_empty()).then_some(text.as_str())
     }
 
     // This check runs after deduplication, version and busy checks but before a job
@@ -179,6 +203,12 @@ impl Published {
         }
     }
 
+    pub fn portrait(&self, id: &str) -> Option<&[u8]> {
+        if !self.adv.permits_actor(id) {
+            return None;
+        }
+        self.portraits.as_ref()?.get(id)
+    }
     pub fn image(&self, id: Uuid) -> Option<nekos::orchestrator::ImageAccess> {
         self.images.clone().filter(|_| self.adv.permits(id))
     }
@@ -196,18 +226,21 @@ impl Published {
                 json!({
                     "turn":row.turn.turn_sequence, "input":row.turn.user_input,
                     "time":row.turn.end_time, "body":row.narrative,
-                    "backgrounds":self.adv.get(&row.turn.id).and_then(nekos::components::adv::CheckedTrack::backgrounds)
+                    "backgrounds":self.adv.get(&row.turn.id).and_then(nekos::components::adv::CheckedTrack::backgrounds),
+                    "direction":self.portraits.as_ref().and_then(|_|self.adv.get(&row.turn.id)?.frames())
                 })
             })
             .collect();
         let opening_background = if start == 0 {
-            nekos::components::adv::opening_background(story.session.scene_id.as_deref())
+            self.adv
+                .opening_background(story.session.scene_id.as_deref())
         } else {
             None
         };
         Json(json!({
             "before":start,
             "opening":(start==0).then_some(&story.scene_context),
+            "openingTime":(start==0).then_some(&self.opening_time),
             "openingBackground":opening_background,
             "turns":turns
         }))

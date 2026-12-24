@@ -1,6 +1,6 @@
 import { encodePng } from '../image/png.ts'
 
-export function fillSolidRgba(width: number, height: number, [r, g, b, a = 255]: readonly number[]) {
+function fillSolidRgba(width: number, height: number, [r, g, b, a = 255]: readonly number[]) {
   const out = new Uint8Array(width * height * 4)
   const color = [r, g, b, a]
   for (let i = 0; i < out.length; i += 4) out.set(color, i)

@@ -1,16 +1,17 @@
 # 进阶配置与取舍指南
 
-NEKOS 的所有开关、模型绑定和玩法策略都显式写在根目录的 5 个配置文件中，程序**不会**在代码里偷偷补默认值，也不会在功能之间隐式继承配置：
+主机配置选择作品、存档和模型，各项玩法配置随作品保存。每项功能单独指定所需的指令、策略和历史范围。
 
 | 文件 | 负责什么 |
 | --- | --- |
 | [runtime.toml](../../runtime.toml) | 数据库路径、日志级别、AI 后端连接配置、**各功能槽位的模型分配**、返修轮数上限、[ADV 自动换景](web.md) |
-| [planning.toml](../../planning.toml) | 剧情规划：角色名单、历史策略、活动释放曲线、选角/搭档倾向、喜剧/伏笔/环境/愿望节奏 |
-| [writing.toml](../../writing.toml) | 初稿与返修的历史策略、提示词与回合提醒（台词密度等） |
-| [review.toml](../../review.toml) | 审校项清单（连续性、人设、来源权威、自称等）、历史与前缀共享策略、重复修正窗口、模型专属表达控制 |
-| [options.toml](../../options.toml) | `:options` 建议选项的开关、条数与历史策略 |
+| [作品入口](../../content/nekopara/pack.toml) | 默认主控、作品说明、开局、演出资源和功能配置位置 |
+| [planning.toml](../../content/nekopara/planning.toml) | 剧情规划：角色名单、历史策略、活动释放曲线、选角/搭档倾向、喜剧/伏笔/环境/愿望节奏 |
+| [writing.toml](../../content/nekopara/writing.toml) | 初稿与返修的历史策略、提示词与回合提醒（台词密度等） |
+| [review.toml](../../content/nekopara/review.toml) | 审校项清单（连续性、人设、来源权威、自称等）、历史与前缀共享策略、重复修正窗口、模型专属表达控制 |
+| [options.toml](../../content/nekopara/options.toml) | `:options` 建议选项的开关、条数与历史策略 |
 
-> **如何查阅精确字段**：本文专注于**解释设计取舍与调参方向**；具体字段名、版本号和完整合法值直接以仓库跟踪的上述 5 份 `.toml` 文件为准。启动时 NEKOS 会在打开数据库前完成全量校验，写错字段或漏填项会直接给出精确的文件名和字段提示。
+> **如何查阅精确字段**：本文专注于**解释设计取舍与调参方向**；具体字段名、版本号和完整合法值直接以仓库跟踪的上述 `.toml` 文件为准。启动时 NEKOS 会在打开数据库前完成全量校验，写错字段或漏填项会直接给出精确的文件名和字段提示。
 
 ---
 
@@ -38,7 +39,7 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 
 > **先说结论：默认配置即是当前最佳体验基线。** [runtime.toml](../../runtime.toml) 中默认的双后端与模型搭配，是和整套提示词、角色口吻、喜剧尺度以及审校严苛度整体磨合出来的。如果环境与额度允许，建议直接保持默认分配；本节帮助你理解每个槽位究竟吃什么能力，以便在确需切换后端或做局部调整时心里有数。
 
-打开 [runtime.toml](../../runtime.toml) 时，你会看到各功能的模型分配（其中 `audits.*` 与 `expression_tasks.*` 随 [review.toml](../../review.toml) 增减）。按**任务本身的性质与能力需求**（而非预算高低），它们分为以下几类：
+打开 [runtime.toml](../../runtime.toml) 时，你会看到各功能的模型分配（其中 `audits.*` 与 `expression_tasks.*` 随 [review.toml](../../content/nekopara/review.toml) 增减）。按**任务本身的性质与能力需求**（而非预算高低），它们分为以下几类：
 
 | 任务类别 | 包含的槽位 | 核心能力需求 | 选型要点 |
 | --- | --- | --- | --- |
@@ -46,22 +47,22 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 | **短篇创意与选项** | 待机愿望、建议选项 | 具体想象力、场景适配 | 正文写手负责环境变化和笑点。更换写手也会影响这两项的风格。 |
 | **严格规则守门与事实识别** | 各项 `audits.*`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.*`；以及 `planning.background`、`persona`、`interaction`、`events`、`characterizations`、`relationships` | 强规则遵循、客观事实核验、长上下文抗漂移与稳定结构化输出 | **审校与状态识别吃的是同一种能力**——既不能放水漏报，也不能脑补乱误报。多路审校并发执行且共用长历史，配在支持共享前缀基线的后端（如 `codex_app_server`）最合适。若本轮采用的识别任务失败，界面会报错并可输入 `:retry` 重试。 |
 | **本轮现场判断** | 基调、互动对象、环境变化时机和人物愿望 | 能辨别玩笑和正事，知道何时适合插入新话题 | 四项判断共用一次调用。更换这里的模型会同时影响喜剧、环境和愿望。 |
-| **ADV 自动换景和独立出图** | [背景与预测](web.md#自动换景与新背景) | 从本轮文字识别主控所在地点，按需生成空景 | 判景使用独立的模型绑定，终端和文字模式也会调用。独立出图另需 Codex。 |
+| **ADV 自动换景、立绘和独立出图** | [自动立绘](web.md#自动立绘)和[背景与预测](web.md#自动换景与新背景) | 从本轮文字识别主控所在地点，按需生成空景 | 判景与分镜分别指定模型，终端和文字模式也会调用。独立出图另需 Codex。 |
 
 ### 如何把多后端收束为“单一 CLI 后端”配置
 
 如果手头只有其中一个 CLI 工具，可以将默认双后端收束为单后端运行（属于受限环境下的兼容取舍，角色口吻、审校尺度与多路并发缓存效率可能不如默认双后端）：
 1. 在 `[llm_backends.*]` 中只保留目标后端为 `enabled = true`（补全该后端的 `bin`、超时、`model_context_windows` 与 `environment`），其余后端全部改为仅保留一行 `enabled = false`。
 2. 把各启用功能槽位的 `backend` 改为对应名称（`"antigravity"` / `"codex-app-server"` / `"claude-code"`），对照上表的任务性质挑选合适模型，并确保全部槽位显式填写 `reasoning_effort`（若漏写或填写不支持的字段，启动前会立即报错定位）。
-   随附配置已开启 ADV 判景，请一并更换判景模型或关闭自动换景。只使用非 Codex 后端时要关闭独立出图。
-3. 确保该后端的 `model_context_windows` 覆盖了所有启用槽位用到的模型名；若更换了 `[draft].model` 且启用了表达控制任务，请按下方提醒同步处理 [review.toml](../../review.toml) 中的 `[[expression_tasks]]`。
+   随附配置已开启 ADV 判景，请一并更换判景模型或关闭自动换景。已安装本地立绘时还要检查分镜模型是否可用。只使用非 Codex 后端时要关闭独立出图。
+3. 确保该后端的 `model_context_windows` 覆盖了所有启用槽位用到的模型名；若更换了 `[draft].model` 且启用了表达控制任务，请按下方提醒同步处理 [review.toml](../../content/nekopara/review.toml) 中的 `[[expression_tasks]]`。
 
 ### 更换写手模型时的联动提醒
 
-开启规划时，请在 [planning.toml](../../planning.toml) 中为初稿模型的完整名称单独声明介入策略。可以分别控制人物选角与关系取向、主动剧情、后台核对旧事项的机会。人物可以在原话题里自然表现，剧情也可同时安排一件新事。关闭主动剧情仍允许进行中的笑点正常收尾。人物和后台核对可以单独调低。配置缺失或数值越界会在启动时报告，不会套用另一位写手的偏好。更新旧配置时请对照新版示例，同时更新运行与规划配置、[人物特质目录](../../prompts/drama-characterizations.json)和配套提示词。伏笔切入已交由正文模型处理，请移除旧的独立回收模型与创作参数，保留退避设置。
+开启规划时，请在 [planning.toml](../../content/nekopara/planning.toml) 中为初稿模型的完整名称单独声明介入策略。可以分别控制人物选角与关系取向、主动剧情、后台核对旧事项的机会。人物可以在原话题里自然表现，剧情也可同时安排一件新事。关闭主动剧情仍允许进行中的笑点正常收尾。人物和后台核对可以单独调低。配置缺失或数值越界会在启动时报告，不会套用另一位写手的偏好。更新旧配置时请对照新版示例，同时更新运行与规划配置、[人物特质目录](../../content/nekopara/catalogs/drama-characterizations.json)和配套提示词。伏笔切入已交由正文模型处理，请移除旧的独立回收模型与创作参数，保留退避设置。
 
 
-[review.toml](../../review.toml) 中声明的每一条 `[[expression_tasks]]`（例如默认的 `argon_expression`）都带有 `writer_model` 字段；**启用时（`enabled = true`）**启动校验会强制要求其与 `[draft].model` 严格一致，并校验规则集与对应客户端绑定。如果你换了别的写手模型，只需保持该任务为 `enabled = false`（即可跳过模型、名册与规则集校验），或同步修改 `writer_model` 并按新模型的口癖编写自己的规则集。
+[review.toml](../../content/nekopara/review.toml) 中声明的每一条 `[[expression_tasks]]`（例如默认的 `argon_expression`）都带有 `writer_model` 字段；**启用时（`enabled = true`）**启动校验会强制要求其与 `[draft].model` 严格一致，并校验规则集与对应客户端绑定。如果你换了别的写手模型，只需保持该任务为 `enabled = false`（即可跳过模型、名册与规则集校验），或同步修改 `writer_model` 并按新模型的口癖编写自己的规则集。
 
 ---
 
@@ -82,11 +83,11 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 - **`[workflow].max_revision_rounds`**（[runtime.toml](../../runtime.toml)）：默认 `3`。
   - 降到 `1`：只允许返修一次，可显著削减极端长尾耗时，适合轻量闲聊；
   - 保持 `2–3`：连续性、人设与去重质量最稳，适合长期连续游玩。
-- **各功能的历史策略 `history` 与前缀共享 `prefix_scope`**（位于 [planning.toml](../../planning.toml)、[writing.toml](../../writing.toml)、[review.toml](../../review.toml) 与 [options.toml](../../options.toml)）：
+- **各功能的历史策略 `history` 与前缀共享 `prefix_scope`**（位于 [planning.toml](../../content/nekopara/planning.toml)、[writing.toml](../../content/nekopara/writing.toml)、[review.toml](../../content/nekopara/review.toml) 与 [options.toml](../../content/nekopara/options.toml)）：
   - 为了在长游玩中尽量保持缓存前缀稳定，NEKOS 不再使用每轮裁掉最早一轮的滑窗，而是对每个功能显式配置 `history`，支持两种写法：
     - `history = "full"`：永不压缩，始终保留从开局起的全部已提交历史。能防跨几十轮的长期设定穿帮与在场/时间线漂移，适合初稿、返修、建议选项、背景更新以及 `continuity_provenance` / `interaction_continuity` 等核心审校。
     - `history = { compaction_limit = 50000, retain_turns = 8 }`：平时持续只增追加以最大化前缀缓存命中；当单步输入接近/达到 `compaction_limit`（token 数）或长时间空闲导致缓存可能过期时，自动一次性压缩并仅保留最近 `retain_turns` 轮，再继续增量增长。预算或额度敏感时，可将非核心审校或 `[planner.background]` 从 `"full"` 改为带 `compaction_limit` / `retain_turns` 的压缩策略，只保留 `continuity_provenance` 和 `interaction_continuity` 为 `"full"`。
-  - **前缀共享分组 `prefix_scope`**（[review.toml](../../review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../planning.toml) 的 `[planner.background]`）：填具名分组（如默认的 `"review_full"`、`"review_self_reference"`、`"review_stable_character"`、`"background_full"`）时，支持跨调用共享前缀的后端（`codex_app_server` 与 `antigravity`）会自动合并准备并复用同一份历史前缀（并纳入空闲预热）；填 `"none"` 则保持该任务独立压缩且不参与共享预热。
+  - **前缀共享分组 `prefix_scope`**（[review.toml](../../content/nekopara/review.toml) 的审校/终验/返修连续性，以及 [planning.toml](../../content/nekopara/planning.toml) 的 `[planner.background]`）：填具名分组（如默认的 `"review_full"`、`"review_self_reference"`、`"review_stable_character"`、`"background_full"`）时，支持跨调用共享前缀的后端（`codex_app_server` 与 `antigravity`）会自动合并准备并复用同一份历史前缀（并纳入空闲预热）；填 `"none"` 则保持该任务独立压缩且不参与共享预热。
   - **启动期自动校验规则**：
     - 相同非 `"none"` `prefix_scope` 下的所有任务**必须配置完全一致的 `history` 策略**；若想把原先位于 `"review_full"` 等共享组内的某项审校改为其他历史策略，必须同步将其 `prefix_scope` 改为 `"none"`（或单独的分组名），否则启动时会直接报错拦截；
     - 每个启用功能的 `compaction_limit` 必须小于该槽位所用模型的上下文错误上限；
@@ -95,8 +96,8 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 - **关闭不需要的单项辅助能力**（各自有显式 `enabled` 开关）：
   - `review.toml` → `[repetition].enabled`：关闭可省一次大窗口调用，但长游玩中角色互动桥段会更容易套路化；
   - `options.toml` → `enabled`：不常用 `:options` 时关闭即可（注意 `:options` 本身是按需触发的，不敲命令就不花钱）；
-  - 喜剧首拍只提示正文写手，人物侧面和反应式喜剧的概率控制提示机会。即使没有提示，人物仍可自然开玩笑。关闭连续加码后不再专门安排续梗。环境、愿望和独立关系可分别关闭。环境变化只有实际写进故事后才计入去重和冷却。详见 [planning.toml](../../planning.toml)。
-  - 升级时请同步更新 [runtime.toml](../../runtime.toml)、[planning.toml](../../planning.toml) 和配套提示词，删除旧的首拍设计、喜剧前置审校及返修模型设置。旧存档请按[升级说明](maintenance.md)显式迁移。
+  - 喜剧首拍只提示正文写手，人物侧面和反应式喜剧的概率控制提示机会。即使没有提示，人物仍可自然开玩笑。关闭连续加码后不再专门安排续梗。环境、愿望和独立关系可分别关闭。环境变化只有实际写进故事后才计入去重和冷却。详见 [planning.toml](../../content/nekopara/planning.toml)。
+  - 升级时请同步更新 [runtime.toml](../../runtime.toml)、[planning.toml](../../content/nekopara/planning.toml) 和配套提示词，删除旧的首拍设计、喜剧前置审校及返修模型设置。旧存档请按[升级说明](maintenance.md)显式迁移。
 
 ### 如果仍需为部分槽位换更轻快的模型（按体验副作用排序）
 
@@ -108,7 +109,7 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 
 ## 4. 调节日常节奏与互动风格（`planning.toml`）
 
-当你想让角色**更主动 / 更安静**、**更闹腾 / 更日常**时，重点调整 [planning.toml](../../planning.toml) 中的以下几组参数：
+当你想让角色**更主动 / 更安静**、**更闹腾 / 更日常**时，重点调整 [planning.toml](../../content/nekopara/planning.toml) 中的以下几组参数：
 
 - **角色主动找事的频率**：
   - `turn_pressure`、`minutes_per_pressure` 与 `probability_divisor` 共同决定“积攒多少回合与剧情时间后触发一次普通选角”。**减小 `probability_divisor` 或增大 `turn_pressure`** 会让角色更频繁主动发起新动向；增大 `intervention.cooldown_turns` 或减小 `max_direction_actors` 会让场面更克制、专注。

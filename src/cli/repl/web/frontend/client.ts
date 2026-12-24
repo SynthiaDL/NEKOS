@@ -1,8 +1,8 @@
-import { batch, createSignal, onCleanup, onMount } from 'solid-js'
+import { createSignal, flush, onSettled } from 'solid-js'
 import { commandResult, historyPage, InvalidResponse, requestError, snapshot, type HistoryPage, type Snapshot } from './boundary.ts'
 
 export type Direction = 'retain' | 'previous' | 'older'
-export type Change = Direction | 'append' | 'reset'
+export type Change = Direction | 'append' | 'reply' | 'reset'
 type NoticeKind = 'error' | 'info' | 'success'
 type CommandOptions = {reviewTurn?: number, hint?: string}
 type Edit = {text: string}
@@ -12,13 +12,30 @@ type Submission = {
   version: string
   session: string | undefined
   input: string
+  reply?: {id: string; text: string}
   edits: SubmittedEdits
+}
+
+// Two commands, edits or receipt operations can run before Solid's next
+// microtask. Update the client's admission checks and edit identities
+// synchronously. Solid batches the notification to their UI readers.
+function createClientSlot<T>(initial: T) {
+  let current = initial
+  const [track, notify] = createSignal(undefined, {equals:false})
+  return [
+    () => { track(); return current },
+    (value: T) => {
+      if (value === current) return
+      current = value
+      notify()
+    }
+  ] as const
 }
 
 // The editor keeps the same edit across save changes. Re-typing the same
 // words after changing them creates a new edit, protected from late receipts.
 function createEditor() {
-  const [entry, setEntry] = createSignal<Edit>()
+  const [entry, setEntry] = createClientSlot<Edit | undefined>(undefined)
   const stored = new Map<string, Edit>()
   const read = () => entry()?.text ?? ''
   return {
@@ -65,22 +82,27 @@ function message(error: unknown) {
 export function createClient(publish: (data: HistoryPage | null, change: Change) => void,
                              reset: () => void) {
   const [state, setState] = createSignal<Snapshot>()
-  const [online, setOnline] = createSignal(false)
+  const [online, setOnline] = createClientSlot(false)
   const [noticeText, setNotice] = createSignal('')
   const [kind, setNoticeKind] = createSignal<NoticeKind>('info')
-  const [pending, setPending] = createSignal(false)
-  const [loading, setLoading] = createSignal(false)
+  const [pending, setPending] = createClientSlot(false)
+  const [loading, setLoading] = createClientSlot(false)
   const [historyError, setHistoryError] = createSignal('')
-  const [switching, setSwitching] = createSignal(false)
-  const [submitted, submit] = createSignal<Submission>()
+  const [switching, setSwitching] = createClientSlot(false)
+  const [submitted, submit] = createClientSlot<Submission | undefined>(undefined)
   const draft = createEditor()
   const hint = createEditor()
   const [before, setBefore] = createSignal(0)
   const [seconds, setSeconds] = createSignal(0)
-  const [cancellingId, setCancellingId] = createSignal<string>()
-  const [downloading, setDownloading] = createSignal(false)
+  const [cancellingId, setCancellingId] = createClientSlot<string | undefined>(undefined)
+  const [downloading, setDownloading] = createClientSlot(false)
   const session = () => state()?.session
   const active = () => state()?.active
+  const pendingReply = () => {
+    const sent = submitted()
+    return sent && sent.version === state()?.version && sent.session === session()?.id
+      ? sent.reply : undefined
+  }
   const cancelling = () => {
     const task = active()
     return !!task && (task.cancelling || task.id === cancellingId())
@@ -96,31 +118,32 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
   let stream: EventSource | undefined
   let syncing: Promise<void> | undefined, queued: Promise<void> | undefined
   let started = 0, generation = 0, disconnects = 0
-  let pairing = false, pairingError = ''
+  let disposed = false, pairing = false, pairingError = ''
   let retryDraft: {version: string, edits: SubmittedEdits} | undefined
   let unconfirmed: Submission | undefined
+  let sendingId: string | undefined
 
   function warn(text: string, kind: NoticeKind = 'error') {
-    batch(() => { setNoticeKind(kind); setNotice(text) })
+    setNoticeKind(kind)
+    setNotice(text)
   }
   function clear() {
     generation++
     stream?.close()
     stream = undefined
     unconfirmed = retryDraft = undefined
-    batch(() => {
-      setState(undefined)
-      submit(undefined)
-      setOnline(false)
-      setBefore(0)
-      draft.clear()
-      hint.clear()
-      setHistoryError('')
-      setCancellingId(undefined)
-      warn('')
-      reset()
-      publish(null, 'reset')
-    })
+    setState(undefined)
+    submit(undefined)
+    setOnline(false)
+    setBefore(0)
+    draft.clear()
+    hint.clear()
+    setHistoryError('')
+    setCancellingId(undefined)
+    warn('')
+    flush()
+    reset()
+    publish(null, 'reset')
   }
 
   async function request(path: string, body?: object, headers: Record<string, string> = {}) {
@@ -164,6 +187,7 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
       const data = await history(previous.version, before())
       if (previous.version !== state()?.version) return false
       setBefore(data.before)
+      flush()
       publish(data, direction)
       return true
     } catch (e) {
@@ -198,7 +222,7 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
   }
 
   function subscribe() {
-    if (stream && stream.readyState !== EventSource.CLOSED) return
+    if (disposed || (stream && stream.readyState !== EventSource.CLOSED)) return
     const events = stream = new EventSource('/api/events')
     // Subscribe before checking again, including after each SSE reconnection.
     events.onopen = events.onmessage = () => { if (events === stream) void sync() }
@@ -225,38 +249,41 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
       }
       if (epoch !== generation || network !== disconnects) return
       pairingError = ''
-      batch(() => {
-        if (!online() || previous?.version !== next.version) {
-          setHistoryError('')
-          warn('')
+      if (!online() || previous?.version !== next.version) {
+        setHistoryError('')
+        warn('')
+      }
+      setOnline(true)
+      if (next.active) {
+        started = Date.now() - next.active.seconds * 1000
+        setSeconds(next.active.seconds)
+      }
+      if (cancellingId() !== next.active?.id) setCancellingId(undefined)
+      if (retryDraft?.version !== next.version) retryDraft = undefined
+      // SSE may publish the turn before the command returns. Only a matching
+      // operation can move a reader from an older turn to their own reply.
+      const local = next.last.status === 'completed' &&
+        (next.last.id === sendingId || next.last.id === submitted()?.id || next.last.id === unconfirmed?.id)
+      if (check) reconcile(check, next)
+      if (previous?.version !== next.version) {
+        if (switched && previous?.session) {
+          draft.switchTo(previous.session.id, s?.id)
+          hint.switchTo(previous.session.id, s?.id)
+        } else if (previous?.session?.player !== s?.player) {
+          hint.write('')
         }
-        setOnline(true)
-        if (next.active) {
-          started = Date.now() - next.active.seconds * 1000
-          setSeconds(next.active.seconds)
-        }
-        if (cancellingId() !== next.active?.id) setCancellingId(undefined)
-        if (retryDraft?.version !== next.version) retryDraft = undefined
-        if (check) reconcile(check, next)
-        if (previous?.version !== next.version) {
-          if (switched && previous?.session) {
-            draft.switchTo(previous.session.id, s?.id)
-            hint.switchTo(previous.session.id, s?.id)
-          } else if (previous?.session?.player !== s?.player) {
-            hint.write('')
-          }
-          const {notice, status} = next.last
-          if (notice) warn(notice, status === 'completed' ? 'success' : status === 'cancelled' ? 'info' : 'error')
-        }
-        setState(next)
-      })
-      if (data && s) {
-        const append = !switched && previous?.session && previous.session.count + 1 === s.count
-        if (!append) setBefore(data.before)
-        publish(data, append ? 'append' : 'reset')
-      } else if (!s && previous?.version !== next.version) {
-        setBefore(0)
-        publish(null, 'reset')
+        const {notice, status} = next.last
+        if (notice) warn(notice, status === 'completed' ? 'success' : status === 'cancelled' ? 'info' : 'error')
+      }
+      setState(next)
+      const append = !switched && s && previous?.session && previous.session.count + 1 === s.count
+      if (data && !append) setBefore(data.before)
+      else if (!s) setBefore(0)
+      // The imperative reader reads the new session and pagination cursor.
+      if (data || (!s && previous?.version !== next.version)) {
+        flush()
+        const reply = local && data?.turns.at(-1)?.input.trim()
+        publish(data ?? null, !append ? 'reset' : reply ? 'reply' : 'append')
       }
       subscribe()
     } catch (e) {
@@ -271,6 +298,8 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
   }
 
   function sync(): Promise<void> {
+    // A queued refresh or an already dispatched SSE event can outlive its owner.
+    if (disposed) return Promise.resolve()
     // Coalesce invalidations, but do not make a caller wait on future polls.
     if (!syncing) {
       syncing = refresh().finally(() => { syncing = undefined })
@@ -298,7 +327,8 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
     }
     await sync()
   }
-  onMount(() => {
+  onSettled(() => {
+    if (typeof window === 'undefined') return
     const controller = new AbortController()
     const { signal } = controller
     const poll = setInterval(() => {
@@ -317,14 +347,16 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
     }, {signal})
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void sync() }, {signal})
     window.addEventListener('pageshow', e => { if (e.persisted) void sync() }, {signal})
-    onCleanup(() => {
+    void connect()
+    return () => {
+      disposed = true
       generation++
       stream?.close()
+      stream = undefined
       controller.abort()
       clearInterval(timer)
       clearInterval(poll)
-    })
-    void connect()
+    }
   })
 
   function list(target: 'session' | 'scene') {
@@ -344,13 +376,17 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
       hint: retry?.hint ?? hint.capture(options?.hint)
     }
     const sent: Submission = {id, version, input, session: session()?.id, edits}
+    if (route === 'command') sendingId = id
     try {
       const response = await request(route === 'debug' ? 'debug' : 'command', {
         input, version, id, reviewTurn: options?.reviewTurn
       })
       const result = commandResult(await response.json(), id)
       if (epoch !== generation) throw Error('配对已失效')
-      if (result.accepted) submit(sent)
+      if (result.accepted) {
+        if (result.playerInput) sent.reply = {id, text: result.playerInput}
+        submit(sent)
+      }
       else if (state()?.version !== version) throw new RequestFailure(409, '存档状态已改变，请重新打开。')
       return result
     } catch (e) {
@@ -358,7 +394,7 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
         submit(sent)
       }
       throw e
-    }
+    } finally { if (sendingId === id) sendingId = undefined }
   }
   async function perform(action: () => Promise<void>) {
     if (busy()) return
@@ -411,7 +447,7 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
       if (e instanceof RequestFailure && e.status === 409) void sync()
     } finally { setDownloading(false) }
   }
-  return { state, session, active, online, locked, busy, connection, seconds,
+  return { state, session, active, online, locked, busy, connection, seconds, pendingReply,
     draft: draft.read, setDraft: draft.write, hint: hint.read, setHint: hint.write,
     notice, warn, canLoad, before, earlier, sync, execute, list, perform, cancel, logout, download,
     noticeKind, loading, historyError, confirming, cancelling, downloading, hasDrafts, reconnect: sync }

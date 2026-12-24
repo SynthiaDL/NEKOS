@@ -1,0 +1,12 @@
+{
+  "mode": "agent",
+  "backend": "codex",
+  "model": "gpt-6.3-astra",
+  "effort": "high",
+  "sandbox": "read-only",
+  "imageGeneration": false,
+  "allowSystemSkills": false,
+  "timeoutSec": 1200,
+  "promptFile": "board/trial.txt",
+  "schemaFile": "schemas/studio-output.schema.json"
+}

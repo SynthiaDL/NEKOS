@@ -1,4 +1,4 @@
-use super::{Change, Checked, Data, Error, Result, Unchecked, image};
+use super::{Change, Checked, Data, Error, Result, Unchecked};
 pub(crate) use cache::ImageLease;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -183,7 +183,6 @@ impl Visual {
                 .id
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            || image(&self.id).is_some()
         {
             return Err("地点标识无效");
         }

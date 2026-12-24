@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { createLibrary, openLibrary, picture, directPicture, rememberScene, editionRoot } from './board/library.ts'
 import { sourceSheet } from './board/version-data.ts'
+import { downloadName } from './board/protocol.ts'
 import { loadPreview } from './design/brief.ts'
 import { addQuestion, threads, context, respond } from './board/notes.ts'
 import { boardReplies } from './board/codex.ts'
@@ -50,10 +51,14 @@ export async function serveBoard(root: string, port = 0,
         if(evidence){
           const [,kind,id,n]=evidence
           const origin=sourceSheet(lib,id).origin
-          if(!origin||origin.kind==='mix')return res.writeHead(404).end()
+          if(!origin||origin.kind==='mix'||origin.kind==='direct')return res.writeHead(404).end()
           const image=kind==='direct'
           if(image?!n||!origin.capture?.frames[Number(n)-1]:n||req.headers['x-board']!==lib.id)
             return res.writeHead(404).end()
+          if(image&&req.headers['x-board']===lib.id){
+            const {token,bytes}=room.previewDirect(id,Number(n))
+            return res.writeHead(200,{'Content-Type':'image/png','X-Preview':token}).end(bytes)
+          }
           const file=image?directPicture(root,lib,id,Number(n)):
             resolveSafeRelativePath(root,'editions/'+id+'/commission.txt','版本记录').absolute
           return res.writeHead(200,{'Content-Type':image?'image/png':'text/plain; charset=utf-8'}).end(fs.readFileSync(file))
@@ -66,13 +71,15 @@ export async function serveBoard(root: string, port = 0,
         const xcf = /^\/master\/(v[1-9]\d*)$/.exec(req.url)
         if (xcf) {
           const bytes = fs.readFileSync(master(root,lib,xcf[1]))
+          const filename=encodeURIComponent(downloadName(sourceSheet(lib,xcf[1]),'xcf'))
+            .replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16))
           return res.writeHead(200, { 'Content-Type': 'application/octet-stream',
-            'Content-Disposition':'attachment; filename="'+xcf[1]+'.xcf"' }).end(bytes)
+            'Content-Disposition':'attachment; filename="'+xcf[1]+'.xcf"; filename*=UTF-8\'\''+filename }).end(bytes)
         }
         const asset = assets.get(req.url)
         if (asset) return res.writeHead(200, { 'Content-Type': asset[0] + '; charset=utf-8' }).end(asset[1])
       }
-      if (req.method === 'POST' && ['/ask','/codex','/cancel','/create','/brief','/record','/stop','/mix','/adopt','/removal-plan','/remove'].includes(req.url)) {
+      if (req.method === 'POST' && ['/ask','/codex','/cancel','/create','/brief','/record','/stop','/mix','/adopt','/rename','/save-direct','/removal-plan','/remove'].includes(req.url)) {
         if (req.headers.origin !== 'http://' + host || req.headers['content-type'] !== 'application/json' ||
             req.headers['x-board'] !== lib.id) return res.writeHead(403).end()
         const chunks = []
@@ -90,10 +97,12 @@ export async function serveBoard(root: string, port = 0,
         if (req.url === '/record') return json(room.record(raw))
         if (req.url === '/create') return json(room.start(raw),202)
         if (req.url === '/adopt') return json(room.adopt(raw))
+        if (req.url === '/rename') return json(room.rename(raw))
         if (req.url === '/stop') { room.cancel(raw?.id); return json(room.status()) }
-        if (req.url === '/mix') {
+        if (req.url === '/mix'||req.url==='/save-direct') {
           const ac = new AbortController()
           res.once('close',()=>ac.abort())
+          if(req.url==='/save-direct')return json(await room.saveDirect(raw,ac.signal),200)
           const {bytes,token} = await room.mix(raw,ac.signal)
           return res.writeHead(200, {'Content-Type':'image/png','X-Preview':token}).end(bytes)
         }

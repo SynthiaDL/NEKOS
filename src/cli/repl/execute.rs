@@ -164,6 +164,12 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
     pub(super) fn image_access(&self) -> nekos::orchestrator::ImageAccess {
         self.runtime.image_access()
     }
+    pub(super) fn catalog(&self) -> std::sync::Arc<nekos::components::adv::Catalog> {
+        self.runtime.catalog().clone()
+    }
+    pub(super) fn portraits(&self) -> Option<std::sync::Arc<nekos::components::adv::Portraits>> {
+        self.runtime.portraits()
+    }
     pub(super) async fn snapshot(&self, id: &str) -> Result<nekos::orchestrator::SessionSnapshot> {
         if let Some(session) = self.foreground.as_ref().filter(|s| s.session_id() == id) {
             self.runtime.read_foreground_snapshot(session).await
@@ -341,13 +347,12 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::St
                 let Some(stored) = stored else {
                     anyhow::bail!("当前边界没有可供选择的建议选项（可使用 :options 生成）");
                 };
-                if index == 0 || index > stored.options.len() {
+                let Some(option) = stored.choice(index) else {
                     anyhow::bail!(
                         "选项编号无效: {index}（有效范围: 1..={}）",
                         stored.options.len()
                     );
-                }
-                let option = &stored.options[index - 1];
+                };
                 if edit {
                     if !self.interactive {
                         anyhow::bail!("--edit 仅支持交互式终端");

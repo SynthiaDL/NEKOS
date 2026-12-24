@@ -412,9 +412,12 @@ fn tracked_configs_and_scenes_load_and_validate() {
         assert_eq!(config.adv().as_ref().unwrap().painting().is_some(), images);
     }
 
-    let scenes_dir = root.join("scenes");
+    let scenes_dir = root.join("content/nekopara/scenes");
     let mut scene_files = Vec::new();
-    for entry in std::fs::read_dir(&scenes_dir).unwrap() {
+    for entry in std::fs::read_dir(&scenes_dir)
+        .unwrap()
+        .chain(std::fs::read_dir(root.join("content/nekopara/eval/scenes")).unwrap())
+    {
         let path = entry.unwrap().path();
         let file_name = path
             .file_name()
@@ -551,8 +554,8 @@ fn load_evidence_candidate_ids(evidence_path: &Path) -> BTreeSet<String> {
 #[test]
 fn characterization_catalogs_and_evidence_keep_canonical_ids() {
     let root = repo_root();
-    let candidates_path = root.join("prompts/drama-characterizations.json");
-    let groups_path = root.join("prompts/relationship-groups.json");
+    let candidates_path = root.join("content/nekopara/catalogs/drama-characterizations.json");
+    let groups_path = root.join("content/nekopara/catalogs/relationship-groups.json");
     let evidence_path = root.join("docs/reference/characterization-evidence.json");
 
     let candidates: Vec<Candidate> = serde_json::from_str(
@@ -659,9 +662,11 @@ fn characterization_evidence_store_and_markdown_citations_pass() {
         &documents.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
         transcripts_dir.is_dir().then_some(&transcripts_dir),
         nekos_tools::evidence::CatalogPaths {
-            facets_path: Some(&root.join("prompts/drama-facets.json")),
-            characterizations_path: Some(&root.join("prompts/drama-characterizations.json")),
-            groups_path: Some(&root.join("prompts/relationship-groups.json")),
+            facets_path: Some(&root.join("content/nekopara/catalogs/drama-facets.json")),
+            characterizations_path: Some(
+                &root.join("content/nekopara/catalogs/drama-characterizations.json"),
+            ),
+            groups_path: Some(&root.join("content/nekopara/catalogs/relationship-groups.json")),
         },
     )
     .unwrap_or_else(|e| panic!("failed to run evidence check: {e}"));
@@ -679,7 +684,9 @@ fn maintained_markdown_relative_links_resolve() {
         root.join("AGENTS.md"),
         root.join("tools/README.md"),
         root.join("storage-migrate/README.md"),
-        root.join("scenes/README.md"),
+        root.join("content/nekopara/scenes/README.md"),
+        root.join("content/nekopara/README.md"),
+        root.join("content/nekopara/assets/characters/README.md"),
     ];
     let docs_markdown = sorted_files_with_extension(&root.join("docs"), "md");
     assert!(!docs_markdown.is_empty(), "expected docs/**/*.md files");
@@ -740,12 +747,15 @@ fn maintained_markdown_relative_links_resolve() {
 fn is_bundled_release_path(rel_target: &Path) -> bool {
     const BUNDLED_FILES: &[&str] = &[
         "runtime.toml",
-        "planning.toml",
-        "writing.toml",
-        "review.toml",
-        "options.toml",
+        "content/nekopara/pack.toml",
+        "content/nekopara/README.md",
+        "content/nekopara/NOTICE.md",
+        "content/nekopara/planning.toml",
+        "content/nekopara/writing.toml",
+        "content/nekopara/review.toml",
+        "content/nekopara/options.toml",
         "LICENSE",
-        "scenes/README.md",
+        "content/nekopara/scenes/README.md",
     ];
     if BUNDLED_FILES
         .iter()
@@ -753,10 +763,16 @@ fn is_bundled_release_path(rel_target: &Path) -> bool {
     {
         return true;
     }
+    if ["guides", "cast", "catalogs", "prompts"]
+        .iter()
+        .any(|sub| rel_target.starts_with(Path::new("content/nekopara").join(sub)))
+    {
+        return true;
+    }
     if rel_target.starts_with("docs/user") || rel_target.starts_with("prompts") {
         return true;
     }
-    if rel_target.parent() == Some(Path::new("scenes"))
+    if rel_target.parent() == Some(Path::new("content/nekopara/scenes"))
         && rel_target.extension().and_then(|ext| ext.to_str()) == Some("toml")
         && let Some(name) = rel_target.file_name().and_then(|name| name.to_str())
     {
@@ -772,8 +788,12 @@ fn user_docs_and_dist_readme_stay_self_contained() {
         .canonicalize()
         .unwrap_or_else(|error| panic!("failed to canonicalize {}: {error}", root.display()));
     let mut bundled_markdown = sorted_files_with_extension(&root.join("docs/user"), "md");
-    assert!(!bundled_markdown.is_empty(), "expected docs/user/**/*.md files");
-    bundled_markdown.push(root.join("scenes/README.md"));
+    assert!(
+        !bundled_markdown.is_empty(),
+        "expected docs/user/**/*.md files"
+    );
+    bundled_markdown.push(root.join("content/nekopara/scenes/README.md"));
+    bundled_markdown.push(root.join("content/nekopara/README.md"));
 
     for md_path in bundled_markdown {
         let content = std::fs::read_to_string(&md_path)
@@ -1605,15 +1625,15 @@ mod helper_tests {
     fn bundled_release_path_allowlist_matches_packaging_boundary() {
         for allowed in [
             "runtime.toml",
-            "planning.toml",
-            "writing.toml",
-            "review.toml",
-            "options.toml",
+            "content/nekopara/planning.toml",
+            "content/nekopara/writing.toml",
+            "content/nekopara/review.toml",
+            "content/nekopara/options.toml",
             "LICENSE",
             "docs/user/quickstart.md",
-            "prompts/drama-facets.json",
-            "scenes/README.md",
-            "scenes/la-soleil-friday.toml",
+            "content/nekopara/catalogs/drama-facets.json",
+            "content/nekopara/scenes/README.md",
+            "content/nekopara/scenes/la-soleil-friday.toml",
         ] {
             assert!(
                 is_bundled_release_path(Path::new(allowed)),
@@ -1626,7 +1646,9 @@ mod helper_tests {
             "docs/README.md",
             "docs/dev/overview.md",
             "docs/reference/characterization-evidence.json",
-            "scenes/eval-shigure-bed-stance.toml",
+            "content/nekopara/eval/scenes/eval-shigure-bed-stance.toml",
+            "content/nekopara/assets/characters/v1-internal/shigure.png",
+            "content/nekopara/authoring/la-soleil.md",
             "src/lib.rs",
             "contracts/Cargo.toml",
             "storage-migrate/README.md",

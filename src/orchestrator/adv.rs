@@ -5,14 +5,14 @@ use super::{
 use crate::{
     Result,
     components::{
-        adv::{CheckedTrack, Failure, Selection},
+        adv::{CheckedTrack, Direction, Failure, Selection},
         context::TurnContext,
         writing::CheckedTurnDraft,
     },
 };
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
-    pub(super) async fn select_backgrounds(
+    pub(super) async fn direct_adv(
         &self,
         snapshot: &SessionSnapshot,
         input: &str,
@@ -35,57 +35,69 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             return Ok(None);
         };
         progress(TurnProgress::AdvSelection);
-        let schema = request.schema.clone();
-        let input = request.input.text().into_owned();
-        let client = BoundClient::new(binding.client.as_ref(), lanes);
-        let stage = "adv_selection";
-        let backend = client.backend_name();
-        let model = client.model_name();
-        tracing::info!(backend, model, "selecting ADV backgrounds");
-        let result = match client.complete_native(request).await {
-            Ok(output) => {
-                let mut raw = output.into_completion();
-                raw.input = Some(input);
-                trace
-                    .record_model_stage(stage, backend, model, &raw)
-                    .await?;
-                let checked = selection.accept(raw.value, &schema);
-                if let Err(error) = &checked {
-                    trace
-                        .record_validation_stage("adv_validation", format!("{error:#}"))
-                        .await?;
+        let scene = invoke(binding.client.as_ref(), lanes, request);
+        let (background, foreground) = if let Some(d) = &binding.director {
+            let (task, request) = Direction::prepare(&snapshot.adv, &turn, draft, &d.instructions);
+            progress(TurnProgress::AdvDirection);
+            let foreground = invoke(d.client.as_ref(), lanes, request);
+            tokio::pin!(scene, foreground);
+            // Persist the faster call immediately. Cancellation while waiting for its
+            // sibling must not lose metering for a completed request.
+            let (bg, fg) = tokio::select! {
+                done = &mut scene => {
+                    let bg = done.record(trace).await?;
+                    (bg, foreground.await.record(trace).await?)
                 }
-                checked
-            }
-            Err(error) => {
-                let error = crate::Error::from(error);
-                if super::find_context_limit_error(&error).is_some() {
-                    if binding.failure() == Failure::Abort {
-                        return Err(error);
-                    }
-                    trace.record_context_limit_error(stage, &error).await?;
-                } else {
-                    trace
-                        .record_error_stage(
-                            "adv_selection_error",
-                            backend,
-                            model,
-                            Some(input),
-                            format!("{error:#}"),
-                        )
-                        .await?;
+                done = &mut foreground => {
+                    let fg = done.record(trace).await?;
+                    (scene.await.record(trace).await?, fg)
                 }
-                Err(error)
-            }
+            };
+            (bg, Some((task, fg, d.failure)))
+        } else {
+            (scene.await.record(trace).await?, None)
         };
-        let decision = match result {
-            Ok(accepted) => accepted,
+        let result = match background {
+            Ok((value, schema)) => {
+                let result = selection.accept(value, &schema);
+                if let Err(e) = &result {
+                    trace
+                        .record_validation_stage("adv_validation", format!("{e:#}"))
+                        .await?;
+                }
+                result
+            }
+            Err(e) => Err(e),
+        };
+        let mut decision = match result {
+            Ok(selected) => selected,
             Err(error) if binding.failure() == Failure::Neutral => {
                 tracing::warn!(%error,"ADV selection unavailable, using neutral background");
-                CheckedTrack::unavailable()
+                CheckedTrack::unavailable(&snapshot.adv)
             }
-            Err(error) => return Err(error),
+            Err(e) => return Err(e),
         };
+        if let Some((task, result, failure)) = foreground {
+            let checked = match result {
+                Ok((value, schema)) => {
+                    let result = task.accept(value, &schema, &mut decision);
+                    if let Err(e) = &result {
+                        trace
+                            .record_validation_stage("adv_direction_validation", format!("{e:#}"))
+                            .await?;
+                    }
+                    result
+                }
+                Err(e) => Err(e),
+            };
+            if let Err(error) = checked {
+                if failure == Failure::Abort {
+                    return Err(error);
+                }
+                tracing::warn!(%error,"ADV direction unavailable, retaining text and scenery");
+                decision.without_direction();
+            }
+        }
         trace
             .record_local_stage(
                 LocalDiagnosticStage::AdvDecision,
@@ -96,5 +108,77 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             )
             .await?;
         Ok(Some(decision))
+    }
+}
+
+use nekos_inference::types::{NativeOutput, StructuredRequest};
+use serde_json::Value;
+
+struct Completion {
+    stage: String,
+    backend: String,
+    model: String,
+    input: String,
+    schema: Value,
+    result: nekos_inference::Result<NativeOutput<Value>>,
+}
+
+async fn invoke(
+    client: &dyn StructuredClient,
+    lanes: &nekos_inference::SessionLanes,
+    request: StructuredRequest,
+) -> Completion {
+    let client = BoundClient::new(client, lanes);
+    let backend = client.backend_name().to_owned();
+    let model = client.model_name().to_owned();
+    tracing::info!(backend,model,stage=%request.name,"directing ADV");
+    Completion {
+        stage: request.name.clone(),
+        backend,
+        model,
+        input: request.input.text().into_owned(),
+        schema: request.schema.clone(),
+        result: client.complete_native(request).await,
+    }
+}
+
+impl Completion {
+    // A diagnostics failure must never be treated as an optional model failure.
+    async fn record(self, trace: &mut AttemptTrace<'_>) -> Result<Result<(Value, Value)>> {
+        let Self {
+            stage,
+            backend,
+            model,
+            input,
+            schema,
+            result,
+        } = self;
+        match result {
+            Ok(output) => {
+                let mut raw = output.into_completion();
+                raw.input = Some(input);
+                trace
+                    .record_model_stage(&stage, &backend, &model, &raw)
+                    .await?;
+                Ok(Ok((raw.value, schema)))
+            }
+            Err(error) => {
+                let error = crate::Error::from(error);
+                if super::find_context_limit_error(&error).is_some() {
+                    trace.record_context_limit_error(&stage, &error).await?;
+                } else {
+                    trace
+                        .record_error_stage(
+                            &format!("{stage}_error"),
+                            &backend,
+                            &model,
+                            Some(input),
+                            format!("{error:#}"),
+                        )
+                        .await?;
+                }
+                Ok(Err(error))
+            }
+        }
     }
 }

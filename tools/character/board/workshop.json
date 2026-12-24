@@ -1,0 +1,5 @@
+{
+  "startupTimeoutSec": 180,
+  "renderTimeoutSec": 300,
+  "rgbTolerance": 1
+}

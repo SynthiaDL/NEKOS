@@ -1,0 +1,127 @@
+.art-modes{display:flex;gap:3px;align-items:center;background:var(--soft);padding:4px;border-radius:12px;margin:0 auto}
+.art-modes button{padding:0 16px;font-weight:500;color:var(--muted)}
+.art-modes button[aria-pressed=true]{background:var(--paper);color:var(--violet);box-shadow:0 1px 5px #23243418}
+header h1{max-width:min(330px,24vw)}
+header .status{margin-left:0}
+.sheet em{color:var(--teal);font-weight:600;font-size:11px;font-style:normal}
+.sheet em:before{content:"";display:inline-block;margin-right:5px;width:6px;height:6px;border-radius:50%;background:currentColor}
+.try-note{display:flex;color:var(--violet);font-size:12px;margin-top:4px;min-height:28px;padding:0 4px}
+.carry{display:flex;align-items:center;flex-wrap:wrap;gap:0 6px}
+.art-row,.source,.ref-choice,.layer-actions,.past,.scope{display:flex;align-items:center;gap:8px}
+.art-row,.source,.past{justify-content:space-between}
+.art-row button,.source small,.layer-actions a,.making .minor,.origin p,.making .callout{font-size:13px}
+.art-row button{color:var(--violet);flex-shrink:0;min-height:30px}
+.task-toggle{flex:none;color:var(--violet);background:var(--tint);font-size:13px;gap:6px;white-space:nowrap}
+.task-toggle span{font-variant-numeric:tabular-nums;font-weight:600}
+.discussion-toggle:has(.task-toggle){margin-left:auto;gap:6px}
+.spinning{display:inline-block;flex:none;width:13px;height:13px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:turn 1s linear infinite}
+.task-dialog[open]{width:min(540px,94vw)}
+.task-dialog .chatTitle{flex:none;gap:10px}
+.task-list{overflow:auto;overscroll-behavior:contain;padding:0 20px}
+.art-task{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:14px;align-items:center;padding:16px 0;overflow-wrap:anywhere}
+.art-task+.art-task{border-top:1px solid var(--line)}
+.art-task img{height:76px;width:100%;object-fit:contain;background:var(--soft);border-radius:8px}
+.art-task h3{font-size:13px;margin:0;font-weight:600}
+.task-goal{font-size:14px;white-space:pre-wrap;max-height:6.4em;overflow:auto;margin:3px 0 5px}
+.task-progress{font-size:12px;color:var(--muted)}
+.task-progress .spinning{margin-right:6px;vertical-align:-2px}
+.art-task[data-status=working] .task-progress{color:var(--violet)}
+.art-task[data-status=ready] .task-progress{color:var(--teal)}
+.art-task[data-status=failed] .task-progress{color:light-dark(#a33718,#ffb191)}
+.art-task button{border:1px solid var(--line);font-size:13px;min-height:36px;white-space:nowrap}
+.art-task .open-result{background:var(--tint);color:var(--violet);border-color:transparent;font-weight:600}
+@media(max-width:480px){
+ header:has(.task-toggle) .brand{font-size:0;gap:0}
+ .task-list{padding:0 14px}
+ .art-task{grid-template-columns:40px minmax(0,1fr);gap:8px 12px;align-items:start}
+ .art-task img{height:60px}
+ .art-task button{grid-column:2;justify-self:start}
+}
+.making{padding:18px;overflow:auto;min-height:0;flex:1;overscroll-behavior:contain;overflow-wrap:anywhere}
+.making h3{font-weight:600;font-size:14px;margin:19px 0 9px}
+.source{padding-bottom:13px;border-bottom:1px solid var(--line);margin-bottom:13px}
+.source strong{text-align:right;font-weight:600}
+.source strong,.art-row strong,.art-row b,.origin button,.past{overflow-wrap:anywhere}
+.source small{flex:none}
+.making .minor,.origin p{color:var(--muted);margin:8px 0;line-height:1.75}
+.making .callout{background:var(--mint);border-radius:9px;padding:10px 12px;color:var(--teal);margin:0 0 12px}
+.making .jump{width:100%;background:var(--tint);color:var(--violet);margin-bottom:5px;justify-content:flex-start;padding:9px 12px;font-size:13px}
+.jump span{flex:1;text-align:left}
+.making .wide,.scope button,.layer-actions button,.layer-actions a{border:1px solid var(--line);min-height:39px;border-radius:8px;display:flex;justify-content:center;align-items:center;padding:6px 10px;font-size:13px}
+.making .primary{border:none}
+.making .wide{width:100%;margin-top:12px}
+.scope button,.layer-actions>*{flex:1}
+.layer-actions{margin:13px 0}
+.layer-actions a{color:var(--violet);text-decoration:none}
+.layer-actions a:hover{background:var(--tint)}
+.scope button[aria-pressed=true]{border-color:var(--stroke)}
+.paint-goal{min-height:120px;background:var(--soft);border:1px solid var(--line);padding:10px;border-radius:10px;resize:vertical}
+.paint-goal:focus-visible{border-color:var(--violet)}
+.ref-choice{min-height:48px;cursor:pointer;margin-bottom:5px;border-radius:8px;background:var(--soft);padding:5px 9px}
+.ref-choice:has(:checked){background:var(--tint)}
+.ref-choice img{width:48px;height:43px;object-fit:contain}
+input[type=checkbox],input[type=range]{accent-color:var(--violet)}
+.ref-choice input,.effect label input{margin:0;width:16px;height:16px;flex:none}
+.effect{padding:11px 0;border-bottom:1px solid var(--line)}
+.effect input[type=range]{width:100%;margin:0;height:30px;cursor:pointer}
+.effect label{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:500;cursor:pointer}
+.effect output{font-size:12px;color:var(--violet);width:40px;text-align:right;font-variant-numeric:tabular-nums;flex:none}
+.layer-controls h3{margin:0}
+.edit-area,.scope-picture span{border:2px solid #ed733d;background:#ed733d17;position:absolute;box-shadow:0 0 0 1px #ffffff88;pointer-events:none}
+.edit-area b{position:absolute;top:0;left:0;line-height:18px;min-width:18px;padding:0 3px;color:white;background:#b24317;text-align:center;font-size:12px}
+.scope-picture{position:relative;width:fit-content;margin:6px auto;max-width:100%}
+.materials .scope-picture img{display:block;height:auto;width:auto;max-width:100%;max-height:32vh}
+.materials .art-row{margin-bottom:10px}
+.pick-preview{height:clamp(150px,28vh,280px);background:var(--soft);border-radius:10px;text-align:center;padding:10px}
+.pick-preview img{max-width:100%;height:100%;object-fit:contain}
+.past{width:100%;justify-content:space-between;min-height:42px;text-align:left;font-size:13px}
+.past small{font-size:11px}
+@media(max-width:1140px){
+ .art-modes button{padding:0 10px}
+ header{gap:10px}
+ header h1{max-width:19vw}
+ .product,header>svg{display:none}
+}
+@media(max-width:900px){
+ .art-modes button{font-size:13px;padding:0 9px;gap:4px}
+ header .status{font-size:0;gap:0}
+ header h1{max-width:24vw}
+}
+@media(max-width:760px){
+ main[data-drawer=chat] header .task-toggle{display:none}
+ .discussion .chatTitle:has(.task-toggle) .filter{margin-left:4px}
+ .discussion .chatTitle:has(.task-toggle) h2 svg,.discussion .chatTitle:has(.task-toggle) h2 small{display:none}
+ .discussion .task-toggle{padding:0 5px;gap:4px;font-size:12px}
+ .discussion .task-toggle svg,.discussion .task-toggle .spinning{display:none}
+ main{grid-template-rows:94px minmax(0,1fr)}
+ header{flex-wrap:wrap;align-content:center;row-gap:2px}
+ header h1{max-width:none}
+ header .status{display:none}
+ .art-modes{order:5;width:100%;padding:3px}
+ .art-modes button{flex:1;min-height:34px;white-space:nowrap;padding:0 3px}
+ .sheet{max-width:100%}
+}
+@media(max-height:570px) and (max-width:760px){
+ header .task-toggle{padding:0 5px;gap:4px}
+ header .task-toggle svg,header .task-toggle .spinning{display:none}
+ .art-modes button svg{display:none}
+ main{grid-template-rows:42px minmax(0,1fr)}
+ header{flex-wrap:nowrap;padding:0 5px;gap:5px}
+ header h1,.brand{display:none}
+ .art-modes{order:0}
+}
+@media(max-height:570px) and (min-width:761px){
+ .art-modes{padding:2px}
+ .art-modes button{min-height:30px}
+}
+@media(max-height:570px){.making{min-height:160px;padding:12px}.paint-goal{min-height:70px}}
+@media(prefers-reduced-motion:reduce){.spinning{animation:none}}
+@media(max-width:760px) and (min-height:600px){
+  main[data-drawer=chat]:has(.layer-controls){grid-template-rows:94px minmax(0,1fr) 44dvh}
+  main[data-drawer=chat]:has(.layer-controls) .scrim{display:none}
+  main[data-drawer=chat]:has(.layer-controls) .discussion{position:static;width:100%;border-top:1px solid var(--line)}
+  .discussion:has(.layer-controls) .chatTitle{height:40px}
+  .discussion:has(.layer-controls) .making{padding:8px 14px 14px}
+  .discussion:has(.layer-controls) .source{padding-bottom:6px;margin-bottom:4px}
+  .effect{padding:4px 0}
+}

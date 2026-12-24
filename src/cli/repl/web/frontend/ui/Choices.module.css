@@ -1,0 +1,76 @@
+.request, .item, .actions { display: flex; align-items: center; gap: var(--space-3) }
+.request textarea { min-width: 0; flex: 1 }
+.tip, .review, .empty { font: 14px/1.55 var(--ui); color: var(--muted) }
+.tip { margin: 0 0 var(--space-3) }
+.review { margin: 0 0 6px; color: var(--gold) }
+.empty { margin: var(--space-3) 0 0 }
+.item { overflow-wrap: anywhere }
+.copy { white-space: pre-wrap }
+.note { display: block; margin-top: 6px; font: max(14px, .88 * var(--size))/1.5 var(--ui); color: var(--muted) }
+
+.text .item { justify-content: space-between; padding-top: var(--space-4) }
+.text .item:not(:last-child) { padding-bottom: var(--space-4); border-bottom: 1px solid var(--line) }
+.description { min-width: 0; font: var(--size)/1.7 var(--ui) }
+.actions { flex: none; gap: 10px }
+@media (max-width: 540px) {
+  .text .item, .text .request { flex-direction: column; align-items: stretch; gap: var(--space-2) }
+  .text .request textarea { flex: none }
+  .text .request button { align-self: end }
+  .actions { justify-content: flex-end }
+}
+
+.stage { --choice-gap: clamp(18px, 3.2dvh, 36px) }
+.stage .tip, .stage .review {
+  margin: 0 0 var(--space-3); font: 500 var(--adv-ui)/1.55 var(--ui); text-align: center;
+  color: var(--adv-white); text-shadow: var(--adv-shadow);
+}
+.stage .review { color: var(--adv-gold) }
+.stage .choiceTip { margin-bottom: min(var(--space-5), var(--choice-gap)) }
+.list.stage { display: grid; gap: var(--choice-gap) }
+.stage .item, .stage .request {
+  border: 1px solid #ffdfa585; border-radius: 12px;
+  background: linear-gradient(105deg, #201a29cf, #2a202ee6, #201a29cf);
+  backdrop-filter: blur(8px); box-shadow: inset 0 0 0 3px #130f1b55, 0 3px 12px #150c211f;
+}
+.stage .request { padding: 6px; gap: 6px }
+.stage .request textarea { color: var(--adv-white); border: 0; background: transparent; min-height: 44px }
+.stage .request textarea::placeholder { color: #c8c2c4; text-shadow: none; letter-spacing: normal }
+.stage .request button { border-radius: 8px }
+.stage .item { align-items: stretch; gap: 0; min-width: 0 }
+.stage .item button {
+  border: 0; background: transparent; color: var(--adv-white); font: 500 var(--size)/1.7 var(--ui);
+  padding: .9em 1.35em; min-height: 56px; text-shadow: var(--adv-shadow); overflow-wrap: anywhere;
+  cursor: pointer; touch-action: manipulation;
+}
+.stage .item button:disabled { opacity: .62; cursor: default }
+.stage .item button:focus-visible { outline: 2px solid var(--adv-gold); outline-offset: -3px }
+.stage .item .send {
+  flex: 1; min-width: 0; border-radius: 12px 0 0 12px;
+  white-space: pre-wrap; text-wrap: balance; letter-spacing: .035em;
+}
+.stage .item .edit {
+  flex: none; display: grid; place-items: center; width: clamp(48px, 5vw, 64px); color: var(--adv-gold);
+  padding: 0; border-left: 1px solid #ffdfa54d; border-radius: 0 12px 12px 0;
+}
+.stage .note { color: #f1dabb; margin: .5em 0 0 }
+@media (hover: hover) {
+  .stage .item button:enabled:hover { color: var(--adv-gold); background: #ffd67d29 }
+}
+@media (max-height: 540px) {
+  .stage { --choice-gap: clamp(12px, 3.6dvh, 18px) }
+  .stage .tip, .stage .review { margin-bottom: 6px }
+  .stage .item button { padding: .45em 1em; min-height: 46px; line-height: 1.6 }
+}
+@media (max-height: 360px) {
+  .stage .tip { line-height: 1.4; margin-bottom: var(--space-1) }
+  .stage .item button { min-height: 42px; padding-block: .35em }
+}
+/* Short landscape stages make room for this hint in the navigation row. */
+@media (min-height: 301px) and (max-height: 374px) and (min-width: 540px) {
+  .stage .choiceTip {
+    position: fixed; right: var(--edge); top: var(--top); line-height: var(--chip);
+    background: var(--adv-glass); border-radius: 22px; padding: 0 var(--space-3); margin: 0;
+    display: flex; gap: .3em; max-width: 35vw; white-space: nowrap;
+  }
+  .choiceTip span { overflow: hidden; text-overflow: ellipsis }
+}

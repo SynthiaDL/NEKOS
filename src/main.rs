@@ -14,3 +14,7 @@ fn main() -> nekos::Result<std::process::ExitCode> {
 async fn run() -> nekos::Result<std::process::ExitCode> {
     Box::pin(cli::run()).await
 }
+
+#[cfg(test)]
+#[path = "../tests/support/catalog.rs"]
+mod catalog_fixture;

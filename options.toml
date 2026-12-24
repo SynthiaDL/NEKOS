@@ -1,6 +1,0 @@
-version = 4
-enabled = true
-option_count = 3
-history = "full"
-protocol_repair_attempts = 1
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-expression-style-guide.md", "prompts/nekopara-options.md"]

@@ -21,6 +21,7 @@ impl Published {
             });
         }
         Self {
+            opening_time: Some("2025-12-31T23:00:00Z".into()),
             story: Some(Arc::new(StoryContext {
                 session: Session {
                     id: "s-1".into(),
@@ -34,7 +35,7 @@ impl Published {
                 current_time: "2026-01-01T00:00:00Z".into(),
                 transcript,
             })),
-            ..Self::empty()
+            ..Self::empty(crate::catalog_fixture::catalog())
         }
     }
 }
@@ -152,13 +153,50 @@ fn scene_list_includes_summary_and_safe_partial_failure() {
 }
 
 #[test]
+fn accepted_reply_uses_the_resolved_player_input_only() {
+    use nekos::components::options::{StoredOptions, StoredOptionsData, SuggestedOption};
+
+    let mut published = Published::fixture();
+    published.choices = Some(
+        StoredOptions::new(StoredOptionsData {
+            player_character: "嘉祥".into(),
+            player_hint: None,
+            attempt_id: "suggestions".into(),
+            options: vec![SuggestedOption {
+                input: "嘉祥：试试看。".into(),
+                note: Some("不要混入台词".into()),
+            }],
+        })
+        .check()
+        .unwrap(),
+    );
+    for (raw, expected) in [
+        ("早安", Some("早安")),
+        ("::help", Some(":help")),
+        (":choose 1", Some("嘉祥：试试看。")),
+        (":choose --edit 1", None),
+        (":choose 2", None),
+        (":options", None),
+        (":continue", None),
+        (":retry", None),
+    ] {
+        let command = Command::parse(raw).unwrap();
+        assert_eq!(published.player_input(&command), expected, "{raw}");
+    }
+    published.retry = Some(Retry::Turn {
+        input: "[递杯子]".into(),
+    });
+    assert_eq!(published.player_input(&Command::Retry), Some("[递杯子]"));
+}
+
+#[test]
 fn retry_preview_distinguishes_options_and_blank_turns() {
     let boundary = nekos_contracts::persistence::Boundary {
         session_id: "session".into(),
         head: None,
         context_revision: 0,
     };
-    let mut published = Published::empty();
+    let mut published = Published::empty(crate::catalog_fixture::catalog());
     assert!(!published.requests_options(&Command::Retry));
     published.retry = Some(Retry::from(&RetryableAction::Options {
         boundary: boundary.clone(),
@@ -166,6 +204,7 @@ fn retry_preview_distinguishes_options_and_blank_turns() {
         request_id: "not-sent".into(),
     }));
     assert!(published.requests_options(&Command::Retry));
+    assert_eq!(published.player_input(&Command::Retry), None);
     assert_eq!(
         json!(published.retry),
         json!({"kind":"options", "input":"一起散步"})
@@ -176,6 +215,7 @@ fn retry_preview_distinguishes_options_and_blank_turns() {
         request_id: "not-sent".into(),
     }));
     assert!(!published.requests_options(&Command::Retry));
+    assert_eq!(published.player_input(&Command::Retry), None);
     assert_eq!(json!(published.retry), json!({"kind":"turn", "input":""}));
 }
 
@@ -196,6 +236,7 @@ async fn published_page_handles_bounds_and_opening() {
         serde_json::from_slice(&to_bytes(latest.into_body(), 65536).await.unwrap()).unwrap();
     assert_eq!(latest_json["before"], json!(1));
     assert!(latest_json["opening"].is_null());
+    assert!(latest_json["openingTime"].is_null());
     assert!(latest_json["openingBackground"].is_null());
     assert_eq!(latest_json["turns"].as_array().unwrap().len(), 15);
 
@@ -205,6 +246,7 @@ async fn published_page_handles_bounds_and_opening() {
         serde_json::from_slice(&to_bytes(first.into_body(), 65536).await.unwrap()).unwrap();
     assert_eq!(first_json["before"], json!(0));
     assert_eq!(first_json["opening"], json!("开场前情"));
+    assert_eq!(first_json["openingTime"], "2025-12-31T23:00:00Z");
     assert_eq!(first_json["openingBackground"], "/adv/living-morning.png");
     assert_eq!(first_json["turns"].as_array().unwrap().len(), 1);
 }

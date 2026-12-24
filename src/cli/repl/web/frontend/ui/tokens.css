@@ -1,0 +1,78 @@
+/* Shared by the Web client, standalone reader, and local component gallery. */
+:root {
+  color-scheme: light dark;
+  --size: 18px;
+  --ui: system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --prose: "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", var(--ui);
+  --adv-gold: #ffdf9f;
+  --adv-white: #fffbf4;
+  --adv-player: #bcf2df;
+  --adv-shadow: 0 1px 3px #150e19, 0 2px 8px #140e1be0;
+  --adv-glass: rgb(24 19 29 / 66%);
+  --control-height: 44px;
+  --control-radius: 12px;
+  --panel-radius: 18px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+}
+:root, [data-theme=text] {
+  --paper: light-dark(#f9f8f2, #161d1b);
+  --card: light-dark(#fffefa, #1e2926);
+  --surface: light-dark(#fffef8f5, #1a2522f5);
+  --ink: light-dark(#23302d, #e9eee7);
+  --muted: light-dark(#566761, #afc0b8);
+  --line: light-dark(#d8dfd5, #3c4c46);
+  --field-line: light-dark(#7c9086, #849d93);
+  --tint: light-dark(#e1f0e7, #233f35);
+  --accent: light-dark(#215f4f, #a6dec4);
+  --solid: light-dark(#215f4f, #296957);
+  --gold: light-dark(#885723, #edca8c);
+  --danger: light-dark(#9a3827, #ffb6a6);
+  --focus: light-dark(#995b14, #f8ce84);
+  --shadow: 0 3px 18px #17382f14, 0 0 0 1px #18382d0a;
+  --player: var(--accent);
+  --on-solid: white;
+  --input-bg: var(--card);
+  --control-bg: var(--card);
+  --status-bg: var(--tint);
+  --selection: light-dark(#b8e4ce, #406c5c);
+  --error-bg: light-dark(#fbeae4, #412620);
+  --info-bg: light-dark(#f7eddb, #3d3220);
+}
+[data-scheme=light] { color-scheme: light }
+[data-scheme=dark] { color-scheme: dark }
+[data-theme=adv] {
+  color-scheme: dark;
+  --paper: #1814208a;
+  --card: #29232e;
+  --surface: #241e2bf5;
+  --ink: var(--adv-white);
+  --muted: #ccc4c7;
+  --line: #ffe3b32e;
+  --field-line: #f4dcb978;
+  --tint: #ffdca619;
+  --accent: var(--adv-gold);
+  --solid: var(--adv-gold);
+  --on-solid: #2b2027;
+  --gold: var(--adv-gold);
+  --player: var(--adv-player);
+  --danger: #ffb6ae;
+  --focus: #ffe9b7;
+  --control-bg: #fff5ea09;
+  --input-bg: #110e1966;
+  --status-bg: rgb(29 23 36 / 86%);
+  --selection: #f4ce8e40;
+  --error-bg: #542b34;
+  --info-bg: #4b3930;
+  --shadow: 0 8px 26px #100b1826;
+  --control-radius: 10px;
+}
+[data-theme] { color: var(--ink); accent-color: var(--accent) }
+[data-theme] ::selection { background: var(--selection); color: var(--ink) }
+@media (max-height: 540px) {
+  :root { --control-height: 40px; --panel-radius: 14px }
+}

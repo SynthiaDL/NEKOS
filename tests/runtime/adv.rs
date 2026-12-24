@@ -1,3 +1,5 @@
+#[path = "adv_direction.rs"]
+mod direction;
 use super::support::{
     FakeReviewClient, FakeWriter, database, draft, fixture_runtime, fixture_runtime_with_adv,
     isolated_turn_prompts, output,

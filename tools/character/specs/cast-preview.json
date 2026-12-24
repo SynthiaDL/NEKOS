@@ -1,0 +1,9 @@
+{
+  "background": "content/nekopara/assets/backgrounds/shop-day.png",
+  "camera": "thigh",
+  "margin": 10,
+  "lines": [
+    "欢迎光临。",
+    "窗边的座位刚好空出来了。请稍坐一会儿，我去拿今天的菜单和刚出炉的点心。"
+  ]
+}

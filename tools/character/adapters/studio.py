@@ -22,14 +22,16 @@ EXCLUDED = {
 
 
 class Studio(MCPServer):
-    def __init__(self, engine, folder):
+    def __init__(self, engine, folder, *, paint_only=False):
         super().__init__(name="artwork", log_level="WARNING")
-        self.gimp = build_server(BridgeClient(engine.endpoint), toolsets=SETS)
+        # Format-specific export is host-only. Keep it out of the agent's SETS.
+        self.gimp = build_server(BridgeClient(engine.endpoint), toolsets=SETS + ",formats")
         self.folder = folder
         self.allowed = {name for name, entry in self.gimp.gimp_toolkit.catalog.items()
                         if entry.toolset in SETS.split(",") and name not in EXCLUDED}
-        self.add_tool(self.generated_images, annotations=READ_ONLY)
-        self.add_tool(self.open_candidate, annotations=MUTATING)
+        if not paint_only:
+            self.add_tool(self.generated_images, annotations=READ_ONLY)
+            self.add_tool(self.open_candidate, annotations=MUTATING)
         self.add_tool(self.submit_artwork, annotations=MUTATING)
 
     async def run_stdio_async(self):
@@ -84,12 +86,23 @@ class Studio(MCPServer):
         folder = self.folder / key
         folder.mkdir()
         await self.invoke("gimp_save_image", image=image, path=str(folder / "master.xcf"))
-        result = await self.invoke("gimp_export_image", image=image, path=str(folder / "candidate.png"))
-        return dict(submission=key, width=result["width"], height=result["height"])
+        # Default PNG export discards RGB under zero alpha, invalidating
+        # protected pixels even when no edits were made.
+        result = await self.invoke(
+            "gimp_export_as", image=image, path=str(folder / "candidate.png"),
+            options={"save-transparent": True, "bkgd": False, "time": False, "interlaced": False},
+        )
+        if result["options"].get("save-transparent") is not True:
+            raise ValueError("PNG export did not preserve transparent colors")
+        status = await self.invoke("gimp_status")
+        info = next(item for item in status["images"] if item["id"] == image)
+        return dict(submission=key, width=info["width"], height=info["height"])
 
 
 def main():
-    job, console, cwd = sys.argv[1:]
+    job, console, cwd, *options = sys.argv[1:]
+    if options not in ([], ["--paint-only"]):
+        raise ValueError("Unknown workshop option")
     folder = Path(job).resolve(strict=True)
     inputs = sorted(Path(cwd).glob("*.png"))
     if not inputs:
@@ -99,7 +112,7 @@ def main():
     (engine.config_dir / "gimprc").write_text("(check-updates no)\n", encoding="utf-8")
     with engine:
         (folder / "gimp.pid").write_text(str(engine.process.pid), encoding="ascii")
-        Studio(engine, folder).run("stdio")
+        Studio(engine, folder, paint_only=bool(options)).run("stdio")
 
 
 if __name__ == "__main__":

@@ -48,16 +48,16 @@ Vol2 既有 QA 抽查：V2P001、007、009、024、029、043。Vol3 既有 QA �
 | 文件 | SHA256 |
 | --- | --- |
 | [docs/dev/authoring/characters.md](../docs/dev/authoring/characters.md) | `50525fb4cc49f625a6b0eca9cabf9bc1ba2f40758adeed10d34cc6a8ec89f2e0` |
-| [prompts/nekopara-shared-sequence-guide.md](../prompts/nekopara-shared-sequence-guide.md) | `80e2ce26dbbb3eaf09d97cc37e8f0c09a46ea79acbcb663e33dc4e57fbc04990` |
-| [prompts/drama-facets.json](../prompts/drama-facets.json) | `24d2f5b01ad44749e63229e963f62b299cf5c6dcbf440ef26b8aad0334e9332b` |
-| [prompts/drama-characterizations.json](../prompts/drama-characterizations.json) | `86508c32b9356cdbc5f3945d2fb1c8443a7e5b9b2fb5ba1ed7eefbe1816bb535` |
-| [prompts/relationship-groups.json](../prompts/relationship-groups.json) | `2b00abb28d210579b70b9722ff2cd588c2ad4080b68e785487c20e1e9c1ea315` |
+| [content/nekopara/guides/characters.md](../content/nekopara/guides/characters.md) | `80e2ce26dbbb3eaf09d97cc37e8f0c09a46ea79acbcb663e33dc4e57fbc04990` |
+| [content/nekopara/catalogs/drama-facets.json](../content/nekopara/catalogs/drama-facets.json) | `24d2f5b01ad44749e63229e963f62b299cf5c6dcbf440ef26b8aad0334e9332b` |
+| [content/nekopara/catalogs/drama-characterizations.json](../content/nekopara/catalogs/drama-characterizations.json) | `86508c32b9356cdbc5f3945d2fb1c8443a7e5b9b2fb5ba1ed7eefbe1816bb535` |
+| [content/nekopara/catalogs/relationship-groups.json](../content/nekopara/catalogs/relationship-groups.json) | `2b00abb28d210579b70b9722ff2cd588c2ad4080b68e785487c20e1e9c1ea315` |
 | `prompts/chocola-expression-styles.json`（当前已移除） | `6803844bdcdb968e278c10d2390a98d953c14dd4f92155aa0ad3bd8fb06ae617` |
 | `prompts/vanilla-expression-styles.json`（当前已移除） | `5e5c1fffa244adb67fbc989781bf4dc5d4e5aa7ab4b75d71fad7fbf1f0d7ce87` |
 | `prompts/nekomimi-expression-styles.json`（当前已移除） | `516e28cdca9d6143bf518e98814fc68fc6aab1349c96d31a2d5d0a7dfdd7d360` |
 | [prompts/planning/characterizations.md](../prompts/planning/characterizations.md) | `1d57c4ee8dd04ad89dda1d6977496a9bbbf6858818e0c5f93be28dee94d87d20` |
-| [planning.toml](../planning.toml) | `6cccd9734250887f72fac34e01dbc0443f0d5fbd4f894b655454bfc458d7f32b` |
-| [writing.toml](../writing.toml) | `2763368a73b007b5639058c8a93e6de4aea47813c10288e4a5357df0f8eee497` |
+| [planning.toml](../content/nekopara/planning.toml) | `6cccd9734250887f72fac34e01dbc0443f0d5fbd4f894b655454bfc458d7f32b` |
+| [writing.toml](../content/nekopara/writing.toml) | `2763368a73b007b5639058c8a93e6de4aea47813c10288e4a5357df0f8eee497` |
 | `prompts/azuki-expression-styles.json`（当前已移除） | `e58bdffc45df0d0b8be1fe61ba906baef1c561594fe23ebeacb4319153636b6d` |
 | `prompts/fraise-expression-styles.json`（当前已移除） | `dc16964288a07b74e53f8c949f59a208c321aedc2892727f365b84c688525a03` |
 

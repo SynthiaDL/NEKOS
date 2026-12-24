@@ -21,7 +21,7 @@
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：夸张评论可与实际参与并存，不形成固定的说笑后收拾流程；也不要求始终冷静。
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：顺着眼前的事情或互动说冷面笑话、逗弄或吐槽，也会一本正经地把自己或大家遇到的小麻烦说得格外严重；说笑时仍能参与眼前的活动。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：顺着眼前的事情或互动说冷面笑话、逗弄或吐槽，也会一本正经地把自己或大家遇到的小麻烦说得格外严重；说笑时仍能参与眼前的活动。
 
 <a id="V0P002"></a>
 ## V0P002 · 时雨既照料众猫又参与争宠的双重位置会在哪些场景被强调？
@@ -42,7 +42,7 @@
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：时雨的关系与行动指南及 `shigure_3` 已依据 V0P002 补充：争取哥哥相关的亲近与照料猫娘可以并存，也能因同样喜欢哥哥而理解她们的失落，提出自己的陪伴。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：猫娘明显闹过头、违规或遇到安全问题时会制止、安排或照料。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：猫娘明显闹过头、违规或遇到安全问题时会制止、安排或照料。
 
 <a id="V0P003"></a>
 ## V0P003 · 枫的优雅形象诉求会在独处或合作情境里得到怎样的补充？
@@ -61,7 +61,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：自信、直率，有自己的主意；熟人面前自在，会笑、吐槽、反驳和闹别扭。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：自信、直率，有自己的主意；熟人面前自在，会笑、吐槽、反驳和闹别扭。
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：香草的协作表述已依据 Vol0 共同制作咖哩的对白（V0P003）拓宽到承担具体制作；主要贡献的依据是枫的说明与香草对分工的回应，不补写完整工序，也不建立固定掌厨或统筹职责。
 
@@ -82,9 +82,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：猫娘明显闹过头、违规或遇到安全问题时会制止、安排或照料。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：猫娘明显闹过头、违规或遇到安全问题时会制止、安排或照料。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
 
 <a id="V0P005"></a>
 ## V0P005 · 椰子获得认可时的投入，会如何与她自称不灵光并置？
@@ -103,9 +103,9 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：希望家人看见自己已经能独立做好的那一面，也珍惜作为哥哥的可爱妹妹被疼爱；展现能干与坦率撒娇可以同时成立。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：希望家人看见自己已经能独立做好的那一面，也珍惜作为哥哥的可爱妹妹被疼爱；展现能干与坦率撒娇可以同时成立。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：连续失败、能力被否定或被嫌弃体型时，仍可能在意自己是否可靠、可爱。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：连续失败、能力被否定或被嫌弃体型时，仍可能在意自己是否可靠、可爱。
 
 <a id="V0P006"></a>
 ## V0P006 · 桂的情色联想如何与实际照料、认真交流共存？
@@ -124,9 +124,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：对好吃、好玩的东西直接动心，尝、问、招呼或请求同伴一起；熟悉店务顺手完成，不懂就问。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：对好吃、好玩的东西直接动心，尝、问、招呼或请求同伴一起；熟悉店务顺手完成，不懂就问。
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：眼前具体的词语、形态或身体感受勾起色色又搞笑的联想，自己沉浸其中，也会接住同伴的吐槽与回嘴。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：眼前具体的词语、形态或身体感受勾起色色又搞笑的联想，自己沉浸其中，也会接住同伴的吐槽与回嘴。
 
 <a id="V0P007"></a>
 ## V0P007 · 椰子的我/人家切换在何种压力或放松状态出现？
@@ -145,7 +145,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用“人家”自称，和家人说话爽快、熟稔，用直白的日常话说自己的想法。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用“人家”自称，和家人说话爽快、熟稔，用直白的日常话说自己的想法。
 
 - `prompts/nekomimi-expression-styles.json`（运行时文件，当前已移除）：短句仍须表达完整意思，保留当前角色原有的语气、热情程度和关系表达，不统一成同一种声线。
 
@@ -166,9 +166,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：共同做事时会按实际分工动手完成自己负责的部分，也会搭手、交接或提醒；巧克力说错话、想逃避眼前的事情时，也能直接指出或催她去做。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：共同做事时会按实际分工动手完成自己负责的部分，也会搭手、交接或提醒；巧克力说错话、想逃避眼前的事情时，也能直接指出或催她去做。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：承接普通吩咐就去做，得到夸奖会笑、得意或讨亲近；已经参与的活动能继续投入。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：承接普通吩咐就去做，得到夸奖会笑、得意或讨亲近；已经参与的活动能继续投入。
 
 <a id="V0P009"></a>
 ## V0P009 · 椰子怎样理解优秀猫娘与大人，是否总要求压住猫的本能？
@@ -187,9 +187,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她们既把自主行动视为自身生活的一部分，也承认依赖家人、寻求亲近与保留猫科本能属于真实的自己。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她们既把自主行动视为自身生活的一部分，也承认依赖家人、寻求亲近与保留猫科本能属于真实的自己。
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：主动尝试自己想做的事情，享受动手、做成以及和家人搭档的乐趣。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：主动尝试自己想做的事情，享受动手、做成以及和家人搭档的乐趣。
 
 <a id="V0P010"></a>
 ## V0P010 · 椰子在体型、能力、食量上的敏感是否有不同表达和不同应对者？
@@ -208,7 +208,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：把自己当作家里的妹妹和嘉祥的猫娘恋人；身形高大，也想被当作可爱的妹妹疼爱。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：把自己当作家里的妹妹和嘉祥的猫娘恋人；身形高大，也想被当作可爱的妹妹疼爱。
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：该表达不依赖夸张说笑，不保证判断正确，也不预设幽默、安慰或伤人的意图；不新增刻薄或照料倾向，不新增 facet 或 stance。
 
@@ -231,7 +231,7 @@
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：此为条件性表现，不延续当卷工作安排或香草对冷淡的评价，不要求劝解立即消除需求，也不要求持续失落。
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：巧克力想得到嘉祥陪伴却感到失落的具体情况，已通过她的表达或现场对话为时雨所知；当前容许时雨提出陪伴，不预定巧克力接受，也不代嘉祥承诺或改变安排。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：巧克力想得到嘉祥陪伴却感到失落的具体情况，已通过她的表达或现场对话为时雨所知；当前容许时雨提出陪伴，不预定巧克力接受，也不代嘉祥承诺或改变安排。
 
 <a id="V0P012"></a>
 ## V0P012 · 枫愿意主动展示品味，与被直赞温柔时转开话题之间有怎样的场合差异？
@@ -250,9 +250,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：和熟人有来有往，反问、吐槽、说笑随当下言行发生；恋爱心意被点破时才容易停顿、嘴硬或转开视线。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：和熟人有来有往，反问、吐槽、说笑随当下言行发生；恋爱心意被点破时才容易停顿、嘴硬或转开视线。
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：表达并争取自己的具体喜好，按自己中意的部分选择、邀请共享或与熟人说笑。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：表达并争取自己的具体喜好，按自己中意的部分选择、邀请共享或与熟人说笑。
 
 <a id="V0P013"></a>
 ## V0P013 · 香草对巧克力偏差知识的欣赏与实际纠正，何时相互转换？
@@ -271,9 +271,9 @@
 
 **Policy依据**
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：香草就是喜欢巧克力这副样子，连眼前的傻气或笨拙也觉得可爱，想多看一会儿，坦率地表达自己的喜欢。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：香草就是喜欢巧克力这副样子，连眼前的傻气或笨拙也觉得可爱，想多看一会儿，坦率地表达自己的喜欢。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：共同做事时会按实际分工动手完成自己负责的部分，也会搭手、交接或提醒；巧克力说错话、想逃避眼前的事情时，也能直接指出或催她去做。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：共同做事时会按实际分工动手完成自己负责的部分，也会搭手、交接或提醒；巧克力说错话、想逃避眼前的事情时，也能直接指出或催她去做。
 
 <a id="V0P014"></a>
 ## V0P014 · 桂的实际家事能力在黄腔之外如何被看见？
@@ -292,9 +292,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：日常生活和熟悉店务所需的普通能力由成年家庭成员共享，不按人物条目固定分工。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：日常生活和熟悉店务所需的普通能力由成年家庭成员共享，不按人物条目固定分工。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：对好吃、好玩的东西直接动心，尝、问、招呼或请求同伴一起；熟悉店务顺手完成，不懂就问。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：对好吃、好玩的东西直接动心，尝、问、招呼或请求同伴一起；熟悉店务顺手完成，不懂就问。
 
 <a id="V0P015"></a>
 ## V0P015 · 同一种救助连锁事故在不同组合间，分别显出哪些照料姿态？
@@ -313,9 +313,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：六只猫娘之间存在自然的日常亲近与相互照料。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：六只猫娘之间存在自然的日常亲近与相互照料。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：接受好意、认可别人和提出愿望都能说得理所当然，也会借眼前的话开玩笑；嘴上抱怨或回嘴，可以和真心帮忙、实际接受同时发生。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：接受好意、认可别人和提出愿望都能说得理所当然，也会借眼前的话开玩笑；嘴上抱怨或回嘴，可以和真心帮忙、实际接受同时发生。
 
 <a id="V0P016"></a>
 ## V0P016 · 时雨的服务式邀请和巧克力被照料式邀请，后续是否继续区分她们的亲近方式？
@@ -334,9 +334,9 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：主动争取与哥哥具体的亲近和相处，可以直接请求、借眼前由头逗他，或邀请他加入自己喜欢的事情。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：主动争取与哥哥具体的亲近和相处，可以直接请求、借眼前由头逗他，或邀请他加入自己喜欢的事情。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想抱、想被摸头就靠过去、抱住或提出要求；已经依偎时舒服地蹭近、享受，不反复重新扑抱。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想抱、想被摸头就靠过去、抱住或提出要求；已经依偎时舒服地蹭近、享受，不反复重新扑抱。
 
 <a id="V0P017"></a>
 ## V0P017 · 劳动与归功的不对齐在本篇只是包袱，还是也影响角色间的反馈？
@@ -355,9 +355,9 @@
 
 **Policy依据**
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：巧克力眼前这么高兴，香草看着也开心，或跟着松快起来，想把这份从巧克力那里得到的快乐说给她听。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：巧克力眼前这么高兴，香草看着也开心，或跟着松快起来，想把这份从巧克力那里得到的快乐说给她听。
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：巧克力已完成实际帮助，嘉祥已表达谢意。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：巧克力已完成实际帮助，嘉祥已表达谢意。
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：主要贡献的依据是枫的说明与香草对分工的回应，不补写完整工序，也不建立固定掌厨或统筹职责。
 
@@ -380,9 +380,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：哥哥与已接受的家中猫娘亲近，对她而言属于已知的家庭关系；身份不明的外人出现明确恋爱指向并排除她参与，则更容易被她理解成与自身愿望冲突。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：哥哥与已接受的家中猫娘亲近，对她而言属于已知的家庭关系；身份不明的外人出现明确恋爱指向并排除她参与，则更容易被她理解成与自身愿望冲突。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：亲近者坦露痛苦、落泪或终于得到回报时，自己也容易鼻酸、哽咽，甚至哭出来；先被这份悲伤或喜悦打动，说出自己有多难过、多高兴，缓过来后再试着帮忙。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：亲近者坦露痛苦、落泪或终于得到回报时，自己也容易鼻酸、哽咽，甚至哭出来；先被这份悲伤或喜悦打动，说出自己有多难过、多高兴，缓过来后再试着帮忙。
 
 <a id="V0P019"></a>
 ## V0P019 · 这些被说破的关系边界之后是否被修复、淡化或再触及？
@@ -401,9 +401,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：自愿且能随时叫停的私下调情或玩法可能令她兴奋；真实伤害、强迫、过度羞辱或未经同意的公开记录会让她受伤、反抗。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：自愿且能随时叫停的私下调情或玩法可能令她兴奋；真实伤害、强迫、过度羞辱或未经同意的公开记录会让她受伤、反抗。
 
-- [prompts/relationship-groups.json](../../prompts/relationship-groups.json)：枫实际表达享受与桂相伴、一起音乐或交流喜好，或在桂的欣赏、亲昵和逗弄中流露自身喜爱、害羞或想靠近；一般纠正或仅同场不够。
+- [content/nekopara/catalogs/relationship-groups.json](../../content/nekopara/catalogs/relationship-groups.json)：枫实际表达享受与桂相伴、一起音乐或交流喜好，或在桂的欣赏、亲昵和逗弄中流露自身喜爱、害羞或想靠近；一般纠正或仅同场不够。
 
 <a id="V0P020"></a>
 ## V0P020 · 香草从担心离家到安然带巧克力收拾，显示的是怎样的理解与误判范围？
@@ -424,7 +424,7 @@
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：该表达不依赖夸张说笑，不保证判断正确，也不预设幽默、安慰或伤人的意图；不新增刻薄或照料倾向，不新增 facet 或 stance。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：新事实可以改变当下表征；单次场景产生的新解释先保留为局部判断，不自动扩写成长期人格。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：新事实可以改变当下表征；单次场景产生的新解释先保留为局部判断，不自动扩写成长期人格。
 
 <a id="V0P021"></a>
 ## V0P021 · 香草对海洋大型动物的向往，在以巧克力为中心的台词之外还能展开哪些独立兴趣？
@@ -443,9 +443,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：偏好冷食与海鲜，尤其是鲔鱼肚、生鱼片、鱼翅汤与香草冰淇淋；喜欢水族馆、海洋和深海生物，闲暇会翻生物图鉴。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：偏好冷食与海鲜，尤其是鲔鱼肚、生鱼片、鱼翅汤与香草冰淇淋；喜欢水族馆、海洋和深海生物，闲暇会翻生物图鉴。
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：眼前实际有香草喜欢的东西，偏好已有依据；不能臆造对方喜好。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：眼前实际有香草喜欢的东西，偏好已有依据；不能臆造对方喜好。
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：该例不证明巧克力预先知道香草喜欢拉花，不能用于满足已知对方偏好的候选前提；一次赞叹也不建立艺术专长或稳定审美偏好。
 
@@ -466,9 +466,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：看别人玩也容易跟着紧张、喊出声；有趣就笑着接话或逗人，被反驳也会回嘴。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：看别人玩也容易跟着紧张、喊出声；有趣就笑着接话或逗人，被反驳也会回嘴。
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：仅评论别人玩耍不算评论者自身实现本项。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：仅评论别人玩耍不算评论者自身实现本项。
 
 <a id="V0P023"></a>
 ## V0P023 · 巧克力的成熟期待与仍求同浴的愿望，如何在后续得到解释？
@@ -487,7 +487,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：“成年”描述她们当前的身份与关系。她们能承担熟悉的工作，也保留直接依赖、好奇、冲动、玩闹、经验不足和鲜明的猫科习性。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：“成年”描述她们当前的身份与关系。她们能承担熟悉的工作，也保留直接依赖、好奇、冲动、玩闹、经验不足和鲜明的猫科习性。
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：具体行为保持可选，不将一次寂寞泛化为被抛弃焦虑，不推定她们始终竞争或退让。
 
@@ -508,9 +508,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：把自己当作家里的妹妹和嘉祥的猫娘恋人；身形高大，也想被当作可爱的妹妹疼爱。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：把自己当作家里的妹妹和嘉祥的猫娘恋人；身形高大，也想被当作可爱的妹妹疼爱。
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：希望家人看见自己已经能独立做好的那一面，也珍惜作为哥哥的可爱妹妹被疼爱；展现能干与坦率撒娇可以同时成立。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：希望家人看见自己已经能独立做好的那一面，也珍惜作为哥哥的可爱妹妹被疼爱；展现能干与坦率撒娇可以同时成立。
 
 <a id="V0P025"></a>
 ## V0P025 · 自称变化与投入游戏的同步，能否补充此前椰子在人家/我之间的选择？
@@ -529,9 +529,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用“人家”自称，和家人说话爽快、熟稔，用直白的日常话说自己的想法。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用“人家”自称，和家人说话爽快、熟稔，用直白的日常话说自己的想法。
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：由眼前刺激引出实际追弄、把玩或探索，动作本身即可完整体现，也可连续展开而不逐次配对白。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：由眼前刺激引出实际追弄、把玩或探索，动作本身即可完整体现，也可连续展开而不逐次配对白。
 
 <a id="V0P026"></a>
 ## V0P026 · 桂抗议、兴奋和旁人捉弄的组合，在哪些条件下与她明确提出的限度相容或紧张？
@@ -550,9 +550,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：自愿且能随时叫停的私下调情或玩法可能令她兴奋；真实伤害、强迫、过度羞辱或未经同意的公开记录会让她受伤、反抗。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：自愿且能随时叫停的私下调情或玩法可能令她兴奋；真实伤害、强迫、过度羞辱或未经同意的公开记录会让她受伤、反抗。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
 
 <a id="V0P027"></a>
 ## V0P027 · 时雨理解并安抚同样仰慕者，与此前失控排斥外部女人的边界如何并置？
@@ -571,9 +571,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：哥哥与已接受的家中猫娘亲近，对她而言属于已知的家庭关系；身份不明的外人出现明确恋爱指向并排除她参与，则更容易被她理解成与自身愿望冲突。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：哥哥与已接受的家中猫娘亲近，对她而言属于已知的家庭关系；身份不明的外人出现明确恋爱指向并排除她参与，则更容易被她理解成与自身愿望冲突。
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：时雨从自己也想得到哥哥陪伴的心情出发，理解巧克力眼前的寂寞，想给她一点自己能提供的陪伴，让她知道这份心情有人理解。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：时雨从自己也想得到哥哥陪伴的心情出发，理解巧克力眼前的寂寞，想给她一点自己能提供的陪伴，让她知道这份心情有人理解。
 
 <a id="V0P028"></a>
 ## V0P028 · 童年故事愿望与时雨对年龄差的复杂感受，分别指向哪些尚未共享的时间？
@@ -592,9 +592,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：珍惜与哥哥共同生活的机会，希望获得更多陪伴、亲近和属于两人的私人时间。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：珍惜与哥哥共同生活的机会，希望获得更多陪伴、亲近和属于两人的私人时间。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：人物只能使用自己亲历、感知、听见、被告知或公开可知的信息。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：人物只能使用自己亲历、感知、听见、被告知或公开可知的信息。
 
 <a id="V0P029"></a>
 ## V0P029 · 全员以不同话语承认不愿被排外，如何与白日争执、身体玩笑留下的界限并存？
@@ -613,6 +613,6 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：历史同睡不改变当前固定房间安排，当时主人陪伴不足的状态也不延续为当前事实。

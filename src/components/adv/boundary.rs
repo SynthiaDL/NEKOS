@@ -1,10 +1,17 @@
+mod cast;
+mod catalog;
+pub use catalog::Catalog;
+use std::sync::Arc;
+mod direction;
 mod scenery;
-use super::{OPENINGS, Selection, image, paragraphs};
+use super::{Selection, paragraphs};
 use crate::components::{
     context::StoryContext,
     error::{Error, Result},
     persistence,
 };
+pub use cast::{Installation, Portraits};
+pub(crate) use direction::Direction;
 use nekos_contracts::{persistence::Document, state::Unchecked};
 use nekos_inference::types::SchemaValue;
 pub(crate) use scenery::ImageLease;
@@ -40,8 +47,17 @@ pub struct Checked;
 pub struct Binding<C> {
     settings: Settings<Checked>,
     pub client: C,
+    pub(crate) director: Option<Director<C>>,
     image_client:
         Option<std::sync::Arc<nekos_inference::backends::codex_app_server::images::ImageClient>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Director<C> {
+    pub(crate) client: C,
+    pub(crate) portraits: std::sync::Arc<Portraits>,
+    pub(crate) instructions: String,
+    pub(crate) failure: Failure,
 }
 
 impl Settings {
@@ -72,12 +88,33 @@ impl Settings {
                 _state: Checked,
             },
             client,
+            director: None,
             image_client: None,
         })
     }
 }
 
 impl<C> Binding<C> {
+    pub fn with_direction(
+        mut self,
+        client: C,
+        instructions: String,
+        failure: Failure,
+        portraits: std::sync::Arc<Portraits>,
+    ) -> Result<Self> {
+        if instructions.trim().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "adv.direction.instructions_file must not be blank".into(),
+            ));
+        }
+        self.director = Some(Director {
+            client,
+            portraits,
+            instructions,
+            failure,
+        });
+        Ok(self)
+    }
     pub fn painting(&self) -> Option<&std::sync::Arc<Painting<Checked>>> {
         self.settings.painting.as_ref()
     }
@@ -114,26 +151,23 @@ impl<C> Binding<C> {
     }
     pub(crate) fn try_map<D, E>(
         self,
-        f: impl FnOnce(C) -> std::result::Result<D, E>,
+        mut f: impl FnMut(&'static str, C) -> std::result::Result<D, E>,
     ) -> std::result::Result<Binding<D>, E> {
         Ok(Binding {
             settings: self.settings,
-            client: f(self.client)?,
+            client: f("adv.client", self.client)?,
+            director: match self.director {
+                None => None,
+                Some(d) => Some(Director {
+                    client: f("adv.direction.client", d.client)?,
+                    instructions: d.instructions,
+                    failure: d.failure,
+                    portraits: d.portraits,
+                }),
+            },
             image_client: self.image_client,
         })
     }
-}
-
-fn opening(scene: Option<&str>) -> Option<&'static str> {
-    let scene = scene?;
-    OPENINGS
-        .iter()
-        .find(|(key, _)| *key == scene)
-        .map(|(_, id)| *id)
-}
-
-pub fn opening_background(scene: Option<&str>) -> Option<&'static str> {
-    Some(image(opening(scene)?)?.url)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -172,13 +206,16 @@ pub struct Track<State = Unchecked> {
     #[serde(skip)]
     extension: Option<Extension>,
     #[serde(skip)]
-    _state: State,
+    direction: Option<direction::Record>,
+    #[serde(skip)]
+    state: State,
 }
-pub type CheckedTrack = Track<Checked>;
+pub type CheckedTrack = Track<Arc<Catalog>>;
 
 impl Track {
     fn check(
         mut self,
+        assets: &Arc<Catalog>,
         expected: &str,
         registry: &Registry,
         input_count: usize,
@@ -209,7 +246,7 @@ impl Track {
                 }
                 if change.background == current
                     || (change.background != UNLISTED
-                        && image(&change.background).is_none()
+                        && assets.image(&change.background).is_none()
                         && !self
                             .extension
                             .as_ref()
@@ -224,7 +261,8 @@ impl Track {
         Ok(Track {
             data: self.data,
             extension: self.extension,
-            _state: Checked,
+            direction: self.direction,
+            state: assets.clone(),
         })
     }
 }
@@ -254,9 +292,11 @@ impl Selection<'_> {
         let track = Track {
             data,
             extension,
-            _state: Unchecked,
+            direction: None,
+            state: Unchecked,
         }
         .check(
+            &self.timeline.assets,
             self.start,
             &self.timeline.registry,
             self.input_pages,
@@ -271,14 +311,22 @@ impl Selection<'_> {
 }
 
 impl CheckedTrack {
-    pub(crate) fn unavailable() -> Self {
+    pub(crate) fn unavailable(timeline: &Timeline) -> Self {
         Self {
             data: Data::Unavailable {},
             extension: None,
-            _state: Checked,
+            direction: None,
+            state: timeline.assets.clone(),
         }
     }
-    pub(crate) fn document(&self) -> persistence::Result<Document> {
+    pub(crate) fn documents(&self) -> persistence::Result<Vec<Document>> {
+        let mut docs = vec![self.background_document()?];
+        if let Some(record) = &self.direction {
+            docs.push(Document::encode(direction::KIND, VERSION, record)?);
+        }
+        Ok(docs)
+    }
+    fn background_document(&self) -> persistence::Result<Document> {
         if let Some(extension) = &self.extension {
             return Ok(Document::encode(
                 EXPANDED,
@@ -295,6 +343,13 @@ impl CheckedTrack {
         self.extension.iter().flat_map(Extension::jobs)
     }
     pub fn details(&self) -> serde_json::Value {
+        let mut value = self.background_details();
+        if let Some(record) = &self.direction {
+            value["direction"] = serde_json::json!(record);
+        }
+        value
+    }
+    fn background_details(&self) -> serde_json::Value {
         if let Some(extension) = &self.extension {
             serde_json::json!({"route":self.data,"locations":extension})
         } else {
@@ -329,11 +384,20 @@ impl CheckedTrack {
         Some(frames)
     }
     fn url(&self, id: &str) -> Option<&str> {
-        image(id)
-            .map(|i| i.url)
+        self.state
+            .image(id)
+            .map(|i| i.url.as_str())
             .or_else(|| self.extension.as_ref()?.url(id))
     }
     pub fn summary(&self) -> String {
+        let mut summary = self.background_summary();
+        if let Some(record) = &self.direction {
+            summary.push('。');
+            summary.push_str(&record.summary());
+        }
+        summary
+    }
+    fn background_summary(&self) -> String {
         let Data::Selected {
             start,
             pages,
@@ -354,14 +418,33 @@ impl CheckedTrack {
 
 // Exact per-turn documents, never the latest record from a different branch.
 // A gap (including an old save) clears continuity until a new positive sighting.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Timeline {
+    pub(super) assets: Arc<Catalog>,
     tracks: BTreeMap<String, CheckedTrack>,
+    actors: std::collections::BTreeSet<String>,
+    blocking: direction::Blocking,
     registry: Registry,
     visible: std::collections::BTreeSet<uuid::Uuid>,
 }
 
 impl Timeline {
+    pub fn new(assets: Arc<Catalog>) -> Self {
+        Self {
+            assets,
+            tracks: BTreeMap::new(),
+            actors: std::collections::BTreeSet::new(),
+            blocking: direction::Blocking::default(),
+            registry: Registry::default(),
+            visible: std::collections::BTreeSet::new(),
+        }
+    }
+    pub fn opening_background(&self, scene: Option<&str>) -> Option<&str> {
+        self.assets.opening_background(scene)
+    }
+    pub fn permits_actor(&self, id: &str) -> bool {
+        self.actors.contains(id)
+    }
     pub fn get(&self, id: &str) -> Option<&CheckedTrack> {
         self.tracks.get(id)
     }
@@ -375,17 +458,18 @@ impl Timeline {
         self.registry.catalog()
     }
     pub(super) fn start(&self, story: &StoryContext, expanded: bool) -> Option<&str> {
-        let first = opening(story.session.scene_id.as_deref())?;
+        let first = self.assets.opening(story.session.scene_id.as_deref())?;
         let last = story.transcript.last().map_or(first, |row| {
             self.get(&row.turn.id).map_or(UNLISTED, CheckedTrack::end)
         });
-        Some(if expanded || image(last).is_some() {
+        Some(if expanded || self.assets.image(last).is_some() {
             last
         } else {
             UNLISTED
         })
     }
     pub(crate) fn insert(&mut self, id: String, track: CheckedTrack) {
+        self.remember_direction(&track);
         if let Some(extension) = &track.extension {
             self.registry.add(extension);
             self.visible
@@ -394,10 +478,11 @@ impl Timeline {
         self.tracks.insert(id, track);
     }
     pub(crate) async fn load(
+        assets: &Arc<Catalog>,
         storage: &nekos_storage::Storage,
         story: &StoryContext,
     ) -> persistence::Result<Self> {
-        let mut timeline = Self::default();
+        let mut timeline = Self::new(assets.clone());
         let ids = story
             .transcript
             .iter()
@@ -405,7 +490,8 @@ impl Timeline {
             .collect::<Vec<_>>();
         let mut docs = storage.documents_at_turns(&ids, KIND).await?;
         let mut expanded = storage.documents_at_turns(&ids, EXPANDED).await?;
-        let first = opening(story.session.scene_id.as_deref());
+        let mut directions = storage.documents_at_turns(&ids, direction::KIND).await?;
+        let first = assets.opening(story.session.scene_id.as_deref());
         let mut expected = first.unwrap_or(UNLISTED).to_owned();
         for row in &story.transcript {
             let invalid = |reason: &str| {
@@ -414,15 +500,23 @@ impl Timeline {
                     row.turn.id
                 ))
             };
+            let direction = directions
+                .remove(&row.turn.id)
+                .map(|doc| doc.decode::<direction::Record>(VERSION))
+                .transpose()?;
             let (data, extension) = match (docs.remove(&row.turn.id), expanded.remove(&row.turn.id))
             {
                 (None, None) => {
+                    timeline.blocking.clear();
+                    if direction.is_some() {
+                        return Err(invalid("立绘分镜缺少配套判景记录"));
+                    }
                     expected = UNLISTED.into();
                     continue;
                 }
                 (Some(_), Some(_)) => return Err(invalid("重复的换景记录")),
                 (Some(doc), None) => {
-                    if image(&expected).is_none() {
+                    if assets.image(&expected).is_none() {
                         expected = UNLISTED.into();
                     }
                     (doc.decode(VERSION)?, None)
@@ -439,17 +533,17 @@ impl Timeline {
                 return Err(invalid("场景未绑定背景目录"));
             }
             let input = paragraphs(&row.turn.user_input).len();
+            let total = input + paragraphs(&row.narrative).len();
+            if let Some(record) = &direction {
+                record.check(&assets.cast, input, total).map_err(invalid)?;
+            }
             let track = Track {
                 data,
                 extension,
-                _state: Unchecked,
+                direction,
+                state: Unchecked,
             }
-            .check(
-                &expected,
-                &timeline.registry,
-                input,
-                input + paragraphs(&row.narrative).len(),
-            )
+            .check(assets, &expected, &timeline.registry, input, total)
             .map_err(invalid)?;
             expected = track.end().into();
             timeline.insert(row.turn.id.clone(), track);

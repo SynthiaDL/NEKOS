@@ -46,6 +46,22 @@ fn configuration_parse_failure_preserves_file_field_and_toml_cause() {
 fn referenced_prompt_file_failure_preserves_both_paths_and_io_cause() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("runtime.toml");
+    let base = std::path::Path::new("tests/fixtures/config")
+        .canonicalize()
+        .unwrap();
+    let mut pack: toml::Value = toml::from_str(include_str!("fixtures/config/pack.toml")).unwrap();
+    for key in ["scenes", "backgrounds", "portraits", "notice"] {
+        pack[key] = base
+            .join(pack[key].as_str().unwrap())
+            .display()
+            .to_string()
+            .into();
+    }
+    std::fs::write(
+        directory.path().join("pack.toml"),
+        toml::to_string(&pack).unwrap(),
+    )
+    .unwrap();
     let mut config: toml::Value =
         toml::from_str(include_str!("fixtures/config/runtime.toml")).unwrap();
     for (name, backend) in config["llm_backends"].as_table_mut().unwrap() {

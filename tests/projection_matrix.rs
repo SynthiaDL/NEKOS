@@ -8,6 +8,8 @@
 #[path = "support/planning_config.rs"]
 mod planning_config;
 
+#[path = "support/catalog.rs"]
+mod catalog_fixture;
 use nekos::components::{
     context::{HistoryPolicy, PrefixScope, SnapshotIsolation, StoryContext, TranscriptTurn, TurnContext},
     planning::{
@@ -2139,7 +2141,7 @@ fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
     let binding = Settings::new("test selection".into(), Failure::Abort)
         .bind(())
         .unwrap();
-    let timeline = Timeline::default();
+    let timeline = Timeline::new(catalog_fixture::catalog());
     let request = |story: &StoryContext, input: &str| {
         let turn = TurnContext::new(story, input, "request", "attempt");
         Selection::prepare(&timeline, &turn, &draft, &binding)
@@ -2191,7 +2193,7 @@ fn location_discovery_excludes_art_prompts_and_story_history() {
     let config: toml::Value = toml::from_str(include_str!("fixtures/config/runtime.toml")).unwrap();
     let mut policy = config["adv"]["images"]["policy"].clone();
     let turn = TurnContext::new(&story, "本轮原话", "req", "att");
-    let timeline = Timeline::default();
+    let timeline = Timeline::new(catalog_fixture::catalog());
     for predict in [false, true] {
         policy["predict"] = predict.into();
         let paint = Painting::new(

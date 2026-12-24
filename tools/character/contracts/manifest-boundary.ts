@@ -5,18 +5,10 @@ export interface ResolvedPath {
   relative: string
   absolute: string
 }
-export interface CanvasSize {
+interface CanvasSize {
   width: number
   height: number
 }
-export interface Preference {
-  id: string
-  domain: string
-  summary: string
-  reason: string
-}
-
-export const ACTOR_ID_RE = /^[a-z][a-z0-9-]+$/
 
 export function isPlainObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -106,24 +98,4 @@ export function validateRect(rect: unknown, canvas: CanvasSize, field: string) {
     throw new RangeError(`字段 ${field} 超出画布范围 (${canvas.width}x${canvas.height})`)
   }
   return { left, top, width, height }
-}
-
-export function validatePreferences(notes: unknown): Preference[] {
-  const field = 'preferences'
-  if (!Array.isArray(notes)) throw new TypeError(`字段 ${field} 必须是数组`)
-  const seen = new Set()
-  return notes.map((item, idx) => {
-    const p = `${field}[${idx}]`
-    if (!isPlainObject(item)) throw new TypeError(`${p} 必须是对象`)
-    const id = requireNonEmptyString(item.id, `${p}.id`)
-    if (seen.has(id)) throw new Error(`${p}.id 重复: ${id}`)
-    seen.add(id)
-    for (const key of Object.keys(item)) {
-      if (!['id', 'domain', 'summary', 'reason'].includes(key)) throw new Error(p + ' 未知偏好字段 ' + key)
-    }
-    const domain = requireNonEmptyString(item.domain, `${p}.domain`)
-    const summary = requireNonEmptyString(item.summary, `${p}.summary`)
-    const reason = requireNonEmptyString(item.reason, `${p}.reason`)
-    return { id, domain, summary, reason }
-  })
 }

@@ -1,7 +1,9 @@
+import { loadContent } from './portraits.ts'
 import { mountAdv } from './view.tsx'
 
 const root = document.getElementById('adv')!
 try {
+  await loadContent()
   const response = await fetch('./story.json', { cache: 'no-store', mode: 'same-origin' })
   if (!response.ok) throw new Error('故事载入失败')
   const story = await response.json()

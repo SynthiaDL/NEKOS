@@ -53,6 +53,7 @@ pub enum TurnProgress {
     WorldUpdate,
     CastingAndCharacterization,
     AdvSelection,
+    AdvDirection,
     OptionsGeneration,
     DraftGeneration,
     ReviewProgress { completed: usize, total: usize },
@@ -68,6 +69,7 @@ impl TurnProgress {
             Self::WorldRecognition => "正在识别世界状态...".to_owned(),
             Self::CastingAndCharacterization => "正在进行选角与角色化...".to_owned(),
             Self::AdvSelection => "正在为终稿选择 ADV 背景…".into(),
+            Self::AdvDirection => "正在为终稿安排立绘和镜头…".into(),
             Self::OptionsGeneration => "正在生成建议选项...".to_owned(),
             Self::DraftGeneration => "正在生成正文初稿...".to_owned(),
             Self::ReviewProgress { completed, total } => {
@@ -192,6 +194,18 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     }
     pub fn image_access(&self) -> ImageAccess {
         ImageAccess::new(&self.storage, self.image_queue.as_ref())
+    }
+    pub fn catalog(&self) -> &std::sync::Arc<crate::components::adv::Catalog> {
+        &self.clients.catalog
+    }
+
+    pub fn portraits(&self) -> Option<std::sync::Arc<crate::components::adv::Portraits>> {
+        self.clients
+            .adv
+            .as_ref()?
+            .director
+            .as_ref()
+            .map(|d| d.portraits.clone())
     }
     pub async fn retry_images(&self, session: &ForegroundSession, turn: &str) -> Result<()> {
         let queue = self
@@ -859,15 +873,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 )
                 .await?;
         }
-        let adv = Box::pin(self.select_backgrounds(
-            snapshot,
-            input,
-            &final_result,
-            lanes,
-            progress,
-            trace,
-        ))
-        .await?;
+        let adv = Box::pin(self.direct_adv(snapshot, input, &final_result, lanes, progress, trace))
+            .await?;
         Ok(GeneratedTurnArtifacts {
             adv,
             plan,
@@ -1073,6 +1080,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 })
                 .collect(),
             context_limits: context_limits.into_values().collect(),
+            content_id: self.catalog().id().to_owned(),
             database_path: self.storage.path().to_path_buf(),
             max_revision_rounds: self.workflow.max_revision_rounds,
             writer_binding: DebugModelBinding::from_client(&self.clients.draft),
@@ -1282,6 +1290,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 }
             }),
             adv: self.clients.adv.as_ref().map(|binding| DebugAdvConfig {
+                direction: binding.director.as_ref().map(|d| DebugDirectionConfig {
+                    binding: DebugModelBinding::from_client(d.client.as_ref()),
+                    failure: d.failure,
+                }),
                 binding: DebugModelBinding::from_client(binding.client.as_ref()),
                 failure: binding.failure(),
                 image_model: binding.painting().map(|p| p.model().into()),
@@ -1492,6 +1504,7 @@ pub struct DebugConfigInfo {
     pub backend_environments: Vec<String>,
     pub backend_cache_strategies: Vec<DebugBackendCacheStrategy>,
     pub context_limits: Vec<DebugContextLimit>,
+    pub content_id: String,
     pub database_path: std::path::PathBuf,
     pub max_revision_rounds: usize,
     pub writer_binding: DebugModelBinding,
@@ -1532,7 +1545,14 @@ pub struct DebugConfigInfo {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugDirectionConfig {
+    pub binding: DebugModelBinding,
+    pub failure: crate::components::adv::Failure,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugAdvConfig {
+    pub direction: Option<DebugDirectionConfig>,
     pub image_model: Option<String>,
     pub image_effort: Option<String>,
     pub policy: Option<crate::components::adv::Policy<crate::components::adv::Checked>>,
@@ -1575,6 +1595,7 @@ impl
         storage: Storage,
         config: crate::config::StartupConfig<crate::config::StartupReady>,
     ) -> Result<Self> {
+        let catalog = config.catalog().clone();
         let llm_backends = config.llm_backends();
         let configured_backend_strategies: Vec<DebugBackendCacheStrategy> = [
             (
@@ -1608,10 +1629,11 @@ impl
             ..
         } = config.into_parts();
         let clients = Clients {
+            catalog,
             adv: bindings
                 .adv
                 .map(|binding| {
-                    binding.try_map(|client| {
+                    binding.try_map(|_, client| {
                         client
                             .build_structured(&storage)
                             .map(|client| Box::new(client) as Box<dyn StructuredClient>)

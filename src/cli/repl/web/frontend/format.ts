@@ -1,7 +1,12 @@
 // Keep the story's local date and clock, regardless of the browser's time zone.
-export function formatTime(value: string) {
+export function storyTimeParts(value: string) {
   const parts = /^\d{4}-(\d\d)-(\d\d)T(\d\d:\d\d)(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.exec(value)
-  return parts ? `${Number(parts[1])} 月 ${Number(parts[2])} 日 ${parts[3]}` : value
+  return parts ? {date: `${Number(parts[1])} 月 ${Number(parts[2])} 日`, clock: parts[3]} : null
+}
+
+export function formatTime(value: string) {
+  const parts = storyTimeParts(value)
+  return parts ? `${parts.date} ${parts.clock}` : value
 }
 
 // User input is literal except for a whole action paragraph. Leave embedded,

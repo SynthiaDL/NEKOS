@@ -1,14 +1,12 @@
 //! Validate startup settings, open storage, build clients, and enter the REPL.
 use nekos::{Result, config::StartupConfig, orchestrator::Orchestrator};
 use nekos_storage::Storage;
-use std::path::Path;
 pub(super) fn run(
     config: StartupConfig,
-    config_path: &Path,
     service: Option<super::repl::web::Service>,
 ) -> impl std::future::Future<Output = Result<std::process::ExitCode>> {
     // Keep the startup future, which owns the complete runtime, off its caller's stack.
-    let config_dir = config_path.parent().unwrap_or(Path::new("")).to_path_buf();
+    let scenes_dir = config.scenes().clone();
     Box::pin(async move {
         let prepared = config.prepare()?;
         let database = prepared.database();
@@ -25,7 +23,7 @@ pub(super) fn run(
         let _version_probe = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
             probe_runtime.probe_cli_versions().await;
         }));
-        let scenes_dir = config_dir.join("scenes");
+
         Box::pin(super::repl::run(
             runtime,
             &player_character,

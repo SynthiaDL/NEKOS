@@ -2,11 +2,15 @@
 import json
 from pathlib import Path
 import re
-import shutil
-import sys
+import argparse
+import subprocess
+import tempfile
+import tomllib
+from zipfile import ZIP_DEFLATED, ZipFile
 
 
-BUNDLE = Path("assets/la-soleil")
+PACK = Path("content/nekopara")
+BUNDLE = PACK / "assets/backgrounds"
 ART_FILES = {"style": "md", "background": "md", "places": "json",
              "environments": "json", "review": "md"}
 
@@ -88,7 +92,7 @@ def scene_assets(root):
     if set(doc["scenes"]) != {"la-soleil-friday", "la-soleil-sunday"}:
         raise ValueError("Missing La Soleil scene binding")
     for scene, opening in doc["scenes"].items():
-        if not (root / "scenes" / f"{scene}.toml").is_file() or opening not in entries:
+        if not (root / PACK / "scenes" / f"{scene}.toml").is_file() or opening not in entries:
             raise ValueError(f"Missing scene or opening background: {scene}")
     files = [manifest]
     for key in entries:
@@ -100,12 +104,55 @@ def scene_assets(root):
     return [file.relative_to(root).as_posix() for file in files]
 
 
-if __name__ == "__main__":
-    root = Path(__file__).resolve().parents[1]
-    stage = Path(sys.argv[1])
-    files = scene_assets(root)
-    (stage / BUNDLE).mkdir(parents=True, exist_ok=True)
+def content_files(root):
+    """Only the declared public edition. Private artwork stays in its workspace."""
+    pack = tomllib.loads((root / PACK / "pack.toml").read_text(encoding="utf-8"))
+    folders = ("guides", "catalogs", "cast", "prompts", "scenes")
+    paths = [(PACK / folder).as_posix() for folder in folders]
+    tracked = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "docs/user", *paths], cwd=root
+    ).decode("utf-8").split("\0")
+    files = [f for f in tracked if f]
+    files += [(PACK / name).as_posix() for name in [
+        "pack.toml", "NOTICE.md", "README.md", "planning.toml", "writing.toml",
+        "review.toml", "options.toml", "assets/characters/v1-internal/manifest.json",
+    ]]
+    files += scene_assets(root)
+    if pack["id"] != "nekopara" or pack["scenes"] != "scenes":
+        raise ValueError("Invalid release content or scene directory")
     for name in files:
-        shutil.copyfile(root / name, stage / name)
-    if scene_assets(stage) != files:
-        raise ValueError("Packaged backgrounds differ from the release manifest")
+        file = root / name
+        if (not file.is_file() or file.resolve() != root.resolve() / name
+                or file.name.startswith("eval-")
+                or (BUNDLE not in file.relative_to(root).parents and
+                    file.suffix not in {".md", ".toml", ".json", ".txt"})):
+            raise ValueError(f"Invalid release file: {name}")
+    return files
+
+
+def package_content(root, target):
+    runtime = (root / "runtime.toml").read_text(encoding="utf-8")
+    runtime = re.sub(r'\bwork_dir = "/[^"]+/([^"/]+)"', r'work_dir = ".nekos/work/\1"', runtime)
+    for backend in tomllib.loads(runtime)["llm_backends"].values():
+        if backend["enabled"] and not backend["environment"]["work_dir"].startswith(".nekos/work/"):
+            raise ValueError("Expected a package-relative backend work directory")
+    front, marker, _ = (root / "README.md").read_text(encoding="utf-8").partition("<!-- nekos:dist-readme-end -->")
+    if not marker:
+        raise ValueError("Missing distribution README marker")
+    appendix = (root / "scripts/templates/README.dist-appendix.md").read_text(encoding="utf-8")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        archive = Path(tmp) / "content.zip"
+        with ZipFile(archive, "w", compression=ZIP_DEFLATED) as out:
+            for name in content_files(root):
+                out.write(root / name, name)
+            out.writestr("runtime.toml", runtime)
+            out.writestr("PLAY.md", front + appendix)
+        archive.replace(target)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Build the standalone NEKOPARA content ZIP")
+    parser.add_argument("archive", type=Path)
+    args = parser.parse_args()
+    package_content(Path(__file__).resolve().parents[1], args.archive)

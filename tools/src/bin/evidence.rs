@@ -28,20 +28,24 @@ struct Cli {
     #[arg(long, global = true, default_value = "raw_transcripts")]
     transcripts_dir: PathBuf,
 
-    #[arg(long, global = true, default_value = "prompts/drama-facets.json")]
+    #[arg(
+        long,
+        global = true,
+        default_value = "content/nekopara/catalogs/drama-facets.json"
+    )]
     facets_path: PathBuf,
 
     #[arg(
         long,
         global = true,
-        default_value = "prompts/drama-characterizations.json"
+        default_value = "content/nekopara/catalogs/drama-characterizations.json"
     )]
     characterizations_path: PathBuf,
 
     #[arg(
         long,
         global = true,
-        default_value = "prompts/relationship-groups.json"
+        default_value = "content/nekopara/catalogs/relationship-groups.json"
     )]
     groups_path: PathBuf,
 

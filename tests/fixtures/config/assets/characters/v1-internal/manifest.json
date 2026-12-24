@@ -1,0 +1,214 @@
+{
+  "canvas": {
+    "width": 1200,
+    "height": 1800
+  },
+  "motion": {
+    "enterCqw": 4,
+    "exitCqw": 4,
+    "liftCqh": 0.82
+  },
+  "pair": {
+    "chinY": 500,
+    "clearancePx": 20
+  },
+  "headroom": {
+    "top": {
+      "minPx": 10,
+      "heightPct": 4,
+      "addPx": 1
+    }
+  },
+  "lenses": {
+    "lens0": {
+      "anchorY": 100,
+      "crop": 800,
+      "maxHeightCqw": 125,
+      "headroom": "top",
+      "glanceCqw": 1
+    },
+    "lens1": {
+      "anchorY": 100,
+      "crop": 800,
+      "maxHeightCqw": 125,
+      "headroom": "top",
+      "glanceCqw": 0.9
+    },
+    "group": {
+      "anchorY": 100,
+      "crop": 800,
+      "maxHeightCqw": 125,
+      "headroom": "top",
+      "glanceCqw": 1
+    },
+    "lens4": {
+      "anchorY": 100,
+      "crop": 800,
+      "maxHeightCqw": 125,
+      "headroom": "top",
+      "glanceCqw": 1
+    },
+    "lens5": {
+      "anchorY": 100,
+      "crop": 800,
+      "maxHeightCqw": 125,
+      "headroom": "top",
+      "glanceCqw": 1
+    },
+    "lens6": {
+      "anchorY": 100,
+      "crop": 800,
+      "maxHeightCqw": 125,
+      "headroom": "top",
+      "glanceCqw": 1
+    },
+    "lens7": {
+      "anchorY": 100,
+      "crop": 800,
+      "maxHeightCqw": 125,
+      "headroom": "top",
+      "glanceCqw": 0.5
+    },
+    "near": {
+      "anchorY": 100,
+      "crop": 550,
+      "maxHeightCqw": 125,
+      "headroom": "top",
+      "glanceCqw": 1
+    }
+  },
+  "layouts": [
+    {
+      "positions": [
+        50
+      ],
+      "lens": "lens0"
+    },
+    {
+      "positions": [
+        31,
+        69
+      ],
+      "lens": "lens1"
+    },
+    {
+      "positions": [
+        25,
+        50,
+        75
+      ],
+      "lens": "group"
+    },
+    {
+      "positions": [
+        20,
+        40,
+        60,
+        80
+      ],
+      "lens": "group"
+    },
+    {
+      "positions": [
+        17,
+        33,
+        50,
+        67,
+        83
+      ],
+      "lens": "lens4"
+    },
+    {
+      "positions": [
+        14,
+        29,
+        43,
+        57,
+        71,
+        86
+      ],
+      "lens": "lens5"
+    },
+    {
+      "positions": [
+        12,
+        25,
+        38,
+        50,
+        62,
+        75,
+        88
+      ],
+      "lens": "lens6"
+    },
+    {
+      "positions": [
+        11,
+        22,
+        33,
+        44,
+        56,
+        67,
+        78,
+        89
+      ],
+      "lens": "lens7"
+    }
+  ],
+  "actors": [
+    {
+      "id": "chocola",
+      "name": "巧克力",
+      "aliases": [],
+      "groupLayer": 0
+    },
+    {
+      "id": "vanilla",
+      "name": "香草",
+      "aliases": [],
+      "groupLayer": 1
+    },
+    {
+      "id": "azuki",
+      "name": "红豆",
+      "aliases": [],
+      "groupLayer": 2
+    },
+    {
+      "id": "coconut",
+      "name": "椰子",
+      "aliases": [],
+      "groupLayer": 3
+    },
+    {
+      "id": "shigure",
+      "name": "时雨",
+      "aliases": [
+        "水无月时雨"
+      ],
+      "groupLayer": 4,
+      "pairLeftPositions": [
+        37,
+        72
+      ]
+    },
+    {
+      "id": "fraise",
+      "name": "草莓",
+      "aliases": [],
+      "groupLayer": 5
+    },
+    {
+      "id": "maple",
+      "name": "枫",
+      "aliases": [],
+      "groupLayer": 6
+    },
+    {
+      "id": "cinnamon",
+      "name": "桂",
+      "aliases": [],
+      "groupLayer": 7
+    }
+  ]
+}

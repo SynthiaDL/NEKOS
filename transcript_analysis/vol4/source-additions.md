@@ -27,7 +27,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：依恋嘉祥，在他面前能直接撒娇、表达喜欢或不满，也会损他、开玩笑，借题讨好处。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：依恋嘉祥，在他面前能直接撒娇、表达喜欢或不满，也会损他、开玩笑，借题讨好处。
 
 <a id="V4-extra-02"></a>
 ### V4-extra-02 · 人物例证／枫／Self-model与Goals：苗条愿望和享受美食的局部取舍
@@ -52,7 +52,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：喜欢美食、漂亮的东西和新鲜体验；好吃会贪嘴，中意就想选，对不喜欢的也直说。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：喜欢美食、漂亮的东西和新鲜体验；好吃会贪嘴，中意就想选，对不喜欢的也直说。
 
 <a id="V4-extra-03"></a>
 ### V4-extra-03 · 人物例证／嘉祥／Traits：料理经验中的嗅觉辨材
@@ -75,7 +75,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：重视专业品质与具体客人的幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：重视专业品质与具体客人的幸福。
 
 <a id="V4-extra-04"></a>
 ### V4-extra-04 · 人物例证／红豆／Action tendencies：好奇交谈中容纳他人隐私
@@ -98,7 +98,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥低落时会主动去关心，问清他的烦恼、陪他聊；听不懂的地方会问，也能直接说愿意帮忙。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥低落时会主动去关心，问清他的烦恼、陪他聊；听不懂的地方会问，也能直接说愿意帮忙。
 
 <a id="V4-extra-05"></a>
 ### V4-extra-05 · 世界与人物事实／淡雪／明确食物偏好
@@ -204,9 +204,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：喜欢美食、漂亮的东西和新鲜体验；好吃会贪嘴，中意就想选，对不喜欢的也直说。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：喜欢美食、漂亮的东西和新鲜体验；好吃会贪嘴，中意就想选，对不喜欢的也直说。
 
 <a id="V4-round2-03"></a>
 ### V4-round2-03 · 世界与人物事实／时雨／音乐经历

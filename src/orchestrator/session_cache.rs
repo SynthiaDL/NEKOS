@@ -16,6 +16,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct SessionSnapshot {
     pub adv: Arc<crate::components::adv::Timeline>,
+    pub opening_time: Option<String>,
     pub story: Arc<StoryContext>,
     pub planning: Option<Arc<CheckedPlanningState>>,
     pub options: Option<CheckedStoredOptions>,
@@ -72,6 +73,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
     pub async fn session_snapshot(&self, session: &str) -> Result<SessionSnapshot> {
         let story = context_storage::load_context(&self.storage, session).await?;
+        let opening_time = context_storage::opening_time(&self.storage, &story).await?;
         let boundary = story.session.boundary();
         let planning = if self.planner_enabled() {
             Some(Arc::new(
@@ -86,7 +88,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             &story.session.player_character,
         )
         .await?;
-        let adv = crate::components::adv::Timeline::load(&self.storage, &story).await?;
+        let adv =
+            crate::components::adv::Timeline::load(&self.clients.catalog, &self.storage, &story)
+                .await?;
         let writer_history =
             native_history::load_committed_history(&self.storage, &self.clients.draft, &story)
                 .await?;
@@ -100,6 +104,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         );
         let view = SessionSnapshot {
             story: Arc::new(story),
+            opening_time,
             adv: Arc::new(adv),
             planning,
             options,
@@ -184,10 +189,9 @@ impl SessionStorageCache {
         });
         let documents = adv
             .as_ref()
-            .map(crate::components::adv::CheckedTrack::document)
+            .map(crate::components::adv::CheckedTrack::documents)
             .transpose()?
-            .into_iter()
-            .collect();
+            .unwrap_or_default();
         let (completed, inserted) = turn_storage::persist_turn(storage, pending, documents).await?;
         if let Some(mut view) = cached {
             if let Some(turn) = inserted {

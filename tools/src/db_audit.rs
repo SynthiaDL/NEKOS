@@ -1879,7 +1879,11 @@ fn detect_session_stability_anomalies(
         // generation has a dedicated one-shot process, including older receipts.
         if matches!(
             stage.stage.as_str(),
-            "ephemeral_base_sync" | "history_prewarm" | "adv_selection" | "adv_image"
+            "ephemeral_base_sync"
+                | "history_prewarm"
+                | "adv_selection"
+                | "adv_direction"
+                | "adv_image"
         ) || stage.is_error_diagnostic_stage()
             || !is_cli_backend(&stage.backend)
         {

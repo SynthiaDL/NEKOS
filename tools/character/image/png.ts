@@ -97,3 +97,35 @@ export function encodePng(width: number, height: number, rgba: Uint8Array) {
     { bitDepth: 8, colorType: ColorType.COLOR_ALPHA, filterType: 0, deflateLevel: 6, deflateStrategy: 0 },
   )
 }
+
+// Both inputs have passed preflight or were written by encodePng. Keep the
+// export's color profile, resolution and other ancillary chunks byte for byte.
+function dataSpan(bytes:Buffer) {
+  let start=8
+  while(bytes.toString('latin1',start+4,start+8)!=='IDAT')start+=12+bytes.readUInt32BE(start)
+  let end=start
+  while(bytes.toString('latin1',end+4,end+8)==='IDAT')end+=12+bytes.readUInt32BE(end)
+  return {start,end}
+}
+
+export function restoreClearedRgb(base:DecodedPng, exported:Buffer) {
+  const frame=decodePng(exported)
+  // In RGBA8 comparisons a nonzero 16-bit alpha can round down to zero.
+  // Never infer transparency from such a projection or reduce the bit depth.
+  if(base.bitDepth===16||frame.bitDepth!==8||frame.colorType!==ColorType.COLOR_ALPHA||
+    frame.width!==base.width||frame.height!==base.height)return exported
+  const a=base.rgba,b=frame.rgba
+  let changed=false
+  for(let i=0;i<b.length;i+=4){
+    if(a[i+3]||b[i+3]||b[i]||b[i+1]||b[i+2]||!(a[i]||a[i+1]||a[i+2]))continue
+    b[i]=a[i]
+    b[i+1]=a[i+1]
+    b[i+2]=a[i+2]
+    changed=true
+  }
+  if(!changed)return exported
+  const encoded=encodePng(frame.width,frame.height,b)
+  const original=dataSpan(exported),replacement=dataSpan(encoded)
+  return Buffer.concat([exported.subarray(0,original.start),encoded.subarray(replacement.start,replacement.end),
+    exported.subarray(original.end)])
+}

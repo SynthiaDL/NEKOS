@@ -1,0 +1,114 @@
+.composer {
+  flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2);
+  padding: 10px var(--writing) calc(14px + var(--bottom));
+  border-top: 1px solid var(--line); background: var(--card);
+}
+.toolbar, .review, .row { display: flex; align-items: center; min-width: 0 }
+.toolbar { gap: 7px }
+.composer[data-mode] .toolbar button {
+  flex: none; min-height: 40px; padding: 6px 13px; border-radius: 10px;
+  font-size: 15px; white-space: nowrap;
+}
+.author {
+  order: 1; margin-left: auto; font-weight: 400;
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.resume { order: 3; margin-left: 6px }
+.shortcut {
+  order: 2; border-left: 1px solid var(--line); margin-left: 6px; padding-left: 13px;
+  white-space: nowrap; font-size: 13px;
+}
+.composer:not([data-mode=text]) .shortcut, .toolbar:has(:global(#story-latest)) .shortcut { display: none }
+.review { gap: 6px; flex: none; color: var(--adv-gold); font-size: var(--adv-ui) }
+.review span { white-space: nowrap }
+.row { gap: 10px; align-items: end }
+.composer .draft { flex: 1; min-height: 46px; padding: 8px 13px }
+.composer .send[data-variant] {
+  display: inline-grid; place-items: center; width: 46px; height: 46px;
+  padding: 0; font-size: 21px;
+}
+.send svg { width: 22px; height: 22px }
+.composer .send:disabled {
+  opacity: 1; color: light-dark(#516b61, #bcd1c7); background: light-dark(#e0ebe4, #354d45);
+}
+@media (pointer: coarse), (max-width: 760px), (max-height: 540px) {
+  .shortcut { display: none }
+}
+@media (max-width: 700px), (max-height: 540px) {
+  .composer { gap: 6px; padding-block: 7px calc(var(--space-2) + var(--bottom)) }
+  .toolbar, .review { gap: 5px }
+  .composer[data-mode] .toolbar button { font-size: 14px; padding-inline: 10px }
+}
+@media (max-width: 540px) {
+  .toolbar { gap: var(--space-1) }
+  .composer[data-mode] .toolbar button { padding-inline: var(--space-2); min-width: 44px }
+}
+@media (max-width: 390px) {
+  .composer[data-mode] .toolbar button { padding-inline: 6px }
+  .composer:not([data-mode=stage]) .toolbar:is(:has([data-run=":retry"]),:has(:global(#story-latest))) .author { display: none }
+  .review { font-size: 13px }
+}
+@media (max-height: 540px) {
+  .composer[data-mode] .toolbar button { padding-inline: var(--space-2) }
+  /* Fit full lines when the on-screen keyboard reduces available height. */
+  .composer .draft { min-height: 40px; line-height: 38px; padding-block: 0; max-height: calc(2lh + 2px) }
+  .composer .send[data-variant] { width: 40px; height: 40px; min-height: 40px }
+}
+@media (max-height: 540px) and (min-width: 540px) {
+  .composer { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 10px }
+  .composer[data-mode=text] .author { display: none }
+  .composer[data-mode=empty] .author { max-width: 6em }
+  .row { gap: 6px }
+}
+@media (max-width: 360px) {
+  .toolbar:has(:global(#story-latest)):has([data-run=":retry"]) { gap: 2px }
+  .toolbar:has(:global(#story-latest)):has([data-run=":retry"]) button { padding-inline: var(--space-1); font-size: 13px }
+}
+@media (max-height: 300px) {
+  .composer { padding-block: var(--space-1) calc(var(--space-1) + var(--bottom)); gap: var(--space-1) var(--space-2) }
+  .composer[data-mode] .toolbar button { min-height: 36px; padding-block: var(--space-1) }
+  .composer .draft { max-height: calc(1lh + 2px) }
+}
+
+/* The stage provides the shared grid, shadow and nameplate through adv-band. */
+.composer[data-mode=stage] .toolbar { font-size: var(--adv-font); gap: .35em }
+.composer[data-mode=stage] .author { order: -2; margin: 0 .5em 0 0 }
+.composer[data-mode=stage] .toolbar::after { order: -1 }
+.composer[data-mode=stage] .toolbar svg { width: 1.15em }
+.composer[data-mode=stage] .row { align-items: center; height: 100%; gap: 1em }
+.composer[data-mode=stage] .draft {
+  resize: none; field-sizing: fixed; min-height: 0; height: 100%; max-height: none; padding: 0 .55em;
+  border: 0; border-radius: 5px; font: inherit; letter-spacing: .03em; color: var(--adv-white);
+  background: #130f1b40; text-shadow: var(--adv-shadow); caret-color: var(--adv-gold);
+  box-shadow: inset 0 -1px #ffdfa060; scrollbar-width: thin;
+}
+.composer[data-mode=stage] .draft:focus { outline: none; box-shadow: inset 0 -2px var(--adv-gold) }
+.composer[data-mode=stage] .draft::placeholder {
+  color: #c8c2c4; text-shadow: none; letter-spacing: normal;
+  font-size: clamp(16px, .84em, var(--size));
+  line-height: calc(var(--adv-copy) / var(--adv-lines));
+}
+.composer[data-mode=stage] .send[data-variant] {
+  display: flex; gap: .35em; width: auto; min-height: 0; height: var(--adv-row);
+  padding: 0 1.25em; border-radius: 24px; font: 600 var(--adv-ui) var(--ui);
+}
+.composer[data-mode=stage] .send:disabled { color: #e7dfd6; background: #ffffff1f; box-shadow: inset 0 0 0 1px #fff3 }
+.composer[data-mode=stage] .send svg { width: 1.2em }
+@media (max-width: 760px) {
+  .composer[data-mode=stage] .toolbar { gap: 2px }
+  .composer[data-mode=stage] .resume { margin-left: 0 }
+  .composer[data-mode=stage] .send[data-variant] { padding-inline: .8em }
+  .composer[data-mode=stage] .row { gap: var(--space-2) }
+}
+@media (max-width: 620px) {
+  .review {
+    position: absolute; bottom: calc(100% + var(--space-1)); left: var(--adv-inset); padding-left: var(--space-3);
+    background: var(--adv-glass); border-radius: 22px;
+  }
+  .composer[data-mode=stage] .send svg { display: none }
+}
+@media (max-width: 360px) {
+  .composer[data-mode=stage] .toolbar:has([data-run=":retry"]) { gap: 1px }
+  .composer[data-mode=stage] .toolbar:has([data-run=":retry"]) .author { margin-right: 0 }
+  .composer[data-mode=stage] .toolbar:has([data-run=":retry"]) button { min-width: 40px }
+}

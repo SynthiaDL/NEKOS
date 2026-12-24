@@ -1,0 +1,30 @@
+{
+  "spaces": {
+    "shop": "counter",
+    "living": "table"
+  },
+  "scenes": {
+    "la-soleil-sunday": "living-dawn",
+    "la-soleil-friday": "living-morning"
+  },
+  "backgrounds": [
+    {
+      "id": "living-morning",
+      "place": "living",
+      "condition": "morning",
+      "title": "living"
+    },
+    {
+      "id": "living-dawn",
+      "place": "living",
+      "condition": "dawn",
+      "title": "living"
+    },
+    {
+      "id": "shop-day",
+      "place": "shop",
+      "condition": "day",
+      "title": "shop"
+    }
+  ]
+}

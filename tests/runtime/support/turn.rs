@@ -43,6 +43,7 @@ pub fn fixture_runtime_with_adv<
     adv: Option<nekos::components::adv::Binding<Box<dyn nekos_inference::types::StructuredClient>>>,
 ) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>> {
     let clients = nekos::orchestrator::Clients {
+        catalog: crate::common::catalog_fixture::catalog(),
         adv,
         draft: writer.clone(),
         revision: writer,

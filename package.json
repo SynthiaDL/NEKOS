@@ -13,15 +13,17 @@
     "test": "node --conditions=browser --conditions=development --test scripts/test-web-client.ts && node --test scripts/test-check-typescript.ts scripts/test-web-boundary.ts scripts/test-web-reader.ts scripts/test-adv-view.ts scripts/test-adv-preview.ts scripts/test-ui-preview.ts tools/adv/test-replay.ts tools/character/board/test-board.ts tools/character/test-*.ts"
   },
   "dependencies": {
-    "solid-js": "^1.9.9"
+    "@kobalte/core": "^2.1.1",
+    "@solidjs/web": "^2.0.6",
+    "solid-js": "^2.0.6"
   },
   "devDependencies": {
     "@jimp/pngjs": "2.3.1",
+    "@solidjs/vite-plugin": "^3.0.1",
     "@types/node": "^22.20.8",
     "ajv": "8.20.0",
     "playwright-core": "1.66.1",
     "typescript": "^5.9.3",
-    "vite": "^7.2.0",
-    "vite-plugin-solid": "^2.11.10"
+    "vite": "^8.4.5"
   }
 }

@@ -1,0 +1,29 @@
+.status {
+  flex: none; overflow: auto; overscroll-behavior: contain;
+  max-height: min(160px, 32dvh);
+}
+.notice, .progress {
+  display: flex; gap: var(--space-2); align-items: center; min-width: 0;
+  font: 14px/1.55 var(--ui); color: var(--ink); padding: 5px 12px;
+  background: var(--status-bg); overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.status > div > span { flex: 1; min-width: 0 }
+.notice[data-kind=error] { color: var(--danger); background: var(--error-bg) }
+.notice[data-kind=info] { color: var(--gold); background: var(--info-bg) }
+.status button[data-variant] { min-height: 38px; font-size: 14px; padding: 4px 12px }
+.status button[aria-label] { color: inherit; width: 38px; padding: 0 }
+.progress > span::before {
+  content: ""; display: inline-block; vertical-align: -.12em; margin-right: 9px;
+  width: .8em; height: .8em; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .progress > span::before { animation: progress 1.2s linear infinite }
+}
+@keyframes progress { to { transform: rotate(1turn) } }
+@media (max-height:540px) {
+  .notice, .progress { padding-block: 2px }
+}
+@media (max-height:300px) {
+  .status { max-height: max(40px, 22dvh) }
+  .status button[data-variant] { min-height: 36px }
+}

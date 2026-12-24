@@ -1,11 +1,7 @@
 # Synthetic bindings for offline assembly. RuntimeFixture supplies temporary directories and CLIs.
-version = 29
-database = ".nekos/fixture.sqlite3"
-planning_config = "planning.toml"
-writing_config = "writing.toml"
-review_config = "review.toml"
-options_config = "options.toml"
-player_character = "嘉祥"
+version = 31
+content = "pack.toml"
+databases = { fixture = ".nekos/fixture.sqlite3" }
 workflow = { max_revision_rounds = 3 }
 logging = { filter = "nekos=warn" }
 
@@ -66,12 +62,15 @@ instructions_file = "prompts/adv.txt"
 on_failure = "neutral"
 client = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
 
+[adv.direction]
+mode = "disabled"
+on_failure = "neutral"
+client = { backend = "antigravity", model = "fixture-secondary", reasoning_effort = "low" }
+
 [adv.images]
 enabled = false
 selection_file = "prompts/adv-discover.txt"
 instructions_file = "prompts/adv-paint.txt"
-style_file = "prompts/adv-art-direction.md"
-composition_file = "prompts/adv-background.md"
 codex_model = "fixture-analysis"
 reasoning_effort = "medium"
 

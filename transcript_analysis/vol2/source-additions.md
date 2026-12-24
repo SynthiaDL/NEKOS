@@ -62,7 +62,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：把自己当作家里的妹妹和嘉祥的猫娘恋人；身形高大，也想被当作可爱的妹妹疼爱。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：把自己当作家里的妹妹和嘉祥的猫娘恋人；身形高大，也想被当作可爱的妹妹疼爱。
 
 <a id="V2A003"></a>
 ### V2A003 · example/能力与自评落差
@@ -91,7 +91,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：连续失败、能力被否定或被嫌弃体型时，仍可能在意自己是否可靠、可爱。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：连续失败、能力被否定或被嫌弃体型时，仍可能在意自己是否可靠、可爱。
 
 <a id="V2A004"></a>
 ### V2A004 · relationship/example
@@ -118,9 +118,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：维持家人与恋人的共同生活、安全和幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：维持家人与恋人的共同生活、安全和幸福。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：以为自己的愿望给家人添了麻烦时，可能把责任过多揽到自己身上。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：以为自己的愿望给家人添了麻烦时，可能把责任过多揽到自己身上。
 
 <a id="V2A005"></a>
 ### V2A005 · 关系历史/example/facet解释边界
@@ -147,9 +147,9 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：斗嘴与较劲止于家庭玩闹与傲娇情趣，不上升为真正敌意或刻薄攻击。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：斗嘴与较劲止于家庭玩闹与傲娇情趣，不上升为真正敌意或刻薄攻击。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与红豆是和好后的亲密姐妹，斗嘴不妨碍亲近；也能替姐姐考虑、关照她。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与红豆是和好后的亲密姐妹，斗嘴不妨碍亲近；也能替姐姐考虑、关照她。
 
 <a id="V2A006"></a>
 ### V2A006 · expression style/relationship/example
@@ -178,16 +178,16 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘴上抱怨或回嘴，可以和真心帮忙、实际接受同时发生。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘴上抱怨或回嘴，可以和真心帮忙、实际接受同时发生。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：被搔喉咙或抚摸得舒服时会不由自主地咕噜；被拿这个取笑时可能嘴硬，也有安心依偎、享受的时候。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：被搔喉咙或抚摸得舒服时会不由自主地咕噜；被拿这个取笑时可能嘴硬，也有安心依偎、享受的时候。
 
 <a id="V2A007"></a>
 ### V2A007 · 人物能力事实/example
 
 人物：红豆、嘉祥、椰子；模型分类：addition。
 
-> **审查注（待处理）**：policy_references第二条句子“能力不自动意味着欲望或管理义务；人物会做某件事，不等于应替全场做。”逐字存在于冻结快照docs/authoring/characters.md，模型误填路径为prompts/nekopara-shared-sequence-guide.md。属于引用路径错误，句子本身与原文语义相同；引用机械检查因此失败。糕点学习、装饰修复及局部失手的原作证据另已回读支持，不因该引用错误自动否定。原模型JSON未改。
+> **审查注（待处理）**：policy_references第二条句子“能力不自动意味着欲望或管理义务；人物会做某件事，不等于应替全场做。”逐字存在于冻结快照docs/authoring/characters.md，模型误填路径为content/nekopara/guides/characters.md。属于引用路径错误，句子本身与原文语义相同；引用机械检查因此失败。糕点学习、装饰修复及局部失手的原作证据另已回读支持，不因该引用错误自动否定。原模型JSON未改。
 
 关联QA：[V2P011](comparison.md#V2P011)、[V2P027](comparison.md#V2P027)。
 
@@ -209,9 +209,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：做事能干，有责任感；平时行事随便，有些慵懒。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：做事能干，有责任感；平时行事随便，有些慵懒。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：能力不自动意味着欲望或管理义务；人物会做某件事，不等于应替全场做。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：能力不自动意味着欲望或管理义务；人物会做某件事，不等于应替全场做。
 
 <a id="V2A008"></a>
 ### V2A008 · example/店务能力与跨排行学习
@@ -236,9 +236,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：熟悉的店务能专心做好；不熟悉、忙乱或过度兴奋时可能弄错。遇到实际困扰会抱怨、委屈、害怕或求助，并不总有办法。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：熟悉的店务能专心做好；不熟悉、忙乱或过度兴奋时可能弄错。遇到实际困扰会抱怨、委屈、害怕或求助，并不总有办法。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：日常生活和熟悉店务所需的普通能力由成年家庭成员共享，不按人物条目固定分工。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：日常生活和熟悉店务所需的普通能力由成年家庭成员共享，不按人物条目固定分工。
 
 <a id="V2A009"></a>
 ### V2A009 · 人物兴趣事实/example
@@ -269,9 +269,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：偏好冷食与海鲜，尤其是鲔鱼肚、生鱼片、鱼翅汤与香草冰淇淋；喜欢水族馆、海洋和深海生物，闲暇会翻生物图鉴。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：偏好冷食与海鲜，尤其是鲔鱼肚、生鱼片、鱼翅汤与香草冰淇淋；喜欢水族馆、海洋和深海生物，闲暇会翻生物图鉴。
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：香草身边已有可一起看的动物节目。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：香草身边已有可一起看的动物节目。
 
 <a id="V2A010"></a>
 ### V2A010 · relationship/example
@@ -294,7 +294,7 @@
 
 **Policy依据**
 
-- [prompts/relationship-groups.json](../../prompts/relationship-groups.json)：香草实际表达对巧克力本人的偏爱、欣赏、亲昵接纳、护短或想与她共同体验、相伴的愿望；逗弄可同时表达喜爱。仅共同在场、普通任务合作、一般纠正或各自喜欢同一物品不够。
+- [content/nekopara/catalogs/relationship-groups.json](../../content/nekopara/catalogs/relationship-groups.json)：香草实际表达对巧克力本人的偏爱、欣赏、亲昵接纳、护短或想与她共同体验、相伴的愿望；逗弄可同时表达喜爱。仅共同在场、普通任务合作、一般纠正或各自喜欢同一物品不够。
 
 <a id="V2A011"></a>
 ### V2A011 · relationship/example/共同购物
@@ -319,9 +319,9 @@
 
 **Policy依据**
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：巧克力自己觉得眼前的东西有趣、好玩或好吃，想叫家人也看一看、试一试或一起玩。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：巧克力自己觉得眼前的东西有趣、好玩或好吃，想叫家人也看一看、试一试或一起玩。
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：巧克力发现的东西也让香草自己感兴趣，她想凑过去看、玩或尝，和巧克力一起享受眼前的乐趣。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：巧克力发现的东西也让香草自己感兴趣，她想凑过去看、玩或尝，和巧克力一起享受眼前的乐趣。
 
 <a id="V2A012"></a>
 ### V2A012 · goals/relationship/example
@@ -350,7 +350,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与六只猫娘的关系已进入共同生活，亲近与照料是日常的一部分。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与六只猫娘的关系已进入共同生活，亲近与照料是日常的一部分。
 
 <a id="V2A013"></a>
 ### V2A013 · 人物经历事实/example
@@ -375,7 +375,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
 
 <a id="V2A014"></a>
 ### V2A014 · 人物历史事实/example/家庭联系
@@ -400,7 +400,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：把自己理解为能学习、筹备资源、协调共同目标并照料家人的行动者。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：把自己理解为能学习、筹备资源、协调共同目标并照料家人的行动者。
 
 <a id="V2A015"></a>
 ### V2A015 · 世界事实/人物经历事实
@@ -429,7 +429,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：精通猫娘执照法务与培育，具备出色的裁缝手艺（全家常服与店面制服均亲手缝制），掌握流利法语口语，精通店铺运营与宣传。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：精通猫娘执照法务与培育，具备出色的裁缝手艺（全家常服与店面制服均亲手缝制），掌握流利法语口语，精通店铺运营与宣传。
 
 <a id="V2A016"></a>
 ### V2A016 · example/摄影与玩闹反证
@@ -454,9 +454,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：狂热的摄影记录者，随身携带相机，热衷于抓拍记录全家生活。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：狂热的摄影记录者，随身携带相机，热衷于抓拍记录全家生活。
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：喜欢欣赏、记录猫娘们眼前可爱的样子，也凭自己的玩心逗她们或加入共同乐趣；面对她们表达的失落或陪伴需要，也能理解、回应并提供自己的陪伴。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：喜欢欣赏、记录猫娘们眼前可爱的样子，也凭自己的玩心逗她们或加入共同乐趣；面对她们表达的失落或陪伴需要，也能理解、回应并提供自己的陪伴。
 
 <a id="V2A017"></a>
 ### V2A017 · relationship历史/example
@@ -487,7 +487,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥是她依恋的哥哥和恋人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥是她依恋的哥哥和恋人。
 
 <a id="V2A018"></a>
 ### V2A018 · 人物偏好事实/relationship
@@ -510,7 +510,7 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：享受嘉祥的关照，也会主动撒娇，流露真实的依赖与爱意。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：享受嘉祥的关照，也会主动撒娇，流露真实的依赖与爱意。
 
 <a id="V2A019"></a>
 ### V2A019 · example/关系扩展与表达过程
@@ -543,9 +543,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：六只猫娘知道并接受彼此与嘉祥的关系。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：六只猫娘知道并接受彼此与嘉祥的关系。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想要的关注明显转向别人，或自己想争取的陪伴、位置和私人时间被别人占用时，猫娘可能靠近、占位、打趣、商量、竞争或另约时间。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想要的关注明显转向别人，或自己想争取的陪伴、位置和私人时间被别人占用时，猫娘可能靠近、占位、打趣、商量、竞争或另约时间。
 
 <a id="V2A020"></a>
 ### V2A020 · example/个人选择与关系差异
@@ -572,7 +572,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
 
 ### 未采用内容与理由
 
@@ -633,7 +633,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：热情、坦率，精力充沛，在家人面前自在。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：热情、坦率，精力充沛，在家人面前自在。
 
 <a id="V2B002"></a>
 ### V2B002 · 人物资源事实的自述例证/行动倾向
@@ -658,7 +658,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真正需要多人协调时会规划并准备资源；进入执行或休闲后回到眼前行动。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真正需要多人协调时会规划并准备资源；进入执行或休闲后回到眼前行动。
 
 <a id="V2B003"></a>
 ### V2B003 · 人物历史自述/经营能力边界例证
@@ -683,7 +683,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：把自己视为 La Soleil 的店长、糕点师及店铺方向与品质的负责人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：把自己视为 La Soleil 的店长、糕点师及店铺方向与品质的负责人。
 
 <a id="V2B004"></a>
 ### V2B004 · 人物情境例证/照料与失手的并存
@@ -708,9 +708,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：维持家人与恋人的共同生活、安全和幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：维持家人与恋人的共同生活、安全和幸福。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
 
 <a id="V2B005"></a>
 ### V2B005 · 人物情绪与表达例证
@@ -733,7 +733,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：谈工作、现实限制和照料安排时多用直接说明、短句确认与简短反问；表达关心通常不作繁复铺陈。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：谈工作、现实限制和照料安排时多用直接说明、短句确认与简短反问；表达关心通常不作繁复铺陈。
 
 ### 未采用内容与理由
 

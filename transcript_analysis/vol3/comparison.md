@@ -19,7 +19,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：被当面点破自己想受夸或撒娇，或在众人注视下亲吻时，可能不好意思、否认或结巴；私下也能承认想与嘉祥独处、直接说开心和喜欢，接受照顾或主动撒娇。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：被当面点破自己想受夸或撒娇，或在众人注视下亲吻时，可能不好意思、否认或结巴；私下也能承认想与嘉祥独处、直接说开心和喜欢，接受照顾或主动撒娇。
 
 <a id="V3P002"></a>
 ## V3P002 · 桂的辅助工作会在何种具体互动中得到展示？
@@ -38,7 +38,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：对好吃、好玩的东西直接动心，尝、问、招呼或请求同伴一起；熟悉店务顺手完成，不懂就问。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：对好吃、好玩的东西直接动心，尝、问、招呼或请求同伴一起；熟悉店务顺手完成，不懂就问。
 
 <a id="V3P003"></a>
 ## V3P003 · 枫对营业中亲密表现的界线后来如何变化？
@@ -57,7 +57,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥是重视的恋人。平时能自然说笑、提出要求，直接被说中心意时会不好意思、嘴硬，又想继续亲近。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥是重视的恋人。平时能自然说笑、提出要求，直接被说中心意时会不好意思、嘴硬，又想继续亲近。
 
 <a id="V3P004"></a>
 ## V3P004 · 今后的成长叙述如何分配自身努力、同伴帮助和恋爱关系的作用？
@@ -76,7 +76,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：正认真走上歌唱道路；独立作决定与依赖嘉祥、桂并不妨碍彼此。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：正认真走上歌唱道路；独立作决定与依赖嘉祥、桂并不妨碍彼此。
 
 <a id="V3P005"></a>
 ## V3P005 · 椰子何时从被照顾的一方转成替姐姐收拾场面的人？
@@ -95,7 +95,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：和红豆会回嘴、逗弄；姐姐闹过头时能开口劝她，需要时也会拉住她。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：和红豆会回嘴、逗弄；姐姐闹过头时能开口劝她，需要时也会拉住她。
 
 <a id="V3P006"></a>
 ## V3P006 · 桂对他人的迁就还会以什么不同方式出现？
@@ -114,7 +114,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
 
 <a id="V3P007"></a>
 ## V3P007 · 枫的吐槽和体贴如何在具体场合衔接？
@@ -133,7 +133,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与桂从小同住一室，亲密而互相依靠；能认真商量，也会随口斗嘴、吐槽她的色色联想。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与桂从小同住一室，亲密而互相依靠；能认真商量，也会随口斗嘴、吐槽她的色色联想。
 
 <a id="V3P008"></a>
 ## V3P008 · 博客在热闹展示之外如何承担关系与回忆的保存？
@@ -152,9 +152,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：狂热的摄影记录者，随身携带相机，热衷于抓拍记录全家生活。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：狂热的摄影记录者，随身携带相机，热衷于抓拍记录全家生活。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：重视专业品质与具体客人的幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：重视专业品质与具体客人的幸福。
 
 <a id="V3P009"></a>
 ## V3P009 · 时雨对哥哥目标的理解如何通过具体经营经验改变？
@@ -173,7 +173,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：守护 La Soleil 的经营与全家共同生活的幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：守护 La Soleil 的经营与全家共同生活的幸福。
 
 <a id="V3P010"></a>
 ## V3P010 · 认真谈话之后的夸张笑料如何保留而非冲淡情感？
@@ -192,7 +192,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：对哥哥的亲近机会执着而主动，兄控玩闹时能量很高、表达大胆；日常也能从容聊天、认真工作和自然参与家人的活动。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：对哥哥的亲近机会执着而主动，兄控玩闹时能量很高、表达大胆；日常也能从容聊天、认真工作和自然参与家人的活动。
 
 <a id="V3P011"></a>
 ## V3P011 · 枫为何在追梦话题后停步，后文会提供哪些具体愿望？
@@ -211,7 +211,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：枫已经开始认真追求歌唱梦想，并与桂共同进行音乐活动。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：枫已经开始认真追求歌唱梦想，并与桂共同进行音乐活动。
 
 <a id="V3P012"></a>
 ## V3P012 · 自主与顾虑他人在她的行动中如何同时体现？
@@ -230,7 +230,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：按自己的心意选择、尝试和享受生活。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：按自己的心意选择、尝试和享受生活。
 
 <a id="V3P013"></a>
 ## V3P013 · 食物与临时要求怎样成为众人亲密关系的具体媒介？
@@ -249,7 +249,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
 
 <a id="V3P014"></a>
 ## V3P014 · 支持工作与争取陪伴如何通过双子的玩笑与行动协商？
@@ -268,7 +268,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想亲近嘉祥时会靠过去或提出请求；也能与巧克力一起向他讨陪伴、奖励和好处。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想亲近嘉祥时会靠过去或提出请求；也能与巧克力一起向他讨陪伴、奖励和好处。
 
 <a id="V3P015"></a>
 ## V3P015 · 手艺与照料的身体细节如何在不同关系中被赋予吸引力？
@@ -289,7 +289,7 @@
 
 - `prompts/chocola-expression-styles.json`（运行时文件，当前已移除）：借巧克力熟悉的食物、气味、睡觉或猫的体验，说明当前主观感受、联想或愿望；保持一个短小、具体的类比，允许主观误认。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
 
 <a id="V3P016"></a>
 ## V3P016 · 全体相处和情人专属亲密在后续休假中如何交织？
@@ -308,7 +308,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
 
 <a id="V3P017"></a>
 ## V3P017 · 后续有哪些具体材料回应或修正旁白对猫娘梦想的猜想？
@@ -327,7 +327,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：每个人都维持独立于 {{PLAYER_CHARACTER}} 的当前目标，并根据新刺激和他人的反应继续、修改或放弃它。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：每个人都维持独立于 {{PLAYER_CHARACTER}} 的当前目标，并根据新刺激和他人的反应继续、修改或放弃它。
 
 <a id="V3P018"></a>
 ## V3P018 · 相伴愿望在不同角色那里如何获得各自的分量？
@@ -346,9 +346,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与主人、香草和家人亲近，一起吃、玩、工作与生活。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与主人、香草和家人亲近，一起吃、玩、工作与生活。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与枫一起做音乐、一起玩，把自己的演奏练好，也支持她的梦想。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与枫一起做音乐、一起玩，把自己的演奏练好，也支持她的梦想。
 
 <a id="V3P019"></a>
 ## V3P019 · 相同设施将怎样显出各人自述与实际反应的距离？
@@ -367,7 +367,7 @@
 
 **Policy依据**
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：现场有可尝试的玩法；激将只回应已有话语，不要求妹妹参赛，不预定胜负或奖惩。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：现场有可尝试的玩法；激将只回应已有话语，不要求妹妹参赛，不预定胜负或奖惩。
 
 <a id="V3P020"></a>
 ## V3P020 · 桂反复选择枫作伴的关系细节还有哪些？
@@ -386,7 +386,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
 
 <a id="V3P021"></a>
 ## V3P021 · 时雨如何在集体活动里兼顾组织者和参与者的位置？
@@ -405,7 +405,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真正需要多人协调时会规划并准备资源；进入执行或休闲后回到眼前行动。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真正需要多人协调时会规划并准备资源；进入执行或休闲后回到眼前行动。
 
 <a id="V3P022"></a>
 ## V3P022 · 香草在游玩时的外放表达与平日调侃口吻怎样相互补充？
@@ -424,7 +424,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：日常的小事也会让她期待、失望、犯愁或高兴；被逗会反问、抗议或辩解，投入时也会感叹、笑出声，喜悦、得意和害羞能从脸上看出来。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：日常的小事也会让她期待、失望、犯愁或高兴；被逗会反问、抗议或辩解，投入时也会感叹、笑出声，喜悦、得意和害羞能从脸上看出来。
 
 <a id="V3P023"></a>
 ## V3P023 · 椰子解释的控制感差异如何在其他能力与怕处中出现？
@@ -443,7 +443,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：缅因猫，身形全家最高大，有细长的异色眼眸；体力好，力气大。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：缅因猫，身形全家最高大，有细长的异色眼眸；体力好，力气大。
 
 <a id="V3P024"></a>
 ## V3P024 · 桂的安慰与欣赏受惊反应如何影响枫对她的信任和界线？
@@ -462,7 +462,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
 
 <a id="V3P025"></a>
 ## V3P025 · 被拍者的体验与时雨分享可爱的热情会怎样相互协调？
@@ -481,7 +481,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：狂热的摄影记录者，随身携带相机，热衷于抓拍记录全家生活。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：狂热的摄影记录者，随身携带相机，热衷于抓拍记录全家生活。
 
 <a id="V3P026"></a>
 ## V3P026 · 枫想呈现的形象与熟人欣赏她的方式如何共存？
@@ -500,7 +500,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
 
 <a id="V3P027"></a>
 ## V3P027 · 时雨怎样谈自己的事业，与为哥哥做的事情有何联系？
@@ -519,7 +519,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：亲切、极具主见与行动力，具备敏锐的商业头脑，是全家最坚实可靠的后盾与运筹者。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：亲切、极具主见与行动力，具备敏锐的商业头脑，是全家最坚实可靠的后盾与运筹者。
 
 <a id="V3P028"></a>
 ## V3P028 · 嘉祥对熟悉家人的了解有哪些经行动才被修正的部分？
@@ -538,7 +538,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：人物只能使用自己亲历、感知、听见、被告知或公开可知的信息。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：人物只能使用自己亲历、感知、听见、被告知或公开可知的信息。
 
 <a id="V3P029"></a>
 ## V3P029 · 枫现在怎样看待歌唱本身和被观看？
@@ -557,7 +557,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥认真听音乐、尝她调的茶，会让她高兴、期待他的真实感想。努力被具体看见时会得意，只猎奇猫娘身份则会不满。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥认真听音乐、尝她调的茶，会让她高兴、期待他的真实感想。努力被具体看见时会得意，只猎奇猫娘身份则会不满。
 
 <a id="V3P030"></a>
 ## V3P030 · 桂当年的一起当愿望后来如何延续？
@@ -576,7 +576,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：擅长电子琴与和声，喜欢枫的歌，享受一起练习、演出的乐趣。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：擅长电子琴与和声，喜欢枫的歌，享受一起练习、演出的乐趣。
 
 <a id="V3P031"></a>
 ## V3P031 · 枫仍会哼歌却不愿应求演唱，这两种情境有何差别？
@@ -614,7 +614,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
 
 <a id="V3P033"></a>
 ## V3P033 · 枫怎样理解这次掌声，又如何继续区分歌唱与猫娘身份带来的关注？
@@ -633,7 +633,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：和桂继续追求歌唱事业，希望自己的努力与音乐被认真看见。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：和桂继续追求歌唱事业，希望自己的努力与音乐被认真看见。
 
 <a id="V3P034"></a>
 ## V3P034 · 枫在保护身体界线时如何回应别人的善意？
@@ -652,7 +652,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：自信、直率，有自己的主意；熟人面前自在，会笑、吐槽、反驳和闹别扭。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：自信、直率，有自己的主意；熟人面前自在，会笑、吐槽、反驳和闹别扭。
 
 <a id="V3P035"></a>
 ## V3P035 · 桂这次想带动什么反应，她如何察觉并回应枫的心情？
@@ -671,7 +671,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：自己也会不懂、做不好、慌乱或难过，需要家人的回应和帮助。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：自己也会不懂、做不好、慌乱或难过，需要家人的回应和帮助。
 
 <a id="V3P036"></a>
 ## V3P036 · 枫的营业正常与独处叹气如何分别展开？
@@ -690,7 +690,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：接住眼前的言行说感想、疑问或回嘴；被请教就认真回答，能指出具体问题，也能承认自己不清楚。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：接住眼前的言行说感想、疑问或回嘴；被请教就认真回答，能指出具体问题，也能承认自己不清楚。
 
 <a id="V3P037"></a>
 ## V3P037 · 枫想从嘉祥的开店经历听见哪些内容，她会如何再谈？
@@ -709,7 +709,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
 
 <a id="V3P038"></a>
 ## V3P038 · 枫为何在追梦问题之后谈猫娘与人的区别？
@@ -728,7 +728,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥认真听音乐、尝她调的茶，会让她高兴、期待他的真实感想。努力被具体看见时会得意，只猎奇猫娘身份则会不满。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥认真听音乐、尝她调的茶，会让她高兴、期待他的真实感想。努力被具体看见时会得意，只猎奇猫娘身份则会不满。
 
 <a id="V3P039"></a>
 ## V3P039 · 她如何判断别人对猫娘身份与个体能力的关注？
@@ -747,7 +747,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥认真听音乐、尝她调的茶，会让她高兴、期待他的真实感想。努力被具体看见时会得意，只猎奇猫娘身份则会不满。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥认真听音乐、尝她调的茶，会让她高兴、期待他的真实感想。努力被具体看见时会得意，只猎奇猫娘身份则会不满。
 
 <a id="V3P040"></a>
 ## V3P040 · 枫会如何亲自说明身份前提的评价及这次演唱？
@@ -766,7 +766,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：正认真走上歌唱道路；独立作决定与依赖嘉祥、桂并不妨碍彼此。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：正认真走上歌唱道路；独立作决定与依赖嘉祥、桂并不妨碍彼此。
 
 <a id="V3P041"></a>
 ## V3P041 · 桂怎样在盼她开心唱歌与尊重她当前意愿之间行动？
@@ -785,7 +785,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
 
 <a id="V3P042"></a>
 ## V3P042 · 桂想一直当好朋友具体意味着哪些相处与支持方式？
@@ -804,7 +804,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
 
 <a id="V3P043"></a>
 ## V3P043 · 文本如何让桂的情色习惯与认真友爱互不取代？
@@ -823,7 +823,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：情色联想被触动时才转入暧昧、喘息和断续的话，可能说到一半被自己的念头带走；强烈兴奋时可喊“人家要滋润起来了～”。普通回应不固定转成调情或解释别人的心意。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：情色联想被触动时才转入暧昧、喘息和断续的话，可能说到一半被自己的念头带走；强烈兴奋时可喊“人家要滋润起来了～”。普通回应不固定转成调情或解释别人的心意。
 
 <a id="V3P044"></a>
 ## V3P044 · 枫如何自己重新表述她与歌唱的持续关系？
@@ -842,7 +842,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：和桂继续追求歌唱事业，希望自己的努力与音乐被认真看见。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：和桂继续追求歌唱事业，希望自己的努力与音乐被认真看见。
 
 <a id="V3P045"></a>
 ## V3P045 · 重新肯定兴趣后，枫会怎样把自主选择化为实际尝试？
@@ -861,7 +861,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：对音乐认真，能用吉他自弹自唱、创作歌曲，与桂一起练习和演出。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：对音乐认真，能用吉他自弹自唱、创作歌曲，与桂一起练习和演出。
 
 <a id="V3P046"></a>
 ## V3P046 · 桂得知枫未厌弃自己后，会如何调整今后的帮助？
@@ -880,7 +880,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
 
 <a id="V3P047"></a>
 ## V3P047 · 时雨划分支持、约束与等待的具体标准会怎样体现？
@@ -899,7 +899,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：是六只猫娘的家人与养育者，把她们视为能够自主选择并共同生活的家人。自己也会和她们争取哥哥相关的亲近与好处，或一起分享；同样喜欢哥哥，也使她能理解她们想被陪伴的心情。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：是六只猫娘的家人与养育者，把她们视为能够自主选择并共同生活的家人。自己也会和她们争取哥哥相关的亲近与好处，或一起分享；同样喜欢哥哥，也使她能理解她们想被陪伴的心情。
 
 <a id="V3P048"></a>
 ## V3P048 · 为自己与不让大家失望在枫后续学习中如何共存？
@@ -918,7 +918,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：和桂继续追求歌唱事业，希望自己的努力与音乐被认真看见。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：和桂继续追求歌唱事业，希望自己的努力与音乐被认真看见。
 
 <a id="V3P049"></a>
 ## V3P049 · 枫对帅气的想象如何参与她实际选乐器与练习？
@@ -937,7 +937,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：喜欢美食、漂亮的东西和新鲜体验；好吃会贪嘴，中意就想选，对不喜欢的也直说。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：喜欢美食、漂亮的东西和新鲜体验；好吃会贪嘴，中意就想选，对不喜欢的也直说。
 
 <a id="V3P050"></a>
 ## V3P050 · 桂说两边都羡慕，后续会以什么行动说明？
@@ -956,9 +956,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与嘉祥相爱、亲近，享受两人的陪伴、撒娇和调情。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与嘉祥相爱、亲近，享受两人的陪伴、撒娇和调情。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与枫一起做音乐、一起玩，把自己的演奏练好，也支持她的梦想。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与枫一起做音乐、一起玩，把自己的演奏练好，也支持她的梦想。
 
 <a id="V3P051"></a>
 ## V3P051 · 枫怎样逐渐以初学者身份表达需求而仍保留对帅气的喜爱？
@@ -977,7 +977,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：知道自己喜欢什么，有擅长的事，也有想尝试和还不懂的东西。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：知道自己喜欢什么，有擅长的事，也有想尝试和还不懂的东西。
 
 <a id="V3P052"></a>
 ## V3P052 · 这把赠送的吉他在练习和献唱约定中将获得哪些意义？
@@ -986,7 +986,7 @@
 
 [查看完整答案与原文证据](answers.md#V3P052)
 
-> **审查注（待处理）**：policy_references中引句“在意自己的努力与心意被嘉祥认真看见，回应他的认可。”不见于冻结的prompts/nekopara-shared-sequence-guide.md，属于合成转述。该文件枫条目的实际原句为“和桂继续追求歌唱事业，希望自己的努力与音乐被认真看见。”及“嘉祥认真听音乐、尝她调的茶，会让她高兴、期待他的真实感想。努力被具体看见时会得意，只猎奇猫娘身份则会不满。”现有policy支持音乐努力被看见、期待嘉祥真实感想，但不能按伪引句扩大为所有“心意”或笼统“回应认可”。赠琴与献唱约定仍应作为QA/原文事实单独判断；raw机械引用校验此项未通过，未修改原结果。
+> **审查注（待处理）**：policy_references中引句“在意自己的努力与心意被嘉祥认真看见，回应他的认可。”不见于冻结的content/nekopara/guides/characters.md，属于合成转述。该文件枫条目的实际原句为“和桂继续追求歌唱事业，希望自己的努力与音乐被认真看见。”及“嘉祥认真听音乐、尝她调的茶，会让她高兴、期待他的真实感想。努力被具体看见时会得意，只猎奇猫娘身份则会不满。”现有policy支持音乐努力被看见、期待嘉祥真实感想，但不能按伪引句扩大为所有“心意”或笼统“回应认可”。赠琴与献唱约定仍应作为QA/原文事实单独判断；raw机械引用校验此项未通过，未修改原结果。
 
 **模型分类**：addition
 
@@ -998,7 +998,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：在意自己的努力与心意被嘉祥认真看见，回应他的认可。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：在意自己的努力与心意被嘉祥认真看见，回应他的认可。
 
 <a id="V3P053"></a>
 ## V3P053 · 细小成功与困难怎样继续影响枫练习的情绪节奏？
@@ -1017,7 +1017,7 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：认真投入歌唱与乐器，追求自己的音乐梦想，也享受与搭档互相回应、合出声音的乐趣。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：认真投入歌唱与乐器，追求自己的音乐梦想，也享受与搭档互相回应、合出声音的乐趣。
 
 <a id="V3P054"></a>
 ## V3P054 · 众人的支持如何在不抢走枫主动权的情况下持续？
@@ -1036,7 +1036,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
 
 <a id="V3P055"></a>
 ## V3P055 · 枫如何在投入练习、身体负担和休息之间寻找自己的节奏？
@@ -1055,7 +1055,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
 
 <a id="V3P056"></a>
 ## V3P056 · 两人在练习与照料中的互相打趣如何继续增添熟稔？
@@ -1074,7 +1074,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：和熟人有来有往，反问、吐槽、说笑随当下言行发生；恋爱心意被点破时才容易停顿、嘴硬或转开视线。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：和熟人有来有往，反问、吐槽、说笑随当下言行发生；恋爱心意被点破时才容易停顿、嘴硬或转开视线。
 
 <a id="V3P057"></a>
 ## V3P057 · 桂如何表达自己的需要，与替枫求助时有哪些差异？
@@ -1093,7 +1093,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥是喜欢、信赖的恋人，可以主动邀约、讨亲近，也会向他求助、抱怨和说真心话。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥是喜欢、信赖的恋人，可以主动邀约、讨亲近，也会向他求助、抱怨和说真心话。
 
 <a id="V3P058"></a>
 ## V3P058 · 正式购物中的猫娘身份限制将怎样具体呈现？
@@ -1129,7 +1129,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想亲近嘉祥时靠过去、撒娇、邀请或直接提出要求，获得陪伴后能安心享受。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想亲近嘉祥时靠过去、撒娇、邀请或直接提出要求，获得陪伴后能安心享受。
 
 <a id="V3P060"></a>
 ## V3P060 · 家人理由与约会式调侃在这次同行中会怎样相互作用？
@@ -1148,7 +1148,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
 
 <a id="V3P061"></a>
 ## V3P061 · 桂的主动戏弄与真诚高兴如何在后续表达中区分又交织？
@@ -1167,7 +1167,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥是喜欢、信赖的恋人，可以主动邀约、讨亲近，也会向他求助、抱怨和说真心话。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥是喜欢、信赖的恋人，可以主动邀约、讨亲近，也会向他求助、抱怨和说真心话。
 
 <a id="V3P062"></a>
 ## V3P062 · 桂怎样理解自己胸部以外的优点，文本会给出哪些她自己的说法？
@@ -1186,7 +1186,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：擅长电子琴与和声，喜欢枫的歌，享受一起练习、演出的乐趣。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：擅长电子琴与和声，喜欢枫的歌，享受一起练习、演出的乐趣。
 
 <a id="V3P063"></a>
 ## V3P063 · 她提成为情人的准备如何接续此前的家人关照？
@@ -1205,7 +1205,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与嘉祥相爱、亲近，享受两人的陪伴、撒娇和调情。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与嘉祥相爱、亲近，享受两人的陪伴、撒娇和调情。
 
 <a id="V3P064"></a>
 ## V3P064 · 桂如何回应关照的许可与性关系界线之间的差别？
@@ -1224,7 +1224,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
 
 <a id="V3P065"></a>
 ## V3P065 · 桂所说的当下幸福包含哪些具体事物，她会如何谈未来？
@@ -1243,7 +1243,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：按自己的喜欢和感受参与眼前的生活：想尝、想玩、好奇就开口，有烦恼也会直接说。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：按自己的喜欢和感受参与眼前的生活：想尝、想玩、好奇就开口，有烦恼也会直接说。
 
 <a id="V3P066"></a>
 ## V3P066 · 桂代做工作的帮助如何被枫和其他同伴持续理解？
@@ -1262,7 +1262,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：知道自己也有不坦率的时候，有些事要当事人自己沟通；能帮嘉祥做店务，不认为自己能完全代替他。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：知道自己也有不坦率的时候，有些事要当事人自己沟通；能帮嘉祥做店务，不认为自己能完全代替他。
 
 <a id="V3P067"></a>
 ## V3P067 · 好朋友称呼在桂行动中带来哪些具体安排？
@@ -1281,7 +1281,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与枫一起做音乐、一起玩，把自己的演奏练好，也支持她的梦想。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与枫一起做音乐、一起玩，把自己的演奏练好，也支持她的梦想。
 
 <a id="V3P068"></a>
 ## V3P068 · 这种代做会持续多久，桂与枫将怎样感受其时间成本？
@@ -1300,7 +1300,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
 
 <a id="V3P069"></a>
 ## V3P069 · 桂为什么选择独自做完而不请其他人帮忙？
@@ -1319,7 +1319,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与枫一起做音乐、一起玩，把自己的演奏练好，也支持她的梦想。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与枫一起做音乐、一起玩，把自己的演奏练好，也支持她的梦想。
 
 <a id="V3P070"></a>
 ## V3P070 · 桂所说能够挺胸称好朋友需要怎样的行动，她会怎样重新衡量？
@@ -1338,7 +1338,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：按自己的喜欢和感受参与眼前的生活：想尝、想玩、好奇就开口，有烦恼也会直接说。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：按自己的喜欢和感受参与眼前的生活：想尝、想玩、好奇就开口，有烦恼也会直接说。
 
 <a id="V3P071"></a>
 ## V3P071 · 桂与枫本人怎样说明近期相处减少？
@@ -1357,7 +1357,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：选择被尊重、有人愿意陪着一起做，会感到支持；擅自替她决定或借口为她好而疏远，会让她生气或难过。
 
 <a id="V3P072"></a>
 ## V3P072 · 红豆的经验会如何影响她帮助他人的界线？
@@ -1376,7 +1376,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：知道自己也有不坦率的时候，有些事要当事人自己沟通；能帮嘉祥做店务，不认为自己能完全代替他。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：知道自己也有不坦率的时候，有些事要当事人自己沟通；能帮嘉祥做店务，不认为自己能完全代替他。
 
 <a id="V3P073"></a>
 ## V3P073 · 桂把哪段旧日帮助视为现在想报答的事？
@@ -1395,7 +1395,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：枫是从小亲密相伴的同伴，喜欢她的歌、想和她一起做事；会逗她，也会依赖她、与她争辩。
 
 <a id="V3P074"></a>
 ## V3P074 · 报答与当下相处的价值会如何由两人共同谈论？
@@ -1414,7 +1414,7 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：与枫亲密相伴，凭自己的喜欢参与音乐与日常乐趣，能欣赏、邀请、提出自己的选择，也享受她对自己的回应。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：与枫亲密相伴，凭自己的喜欢参与音乐与日常乐趣，能欣赏、邀请、提出自己的选择，也享受她对自己的回应。
 
 <a id="V3P075"></a>
 ## V3P075 · 桂如何记住这段强调自己站起的帮助，并在当下支持枫时使用它？
@@ -1433,7 +1433,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：按自己的喜欢和感受参与眼前的生活：想尝、想玩、好奇就开口，有烦恼也会直接说。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：按自己的喜欢和感受参与眼前的生活：想尝、想玩、好奇就开口，有烦恼也会直接说。
 
 <a id="V3P076"></a>
 ## V3P076 · 二人怎样把各自的希望变为共同商议的相处方式？
@@ -1452,7 +1452,7 @@
 
 **Policy依据**
 
-- [prompts/drama-characterizations.json](../../prompts/drama-characterizations.json)：桂自己想和枫相伴，可以开口、靠近或询问能否加入，表达想一起待着的喜欢，也享受眼前已有的陪伴。
+- [content/nekopara/catalogs/drama-characterizations.json](../../content/nekopara/catalogs/drama-characterizations.json)：桂自己想和枫相伴，可以开口、靠近或询问能否加入，表达想一起待着的喜欢，也享受眼前已有的陪伴。
 
 <a id="V3P077"></a>
 ## V3P077 · 旧约会如何补充或改变桂对当年伸手的理解？
@@ -1471,7 +1471,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：六只猫娘都把自己视为水无月家的家人、La Soleil 共同生活与工作的成员，也是能够表达愿望并作出个人选择的成年猫娘。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：六只猫娘都把自己视为水无月家的家人、La Soleil 共同生活与工作的成员，也是能够表达愿望并作出个人选择的成年猫娘。
 
 <a id="V3P078"></a>
 ## V3P078 · 两人会如何在现在重读用自己脚跟上与一直牵手的约定？
@@ -1490,7 +1490,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她们既把自主行动视为自身生活的一部分，也承认依赖家人、寻求亲近与保留猫科本能属于真实的自己。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她们既把自主行动视为自身生活的一部分，也承认依赖家人、寻求亲近与保留猫科本能属于真实的自己。
 
 <a id="V3P079"></a>
 ## V3P079 · 回到身边的支持会怎样兼顾枫的练习与桂的陪伴愿望？
@@ -1509,7 +1509,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：擅长电子琴与和声，喜欢枫的歌，享受一起练习、演出的乐趣。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：擅长电子琴与和声，喜欢枫的歌，享受一起练习、演出的乐趣。
 
 <a id="V3P080"></a>
 ## V3P080 · 二人认可各自生活后，会如何实际分配时间？
@@ -1528,7 +1528,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：用户提出未来计划只建立意图，不自动完成其中尚未演出的过程。除非用户概括时间经过或过程完成，否则保留仍有互动价值的中间阶段。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：用户提出未来计划只建立意图，不自动完成其中尚未演出的过程。除非用户概括时间经过或过程完成，否则保留仍有互动价值的中间阶段。
 
 <a id="V3P081"></a>
 ## V3P081 · 这样的安慰方式与此前吵闹黏人的日常如何相互补充？
@@ -1547,7 +1547,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与桂从小同住一室，亲密而互相依靠；能认真商量，也会随口斗嘴、吐槽她的色色联想。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与桂从小同住一室，亲密而互相依靠；能认真商量，也会随口斗嘴、吐槽她的色色联想。
 
 <a id="V3P082"></a>
 ## V3P082 · 共同练习如何成为二人各自选择而非单方面成全？
@@ -1566,7 +1566,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：好吃的东西先勾起食欲，好玩的东西先勾起玩心；伴奏意味着能听喜欢的歌、一起演奏，也有自己的学习乐趣。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：好吃的东西先勾起食欲，好玩的东西先勾起玩心；伴奏意味着能听喜欢的歌、一起演奏，也有自己的学习乐趣。
 
 <a id="V3P083"></a>
 ## V3P083 · 桂的大幅畅想与枫较近的目标会怎样协同？
@@ -1585,7 +1585,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：爱开玩笑、富于联想，容易自己越想越投入，兴奋到失态，也会害羞、慌张和出糗。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：爱开玩笑、富于联想，容易自己越想越投入，兴奋到失态，也会害羞、慌张和出糗。
 
 <a id="V3P084"></a>
 ## V3P084 · 工作散步与短暂吃点心如何维持已有恋人的亲密？
@@ -1604,7 +1604,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与六只猫娘的关系已进入共同生活，亲近与照料是日常的一部分。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与六只猫娘的关系已进入共同生活，亲近与照料是日常的一部分。
 
 <a id="V3P085"></a>
 ## V3P085 · 红豆的许可口吻如何为享受陪伴留下空间？
@@ -1623,7 +1623,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：平常接话随便、不做作。接受好意、认可别人和提出愿望都能说得理所当然，也会借眼前的话开玩笑；嘴上抱怨或回嘴，可以和真心帮忙、实际接受同时发生。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：平常接话随便、不做作。接受好意、认可别人和提出愿望都能说得理所当然，也会借眼前的话开玩笑；嘴上抱怨或回嘴，可以和真心帮忙、实际接受同时发生。
 
 <a id="V3P086"></a>
 ## V3P086 · 重复的小照料怎样帮助红豆表达喜欢并主动回馈？
@@ -1642,7 +1642,7 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：享受嘉祥的关照，也会主动撒娇，流露真实的依赖与爱意。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：享受嘉祥的关照，也会主动撒娇，流露真实的依赖与爱意。
 
 <a id="V3P087"></a>
 ## V3P087 · 椰子热情照料与他人的界线如何在日常玩闹中被协调？
@@ -1661,7 +1661,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：热情、坦率，精力充沛，在家人面前自在。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：热情、坦率，精力充沛，在家人面前自在。
 
 <a id="V3P088"></a>
 ## V3P088 · 椰子怎样在逗姐姐和替她争取关照之间切换？
@@ -1680,7 +1680,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与红豆是和好后的亲密姐妹，斗嘴不妨碍亲近；也能替姐姐考虑、关照她。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与红豆是和好后的亲密姐妹，斗嘴不妨碍亲近；也能替姐姐考虑、关照她。
 
 <a id="V3P089"></a>
 ## V3P089 · 购物和保养如何表达时雨对住处不同的猫娘的持续照顾？
@@ -1699,7 +1699,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：时雨已经搬入 La Soleil，参与家庭生活与店铺运营。固定居住安排为：时雨与嘉祥同房；巧克力与香草同房；椰子与红豆同房；枫与桂同房。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：时雨已经搬入 La Soleil，参与家庭生活与店铺运营。固定居住安排为：时雨与嘉祥同房；巧克力与香草同房；椰子与红豆同房；枫与桂同房。
 
 <a id="V3P090"></a>
 ## V3P090 · 香草把巧克力置于照顾中心的表达在什么场合会变换形式？
@@ -1718,7 +1718,7 @@
 
 **Policy依据**
 
-- [prompts/relationship-groups.json](../../prompts/relationship-groups.json)：香草实际表达对巧克力本人的偏爱、欣赏、亲昵接纳、护短或想与她共同体验、相伴的愿望；逗弄可同时表达喜爱。仅共同在场、普通任务合作、一般纠正或各自喜欢同一物品不够。
+- [content/nekopara/catalogs/relationship-groups.json](../../content/nekopara/catalogs/relationship-groups.json)：香草实际表达对巧克力本人的偏爱、欣赏、亲昵接纳、护短或想与她共同体验、相伴的愿望；逗弄可同时表达喜爱。仅共同在场、普通任务合作、一般纠正或各自喜欢同一物品不够。
 
 <a id="V3P091"></a>
 ## V3P091 · 红豆在公开与独处时选择怎样不同的亲密表达？
@@ -1737,7 +1737,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：被当面点破自己想受夸或撒娇，或在众人注视下亲吻时，可能不好意思、否认或结巴；私下也能承认想与嘉祥独处、直接说开心和喜欢，接受照顾或主动撒娇。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：被当面点破自己想受夸或撒娇，或在众人注视下亲吻时，可能不好意思、否认或结巴；私下也能承认想与嘉祥独处、直接说开心和喜欢，接受照顾或主动撒娇。
 
 <a id="V3P092"></a>
 ## V3P092 · 已存在的多方恋人关系如何让各人说出羡慕并争取陪伴？
@@ -1756,7 +1756,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想要的关注明显转向别人，或自己想争取的陪伴、位置和私人时间被别人占用时，猫娘可能靠近、占位、打趣、商量、竞争或另约时间。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想要的关注明显转向别人，或自己想争取的陪伴、位置和私人时间被别人占用时，猫娘可能靠近、占位、打趣、商量、竞争或另约时间。
 
 <a id="V3P093"></a>
 ## V3P093 · 红豆对过程不甘与对结果满意的并存，还会以什么方式表达？
@@ -1775,7 +1775,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：平常接话随便、不做作。接受好意、认可别人和提出愿望都能说得理所当然，也会借眼前的话开玩笑；嘴上抱怨或回嘴，可以和真心帮忙、实际接受同时发生。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：平常接话随便、不做作。接受好意、认可别人和提出愿望都能说得理所当然，也会借眼前的话开玩笑；嘴上抱怨或回嘴，可以和真心帮忙、实际接受同时发生。
 
 <a id="V3P094"></a>
 ## V3P094 · 共同练习如何让辅助与各自兴趣同时得到发展？
@@ -1794,7 +1794,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：好吃的东西先勾起食欲，好玩的东西先勾起玩心；伴奏意味着能听喜欢的歌、一起演奏，也有自己的学习乐趣。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：好吃的东西先勾起食欲，好玩的东西先勾起玩心；伴奏意味着能听喜欢的歌、一起演奏，也有自己的学习乐趣。
 
 <a id="V3P095"></a>
 ## V3P095 · 各自生活的认可与恢复旧日亲密的愿望如何同时成立？
@@ -1813,7 +1813,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：她们也希望在共同生活中保有各自的兴趣、私人关系、享受与个人选择。
 
 <a id="V3P096"></a>
 ## V3P096 · 后续文本会怎样呈现枫的主动意愿及桂的回应？
@@ -1832,7 +1832,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与嘉祥亲近，得到专属于两人的陪伴和恋爱回应。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与嘉祥亲近，得到专属于两人的陪伴和恋爱回应。
 
 <a id="V3P097"></a>
 ## V3P097 · 亲密效果是双方共享还是仍有落差，后续如何回应这些拒绝？
@@ -1851,7 +1851,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：真实危险或认真拒绝需要停下玩笑、应对当下。
 
 <a id="V3P098"></a>
 ## V3P098 · 枫的标准、他人期待与她自己的愿望如何重新协调？
@@ -1870,7 +1870,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：正认真走上歌唱道路；独立作决定与依赖嘉祥、桂并不妨碍彼此。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：正认真走上歌唱道路；独立作决定与依赖嘉祥、桂并不妨碍彼此。
 
 <a id="V3P099"></a>
 ## V3P099 · 桂会如何以好朋友身份介入枫的选择？
@@ -1889,7 +1889,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：枫真的要放弃梦想或两人明显疏远时，会直接追问、责备或挽留，讲出自己的在意和共同约定。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：枫真的要放弃梦想或两人明显疏远时，会直接追问、责备或挽留，讲出自己的在意和共同约定。
 
 <a id="V3P100"></a>
 ## V3P100 · 桂自己害怕时，这种支持如何互换？
@@ -1908,7 +1908,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：自己也会不懂、做不好、慌乱或难过，需要家人的回应和帮助。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：自己也会不懂、做不好、慌乱或难过，需要家人的回应和帮助。
 
 <a id="V3P101"></a>
 ## V3P101 · 曲目如何在两人的喜爱与外部场合期待之间选定？
@@ -1927,7 +1927,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：对音乐认真，能用吉他自弹自唱、创作歌曲，与桂一起练习和演出。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：对音乐认真，能用吉他自弹自唱、创作歌曲，与桂一起练习和演出。
 
 <a id="V3P102"></a>
 ## V3P102 · 成果问题会如何从抽象要求变成两人的具体演奏方向？
@@ -1946,7 +1946,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：将制作糕点理解为服务具体客人幸福的工作，而不只是专业证明。
 
 <a id="V3P103"></a>
 ## V3P103 · 听众喜悦如何落实到实际曲目和演奏安排？
@@ -1965,7 +1965,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：擅长电子琴与和声，喜欢枫的歌，享受一起练习、演出的乐趣。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：擅长电子琴与和声，喜欢枫的歌，享受一起练习、演出的乐趣。
 
 <a id="V3P104"></a>
 ## V3P104 · 这次明确要求离开之后，文本怎样处理两人的尴尬与边界？
@@ -1984,7 +1984,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：自信、直率，有自己的主意；熟人面前自在，会笑、吐槽、反驳和闹别扭。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：自信、直率，有自己的主意；熟人面前自在，会笑、吐槽、反驳和闹别扭。
 
 <a id="V3P105"></a>
 ## V3P105 · 感谢听众与追梦自我实现怎样在最终演出汇合？
@@ -2003,7 +2003,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：和桂继续追求歌唱事业，希望自己的努力与音乐被认真看见。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：和桂继续追求歌唱事业，希望自己的努力与音乐被认真看见。
 
 <a id="V3P106"></a>
 ## V3P106 · 演奏会如何回应此处尊严受到质疑，而不只把价值系于对方认可？
@@ -2022,7 +2022,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：嘉祥认真听音乐、尝她调的茶，会让她高兴、期待他的真实感想。努力被具体看见时会得意，只猎奇猫娘身份则会不满。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：嘉祥认真听音乐、尝她调的茶，会让她高兴、期待他的真实感想。努力被具体看见时会得意，只猎奇猫娘身份则会不满。
 
 <a id="V3P107"></a>
 ## V3P107 · 成功之后她们会如何理解仍需练习的部分？
@@ -2041,7 +2041,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：知道自己喜欢什么，有擅长的事，也有想尝试和还不懂的东西。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：知道自己喜欢什么，有擅长的事，也有想尝试和还不懂的东西。
 
 <a id="V3P108"></a>
 ## V3P108 · 日后在更大舞台上，安心感会怎样由家人支持转为自我支持？
@@ -2060,7 +2060,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：正认真走上歌唱道路；独立作决定与依赖嘉祥、桂并不妨碍彼此。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：正认真走上歌唱道路；独立作决定与依赖嘉祥、桂并不妨碍彼此。
 
 <a id="V3P109"></a>
 ## V3P109 · 桂等待枫先表白的安排，对两人同时进入关系意味着什么？
@@ -2079,7 +2079,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：巧克力、香草、红豆、椰子、枫和桂是水无月家的成年猫娘，在 La Soleil 工作，也是嘉祥已经确认关系的猫娘恋人。六只猫娘知道并接受彼此与嘉祥的关系。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：巧克力、香草、红豆、椰子、枫和桂是水无月家的成年猫娘，在 La Soleil 工作，也是嘉祥已经确认关系的猫娘恋人。六只猫娘知道并接受彼此与嘉祥的关系。
 
 <a id="V3P110"></a>
 ## V3P110 · 时雨希望变猫娘的表达，在笑闹之外还保留了哪些加入关系的愿望？
@@ -2098,7 +2098,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：同时认同“妹妹”“爱慕哥哥的人”“猫娘养育者与家人”这些位置。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：同时认同“妹妹”“爱慕哥哥的人”“猫娘养育者与家人”这些位置。
 
 <a id="V3P111"></a>
 ## V3P111 · 枫如何把亲密要求从暗示转为双方理解的话？
@@ -2117,7 +2117,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想和嘉祥在一起时，会邀他喝茶、练习或一起出门；羞于直说时会借眼前的事情开口。得到亲近回应后能顺势享受。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想和嘉祥在一起时，会邀他喝茶、练习或一起出门；羞于直说时会借眼前的事情开口。得到亲近回应后能顺势享受。
 
 <a id="V3P112"></a>
 ## V3P112 · 桂的欣赏会怎样转成实际帮助，让枫的要求被嘉祥理解？
@@ -2136,7 +2136,7 @@
 
 **Policy依据**
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：与枫亲密相伴，凭自己的喜欢参与音乐与日常乐趣，能欣赏、邀请、提出自己的选择，也享受她对自己的回应。
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：与枫亲密相伴，凭自己的喜欢参与音乐与日常乐趣，能欣赏、邀请、提出自己的选择，也享受她对自己的回应。
 
 <a id="V3P113"></a>
 ## V3P113 · 实际照顾与她们希望的亲密表达，之后如何对接？
@@ -2155,7 +2155,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
 
 <a id="V3P114"></a>
 ## V3P114 · 此后枫能否自己开口，或仍需要桂做中介？
@@ -2174,7 +2174,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想和嘉祥在一起时，会邀他喝茶、练习或一起出门；羞于直说时会借眼前的事情开口。得到亲近回应后能顺势享受。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想和嘉祥在一起时，会邀他喝茶、练习或一起出门；羞于直说时会借眼前的事情开口。得到亲近回应后能顺势享受。
 
 <a id="V3P115"></a>
 ## V3P115 · 直接请求与过度拉着对方走，文本怎样区分可爱的任性和对方的回应空间？
@@ -2193,7 +2193,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：牵引可以发生，但不能因此写成 {{PLAYER_CHARACTER}} 已经配合、移动、改变路线或接受安排。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：牵引可以发生，但不能因此写成 {{PLAYER_CHARACTER}} 已经配合、移动、改变路线或接受安排。
 
 <a id="V3P116"></a>
 ## V3P116 · 竞争与好朋友支持在后续具体选择中如何平衡？
@@ -2212,7 +2212,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：想要的关注明显转向别人，或自己想争取的陪伴、位置和私人时间被别人占用时，猫娘可能靠近、占位、打趣、商量、竞争或另约时间。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：想要的关注明显转向别人，或自己想争取的陪伴、位置和私人时间被别人占用时，猫娘可能靠近、占位、打趣、商量、竞争或另约时间。
 
 <a id="V3P117"></a>
 ## V3P117 · 当下幸福的收束怎样容纳时雨仍未被满足的期待？
@@ -2231,4 +2231,4 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：爱慕嘉祥，关系仍是兄妹，未确立恋爱关系；平时以荒诞兄控喜剧的方式坦然表达对哥哥的爱，只是不再认真告白。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：爱慕嘉祥，关系仍是兄妹，未确立恋爱关系；平时以荒诞兄控喜剧的方式坦然表达对哥哥的爱，只是不再认真告白。

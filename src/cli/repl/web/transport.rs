@@ -26,7 +26,7 @@ use tokio_rustls::{
     },
 };
 
-const BACKGROUNDS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/adv_routes.rs"));
+type WebAssets = Arc<nekos::components::adv::Catalog>;
 
 fn is_transient_accept_error(kind: std::io::ErrorKind) -> bool {
     matches!(
@@ -89,11 +89,11 @@ impl Service {
         })
     }
 
-    pub(super) async fn listen(self, tx: mpsc::Sender<Message>) -> Result<()> {
+    pub(super) async fn listen(self, tx: mpsc::Sender<Message>, catalog: WebAssets) -> Result<()> {
         let app = Router::new()
             .fallback(dispatch)
             .layer(axum::middleware::from_fn(limit_body_time))
-            .with_state((tx, self.host));
+            .with_state((tx, self.host, catalog));
         let mut tasks = JoinSet::new();
         loop {
             tokio::select! {
@@ -132,7 +132,7 @@ impl Service {
 }
 
 async fn dispatch(
-    State((tx, host)): State<(mpsc::Sender<Message>, String)>,
+    State((tx, host, catalog)): State<(mpsc::Sender<Message>, String, WebAssets)>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -167,17 +167,30 @@ async fn dispatch(
             ),
             "/sw.js" => ("text/javascript", include_bytes!("frontend/sw.js")),
             "/app.css" => ("text/css", include_bytes!("frontend/app.css")),
-            "/dialog.css" => ("text/css", include_bytes!("frontend/dialog.css")),
+            "/ui.css" => (
+                "text/css",
+                include_bytes!(concat!(env!("OUT_DIR"), "/ui.css")),
+            ),
             "/adv/adv.css" => ("text/css", include_bytes!("frontend/adv/adv.css")),
             "/adv/replay.js" => (
                 "text/javascript",
                 include_bytes!(concat!(env!("OUT_DIR"), "/adv/replay.js")),
             ),
+            "/content.json" => {
+                return axum::Json(serde_json::json!({
+                    "portraits":catalog.portrait_layout(),"notice":catalog.notice()
+                }))
+                .into_response();
+            }
             path if path.starts_with("/adv/") => {
-                let Some((_, bytes)) = BACKGROUNDS.iter().find(|(url, _)| *url == path) else {
+                let Some(bytes) = catalog.background(path) else {
                     return StatusCode::NOT_FOUND.into_response();
                 };
-                ("image/png", *bytes)
+                return (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    Bytes::from_owner(bytes),
+                )
+                    .into_response();
             }
             "/manifest.webmanifest" => (
                 "application/manifest+json",

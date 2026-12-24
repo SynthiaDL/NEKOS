@@ -155,7 +155,7 @@ enum SessionCommand {
     List,
     /// 创建新会话，可指定场景 ID 或场景文件路径
     New {
-        /// 场景 ID（从 scenes/ 目录实时读取）
+        /// 场景 ID（从当前作品场景目录实时读取）
         #[arg(conflicts_with = "file")]
         scene: Option<String>,
         /// 直接从指定路径加载场景文件
@@ -185,7 +185,7 @@ enum DebugCommand {
     Config,
     /// 查看当前会话物理后端会话状态
     Lanes,
-    /// 查看当前提交的 ADV 逐页背景
+    /// 查看当前提交的 ADV 背景与立绘分镜
     Adv {
         #[command(subcommand)]
         action: Option<DebugJsonCommand>,

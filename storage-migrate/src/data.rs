@@ -131,6 +131,14 @@ fn document_payload<'a>(
             inspect_backgrounds(&value, false)?;
             1
         }
+        "nekos.adv.direction" => {
+            ensure!(
+                turn.is_some() && version == 1,
+                "unsupported ADV direction location/version"
+            );
+            inspect_direction(&value)?;
+            1
+        }
         "nekos.adv.scenery" => {
             ensure!(
                 turn.is_some() && version == 1,
@@ -163,6 +171,75 @@ fn document_payload<'a>(
 
 // Offline format checks never synthesize an image or rewrite an old turn.
 // The runtime also checks the actual page counts and parent image at load.
+fn inspect_direction(value: &Value) -> Result<()> {
+    let object = value.as_object().context("invalid ADV direction")?;
+    if value["status"] == "unavailable" {
+        ensure!(object.len() == 1, "invalid unavailable direction");
+        return Ok(());
+    }
+    ensure!(
+        object.len() == 4
+            && value["status"] == "directed"
+            && value["viewpoint"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty()),
+        "invalid direction record"
+    );
+    let frames = value["frames"]
+        .as_array()
+        .context("invalid direction frames")?;
+    ensure!(
+        value["input_pages"]
+            .as_u64()
+            .is_some_and(|i| i < frames.len() as u64),
+        "invalid direction page count"
+    );
+    for f in frames {
+        let cast = f["actors"].as_array().context("invalid direction cast")?;
+        ensure!(
+            f.as_object().is_some_and(|o| o.len() == 3)
+                && matches!(
+                    (f["camera"].as_str(), cast.len()),
+                    (Some("empty"), 0)
+                        | (Some("normal"), 1..=2)
+                        | (Some("group"), 3..=101)
+                        | (Some("near"), 1)
+                ),
+            "invalid direction camera"
+        );
+        ensure!(
+            matches!(
+                f["cue"].as_str(),
+                Some("cut" | "hold" | "enter" | "exit" | "look" | "lift")
+            ),
+            "invalid direction cue"
+        );
+        let mut lit = 0;
+        let mut last = None;
+        let mut seen = std::collections::BTreeSet::new();
+        for a in cast {
+            let x = a["x"].as_u64().context("invalid direction position")?;
+            let id = a["id"].as_str().context("invalid direction actor")?;
+            ensure!(
+                a.as_object().is_some_and(|o| o.len() == 3)
+                    && !id.is_empty()
+                    && id.bytes().all(|b| b.is_ascii_lowercase())
+                    && seen.insert(id)
+                    && x <= 100
+                    && last.is_none_or(|p| p < x),
+                "invalid direction slot"
+            );
+            lit += usize::from(a["focus"].as_bool().context("invalid direction focus")?);
+            last = Some(x);
+        }
+        ensure!(
+            lit == 1 || lit == cast.len() && !matches!(f["cue"].as_str(), Some("look" | "lift")),
+            "invalid direction focus count"
+        );
+    }
+    Ok(())
+}
+
 fn inspect_scenery(value: &Value) -> Result<()> {
     let route = &value["route"];
     ensure!(
@@ -219,17 +296,16 @@ fn local_id(id: &str) -> bool {
 }
 
 fn inspect_backgrounds(value: &Value, expanded: bool) -> Result<()> {
-    static IDS: std::sync::LazyLock<BTreeSet<String>> = std::sync::LazyLock::new(|| {
-        let manifest: Value =
-            serde_json::from_str(include_str!("../../assets/la-soleil/manifest.json"))
-                .expect("bundled catalog");
-        manifest["backgrounds"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].as_str().unwrap().to_owned())
-            .collect()
-    });
+    // Offline migrations have no active content pack. Check the wire identity here.
+    // Timeline checks membership, scene binding and page continuity on load.
+    let catalog_id = |id: &str| {
+        !id.starts_with("local-")
+            && id.len() <= 128
+            && id.starts_with(|c: char| c.is_ascii_lowercase())
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase() || c == b'-')
+    };
     let fields = value.as_object().context("invalid ADV record")?;
     if value["status"] == "unavailable" {
         ensure!(fields.len() == 1, "unexpected unavailable ADV fields");
@@ -244,7 +320,7 @@ fn inspect_backgrounds(value: &Value, expanded: bool) -> Result<()> {
         value["input_pages"].as_u64().is_some_and(|n| n < pages),
         "invalid ADV input page count"
     );
-    let target = |id: &str| id == "unlisted" || IDS.contains(id) || (expanded && local_id(id));
+    let target = |id: &str| id == "unlisted" || catalog_id(id) || (expanded && local_id(id));
     let mut current = value["start"].as_str().context("missing ADV start")?;
     ensure!(target(current), "invalid ADV start");
     let mut previous = 0;
@@ -635,6 +711,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                     | "nekos.options"
                     | "nekos.expression-tasks"
                     | "nekos.adv.backgrounds"
+                    | "nekos.adv.direction"
                     | "nekos.adv.scenery"
                         if version == 1 =>
                     {
@@ -741,72 +818,71 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
         }
         while let Some((turn_id, parent_actors, parent_time)) = stack.pop() {
             let turn = &turns_map[turn_id];
-            let effective_actors = if let Some((version, payload_opt)) =
-                planning_commits.get(turn_id)
-            {
-                let location = format!("commit_documents/{turn_id}/nekos.planning");
-                if let Some(payload) = payload_opt {
-                    let lookup_time = |number| turn_time(turn_id, number);
-                    match migrate_planning_payload(
-                        *version,
-                        payload,
-                        planning::MigrationContext {
-                            turn: Some(turn.number),
-                            turn_time: &lookup_time,
-                            fallback_time: Some(turn.time.as_str()),
-                            parent_actors: Some(&parent_actors),
-                            parent_time,
-                            reset: true,
-                        },
-                    )
-                    .with_context(|| location.clone())
-                    {
-                        Ok((current, converted, reset, actors)) => {
-                            if reset {
-                                plan.inspection.reset_required.push(location.clone());
+            let effective_actors =
+                if let Some((version, payload_opt)) = planning_commits.get(turn_id) {
+                    let location = format!("commit_documents/{turn_id}/nekos.planning");
+                    if let Some(payload) = payload_opt {
+                        let lookup_time = |number| turn_time(turn_id, number);
+                        match migrate_planning_payload(
+                            *version,
+                            payload,
+                            planning::MigrationContext {
+                                turn: Some(turn.number),
+                                turn_time: &lookup_time,
+                                fallback_time: Some(turn.time.as_str()),
+                                parent_actors: Some(&parent_actors),
+                                parent_time,
+                                reset: true,
+                            },
+                        )
+                        .with_context(|| location.clone())
+                        {
+                            Ok((current, converted, reset, actors)) => {
+                                if reset {
+                                    plan.inspection.reset_required.push(location.clone());
+                                }
+                                if *version != current || !same_payload(payload, &converted) {
+                                    plan.inspection.legacy_records += 1;
+                                    plan.inspection.legacy_locations.push(location.clone());
+                                    plan.clear_caches = true;
+                                    plan.documents.push(DocumentChange {
+                                        table: "commit_documents",
+                                        owner: turn_id.to_owned(),
+                                        kind: "nekos.planning".into(),
+                                        version: current,
+                                        payload: Some(converted),
+                                    });
+                                }
+                                Rc::new(actors)
                             }
-                            if *version != current || !same_payload(payload, &converted) {
-                                plan.inspection.legacy_records += 1;
-                                plan.inspection.legacy_locations.push(location.clone());
-                                plan.clear_caches = true;
+                            Err(error) => {
+                                plan.inspection.issues.push(format!("{error:#}"));
+                                Rc::clone(&parent_actors)
+                            }
+                        }
+                    } else {
+                        if planning::SUPPORTED.contains(version) {
+                            if *version != planning::CURRENT_VERSION {
                                 plan.documents.push(DocumentChange {
                                     table: "commit_documents",
                                     owner: turn_id.to_owned(),
                                     kind: "nekos.planning".into(),
-                                    version: current,
-                                    payload: Some(converted),
+                                    version: planning::CURRENT_VERSION,
+                                    payload: None,
                                 });
+                                plan.inspection.legacy_records += 1;
+                                plan.inspection.legacy_locations.push(location);
                             }
-                            Rc::new(actors)
+                        } else {
+                            plan.inspection.issues.push(format!(
+                                "{location}: unsupported tombstone version {version}"
+                            ));
                         }
-                        Err(error) => {
-                            plan.inspection.issues.push(format!("{error:#}"));
-                            Rc::clone(&parent_actors)
-                        }
+                        Rc::clone(&empty_actors)
                     }
                 } else {
-                    if planning::SUPPORTED.contains(version) {
-                        if *version != planning::CURRENT_VERSION {
-                            plan.documents.push(DocumentChange {
-                                table: "commit_documents",
-                                owner: turn_id.to_owned(),
-                                kind: "nekos.planning".into(),
-                                version: planning::CURRENT_VERSION,
-                                payload: None,
-                            });
-                            plan.inspection.legacy_records += 1;
-                            plan.inspection.legacy_locations.push(location);
-                        }
-                    } else {
-                        plan.inspection.issues.push(format!(
-                            "{location}: unsupported tombstone version {version}"
-                        ));
-                    }
-                    Rc::clone(&empty_actors)
-                }
-            } else {
-                Rc::clone(&parent_actors)
-            };
+                    Rc::clone(&parent_actors)
+                };
             if has_boundary_dependent_planning {
                 effective_actors_by_turn.insert(turn_id.to_owned(), Rc::clone(&effective_actors));
             }

@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from adv_art import missing_briefs
-from scene_assets import BUNDLE, scene_assets
+from scene_assets import scene_assets, package_content, PACK, BUNDLE
+from zipfile import ZipFile
 
 
 class SceneAssetsTests(unittest.TestCase):
@@ -13,9 +14,9 @@ class SceneAssetsTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
-        self.folder = self.root / BUNDLE
+        self.folder = self.root / "content/nekopara/assets/backgrounds"
         self.folder.mkdir(parents=True)
-        (self.root / "scenes").mkdir()
+        (self.root / "content/nekopara/scenes").mkdir()
         self.guides = {
             "style": "style.md", "background": "camera.md", "review": "check.md",
             "places": "locations.json", "environments": "lighting.json",
@@ -30,7 +31,7 @@ class SceneAssetsTests(unittest.TestCase):
             ],
         }
         for scene in self.manifest["scenes"]:
-            (self.root / "scenes" / f"{scene}.toml").touch()
+            (self.root / "content/nekopara/scenes" / f"{scene}.toml").touch()
         for image in ("day.png", "night.png"):
             (self.folder / image).write_bytes(b"\x89PNG\r\n\x1a\n")
         for name in ("style.md", "camera.md", "check.md", "unlisted.md"):
@@ -46,8 +47,12 @@ class SceneAssetsTests(unittest.TestCase):
         return scene_assets(self.root)
 
     def test_two_variants_share_one_location_and_only_listed_files_ship(self):
+        characters = self.folder.parent / "characters"
+        characters.mkdir()
+        (characters / "day.png").write_bytes(b"unrelated")
         names = ["manifest.json", "day.png", "night.png", *self.guides.values()]
-        self.assertCountEqual(self.collect(), [(BUNDLE / name).as_posix() for name in names])
+        bundle = self.folder.relative_to(self.root)
+        self.assertCountEqual(self.collect(), [(bundle / name).as_posix() for name in names])
 
     def test_reserved_background_ids(self):
         for key in ("unlisted", "local-park"):
@@ -107,6 +112,25 @@ class SceneAssetsTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, reason):
                 self.guides["review"] = name
                 self.collect()
+
+
+class ReleaseContentTests(unittest.TestCase):
+    def test_real_content_archive_excludes_private_art_and_development_material(self):
+        root = Path(__file__).resolve().parents[1]
+        with TemporaryDirectory() as folder:
+            output = Path(folder) / "content.zip"
+            package_content(root, output)
+            with ZipFile(output) as archive:
+                files = set(archive.namelist())
+                self.assertIn("runtime.toml", files)
+                self.assertIn((PACK / "pack.toml").as_posix(), files)
+                self.assertIn((PACK / "NOTICE.md").as_posix(), files)
+                self.assertIn((PACK / "cast/roster.json").as_posix(), files)
+                self.assertEqual({p for p in files if "/assets/" in p},
+                                 set(scene_assets(root)) | {(PACK / "assets/characters/v1-internal/manifest.json").as_posix()})
+                self.assertFalse(any(p.startswith(("prompts/", "bin/", "worklog/", "raw_transcripts/"))
+                                     or "/authoring/" in p or "/eval/" in p for p in files))
+                self.assertTrue(all(Path(f).parent == BUNDLE for f in files if f.endswith(".png")))
 
 
 if __name__ == "__main__":

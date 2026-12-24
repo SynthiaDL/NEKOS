@@ -1,3 +1,6 @@
+#[path = "../support/catalog.rs"]
+#[allow(dead_code)]
+pub mod catalog_fixture;
 #[path = "../support/runtime.rs"]
 mod runtime;
 pub use runtime::RuntimeFixture;
@@ -95,6 +98,8 @@ impl StartupFixture {
     {
         Ok(nekos::config::StartupConfig::new(
             self.database,
+            "tests/fixtures/config/scenes".into(),
+            catalog_fixture::catalog(),
             self.workflow.check()?,
             checked_planning(self.planner, self.drama_designer)?,
             self.writer.check()?,
@@ -188,4 +193,34 @@ impl CliEnvironmentFixture {
     pub fn prepared(&self) -> nekos_inference::backends::environment::PreparedEnvironment {
         self.prepared.clone()
     }
+}
+
+// Pack mutations are relative to the original fixture, even in a temporary folder.
+#[allow(dead_code)]
+pub fn custom_pack(
+    runtime: &mut toml::Value,
+    dir: &std::path::Path,
+    edit: impl FnOnce(&mut toml::Value),
+) {
+    let base = std::path::Path::new(RUNTIME_PATH)
+        .canonicalize()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    let mut pack: toml::Value =
+        toml::from_str(include_str!("../fixtures/config/pack.toml")).unwrap();
+    for (key, value) in pack.as_table_mut().unwrap() {
+        if !matches!(key.as_str(), "id" | "player_character") {
+            *value = base
+                .join(value.as_str().unwrap())
+                .display()
+                .to_string()
+                .into();
+        }
+    }
+    edit(&mut pack);
+    let file = dir.join("pack.toml");
+    std::fs::write(&file, toml::to_string(&pack).unwrap()).unwrap();
+    runtime["content"] = file.display().to_string().into();
 }

@@ -45,6 +45,8 @@ use nekos_contracts::state::Unchecked;
 #[access(get, bounds(State: StartupValidatedState))]
 pub struct StartupConfig<State = StartupChecked> {
     database: PathBuf,
+    scenes: PathBuf,
+    catalog: std::sync::Arc<crate::components::adv::Catalog>,
     workflow: crate::orchestrator::config::CheckedWorkflowConfig,
     planner: Option<crate::components::planning::config::CheckedPlanningConfig>,
     writer: crate::components::writing::config::CheckedWritingConfig,
@@ -135,6 +137,7 @@ pub enum StartupClient {
     Repetition,
     Options,
     Adv,
+    AdvDirection,
     Planning(PlanningTask),
 }
 
@@ -160,6 +163,8 @@ impl StartupConfig<Unchecked> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         database: PathBuf,
+        scenes: PathBuf,
+        catalog: std::sync::Arc<crate::components::adv::Catalog>,
         workflow: crate::orchestrator::config::CheckedWorkflowConfig,
         planner: Option<crate::components::planning::config::CheckedPlanningConfig>,
         writer: crate::components::writing::config::CheckedWritingConfig,
@@ -182,6 +187,8 @@ impl StartupConfig<Unchecked> {
     ) -> Self {
         Self {
             database,
+            scenes,
+            catalog,
             workflow,
             planner,
             writer,
@@ -286,6 +293,14 @@ impl StartupConfig<Unchecked> {
         }
         if let Some(adv) = &self.adv {
             check_client_history(&self.llm_backends, "adv.client".into(), &adv.client, None)?;
+            if let Some(d) = &adv.director {
+                check_client_history(
+                    &self.llm_backends,
+                    "adv.direction.client".into(),
+                    &d.client,
+                    None,
+                )?;
+            }
             if let Some(paint) = adv.painting() {
                 self.llm_backends
                     .context_policy(super::BackendKind::CodexAppServer, paint.model())
@@ -294,6 +309,8 @@ impl StartupConfig<Unchecked> {
         }
         Ok(StartupConfig {
             database: self.database,
+            scenes: self.scenes,
+            catalog: self.catalog,
             workflow: self.workflow,
             planner: self.planner,
             writer: self.writer,
@@ -367,6 +384,19 @@ impl StartupConfig<StartupChecked> {
             StartupClient::Repetition if self.review.repetition.enabled => {
                 ("repetition".into(), &self.repetition)
             }
+            StartupClient::AdvDirection => (
+                "adv.direction.client".into(),
+                &self
+                    .adv
+                    .as_ref()
+                    .and_then(|b| b.director.as_ref())
+                    .ok_or_else(|| {
+                        Error::InvalidConfiguration(
+                            "selected startup client is disabled: adv.direction".into(),
+                        )
+                    })?
+                    .client,
+            ),
             StartupClient::Adv => (
                 "adv.client".into(),
                 &self
@@ -475,8 +505,8 @@ impl StartupConfig<StartupChecked> {
             (self.options_client, None)
         };
         let (adv, adv_binding) = if let Some(selection) = self.adv {
-            let prepared = selection.clone().try_map(|client| {
-                prepare("adv.client".into(), client).map(|(_, binding)| binding)
+            let prepared = selection.clone().try_map(|field, client| {
+                prepare(field.into(), client).map(|(_, binding)| binding)
             })?;
             let prepared = if let Some(paint) = prepared.painting() {
                 let policy = self
@@ -510,6 +540,8 @@ impl StartupConfig<StartupChecked> {
         };
         Ok(StartupConfig {
             database: self.database,
+            scenes: self.scenes,
+            catalog: self.catalog,
             workflow: self.workflow,
             planner: self.planner,
             writer: self.writer,

@@ -163,7 +163,7 @@ pub fn load_review_config(path: &Path) -> Result<CheckedReviewConfig> {
 #[serde(deny_unknown_fields)]
 struct RawRepetition {
     enabled: bool,
-    actors: Vec<String>,
+    actors: files::List<String>,
     history: HistoryPolicy,
     instructions_files: Vec<PathBuf>,
     finding_intro_file: PathBuf,
@@ -188,7 +188,7 @@ impl RawRepetition {
         };
         Ok(super::super::repetition::RepetitionConfig {
             enabled: self.enabled,
-            actors: self.actors,
+            actors: self.actors.resolve(base, self.enabled)?,
             history: self.history,
             instructions,
             finding_intro,

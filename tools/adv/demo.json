@@ -1,6 +1,6 @@
 {
   "title": "清晨的店铺",
-  "bundle": "../../assets/la-soleil/manifest.json",
+  "bundle": "../../content/nekopara/assets/backgrounds/manifest.json",
   "scene": "la-soleil-friday",
   "turns": [
     {

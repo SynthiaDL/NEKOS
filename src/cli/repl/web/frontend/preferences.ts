@@ -8,7 +8,11 @@ export { temporaryPreferences }
 export function readPreference(key: string): string | null {
   if (memory.has(key)) return memory.get(key)!
   try { return localStorage.getItem(key) }
-  catch { markTemporary(true); return null }
+  catch {
+    // Reads also run during component initialization, outside the write phase.
+    queueMicrotask(() => markTemporary(true))
+    return null
+  }
 }
 
 export function writePreference(key: string, value: string): void {

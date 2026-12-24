@@ -12,7 +12,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 | 零基础首次安装、配置 AI 来源并跑通第一场故事 | [快速开始](user/quickstart.md) |
 | 掌握对话写法、建议选项、存档切换、分叉回档与导出 | [日常游玩手册](user/playing.md) |
 | 理解不同后端/模型分工与质量、速度、费用、节奏的取舍 | [进阶配置与取舍](user/configuration.md) |
-| 编写自己的开局场景或定制角色与提示词 | [自定义场景与设定](user/custom-scenes.md)、[内置场景说明](../scenes/README.md) |
+| 编写自己的开局场景或定制角色与提示词 | [自定义场景与设定](user/custom-scenes.md)、[内置场景说明](../content/nekopara/scenes/README.md) |
 | 备份存档、升级旧版数据库、管理登录态或排查报错 | [存档维护与排错](user/maintenance.md) |
 
 ---
@@ -30,6 +30,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 | 理解组件所有权、单 session 锁、控制流分层与启动装配 | [运行时与配置架构](dev/architecture/runtime.md) |
 | 理解 Web 服务权限、并发与测试 | [Web 服务](dev/architecture/web.md) |
 | 判断桌面、平板和手机的设计取舍，设计共享控件并复核浏览器截图 | [设备定位](dev/authoring/frontend.md#设备定位与设计取舍) · [前端设计与验收规范](dev/authoring/frontend.md) |
+| 预览角色立绘、讨论标注、分层试画、生成与选择底稿 | [立绘工作台与独立预览](dev/authoring/character-pipeline.md) |
 | 理解 CLI 交互契约、标准流边界、中断安全与四层代码分层 | [CLI 契约与交互架构](dev/architecture/cli.md) |
 | 理解事务、分支边界、幂等提交与显式迁移契约 | [持久化与分支边界](dev/architecture/persistence.md)、[迁移工具](../storage-migrate/README.md) |
 | 理解模型后端协议、隔离边界、`CacheStrategy`、Compaction 状态机与 `PrefixGroup` | [模型后端](dev/architecture/backends.md) |
@@ -50,13 +51,13 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 
 **单一权威源（SSOT）原则**：文档只维护代码里无法直接读出的信息——用户操作流程、配置取舍、系统全貌、架构边界、业务不变量、设计决策与运维警告。凡代码、配置或命令帮助能直接回答的细节，均不抄入 Markdown：
 
-- 完整配置项、字段范围与推荐值以 [runtime.toml](../runtime.toml)、[planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)、[options.toml](../options.toml) 和 [prompts/](../prompts) 为准；
+- 完整配置项、字段范围与推荐值以[作品入口](../content/nekopara/pack.toml)、[runtime.toml](../runtime.toml)、[planning.toml](../content/nekopara/planning.toml)、[writing.toml](../content/nekopara/writing.toml)、[review.toml](../content/nekopara/review.toml)、[options.toml](../content/nekopara/options.toml) 和 [prompts/](../prompts) 为准；
 - 精确版本号、结构体/typestate 枚举与内部模块清单以源码为准；
 - CLI 完整参数与 `:debug` 输出格式以 `--help` / `:help` 和实际输出为准；
 - 逐版本历史升级逻辑以 [storage-migrate](../storage-migrate/README.md) 源码与 Git 历史为准；
 - 跨组件世界投影的“应见 / 禁见”边界以 [tests/projection_matrix.rs](../tests/projection_matrix.rs) 为准。
 
-其他辅助入口：实验与审计工具见 [tools/README.md](../tools/README.md)，数据库迁移见 [storage-migrate/README.md](../storage-migrate/README.md)，内置场景见 [scenes/README.md](../scenes/README.md)。
+其他辅助入口：实验与审计工具见 [tools/README.md](../tools/README.md)，数据库迁移见 [storage-migrate/README.md](../storage-migrate/README.md)，作品包见 [NEKOPARA](../content/nekopara/README.md)，内置场景见 [场景说明](../content/nekopara/scenes/README.md)。
 
 ---
 

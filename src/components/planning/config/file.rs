@@ -102,7 +102,7 @@ struct RawHistoryContext {
 struct RawPlanner {
     writer_policies: super::WriterPolicies,
     enabled: bool,
-    characters: Vec<String>,
+    characters: files::List<String>,
     protocol_correction_file: PathBuf,
     instructions_files: BTreeMap<PlanningTask, Vec<PathBuf>>,
     background: RawBackgroundContext,
@@ -269,7 +269,7 @@ fn planner(
     let config = PlanningConfig::from_data(super::PlanningConfigData {
         writer_policies: raw.writer_policies,
         instructions: loaded,
-        characters: raw.characters,
+        characters: raw.characters.resolve(base, true)?,
         protocol_correction,
         background: super::BackgroundContextConfig {
             history: raw.background.history,
@@ -364,7 +364,8 @@ struct RawWish {
     timeout_seconds: u64,
     instructions_files: Vec<PathBuf>,
     writer_contracts_file: PathBuf,
-    partner_selection: crate::components::planning::drama::WishPartnerSelectionConfig,
+    partner_selection:
+        crate::components::planning::drama::WishPartnerSelectionConfig<files::List<[String; 2]>>,
 }
 fn comedy_escalation(
     base: &Path,
@@ -448,7 +449,9 @@ fn wish(
         } else {
             None
         },
-        partner_selection: r.partner_selection.clone(),
+        partner_selection: r
+            .partner_selection
+            .resolve_file(base, load_files && r.enabled)?,
     })
 }
 fn designer(
@@ -474,13 +477,14 @@ fn designer(
 struct RawCoupling {
     enabled: bool,
     history: HistoryPolicy,
-    strong_coupling_allowed_facets: Vec<String>,
+    strong_coupling_allowed_facets: files::List<String>,
     instructions_files: Vec<PathBuf>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawIntervention {
-    counterpart_selection: crate::components::planning::drama::CounterpartSelectionConfig,
+    counterpart_selection:
+        crate::components::planning::drama::CounterpartSelectionConfig<files::List<[String; 2]>>,
     activity_coupling: RawCoupling,
     diversity: crate::components::planning::drama::DiversityConfig,
     cooldown_turns: usize,
@@ -515,7 +519,10 @@ fn validate_drama_static(base: &Path, d: &RawDrama) -> Result<()> {
     )?;
     let sampling_seed = parse_sampling_seed(&d.intervention.sampling_seed)?;
     let intervention = crate::components::planning::drama::InterventionConfig {
-        counterpart_selection: d.intervention.counterpart_selection.clone(),
+        counterpart_selection: d
+            .intervention
+            .counterpart_selection
+            .resolve_file(base, false)?,
         activity_coupling: crate::components::planning::drama::ActivityCouplingConfig {
             enabled: d.intervention.activity_coupling.enabled,
             history: d.intervention.activity_coupling.history,
@@ -523,7 +530,7 @@ fn validate_drama_static(base: &Path, d: &RawDrama) -> Result<()> {
                 .intervention
                 .activity_coupling
                 .strong_coupling_allowed_facets
-                .clone(),
+                .resolve(base, false)?,
             instructions: String::new(),
         },
         diversity: d.intervention.diversity.clone(),
@@ -542,11 +549,14 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
     let v = d.intervention;
     let sampling_seed = parse_sampling_seed(&v.sampling_seed)?;
     let intervention = crate::components::planning::drama::InterventionConfig {
-        counterpart_selection: v.counterpart_selection,
+        counterpart_selection: v.counterpart_selection.resolve_file(base, true)?,
         activity_coupling: crate::components::planning::drama::ActivityCouplingConfig {
             enabled: v.activity_coupling.enabled,
             history: v.activity_coupling.history,
-            strong_coupling_allowed_facets: v.activity_coupling.strong_coupling_allowed_facets,
+            strong_coupling_allowed_facets: v
+                .activity_coupling
+                .strong_coupling_allowed_facets
+                .resolve(base, v.activity_coupling.enabled)?,
             instructions: if v.activity_coupling.enabled {
                 instructions(base, &v.activity_coupling.instructions_files)?
             } else {
@@ -611,3 +621,46 @@ pub fn load_drama_config(
 #[cfg(test)]
 #[path = "file_tests.rs"]
 mod tests;
+
+use crate::components::planning::drama::{CounterpartSelectionConfig, WishPartnerSelectionConfig};
+
+impl CounterpartSelectionConfig<files::List<[String; 2]>> {
+    fn resolve_file(&self, base: &Path, enabled: bool) -> Result<CounterpartSelectionConfig> {
+        Ok(match self {
+            Self::Uniform {} => CounterpartSelectionConfig::Uniform {},
+            Self::CorePartnerBias {
+                partner_pairs,
+                include_player,
+                core_share,
+            } => CounterpartSelectionConfig::CorePartnerBias {
+                partner_pairs: partner_pairs.resolve(base, enabled)?,
+                include_player: *include_player,
+                core_share: *core_share,
+            },
+        })
+    }
+}
+impl WishPartnerSelectionConfig<files::List<[String; 2]>> {
+    fn resolve_file(&self, base: &Path, enabled: bool) -> Result<WishPartnerSelectionConfig> {
+        Ok(match self {
+            Self::Uniform {
+                include_player,
+                allow_solo,
+            } => WishPartnerSelectionConfig::Uniform {
+                include_player: *include_player,
+                allow_solo: *allow_solo,
+            },
+            Self::CorePartnerBias {
+                partner_pairs,
+                include_player,
+                core_share,
+                allow_solo,
+            } => WishPartnerSelectionConfig::CorePartnerBias {
+                partner_pairs: partner_pairs.resolve(base, enabled)?,
+                include_player: *include_player,
+                core_share: *core_share,
+                allow_solo: *allow_solo,
+            },
+        })
+    }
+}

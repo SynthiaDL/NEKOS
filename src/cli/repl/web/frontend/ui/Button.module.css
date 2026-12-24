@@ -1,0 +1,27 @@
+.button[data-variant] {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; gap: var(--space-2); min-height: var(--control-height); max-width: 100%;
+  padding: 8px 16px; border: 1px solid var(--line); border-radius: var(--control-radius);
+  background: var(--control-bg); color: var(--accent); font: 600 15px/1.5 var(--ui);
+  text-shadow: none; cursor: pointer; touch-action: manipulation;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.button[hidden] { display: none }
+.button[data-size=sm] { min-height: 38px; padding: 5px 12px; font-size: 14px }
+.button[data-variant=quiet] { background: transparent; border-color: transparent; color: var(--ink) }
+.button[data-variant=danger] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent) }
+.button[data-variant=primary] { color: var(--on-solid); background: var(--solid); border-color: transparent }
+.button.icon { padding: 0; width: var(--control-height); min-height: var(--control-height); border-radius: 50% }
+.button svg { flex: none }
+.button:disabled { cursor: default; opacity: .56 }
+.button:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px }
+.button[data-variant=primary]:focus-visible { outline-color: var(--on-solid) }
+@media (hover: hover) {
+  .button[data-variant]:enabled:hover { background: var(--tint); border-color: var(--field-line) }
+  .button[data-variant=primary]:enabled:hover { background: var(--solid); filter: brightness(1.08) }
+  .button[data-variant=danger]:enabled:hover { background: color-mix(in srgb, var(--danger) 13%, transparent); border-color: var(--danger) }
+}
+@media (max-width: 540px), (max-height: 360px) {
+  .button[data-variant]:not(.icon) { padding-inline: 10px }
+  .button[data-size=sm] { min-height: 36px; padding-inline: 8px; font-size: 13px }
+}

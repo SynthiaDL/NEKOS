@@ -1,0 +1,5 @@
+version = 2
+id = "fixture-opening"
+title = "演示"
+initial_time = "2026-01-01T08:00:00+09:00"
+context = "早晨。"

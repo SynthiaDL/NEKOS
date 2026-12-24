@@ -1,0 +1,125 @@
+.panel {
+  --inset-x: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
+  --inset-y: max(10px, env(safe-area-inset-top), env(safe-area-inset-bottom));
+  --panel-pad: clamp(14px, 3vw, 22px);
+  box-sizing: border-box; color: var(--ink); background: var(--card);
+  width: min(710px, 92vw); max-width: calc(100vw - 2 * var(--inset-x));
+  max-height: min(84dvh, 100dvh - 2 * var(--inset-y));
+  border: 0; border-radius: var(--panel-radius); padding: 0; margin: auto; overflow: hidden;
+  box-shadow: 0 18px 72px #1d25312e; font: 16px/1.5 var(--ui);
+}
+.panel[open] { display: flex; flex-direction: column }
+.panel::backdrop { background: rgb(29 37 49 / 42%); backdrop-filter: blur(5px) }
+.panel[data-size=wide] { width: min(940px, 92vw) }
+.header {
+  display: flex; flex: none; align-items: center; gap: var(--space-2);
+  margin: 0 var(--panel-pad); padding: 8px 0; border-bottom: 1px solid var(--line);
+}
+.title {
+  flex: 1; min-width: 0; font-size: 17px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.title:focus-visible { outline: none; text-decoration: underline 2px var(--accent); text-underline-offset: 4px }
+.panel .back { color: var(--accent); margin-left: -8px; padding-inline: 8px }
+.panel .close { color: var(--accent); margin-right: -8px }
+.status { flex: none }
+.body { padding: var(--space-4) var(--panel-pad) var(--space-5) }
+
+/* The scene remains visible through a single tinted surface. */
+.panel[data-theme=adv]:not([data-variant=choices]) {
+  --panel-pad: clamp(20px, 3vw, 36px);
+  width: min(780px, 92vw);
+  background: linear-gradient(125deg, #3a303de8, #221d2bec 58%, #191622ed);
+  border: 1px solid #ffe2af61;
+  box-shadow: 0 20px 72px #100b184d, inset 0 1px 0 #fff8e815;
+  backdrop-filter: blur(18px);
+}
+.panel[data-theme=adv]::backdrop { background: #120d1e63; backdrop-filter: blur(3px) }
+.panel[data-theme=adv][data-size=wide]:not([data-variant=choices]) { width: min(960px, 94vw) }
+.panel[data-theme=adv] .header { border: 0; padding: 18px 0 12px; gap: var(--space-3) }
+.panel[data-theme=adv] .title {
+  display: flex; align-items: center; gap: var(--space-5);
+  color: var(--accent); font-size: clamp(19px, 1.5vw, 24px); font-weight: 620; letter-spacing: .09em;
+}
+.panel[data-theme=adv] .title::after {
+  content: ""; flex: 1; height: 1px;
+  background: linear-gradient(90deg, #ffdf9f80, #ffdf9f16);
+}
+.panel[data-theme=adv] .close { color: var(--ink); box-shadow: inset 0 0 0 1px var(--line) }
+.panel[data-theme=adv] .body { padding-block: 10px clamp(20px, 3dvh, 36px) }
+.panel[data-theme=adv] .body[data-more]::after { background: linear-gradient(transparent, #1c1724 93%) }
+@media (min-height: 541px) {
+  .panel[data-theme=adv][data-size=menu]:not([data-variant=choices]) {
+    width: min(444px, 92vw);
+  }
+}
+@media (max-height: 540px) {
+  .panel { max-height: calc(100dvh - 2 * var(--inset-y)) }
+  .panel .header, .panel[data-theme=adv] .header { padding: 5px 0; gap: 6px }
+  .panel .body, .panel[data-theme=adv] .body { padding-block: 8px 14px }
+}
+@media (max-width: 540px) {
+  .panel[data-theme=adv] .header { gap: 4px }
+  .panel[data-theme=adv] .title { font-size: 17px; letter-spacing: .04em; gap: 6px }
+}
+@media (max-width: 540px) and (pointer: coarse) {
+  .panel[data-theme=text] {
+    --panel-pad: max(18px, env(safe-area-inset-left), env(safe-area-inset-right));
+    margin: 0; inset: auto 0 0; width: 100%; max-width: 100%; border-radius: 22px 22px 0 0;
+    max-height: min(90dvh, 100dvh - var(--inset-y));
+  }
+  .panel[data-theme=text] .body { padding-bottom: max(18px, env(safe-area-inset-bottom)) }
+}
+
+/* Choices occupy the scene above the current line. Match the stage heading
+   for actions without changing the bounds of either reading surface. */
+.panel[data-variant=choices] {
+  --choice-width: min(780px, 100%);
+  color: var(--adv-white); background: transparent; box-shadow: none; border-radius: 0;
+  width: calc(100% - 2 * var(--adv-inset)); max-width: none;
+  height: calc(100dvh - var(--adv-height) + var(--adv-row) - var(--top) - var(--chip));
+  max-height: none; margin: auto auto calc(var(--adv-height) - var(--adv-row));
+}
+.panel[data-variant=choices]::backdrop { background: #130e1d59; backdrop-filter: none }
+.panel[data-variant=choices] .header {
+  order: 1; margin: 0; border: 0; padding: 0; gap: .4em; height: var(--adv-row);
+  justify-content: end; font-size: var(--adv-ui);
+}
+.panel[data-variant=choices] .title { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden }
+.panel[data-variant=choices] .header button {
+  margin: 0; color: var(--adv-white); background: #1c17255c; border-radius: 24px;
+  height: var(--adv-row); min-height: 0; padding: 0 var(--adv-pad);
+  font: 500 var(--adv-ui)/1.5 var(--ui); text-shadow: var(--adv-shadow); white-space: nowrap;
+}
+.panel[data-variant=choices] .header .close {
+  color: var(--adv-gold); padding: 0; width: var(--adv-row); box-shadow: none;
+}
+.panel[data-variant=choices] .status { margin-inline: auto; max-width: 100%; border-radius: 12px; overflow: hidden }
+.panel[data-variant=choices] .body {
+  width: var(--choice-width); margin: auto; padding: 12px 6px;
+  scrollbar-color: #ffdf9fa0 transparent; text-shadow: var(--adv-shadow);
+}
+.panel[data-variant=choices] .body[data-more]::after {
+  bottom: var(--adv-row); width: var(--choice-width); margin-inline: auto;
+  height: 30px; background: linear-gradient(transparent, #130f1bce); font-size: 22px;
+}
+@media (hover: hover) {
+  .panel[data-variant=choices] .header button:enabled:hover { color: var(--adv-gold); background: #ffd67d29 }
+}
+@media (max-height: 540px) {
+  .panel[data-variant=choices] { --choice-width: min(660px, 96%) }
+  .panel[data-variant=choices] .body { padding-block: 5px }
+}
+@media (max-width: 600px) {
+  .panel[data-variant=choices] .header { gap: 2px }
+}
+@media (max-height: 360px) {
+  .panel[data-variant=choices] .body { padding-block: 4px }
+}
+@media (max-height: 300px), (orientation: portrait) {
+  .panel[data-variant=choices] {
+    margin: auto; height: calc(100dvh - 2 * var(--inset-y)); background: #17131ff2;
+    border-radius: 12px; padding: 4px 8px;
+  }
+  .panel[data-variant=choices]::backdrop { background: #130e1d99 }
+}

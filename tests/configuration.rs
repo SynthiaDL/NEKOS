@@ -982,7 +982,9 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
     let path = directory.path().join("writing.toml");
     std::fs::write(&path, toml::to_string(&writing).unwrap()).unwrap();
     let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
-    runtime["writing_config"] = path.display().to_string().into();
+    common::custom_pack(&mut runtime, directory.path(), |p| {
+        p["writing_config"] = path.display().to_string().into();
+    });
     runtime["workflow"]["max_revision_rounds"] = 5.into();
     let config = runtime_fixture
         .parse(&toml::to_string(&runtime).unwrap())
@@ -2368,6 +2370,42 @@ fn backend_settings_reject_cross_backend_work_dir_and_profile_dir_overlap() {
 }
 
 #[test]
+fn direction_requires_its_own_instructions_and_model_only_with_an_installed_edition() {
+    #[path = "support/adv_portraits.rs"]
+    mod portraits;
+    let fixture = RuntimeFixture::new();
+    let mut file: toml::Value = toml::from_str(RUNTIME).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let resolve = |f: &toml::Value| {
+        fixture
+            .parse(&toml::to_string(f).unwrap())
+            .unwrap()
+            .resolve(Path::new(common::RUNTIME_PATH))
+    };
+    file["adv"]["enabled"] = true.into();
+    file["adv"]["direction"]["mode"] = "if_installed".into();
+    common::custom_pack(&mut file, dir.path(), |p| {
+        p["portrait_directory"] = dir.path().display().to_string().into();
+        p["direction_file"] = "missing-direction.txt".into();
+    });
+    resolve(&file).unwrap();
+    file["adv"]["direction"]["mode"] = "required".into();
+    assert!(format!("{:#}", resolve_diagnostic(&file)).contains("立绘目录"));
+    std::fs::write(dir.path().join("vanilla.png"), b"not a png").unwrap();
+    assert!(format!("{:#}", resolve_diagnostic(&file)).contains("vanilla.png"));
+    portraits::install(dir.path(), &common::catalog_fixture::catalog());
+    assert!(format!("{:#}", resolve_diagnostic(&file)).contains("missing-direction.txt"));
+    common::custom_pack(&mut file, dir.path(), |p| {
+        p["portrait_directory"] = dir.path().display().to_string().into();
+    });
+    resolve(&file).unwrap().prepare().unwrap();
+    file["adv"]["direction"]["client"]["model"] = "no-model".into();
+    assert!(format!("{:#}", resolve_diagnostic(&file)).contains("adv.direction.client"));
+    remove_field(&mut file["adv"]["direction"], "client");
+    assert!(fixture.parse(&toml::to_string(&file).unwrap()).is_err());
+}
+
+#[test]
 fn adv_instructions_and_binding_are_resolved_only_when_enabled() {
     let fixture = RuntimeFixture::new();
     let mut file: toml::Value = toml::from_str(RUNTIME).unwrap();
@@ -2430,11 +2468,111 @@ fn image_config_checks_activation_limits_assets_and_backend_before_gameplay() {
         ("codex_model", "codex_model"),
     ] {
         let mut bad = file.clone();
-        assert!(bad["adv"]["images"][key].is_str());
-        bad["adv"]["images"][key] = "missing".into();
+        let dir = tempfile::tempdir().unwrap();
+        if matches!(key, "style_file" | "composition_file") {
+            common::custom_pack(&mut bad, dir.path(), |p| {
+                assert!(p[key].is_str());
+                p[key] = "missing".into();
+            });
+        } else {
+            assert!(bad["adv"]["images"][key].is_str());
+            bad["adv"]["images"][key] = "missing".into();
+        }
         assert!(format!("{:#}", resolve_diagnostic(&bad)).contains(reason));
     }
     assert!(file["adv"]["images"]["policy"]["concurrency"].is_integer());
     file["adv"]["images"]["policy"]["concurrency"] = 99.into();
     assert!(format!("{:#}", resolve_diagnostic(&file)).contains("adv.images.policy"));
+}
+
+#[test]
+fn runtime_selects_one_pack_and_keeps_catalogs_and_databases_separate() {
+    let fixture = RuntimeFixture::new();
+    let first = fixture.load(Path::new(common::RUNTIME_PATH)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
+    let mut backgrounds: serde_json::Value = serde_json::from_str(include_str!(
+        "fixtures/config/assets/backgrounds/manifest.json"
+    ))
+    .unwrap();
+    backgrounds["scenes"] = serde_json::json!({"station":"shop-day"});
+    for entry in backgrounds["backgrounds"].as_array().unwrap() {
+        let name = format!("{}.png", entry["id"].as_str().unwrap());
+        std::fs::copy(
+            fixture_dir().join("assets/backgrounds").join(&name),
+            dir.path().join(name),
+        )
+        .unwrap();
+    }
+    std::fs::write(dir.path().join("images.json"), backgrounds.to_string()).unwrap();
+    std::fs::write(dir.path().join("info.txt"), "Test station").unwrap();
+    std::fs::create_dir(dir.path().join("openings")).unwrap();
+    common::custom_pack(&mut runtime, dir.path(), |pack| {
+        pack["id"] = "station".into();
+        pack["notice"] = "info.txt".into();
+        pack["scenes"] = "openings".into();
+        pack["backgrounds"] = "images.json".into();
+    });
+    assert!(format!("{:#}", resolve_diagnostic(&runtime)).contains("missing database for station"));
+    let same = runtime["databases"]["fixture"].clone();
+    runtime["databases"]
+        .as_table_mut()
+        .unwrap()
+        .insert("station".into(), same);
+    assert!(format!("{:#}", resolve_diagnostic(&runtime)).contains("separate database"));
+    runtime["databases"]["station"] = "station.db".into();
+    let second = fixture
+        .parse(&toml::to_string(&runtime).unwrap())
+        .unwrap()
+        .resolve(Path::new(common::RUNTIME_PATH))
+        .unwrap();
+    assert_eq!(second.catalog().id(), "station");
+    assert_eq!(second.catalog().notice(), "Test station");
+    assert_eq!(second.scenes(), &dir.path().join("openings"));
+    assert_eq!(second.database(), &fixture_dir().join("station.db"));
+    assert_eq!(
+        second.catalog().opening_background(Some("station")),
+        Some("/adv/shop-day.png")
+    );
+    assert_eq!(
+        second
+            .catalog()
+            .opening_background(Some("la-soleil-friday")),
+        None
+    );
+    assert_eq!(first.catalog().opening_background(Some("station")), None);
+    assert_eq!(
+        first.catalog().opening_background(Some("la-soleil-friday")),
+        Some("/adv/living-morning.png")
+    );
+    assert!(second.catalog().background("/adv/../info.txt").is_none());
+    backgrounds["backgrounds"][0]["id"] = "../info".into();
+    std::fs::write(dir.path().join("images.json"), backgrounds.to_string()).unwrap();
+    assert!(format!("{:#}", resolve_diagnostic(&runtime)).contains("背景条目无效"));
+}
+
+#[test]
+fn portrait_metadata_is_checked_even_without_private_pngs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
+    common::custom_pack(&mut runtime, dir.path(), |p| {
+        p["portraits"] = "layout.json".into();
+    });
+    let text = include_str!("fixtures/config/assets/characters/v1-internal/manifest.json");
+    for (key, value, reason) in [
+        ("/actors/0/id", serde_json::json!("../external"), "actors"),
+        ("/actors/0/aliases", serde_json::json!(["香草"]), "actors"),
+        (
+            "/layouts/1/positions",
+            serde_json::json!([75, 30]),
+            "layouts",
+        ),
+        ("/lenses/near/crop", serde_json::json!(9999), "lenses"),
+    ] {
+        let mut layout: serde_json::Value = serde_json::from_str(text).unwrap();
+        *layout.pointer_mut(key).unwrap() = value;
+        std::fs::write(dir.path().join("layout.json"), layout.to_string()).unwrap();
+        let err = format!("{:#}", resolve_diagnostic(&runtime));
+        assert!(err.contains("立绘清单") && err.contains(reason), "{err}");
+    }
 }

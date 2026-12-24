@@ -1,10 +1,6 @@
-version = 29
-database = ".nekos/nekos_v4.sqlite3"
-planning_config = "planning.toml"
-writing_config = "writing.toml"
-review_config = "review.toml"
-options_config = "options.toml"
-player_character = "嘉祥"
+version = 31
+content = "content/nekopara/pack.toml"
+databases = { nekopara = ".nekos/nekos_v4.sqlite3" }
 
 [workflow]
 max_revision_rounds = 3
@@ -157,14 +153,19 @@ instructions_file = "prompts/adv/select.txt"
 on_failure = "neutral"
 client = { backend = "antigravity", model = "gemini-4-hydrogen-low", reasoning_effort = "low" }
 
+# A second, parallel model call for the full local cast only. No PNGs are sent.
+# if_installed skips an absent set. required rejects absence. disabled skips loading.
+[adv.direction]
+mode = "if_installed"
+on_failure = "neutral"
+client = { backend = "antigravity", model = "gemini-4-hydrogen-low", reasoning_effort = "low" }
+
 # Requires ADV selection and an authenticated managed Codex backend.
 # Each attempt uses an isolated process. Check quotas before opting in.
 [adv.images]
 enabled = false
 selection_file = "prompts/adv/discover.txt"
 instructions_file = "prompts/adv/paint.txt"
-style_file = "assets/la-soleil/art-direction.md"
-composition_file = "assets/la-soleil/background.md"
 codex_model = "gpt-6.2-sol"
 reasoning_effort = "medium"
 

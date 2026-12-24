@@ -1,0 +1,11 @@
+.confirm p, .confirm pre {
+  font: var(--size)/1.7 var(--ui); margin: 0 0 var(--space-4);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.confirm pre {
+  padding: var(--space-3) var(--space-4); border-radius: var(--control-radius);
+  background: var(--tint); max-height: 30dvh; overflow: auto; user-select: text;
+}
+.actions { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--space-2) }
+.actions button[data-variant=danger] { color: white; background: #973627; border-color: transparent }
+.actions button[data-variant=danger]:enabled:hover { background: #ad4131 }

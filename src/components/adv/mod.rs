@@ -1,32 +1,15 @@
-//! Presentation-only background selection. No world state or writer history.
+//! Presentation-only background selection and sprite direction.
 mod boundary;
 use crate::components::{
     context::{LogicalContext, TurnContext, authority_for_turn_ids},
     writing::CheckedTurnDraft,
 };
-pub(crate) use boundary::ImageLease;
 pub use boundary::{
-    Binding, Cache, Checked, CheckedTrack, Failure, Job, Painting, Policy, Settings, Timeline,
-    opening_background,
+    Binding, Cache, Catalog, Checked, CheckedTrack, Failure, Installation, Job, Painting, Policy,
+    Portraits, Settings, Timeline,
 };
+pub(crate) use boundary::{Direction, ImageLease};
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
-use serde::Serialize;
-
-#[derive(Serialize)]
-struct Image {
-    id: &'static str,
-    title: &'static str,
-    space: &'static str,
-    condition: &'static str,
-    #[serde(skip)]
-    url: &'static str,
-}
-
-include!(concat!(env!("OUT_DIR"), "/adv_catalog.rs"));
-
-fn image(id: &str) -> Option<&'static Image> {
-    CATALOG.iter().find(|item| item.id == id)
-}
 
 // Mirrors the Web reader's paragraphs, including JS whitespace, CRLF and
 // unfinished bracketed narration. The speaker markup stays in the model input.
@@ -52,6 +35,13 @@ fn paragraphs(text: &str) -> Vec<String> {
     pages
 }
 
+fn turn_pages(input: &str, draft: &CheckedTurnDraft) -> (usize, Vec<String>) {
+    let mut pages = paragraphs(input);
+    let input_pages = pages.len();
+    pages.extend(paragraphs(&draft.narrative));
+    (input_pages, pages)
+}
+
 pub struct Selection<'a> {
     timeline: &'a Timeline,
     painting: Option<&'a Painting<Checked>>,
@@ -72,11 +62,9 @@ impl<'a> Selection<'a> {
         let Some(start) = timeline.start(turn.context, painting.is_some()) else {
             return Ok(None);
         };
-        let mut pages = paragraphs(turn.input);
-        let input_pages = pages.len();
-        pages.extend(paragraphs(&draft.narrative));
+        let (input_pages, pages) = turn_pages(turn.input, draft);
         let mut payload = serde_json::json!({
-            "catalog": CATALOG, "start": start, "viewpoint": turn.context.session.player_character,
+            "catalog": timeline.assets.images(), "start": start, "viewpoint": turn.context.session.player_character,
             "input_pages": input_pages, "pages": pages,
         });
         let schema = if let Some(paint) = painting {

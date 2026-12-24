@@ -3,7 +3,7 @@ use serde_json::json;
 
 #[test]
 fn sparse_changes_require_increasing_in_range_pages_and_real_transitions() {
-    let timeline = Timeline::default();
+    let timeline = Timeline::new(crate::catalog_fixture::catalog());
     let selection = || Selection {
         timeline: &timeline,
         painting: None,
@@ -66,7 +66,7 @@ fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
     )
     .check()
     .unwrap();
-    let timeline = Timeline::default();
+    let timeline = Timeline::new(crate::catalog_fixture::catalog());
     let accept = |answer| {
         Selection {
             timeline: &timeline,

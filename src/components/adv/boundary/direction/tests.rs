@@ -1,7 +1,9 @@
 use super::*;
+use crate::catalog_fixture::catalog;
 
 fn task(lines: &[&str]) -> Direction {
     Direction {
+        assets: catalog(),
         previous: Frame::empty(),
         blocking: Blocking::default(),
         pages: lines.iter().map(|s| (*s).into()).collect(),
@@ -13,7 +15,7 @@ fn accept(task: Direction, edits: Value, reset: &[usize]) -> Result<Value, Strin
     let mut response = json!({});
     response["edits"] = edits;
     let decoded = SchemaValue::new(response)
-        .check(&schema(), STAGE)
+        .check(&schema(&task.assets.cast), STAGE)
         .map_err(|e| e.to_string())?;
     let answer: Answer = decoded.decode().map_err(|e| e.to_string())?;
     Ok(json!(task.compile(&answer, reset)?)["frames"].take())
@@ -21,10 +23,10 @@ fn accept(task: Direction, edits: Value, reset: &[usize]) -> Result<Value, Strin
 #[test]
 fn a_close_up_never_swaps_the_previous_pair_and_a_new_room_can() {
     let mut prior = Frame::empty();
-    prior.set_cast(&["chocola", "vanilla"], false);
+    prior.set_cast(&catalog().cast, &["chocola", "vanilla"], false);
     let mut history = Blocking::default();
     history.remember(&prior);
-    prior.set_cast(&["vanilla"], true);
+    prior.set_cast(&catalog().cast, &["vanilla"], true);
     history.remember(&prior);
     for (changes, left) in [(vec![], "chocola"), (vec![1], "vanilla")] {
         let mut t = task(&["[香草和巧克力正等你。]"]);
@@ -48,7 +50,8 @@ fn changing_speaker_never_selects_an_actor_and_old_reaction_targets_expire() {
         "香草：*点头*好。",
         "巧克力：*应声*嗯。",
     ]);
-    t.previous.set_cast(&["chocola", "vanilla"], false);
+    t.previous
+        .set_cast(&catalog().cast, &["chocola", "vanilla"], false);
     // A saved turn may still carry the previous speaker's selection.
     t.previous.actors[0].focus = false;
     let frames = accept(t, json!([{"p":2,"op":"lift","who":["巧克力"]}]), &[]).unwrap();
@@ -82,7 +85,7 @@ fn every_cast_size_survives_replay_and_departures_close_the_gaps() {
         "status":"directed", "viewpoint":"嘉祥", "input_pages":0, "frames":frames
     }))
     .unwrap();
-    record.check(0, lines.len()).unwrap();
+    record.check(&catalog().cast, 0, lines.len()).unwrap();
     let Record::Directed { frames, .. } = record else {
         unreachable!()
     };
@@ -94,7 +97,9 @@ fn every_cast_size_survives_replay_and_departures_close_the_gaps() {
                 .actors
                 .iter()
                 .map(|s| s.id.as_str())
-                .eq(expected.iter().map(|s| actor(s).unwrap().id))
+                .eq(expected
+                    .iter()
+                    .map(|s| catalog().cast.actor(s).unwrap().id.clone()))
         );
         let xs: Vec<_> = frame.actors.iter().map(|s| s.x).collect();
         match expected {
@@ -240,7 +245,11 @@ fn crossing_rooms_clears_the_old_cast_but_keeps_new_arrivals() {
 fn persisted_frames_are_rechecked_without_an_installed_pack() {
     let record = json!({"status":"directed","viewpoint":"嘉祥","input_pages":0,
     "frames":[{"actors":[{"id":"vanilla","x":50,"focus":true}],"cue":"cut","camera":"normal"}]});
-    let check = |v: Value| serde_json::from_value::<Record>(v).unwrap().check(0, 1);
+    let check = |v: Value| {
+        serde_json::from_value::<Record>(v)
+            .unwrap()
+            .check(&catalog().cast, 0, 1)
+    };
     assert!(check(record.clone()).is_ok());
     for (path, value) in [
         ("/frames/0/actors/0/x", json!(109)),

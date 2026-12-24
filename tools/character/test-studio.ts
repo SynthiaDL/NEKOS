@@ -7,18 +7,16 @@ import { roleFixture } from './test-fixtures/roles.ts'
 import { makeRectPng } from './test-fixtures/png.ts'
 import { runIsolated } from './agent/request.ts'
 import { buildAgentSpawnSpec } from './agent/runner.ts'
-import { studioCall, submission } from './agent/studio.ts'
-import { ALL_PIPELINE_ROLES, validatePipelineConfig } from './config.ts'
+import { paintInStudio, submission } from './agent/studio.ts'
 
 function setup(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'actor-studio-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  return { dir, ...roleFixture(dir) }
+  return dir
 }
 
-test('Codex 规则和工作室检查都在扣费前，离线执行器独立派发', async (t) => {
-  const { raw, dir } = setup(t)
-  const config = validatePipelineConfig(raw, dir)
+test('Codex 规则和工作室检查都在登记调用前，离线执行器独立派发', async (t) => {
+  const dir = setup(t)
   const env = ['CODEX_HOME', 'CODEX_BIN', 'NEKOS_GIMP_MCP_PYTHON', 'NEKOS_GIMP_CONSOLE']
   for (const variable of env) {
     const old = process.env[variable]
@@ -37,30 +35,30 @@ test('Codex 规则和工作室检查都在扣费前，离线执行器独立派�
   let charges = 0
   const charge = () => { charges++ }
   const job = {
-    roleName: 'macro_read' as const,
-    roleSpec: config.roles.macro_read,
+    roleName: 'board_reply' as const,
+    roleSpec: roleFixture(dir, 'board_reply').load().spec,
     prompt: 'test',
     logDir: dir,
   }
   await assert.rejects(runIsolated('codex', job, charge), /UTF-8 BOM/)
   fs.unlinkSync(rules)
   const workshop = {
-    config, charge, role: 'design_producer' as const, images: [],
-    variables: { BRIEF: 'brief', STANDARD: 'standard', FEEDBACK: 'feedback', INPUTS: 'images' },
+    ...roleFixture(dir, 'board_trial').load(), charge, role: 'board_trial' as const, images: [],
+    startup: 30, variables: { TASK: 'test' },
   }
   await assert.rejects(
-    studioCall({ ...workshop, folder: path.join(dir, 'live'), runner: 'codex' }),
+    paintInStudio({ ...workshop, folder: path.join(dir, 'live'), runner: 'codex' }),
     /NEKOS_GIMP_MCP_PYTHON/,
   )
   assert.equal(charges, 0)
   const key = 'a'.repeat(32)
   const result = { submission: key, summary: 'drawing' }
-  const reply = await studioCall({
+  const reply = await paintInStudio({
     ...workshop, folder: path.join(dir, 'offline'),
     runner: async job => {
       assert.equal(charges, 1)
-      assert.equal(job.studioTimeoutSec, config.studio.timeoutSec)
-      assert.equal(job.roleSpec.schemaFile.absolute, config.roles.design_producer.schemaFile.absolute)
+      assert.equal(job.studioTimeoutSec, workshop.startup)
+      assert.equal(job.roleSpec.schemaFile.absolute, workshop.spec.schemaFile.absolute)
       const folder = path.join(job.logDir, key)
       fs.mkdirSync(folder)
       fs.writeFileSync(path.join(folder, 'candidate.png'), makeRectPng(12, 16, [1, 1, 10, 15]).buf)
@@ -71,19 +69,18 @@ test('Codex 规则和工作室检查都在扣费前，离线执行器独立派�
   assert.equal(reply.summary, result.summary)
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'offline/response.json'), 'utf8')), result)
   const invalid = path.join(dir, 'invalid')
-  await assert.rejects(studioCall({
+  await assert.rejects(paintInStudio({
     ...workshop, folder: invalid, runner: async () => ({ response: JSON.stringify({ ...result, extra: true }) }),
-  }), /design_producer.*多余字段 extra/)
+  }), /board_trial.*多余字段 extra/)
   assert(!fs.existsSync(path.join(invalid, 'response.json')))
 })
 
-test('原画主笔独占隔离 GIMP 工作室与 ImageGen，所有岗位禁用 shell 和额外代理', (t) => {
-  const { raw, dir } = setup(t)
-  const cfg = validatePipelineConfig(raw, dir)
-  const studio = { folder: path.join(dir, 'studio'), console: 'gimp', python: 'python', startup: cfg.studio.timeoutSec }
-  for (const roleName of ALL_PIPELINE_ROLES) {
-    const spec = cfg.roles[roleName]
-    const producer = roleName === 'design_producer'
+test('讨论只读，试画只开隔离工作室，生成可生图，三者均禁用 shell 和额外代理', (t) => {
+  const dir = setup(t)
+  const studio = { folder: path.join(dir, 'studio'), console: 'gimp', python: 'python', startup: 30 }
+  for (const roleName of ['board_reply', 'board_trial', 'board_generate'] as const) {
+    const { spec } = roleFixture(dir, roleName).load()
+    const producer = roleName !== 'board_reply'
     const input = {
       roleName,
       cwd: dir,
@@ -95,7 +92,7 @@ test('原画主笔独占隔离 GIMP 工作室与 ImageGen，所有岗位禁用 s
     const { args, stdinText } = buildAgentSpawnSpec(spec, input)
     assert.equal(stdinText, input.prompt)
     for (const arg of [
-      'features.image_generation=' + producer,
+      'features.image_generation=' + (roleName === 'board_generate'),
       'skills.bundled.enabled=false',
       '--ignore-user-config',
       '--no-subagents',
@@ -118,17 +115,18 @@ test('原画主笔独占隔离 GIMP 工作室与 ImageGen，所有岗位禁用 s
       assert(mcp)
       assert.deepEqual(JSON.parse(mcp.slice(key.length)), [
         '-I', path.join(import.meta.dirname, 'adapters/studio.py'), studio.folder, studio.console, dir,
+        ...(roleName === 'board_trial' ? ['--paint-only'] : []),
       ])
       assert(args.includes('mcp_servers.artwork.required=true'))
-      assert(args.includes('mcp_servers.artwork.tool_timeout_sec=' + cfg.studio.timeoutSec))
+      assert(args.includes('mcp_servers.artwork.tool_timeout_sec=' + studio.startup))
     }
     assert.throws(() => buildAgentSpawnSpec(spec, { ...input, studio: producer ? undefined : studio }), /不匹配/)
   }
 })
 
 test('工作室只接收本次提交目录内的 PNG 和带有效文件头的 XCF', (t) => {
-  const { dir, raw } = setup(t)
-  const output = validatePipelineConfig(raw, dir).outputs.design_producer
+  const dir = setup(t)
+  const { output } = roleFixture(dir, 'board_generate').load()
   const key = 'b'.repeat(32)
   const folder = path.join(dir, key)
   const reply = { summary: 'drawing', submission: key }
@@ -141,6 +139,7 @@ test('工作室只接收本次提交目录内的 PNG 和带有效文件头的 XC
   fs.writeFileSync(xcf, 'gimp x')
   assert.throws(() => submission(dir, reply, output), /候选母版无效/)
   fs.writeFileSync(xcf, 'gimp xcf fixture')
-  assert.throws(() => submission(dir, { ...reply, skipReview: true }, output), /design_producer.*skipReview/)
+  assert(!Object.hasOwn(reply, 'adopt'))
+  assert.throws(() => submission(dir, { ...reply, adopt: true }, output), /board_generate.*adopt/)
   assert.deepEqual(submission(dir, reply, output), { file, xcf, summary: reply.summary, width: 12, height: 16 })
 })

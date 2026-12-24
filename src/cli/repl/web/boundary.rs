@@ -27,6 +27,7 @@ pub(super) struct WireRequest {
 }
 
 pub(super) enum Action {
+    Portrait(String),
     Pair(String),
     Logout,
     State(Option<Uuid>),
@@ -46,6 +47,7 @@ pub(super) enum Action {
 }
 
 enum UncheckedAction {
+    Portrait(String),
     Pair(String),
     Logout,
     State(Option<Uuid>),
@@ -132,6 +134,7 @@ impl Request<Unchecked, UncheckedAction> {
             UncheckedAction::State(id) => Action::State(id),
             UncheckedAction::Events => Action::Events,
             UncheckedAction::Image(id) => Action::Image(id),
+            UncheckedAction::Portrait(id) => Action::Portrait(id),
             UncheckedAction::History(end, version) => Action::History(end, version),
             UncheckedAction::Export(version) => Action::Export(version),
             UncheckedAction::Cancel(id) => Action::Cancel(id),
@@ -231,6 +234,14 @@ pub(super) fn decode(
             UncheckedAction::State(id)
         }
         (Method::GET, "/api/events") => UncheckedAction::Events,
+        (Method::GET, path) if path.starts_with("/api/adv/actors/") => {
+            let id = path
+                .strip_prefix("/api/adv/actors/v1-internal/")
+                .and_then(|file| file.strip_suffix(".png"))
+                .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase()))
+                .ok_or_else(invalid)?;
+            UncheckedAction::Portrait(id.to_owned())
+        }
         (Method::GET, path) if path.starts_with("/api/adv/") => {
             let id = path
                 .strip_prefix("/api/adv/")

@@ -10,10 +10,10 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "jsx": "preserve",
-    "jsxImportSource": "solid-js",
+    "jsxImportSource": "@solidjs/web",
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "types": []
+    "types": ["vite/client"]
   },
   "include": ["src/cli/repl/web/frontend"]
 }

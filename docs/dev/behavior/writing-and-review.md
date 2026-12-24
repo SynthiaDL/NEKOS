@@ -1,6 +1,6 @@
 # 写作、审校与辅助生成
 
-初稿由 [Writing](../../../src/components/writing) 生成；初稿之后由 workflow 并发调度独立审校（[Review](../../../src/components/review)）、单次重复修正与表达任务（[ExpressionTasks](../../../src/components/expression_tasks)），统一合并返修要求并由终验与连续性检查把关。[Options](../../../src/components/options) 独立于正文管线按需运行。完整配置位于 [writing.toml](../../../writing.toml)、[review.toml](../../../review.toml) 与 [options.toml](../../../options.toml)。
+初稿由 [Writing](../../../src/components/writing) 生成；初稿之后由 workflow 并发调度独立审校（[Review](../../../src/components/review)）、单次重复修正与表达任务（[ExpressionTasks](../../../src/components/expression_tasks)），统一合并返修要求并由终验与连续性检查把关。[Options](../../../src/components/options) 独立于正文管线按需运行。完整配置位于 [writing.toml](../../../content/nekopara/writing.toml)、[review.toml](../../../content/nekopara/review.toml) 与 [options.toml](../../../content/nekopara/options.toml)。
 
 ## 写作与台词密度
 

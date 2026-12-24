@@ -5,6 +5,7 @@ use nekos_inference::types::StructuredClient;
 use std::collections::BTreeMap;
 
 pub struct Clients<W, R, P> {
+    pub catalog: std::sync::Arc<crate::components::adv::Catalog>,
     pub draft: W,
     pub revision: W,
     pub audits: BTreeMap<AuditId, R>,
@@ -45,6 +46,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Clients<W, R
         }
         if let Some(selection) = &self.adv
             && let Some(r) = selection.client.runtime()
+        {
+            runtimes.push(r);
+        }
+        if let Some(director) = self.adv.as_ref().and_then(|b| b.director.as_ref())
+            && let Some(r) = director.client.runtime()
         {
             runtimes.push(r);
         }

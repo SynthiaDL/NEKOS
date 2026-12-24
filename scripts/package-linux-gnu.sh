@@ -4,10 +4,11 @@ set -euo pipefail
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET="x86_64-unknown-linux-gnu"
 SKIP_BUILD=0
+ENGINE_ONLY=0
 
 usage() {
     cat <<'EOF'
-Usage: scripts/package-linux-gnu.sh [--target x86_64-unknown-linux-gnu] [--skip-build]
+Usage: scripts/package-linux-gnu.sh [--target x86_64-unknown-linux-gnu] [--skip-build] [--engine-only]
 
 Build and package NEKOS for Linux GNU (x86_64-unknown-linux-gnu only).
 EOF
@@ -19,6 +20,10 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || { echo "error: --target requires a value" >&2; exit 2; }
             TARGET="$2"
             shift 2
+            ;;
+        --engine-only)
+            ENGINE_ONLY=1
+            shift
             ;;
         --skip-build)
             SKIP_BUILD=1
@@ -89,73 +94,42 @@ done
 
 echo "==> Assembling staging directory: $STAGE_DIR"
 rm -rf "$STAGE_DIR"
-mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/scenes"
+mkdir -p "$STAGE_DIR/bin"
 
 install -m 0755 "$BIN_NEKOS" "$STAGE_DIR/bin/nekos"
 install -m 0755 "$BIN_ACP_HELPER" "$STAGE_DIR/bin/nekos-acp-helper"
 install -m 0755 "$BIN_MIGRATE" "$STAGE_DIR/bin/nekos-storage-migrate"
 install -m 0755 "$ROOT_DIR/scripts/templates/run.sh" "$STAGE_DIR/run.sh"
 
-DIST_README_MARKER='<!-- nekos:dist-readme-end -->'
-marker_count="$(grep -Fxc "$DIST_README_MARKER" "$ROOT_DIR/README.md" || true)"
-if [ "$marker_count" -ne 1 ]; then
-    echo "error: expected exactly one '$DIST_README_MARKER' marker line in README.md (found $marker_count)" >&2
-    exit 1
-fi
-{
-    awk -v marker="$DIST_README_MARKER" '$0 == marker { exit } { print }' "$ROOT_DIR/README.md"
-    cat "$ROOT_DIR/scripts/templates/README.dist-appendix.md"
-} > "$STAGE_DIR/README.md"
-chmod 0644 "$STAGE_DIR/README.md"
-
-for cfg in runtime.toml planning.toml writing.toml review.toml options.toml LICENSE; do
-    [ -f "$ROOT_DIR/$cfg" ] || { echo "error: missing required file: $cfg" >&2; exit 1; }
-    install -m 0644 "$ROOT_DIR/$cfg" "$STAGE_DIR/$cfg"
-done
-
-cp -a "$ROOT_DIR/prompts" "$STAGE_DIR/prompts"
-mkdir -p "$STAGE_DIR/docs"
+install -m 0644 "$ROOT_DIR/scripts/templates/README.engine.md" "$STAGE_DIR/README.md"
+install -m 0644 "$ROOT_DIR/LICENSE" "$STAGE_DIR/LICENSE"
 install -Dm755 "$ROOT_DIR/scripts/web-cert.sh" "$STAGE_DIR/scripts/web-cert.sh"
-cp -a "$ROOT_DIR/docs/user" "$STAGE_DIR/docs/user"
-
-install -m 0644 "$ROOT_DIR/scenes/README.md" "$STAGE_DIR/scenes/README.md"
-shopt -s nullglob
-la_soleil_scenes=("$ROOT_DIR"/scenes/la-soleil-*.toml)
-shopt -u nullglob
-[ "${#la_soleil_scenes[@]}" -gt 0 ] || { echo "error: no scenes/la-soleil-*.toml files found" >&2; exit 1; }
-for scene in "${la_soleil_scenes[@]}"; do
-    install -m 0644 "$scene" "$STAGE_DIR/scenes/$(basename "$scene")"
+git ls-files -z -- prompts | while IFS= read -r -d '' file; do
+    install -Dm644 "$ROOT_DIR/$file" "$STAGE_DIR/$file"
 done
-python3 "$ROOT_DIR/scripts/scene_assets.py" "$STAGE_DIR"
-
-if grep -q '/home/dev/' "$STAGE_DIR/runtime.toml"; then
-    echo "notice: runtime.toml contains /home/dev/ in work_dir; target hosts with a different user/path should update runtime.toml as documented in README.md"
-fi
-
-echo "==> Verifying package cleanliness and prompt references..."
-if find "$STAGE_DIR" -maxdepth 3 \( -name '.nekos' -o -name '.env' -o -name '*.sqlite3' -o -name 'worklog' -o -name 'eval-*.toml' \) | grep -q .; then
-    echo "error: forbidden local state or eval files found in staging directory" >&2
-    exit 1
-fi
-
-missing_prompts=0
-while IFS= read -r rel_prompt; do
-    if [ ! -f "$STAGE_DIR/$rel_prompt" ]; then
-        echo "error: referenced prompt file missing from package: $rel_prompt" >&2
-        missing_prompts=1
-    fi
-done < <(grep -hoE 'prompts/[^"]+' "$STAGE_DIR"/*.toml | sort -u)
-[ "$missing_prompts" -eq 0 ] || exit 1
 
 echo "==> Creating archive and SHA-256 checksum..."
 rm -f "$ARCHIVE_PATH" "$SHA_PATH"
 tar -C "$DIST_DIR" --numeric-owner -czf "$ARCHIVE_PATH" "$PKG_NAME"
-(cd "$DIST_DIR" && sha256sum "$(basename "$ARCHIVE_PATH")" > "$(basename "$SHA_PATH")")
+archives=("$(basename "$ARCHIVE_PATH")")
 
 echo "==> Smoke-testing extracted archive in isolated temp directory..."
 SMOKE_DIR="$(mktemp -d)"
 trap 'rm -rf "$SMOKE_DIR"' EXIT
 tar -xzf "$ARCHIVE_PATH" -C "$SMOKE_DIR"
+ENGINE="$SMOKE_DIR/$PKG_NAME"
+test ! -e "$ENGINE/content"
+test ! -e "$ENGINE/runtime.toml"
+"$ENGINE/run.sh" --help >/dev/null
+if [ "$ENGINE_ONLY" -eq 0 ]; then
+    CONTENT="nekos-content-nekopara-$VERSION.zip"
+    python3 "$ROOT_DIR/scripts/scene_assets.py" "$DIST_DIR/$CONTENT"
+    python3 -m zipfile -e "$DIST_DIR/$CONTENT" "$ENGINE"
+    archives+=("$CONTENT")
+fi
+(cd "$DIST_DIR" && sha256sum "${archives[@]}" > "$(basename "$SHA_PATH")")
+if [ "$ENGINE_ONLY" -eq 1 ]; then exit 0; fi
+la_soleil_scenes=("$ENGINE"/content/nekopara/scenes/la-soleil-*.toml)
 SMOKE_BIN="$SMOKE_DIR/fake-bin"
 mkdir -p "$SMOKE_BIN"
 for cli in agy codex; do
@@ -212,5 +186,6 @@ sed -E \
 )
 
 echo "==> Done:"
-echo "  Archive:  $ARCHIVE_PATH"
+echo "  Engine:   $ARCHIVE_PATH"
+echo "  Content:  $DIST_DIR/$CONTENT"
 echo "  Checksum: $SHA_PATH"

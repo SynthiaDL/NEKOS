@@ -1,0 +1,15 @@
+version = 6
+
+[draft]
+history = "full"
+turn_reminder_file = "../../prompts/writing/turn-reminder.md"
+world_boundary_file = "../../prompts/writing/world-boundary.md"
+draft_task_file = "../../prompts/writing/draft-task.md"
+instructions_files = ["guides/characters.md", "guides/voice.md", "../../prompts/writing/writer.md"]
+
+[revision]
+history = "full"
+turn_reminder_file = "../../prompts/writing/turn-reminder.md"
+world_boundary_file = "../../prompts/writing/world-boundary.md"
+revision_prompts_file = "../../prompts/writing/revision-prompts.json"
+instructions_files = ["guides/characters.md", "guides/voice.md", "../../prompts/writing/writer.md"]

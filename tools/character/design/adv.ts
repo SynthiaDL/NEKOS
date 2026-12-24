@@ -4,9 +4,10 @@ import os from 'node:os'
 import type { Page } from 'playwright-core'
 import { withBrowser } from '../../../scripts/browser.ts'
 import { validateRect } from '../contracts/manifest-boundary.ts'
-import { type Box, bounds, foreground } from '../image/matte.ts'
-import { decodePng, encodePng } from '../image/png.ts'
-import type { Camera } from './types.ts'
+import { type Box, artworkBounds } from '../image/alpha.ts'
+import { decodePng } from '../image/png.ts'
+
+export type Camera = 'full' | 'thigh' | 'waist'
 
 export type ViewInput = {
   png: string
@@ -24,7 +25,7 @@ const screens = [
 ] as const
 // Calibration in the registered source canvas, independent of the pose.
 // Do not fit a new silhouette to the window on each page.
-export const cuts = { thigh: 0.57, waist: 0.46 } as const
+const cuts = { thigh: 0.57, waist: 0.46 } as const
 
 export function frameView(
   camera: Exclude<Camera, 'full'>,
@@ -102,14 +103,10 @@ export async function renderViews(
   )
     throw new Error('无效的 ADV 镜头或对白')
   const out = path.resolve(input.out)
-  const png = decodePng(fs.readFileSync(input.png))
-  const { width, height } = png
+  const encoded = fs.readFileSync(input.png)
+  const png = decodePng(encoded)
   const regions = (input.regions ?? []).map((r) => validateRect(r, png, '取景保护区域'))
-  const body = foreground(png)
-  const figure = bounds(
-    Uint8Array.from({ length: width * height }, (_, i) => Number(body[i * 4 + 3] > 0)),
-    width,
-  )
+  const figure = artworkBounds(png)
   const upperBound = Math.min(figure.top, ...regions.map((r) => r.top))
   const lowerBound = Math.max(figure.top, ...regions.map((r) => r.top + r.height))
   const blind = screens.map((s) => path.join(out, s.name + '-blind.png'))
@@ -140,7 +137,7 @@ export async function renderViews(
   }[] = []
   try {
     fs.mkdirSync(assetDir)
-    fs.writeFileSync(path.join(assetDir, 'actor.png'), encodePng(width, height, body))
+    fs.writeFileSync(path.join(assetDir, 'actor.png'), encoded)
     fs.copyFileSync(input.background, path.join(assetDir, 'background.png'))
     const pages = lines.map((text, i) => ({
       id: 'frame' + i,
@@ -207,7 +204,7 @@ export async function renderViews(
                 frame.text !== lines[i]
               )
                 throw new Error('ADV 预览中人物位置或对白不一致')
-              const scale = frame.height / height
+              const scale = frame.height / png.height
               metrics.push({
                 camera,
                 viewport: s.name,

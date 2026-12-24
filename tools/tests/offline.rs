@@ -51,16 +51,9 @@ fn command(binary: &str, temp: &Path) -> Command {
         "offline-runtime-{}.toml",
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let mut runtime: toml::Table = toml::from_str(include_str!("../../tests/fixtures/config/runtime.toml")).unwrap();
-    for field in [
-        "planning_config",
-        "writing_config",
-        "review_config",
-        "options_config",
-    ] {
-        let source = runtime[field].as_str().unwrap();
-        runtime[field] = fixture_root().join(source).to_str().unwrap().into();
-    }
+    let mut runtime: toml::Table =
+        toml::from_str(include_str!("../../tests/fixtures/config/runtime.toml")).unwrap();
+    runtime["content"] = fixture_root().join("pack.toml").to_str().unwrap().into();
     let mut merged_windows = toml::Table::new();
     for backend in runtime["llm_backends"].as_table().unwrap().values() {
         if let Some(windows) = backend

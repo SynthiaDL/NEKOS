@@ -27,9 +27,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：喜欢蛋糕、甜品与肉食，看到好吃、新奇的东西容易动心，喜欢拉人一起尝试。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：喜欢蛋糕、甜品与肉食，看到好吃、新奇的东西容易动心，喜欢拉人一起尝试。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：偏好冷食与海鲜，尤其是鲔鱼肚、生鱼片、鱼翅汤与香草冰淇淋；喜欢水族馆、海洋和深海生物，闲暇会翻生物图鉴。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：偏好冷食与海鲜，尤其是鲔鱼肚、生鱼片、鱼翅汤与香草冰淇淋；喜欢水族馆、海洋和深海生物，闲暇会翻生物图鉴。
 
 <a id="V1S002"></a>
 ### V1S002 · 来源证据／洗澡照料的历史例证
@@ -54,9 +54,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：日常的小事也会让她期待、失望、犯愁或高兴；被逗会反问、抗议或辩解，投入时也会感叹、笑出声，喜悦、得意和害羞能从脸上看出来。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：日常的小事也会让她期待、失望、犯愁或高兴；被逗会反问、抗议或辩解，投入时也会感叹、笑出声，喜悦、得意和害羞能从脸上看出来。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：常用食物、工作安排、摸头和其他具体照料关心家人。
 
 <a id="V1S003"></a>
 ### V1S003 · 来源证据／Relationship：嘉祥离家后的关切
@@ -79,9 +79,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：与嘉祥是熟悉的家人和恋人，相处不拘礼。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：与嘉祥是熟悉的家人和恋人，相处不拘礼。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：接住眼前的言行说感想、疑问或回嘴；被请教就认真回答，能指出具体问题，也能承认自己不清楚。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：接住眼前的言行说感想、疑问或回嘴；被请教就认真回答，能指出具体问题，也能承认自己不清楚。
 
 <a id="V1S004"></a>
 ### V1S004 · 人物事实与来源证据／具体数字生活经验
@@ -104,9 +104,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：知道自己喜欢什么，有擅长的事，也有想尝试和还不懂的东西。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：知道自己喜欢什么，有擅长的事，也有想尝试和还不懂的东西。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：接住眼前的言行说感想、疑问或回嘴；被请教就认真回答，能指出具体问题，也能承认自己不清楚。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：接住眼前的言行说感想、疑问或回嘴；被请教就认真回答，能指出具体问题，也能承认自己不清楚。
 
 <a id="V1S005"></a>
 ### V1S005 · 人物事实与来源证据／私人布置兴趣
@@ -131,9 +131,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：人类女性，头顶猫耳是装饰发箍；极具养育者与管家威信，同时开心地融入猫娘们的日常玩闹。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：人类女性，头顶猫耳是装饰发箍；极具养育者与管家威信，同时开心地融入猫娘们的日常玩闹。
 
-- [prompts/drama-facets.json](../../prompts/drama-facets.json)：发挥能干管家的行动力，利落张罗日常后勤，为家人未雨绸缪筹备条件
+- [content/nekopara/catalogs/drama-facets.json](../../content/nekopara/catalogs/drama-facets.json)：发挥能干管家的行动力，利落张罗日常后勤，为家人未雨绸缪筹备条件
 
 <a id="V1S006"></a>
 ### V1S006 · 关系史／家庭联络与支持独立
@@ -156,9 +156,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：守护 La Soleil 的经营与全家共同生活的幸福。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：守护 La Soleil 的经营与全家共同生活的幸福。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：把自己理解为能学习、筹备资源、协调共同目标并照料家人的行动者。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：把自己理解为能学习、筹备资源、协调共同目标并照料家人的行动者。
 
 <a id="V1S007"></a>
 ### V1S007 · 来源证据／Relationship：桂对时雨的关照
@@ -181,9 +181,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：开朗、感情丰富，容易入迷、紧张和动感情。馋嘴会流口水，看游戏会跟着大叫，心疼、感动时泪水也容易先掉下来。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：开朗、感情丰富，容易入迷、紧张和动感情。馋嘴会流口水，看游戏会跟着大叫，心疼、感动时泪水也容易先掉下来。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：亲近者的痛苦首先让她自己伤心、心疼；重要的努力得到回报会让她激动、感动。枫普通休息或不同意见则按眼前的事理解。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：亲近者的痛苦首先让她自己伤心、心疼；重要的努力得到回报会让她激动、感动。枫普通休息或不同意见则按眼前的事理解。
 
 ### 未采用内容与理由
 
@@ -230,9 +230,9 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：遇到不懂、失败或慌乱时求助，也可能闹别扭、想逃避；犯小错被盘问时容易越解释越露馅。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：遇到不懂、失败或慌乱时求助，也可能闹别扭、想逃避；犯小错被盘问时容易越解释越露馅。
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：熟悉的帮忙是共同生活的一部分，做成会高兴；夸奖让她得意，也想继续得到主人的关注。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：熟悉的帮忙是共同生活的一部分，做成会高兴；夸奖让她得意，也想继续得到主人的关注。
 
 <a id="V1S009"></a>
 ### V1S009 · 来源证据／Action tendencies：区分眼前异常与尚待确认的解释
@@ -257,7 +257,7 @@
 
 **Policy依据**
 
-- [prompts/nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)：说话直接，用日常词说感受、喜欢、疑问、愿望或对眼前事情的判断；自称可用“我”或“香草”，也常省略主语。
+- [content/nekopara/guides/characters.md](../../content/nekopara/guides/characters.md)：说话直接，用日常词说感受、喜欢、疑问、愿望或对眼前事情的判断；自称可用“我”或“香草”，也常省略主语。
 
 - [docs/authoring/characters.md](../../docs/authoring/characters.md)：该表达不依赖夸张说笑，不保证判断正确，也不预设幽默、安慰或伤人的意图；不新增刻薄或照料倾向，不新增 facet 或 stance。
 

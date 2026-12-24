@@ -1,0 +1,37 @@
+.list { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.list .item { min-height: 52px; gap: var(--space-3); font-size: 16px; justify-content: start }
+.list .item[data-page=debug] { color: var(--muted); font-weight: 500 }
+.list .item:last-child:nth-child(odd) { grid-column: 1/-1 }
+.stage { grid-template-columns: minmax(0, 1fr); gap: 4px }
+.stage .item {
+  position: relative; justify-content: center; min-height: clamp(52px, 6.8dvh, 72px);
+  font-size: clamp(17px, 1.28vw, 21px); font-weight: 500; letter-spacing: .11em;
+  border: 0; border-radius: 0;
+}
+.stage .item::after {
+  content: ""; position: absolute; bottom: -2px; inset-inline: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, #ffe2af47, transparent);
+}
+.stage .item:last-child::after { display: none }
+.stage .item[data-page=debug] { font-size: .94rem; letter-spacing: .06em }
+.stage .item[data-page]:focus-visible {
+  outline-offset: -2px; color: var(--accent); background-color: var(--tint);
+}
+@media (hover:hover) {
+  .stage .item[data-page]:enabled:hover {
+    color: var(--accent); background: linear-gradient(90deg, transparent, #ffdc9826, transparent)
+  }
+}
+@media (max-width: 540px) {
+  .text { grid-template-columns: minmax(0, 1fr); gap: 6px }
+  .text .item { gap: var(--space-4); min-height: 46px }
+}
+@media (max-height: 540px) {
+  .list { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px 14px }
+  .list .item { min-height: 42px; gap: var(--space-2); font-size: 15px }
+  .stage .item:nth-last-child(2)::after { display: none }
+}
+@media (max-width: 420px) {
+  .stage .item { font-size: 14px; letter-spacing: .04em; padding: 6px 2px }
+  .stage .item[data-page=debug] { font-size: 13px }
+}

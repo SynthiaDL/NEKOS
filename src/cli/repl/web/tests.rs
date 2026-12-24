@@ -14,7 +14,7 @@ fn test_controller() -> (Controller, String) {
         roster: vec!["嘉祥".into()],
         updates: watch::channel("sync").0,
         busy: None,
-        published: view::Published::empty(),
+        published: view::Published::empty(crate::catalog_fixture::catalog()),
         image_scope: tokio_util::sync::CancellationToken::new(),
         last: json!({"notice": null}),
     };

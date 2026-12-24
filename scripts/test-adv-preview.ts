@@ -105,7 +105,7 @@ test('背景包拒绝未绑定场景、重复条目和跨地点差分', () => {
 })
 
 test('两份发行开局正确绑定早晨和清晨，浏览器仅能读取选定的故事与图片', async t => {
-  const manifest = new URL('../assets/la-soleil/backgrounds/manifest.json',import.meta.url)
+  const manifest = new URL('../content/nekopara/assets/backgrounds/manifest.json',import.meta.url)
   const bundle: { backgrounds: unknown[]; art_direction: Record<string, string> } = JSON.parse(await readFile(manifest,'utf8'))
   const guides = Object.values(bundle.art_direction)
   for (const file of guides) assert.ok((await readFile(new URL(file,manifest),'utf8')).trim())

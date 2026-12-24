@@ -49,7 +49,7 @@ Antigravity 的单条 ACP 消息有独立于模型上下文窗口的传输预算
 
 ### Codex `IncrementalFork` 共享基线与设计取舍
 
-针对声明共享 `prefix_scope` 或严隔离的 `Snapshot` 任务（在 [review.toml](../../../review.toml) 或 [planning.toml](../../../planning.toml) 中配置，覆盖长历史审校与 `Background` 背景更新），`codex-app-server` 按 `(session_id, prefix_scope/lane, instructions 指纹, schema 指纹)` 维护共享/独立 `base thread`，每次调用用 `thread/fork`（`ephemeral: true`、`excludeTurns: true`、零工具配置）派生短命子线程，只发送本轮动态输入与专项指令：
+针对声明共享 `prefix_scope` 或严隔离的 `Snapshot` 任务（在 [review.toml](../../../content/nekopara/review.toml) 或 [planning.toml](../../../content/nekopara/planning.toml) 中配置，覆盖长历史审校与 `Background` 背景更新），`codex-app-server` 按 `(session_id, prefix_scope/lane, instructions 指纹, schema 指纹)` 维护共享/独立 `base thread`，每次调用用 `thread/fork`（`ephemeral: true`、`excludeTurns: true`、零工具配置）派生短命子线程，只发送本轮动态输入与专项指令：
 
 - **为何用轻量 `turn/start` ACK 同步，而非 `thread/inject_items`**：在 `codex-cli 0.171.0`（`gpt-6.1-sol`）133k+ 长历史实测中，`thread/inject_items` 注入的历史在 fork 尾部更换专项指令时历史缓存命中率为 **0%**；而通过常规 `turn/start` 轻量 ACK（`effort = "low"`）增量同步 `base thread` 后，同轮不同专项 fork 与跨轮 `+1 turn` 均稳定达到 **97%–99.8%** 历史缓存命中，且不向 `base thread` 污染审校结论或旧初稿。
 - **为何每轮推进基线前先卸载重载（`thread/unsubscribe` → 等待 `thread/closed` → `thread/resume`）**：在 `codex-cli 0.171.0` 下，持久线程从第 2 轮起会走 Responses WebSocket 增量续接（`previous_response_id`），其服务端累加的 token 流与客户端非增量全量 `input` 重放存在每轮约 7–8 tokens 漂移；而每次 `thread/fork` 派生的新临时线程首轮必定走非增量全量 `input`（且 GPT-5.6+ 隐式缓存只在最后一条消息末尾打断点，fork 间无法互相续命），导致未重载的基线线程虽自身命中 99%，后续 fork 却会长期冻结在上次非增量轮次甚至跌回开头 `developer` 块（43%–50%）。进程启动加 `-c thread_unload_delay_secs=0` 并在 `sync_base_thread` 复用已有基线前执行卸载重载，既保留 WebSocket 连接级粘性路由（供 fork 跨线程共享基线缓存），又重置基线线程的增量续接状态、强制每轮 `ephemeral_base_sync` 以非增量全量 `input` 写入与 fork 同构的前缀断点；纯线性通道不发生 fork，继续直连 `thread/resume` 保持零额外开销。

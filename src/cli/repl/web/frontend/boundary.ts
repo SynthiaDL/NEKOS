@@ -1,4 +1,5 @@
 import { paragraphs } from './adv/paragraphs.ts'
+import { framing } from './adv/direction.ts'
 
 // Decode Web service responses before publishing anything to subscribers.
 export class InvalidResponse extends TypeError {}
@@ -81,6 +82,15 @@ function background(value: unknown, privateAllowed: boolean) {
   return invalid()
 }
 
+function direction(input: unknown, pages: number) {
+  if (input === null) return null
+  if (!Array.isArray(input) || input.length !== pages) invalid()
+  return list(input, f => {
+    const actors = list(f.actors, a => ({ id: text(a.id), x: count(a.x), focus: flag(a.focus) }))
+    return { actors, ...framing(f.camera, f.cue, actors) }
+  })
+}
+
 export function historyPage(value: unknown, end: number) {
   const data = record(value)
   const before = count(data.before)
@@ -88,13 +98,16 @@ export function historyPage(value: unknown, end: number) {
     const input = text(row.input)
     const body = text(row.body)
     const frames = row.backgrounds
-    if (frames !== null && (!Array.isArray(frames) ||
-        frames.length !== paragraphs(input).length + paragraphs(body).length)) invalid()
+    const length = paragraphs(input).length + paragraphs(body).length
+    if (frames !== null && (!Array.isArray(frames) || frames.length !== length)) invalid()
     return { turn: count(row.turn), input, time: text(row.time), body,
+      ...('direction' in row ? { direction: direction(row.direction, length) } : {}),
       backgrounds: frames === null ? null : frames.map(frame => background(frame, true)) }
   })
   if ((end > 0 && !turns.length) || before + turns.length !== end || turns.some((row, i) => row.turn !== before + i + 1)) invalid()
-  return {before, opening: optional(data.opening), openingBackground: background(data.openingBackground, false), turns}
+  const opening = optional(data.opening), openingTime = optional(data.openingTime)
+  if (!!opening !== !!openingTime || (before > 0 && opening !== null)) invalid()
+  return {before, opening, openingTime, openingBackground: background(data.openingBackground, false), turns}
 }
 export type HistoryPage = ReturnType<typeof historyPage>
 
@@ -120,13 +133,15 @@ export function commandResult(value: unknown, requestId?: string) {
   const accepted = duplicate ? requestId ?? invalid() : optional(data.accepted)
   if (accepted !== null && requestId !== undefined && accepted !== requestId) invalid()
   const confirmTurn = data.confirmTurn !== undefined && flag(data.confirmTurn)
+  const playerInput = data.playerInput == null ? null : label(data.playerInput)
   const help = data.help == null ? null : helpGroups(data.help)
   const result = [data.text, data.prefill, data.notice, data.saves, data.scenes].some(v => v != null)
+  if (playerInput && (!accepted || duplicate || data.options || result || data.raw)) invalid()
   if (confirmTurn || help) {
     if (accepted !== null || result || (confirmTurn && help) || data.options || data.raw) invalid()
   } else if (!accepted && !result) invalid()
   return {
-    accepted, confirmTurn, help, options: data.options != null && flag(data.options),
+    accepted, confirmTurn, help, playerInput, options: data.options != null && flag(data.options),
     notice: optional(data.notice), prefill: optional(data.prefill), text: optional(data.text),
     raw: data.raw != null && flag(data.raw),
     saves: data.saves == null ? null : list(data.saves, save),

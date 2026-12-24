@@ -1,6 +1,6 @@
 # 规划、选角与创作
 
-Planning 依据已提交历史与本轮输入，维护世界事实、活动许可、人物关系与待演出提案，并随可接受终稿原子提交。实现位于 [src/components/planning/](../../../src/components/planning)，编排入口位于 [src/orchestrator/planning.rs](../../../src/orchestrator/planning.rs)，完整配置与 prompt 位于 [planning.toml](../../../planning.toml) 与 [prompts/planning/](../../../prompts/planning)。
+Planning 依据已提交历史与本轮输入，维护世界事实、活动许可、人物关系与待演出提案，并随可接受终稿原子提交。实现位于 [src/components/planning/](../../../src/components/planning)，编排入口位于 [src/orchestrator/planning.rs](../../../src/orchestrator/planning.rs)，完整配置与 prompt 位于 [planning.toml](../../../content/nekopara/planning.toml) 与 [prompts/planning/](../../../prompts/planning)。
 
 ## 设计原则：延迟判断、尽量少预测未来
 
@@ -35,12 +35,12 @@ Planning 依据已提交历史与本轮输入，维护世界事实、活动许�
 
 ## 人物特质与独立关系取向
 
-- **人物特质（Characterization）**。选角按已提交现场、发起人、侧面及本轮合法对象收窄[目录](../../../prompts/drama-characterizations.json)。主动型由程序直接准入，事实依赖型才由模型核对已提交依据。全主动或无候选时无需模型请求。混合时只等待事实依赖部分，模型不得返回主动型。合并后按原有对象偏好和权重落定最终对象与具体意愿，只安装一次方向。Writer 可由发起人提出新玩法或邀约，不得虚构现成资源、他人已做的事或预定回应。当前活动、人物意图和主控决定权仍优先。依据见[主动动机与回收切入决策](../decisions/characterization-and-payoff-writer.md)。
-- **独立关系取向（Relationships）**：与普通选角的直接准入相互独立，主动型也须有关系机会所需的现场证据。无需先抽中人物或普通 facet，针对[关系动机组目录](../../../prompts/relationship-groups.json)跟踪“存在可感知刺激但正文尚未自然写出某段关系动机”的累计机会数。每轮先消费新提交正文中的实际实现证据清零（自然写出同样清零），再在排除本轮普通人物特质已覆盖的组后按累计机会概率抽取至多一条本轮一次性取向。它不创建 `Direction`、不占方向容量、不跨轮延续；同类多维关系（如香草对巧克力的一般相伴与恋爱亲昵）分组独立累计，避免互清。即使关闭普通戏剧选角，关系抽签诊断也保留识别到的机会组数、人物许可概率与骰点、放行结果和跳时情况。
+- **人物特质（Characterization）**。选角按已提交现场、发起人、侧面及本轮合法对象收窄[目录](../../../content/nekopara/catalogs/drama-characterizations.json)。主动型由程序直接准入，事实依赖型才由模型核对已提交依据。全主动或无候选时无需模型请求。混合时只等待事实依赖部分，模型不得返回主动型。合并后按原有对象偏好和权重落定最终对象与具体意愿，只安装一次方向。Writer 可由发起人提出新玩法或邀约，不得虚构现成资源、他人已做的事或预定回应。当前活动、人物意图和主控决定权仍优先。依据见[主动动机与回收切入决策](../decisions/characterization-and-payoff-writer.md)。
+- **独立关系取向（Relationships）**：与普通选角的直接准入相互独立，主动型也须有关系机会所需的现场证据。无需先抽中人物或普通 facet，针对[关系动机组目录](../../../content/nekopara/catalogs/relationship-groups.json)跟踪“存在可感知刺激但正文尚未自然写出某段关系动机”的累计机会数。每轮先消费新提交正文中的实际实现证据清零（自然写出同样清零），再在排除本轮普通人物特质已覆盖的组后按累计机会概率抽取至多一条本轮一次性取向。它不创建 `Direction`、不占方向容量、不跨轮延续；同类多维关系（如香草对巧克力的一般相伴与恋爱亲昵）分组独立累计，避免互清。即使关闭普通戏剧选角，关系抽签诊断也保留识别到的机会组数、人物许可概率与骰点、放行结果和跳时情况。
 
 ## 人物与剧情分路调度
 
-调度由初稿模型名精确绑定。启用规划时，缺少对应策略会在启动阶段报错。参数见 [planning.toml](../../../planning.toml)。决策依据见[现场与调度决策](../decisions/planning-settlement-and-scheduling.md)。
+调度由初稿模型名精确绑定。启用规划时，缺少对应策略会在启动阶段报错。参数见 [planning.toml](../../../content/nekopara/planning.toml)。决策依据见[现场与调度决策](../decisions/planning-settlement-and-scheduling.md)。
 
 - **人物**。程序用独立随机流决定普通抽签与新关系取向的本轮许可。关闭时仍记录自然表现和已完成的关系证据，人物冷却正常递减，不消耗新机会。由程序选择发起人、人物侧面和对象。模型只核验事实相容性和条件，不决定人物权重。活动范围、方向容量和主控决定权仍然有效。
 - **剧情**。独立许可管新剧情，人物选角不会因此冻结。有效连续笑点可继续，核心人物全部离场、转场跳时或强耦合时中断，创作阶段仍须尊重本轮转向与叫停。新剧情按反应式喜剧、就绪伏笔、环境、愿望顺序选择。还有空位才允许普通方向获得侧面喜剧许可，延迟落定特质时也保持同样限制。至多一次主创作，普通人物方向可以同时出现。冲突时先回应玩家，返修仅移除被否决的提案。

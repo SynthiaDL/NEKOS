@@ -3,10 +3,10 @@
   "purpose": "Source evidence for the adopted characterization candidates, facet interpretations and character guide interpretations; not a runtime input or a record of model experiments.",
   "limits": [
     "Source excerpts support an interpretation of character motives, not canon frequencies or proven generation quality.",
-    "Candidate wording and weights live only in prompts/drama-characterizations.json; facet definitions live only in prompts/drama-facets.json.",
+    "Candidate wording and weights live only in content/nekopara/catalogs/drama-characterizations.json; facet definitions live only in content/nekopara/catalogs/drama-facets.json.",
     "Transcript paths identify the local source corpus. Embedded excerpts make this evidence readable without that corpus.",
     "Facet adoption records explain the adopted interpretation; consult current prompts for the exact current wording.",
-    "Character guide interpretation records explain adopted relationship and performance readings; production wording lives only in prompts/nekopara-shared-sequence-guide.md.",
+    "Character guide interpretation records explain adopted relationship and performance readings; production wording lives only in content/nekopara/guides/characters.md.",
     "Guide interpretations may share a consolidated production entry. Their IDs, source excerpts and interpretive limits remain applicable after wording is shortened; adoption does not require one prompt bullet per evidence item."
   ],
   "candidates": [

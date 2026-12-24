@@ -5,13 +5,16 @@ import { createServer } from 'node:http'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { checkPortraitCatalog } from './adv-portraits.ts'
 import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 import { bundle } from './build-web.ts'
 import { bindBackgrounds, catalogId, requirePng } from './adv-backgrounds.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const web = join(root, 'src/cli/repl/web/frontend/adv')
-const backgrounds = join(root, 'assets/la-soleil/backgrounds')
+const content = join(root, 'content/nekopara')
+const backgrounds = join(content, 'assets/backgrounds')
 const json = async (file: string) => JSON.parse(await readFile(file, 'utf8'))
 
 type Background = {
@@ -59,6 +62,10 @@ export async function preview({scene, story}: {scene?: string; story?: string} =
     tour(await json(join(backgrounds, 'manifest.json')), scene ?? 'la-soleil-friday')
   const folder = await realpath(story ? join(dirname(resolve(story)), 'assets') : backgrounds)
   const items = new Map<string, PreviewAsset>()
+  const portraits = checkPortraitCatalog(await json(join(content, 'assets/characters/v1-internal/manifest.json')))
+  installPortraits(portraits)
+  const notice = await readFile(join(content, 'NOTICE.md'), 'utf8')
+  items.set('/content.json', ['application/json; charset=utf-8', JSON.stringify({ portraits, notice })])
   const built = await bundle(true)
   items.set('/index.js', ['text/javascript; charset=utf-8', built.get('index.js')!])
   items.set('/ui.css', ['text/css; charset=utf-8', built.get('ui.css')!])

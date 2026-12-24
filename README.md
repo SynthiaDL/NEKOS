@@ -1,12 +1,14 @@
 # NEKOS
 
-一个在命令行运行的**多角色日常群像互动程序**，默认内置《NEKOPARA》La Soleil 的猫娘日常设定与场景——让你和一群各有脾气与小念头的角色一起过轻松热闹的日常，彼此搭腔接梗、长回合也不易崩人设或复读，并支持随时旁观、分叉回档与 Markdown 导出。
+一个在命令行运行的**多角色日常群像互动程序**，可搭配独立的《NEKOPARA》作品包，体验 La Soleil 的日常——让你和一群各有脾气与小念头的角色一起过轻松热闹的日常，彼此搭腔接梗、长回合也不易崩人设或复读，并支持随时旁观、分叉回档与 Markdown 导出。
+
+[作品说明](content/nekopara/NOTICE.md) · [安装与切换作品](docs/user/custom-scenes.md#切换作品)
 
 ---
 
 ## 我想开始游玩（用户文档）
 
-无需了解大模型原理或 Rust 开发，按顺序阅读即可上手。解压发布包后，Windows 在 PowerShell 中运行 `.\run.cmd`，Linux 运行 `./run.sh`。
+无需了解大模型原理或 Rust 开发，按顺序阅读即可上手。先解压适合系统的引擎包，再将同版本的作品 ZIP 解压到启动脚本所在目录。Windows 在 PowerShell 中运行 `.\run.cmd`，Linux 运行 `./run.sh`。
 
 - **[快速开始（5 分钟跑通）](docs/user/quickstart.md)**：配置受支持的本地 AI 命令行工具（Antigravity / Codex / Claude Code），开启第一段日常
 - **[日常游玩手册](docs/user/playing.md)**：写台词与动作、`:options` 灵感建议、`:fork` 时光分叉与 `:export` 导出
@@ -38,17 +40,17 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
-其他模块入口：离线数据库迁移工具见 [storage-migrate/README.md](storage-migrate/README.md)，离线实验与审计工具见 [tools/README.md](tools/README.md)，内置场景见 [scenes/README.md](scenes/README.md)。本地实验与 agent 会话笔记放在 `worklog/`（不进入 Git）。
+其他模块入口：离线数据库迁移工具见 [storage-migrate/README.md](storage-migrate/README.md)，离线实验与审计工具见 [tools/README.md](tools/README.md)，内置场景见 [content/nekopara/scenes/README.md](content/nekopara/scenes/README.md)。本地实验与 agent 会话笔记放在 `worklog/`（不进入 Git）。
 
 ---
 
 ## 独立 ADV 预览
 
-安装前端依赖后，在仓库根目录运行 `node scripts/adv-preview.ts`，打开终端显示的本机地址。可预览两个日常开局共用的[背景包](assets/la-soleil/manifest.json)，也可以离线回放已有分页。操作与数据入口见 [ADV 视图](src/cli/repl/web/frontend/adv/README.md)。当前预览不会启动模型或修改游戏存档。
+安装前端依赖后，在仓库根目录运行 `node scripts/adv-preview.ts`，打开终端显示的本机地址。可预览两个日常开局共用的[背景包](content/nekopara/assets/backgrounds/manifest.json)，也可以离线回放已有分页。操作与数据入口见 [ADV 视图](src/cli/repl/web/frontend/adv/README.md)。当前预览不会启动模型或修改游戏存档。
 
 ## 打包与分发
 
-在对应平台构建 x86-64 发布包与 `.sha256` 校验文件。产物位于 `dist/`，含主程序、数据库迁移工具、配置、提示词、内置日常场景、共享背景包与离线用户文档。两个平台均按场景素材清单收集[分层美术设定与验收说明](assets/la-soleil/review.md)和背景图，Linux 打包还需 Python 3。
+在 Windows 或 Linux 准备 Python 3.11 及以上版本。两个平台分别产出引擎包和通用的作品 ZIP。引擎只包含程序、迁移工具、启动和证书脚本、通用提示词与许可证。作品包包含启动配置、离线游玩文档、角色与场景、[背景素材](content/nekopara/assets/backgrounds/review.md)和立绘清单。内部立绘 PNG、参考图、评测和制作资料不发布。两套打包脚本都可加 `--engine-only` 在没有作品目录时单独构建引擎。
 
 ```sh
 bash scripts/package-linux-gnu.sh
@@ -60,4 +62,4 @@ Windows（MSVC、Python 3.11 或更高版本）：
 python scripts/package-windows.py
 ```
 
-GitHub Actions 的 **CI and Release** 工作流会在 Pull Request 及 `main` 分支推送时运行 Linux 与 Windows 全量工作区测试；手动触发工作流会在测试通过后构建并上传双平台分发包与 `.sha256` Artifacts；推送 `v*` 标签时，双平台均通过后会自动创建草稿（Draft）GitHub Release 并挂载双平台压缩包与 `.sha256` 校验文件。
+GitHub Actions 的 **CI and Release** 工作流会在 Pull Request 及 `main` 分支推送时运行 Linux 与 Windows 全量工作区测试；手动触发工作流会在测试通过后构建并上传双平台引擎包、通用作品包与 `.sha256` Artifacts；推送 `v*` 标签时，双平台均通过后会自动创建草稿（Draft）GitHub Release 并挂载双平台压缩包与 `.sha256` 校验文件。

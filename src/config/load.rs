@@ -9,20 +9,35 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const RUNTIME_CONFIG_VERSION: u32 = 29;
+pub const RUNTIME_CONFIG_VERSION: u32 = 31;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PackFile {
+    id: String,
+    notice: PathBuf,
+    scenes: PathBuf,
+    player_character: String,
+    planning_config: PathBuf,
+    writing_config: PathBuf,
+    review_config: PathBuf,
+    options_config: PathBuf,
+    backgrounds: PathBuf,
+    portraits: PathBuf,
+    portrait_directory: PathBuf,
+    direction_file: PathBuf,
+    style_file: PathBuf,
+    composition_file: PathBuf,
+}
 
 /// Parsed file references; path resolution and validation are explicit operations.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeConfigFile {
     version: u32,
-    database: PathBuf,
-    planning_config: PathBuf,
-    writing_config: PathBuf,
-    review_config: PathBuf,
-    options_config: PathBuf,
+    databases: BTreeMap<String, PathBuf>,
+    content: PathBuf,
     workflow: crate::orchestrator::config::WorkflowConfig,
-    player_character: String,
     logging: LoggingConfigFile,
     llm_backends: LlmBackendsFile,
     draft: ClientFile,
@@ -51,8 +66,6 @@ struct ImagesFile {
     enabled: bool,
     selection_file: PathBuf,
     instructions_file: PathBuf,
-    style_file: PathBuf,
-    composition_file: PathBuf,
     codex_model: String,
     reasoning_effort: String,
     policy: crate::components::adv::Policy,
@@ -60,7 +73,16 @@ struct ImagesFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DirectionFile {
+    mode: crate::components::adv::Installation,
+    on_failure: crate::components::adv::Failure,
+    client: ClientFile,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AdvFile {
+    direction: DirectionFile,
     images: ImagesFile,
     enabled: bool,
     instructions_file: PathBuf,
@@ -72,6 +94,9 @@ impl AdvFile {
     fn resolve(
         self,
         base: &Path,
+        root: &Path,
+        pack: &PackFile,
+        catalog: &crate::components::adv::Catalog,
     ) -> Result<Option<crate::components::adv::Binding<super::ClientConfig>>> {
         if self.instructions_file.as_os_str().is_empty() {
             return Err(Error::InvalidConfiguration(
@@ -83,6 +108,14 @@ impl AdvFile {
         if files.enabled && !self.enabled {
             return Err(Error::InvalidConfiguration(
                 "adv.images requires adv.enabled".into(),
+            ));
+        }
+        let direction = self.direction;
+        if pack.portrait_directory.as_os_str().is_empty()
+            || pack.direction_file.as_os_str().is_empty()
+        {
+            return Err(Error::InvalidConfiguration(
+                "empty direction directory or instructions_file".into(),
             ));
         }
         if !self.enabled {
@@ -97,12 +130,12 @@ impl AdvFile {
             crate::components::adv::Settings::new(super::files::read_path(&path)?, self.on_failure);
         if files.enabled {
             let mut parts = Vec::new();
-            for file in [
-                files.instructions_file,
-                files.style_file,
-                files.composition_file,
+            for (base, file) in [
+                (base, &files.instructions_file),
+                (root, &pack.style_file),
+                (root, &pack.composition_file),
             ] {
-                let text = super::files::read(base, &file)?;
+                let text = super::files::read(base, file)?;
                 if text.trim().is_empty() {
                     return Err(
                         Error::InvalidConfiguration("blank image instruction".into())
@@ -120,10 +153,25 @@ impl AdvFile {
             .check()?;
             settings = settings.with_painting(paint);
         }
-        settings
+        let binding = settings
             .bind(self.client.into_config())
-            .map(Some)
-            .map_err(|e| Error::from(e).at_file(&path))
+            .map_err(|e| Error::from(e).at_file(&path))?;
+        let Some(portraits) = crate::components::adv::Portraits::read(
+            catalog,
+            &root.join(&pack.portrait_directory),
+            direction.mode,
+        )
+        .map_err(|e| Error::from(e).at_field("portrait_directory"))?
+        else {
+            return Ok(Some(binding));
+        };
+        let instructions = super::files::read_path(&root.join(&pack.direction_file))?;
+        Ok(Some(binding.with_direction(
+            direction.client.into_config(),
+            instructions,
+            direction.on_failure,
+            portraits,
+        )?))
     }
 }
 
@@ -164,10 +212,56 @@ impl RuntimeConfigFile {
             let filter = tracing_subscriber::EnvFilter::try_new(self.logging.filter)
                 .map_err(|source| Error::LoggingFilter(source).at_field("logging.filter"))?;
             let llm_backends = self.llm_backends.resolve(base)?;
-            let planning_path = base.join(&self.planning_config);
-            let writing_path = base.join(&self.writing_config);
-            let review_path = base.join(&self.review_config);
-            let options_path = base.join(&self.options_config);
+            let entry = base.join(&self.content);
+            let root = entry
+                .parent()
+                .ok_or_else(|| Error::InvalidConfiguration("content path is empty".into()))?;
+            let pack: PackFile = super::files::parse(&super::files::read_path(&entry)?)
+                .map_err(|e| e.at_file(&entry))?;
+            if pack.id.trim().is_empty()
+                || pack.player_character.trim().is_empty()
+                || pack.scenes.as_os_str().is_empty()
+            {
+                return Err(Error::InvalidConfiguration(
+                    "missing content id, player_character or scenes".into(),
+                )
+                .at_file(&entry));
+            }
+            let database = self.databases.get(&pack.id).ok_or_else(|| {
+                Error::InvalidConfiguration(format!("databases: missing database for {}", pack.id))
+            })?;
+            if database.as_os_str().is_empty()
+                || self
+                    .databases
+                    .values()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    != self.databases.len()
+            {
+                return Err(Error::InvalidConfiguration(
+                    "databases: each content pack needs a separate database".into(),
+                ));
+            }
+            let scenes = root.join(&pack.scenes);
+            if !scenes.is_dir() {
+                return Err(Error::InvalidConfiguration(format!(
+                    "missing scenes directory {}",
+                    scenes.display()
+                ))
+                .at_file(&entry));
+            }
+            let notice = super::files::read(root, &pack.notice)?;
+            let catalog = crate::components::adv::Catalog::load(
+                &root.join(&pack.backgrounds),
+                &root.join(&pack.portraits),
+                &pack.id,
+                &notice,
+            )
+            .map_err(|e| Error::from(e).at_file(&entry))?;
+            let planning_path = root.join(&pack.planning_config);
+            let writing_path = root.join(&pack.writing_config);
+            let review_path = root.join(&pack.review_config);
+            let options_path = root.join(&pack.options_config);
             let planning_error =
                 |error: Error| error.at_file(&planning_path).at_field("planning_config");
             let writing_error =
@@ -196,7 +290,9 @@ impl RuntimeConfigFile {
                 .map_err(planning_error)?;
             let options = options.resolve(options_base).map_err(options_error)?;
             let config = StartupConfig::new(
-                base.join(self.database),
+                base.join(database),
+                scenes,
+                catalog.clone(),
                 self.workflow
                     .check()
                     .map_err(|error| error.at_field("workflow"))?,
@@ -205,7 +301,7 @@ impl RuntimeConfigFile {
                 writing.revision(writing_base).map_err(writing_error)?,
                 review.resolve(review_base).map_err(review_error)?,
                 options,
-                self.player_character,
+                pack.player_character.clone(),
                 LoggingConfig { filter },
                 llm_backends,
                 self.draft.into_config(),
@@ -222,7 +318,9 @@ impl RuntimeConfigFile {
                     .collect(),
                 self.repetition.into_config(),
                 self.options.into_config(),
-                self.adv.resolve(base).map_err(|e| e.at_field("adv"))?,
+                self.adv
+                    .resolve(base, root, &pack, &catalog)
+                    .map_err(|e| e.at_field("adv"))?,
                 self.planning
                     .into_iter()
                     .map(|(task, client)| (task, client.into_config()))

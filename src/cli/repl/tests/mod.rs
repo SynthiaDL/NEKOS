@@ -10,6 +10,8 @@ use std::{collections::HashSet, path::Path, path::PathBuf};
 
 #[path = "../../../../tests/support/adv_images.rs"]
 mod adv_images;
+#[path = "../../../../tests/support/adv_portraits.rs"]
+mod adv_portraits;
 
 const SCENE_FIXTURES: &str = "tests/fixtures/scenes";
 const CONFIG_FIXTURES: &str = "tests/fixtures/config";
@@ -560,12 +562,20 @@ async fn offline_runtime_with_options(
     options_client: Option<Box<dyn nekos_inference::types::StructuredClient>>,
 ) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient, nekos_inference::InferenceClient>
 {
-    fixture_runtime(path, options_client, OfflineClient, None).await
+    fixture_runtime(
+        path,
+        options_client,
+        OfflineClient,
+        crate::catalog_fixture::catalog(),
+        None,
+    )
+    .await
 }
 async fn fixture_runtime<T: nekos_inference::types::StructuredClient + Clone + 'static>(
     path: &Path,
     options_client: Option<Box<dyn nekos_inference::types::StructuredClient>>,
     client: T,
+    catalog: std::sync::Arc<nekos::components::adv::Catalog>,
     adv: Option<nekos::components::adv::Binding<Box<dyn nekos_inference::types::StructuredClient>>>,
 ) -> nekos::orchestrator::Orchestrator<T, T, nekos_inference::InferenceClient> {
     use std::collections::BTreeMap;
@@ -586,6 +596,7 @@ async fn fixture_runtime<T: nekos_inference::types::StructuredClient + Clone + '
     options.enabled = options_client.is_some();
     options.option_count = 1;
     let clients = nekos::orchestrator::Clients {
+        catalog,
         adv,
         draft: client.clone(),
         revision: client.clone(),
@@ -1352,6 +1363,7 @@ fn debug_state_and_config_and_planning_render_details() {
     // 2. render_config includes backend cache strategies, history policies, prefix scopes, and windows
     let mut config_out = Vec::new();
     let config = DebugConfigInfo {
+        content_id: "fixture".into(),
         backend_environments: vec!["test：直连；内置根证书".into()],
         backend_cache_strategies: vec![
             DebugBackendCacheStrategy {
@@ -3056,6 +3068,7 @@ fn debug_config_renders_branch_sampling_seed_and_runtime_drama_intervention_with
     };
 
     let config = DebugConfigInfo {
+        content_id: "fixture".into(),
         backend_environments: vec!["offline：直连".into()],
         backend_cache_strategies: vec![],
         context_limits: vec![],
@@ -3194,6 +3207,7 @@ async fn orchestrator_debug_config_populates_writing_expression_and_drama_interv
     let checked_options = options.check().unwrap();
 
     let clients = nekos::orchestrator::Clients {
+        catalog: crate::catalog_fixture::catalog(),
         adv: None,
         draft: OfflineClient,
         revision: OfflineClient,
@@ -3827,7 +3841,10 @@ impl nekos_inference::types::StructuredClient for WebModel {
     > {
         Box::pin(async move {
             let props = &request.schema["properties"];
-            let value = if props.get("changes").is_some() {
+            let value = if request.name == "adv_direction" {
+                let data: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
+                serde_json::json!({"edits":[{"p":data["pages"].as_array().unwrap().len(),"op":"cut","who":["香草"]}]})
+            } else if props.get("changes").is_some() {
                 let data: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
                 if data["start"] == "living-morning" {
                     serde_json::json!({"changes":[{"page":2,"background":"shop-day"}],"additions":[
@@ -3865,6 +3882,7 @@ async fn web_model_continuous_play() {
         &dir.path().join("db"),
         Some(Box::new(WebModel)),
         WebModel,
+        crate::catalog_fixture::catalog(),
         None,
     )
     .await;
@@ -3917,17 +3935,33 @@ async fn web_browser_fixture() {
         }
     }
     let dir = tempfile::tempdir().unwrap();
+    let catalog = nekos::components::adv::Catalog::load(
+        Path::new("content/nekopara/assets/backgrounds/manifest.json"),
+        Path::new("content/nekopara/assets/characters/v1-internal/manifest.json"),
+        "nekopara",
+        include_str!("../../../../content/nekopara/NOTICE.md"),
+    )
+    .unwrap();
     let (_fake, binding) = adv_images::binding(
         dir.path(),
-        include_bytes!("../../../../assets/la-soleil/street-day.png"),
+        include_bytes!("../../../../content/nekopara/assets/backgrounds/street-day.png"),
         WebModel,
         &nekos_test_fakes::ControlSpec::default(),
         adv_images::policy(),
     );
+    let binding = binding
+        .with_direction(
+            Box::new(WebModel),
+            "fixture direction".into(),
+            nekos::components::adv::Failure::Abort,
+            adv_portraits::install(&dir.path().join("cast"), &catalog),
+        )
+        .unwrap();
     let runtime = fixture_runtime(
         &dir.path().join("db"),
         Some(Box::new(PauseTwoOptions(0.into()))),
         WebModel,
+        catalog,
         Some(binding),
     )
     .await;

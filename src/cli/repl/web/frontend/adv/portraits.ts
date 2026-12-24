@@ -1,5 +1,3 @@
-import catalog from '../../../../../../assets/la-soleil/characters/v1-internal/manifest.json' with { type: 'json' }
-
 type Crop = { anchorY: number, crop: number }
 type Portrait = {
   id: string
@@ -32,7 +30,7 @@ function topSpace(h: Headroom) {
   return 'max(' + terms.join(', ') + ')'
 }
 
-// The build validates the catalog. Story pages can only select known IDs and
+// The host validates the catalog. Story pages can only select known IDs and
 // cameras. Resolve the entire shot once so everyone keeps a common baseline.
 export function portraitPack(pack: PortraitCatalog) {
   const actors = new Map(pack.actors.map(a => [a.id, a]))
@@ -61,4 +59,18 @@ export function portraitPack(pack: PortraitCatalog) {
   return { actors, shot, canvas: pack.canvas, pair: pack.pair, motion: pack.motion, capacity: pack.layouts.length }
 }
 
-export const portraits = portraitPack(catalog)
+// One immutable catalog per loaded client. The service worker never caches pack data.
+export let portraits: ReturnType<typeof portraitPack>
+
+export function installPortraits(catalog: PortraitCatalog) {
+  portraits = portraitPack(catalog)
+}
+
+export async function loadContent() {
+  const response = await fetch('/content.json', { cache:'no-store', mode:'same-origin' })
+  if (!response.ok) throw Error('无法读取作品信息')
+  const { portraits: layout, notice } = await response.json()
+  if (typeof notice !== 'string' || !notice.trim()) throw Error('缺少作品说明')
+  installPortraits(layout)
+  return notice
+}

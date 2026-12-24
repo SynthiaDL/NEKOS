@@ -66,8 +66,8 @@ flowchart TD
     vok{"终验与连续性\n均通过？"}
     budget{"已达\nmax_revision_rounds？"}
     abort["本轮失败报错（不推进 head）\n清理残缺物理会话并落盘 Failed"]
-    adv["绑定场景按配置对终稿执行 ADV 判景"]
-    commit["原子提交 CommitBatch\n校验预期 head 与 context_revision\n一次写入终稿、规划文档、可选换景记录、用量并推进 head"]
+    adv["绑定场景按配置对终稿执行 ADV 判景和立绘分镜"]
+    commit["原子提交 CommitBatch\n校验预期 head 与 context_revision\n一次写入终稿、规划文档、可选演出记录、用量并推进 head"]
     post["会话收尾（无返修 Reconcile / 有返修 Invalidate）\n交互式 REPL 回到等待输入后再触发下一轮空闲预热"]
 
     idle -. 同边界命中复用 .-> b1
@@ -115,10 +115,10 @@ flowchart TD
 | [src/components/writing/](../../src/components/writing) | 初稿/返修请求构造、原生历史选择与草稿校验 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/review/](../../src/components/review) | 独立审校项、终验、返修连续性、重复修正与提案否决合并 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/expression_tasks/](../../src/components/expression_tasks) | 模型专属表达识别、发言回合频次统计与来源绑定缓存 | [写作、审校与辅助生成](behavior/writing-and-review.md) |
-| [src/components/adv/](../../src/components/adv) | 终稿逐页背景选择和回放记录 | [Web 服务](architecture/web.md#adv-背景) |
+| [src/components/adv/](../../src/components/adv) | 终稿逐页判景、立绘分镜和回放记录 | [Web 服务](architecture/web.md#adv-立绘分镜) |
 | [src/components/options/](../../src/components/options) | 按需建议选项（严格只读视野与有界协议纠错） | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/scenes.rs](../../src/components/scenes.rs) / [turns/](../../src/components/turns) | 场景文件边界校验；回合完成、时间合法性校验与历史查询 | [运行时与配置架构](architecture/runtime.md) |
-| [src/config/](../../src/config) | 五份 TOML 解析、跨组件一致性校验与客户端 transport 准备 | [运行时与配置架构](architecture/runtime.md) |
+| [src/config/](../../src/config) | 启动和作品配置解析、跨组件一致性校验与客户端 transport 准备 | [运行时与配置架构](architecture/runtime.md) |
 | [src/cli/](../../src/cli) | 启动装配、`backend inspect/auth`、四层解耦 REPL（`command`/`execute`/`terminal`/`selector`） | [CLI 契约与交互架构](architecture/cli.md) |
 | [inference/src/](../../inference/src) | 统一推理契约、CLI 后端（`antigravity`/`codex-app-server`/`claude-code`）、两类 `CacheStrategy`、Compaction 状态机、`PrefixGroup`、物理会话所有权与隔离环境 | [模型后端](architecture/backends.md) |
 | [storage/src/](../../storage/src) | SQLite 持久化引擎、分支链读取、乐观并发提交、前台会话锁与非事实表 | [持久化与分支边界](architecture/persistence.md) |
@@ -132,7 +132,7 @@ flowchart TD
 | 你要做什么 | 应改动的位置 | 必做的同步事项 |
 | --- | --- | --- |
 | **新增一项业务能力 / 规划子阶段** | 对应 `src/components/<owner>/` + `src/orchestrator/` + `src/config/` | 在跟踪 TOML 补齐显式配置与独立 prompt；接入 `AttemptTrace` / `TurnProgress` / `:debug config` / `:debug` 视图；若改动模型视野，更新 [tests/projection_matrix.rs](../../tests/projection_matrix.rs) |
-| **新增或调整审校项（Audit）** | [review.toml](../../review.toml) + [runtime.toml](../../runtime.toml) + `prompts/review/`（如需新任务语义再改 `components/review/`） | 确认全局恰好存在一项 `continuity` 审校；核对 `world` 可见性、`history` 策略与 `prefix_scope` 前缀分组（同共享组须保持一致的 `history` 策略） |
+| **新增或调整审校项（Audit）** | [review.toml](../../content/nekopara/review.toml) + [runtime.toml](../../runtime.toml) + `prompts/review/`（如需新任务语义再改 `components/review/`） | 确认全局恰好存在一项 `continuity` 审校；核对 `world` 可见性、`history` 策略与 `prefix_scope` 前缀分组（同共享组须保持一致的 `history` 策略） |
 | **修改持久化文档格式或 SQL 布局** | 组件持久化边界 / `storage-schema/` + [storage-migrate/](../../storage-migrate/README.md) | 递增对应版本号；主程序严格拒绝旧格式；在 `storage-migrate` 新增步进式迁移（如 `migrate_vN_to_vM`）及回归测试 |
 | **新增或改动模型后端** | `inference/src/backends/` + `src/config/backends.rs` + `src/config/client.rs` + `src/cli/backend.rs` | 在 `runtime.toml` 显式声明 backend 段；CLI 后端须接入统一受管环境、进程树隔离、`backend inspect/auth` 与 `version.rs` 版本探测；不引入任何业务分支判断 |
 | **修改内置 Nekopara 人物指南/目录** | `prompts/` + [docs/reference/characterization-evidence.json](../reference/characterization-evidence.json) | 遵循[人物指南、事实与来源](authoring/characters.md)，运行 `cargo run -p nekos-tools --bin evidence -- check` |

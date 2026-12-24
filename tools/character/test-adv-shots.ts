@@ -5,14 +5,14 @@ import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { frameView, renderViews, type ViewInput } from './design/adv.ts'
 import { makeRectPng } from './test-fixtures/png.ts'
-import { decodePng } from './image/png.ts'
+import { decodePng, encodePng } from './image/png.ts'
 
 function fixture(t: TestContext): ViewInput {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nekos-adv-views-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const png = path.join(root, 'test.png'),
     background = path.join(root, 'room.png')
-  fs.writeFileSync(png, makeRectPng(160, 320, [45, 16, 115, 290], [221, 43, 73, 255], [243, 242, 237, 255]).buf)
+  fs.writeFileSync(png, makeRectPng(160, 320, [45, 16, 115, 290], [221, 43, 73, 255]).buf)
   fs.writeFileSync(background, makeRectPng(64, 32, [0, 0, 64, 32], [37, 89, 114, 255]).buf)
   return {
     png,
@@ -50,7 +50,7 @@ test('全身镜头沿用 ADV 贴底定位，如实报告对白遮挡的保护区
     assert(row.regions[0].clearance < 0 && row.regions[0].occludedHeight > 0)
   }
 })
-test('ADV 预览拒绝空白素材、无效保护区和取消任务，不能覆盖已有送审截图', async (t) => {
+test('ADV 预览拒绝空白素材、无效保护区和取消任务，不能覆盖已有截图', async (t) => {
   const args = fixture(t)
   await assert.rejects(
     renderViews({ ...args, regions: [{ left: 0, top: 33, width: 161, height: 30 }] }),
@@ -64,10 +64,15 @@ test('ADV 预览拒绝空白素材、无效保护区和取消任务，不能覆�
   assert.equal(fs.readFileSync(old, 'utf8'), 'protected')
   fs.writeFileSync(args.png, makeRectPng(160, 320, [0, 0, 0, 0]).buf)
   await assert.rejects(renderViews(args), /区域为空/)
+  fs.writeFileSync(args.png, makeRectPng(160, 320, [25, 10, 95, 290], [99, 43, 73, 255], [0, 255, 0, 255]).buf)
+  await assert.rejects(renderViews(args), /透明背景.*触边/)
 })
 test('在真实 ADV 中核验两种视口、无文字盲图、短长对白和相同人物注册', async (t) => {
   const input = fixture(t)
-  const original = fs.readFileSync(input.png)
+  const { width, height, rgba } = decodePng(fs.readFileSync(input.png))
+  rgba.set([33, 44, 55, 3], 0)
+  const original = encodePng(width, height, rgba)
+  fs.writeFileSync(input.png, original)
   const { blind, game, metrics } = await renderViews(input)
   assert.deepEqual(fs.readFileSync(input.png), original)
   assert.equal(blind.length, 2)
@@ -83,8 +88,9 @@ test('在真实 ADV 中核验两种视口、无文字盲图、短长对白和相
     assert.equal(a.actorTop, b.actorTop)
     assert.equal(a.actorLeft, b.actorLeft)
     assert.equal(a.actorWidth, b.actorWidth)
-    assert(a.sourceCutoffY > b.sourceCutoffY && b.sourceCutoffY > 142)
-    assert(a.boxTop > b.boxTop)
+    assert.equal(a.sourceCutoffY, b.sourceCutoffY)
+    assert(a.sourceCutoffY > 142)
+    assert.equal(a.boxTop, b.boxTop)
     assert(a.figure.screenTop >= 0 && b.figure.occludedHeight > 0)
     assert(b.regions[0].clearance > 0 && b.regions[0].occludedHeight === 0)
     const shots = [blind[i], game[2 * i], game[2 * i + 1]].map((f) => {
@@ -101,8 +107,8 @@ test('在真实 ADV 中核验两种视口、无文字盲图、短长对白和相
       assert.deepEqual(pixel(shot, width / 2, Math.floor(height / 3)), [221, 43, 73])
       assert.deepEqual(pixel(shot, 10, Math.floor(height / 3)), [37, 89, 114])
     }
-    // The wide dialogue floats above the stage edge. Sample inside both
-    // dialogue surfaces, outside the actor, and check the corner separately.
+    // A translucent shadow spans the stage. The original image still
+    // contributes to the corner, with identical shading at either length.
     const x = Math.round(width * 0.14)
     const y = Math.round(height * 0.93)
     assert.deepEqual(pixel(shots[0], x, y), [37, 89, 114])
@@ -110,8 +116,9 @@ test('在真实 ADV 中核验两种视口、无文字盲图、短长对白和相
       assert.notDeepEqual(pixel(shot, x, y), [37, 89, 114])
     }
     assert.deepEqual(pixel(shots[0], 10, height - 10), [37, 89, 114])
-    if (a.viewport === 'desktop') assert.deepEqual(pixel(shots[1], 10, height - 10), [37, 89, 114])
-    else assert.notDeepEqual(pixel(shots[1], 10, height - 10), [37, 89, 114])
+    const corner = pixel(shots[1], 10, height - 10)
+    assert.deepEqual(corner, pixel(shots[2], 10, height - 10))
+    assert(corner[2] < 114 && corner[2] > corner[0])
     assert.notDeepEqual(shots[1], shots[2])
   }
 })

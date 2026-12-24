@@ -214,11 +214,11 @@ impl Terminal {
         }
     }
 
-    pub fn banner(echo: Option<&SessionEcho>, warning: Option<&str>) -> Result<()> {
+    pub fn banner(notice: &str, echo: Option<&SessionEcho>, warning: Option<&str>) -> Result<()> {
         if let Some(warning) = warning {
             writeln!(io::stderr().lock(), "{warning}")?;
         }
-        banner(&mut io::stdout().lock(), echo)
+        banner(&mut io::stdout().lock(), notice, echo)
     }
 
     pub fn render_parse_feedback(feedback: &clap::Error) -> Result<()> {
@@ -323,10 +323,11 @@ impl Terminal {
     }
 }
 
-pub(super) fn banner(out: &mut impl Write, echo: Option<&SessionEcho>) -> Result<()> {
+pub(super) fn banner(out: &mut impl Write, notice: &str, echo: Option<&SessionEcho>) -> Result<()> {
     if !io::stdin().is_terminal() {
         return Ok(());
     }
+    writeln!(out, "{notice}")?;
     render_banner(out, echo)
 }
 
@@ -1249,7 +1250,7 @@ fn render_scenes(
 ) -> Result<()> {
     writeln!(out, "场景文件:")?;
     if files.is_empty() {
-        writeln!(out, "  (scenes/ 目录下未发现场景文件)")?;
+        writeln!(out, "  (当前作品的场景目录中未发现文件)")?;
     }
     for (path, scene) in files {
         writeln!(
@@ -1362,6 +1363,7 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             )?;
         }
     }
+    writeln!(out, "当前作品: {}", config.content_id)?;
     writeln!(out, "数据库路径: {}", config.database_path.display())?;
     writeln!(out, "返修轮数上限: {}", config.max_revision_rounds)?;
     writeln!(
@@ -1659,6 +1661,20 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
                 nekos::components::adv::Failure::Abort => "中止本轮",
             }
         )?;
+        if let Some(d) = &adv.direction {
+            writeln!(
+                out,
+                "  立绘分镜 {}:{}，与判景并行，失败时{}",
+                d.binding.backend,
+                d.binding.model,
+                match d.failure {
+                    nekos::components::adv::Failure::Neutral => "保留背景和正文",
+                    nekos::components::adv::Failure::Abort => "中止本轮",
+                }
+            )?;
+        } else {
+            writeln!(out, "  立绘分镜未启用或未安装本地素材")?;
+        }
         if let (Some(model), Some(effort), Some(policy)) =
             (&adv.image_model, &adv.image_effort, &adv.policy)
         {

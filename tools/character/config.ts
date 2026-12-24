@@ -1,6 +1,5 @@
 import fs from 'node:fs'
-import path from 'node:path'
-import { outputCompiler, type RoleOutput } from './contracts/output.ts'
+import type { outputCompiler } from './contracts/output.ts'
 import {
   isPlainObject,
   requireNonEmptyString as reqStr,
@@ -10,29 +9,17 @@ import {
   type ResolvedPath,
 } from './contracts/manifest-boundary.ts'
 
-const HERE = import.meta.dirname
-export const DEFAULT_CONFIG_PATH = path.join(HERE, 'pipeline-config.json')
+export type ArtRole = 'board_trial' | 'board_generate'
+export type AgentName = 'board_reply' | ArtRole
 
-// Structural vocabulary shared by startup checks and offline fixture builders.
-export const promptFields = {
-  design_producer: ['BRIEF', 'STANDARD', 'FEEDBACK', 'INPUTS'],
-  macro_plan: ['BRIEF', 'STANDARD', 'COUNT'],
-  macro_read: [],
-  macro_pick: ['BRIEF', 'STANDARD', 'OPTIONS'],
-  micro_game: ['STANDARD', 'BRIEF', 'VIEWS'],
-  micro_inspect: ['STANDARD', 'BRIEF', 'VIEWS'],
-  micro_identity: ['STANDARD', 'BRIEF', 'VIEWS'],
-  micro_compare: ['STANDARD', 'BRIEF', 'GOALS', 'VIEWS'],
-  micro_cross: ['STANDARD', 'SAMPLES'],
-  design_group: ['SAMPLES', 'OBSERVATIONS'],
-  production_plan: ['BRIEF', 'GOALS', 'LIMITS'],
-  design_choice: ['BRIEF', 'STANDARD', 'VIEWS'],
-  design_history: ['PREVIOUS', 'CURRENT', 'VIEWS'],
-} as const
-
-export type RoleName = keyof typeof promptFields
-export const ALL_PIPELINE_ROLES = Object.freeze(Object.keys(promptFields) as RoleName[])
-export type PipelineConfig = ReturnType<typeof validatePipelineConfig>
+export function agentTools(name: AgentName) {
+  switch (name) {
+    case 'board_reply': return { studio: false, imageGeneration: false }
+    case 'board_trial': return { studio: true, imageGeneration: false }
+    case 'board_generate': return { studio: true, imageGeneration: true }
+    default: throw new Error('未知工作台岗位')
+  }
+}
 
 const efforts = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export interface AgentSpec {
@@ -60,82 +47,61 @@ function timeout(value: unknown, field: string) {
 
 const PLACEHOLDER_RE = /\{\{([A-Z0-9_]+)\}\}/g
 
-export function validatePipelineConfig(raw: unknown, configDir = HERE) {
-  if (!isPlainObject(raw) || raw.schemaVersion !== 5) throw new TypeError('pipeline-config.json 版本无效')
-  only(raw, ['schemaVersion', 'budget', 'roles', 'studio'], 'config')
-  if (!isPlainObject(raw.studio)) throw new Error('缺少 GIMP 工作室配置 studio')
-  only(raw.studio, ['timeoutSec'], 'studio')
-  const studio = { timeoutSec: timeout(raw.studio.timeoutSec, 'studio.timeoutSec') }
-  if (!isPlainObject(raw.budget)) throw new TypeError('缺少显式 budget 配置')
-  only(raw.budget, ['maxTotalModelCalls', 'concurrency'], 'budget')
-  const budget = {
-    maxTotalModelCalls: reqPosInt(raw.budget.maxTotalModelCalls, 'budget.maxTotalModelCalls'),
-    concurrency: reqPosInt(raw.budget.concurrency, 'budget.concurrency'),
+export function readAgentSpec(
+  name: AgentName, r: unknown, configDir: string, fields: readonly string[],
+  compile: ReturnType<typeof outputCompiler>,
+) {
+  const p = 'roles.' + name
+  if (!isPlainObject(r)) throw new TypeError('缺少必需岗位 ' + name)
+  if (r.mode !== 'agent') throw new Error(p + ' 仅支持独立 agent，禁止直接执行命令')
+  only(
+    r,
+    [
+      'mode',
+      'backend',
+      'model',
+      'effort',
+      'sandbox',
+      'imageGeneration',
+      'allowSystemSkills',
+      'timeoutSec',
+      'promptFile',
+      'schemaFile',
+    ],
+    p,
+  )
+  if (r.backend !== 'codex') throw new Error(p + '.backend 仅支持 codex')
+  if (r.sandbox !== 'read-only') throw new Error(p + '.sandbox 必须使用 read-only')
+  const model = reqStr(r.model, p + '.model')
+  const effort = efforts.find((value) => value === r.effort)
+  if (!effort) throw new Error(p + '.effort 不支持: ' + String(r.effort))
+  const timeoutSec = timeout(r.timeoutSec, p + '.timeoutSec')
+  const imageGeneration = reqBool(r.imageGeneration, p + '.imageGeneration')
+  if (imageGeneration !== agentTools(name).imageGeneration)
+    throw new Error(p + '.imageGeneration 与岗位权限不匹配')
+  const allowSystemSkills = reqBool(r.allowSystemSkills, p + '.allowSystemSkills')
+  if (allowSystemSkills) throw new Error(p + ' 必须禁用 allowSystemSkills')
+  const promptFile = resolveSafeRelativePath(configDir, r.promptFile, p + '.promptFile', {
+    allowedExtensions: ['.txt', '.md'],
+  })
+  const schemaFile = resolveSafeRelativePath(configDir, r.schemaFile, p + '.schemaFile', {
+    allowedExtensions: ['.json'],
+  })
+  const output = compile(name, schemaFile)
+  const spec: AgentSpec = {
+    mode: r.mode,
+    backend: r.backend,
+    model,
+    effort,
+    sandbox: r.sandbox,
+    imageGeneration,
+    allowSystemSkills,
+    timeoutSec,
+    promptFile,
+    schemaFile,
   }
-  if (budget.concurrency > 8) throw new RangeError('budget.concurrency 不能超过 8')
-  if (!isPlainObject(raw.roles)) throw new Error('缺少显式 roles 配置')
-  only(raw.roles, ALL_PIPELINE_ROLES, 'roles')
-  const input = raw.roles
-  const compile = outputCompiler()
-  const outputs = {} as Record<RoleName, RoleOutput>
-  function role(name: RoleName): AgentSpec {
-    const p = 'roles.' + name
-    const r = input[name]
-    if (!isPlainObject(r)) throw new TypeError('缺少必需岗位 ' + name)
-    if (r.mode !== 'agent') throw new Error(p + ' 仅支持独立 agent，禁止直接执行命令')
-    only(
-      r,
-      [
-        'mode',
-        'backend',
-        'model',
-        'effort',
-        'sandbox',
-        'imageGeneration',
-        'allowSystemSkills',
-        'timeoutSec',
-        'promptFile',
-        'schemaFile',
-      ],
-      p,
-    )
-    if (r.backend !== 'codex') throw new Error(p + '.backend 仅支持 codex')
-    if (r.sandbox !== 'read-only') throw new Error(p + '.sandbox 必须使用 read-only')
-    const model = reqStr(r.model, p + '.model')
-    const effort = efforts.find((value) => value === r.effort)
-    if (!effort) throw new Error(p + '.effort 不支持: ' + String(r.effort))
-    const timeoutSec = timeout(r.timeoutSec, p + '.timeoutSec')
-    const imageGeneration = reqBool(r.imageGeneration, p + '.imageGeneration')
-    if (imageGeneration !== (name === 'design_producer'))
-      throw new Error(p + '.imageGeneration 原画主笔必须启用，其他岗位必须禁用')
-    const allowSystemSkills = reqBool(r.allowSystemSkills, p + '.allowSystemSkills')
-    if (allowSystemSkills) throw new Error(p + ' 必须禁用 allowSystemSkills')
-    const promptFile = resolveSafeRelativePath(configDir, r.promptFile, p + '.promptFile', {
-      allowedExtensions: ['.txt', '.md'],
-    })
-    const schemaFile = resolveSafeRelativePath(configDir, r.schemaFile, p + '.schemaFile', {
-      allowedExtensions: ['.json'],
-    })
-    outputs[name] = compile(name, schemaFile)
-    const spec: AgentSpec = {
-      mode: r.mode,
-      backend: r.backend,
-      model,
-      effort,
-      sandbox: r.sandbox,
-      imageGeneration,
-      allowSystemSkills,
-      timeoutSec,
-      promptFile,
-      schemaFile,
-    }
-    promptOf(spec, Object.fromEntries(promptFields[name].map((key) => [key, key])))
-    return spec
-  }
-  const roles = Object.fromEntries(
-    ALL_PIPELINE_ROLES.map((name) => [name, role(name)]),
-  ) as Record<RoleName, AgentSpec>
-  return { schemaVersion: raw.schemaVersion, studio, budget, roles, outputs }
+  promptOf(spec, Object.fromEntries(fields.map((key) => [key, key])))
+  return { spec, output }
 }
 
 export function renderPromptTemplate(templateText: string, vars: Record<string, string>, label = 'prompt') {

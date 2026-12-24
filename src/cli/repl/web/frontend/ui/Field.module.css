@@ -1,0 +1,13 @@
+.control {
+  min-width: 0; max-width: 100%; min-height: var(--control-height);
+  font: inherit; color: var(--ink); background: var(--input-bg);
+  border: 1px solid var(--field-line); border-radius: var(--control-radius);
+  padding: 8px 12px; accent-color: var(--accent);
+}
+.control:focus { outline: 2px solid var(--focus); outline-offset: -2px; border-color: transparent }
+.control:disabled { background: var(--paper); color: var(--muted) }
+.control::placeholder { color: var(--muted); opacity: 1 }
+.control[aria-invalid=true] { border-color: var(--danger) }
+.control option { background: var(--card); color: var(--ink) }
+textarea.control { font: var(--size)/1.5 var(--ui); width: 100%; max-height: min(26dvh, 192px); resize: vertical }
+@supports (field-sizing: content) { textarea.control { field-sizing: content; resize: none } }

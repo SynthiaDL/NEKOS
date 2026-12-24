@@ -9,7 +9,7 @@ async fn transport_preparation_failure_does_not_create_database_directory() {
     let database = directory.path().join("not-created/game.sqlite3");
     let mut file: toml::Value =
         toml::from_str(include_str!("../../tests/fixtures/config/runtime.toml")).unwrap();
-    file["database"] = database.to_str().unwrap().into();
+    file["databases"]["fixture"] = database.to_str().unwrap().into();
     // Binding validation succeeds, but transport preparation rejects a missing binary.
     file["llm_backends"]["codex_app_server"]["bin"] = directory
         .path()
@@ -22,7 +22,7 @@ async fn transport_preparation_failure_does_not_create_database_directory() {
         .unwrap()
         .resolve(runtime_path)
         .unwrap();
-    let error = super::run(config, runtime_path, None).await.unwrap_err();
+    let error = super::run(config, None).await.unwrap_err();
     assert!(
         format!("{error:#}").contains("CLI binary is not a file"),
         "{error:#}"

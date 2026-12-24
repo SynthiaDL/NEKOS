@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import type { AgentSpec, RoleName } from '../config.ts'
+import { agentTools, type AgentSpec, type AgentName } from '../config.ts'
 import { runProcess } from '../shared/process.ts'
 import { readCodexTurn } from './events.ts'
+import { collectGenerations } from './generations.ts'
 
 interface StudioOptions {
   python: string
@@ -13,7 +14,7 @@ interface StudioOptions {
 }
 
 interface AgentInput {
-  roleName: RoleName
+  roleName: AgentName
   cwd: string
   prompt: string
   attachImages?: string[]
@@ -35,6 +36,13 @@ function executable(variable: string, description: string) {
   return file
 }
 
+export function studioBinaries() {
+  return {
+    python: executable('NEKOS_GIMP_MCP_PYTHON', '装有 gimp-mcp 的 Python '),
+    console: executable('NEKOS_GIMP_CONSOLE', 'GIMP 控制台程序'),
+  }
+}
+
 function codexCommand() {
   if (process.env.CODEX_BIN) return process.env.CODEX_BIN
   if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
@@ -45,7 +53,7 @@ function codexCommand() {
 }
 
 // Codex parses user rules before opening a thread. Only inspect the prefix:
-// rule contents must stay local and the pipeline must never rewrite or skip them.
+// rule contents must stay local and the workbench must never rewrite or skip them.
 export function checkCodexRuleEncoding() {
   const home = process.env.CODEX_HOME || path.join(homedir(), '.codex')
   const dir = path.join(home, 'rules')
@@ -58,7 +66,7 @@ export function checkCodexRuleEncoding() {
     try {
       if (fs.readSync(fd, prefix) === 3 && prefix.toString('hex') === 'efbbbf') {
         throw new Error(
-          `Codex 规则文件 ${file} 含 UTF-8 BOM。请另存为无 BOM 的 UTF-8 后再 --resume。本次未启动岗位或扣减调用预算。`,
+          `Codex 规则文件 ${file} 含 UTF-8 BOM。请另存为无 BOM 的 UTF-8 后重试。本次未启动岗位。`,
         )
       }
     } finally {
@@ -72,12 +80,12 @@ export function buildAgentSpawnSpec(
   { roleName, cwd, prompt, outMsgFile, attachImages = [], studio }:
     AgentInput & { outMsgFile: string; studio?: StudioOptions },
 ) {
-  const producer = roleName === 'design_producer'
+  const tools = agentTools(roleName)
   if (
-    producer !== !!studio ||
+    tools.studio !== !!studio ||
     roleSpec.backend !== 'codex' ||
     roleSpec.sandbox !== 'read-only' ||
-    roleSpec.imageGeneration !== producer ||
+    roleSpec.imageGeneration !== tools.imageGeneration ||
     roleSpec.allowSystemSkills
   )
     throw new Error('岗位与工作室权限不匹配')
@@ -108,7 +116,8 @@ export function buildAgentSpawnSpec(
     const home = process.env.CODEX_HOME || path.join(homedir(), '.codex')
     for (const [k, v] of Object.entries({
       command: studio.python,
-      args: ['-I', path.join(import.meta.dirname, '../adapters/studio.py'), studio.folder, studio.console, cwd],
+      args: ['-I', path.join(import.meta.dirname, '../adapters/studio.py'), studio.folder, studio.console, cwd,
+        ...(tools.imageGeneration ? [] : ['--paint-only'])],
       startup_timeout_sec: studio.startup,
       tool_timeout_sec: studio.startup,
       required: true,
@@ -135,8 +144,7 @@ export function prepareCodexRole({ roleSpec, logDir, signal, studioTimeoutSec, .
   if (!prompt.trim()) throw new Error(roleName + ' 提示词不能为空')
   const studio = studioTimeoutSec === undefined ? undefined : {
     folder: logDir,
-    python: executable('NEKOS_GIMP_MCP_PYTHON', '装有 gimp-mcp 的 Python '),
-    console: executable('NEKOS_GIMP_CONSOLE', 'GIMP 控制台程序'),
+    ...studioBinaries(),
     startup: studioTimeoutSec,
   }
   fs.mkdirSync(logDir, { recursive: true })
@@ -152,7 +160,13 @@ export function prepareCodexRole({ roleSpec, logDir, signal, studioTimeoutSec, .
       const { code } = await runProcess({ ...spawn, cwd, eventsFile, stderrFile, timeoutSec: roleSpec.timeoutSec, signal })
       if (code !== 0) throw new Error(`${roleName} 退出码非零 (${code})，见 ${stderrFile}`)
       const outMsg = fs.readFileSync(outMsgFile, 'utf8')
-      return await readCodexTurn(eventsFile, outMsg, roleName)
+      const turn=await readCodexTurn(eventsFile, outMsg, roleName)
+      if(turn.generation) {
+        signal?.throwIfAborted()
+        collectGenerations(path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'),'generated_images'),
+          logDir,turn.generation)
+      }
+      return {response:turn.response}
     } catch (error) {
       fs.appendFileSync(stderrFile, '\n' + String(error) + '\n')
       throw error

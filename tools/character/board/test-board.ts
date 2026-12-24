@@ -2,6 +2,7 @@ import test, { type TestContext } from 'node:test'
 import type { RoleRunnerOptions } from '../agent/runner.ts'
 import type { ViewInput } from '../design/adv.ts'
 import type { Scope } from './protocol.ts'
+import { downloadName, sheetName } from './protocol.ts'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import fs from 'node:fs'
@@ -29,12 +30,12 @@ function checkJob(job: RoleRunnerOptions): asserts job is StudioJob {
   assert(job.attachImages)
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext,background?:number[]) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(),'nekos-board-'))
   t.after(() => fs.rmSync(base,{recursive:true,force:true}))
   const root = path.join(base,'session')
   const save = (name: string, obj: unknown) => fs.writeFileSync(path.join(base,name),JSON.stringify(obj))
-  const image = makeRectPng(120,160,[20,20,100,130])
+  const image = makeRectPng(120,160,[20,20,100,130],undefined,background)
   fs.writeFileSync(path.join(base,'test.png'),image.buf)
   save('preview.json', { image:'test.png', background:'test.png', camera:'thigh',
     lines:['hello','hello again'], frame:{canvas:{width:120,height:160},margin:4} })
@@ -129,8 +130,8 @@ test('角色目录预设按清单顺序导入素材，保留透明原画和共�
   assert.deepEqual(fs.readdirSync(dir).sort(),['blue.png','manifest.json','red.png'])
 })
 
-function fakeStudio(f: Fixture) {
-  const original: Buffer=fs.readFileSync(picture(f.root,f.lib,'v1'))
+function fakeStudio(f: Fixture,source='v1') {
+  const original: Buffer=fs.readFileSync(picture(f.root,f.lib,source))
   const image=(red: number,x=42,y=55)=>{
     const {width,height,rgba}=decodePng(original)
     rgba[(y*width+x)*4]=red
@@ -175,6 +176,134 @@ type RemovePlan=ReturnType<Room['previewRemoval']>
 const previewRemoval=(room:Room,kind:RemovePlan['kind'],id:string,action:RemovePlan['action']='delete')=>
   room.previewRemoval({kind,id,action,revision:room.status().revision})
 const remove=(...args:Parameters<typeof previewRemoval>)=>args[0].remove({plan:previewRemoval(...args),confirmed:true})
+
+test('版本改名只写所属清单，保留讨论、来源、采用和回收站中的稿件，拒绝过期与非法名称',async t=>{
+  const f=await fixture(t),stub=fakeStudio(f),room=workroom(f.root,f.lib,stub)
+  room.start(newTask(room))
+  assert.equal((await resultOf(room)).result,'v3')
+  const preview=await room.mix({source:'v3',levels:[50]},new AbortController().signal)
+  room.start(newTask(room,{mode:'mix',source:'v3',levels:[50],preview:preview.token}))
+  assert.equal((await resultOf(room)).result,'v4')
+  room.start(newTask(room,{mode:'generate',scope:{kind:'whole'}}))
+  assert.equal((await resultOf(room)).result,'v5')
+  const note=addQuestion(f.root,f.lib,{text:'here',mark:pin('v5',44,50),beside:'v1',paper:'white'})
+  room.adopt({confirmed:true,revision:room.status().revision,source:'v5'})
+  const label=(id:string,previous:string,name:unknown)=>({id,previous,name,confirmed:true,revision:room.status().revision})
+  const first=label('v5','生成稿 5','  巧克力-微笑.png ')
+  const stale=workroom(f.root,openLibrary(f.root),stub)
+  assert.throws(()=>room.rename({...first,confirmed:false}),/确认/)
+  for(const id of ['r1','v1-1','v999','../v1'])assert.throws(()=>room.rename({...first,id}),/底稿/)
+  for(const name of [null,'  ','.png','../bad','a\\b','NUL.png','no.','a:b','x\ny','\ud800','名'.repeat(81)])
+    assert.throws(()=>room.rename({...first,name}),/名称|文件名/)
+  const original=room.status().sheets.at(-1)!
+  const renamed=room.rename(first).sheets.at(-1)!
+  assert.deepEqual(renamed,{...original,customName:'巧克力-微笑'})
+  assert.throws(()=>room.rename(first),/过期/)
+  assert.throws(()=>room.rename({...first,revision:room.status().revision}),/名称已变化/)
+  assert.throws(()=>stale.rename({...first,revision:stale.status().revision}),/清单已变化/)
+  await stale.close()
+  room.rename(label('v3','分层试画 3','线稿'))
+  room.rename(label('v4','图层组合 4','线稿 50%'))
+  remove(room,'sheet','v4')
+  assert.equal(room.status().trash.at(-1)?.title,'V4 · 线稿 50%')
+  assert.throws(()=>room.rename(label('v4','线稿 50%','丢弃')),/底稿/)
+  remove(room,'sheet','v2')
+  room.rename(label('v1','first','初稿'))
+  remove(room,'sheet','v2','restore')
+  remove(room,'sheet','v4','restore')
+  await room.close()
+  const lib=openLibrary(f.root),again=workroom(f.root,lib,stub)
+  assert.deepEqual(lib.sheets.map(sheetName),['初稿','second','model','线稿','线稿 50%','巧克力-微笑'])
+  assert.deepEqual(lib.sheets.at(-1),renamed)
+  assert.equal(context(f.root,lib,note).thread.mark.image,'v5')
+  assert.equal(again.status().adoptions.at(-1)?.sheet,'v5')
+  assert.deepEqual(fs.readFileSync(picture(f.root,lib,'v5')),stub.paint)
+  const restored=again.rename({...first,revision:again.status().revision,previous:'巧克力-微笑',name:'生成稿 5'})
+  assert.equal(downloadName(restored.sheets.at(-1)!,'png'),'v5.png')
+  assert.equal(stub.calls.length,2)
+  await again.close()
+})
+
+test('网页改名支持双击、键盘和触控，跨页签防覆盖，名称用于筛选和下载',async t=>{
+  const f=await fixture(t),stub=fakeStudio(f),room=workroom(f.root,f.lib,stub)
+  room.start(newTask(room))
+  assert.equal((await resultOf(room)).result,'v3')
+  await room.close()
+  const {url,shutdown}=await serveBoard(f.root,0,stub.runner,stub)
+  t.after(shutdown)
+  await withBrowser(async({page,errors,setViewport})=>{
+    page.setDefaultTimeout(8000)
+    const button=(name:string)=>page.getByRole('button',{name,exact:true})
+    const pencil=button('重命名立绘 V3')
+    const field=page.getByLabel('版本名称')
+    const browser=page.context().browser()!
+    const second=await browser.newPage()
+    second.setDefaultTimeout(8000)
+    await page.goto(url)
+    await second.goto(url)
+    await second.getByRole('button',{name:'重命名立绘 V3'}).click()
+    await second.getByLabel('版本名称').fill('未提交')
+    await page.locator('.sheet').getByText('分层试画 3').dblclick()
+    await field.fill('不能/下载')
+    await page.getByRole('alert').waitFor()
+    assert(await button('保存名称').isDisabled())
+    await field.press('Escape')
+    const row=page.locator('.sheet:has(img[src="/image/v3"])')
+    await row.press('F2')
+    assert.equal(await field.inputValue(),'分层试画 3')
+    const name="巧克力-微笑 (A's)"
+    await field.fill(name)
+    await field.press('Enter')
+    await row.getByText(name).waitFor()
+    await second.getByText(/名称已在其他页面更改/).waitFor()
+    assert.equal(await second.getByLabel('版本名称').inputValue(),'未提交')
+    assert(await second.getByRole('button',{name:'保存名称'}).isDisabled())
+    await second.close()
+    await page.reload()
+    await button('双图对照').click()
+    const pair=page.getByLabel('选择对照图')
+    await pair.selectOption('v3')
+    await pencil.click()
+    await field.fill('临时名称')
+    await button('保存名称').click()
+    await page.locator('.pairlabel').filter({hasText:'临时名称'}).waitFor()
+    assert.equal(await pair.inputValue(),'v3')
+    await pencil.click()
+    await field.fill(name)
+    await button('保存名称').click()
+    await button('双图对照').click()
+    await page.getByLabel('搜索试稿').fill('微笑')
+    await row.getByText(name).waitFor()
+    assert.equal(await page.locator('.rename-item').count(),1)
+    await row.click()
+    await button('组合评看').click()
+    await button('选择版本').click()
+    await page.getByLabel('筛选试稿').fill('微笑')
+    await page.locator('.pick-list label').getByText(name,{exact:false}).waitFor()
+    assert.equal(await page.locator('.pick-list label').count(),1)
+    await button('开始评看').click()
+    await button('关闭评看').click()
+    await page.locator('dialog.review').waitFor({state:'detached'})
+    await button('采用').click()
+    for(const ext of ['png','xcf']){
+      const [file]=await Promise.all([page.waitForEvent('download'),page.getByText('下载 '+ext.toUpperCase()).click()])
+      assert.equal(file.suggestedFilename(),name+'.'+ext)
+      const original=path.join(f.root,'editions','v3',ext==='png'?'images/v3.png':'master.xcf')
+      assert.deepEqual(fs.readFileSync(await file.path()),fs.readFileSync(original))
+    }
+    await setViewport(390,844,{mobile:true})
+    await button('回到画布').click()
+    await button('素材库').click()
+    await pencil.click()
+    await button('恢复原名').click()
+    await button('保存名称').click()
+    await field.waitFor({state:'detached'})
+    await page.getByLabel('搜索试稿').fill('')
+    await row.getByText('分层试画 3').waitFor()
+    assert.equal(stub.calls.length,1)
+    assert.deepEqual(errors,{pageErrors:[],consoleErrors:[]})
+  })
+})
 
 test('删除和恢复讨论分支保留编号，重启和永久清除不串入另一条讨论',async t=>{
   const f=await fixture(t)
@@ -414,6 +543,47 @@ test('实际观感按版本存放，允许重分类，过期写入、参考图�
   await again.close()
 })
 
+test('生成、分层试画和组合恢复 GIMP 清零的透明 RGB，严格核验保留区且不覆盖交稿',async t=>{
+  const f=await fixture(t,[78,93,122,0]),studio=fakeStudio(f)
+  const room=workroom(f.root,f.lib,studio)
+  const exported=(bytes:Buffer,first=[0,0,0,0])=>{
+    const {width,height,rgba}=decodePng(bytes)
+    for(let i=0;i<rgba.length;i+=4)if(!rgba[i+3])rgba.fill(0,i,i+3)
+    rgba.set(first,0)
+    return encodePng(width,height,rgba)
+  }
+  const intended=studio.paint,mixed=studio.mixed
+  studio.paint=exported(intended)
+  studio.under=exported(studio.original)
+  studio.mixed=exported(mixed)
+  for(const mode of ['generate','trial']){
+    const task=newTask(room,{mode})
+    room.start(task)
+    const {result}=await resultOf(room)
+    assert(result)
+    assert.deepEqual(fs.readFileSync(picture(f.root,f.lib,result)),intended)
+    assert.equal(f.lib.sheets.at(-1)?.origin?.delta?.bounds.width,1)
+    const dir=path.join(f.root,'work',task.request)
+    const submitted=path.join(dir,'f'.repeat(32),'candidate.png')
+    assert.deepEqual(fs.readFileSync(submitted),studio.paint)
+    assert.throws(()=>limitsFor(picture(f.root,f.lib,'v1'),task.scope as Scope)(submitted),/授权范围外/)
+  }
+  const levels=[50],source='v4'
+  const preview=await room.mix({source,levels},new AbortController().signal)
+  assert.deepEqual(preview.bytes,mixed)
+  room.start(newTask(room,{mode:'mix',levels,source,preview:preview.token}))
+  assert.equal((await resultOf(room)).result,'v5')
+  assert.deepEqual(fs.readFileSync(picture(f.root,f.lib,'v5')),mixed)
+  for(const first of [[3,0,0,0],[0,0,0,1]]){
+    studio.paint=exported(intended,first)
+    room.start(newTask(room,{mode:'generate',scope:{kind:'whole',protected:[{left:0,top:0,width:5,height:5}]}}))
+    assert.equal((await resultOf(room)).status,'failed')
+  }
+  assert.deepEqual(fs.readFileSync(picture(f.root,f.lib,'v1')),studio.original)
+  assert.equal(openLibrary(f.root).sheets.at(-1)?.id,'v5')
+  await room.close()
+})
+
 test('保留框优先于整幅和局部授权，轮廓保护不把内部舍入差当成轮廓变化',async t=>{
   const f=await fixture(t),stub=fakeStudio(f),file=path.join(f.base,'change.png')
   const original=picture(f.root,f.lib,'v1')
@@ -466,6 +636,150 @@ test('组合委托预览不派工，逐一确认参考顺序和用途，原话�
   assert.deepEqual(s.origin.direction,direction)
   assert.deepEqual(s.origin.delta,{contour:0,bounds:{left:42,top:55,width:1,height:1}})
   await room.close()
+})
+
+async function captured(t:TestContext){
+  const f=await fixture(t),studio=fakeStudio(f),thread=randomUUID()
+  const frames=[studio.image(214),makeRectPng(96,140,[11,15,79,119]).buf]
+  const folder=path.join(f.base,thread)
+  fs.mkdirSync(folder)
+  frames.forEach((bytes,i)=>fs.writeFileSync(path.join(folder,i+'.png'),bytes))
+  const room=workroom(f.root,f.lib,{...studio,runner:async job=>{
+    collectGenerations(f.base,job.logDir,{thread,calls:2,opened:['0.png']})
+    return studio.runner(job)
+  }})
+  room.start(newTask(room,{mode:'generate'}))
+  assert.equal((await resultOf(room)).result,'v3')
+  await room.close()
+  return {f,frames,studio,source:'v3',signal:new AbortController().signal}
+}
+
+test('另存直出按实际序号保留原图和成稿，重启可继续试画与生成，须重新授权',async t=>{
+  const {f,frames,studio,source,signal}=await captured(t)
+  const room=workroom(f.root,f.lib,studio)
+  const preview=room.previewDirect(source,2)
+  assert.deepEqual(preview.bytes,frames[1])
+  const input={source,index:2,preview:preview.token,revision:room.status().revision,confirmed:true}
+  for(const patch of [{confirmed:false},{revision:'stale'},{source:'v1'},{source:'r1'},{index:0},{index:'2'},{index:3},{index:1},{preview:'other'}])
+    await assert.rejects(room.saveDirect({...input,...patch},signal),/确认|底稿|直出/)
+  assert.throws(()=>room.start(newTask(room,{source:'direct/v3/2'})),/底稿/)
+  assert.throws(()=>room.adopt({...input,source:'direct/v3/2'}),/底稿/)
+  const [a,b]=await Promise.all([room.saveDirect(input,signal),room.saveDirect(input,signal)])
+  assert.equal(a.id,'v4')
+  assert.equal(b.id,a.id)
+  assert.equal((await room.saveDirect({...input,revision:room.status().revision},signal)).id,a.id)
+  assert.equal(room.status().sheets.length,5)
+  assert.equal(room.status().tasks.length,0)
+  assert.equal(room.status().adoptions.length,0)
+  assert.equal(studio.calls.length,1)
+  assert.throws(()=>remove(room,'sheet',source),/引用/)
+  remove(room,'sheet',a.id)
+  remove(room,'sheet',a.id,'restore')
+  await room.close()
+  const lib=openLibrary(f.root),copied=lib.sheets.at(-1)!
+  assert.deepEqual(copied.origin,{kind:'direct',source,index:2})
+  assert.deepEqual([copied.width,copied.height,copied.views.length],[96,140,5])
+  assert.deepEqual(fs.readFileSync(picture(f.root,lib,copied.id)),frames[1])
+  assert.deepEqual(fs.readFileSync(picture(f.root,lib,source)),studio.paint)
+  assert(!fs.existsSync(path.join(f.root,'editions',copied.id,'master.xcf')))
+  const agent=fakeStudio({...f,lib},copied.id),again=workroom(f.root,lib,agent)
+  for(const mode of ['trial','generate']){
+    const task=newTask(again,{mode,source:copied.id,refs:[]})
+    assert.throws(()=>again.start({...task,confirmed:false}),/确认/)
+    assert.throws(()=>again.start({...task,scope:{kind:'local',regions:[]}}),/框选/)
+    again.start(task)
+    assert.equal((await resultOf(again)).status,'ready')
+    assert.equal(lib.sheets.at(-1)?.origin?.source,copied.id)
+  }
+  assert.deepEqual(agent.calls.map(job=>job.attachImages.length),[1,1])
+  assert.equal(again.status().adoptions.length,0)
+  await again.close()
+})
+
+test('另存直出拒绝替换、触边、尺寸不符和中途变化，停服不发布半成品',async t=>{
+  const {f,frames,studio,source,signal}=await captured(t)
+  const gates:Gate[]=[]
+  const room=workroom(f.root,f.lib,{...studio,views:async input=>{
+    const gate=Promise.withResolvers<void>()
+    gates.push(gate)
+    await gate.promise
+    return f.views(input)
+  }})
+  const file=path.join(f.root,'editions',source,'direct','1.png')
+  const save=()=>room.saveDirect({source,index:1,preview:room.previewDirect(source,1).token,
+    confirmed:true,revision:room.status().revision},signal)
+  const first=room.previewDirect(source,1)
+  fs.writeFileSync(file,frames[1])
+  await assert.rejects(room.saveDirect({source,index:1,preview:first.token,confirmed:true,revision:room.status().revision},signal),/过期/)
+  await assert.rejects(save(),/尺寸/)
+  fs.writeFileSync(file,makeRectPng(120,160,[0,2,74,116]).buf)
+  await assert.rejects(save(),/触边/)
+  fs.writeFileSync(file,frames[0])
+  const changing=save()
+  assert.throws(()=>remove(room,'sheet',source),/预览/)
+  fs.writeFileSync(file,studio.image(117))
+  gates[0].resolve()
+  await assert.rejects(changing,/直出发生变化/)
+  const pending=save(),closing=room.close()
+  gates[1].resolve()
+  await assert.rejects(pending,/abort/i)
+  await closing
+  assert(!fs.readdirSync(f.root).some(s=>s.startsWith('.art-direct-')))
+  assert.equal(openLibrary(f.root).sheets.at(-1)?.id,source)
+})
+
+test('评看直出可选帧另存、继续试画或直接进入生成，保持成稿和未提交的标注',async t=>{
+  const {f,frames,studio}=await captured(t)
+  const {url,shutdown}=await serveBoard(f.root,0,studio.runner,studio)
+  t.after(shutdown)
+  await withBrowser(async({page,setViewport,errors})=>{
+    page.setDefaultTimeout(8500)
+    const btn=(name:string)=>page.getByRole('button',{name,exact:true})
+    const click=(name:string)=>btn(name).click()
+    await page.goto(url+'#review=v3,v1')
+    await page.getByLabel('整体观感与适用对白').fill('还没保存')
+    await click('查看直出 · 2 张')
+    await page.getByLabel('选择这版的直出').selectOption('2')
+    await click('下一版')
+    await page.getByText(/此版本没有第 2 张直出/).waitFor()
+    assert.equal(await btn('基于直出生成').count(),0)
+    await click('上一版')
+    await page.locator('.review-card[data-active=true] img[src^="blob:"]').waitFor()
+    assert.equal(await btn('前往采用').count(),0)
+    await click('另存为立绘版本')
+    await btn('打开已存版本 V4').waitFor()
+    const copied=openLibrary(f.root)
+    assert.deepEqual(fs.readFileSync(picture(f.root,copied,'v4')),frames[1])
+    await click('返回成稿')
+    assert.equal(await page.getByLabel('整体观感与适用对白').inputValue(),'还没保存')
+    await click('放弃更改')
+    await page.getByLabel('评看画面').selectOption('raw2')
+    await click('基于直出试画')
+    await page.locator('.studio .raster img[src="/image/v4"]').waitFor()
+    await page.getByLabel('创作目标').fill('只改选区')
+    assert(await btn('确认试画范围').isDisabled())
+    assert.equal(await page.locator('.ref-brief').count(),0)
+    await click('采用')
+    await page.getByText('下载 PNG').waitFor()
+    assert.equal(await page.locator('a[href^="/master/"]').count(),0)
+    await page.goto(url+'#review=v3')
+    await page.reload()
+    await setViewport(390,844,{mobile:true})
+    await click('查看直出 · 2 张')
+    await setViewport(740,320,{mobile:true})
+    await click('基于直出生成')
+    await page.getByLabel('创作目标').waitFor()
+    assert.equal(await page.getByLabel('创作目标').inputValue(),'')
+    assert.equal(await btn('框选局部').getAttribute('aria-pressed'),'true')
+    assert(await btn('确认生成范围').isDisabled())
+    assert.match(await page.locator('.source strong').innerText(),/V5 · V3 直出 1/)
+    const lib=openLibrary(f.root)
+    assert.deepEqual(fs.readFileSync(picture(f.root,lib,'v5')),frames[0])
+    assert.equal(lib.sheets.length,6)
+    assert.equal(studio.calls.length,1)
+    assert(!fs.existsSync(path.join(f.root,'adoptions')))
+    assert.deepEqual(errors,{pageErrors:[],consoleErrors:[]})
+  })
 })
 
 test('直出只从本次会话取图，保留导入次序，其他会话和未选直出不能泄漏给讨论岗',async t=>{

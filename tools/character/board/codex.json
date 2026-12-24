@@ -1,0 +1,12 @@
+{
+  "mode": "agent",
+  "backend": "codex",
+  "model": "gpt-6.3-astra",
+  "effort": "medium",
+  "sandbox": "read-only",
+  "imageGeneration": false,
+  "allowSystemSkills": false,
+  "timeoutSec": 300,
+  "promptFile": "reply.txt",
+  "schemaFile": "reply.schema.json"
+}

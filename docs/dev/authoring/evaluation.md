@@ -1,6 +1,6 @@
 # 实验、评估与专项回归场景
 
-实验工具见 [tools/README.md](../../../tools/README.md)，日常游玩场景见 [scenes/README.md](../../../scenes/README.md)。实验工具优先复用生产请求构造与校验逻辑；若有意识偏离生产管线，须在工具说明中标明。
+实验工具见 [tools/README.md](../../../tools/README.md)，日常游玩场景见 [content/nekopara/scenes/README.md](../../../content/nekopara/scenes/README.md)。实验工具优先复用生产请求构造与校验逻辑；若有意识偏离生产管线，须在工具说明中标明。
 
 ## 可复现输入与产物归属
 
@@ -26,12 +26,12 @@
 - 精简目录后上述问题全部降至 0/2（椰子对红豆全部 29 句台词中 0 次直呼“红豆”）；同时验证暴露出 `shigure_kashou:playful_domestic` 因共同指南保留唯一“新婚体验”示例仍 2/2 触发“新婚夫妻”，随后已在指南与目录两侧泛化。
 - **范围限制**：仅覆盖固定历史上下文的单回合初稿重放，未验证上游识别连锁变化与全新长会话漂移；巧克力受既有长历史惯性影响仍偶发疑问句尾叠“吗喵”，相关表达规则暂保持不变。
 
-## 专项回归场景（`scenes/eval-*.toml`）
+## 专项回归场景（`content/nekopara/eval/scenes/eval-*.toml`）
 
-仓库 `scenes/eval-*.toml`（不包含在用户发布包中）用于短上下文 prompt 与人设回归。场景 `context` 中的方括号旁白是已经成立的历史与起始状态，不是在第一轮现场朗读的文字。每次比较 prompt 时请从新 session 开始，避免前一次输出污染结果：
+仓库 `content/nekopara/eval/scenes/eval-*.toml`（不包含在用户发布包中）用于短上下文 prompt 与人设回归。场景 `context` 中的方括号旁白是已经成立的历史与起始状态，不是在第一轮现场朗读的文字。每次比较 prompt 时请从新 session 开始，避免前一次输出污染结果：
 
 ```text
-:session new eval-cinnamon-private-intimacy
+:session new --file content/nekopara/eval/scenes/eval-cinnamon-private-intimacy.toml
 嘉祥：*慢慢揉桂的折耳*今天不急，陪桂把这壶茶喝完。
 ```
 

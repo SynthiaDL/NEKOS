@@ -8,8 +8,10 @@ NEKOS 是一个在命令行运行的**多角色日常群像互动程序**，默�
 
 ## 第一步：获取 NEKOS
 
-- **Windows x64 预编译包**：将 ZIP 完整解压到自己可写、位于 Git 仓库之外的目录，在含有 `run.cmd` 的目录打开 PowerShell。下文的 `./run.sh` 在 Windows 上写作 `.\run.cmd`。包内的配置、登录状态和存档会随目录保留。
-- **Linux x64 预编译包**：解压发布包后进入目录，使用 `./run.sh` 启动。
+下载对应平台的引擎包和同一版的 NEKOPARA 作品 ZIP。先解压引擎，再把作品 ZIP 解压到启动脚本所在目录。完成后，启动脚本旁应有 [runtime.toml](../../runtime.toml)、[作品入口](../../content/nekopara/pack.toml)所在的 `content/` 和 `prompts/`。如果已有配置，请先解压到临时目录，按[切换作品](custom-scenes.md#切换作品)合并设置。
+
+- **Windows x64 预编译包**：选择自己可写、位于 Git 仓库之外的安装目录，在含有 `run.cmd` 的目录打开 PowerShell。下文的 `./run.sh` 在 Windows 上写作 `.\run.cmd`。包内的配置、登录状态和存档会随目录保留。
+- **Linux x64 预编译包**：进入安装目录，使用 `./run.sh` 启动。
 - **从源码运行（Linux / Windows）**：安装 Rust 工具链后，在仓库根目录使用 `cargo run -- --config runtime.toml` 启动（下文中 `./run.sh ...` 均可等价替换为 `cargo run -- --config runtime.toml ...`；注：Windows 下 CLI 后端的真实环境隔离尚待实测验收）。
 
 如果 Windows 启动时提示缺少 `VCRUNTIME140.dll`，请安装 [Microsoft Visual C++ x64 运行库](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。

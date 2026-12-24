@@ -1,5 +1,4 @@
-import type { ActorSpec, Cell } from '../contracts/spec.ts'
-import { type AgentContext, charge } from './tasks.ts'
+import type { RoleRunner } from './runner.ts'
 import { runIsolated } from './request.ts'
 import { evidenceCopies } from './receipts.ts'
 import fs from 'node:fs'
@@ -8,10 +7,8 @@ import { decodePng } from '../image/png.ts'
 import { checkXcfHeader } from '../image/xcf.ts'
 import { requireNonEmptyString } from '../contracts/manifest-boundary.ts'
 import type { RoleOutput } from '../contracts/output.ts'
-import { promptOf, renderPromptTemplate, type PipelineConfig } from '../config.ts'
+import { promptOf, type AgentSpec, type ArtRole } from '../config.ts'
 import { writeJsonAtomic } from '../shared/files.ts'
-
-export const standardPath = path.join(import.meta.dirname, '../design/standard.md')
 
 export function submission(folder: string, raw: unknown, output: RoleOutput) {
   const reply = output.decode(raw)
@@ -27,22 +24,28 @@ export function submission(folder: string, raw: unknown, output: RoleOutput) {
   const { width, height } = decodePng(fs.readFileSync(file))
   return { summary, file, xcf, width, height }
 }
+
 interface Workshop {
-  config: PipelineConfig
-  role: 'design_producer'
+  role: ArtRole
+  spec: AgentSpec
+  output: RoleOutput
+  startup: number
   folder: string
   images: string[]
   variables: Record<string, string>
+  expectedPrompt?: string
   charge: () => void
-  runner: AgentContext['roleRunner']
+  runner: 'codex' | RoleRunner
   signal?: AbortSignal
 }
-export async function studioCall(job: Workshop) {
-  const { config, role, folder, images, variables, signal, runner } = job
-  const spec = config.roles[role]
-  const output = config.outputs[role]
+
+export async function paintInStudio(job: Workshop) {
+  const { spec, output, role, folder, images, variables, signal, runner } = job
   output.readSchema()
   const prompt = promptOf(spec, variables)
+  if(job.expectedPrompt!==undefined&&prompt!==job.expectedPrompt)throw Error('委托内容已变化，请重新确认')
+  fs.mkdirSync(folder,{recursive:true})
+  fs.writeFileSync(path.join(folder,'commission.txt'),prompt,{flag:'wx'})
   const inputs = path.join(folder, 'inputs')
   fs.mkdirSync(inputs, { recursive: true })
   const proof = evidenceCopies(images, inputs)
@@ -51,7 +54,7 @@ export async function studioCall(job: Workshop) {
     roleName: role,
     roleSpec: spec,
     logDir: folder,
-    studioTimeoutSec: config.studio.timeoutSec,
+    studioTimeoutSec: job.startup,
     prompt,
     attachImages: proof.copies,
     signal,
@@ -61,34 +64,4 @@ export async function studioCall(job: Workshop) {
   const selected = submission(folder, reply, output)
   writeJsonAtomic(path.join(folder, 'response.json'), reply)
   return selected
-}
-
-export function makeBatch(ctx: AgentContext, spec: ActorSpec, label = '') {
-  return {
-    spec,
-    config: ctx.config,
-    signal: ctx.signal,
-    runner: ctx.roleRunner,
-    emit: ctx.emit,
-    charge(role: string, id: string) {
-      ctx.emit(role + ' · ' + label + id + ' · ' + (ctx.budget.totalModelCalls + 1) + '/' + ctx.budget.maxCalls)
-      charge(ctx)
-    },
-  }
-}
-export type Batch = ReturnType<typeof makeBatch>
-
-export function brief(spec: ActorSpec, cell: Cell) {
-  const file = path.resolve(import.meta.dirname, '../prompts/design-brief.txt')
-  return renderPromptTemplate(fs.readFileSync(file, 'utf8'), {
-    NAME: spec.name,
-    IDENTITY: spec.identity,
-    POSE: cell.pose.label,
-    ACTION: cell.pose.brief,
-    OUTFIT: cell.outfit.label,
-    COSTUME: cell.outfit.brief,
-    DESIGN: spec.accessories.join('、'),
-    CANVAS: JSON.stringify(spec.canvas),
-    BACKGROUND: JSON.stringify(spec.background),
-  })
 }

@@ -1,24 +1,20 @@
-import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
-import { render } from 'solid-js/web'
+import { loadContent } from './adv/portraits.ts'
+import { createEffect, createSignal, onFlush, onSettled, Show } from 'solid-js'
+import { render } from '@solidjs/web'
 import { createClient } from './client.ts'
 import { createDialog } from './dialog.tsx'
 import { createReader } from './reader.tsx'
-import { quote, shortcut } from './actions.ts'
-import { CommandHelp, Guide, Home, Icon, Status, titles, type Menu } from './controls.tsx'
+import { quote } from './actions.ts'
+import { CommandHelp, Guide, Status } from './controls.tsx'
+import { Composer } from './ui/Composer.tsx'
+import { IconButton } from './ui/Button.tsx'
+import { MenuList, titles, type Menu } from './ui/MenuList.tsx'
+import { ChoiceActions, Choices } from './ui/Choices.tsx'
+import { ConfirmationView, type Confirmation } from './ui/Confirmation.tsx'
 import type { Result } from './boundary.ts'
 import { Menus } from './menus.tsx'
 
-type Confirmation = {
-  title: string
-  message: string
-  preview?: string
-  accept: string
-  action: () => void
-  append?: () => void
-  logout?: boolean
-}
-
-function App() {
+function App(notice: string) {
   let draft!: HTMLTextAreaElement
   const panel = createDialog()
   const [page, setPage] = createSignal<Menu>()
@@ -37,7 +33,11 @@ function App() {
     reset(n => n + 1)
   })
   const { session, active, busy, locked, state, warn, hint, setHint } = client
-  const reader = createReader(client, () => draft.focus(), turn => openPage('saves', undefined, turn))
+  const reader = createReader(client, () => draft.focus({preventScroll:true}),
+    turn => openPage('saves', undefined, turn), () => openPage('ideas'))
+  const [editingHint, setEditingHint] = createSignal(false)
+  const stageIdeas = () => reader.ready() && page() === 'ideas'
+  const choosing = () => stageIdeas() && !!session()?.options.length && !editingHint()
   const retry = () => state()?.retry
   const subtitle = () => {
     const s = session()
@@ -64,6 +64,7 @@ function App() {
   }
   function openPage(id: Menu, parent?: Menu, turn?: number) {
     if (client.online() && !client.confirming()) warn('')
+    if (id === 'ideas' && page() !== 'ideas') setEditingHint(false)
     setBack(parent)
     setForkTurn(turn)
     if (id !== 'confirm') setConfirmation(undefined)
@@ -83,25 +84,28 @@ function App() {
 
   // A different tab can change the current target even with a modal open.
   // Drop stale actions once the new snapshot is published.
-  createEffect(on(state, (next, previous) => {
+  createEffect(state, (next, previous) => {
     if (!next || !previous || previous.version === next.version) return
     const from = previous.session, to = next.session
     const switched = from?.id !== to?.id
     const changed = switched || from?.player !== to?.player
-    if (changed) {
-      reader.resume()
-      draft.blur()
-      reset(n => n + 1)
-    }
-    if (changed || page() === 'confirm' || page() === 'result') close()
-    if (!switched && to && from && to.count > from.count) announce('第 ' + to.count + ' 回合已保存')
-    if (changed && !client.notice()) warn('存档或角色已更新，请核对当前进度。', 'info')
-  }))
-  createEffect(() => {
-    if (client.notice() && client.noticeKind() === 'success') {
-      const timer = setTimeout(() => warn(''), 4500)
-      onCleanup(() => clearTimeout(timer))
-    }
+    // Read the published edit and close stale native dialogs after the DOM commit.
+    onFlush(() => {
+      if (!hint()) setEditingHint(false)
+      if (changed) {
+        reader.resume()
+        draft.blur()
+        reset(n => n + 1)
+      }
+      if (changed || page() === 'confirm' || page() === 'result') close()
+      if (!switched && to && from && to.count > from.count) announce('第 ' + to.count + ' 回合已保存')
+      if (changed && !client.notice()) warn('存档或角色已更新，请核对当前进度。', 'info')
+    })
+  })
+  createEffect(() => client.noticeKind() === 'success' && client.notice(), notice => {
+    if (!notice) return
+    const timer = setTimeout(() => warn(''), 4500)
+    return () => clearTimeout(timer)
   })
   function leave(event: BeforeUnloadEvent) {
     if (client.hasDrafts()) {
@@ -109,15 +113,19 @@ function App() {
       event.returnValue = true
     }
   }
-  window.addEventListener('beforeunload', leave)
-  onCleanup(() => window.removeEventListener('beforeunload', leave))
+  onSettled(() => {
+    window.addEventListener('beforeunload', leave)
+    return () => window.removeEventListener('beforeunload', leave)
+  })
 
   function useSuggestion(text: string) {
     client.setDraft(text)
     close()
     reader.compose()
   }
-  async function run(input: string, options: { fromDraft?: boolean; hint?: string; confirmed?: boolean; preview?: string } = {}) {
+  async function run(input: string, options: {
+    fromDraft?: boolean; hint?: string; confirmed?: boolean; preview?: string; directChoice?: boolean
+  } = {}) {
     if (!input.trim() || busy()) return
     const { fromDraft, confirmed, hint, preview } = options
     let prefill: string | undefined, listing = false
@@ -125,7 +133,14 @@ function App() {
     const version = state()?.version
     const source = page()
     const at = confirmed ? undefined : reviewTurn()
+    const leaveChoices = options.directChoice && at === undefined
     await client.perform(async () => {
+      // A new turn can arrive by SSE before the HTTP reply, or without it.
+      // Unpause the reader first, but keep the choices for a review confirmation.
+      if (leaveChoices) {
+        close()
+        reader.resume()
+      }
       const result = await client.execute(input, false, fromDraft, {reviewTurn: at, hint})
       // Only the host's command parser knows whether this input advances the story.
       if (result.confirmTurn) {
@@ -142,9 +157,11 @@ function App() {
         return
       }
       if (result.accepted) {
-        reader.resume()
-        if (result.options && original === session()?.id) openPage('ideas')
-        else close()
+        if (!leaveChoices) {
+          if (!result.options || source !== 'ideas') reader.resume()
+          if (result.options && original === session()?.id) openPage('ideas')
+          else close()
+        }
         await client.sync()
         return
       }
@@ -199,7 +216,7 @@ function App() {
   }
   return <>
     <header>
-      <button id="menu" aria-label="打开菜单" onClick={() => openPage('home')}>☰</button>
+      <IconButton id="menu" icon="menu" aria-label="打开菜单" onClick={() => openPage('home')}/>
       <div><b>NEKOS</b>
         <Show when={session()}>{s => <span id="identity"><span>{s().player}</span></span>}</Show>
         <small id="subtitle">{subtitle()}</small>
@@ -208,80 +225,45 @@ function App() {
       <span title={client.connection()} id="link" data-ok={String(client.online())}>{client.connection()}</span>
     </header>
     <span id="status-text" class="sr-only" role="status">{announcement()}</span>
-    <Show when={!page()}><Status client={client} modal={false}/></Show>
+    <Show when={!page()}><Status client={client} modal={false} theme={reader.active() ? 'adv' : 'text'}/></Show>
     <reader.Readers/>
-    <footer id="composer" hidden={!session() || (reader.ready() && !reader.writing())}
-      onKeyDown={e => { if (e.key === 'Escape' && !e.isComposing) reader.resume() }}>
-      <Show when={reader.writing() && (reader.excerpt() || reviewTurn() !== undefined)}>
-        <div id="reply-info">
-          <Show when={reader.excerpt()}><div id="reply-context">{reader.excerpt()}</div></Show>
-          <Show when={reviewTurn() !== undefined}>
-            <div id="reviewing">
-              <span>{reviewText()}</span>
-              <button onClick={() => openPage('saves', undefined, reviewTurn())}>从此分叉</button>
-            </div>
-          </Show>
-        </div>
-      </Show>
-      <nav aria-label="故事操作">
-        <small id="author">以{session()?.player}发言</small>
-        <button data-run=":continue" disabled={busy()} title="不发送当前草稿，让角色继续一回合"
-          onClick={() => run(':continue', {preview:'旁观一轮'})}>旁观一轮</button>
-        <button data-page="ideas" onClick={() => openPage('ideas')}>建议</button>
-        <Show when={!reader.active()}><button data-page="saves" onClick={() => openPage('saves')}>存档</button></Show>
-        <Show when={retry()}>{task =>
-          <button data-run=":retry" disabled={busy()} onClick={retryAction}>
-            {task().kind === 'turn' ? '重试回合' : '重试建议'}
-          </button>
-        }</Show>
-        <reader.Jump/>
-        <small id="shortcut">Ctrl / ⌘ + Enter 发送</small>
-        <Show when={reader.writing()}><button id="resume" onClick={reader.resume}>收起</button></Show>
-      </nav>
-      <div class="row">
-        <textarea id="draft" ref={draft} rows={1} placeholder="写下台词或动作"
-          aria-label={'以' + (session()?.player ?? '当前角色') + '发言'} aria-describedby="shortcut"
-          disabled={locked()} value={client.draft()} onInput={e => client.setDraft(e.currentTarget.value)}
-          onKeyDown={e => shortcut(e, send)}/>
-        <button class="primary" id="send" aria-label="发送" aria-keyshortcuts="Control+Enter Meta+Enter"
-          disabled={busy() || !client.draft().trim()} onClick={send}><Icon name="send"/></button>
-      </div>
-    </footer>
-    <panel.View id="panel" title={confirmation()?.title ?? (page() === 'result' && help() ? '网页命令' : titles[page() ?? 'home'])} onClose={close}
+    <Composer mode={reader.writing() ? 'stage' : reader.active() ? 'empty' : 'text'}
+      hidden={!session() || (reader.ready() ? !reader.writing() : reader.active() && !!client.pendingReply())}
+      player={session()?.player} busy={busy()} locked={locked()} retry={retry()?.kind}
+      review={reviewTurn() === undefined ? undefined : {
+        latest: session()!.count, description: reviewText(),
+        onFork: () => openPage('saves', undefined, reviewTurn())
+      }}
+      value={client.draft()} draftRef={field => { draft = field }} onInput={client.setDraft} onSend={send}
+      onContinue={() => void run(':continue', {preview:'旁观一轮'})}
+      onHistory={reader.history} onResume={reader.resume} onRetry={retryAction}
+      onIdeas={() => openPage('ideas')} onSaves={() => openPage('saves')}>
+      <reader.Jump/>
+    </Composer>
+    <panel.View id="panel" theme={reader.active() ? 'adv' : 'text'}
+      size={page() === 'home' ? 'menu' : 'normal'} variant={stageIdeas() ? 'choices' : 'panel'}
+      title={confirmation()?.title ?? (page() === 'result' && help() ? '网页命令' : titles[page() ?? 'home'])} onClose={close}
+      actions={<Show when={stageIdeas()}>
+        <ChoiceActions hasItems={!!session()?.options.length} choosing={choosing()}
+          busy={busy()} locked={locked()} onRefresh={() => void run(':options')}
+          onToggle={() => { setEditingHint(!editingHint()); panel.show('start') }}
+          onReply={() => { close(); reader.compose() }}/>
+      </Show>}
       onBack={back() ? goBack : undefined}
       status={<Show when={page()}><Status client={client} modal={true}/></Show>}>
       <section id="home" hidden={page() !== 'home'}>
-        <Home selected={!!session()} adv={reader.active()} open={id => openPage(id, 'home')}/>
+        <MenuList selected={!!session()} adv={reader.active()} open={id => openPage(id, 'home')}/>
       </section>
-      <section id="ideas" hidden={page() !== 'ideas'}>
-        <Show when={reviewTurn() !== undefined}>
-          <p class="review-note">建议依据最新剧情生成。{reviewText()}。</p>
-        </Show>
-        <p class="tip">想让{session()?.player}做什么？留空可自由推荐。</p>
-        <div class="idea-request">
-          <textarea id="hint" rows={1} aria-label="故事方向" placeholder="比如，约大家出去散步" value={hint()}
-            onInput={e => setHint(e.currentTarget.value)} onKeyDown={e => shortcut(e, suggest)}/>
-          <button class="primary" id="suggest" disabled={busy() || !session()} onClick={suggest}>生成建议</button>
-        </div>
-        <div id="options">
-          <For each={session()?.options}>{(item, i) => <div class="idea">
-            <div><p>{item.input}</p><Show when={item.note}><small>{item.note}</small></Show></div>
-            <div class="row">
-              <button disabled={busy()} aria-label={'直接发送第 ' + (i()+1) + ' 条建议'}
-                onClick={() => run(':choose ' + (i()+1), {preview:item.input})}>直接发送</button>
-              <button disabled={busy()} aria-label={'编辑第 ' + (i()+1) + ' 条建议'}
-                onClick={() => run(':choose --edit ' + (i()+1))}>编辑</button>
-            </div>
-          </div>}</For>
-        </div>
-        <Show when={!session()?.options.length && !active()}>
-          <p class="tip">建议会显示在这里。生成后可先编辑，也可以直接发送。</p>
-        </Show>
-      </section>
+      <Choices hidden={page() !== 'ideas'} stage={stageIdeas()} choosing={choosing()}
+        player={session()?.player} review={reviewTurn() === undefined ? undefined : reviewText()}
+        items={session()?.options ?? []} busy={busy() || !session()} active={!!active()}
+        hint={hint()} onHint={setHint} onSuggest={suggest}
+        onSend={(number, text) => void run(':choose ' + number, {preview:text, directChoice:true})}
+        onEdit={number => void run(':choose --edit ' + number)}/>
       <Menus page={page()} client={client} forkTurn={forkTurn()} imageTurn={imageTurn()} retryImage={retryImage}
         listingScenes={listingScenes()} run={run} logout={logout} resetKey={resetKey()}/>
       <section id="guide" hidden={page() !== 'guide'}>
-        <Guide client={client} run={run}/>
+        <Guide notice={notice} client={client} run={run}/>
       </section>
       <section id="result" hidden={page() !== 'result'}>
         <Show when={help()} fallback={<pre id="answer">{answer()}</pre>}>
@@ -289,20 +271,13 @@ function App() {
         </Show>
       </section>
       <Show when={confirmation()} keyed>{action =>
-        <section id="confirm">
-          <p id="confirm-text">{action.message}</p>
-          <Show when={action.preview}><pre id="preview">{action.preview}</pre></Show>
-          <div class="row">
-            <button class="quiet" onClick={goBack}>取消</button>
-            <Show when={action.append}><button id="append" onClick={() => action.append?.()}>追加到草稿</button></Show>
-            <button id="accept" class={action.logout ? 'danger' : 'primary'}
-              disabled={action.logout ? !client.online() : busy()} onClick={action.action}>{action.accept}</button>
-          </div>
-        </section>
+        <ConfirmationView value={action} onCancel={goBack} disabled={action.logout ? !client.online() : busy()}/>
       }</Show>
     </panel.View>
   </>
 }
 
-render(App, document.body)
+void loadContent().then(notice => render(() => App(notice), document.body), () => {
+  document.getElementById('startup')!.textContent = '无法载入作品信息，请检查主机连接并刷新。'
+})
 if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js')

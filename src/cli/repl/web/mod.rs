@@ -219,6 +219,12 @@ impl Controller {
                     .keep_alive(sse::KeepAlive::default())
                     .into_response()
             }
+            Action::Portrait(id) => match self.published.portrait(&id) {
+                Some(bytes) => {
+                    ([(header::CONTENT_TYPE, "image/png")], bytes.to_vec()).into_response()
+                }
+                None => Code::NOT_FOUND.into_response(),
+            },
             Action::Image(id) => {
                 if let Some(access) = self.published.image(id) {
                     let revoked = self.image_scope.clone();
@@ -309,7 +315,7 @@ impl Service {
             last: json!({"notice": executor.initial_warning.take().map(|_| view::BUSY_SAVE)}),
         };
         let (tx, mut rx) = mpsc::channel(32);
-        let server = self.listen(tx);
+        let server = self.listen(tx, runtime.catalog().clone());
         tokio::pin!(server);
         let mut ctrl_c_enabled = true;
         loop {
@@ -347,10 +353,11 @@ impl Service {
             let response = if mutating {
                 controller.receipts.insert(id, Receipt::Active);
                 let options = controller.published.requests_options(&command);
+                let input = controller.published.player_input(&command);
                 let _ = reply.send(
                     (
                         Code::ACCEPTED,
-                        Json(json!({"accepted": id, "options": options})),
+                        Json(json!({"accepted": id, "options": options, "playerInput": input})),
                     )
                         .into_response(),
                 );

@@ -14,10 +14,10 @@ pub async fn load_context(storage: &Storage, session_id: &str) -> Result<StoryCo
     let session = storage.get_session(session_id).await?;
     // Pin history to the boundary captured above, even if a different request commits concurrently.
     let transcript = transcript(storage, &session.boundary()).await?;
-    let initial_time = storage.session_initial_time(session_id).await?;
-    let current_time = transcript
-        .last()
-        .map_or(initial_time, |t| t.turn.end_time.clone());
+    let current_time = match transcript.last() {
+        Some(last) => last.turn.end_time.clone(),
+        None => storage.session_initial_time(session_id).await?,
+    };
     let scene_context = storage
         .session_scene(&session.id)
         .await?
@@ -28,6 +28,27 @@ pub async fn load_context(storage: &Storage, session_id: &str) -> Result<StoryCo
         scene_context,
         transcript,
     })
+}
+
+// Forks copy the scene but their own initial clock can be the fork point.
+// The opening belongs to the original scene, even on a nested branch.
+pub(crate) async fn opening_time(
+    storage: &Storage,
+    story: &StoryContext,
+) -> Result<Option<String>> {
+    if story.scene_context.is_empty() {
+        return Ok(None);
+    }
+    let session = &story.session;
+    let time = if session.fork_origin.is_some() {
+        let root = storage.root_session_id(&session.id).await?;
+        storage.session_initial_time(&root).await?
+    } else if story.transcript.is_empty() {
+        story.current_time.clone()
+    } else {
+        storage.session_initial_time(&session.id).await?
+    };
+    Ok(Some(time))
 }
 
 async fn hydrate_transcript(

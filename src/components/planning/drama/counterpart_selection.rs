@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CounterpartSelectionConfig {
+pub enum CounterpartSelectionConfig<Pairs = Vec<[String; 2]>> {
     Uniform {},
     CorePartnerBias {
-        partner_pairs: Vec<[String; 2]>,
+        partner_pairs: Pairs,
         include_player: bool,
         core_share: f64,
     },
@@ -119,13 +119,13 @@ impl CounterpartSelection {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
-pub enum WishPartnerSelectionConfig {
+pub enum WishPartnerSelectionConfig<Pairs = Vec<[String; 2]>> {
     Uniform {
         include_player: bool,
         allow_solo: bool,
     },
     CorePartnerBias {
-        partner_pairs: Vec<[String; 2]>,
+        partner_pairs: Pairs,
         include_player: bool,
         core_share: f64,
         allow_solo: bool,

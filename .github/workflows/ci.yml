@@ -46,6 +46,11 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 scripts/test_scene_assets.py
+
       - name: Build and package Linux GNU distribution
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: bash scripts/package-linux-gnu.sh
@@ -58,6 +63,7 @@ jobs:
           path: |
             dist/nekos-*-x86_64-unknown-linux-gnu.tar.gz
             dist/nekos-*-x86_64-unknown-linux-gnu.tar.gz.sha256
+            dist/nekos-content-nekopara-*.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -174,6 +180,8 @@ jobs:
           ls -la
           linux_archives=(nekos-*-x86_64-unknown-linux-gnu.tar.gz)
           windows_archives=(nekos-*-x86_64-pc-windows-msvc.zip)
+          content_archives=(nekos-content-nekopara-*.zip)
+          test "${#content_archives[@]}" -eq 1
           checksums=(*.sha256)
           test "${#linux_archives[@]}" -eq 1
           test "${#windows_archives[@]}" -eq 1
@@ -181,6 +189,8 @@ jobs:
           for sha in "${checksums[@]}"; do
             sha256sum -c "$sha"
           done
+          unzip -p "${content_archives[0]}" content/nekopara/NOTICE.md > "$RUNNER_TEMP/notice.md"
+          test -s "$RUNNER_TEMP/notice.md"
 
       - name: Create or update draft GitHub Release
         env:
@@ -201,6 +211,7 @@ jobs:
               --draft \
               --verify-tag \
               --title "$TAG" \
+              --notes-file "$RUNNER_TEMP/notice.md" \
               --generate-notes \
               release-assets/*
           fi

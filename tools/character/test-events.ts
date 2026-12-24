@@ -4,13 +4,13 @@ import os from 'node:os'
 import path from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { readCodexTurn } from './agent/events.ts'
-import { ALL_PIPELINE_ROLES, type RoleName } from './config.ts'
+import type { AgentName } from './config.ts'
 
 function fixture(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'actor-events-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const file = path.join(dir, 'events.jsonl')
-  return (log: string, output = 'answer\n', role: RoleName = 'macro_read') => {
+  return (log: string, output = 'answer\n', role: AgentName = 'board_reply') => {
     fs.writeFileSync(file, log)
     return readCodexTurn(file, output, role)
   }
@@ -24,7 +24,7 @@ const asLog = (...events: object[]) => events.map((e) => JSON.stringify(e)).join
 
 test('岗位回执逐项核对执行权限，未授权工具即使只有启动事件也拒绝', async (t) => {
   const read = fixture(t)
-  const check = (role: RoleName, ...events: object[]) =>
+  const check = (role: AgentName, ...events: object[]) =>
     read(asLog(started, begin, ...events, message, completed), 'answer', role)
   const event = (type: string, tool: string, server?: string) => [
     { type: 'item.started', item: { type, tool, server } },
@@ -33,16 +33,23 @@ test('岗位回执逐项核对执行权限，未授权工具即使只有启动�
   const mcp = event('mcp_tool_call', 'gimp_status', 'artwork')
   const image = event('tool_call', 'image_generation')
   const exec = event('tool_call', 'exec')
-  await check('design_producer', ...exec, ...mcp, ...image)
+  await check('board_generate', ...exec, ...mcp, ...image)
   await assert.rejects(
-    check('design_producer', { type: 'item.started', item: { type: ['reasoning'] } }),
+    check('board_generate', { type: 'item.started', item: { type: ['reasoning'] } }),
     /岗位回执无效/,
   )
-  for (const role of ALL_PIPELINE_ROLES) {
+  await check('board_trial', ...exec, ...mcp)
+  for (const tool of ['generated_images', 'open_candidate']) {
+    const lookup = event('mcp_tool_call', tool, 'artwork')
+    await check('board_generate', ...lookup)
+    await assert.rejects(check('board_trial', ...lookup), /非授权事件/)
+  }
+  await assert.rejects(check('board_trial', ...image), /非授权事件/)
+  for (const role of ['board_reply', 'board_trial', 'board_generate'] as const) {
     await check(role, { type: 'item.started', item: { type: 'agent_message' } })
     await assert.rejects(check(role, event('command_execution', 'exec')[0]), /非授权事件/)
     await assert.rejects(check(role, ...event('mcp_tool_call', 'gimp_status', 'other')), /非授权事件/)
-    if (role !== 'design_producer')
+    if (role === 'board_reply')
       for (const events of [mcp, image, exec]) await assert.rejects(check(role, ...events), /非授权事件/)
   }
 })
