@@ -253,7 +253,51 @@ test('跨过同景对白只预载下一张背景，沿用在途解码，换景�
   assert.equal(art.children[0], c)
 })
 
-test('来回切景复用淡出层，失败的预载到页重试，私有图离场后不复用', async t => {
+test('从历史中间连续回翻，前后各预载一景，同景复用且不保留离开范围的图片', async t => {
+  const { art, element, preload, pending } = fakeStage(t)
+  const pages = ['a','b','b','b','c','c','c','d','e'].map((name, i) =>
+    ({ ...page(String(i), []), background: '/' + name + '.png' }))
+  const show = (index: number) => prepareStage(element, pages, index, preload)(1)
+  show(5)
+  const c = art.children[0]
+  await c.load()
+  assert.deepEqual(new Set(preload.upcoming.keys()), new Set(['/b.png', '/d.png']))
+  const b = pending('/b.png')!
+  const d = pending('/d.png')!
+  show(4)
+  assert.equal(pending('/b.png'), b)
+  assert.equal(pending('/d.png'), d)
+  await b.load()
+  show(3)
+  assert.equal(art.children[0], b)
+  assert.equal(preload.lastPublic, c)
+  assert.deepEqual([...preload.upcoming.keys()], ['/a.png'])
+  const a = pending('/a.png')!
+  show(2)
+  show(1)
+  await a.load()
+  show(0)
+  await d.load()
+  assert.equal(art.children.length, 1)
+  assert.equal(art.children[0], a)
+  assert.equal(a.hidden, false)
+  show(1)
+  assert.equal(art.children[0], b)
+})
+
+test('前后预载范围对称且有界，跳过空页，相同地址只解码一次', t => {
+  const { element, preload, pending } = fakeStage(t)
+  const pages = ['/a.png', null, null, null, null, '/c.png', null, null, null, null, '/a.png']
+    .map((background, i) => ({ ...page(String(i), []), background }))
+  prepareStage(element, pages, 5, preload)(1)
+  assert.equal(preload.upcoming.size, 0)
+  pages[1].background = pages[9].background = '/b.png'
+  prepareStage(element, pages, 5, preload)(1)
+  assert.deepEqual([...preload.upcoming.keys()], ['/b.png'])
+  assert.ok(pending('/b.png'))
+})
+
+test('来回切景复用淡出层，失败的预载到页重试，私有图离场后重新预载', async t => {
   const { art, element, preload, pending } = fakeStage(t)
   const privateSrc = '/api/adv/0193210b-abcd-7001-8000-000000000001'
   const pages = ['/a.png','/b.png','/a.png',privateSrc,'/c.png'].map((background, i) =>
@@ -281,10 +325,14 @@ test('来回切景复用淡出层，失败的预载到页重试，私有图离�
   show(4)(1)
   assert.equal(art.children.length, 1)
   assert.equal(art.children[0].src, '/c.png')
-  assert.equal(pending(privateSrc), undefined)
+  const returning = pending(privateSrc)
+  assert.ok(returning)
+  assert.notEqual(returning, privateImage)
   assert.notEqual(preload.lastPublic, privateImage)
+  await returning.load()
   show(3)(1)
-  assert.notEqual(art.children[0], privateImage)
+  assert.equal(art.children[0], returning)
+  assert.equal(returning.hidden, false)
 })
 
 

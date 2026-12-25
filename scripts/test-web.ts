@@ -679,9 +679,11 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await screenshot('private-lane');
  await desktop(1440,900);
  await screenshot('desktop-lane');
- // Exercise the same reader with a slow public image, including its preload.
+ // Start in the middle of the history. Both surrounding scenes should
+ // start loading before the first page change in either direction.
  await cdp.send('Network.clearBrowserCache');
  let publicImage: Route | undefined;
+ const earlierImage=page.waitForRequest('**/adv/stairs-day.png');
  await page.route('**/adv/kitchen-day.png',route=>{publicImage=route},{times:1});
  const transitionReader=await page.evaluateHandle(async generated=>{
   const modulePath='/adv/replay.js';
@@ -691,12 +693,14 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   Object.assign(root.style,{position:'fixed',inset:'0',zIndex:'100'});
   document.body.append(root);
   const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,idleActors:[],turns:[
-   {turn:1,input:'',time:'2026-09-04T08:01:00+09:00',body:'[店外的步道。]\n[推开门。]\n[走进厨房。]',backgrounds:[generated,generated,'/adv/kitchen-day.png']}
-  ]},'换景',{turn:1,previous:false},{speed:'instant'});
+   {turn:1,input:'',time:'2026-09-04T08:00:00+09:00',body:'[走下楼梯。]',backgrounds:['/adv/stairs-day.png']},
+   {turn:2,input:'',time:'2026-09-04T08:01:00+09:00',body:'[店外的步道。]\n[推开门。]\n[走进厨房。]',backgrounds:[generated,generated,'/adv/kitchen-day.png']}
+  ]},'换景',{turn:2,previous:false},{speed:'instant'});
   if(!mounted)throw Error('Missing transition reader');
   return mounted;
  },generated);
  await until(c=>!!c.element('transition').querySelector('.adv-bg[data-private]:not([hidden])'));
+ assert.equal((await earlierImage).resourceType(),'image');
  await poll(async()=>!!publicImage,'preload the next background across same-scene pages');
  await transitionReader.evaluate(reader=>{reader.advance();reader.advance()});
  await until(c=>c.element('transition').querySelector<HTMLImageElement>('.adv-bg[hidden]')!=null);
@@ -707,6 +711,12 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await publicImage.continue();
  await until(c=>!!c.element('transition').querySelector('.adv-bg:not([hidden])'));
  await screenshot('desktop-kitchen');
+ await transitionReader.evaluate(reader=>reader.back());
+ await until(c=>!!c.element('transition').querySelector('.adv-bg[data-private]:not([hidden])'));
+ await transitionReader.evaluate(reader=>{reader.back();reader.back()});
+ await until(c=>!!c.element('transition').querySelector('.adv-bg[src$="/adv/stairs-day.png"]:not([hidden])'));
+ assert.equal(await web.evaluate(c=>c.element('transition').dataset.turn),'1');
+ await screenshot('desktop-back');
  await transitionReader.evaluate(reader=>{
   reader.destroy();
   document.getElementById('transition')!.remove();

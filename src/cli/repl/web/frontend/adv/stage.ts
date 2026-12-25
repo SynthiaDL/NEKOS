@@ -7,7 +7,7 @@ export type StageImages = {
   lastPublic?: HTMLImageElement
 }
 
-const backgroundLookahead = 4
+const backgroundRadius = 4
 
 function image(src: string) {
   const el = new Image()
@@ -117,12 +117,12 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
   }
 }
 
-// Give the next scene several lines to load, even when the intervening
-// pages share the current background. Bound the scan on long histories.
-function nextBackground(pages: readonly Page[], index: number) {
-  const end = Math.min(pages.length - 1, index + backgroundLookahead)
-  for (let i = index + 1; i <= end; i++) {
-    const { background } = pages[i]
+// Scan only the nearby, already loaded pages, even on long histories.
+function nearbyBackground(pages: readonly Page[], index: number, step: -1 | 1) {
+  for (let distance = 1; distance <= backgroundRadius; distance++) {
+    const neighbor = pages[index + step * distance]
+    if (!neighbor) break
+    const { background } = neighbor
     if (background && background !== pages[index].background) return background
   }
 }
@@ -131,8 +131,10 @@ export function prepareStage(art: HTMLElement, pages: readonly Page[], index: nu
   const page = pages[index]
   const paint = renderStage(art, pages[index - 1] ?? page, page, preload, animation)
   const wanted = new Set<string>()
-  const background = nextBackground(pages, index)
-  if (background && background !== preload.lastPublic?.src) wanted.add(background)
+  for (const step of [1, -1] as const) {
+    const background = nearbyBackground(pages, index, step)
+    if (background && background !== preload.lastPublic?.src) wanted.add(background)
+  }
   for (const actor of pages[index + 1]?.actors ?? []) wanted.add(actor.src)
   for (const el of images(art)) wanted.delete(el.src)
 
